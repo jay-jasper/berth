@@ -18,8 +18,9 @@ macOS、Linux、Windows 同等对待：每个功能的设计必须写清三个�
 
 ## 后果（含代价）
 
-- 工期估算：到产品 MVP 约 8–11 个月（估算），比只做 macOS 的 6–9 个月多约 30–40%。
-- 第一步改为 4–6 周的三平台 spike（[12](../12-roadmap.md)）。
+- 工期估算：到产品 MVP 约 11–14 个月（估算；2026-12-06 设计评审后重估为 10–13 个月，见 [ADR-0012](ADR-0012-passthrough-attach-value-first.md)，同日竞品调研后纳入注意力管理等功能再调整，见 [12](../12-roadmap.md)）。
+- 第一步是 5–7 周的三平台 spike（[12](../12-roadmap.md)）。
+- Windows 最低版本：Windows 10 22H2（build 19045）与 Windows 11；不再支持更早的 Windows 10（设计评审决定，缩小 ConPTY、TSF、Job Object 的测试矩阵）。
 - 新增的复杂度：三套 IME、三套字体后端、三套无障碍、三套进程回收、ConPTY（随包 OpenConsole）、Job Object、Named Pipe、ReFS 块克隆、Wayland/X11 碎片化（[13](../13-risks.md)）。
 - 「同等」指设计与能力同等；是否同时发布见 [13](../13-risks.md) Q3。
 

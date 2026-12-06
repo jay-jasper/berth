@@ -45,8 +45,11 @@ stateDiagram-v2
   Removing --> [*]: git worktree remove；分支默认保留（未合并时必须保留）
 ```
 
-- 创建在后台进行，UI 不阻塞；每一步有进度事件。
-- 删除默认保留分支；分支有未合并提交时不允许连同分支一起删，除非用户明确选择（设计）。
+- 创建在后台进行，UI 不阻塞；每一步有进度事件；可取消，失败可重试（参考 Orca，已确认）。
+- 起点（设计，P3 补齐）：仓库默认 base ref（通常 `origin/main`）、本地分支（便于堆叠 PR）、commit SHA、远程分支、GitHub PR；可关联 issue（GitHub、Linear 等，只存链接与标题，不做双向同步）；分支名默认从任务名派生。
+- worktree 可以挂在另一个 worktree 下（只影响侧栏嵌套），侧栏按仓库分组（参考 Orca、herdr、cmux Workspace Groups）。
+- 删除前运行 `archive` 脚本（失败则阻止删除，可强制）；删除默认保留分支；分支有未合并提交时不允许连同分支一起删，除非用户明确选择（设计）。
+- 工作区状态（P1）：`todo / in-progress / in-review / completed` 加一句备注，可由用户或 agent（`berth worktree set --status`，校验调用方）设置，显示在侧栏（参考 Orca worktree checkpoint，已确认）。
 - 强制删除前先回收该 worktree 下所有 pane 的进程树（[03](03-daemon.md) 第 5 节），再删目录，避免文件占用（Windows 上尤其重要，待验证）。
 
 ### 2.1 `.worktreeinclude`
@@ -56,18 +59,27 @@ stateDiagram-v2
 - 文件放在主 checkout 根目录，**用 gitignore 语法**列出要带进新 worktree 的、被 git 忽略的文件（`.env`、本地证书等）；
 - 一个文件只有**同时**匹配 `.worktreeinclude` 的模式**并且**被 git 忽略才会被复制；已跟踪的文件永不复制；不覆盖 worktree 里已存在的文件。
 
-Berth 照此实现，复制用 CoW 优先（第 4 节），复制前后都记录清单，便于 UI 展示「从哪里带来了哪些文件」。
+Berth 照此实现，复制用 CoW 优先（第 4 节），复制前后都记录清单，便于 UI 展示「从哪里带来了哪些文件」。注意 Orca 的 `.worktreeinclude` 只接受字面路径、不支持 glob（已确认），与上述 gitignore 语法不同；Berth 沿用 gitignore 语法，并设复制预算（默认每个 worktree 2 GiB、5 万个条目，参考 Orca）。
 
-`node_modules` 之类的大目录**不走** `.worktreeinclude`（有的实现对它直接跳过，已确认），而是单独的配置项（设计）：
+`node_modules` 之类的大目录**不走** `.worktreeinclude`（有的实现对它直接跳过，已确认），而是单独的配置项。`berth.toml` 的 worktree 部分（设计，参考 Orca `orca.yaml`，已确认）：
 
 ```toml
 # berth.toml（仓库根，可提交）
 [worktree]
-clone_dirs = ["node_modules"]       # 可用 CoW 才克隆，否则跳过并提示改为执行安装命令
-setup = ["pnpm install --offline"]  # worktree 创建后运行
+clone_dirs = ["node_modules"]           # 可用 CoW 才克隆，否则跳过并提示改为执行安装命令
+shared_dirs = [".cache/huggingface"]    # 链接（symlink；Windows 先试 junction），只接受已存在且被 gitignore 的目录
+setup = ["pnpm install --offline"]      # worktree 创建后在专门的 Setup pane 里运行
+archive = ["docker compose down"]       # 删除 worktree 前运行；失败阻止删除
+agent_start = "wait-for-setup"          # 或 "immediately"：agent pane 是否等 setup 完成再启动
+
+[[worktree.default_tabs]]               # 新 worktree 默认打开的 pane
+title = "dev"
+command = "pnpm dev"
 ```
 
-pnpm 的硬链接和绝对路径拷过去后可能失效（已确认，原方案审核），克隆后要跑一次离线校验，失败则回退到 `setup` 命令。
+**仓库命令审批**（设计）：`berth.toml` 来自仓库，可能被任何提交者修改，所以其中的 `setup`、`archive`、`default_tabs.command`、`[[commands]]`（[ADR-0016](decisions/ADR-0016-extension-model.md)）首次执行前要用户审批；审批记录绑定命令文本的哈希，命令变化后重新审批（参考 cmux 项目级配置的信任提示、Orca 共享命令的审批，均已确认）。用户级配置里的同名项不需要审批。
+
+pnpm 的硬链接和绝对路径拷过去后可能失效（待验证），克隆后要跑一次离线校验，失败则回退到 `setup` 命令。
 
 ## 3. Last-Turn Diff 与 baseline
 
@@ -81,6 +93,7 @@ pnpm 的硬链接和绝对路径拷过去后可能失效（已确认，原方案
 %LOCALAPPDATA%\Berth\shadow\…                 # Windows
 ```
 
+- 影子仓库目录权限 0700（Windows 用仅当前用户的 ACL），因为里面会有未提交修改和未跟踪文件的内容。
 - 影子仓库是一个独立的 bare 仓库，`objects/info/alternates` 指向用户仓库的对象库：用户仓库里已有的 blob 不重复存；Berth 新写入的对象只落在影子仓库，**不污染用户的 `.git/objects`**。
 - 每个 baseline 是影子仓库里的一个 commit（或 tree），用 `refs/berth/turns/<turn-id>` 钉住，永不被 gc 误回收；过期由 Berth 自己管理（默认保留最近 N 轮或 T 天，值待定）。
 - 用户仓库里不创建任何 ref（零侵入），也不改用户的 gc 配置。
@@ -98,23 +111,37 @@ pnpm 的硬链接和绝对路径拷过去后可能失效（已确认，原方案
 
 被排除的文件在 diff 里显示为「未捕获（原因）」，不假装没有变化。**排除 `.gitignore` 里的文件**，因此 `node_modules`、构建产物不进 baseline。
 
-### 3.3 turn 的边界
+### 3.3 turn 的边界与 baseline 的取法（设计）
+
+回合边界默认只认 hook（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）；OSC 7501 的 `working`/`done` 边沿默认不触发捕获，用户可按 app 开启；没有 hook 时以用户在 agent pane 里按回车的时刻兜底，UI 标注「精度低」。各 agent 的 hook 见 [15](15-agent-signals.md)。
+
+baseline 的取法分两种情况，目的是避免「回合开始信号到达时 agent 已经动手」的竞态：
+
+1. **回合开始的 hook 同步阻塞**（hook 返回前 agent 不继续）：在 hook 调用里完成捕获，竞态消除。是否阻塞由信号调研确认。
+2. **hook 异步或没有 hook**：用**静止快照**。worktree 没有活跃回合、且文件静止一段时间（默认 2 s，估算）后，daemon 自动拍一张快照；回合开始时取最近一张静止快照作 baseline。这样回合之间用户自己的修改不算进 agent 的回合，agent 的修改也不会混进 baseline。
+
+两种情况下，回合结束时都拍一张快照作 head，它同时是下一轮的候选 baseline。
 
 ```mermaid
 sequenceDiagram
-  participant U as 用户 / 外壳
+  participant A as agent（hook）
   participant D as berthd
   participant G as 影子仓库
-  participant A as agent pane
-  U->>D: 发出提示（SendPrompt）或 agent 的 hook 报告 turn_start
-  D->>G: 捕获工作区 → tree → commit → refs/berth/turns/T1
-  D->>A: 转发输入
-  A-->>D: OSC 7501 state=working … state=done（或 hook turn_end）
-  D->>G: 捕获工作区 → tree T1'
+  participant U as 客户端
+  Note over D,G: 空闲时：文件静止 2 s → 静止快照 S0
+  A->>D: berth hook turn-start（同步时阻塞等待）
+  alt hook 同步
+    D->>G: 增量捕获 → refs/berth/turns/T1
+  else hook 异步 / 无 hook
+    D->>G: 以最近的静止快照 S0 作为 T1
+  end
+  D-->>A: 返回（agent 继续）
+  A->>D: berth hook turn-end
+  D->>G: 增量捕获 → T1'
   D-->>U: LastTurnDiff{ base: T1, head: T1' }（只读 gix 算 diff）
 ```
 
-turn 起止的信号来源，可信度从高到低：agent hook → OSC 7501 的 `working`/`done` 边沿 → 用户在 Berth 里发送输入的时刻（兜底，精度低）。hook 的事件名要逐个 agent 核对（待验证）。
+**归属如实说明**（设计）：Last-Turn Diff 是「本轮期间工作区的变化」，不是「agent 改了什么」。同一 worktree 里 dev server、构建工具写出的文件也会出现在里面；精确到「哪个进程写了哪个文件」需要 Linux fanotify（要 root）或 macOS Endpoint Security（要特殊授权），三平台做不到同等，不承诺。降噪：`.gitignore` 排除、`berth.toml` 的排除路径、在 UI 里把文件标为「不属于 agent」并记住。同一 worktree 里两个 agent 的回合时间重叠时照常计算，但标注「与另一轮重叠，结果包含其他 agent 的修改」。
 
 ### 3.4 diff 与大文件
 
@@ -125,6 +152,34 @@ pub struct DiffSet { pub base: TreeId, pub head: TreeId, pub files: Vec<FileDiff
 pub struct FileDiff { pub path: PathBuf, pub old_path: Option<PathBuf>, pub status: FileStatus, pub hunks: Vec<HunkMeta>, pub binary: bool }
 pub struct HunkMeta { pub id: HunkId, pub old_start: u32, pub old_lines: u32, pub new_start: u32, pub new_lines: u32 }
 ```
+
+**审查基准可切换**（设计，P1；参考 Warp Code Review panel 的三种基准，已确认）：
+
+```rust
+pub enum DiffBase {
+    Turn(TurnId),               // 默认：本轮（影子仓库里的 baseline）
+    Turns { from: TurnId },     // 从某一轮到现在（跨多轮）
+    Uncommitted,                // 用户仓库的 HEAD 对比当前工作区
+    Ref(String),                // 对比 main 或任意分支 / commit（只读 gix，取 merge-base）
+}
+```
+
+`DiffBase::Ref` 与 `Uncommitted` 只读用户仓库；head 一律是当前工作区的最新快照。
+
+### 3.5 AI attribution（设计，P3）
+
+影子仓库保存了每一轮的 baseline 与 head，所以可以对当前文件做「按轮的 blame」：每一行最后是在哪一轮被改动的，Review 的 gutter 据此标出「本轮 / 第 N 轮 / 回合之外（用户或其他进程）」（参考 Orca 的 AI Attribution，它只存在本地、不进 git，已确认）。只在本地计算，不写入用户仓库；轮次被保留策略清理后，对应的行显示为「未知」。
+
+### 3.6 PR 状态（设计，P3）
+
+侧栏显示 worktree 分支对应的 PR 编号、状态和 checks（参考 cmux，已确认）：
+
+- 凭据依次取 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token`；拿不到就不请求，绝不匿名访问；
+- 轮询：可见的 worktree 每 10 s，后台每 60 s，加 ±10% 抖动；已结束的 PR 每 15 min 复查；
+- 检测到 `gh pr merge`、`gh pr create` 等命令结束（OSC 133 D）时立即刷新一次；
+- 失败的 check 可以一键作为输入交给 agent（[09](09-ui-blocks.md) 第 3.2 节）。
+
+GitLab 等其他托管平台之后按需添加。
 
 ## 4. CoW 拷贝（三平台）
 
@@ -158,6 +213,9 @@ pub trait Cow {
 ## 6. 排除、安全与性能
 
 - 捕获前先查 `.gitignore`（gix 的 excludes 栈）和 Berth 自己的排除模式；符号链接不跟随；仓库外的路径永不读取。
-- 大仓库：用文件系统事件加 mtime/size 缓存做增量捕获，避免每轮全量哈希（设计；跨平台文件监听库的选择待定，不属于「终端或 UI 库」，可以用）。
+- **增量捕获**（设计）：新快照 = 上一张快照 + 脏文件集合，第一次之后代价接近 O(改动量)。
+  - 文件监听（`notify` 一类的库，不属于终端或 UI 库，可以用）只作加速器，不作为正确性依据：inotify 队列溢出、FSEvents 合并事件、`ReadDirectoryChangesW` 缓冲区溢出都可能丢事件。
+  - 正确性靠 stat 缓存扫描（与 git index 同一思路）：mtime、size、inode（Windows 用文件 ID）都没变的文件不重新哈希。
+  - 已跟踪文件直接用 gix 只读用户的 index：stat 与 index 条目一致时，直接用 index 里的 blob id，不读文件内容。
 - 影子仓库定期 `gc`（只针对影子仓库），按保留策略删 ref 后清理。
 - 所有路径比较在 Windows 上注意大小写不敏感与长路径（待验证）。

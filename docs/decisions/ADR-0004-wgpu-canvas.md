@@ -1,6 +1,6 @@
 # ADR-0004 画布用 wgpu 自研
 
-- 状态：已采纳（Linux 的 surface 交接方式与 Metal 图层属性细节待 spike）
+- 状态：待验证（决定已做，Linux 的 surface 交接方式与 Metal 图层属性细节依赖 spike）
 - 日期：2026-12-06（迪拜时间）
 - 决策人：项目负责人
 
@@ -21,7 +21,8 @@
 
 - CAMetalLayer 的 `presentsWithTransaction` 等细节 wgpu 不直接暴露，需要自己设图层属性或用 `as_hal`；wgpu 是否会改写这些属性待 spike 验证。
 - 多一层抽象，延迟预算留约 1 ms（估算）。
-- Linux 上 GTK4 不给控件原生窗口，无法直连 surface：离屏渲染 + dmabuf 纹理（待验证），回读兜底（[05](../05-renderer.md)）。
+- Linux 上 GTK4 不给控件原生窗口，无法直连 surface：P0 先用离屏渲染 + 回读成 `GdkMemoryTexture` 交付；P2 再评估 dmabuf 纹理与 `GtkGLArea` + wgpu GL 后端两条路线（[05](../05-renderer.md)）。
+- 没有可用 GPU 的环境（虚拟机、远程桌面）要自动回退到软件后端（Windows WARP、Linux llvmpipe 或 wgpu GL 后端）。
 - 需要锁定 wgpu 版本并跟进其 API 变化。
 
 ## 考虑过的备选

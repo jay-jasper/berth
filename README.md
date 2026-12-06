@@ -9,22 +9,23 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 1. **三平台同等。** macOS、Linux、Windows 都是一等公民；任何功能设计都要写清三个平台怎么做，做不到的要写明替代方案，而不是默默只做 macOS。
 2. **原生，无 Web 栈。** 应用自己的界面不用 Electron、WebView、xterm.js。预览网页时只通过 CDP 控制一个外部浏览器进程，不把浏览器引擎嵌进 Berth。
 3. **内核和渲染自研。** 终端解析器、网格、滚动、重排、协议处理，以及终端和 diff 的 GPU 画布，全部自己写。不引入任何第三方终端库或 UI 库（libghostty、alacritty_terminal、vte、wezterm-term、GPUI 等）。系统与图形 API 的薄封装（wgpu、`objc2-*`、`windows`、`gtk4-rs`、字体 API）可以用。
-4. **daemon 持有一切。** 会话、窗格、进程、滚动历史都在 daemon；客户端崩溃不影响 agent；断线重连靠 epoch 加快照。
-5. **agent 优先。** 一等公民是 worktree、agent 状态（OSC 7501）、Last-Turn Diff、把批注回传给 agent；不是又一个通用终端。
+4. **daemon 持有状态，进程不随任何一方死去。** 会话、窗格、滚动历史在 daemon；每个 pane 的 PTY 和进程挂在独立的持有进程 `berth-pty` 下。客户端崩溃、断线，daemon 崩溃、升级，都不影响 agent；重连靠 epoch 加快照。
+5. **agent 优先。** 一等公民是 worktree、agent 状态（hook 优先，OSC 7501 补位）、注意力管理（收件箱、在侧栏直接回应 agent 的 Feed）、Last-Turn Diff、把批注和失败回传给 agent；不是又一个通用终端。功能取舍参考了 Rex、cmux、Warp、herdr、Orca，见 [竞品调研](docs/research/2026-12-06-competitive-research.md)。
 6. **先量后吹。** 性能红线用可测的软件内指标，不承诺端到端光子延迟；每个数字标明是已确认、待验证还是估算。
-7. **先 spike，再投入。** 第一步是三平台 spike：在 nsh 里嵌一个 wgpu 终端视图并跑通输入法。
+7. **先 spike，再投入；价值先行。** 第一步是三平台 spike：在 nsh 里嵌一个 wgpu 终端视图并跑通输入法，同时调研各 agent 实际发出的信号。之后先交付可以自用的差分闭环（worktree、状态、Last-Turn Diff、Review），用户先通过 `berth attach` 在自己的终端里看 pane，自研终端成熟后再取代它。
 
 ## 组件一览
 
 | 组件 | 作用 | 实现 | 状态 |
 |---|---|---|---|
 | `term-core` | 解析器、网格、PageList、重排、模式、协议、键盘编码 | 自研，纯 Rust，无 IO | 设计 |
-| `berthd`（daemon） | 状态机（epoch）、PTY、进程回收、Git 引擎、ACP 桥 | 自研，tokio + 系统绑定 | 设计 |
-| `berth`（agent-cli） | 给人和 agent 用的命令行，`--json` 输出 | 自研 | 设计 |
+| `berthd`（daemon） | 三层状态（epoch）、term-core 与输入编码、Git 引擎、ACP 桥 | 自研，tokio + 系统绑定 | 设计 |
+| `berth-pty` | 每个 pane 一个的 PTY 持有进程：PTY、进程回收锚点、字节缓冲；独立于 daemon 存活 | 自研，极小 | 设计 |
+| `berth`（agent-cli） | 给人和 agent 用的命令行，`--json` 输出；含 `attach`、`hook`、`daemon proxy` | 自研 | 设计 |
 | 渲染器 | 终端和 diff 画布 | 自研，wgpu（Metal / Vulkan / DX12）+ WGSL | 设计 |
 | 平台宿主视图 | 把渲染器放进 nsh：NSView / 子 HWND / GtkWidget | 自研，每平台一层薄封装 | 设计 |
-| 外壳 | 窗口、分屏、侧栏、设置、Review 与 Chat 面板 | nsh，经 `ShellHost` 接口访问 | 设计 |
-| 传输 | Command / StatePatch / ScreenDelta / ReverseRPC | UDS、Named Pipe、SSH stdio，之后 QUIC | 设计 |
+| 外壳 | 窗口、分屏、侧栏、设置、Review 与 Chat 面板 | 业务逻辑在 `berth-ui-model`；nsh 做薄视图，经 `ShellHost` 接口访问 | 设计 |
+| 传输 | Command / StatePatch / PaneInput / ScreenDelta / ReverseRPC，prost 编码 | UDS、Named Pipe、SSH 上的 `berth daemon proxy`，之后 QUIC | 设计 |
 
 ## docs 目录索引
 
@@ -33,19 +34,23 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 | [docs/00-overview.md](docs/00-overview.md) | 目标、非目标、总体架构图、自研与可用库的划线 |
 | [docs/01-term-core.md](docs/01-term-core.md) | 解析器、8 字节单元格、PageList、重排、alt screen、Unicode、协议清单 |
 | [docs/02-protocols.md](docs/02-protocols.md) | OSC 133、OSC 7501/7577 与 MAC 校验、DEC 2026、Kitty 键盘协议、脱敏 |
-| [docs/03-daemon.md](docs/03-daemon.md) | epoch 状态机、WAL、三平台 PTY、进程回收、ACP 桥接 |
-| [docs/04-git-engine.md](docs/04-git-engine.md) | worktree、CoW、Last-Turn Diff、baseline 保存、hunk 回滚 |
+| [docs/03-daemon.md](docs/03-daemon.md) | 三层状态与 epoch、`berth-pty` 持有进程、三平台 PTY、进程回收、IPC 与调用方归属、ACP 桥接 |
+| [docs/04-git-engine.md](docs/04-git-engine.md) | worktree 生命周期与 `berth.toml`、CoW、Last-Turn Diff、审查基准、AI attribution、PR 状态、hunk 回滚 |
 | [docs/05-renderer.md](docs/05-renderer.md) | wgpu 画布、字体、图集、shader、三平台 surface、DPI、帧节奏 |
 | [docs/06-shell-nsh.md](docs/06-shell-nsh.md) | nsh 嵌入、三平台已确认/待验证/不支持、`ShellHost`、快捷键约定 |
 | [docs/07-input-ime-a11y.md](docs/07-input-ime-a11y.md) | 三平台 IME、键盘、剪贴板、无障碍 |
-| [docs/08-protocol-transport.md](docs/08-protocol-transport.md) | 消息类型、传输、多端尺寸协商 |
-| [docs/09-ui-blocks.md](docs/09-ui-blocks.md) | Terminal、Code Review、Agent Chat、预览 |
-| [docs/10-agent-cli.md](docs/10-agent-cli.md) | 命令设计与 `--json` 约定 |
+| [docs/08-protocol-transport.md](docs/08-protocol-transport.md) | 消息类型（状态与数据流）、prost 编码与演进、远端 proxy、多 daemon、多端尺寸协商 |
+| [docs/09-ui-blocks.md](docs/09-ui-blocks.md) | 侧栏、Terminal（命令块、Compose 框）、Code Review（批注批次、失败回传）、Agent Chat、预览 |
+| [docs/10-agent-cli.md](docs/10-agent-cli.md) | 命令设计、`--json` 约定、hook / Feed / 收件箱 / 元数据命令、退出码 |
 | [docs/11-testing-perf.md](docs/11-testing-perf.md) | 测试、基准、性能红线、内存预算、三平台 CI |
-| [docs/12-roadmap.md](docs/12-roadmap.md) | spike 与各平台验收、分阶段 MVP、砍掉清单、工期估算 |
+| [docs/12-roadmap.md](docs/12-roadmap.md) | spike 与各平台验收、价值先行的分阶段路线（P0–P4）、砍掉清单、工期估算 |
 | [docs/13-risks.md](docs/13-risks.md) | 风险登记表 |
 | [docs/14-references.md](docs/14-references.md) | 参考项目（参考，不采用）与来源链接 |
-| [docs/decisions/](docs/decisions/README.md) | 架构决定记录 ADR-0001 至 ADR-0007 |
+| [docs/15-agent-signals.md](docs/15-agent-signals.md) | agent 信号来源与可信度、agent 适配器、hook 安装原则、屏幕规则、P0 信号调研计划 |
+| [docs/16-attention.md](docs/16-attention.md) | 未读与已读、收件箱、Feed、统一通知管线 |
+| [docs/decisions/](docs/decisions/README.md) | 架构决定记录 ADR-0001 至 ADR-0016 |
+| [docs/reviews/](docs/reviews/2026-12-06-design-review.md) | 设计评审记录 |
+| [docs/research/](docs/research/2026-12-06-competitive-research.md) | 竞品调研（Rex、cmux、Warp、herdr、Orca）与集成提案 |
 
 ## 标注约定
 

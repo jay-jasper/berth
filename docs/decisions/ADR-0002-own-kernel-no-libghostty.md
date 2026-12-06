@@ -21,7 +21,7 @@
 ## 后果（含代价）
 
 - 工作量：估算 1 名资深工程师 4–6 个月能让 vttest 主要项和 Claude Code/Codex/Neovim 日常用起来没明显问题，12–18 个月才到 Alacritty 级正确性；Ghostty 从 2022 年开工到 2024-12 发 1.0 用了约两年（已确认）。兼容性长尾是最大风险（[13](../13-risks.md) R1）。
-- 缓解：P0 起建回放语料库；用现成内核做**离线差分 oracle**（只在 `tools/oracle`，不进产品依赖图；是否允许见 [13](../13-risks.md) Q4）；严格执行砍掉清单；daemon 里保留 `TermEngine` trait，方便测试替身与将来重构。
+- 缓解：P0 起建回放语料库（P1 起 `berth attach` 自用会持续产出真实语料，见 [ADR-0012](ADR-0012-passthrough-attach-value-first.md)）；用现成内核做**离线差分 oracle**（已允许：只在 `tools/oracle`，不进产品依赖图，`cargo deny` 把关，见 [13](../13-risks.md) Q4）；严格执行砍掉清单；daemon 里保留 `TermEngine` trait，方便测试替身与将来重构。
 - 之前「先复用 alacritty_terminal、后替换」的建议撤回。
 
 ## 考虑过的备选

@@ -118,7 +118,7 @@ pub trait FontBackend: Send {
 |---|---|---|
 | macOS | CoreText：发现、回退链（CJK、Nerd Font、彩色 emoji） | CoreText，灰度抗锯齿 |
 | Windows | DirectWrite：`IDWriteFontFallback` 回退 | `IDWriteGlyphRunAnalysis`；彩色 emoji 走 COLR 字体 |
-| Linux | fontconfig 发现和回退 | FreeType（尊重用户的 hinting 设置），或纯 Rust 的 swash |
+| Linux | fontconfig 发现和回退 | v1 用 FreeType（遵循 fontconfig 的 hinting 设置）；纯 Rust 的 swash 以后再评估 |
 
 - **只做灰度抗锯齿（R8 图集）。** 原方案「R8 单通道纹理做亚像素 AA」是错的：亚像素 AA 需要 RGB 三通道的覆盖率，而且 macOS 从 10.14 起系统已关掉亚像素 AA（已确认）。Windows ClearType 和 Linux 子像素渲染在首版不做，可作为后续选项（设计）。
 - 纯 ASCII 跳过塑形，直接按码点查图集；其余按 `(font, style, text run)` 做 LRU 缓存；连字首版关闭（设计）。
@@ -143,27 +143,34 @@ pub trait FontBackend: Send {
 | 项 | macOS | Windows | Linux |
 |---|---|---|---|
 | wgpu 后端 | Metal | DX12（Vulkan 备选） | Vulkan |
-| surface | 自研 NSView，`makeBackingLayer` 返回 CAMetalLayer，交给 wgpu `CoreAnimationLayer`（或 AppKit 的 raw-window-handle） | 子 HWND 走 raw-window-handle 的 Win32 句柄建 surface；将来 DComp 路线用 `CompositionVisual`（仅 DX12） | **没有 surface**：GTK4 不给单个控件原生窗口。wgpu 离屏渲染到纹理，导出 dmabuf，用 `GdkDmabufTextureBuilder`（GTK 4.14）包成 `GdkTexture`，在控件的 `snapshot()` 里画；外面套 `GtkGraphicsOffload`（只在 Wayland 生效）；兜底：回读成 `GdkMemoryTexture`（nsh 自己的 GPU view 就是这么做的） |
+| surface | 自研 NSView，`makeBackingLayer` 返回 CAMetalLayer，交给 wgpu `CoreAnimationLayer`（或 AppKit 的 raw-window-handle） | 子 HWND 走 raw-window-handle 的 Win32 句柄建 surface；将来 DComp 路线用 `CompositionVisual`（仅 DX12） | **没有 surface**：GTK4 不给单个控件原生窗口。**P0–P1：** wgpu 离屏渲染到纹理，回读成 `GdkMemoryTexture`，在控件的 `snapshot()` 里画（nsh 自己的 GPU view 就是这么做的）。**P2 评估两条优化路线：** ① 导出 dmabuf，用 `GdkDmabufTextureBuilder`（GTK 4.14）包成 `GdkTexture`，外面套 `GtkGraphicsOffload`（只在 Wayland 生效）；② `GtkGLArea` + wgpu 的 GL 后端直接画进 GTK 的 GL 帧缓冲（wgpu GL 后端成熟度待验证） |
 | DPI | `viewDidChangeBackingProperties` 读 `backingScaleFactor`，设 `contentsScale` | Per-Monitor V2；`WM_DPICHANGED_AFTERPARENT` + `GetDpiForWindow`（宿主进程清单是否已是 Per-Monitor V2 待查） | `gdk_surface_get_scale`（分数缩放，GTK 4.12+）；按实际倍率光栅化，不要按整数倍渲染再缩小 |
 | 帧节奏 | `NSView.displayLink(target:selector:)`（macOS 14+，对齐 ProMotion，空闲暂停） | DXGI flip 模型；`desired_maximum_frame_latency = 1`；按需 present | `add_tick_callback`（GdkFrameClock）；新纹理在下一个 frame clock 合成，比另两个平台多一层 GTK 合成 |
 | 拖动改大小 | live resize 期间打开 `presentsWithTransaction`，避免拉伸；nsh 的布局按批次提交，容器 frame 可能比窗口晚一帧（待验证） | 子窗口 `WM_SIZE` 里同步重配 swapchain；闪黑与否待验证 | 控件 `size_allocate` 里重建纹理，用旧纹理拉伸过渡（待验证） |
 
-wgpu 的 dmabuf 导出需要走 wgpu-hal 的 Vulkan 互操作（`VK_KHR_external_memory_fd`、`VK_EXT_image_drm_format_modifier`），并把 `vk::Format`/`wgpu::TextureFormat` 映射到 DRM fourcc、与 GTK 可用的 modifier 取交集；gtk4-rs issue #1278 里社区已有一份 wgpu → dmabuf → GtkPicture 的实现可供参考（已确认存在，质量与适用性待验证）。**这条路径整体是待验证项**，P0 spike 必须在 GNOME Wayland、KDE Wayland、X11 和 NVIDIA 专有驱动上验证；不通就用回读兜底，并记录延迟。GraphicsOffload 只在 Linux + Wayland 生效，且有透明、非矩形裁剪、复杂变换等限制（已确认，GTK 文档）。
+wgpu 的 dmabuf 导出需要走 wgpu-hal 的 Vulkan 互操作（`VK_KHR_external_memory_fd`、`VK_EXT_image_drm_format_modifier`），并把 `vk::Format`/`wgpu::TextureFormat` 映射到 DRM fourcc、与 GTK 可用的 modifier 取交集；gtk4-rs issue #1278 里社区已有一份 wgpu → dmabuf → GtkPicture 的实现可供参考（已确认存在，质量与适用性待验证）。**这条路径整体是待验证项**，工作量也大（要直接写 Vulkan 互操作代码），所以不放进 P0：P0 先用回读交付，并在 GNOME Wayland、KDE Wayland、X11 和 NVIDIA 专有驱动上记录每帧拷贝耗时（2560×1600 每帧约 16 MB，估算）与按键延迟；P2 再按实测决定是否做 dmabuf 或 `GtkGLArea`。GraphicsOffload 只在 Linux + Wayland 生效，且有透明、非矩形裁剪、复杂变换等限制（已确认，GTK 文档）。
 
 ```rust
 pub enum FrameDelivery {
     SwapchainMetal,        // macOS
     SwapchainDx12Hwnd,     // Windows v1
-    DmabufTexture,         // Linux 首选（待验证）
-    ReadbackTexture,       // Linux 兜底
+    ReadbackTexture,       // Linux P0–P1
+    DmabufTexture,         // Linux P2 候选（待验证）
+    GlAreaFramebuffer,     // Linux P2 候选（待验证）
 }
 ```
+
+**无 GPU 环境**（设计）：虚拟机、远程桌面、没有 Vulkan 驱动的 Linux 上，自动回退到软件后端——Windows 用 WARP，Linux 用 llvmpipe/lavapipe 或 wgpu 的 GL 后端；macOS 的 Metal 总是可用。`berth doctor` 报告当前后端以及是否为软件回退；软件后端下延迟目标不适用。
 
 ## 7. 延迟预算（口径）
 
 只承诺**软件内部**指标：「按键事件到达宿主视图」到「对应帧提交给 GPU/合成器」。原方案的「输入到光子 < 8 ms」做不到（已确认）：第三方高速摄像实测 macOS 上最快的终端约 29 ms（lkhrs，2022，kitty 调优后）；显示器扫描和合成器本身要占一帧以上；daemon 架构还多一段往返（按键 → daemon → PTY 回显 → daemon → 客户端）。
 
-目标（估算，P0/P2 实测后修订）：按键到帧提交 p99 — macOS 8 ms、Windows 10 ms、Linux 12 ms。拆分项（设计）：宿主事件处理 + 编码 ≤ 0.5 ms；IPC 往返 ≤ 1 ms；daemon 解析与 delta 生成 ≤ 1 ms；客户端 delta 应用与实例构建 ≤ 1 ms；渲染提交 ≤ 2 ms；wgpu 额外开销约 1 ms（估算）。
+目标（估算，P0/P2 实测后修订）：按键到帧提交 p99 — macOS 8 ms、Windows 10 ms、Linux 12 ms。拆分项（设计）：宿主事件处理 ≤ 0.5 ms；IPC 往返（客户端 ↔ daemon，加 daemon ↔ `berth-pty` 一跳）≤ 1 ms；daemon 输入编码、解析与 delta 生成 ≤ 1 ms；客户端 delta 应用与实例构建 ≤ 1 ms；渲染提交 ≤ 2 ms；wgpu 额外开销约 1 ms（估算）。
+
+## 7.1 命令块与注意力的装饰（设计）
+
+命令块（[ADR-0015](decisions/ADR-0015-command-blocks-row-marks.md)）与注意力（[16](16-attention.md)）只在画布上加几种装饰，不改管线：失败命令的左侧色条与书签标记走背景 pass（按 `RowSemantic` 生成实例）；sticky command header 是画布顶部的一行覆盖层，内容取自当前视口上方最近一条命令的输入行；正则过滤视图由客户端从 `RenderGrid` 与按需拉取的历史行里选出匹配行，重排成一个只读的临时网格再画；未读提示环画在 pane 边框（属于宿主视图之外的 nsh 装饰，Windows 上不受 airspace 影响）。
 
 ## 8. Review diff 画布
 

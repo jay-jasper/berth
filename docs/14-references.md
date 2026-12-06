@@ -1,5 +1,7 @@
 # 14 参考项目与来源
 
+逐项的功能调研、机制与集成提案见 [research/2026-12-06](research/2026-12-06-competitive-research.md)。
+
 **总则：以下全部是「参考，不采用」。** 只借设计、协议和踩过的坑，不把任何代码引入终端内核和渲染层（[ADR-0002](decisions/ADR-0002-own-kernel-no-libghostty.md)、[ADR-0004](decisions/ADR-0004-wgpu-canvas.md)）。唯一采用的第三方框架是外壳 nsh（[ADR-0003](decisions/ADR-0003-nsh-as-shell.md)）。星标数和提交日期取自 2026-12-06（迪拜时间）的 GitHub API，之后会变。
 
 「同名核对」：本文的 rex 指 Superlogical Rex（OSC 7501/7577、Block、Compose 输入都是它的术语）；Orca 指 stablyai/orca，与 `orca-cli/orca`（一个 Go 小工具）和 GNOME 的 Orca 读屏器重名，所以它在 Linux 上的命令叫 `orca-ide`；nsh.dev 与 nsh.tools、`nuta/nsh`（POSIX shell）无关（已确认）。
@@ -11,8 +13,8 @@
 | **Rex**（Superlogical） | Mitchell Hashimoto 新公司做的终端 + 内置复用器；server 持有会话，Mac/iOS 客户端连上去；12/3 取消候补名单 | 客户端用 libghostty 渲染；server 支持 macOS/Linux/FreeBSD/Windows；Lua 配置、JSON CLI | 闭源（宣称永久免费） | 无公开仓库 | server 持有一切状态；session/window/block 模型；Compose 输入；OSC 7501/7577 规范；自描述 CLI；内置 Tailscale；iOS 客户端 | 参考，不采用；只实现其公开协议 |
 | **cmux**（manaflow-ai） | 面向 AI agent 的 macOS 终端：竖排标签、通知环、内置浏览器、socket API | Swift + AppKit + libghostty | GPL-3.0-or-later；server 部分 BUSL-1.1 | 29,085 · 12/6 | 通知环与通知面板；OSC 9/99/777；侧栏元数据（分支、PR、端口）；socket API；用签名命令前缀做会话恢复 | 参考，不采用；GPL 不能照抄代码；只支持 macOS |
 | **Warp** | 从终端演化来的 agent 开发环境，Block 模型 | Rust；自研 UI 框架（Metal/wgpu + winit fork）；vte fork | 客户端 AGPL-3.0；`warpui` 系列 crate 为 MIT | 66,223 · 12/6 | Block 模型（每条命令一组网格）；输入编辑器；GPU UI 框架思路 | 参考，不采用；自己维护 vte 与 winit 的 fork，说明上游满足不了需求 |
-| **herdr** | 跑在现有终端里的 agent 复用器：每个 pane 标 working/blocked/idle，可分离会话 | Rust + ratatui + libghostty-vt + portable-pty | Apache-2.0（2026-07-22 从 AGPL 改过来） | 54,356 · 12/6 | working/blocked/idle 状态检测；NDJSON socket API；把 CLI 当插件 API；TUI 与守护进程分离 | 参考，不采用；进程不能跨重启存活 |
-| **herdr-app / herdr-core** | herdr 2：桌面 App + 后台运行时 `hc`；关窗口后终端继续跑，支持 SSH 机器 | GPUI（gpui-pre 0.3.14 fork）+ gpui-kit + ghostty-sys + QuickJS mods | Apache-2.0 | 3,930 / 1,095 · 12/4、12/6 | 整体架构（守护进程 + 桌面客户端）；它几乎就是「GPUI + libghostty」路线的现成实现 | 参考，不采用（按硬约束不引入代码） |
+| **herdr** | 跑在现有终端里的 agent 复用器：每个 pane 标 working/blocked/idle，可分离会话 | Rust + ratatui + libghostty-vt + portable-pty | Apache-2.0（2026-07-22 从 AGPL 改过来） | 54,356 · 12/6 | 状态检测：进程识别 + 每个 agent 一份屏幕 manifest + hook，`agent explain`；NDJSON socket API；把 CLI 当插件 API；`agent.prompt` 的 wait；多机侧栏 | 参考，不采用；TUI 的 server 重启后进程不保留 |
+| **herdr-app / herdr-core** | herdr 2：桌面 App + 后台运行时 `hc` + 手机 App；终端由 holder 进程托管，core 重启、更新、App 退出都不杀进程 | GPUI（gpui-pre 0.3.14 fork）+ gpui-kit + ghostty-sys + QuickJS mods；core 用 JSON-RPC 2.0 + OpenRPC | Apache-2.0 | 3,930 / 1,095 · 12/4、12/6 | holder 进程架构（印证 ADR-0009）；状态只认 OSC 7501；turn + seen 的跨客户端已读；`--via` 自定义传输；父子终端树 | 参考，不采用（按硬约束不引入代码） |
 | **Orca**（stablyai） | 多 agent、每个任务一个 worktree，带 Diff 批注、编排、手机端 | TypeScript + Electron + xterm.js（WebGL）+ React Native | MIT | 158,614 · 12/6 | worktree 生命周期（后台创建、强制删除、保留未合并分支）；Annotate AI Diff 回传 agent；coordinator/worker 编排与 `worker_done`；Chat UI 与 CLI 互切 | 参考，不采用；它正是要摆脱的 Web 栈；其 `~/.orca/agent-hooks` 可作兼容目标（待验证） |
 | **Ghostty** | 终端；libghostty 是它的核心库 | Zig；macOS 用 Swift/AppKit，Linux 用 GTK | MIT | — | 8 B `Cell = packed struct(u64)`；每页 style/字素/超链接表；PageList；SIMD 解析；程序化绘制框线；CoreText 字体路线；SurfaceView 的 NSTextInputClient | 参考，不采用（不链接 libghostty，按其布局自己实现） |
 | **Alacritty / vte** | Rust 终端；`alacritty_terminal` 是其内核，`vte` 是解析器 | Rust | Apache-2.0（vte：Apache-2.0 / MIT） | — | `grid/resize.rs`（重排）、`storage.rs`、图集与字形缓存；`SYNC_UPDATE_TIMEOUT = 150ms`；`params.rs` 子参数；Cell ≤ 24 B | 参考，不采用；测试期 oracle 是否允许见 [13](13-risks.md) Q4 |
@@ -68,6 +70,7 @@
 ### 2.5 参考项目
 
 - cmux：<https://github.com/manaflow-ai/cmux>；Warp：<https://github.com/warpdotdev/warp>；herdr：<https://github.com/herdrdev/herdr>；herdr-app：<https://github.com/herdrdev/herdr-app>；Orca：<https://github.com/stablyai/orca>，终端文档：<https://www.onorca.dev/docs/terminal>
+- 每会话一个持有进程的思路（[ADR-0009](decisions/ADR-0009-pty-holder-process.md) 的参考，只读）：dtach <https://github.com/crigler/dtach>；shpool <https://github.com/shell-pool/shpool>（许可证与现状待核对）
 - Warp 技术文章：<https://www.warp.dev/blog/how-warp-works>
 - Rex 介绍：<https://flaviocopes.com/rex/>
 
