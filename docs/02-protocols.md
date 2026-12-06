@@ -1,0 +1,226 @@
+# 02 终端协议：OSC 133 / 7501 / 7577、DEC 2026、Kitty 键盘、脱敏
+
+状态：设计。外部协议细节以各自规范为准，规范原文核对日期 2026-12-06（迪拜时间）。OSC 7501/7577 是 Superlogical（Rex）发布的厂商协议，仍在快速修订，**不是 ECMA 或 xterm 标准**（已确认）；实现前必须重读当时的版本。
+
+## 1. OSC 133 语义块
+
+| 序列 | 含义 |
+|---|---|
+| `OSC 133 ; A ST` | 提示符开始 |
+| `OSC 133 ; B ST` | 提示符结束，用户输入开始 |
+| `OSC 133 ; C ST` | 命令输出开始 |
+| `OSC 133 ; D ; <exit> ST` | 命令结束，带退出码 |
+
+来源：FinalTerm / semantic prompts 规范（已确认来源，见 [14](14-references.md)；可选参数以规范为准，待核对）。
+
+Berth 的使用（设计）：
+
+- term-core 在 `RowMeta.semantic` 和 `Cell.semantic` 记录标记；PageList 提供「上一条/下一条命令」跳转和「复制上一条命令的输出」。
+- **只有装了 shell integration 才有标记。** Claude Code、Codex 这类 TUI 自己不发 OSC 133（已确认，原方案审核结论）；Berth 为 zsh / bash / fish / PowerShell 各带一个注入脚本，通过启动参数或 `ZDOTDIR` 一类机制注入（具体注入手法各 shell 不同，待 spike）。
+- TUI 在主屏上反复用光标重绘时，块边界不稳定（已确认）：规则是备用屏不记标记；主屏里 C 到 D 之间发生的光标上移不修改已有标记，只在 D 时封口。
+- OSC 133 A 还有一个用途：触发 OSC 7501 记录的生命周期（第 2 节）。
+
+## 2. OSC 7501：程序状态
+
+规范：<https://www.superlogical.com/rex/docs/build/program-status>，作者博文 <https://mitchellh.com/writing/program-status-osc7501>。核对到的版本是 0.4（2026-10-10，已确认）。
+
+### 2.1 语法（已确认）
+
+```text
+OSC 7501 ; pairs ST        上报
+OSC 7501 ; ? ST            特性探测
+
+pairs := pair (":" pair)*
+pair  := key "=" value
+key   := [a-z]+
+value := [A-Za-z0-9_.,+/=-]*
+```
+
+- `ST` 可以是 `ESC \` 或 `BEL`。值里不含 `:` 和 `;`，所以不需要转义。
+- 格式错误的 pair 跳过，其余照常处理；未知 key 必须忽略；key 重复取最后一个。
+- `msg`、`title` 是 UTF-8 的标准 base64（填充可选），解码后不得含控制字符（U+0000–U+001F、U+007F、U+0080–U+009F）。
+- 超限、base64 解不开、解码后有控制字符：整条报告丢弃，什么都不应用。
+
+### 2.2 记录与状态（已确认）
+
+| 项 | 规则 |
+|---|---|
+| 记录 | 终端为每个 `id` 保存一条记录；每次上报完整替换该记录；无 `id` 是根记录 |
+| `id` | `segment ("/" segment)*`，`segment := [A-Za-z0-9_.+-]{1,32}`；`/` 表示父子关系 |
+| `state` | 必填：`idle`、`working`、`done`、`blocked`、`error`、`clear`；不认识的值整条忽略 |
+| `kind` | 只配 `blocked`：`permission`、`question`、`auth` |
+| `progress` | 0–100，配 `working` 或 `blocked`；缺省表示不确定 |
+| `app` | `[A-Za-z0-9_.+-]{1,32}`，没有 `app` 的记录继承最近祖先的 |
+| `title`、`msg` | base64 UTF-8，单行 |
+| 生命周期 | `working`、`blocked`：进程退出或新 shell 提示符（OSC 133 A）时丢弃；`done`、`error`：这两个事件后依然保留；不需要心跳 |
+| 屏幕无关 | 记录属于终端，不属于屏幕；主/备用屏切换不影响；`RIS` 清空全部，`DECSTR` 不清 |
+| 限制 | 整条序列 ≤ 4096 字节；key ≤ 16 字节；`msg` 编码后 ≤ 2732（解码后 2048）；`title` 编码后 ≤ 256（192）；`app` ≤ 32；`id` 总长 ≤ 128、每段 ≤ 32、深度 ≤ 8；每终端 256 条记录（至少支持 64），超限淘汰最久未更新的 |
+| 特性探测 | 程序发 `OSC 7501 ; ? ST`，终端必须回复 `OSC 7501 ; ? : states=… : kinds=… ST`；程序可紧跟 `CSI c`，先收到 DA1 应答就说明不支持 |
+
+### 2.3 Berth 的实现（设计）
+
+```rust
+pub struct StatusRecord {
+    pub id: RecordId,                 // 空路径 = 根
+    pub state: ProgramState,          // Idle/Working/Done/Blocked/Error
+    pub kind: Option<BlockedKind>,    // Permission/Question/Auth
+    pub progress: Option<u8>,
+    pub app: Option<String>,          // 已应用继承
+    pub title: Option<String>,
+    pub msg: Option<String>,
+    pub updated_at: Instant,
+}
+
+pub struct StatusTable { records: BTreeMap<RecordId, StatusRecord> } // 上限 256，LRU 淘汰
+
+impl StatusTable {
+    pub fn apply_report(&mut self, body: &[u8]) -> ApplyOutcome;   // 整条校验通过才应用
+    pub fn on_prompt_start(&mut self);                              // OSC 133 A：丢 working/blocked
+    pub fn on_process_exit(&mut self);                              // 同上
+    pub fn on_user_seen(&mut self);                                 // 用户回到 pane 并按键：可淡出 done/error
+    pub fn summary(&self) -> PaneStatus;                            // 供侧栏和状态环：取优先级最高的记录
+}
+```
+
+- 聚合优先级（设计）：`blocked` > `error` > `working` > `done` > `idle`。
+- 对终端之外产生的效果（桌面通知、声音）做限速，因为程序可以任意快地改状态（规范要求 SHOULD，已确认）。
+- 状态来源有三层，按可信度从高到低：OSC 7501 → agent 的 hook（Claude Code、Codex 等；hook 配置格式要逐个核对各 agent 文档，待验证；Orca 的 `~/.orca/agent-hooks` 可作为兼容目标，待验证）→ 启发式（进程名、屏幕内容匹配，只作兜底，标明「推测」）。
+
+## 3. OSC 7577：程序恢复（resume）
+
+规范：<https://www.superlogical.com/rex/docs/build/program-resume>，核对到的版本是 0.6（2026-12-01，已确认）。
+
+### 3.1 语法（已确认）
+
+```text
+body := pair (":" pair)* ":mac=" hex64
+ESC ] 7577 ; pid=74877:time=1795543200:argv=bnZpbQ==,LVM=,<...>:mac=9dbb…909b ESC \
+```
+
+| key | 规则 |
+|---|---|
+| `pid` | 必填；拥有者进程（可以不是发送者，包装脚本可代发） |
+| `time` | 必填；Unix 秒 |
+| `argv` | 与 `clear` 二选一；每个元素是 UTF-8 的 base64，用 `,` 连接；第一个元素是裸命令名或绝对路径，裸命令名不得以 `-` 开头；不得含控制字符；不能带环境变量 |
+| `cwd` | 可选；绝对路径的 base64；相对路径拒绝 |
+| `clear` | `1`，删除对应记录 |
+| `need` | 可选；终端必须实现的 key 列表，不认识就整条拒绝 |
+| `mac` | 必填且必须是最后一个 key |
+
+下限：整条序列 ≥ 2048 字节、argv ≥ 64 个元素必须接受；Windows 要求绝对路径和命令名（0.6 修订，已确认）。
+
+### 3.2 校验流程（已确认为规范要求；实现顺序为设计）
+
+**mac 是普通 SHA-256，不是 HMAC**，规范明确这样设计：`mac = hex(SHA-256(body_before_final_":mac=" ‖ ":" ‖ token))`，token 放最后。
+
+```mermaid
+flowchart TD
+  A["收到 OSC 7577"] --> B{"完整收到且未超 parser 上限?"}
+  B -- 否 --> X["忽略，旧记录不动"]
+  B -- 是 --> C["最后一个 key 是 mac?"]
+  C -- 否 --> X
+  C -- 是 --> D["计算 SHA-256(body ‖ ':' ‖ token)，常量时间比较"]
+  D -- 不符 --> X
+  D -- 相符 --> E{"|time - now| ≤ 60 s 且不早于该 pid 上次已接受的 time?"}
+  E -- 否 --> X
+  E -- 是 --> F["严格解析：pair 格式、key 不重复、base64、UTF-8、无控制字符、argv/clear 二选一"]
+  F -- 失败 --> R["拒绝：删除该 owner 的记录"]
+  F -- 通过 --> G["校验 pid：存活、同一用户、控制终端为本 pane PTY 或为其后代；记录进程启动时间防 pid 复用"]
+  G -- 失败 --> R
+  G -- 通过 --> H["写入 SQLite 记录"]
+```
+
+规范语义：mac 或 time 校验失败的报告**完全忽略**，不得因此删除或修改任何记录；严格解析失败才是「拒绝」并删除该 owner 的记录。
+
+### 3.3 token（已确认为规范要求）
+
+- 每个 pane 一个独立 token，daemon 启动时生成、不跨重启复用；长度 22–64 个 `[A-Za-z0-9_-]` 字符；设计：用 OS CSPRNG 生成 32 字节后 base64url 编码（43 字符）。
+- 只通过该 pane 初始程序的环境变量 `OSC7577_TOKEN` 传递；不得在其他任何地方暴露；**不得继承**自己环境里已有的 `OSC7577_TOKEN`（Berth 被嵌套在别的终端里时先清掉）。
+- 威胁模型：防的是不受信文本（`cat` 日志）和远端进程；不防同用户的其他本地进程（可读 `/proc/<pid>/environ`）和 root（规范原文，已确认）。因此程序不得把 token 经 ssh 或容器转发出本机。
+
+### 3.4 恢复执行（设计，依规范 Restoring 与 Threat model 的建议，细节待逐条核对）
+
+1. daemon 重启或 pane 在 daemon 重启后恢复时，对每条记录：校验 `cwd` 存在且为绝对路径，缺失则**不恢复**；
+2. 把 `argv` 作为参数列表直接执行，**不经 shell 拼接**（`$(reboot)`、`a; b` 只是文本）；裸命令名按严格的 PATH 查找；
+3. trust 规则：拒绝 root 用户与 sudo 场景；每条记录只恢复一次；恢复失败不重试；
+4. 用户有意关闭 pane 时丢弃记录；退出应用或重启时保留（规范 SHOULD）；
+5. 存储：SQLite 文件权限 0600（Windows 用仅当前用户的 ACL）；argv 可能含秘密，列为待决项（见 [13](13-risks.md)）。
+
+## 4. DEC 2026 同步输出
+
+- 开始 `CSI ? 2026 h`，结束 `CSI ? 2026 l`，查询 `CSI ? 2026 $ p`（DECRQM）。规范：christianparpart 的 gist（已确认来源，见 [14](14-references.md)）。
+- 超时：Alacritty 的 vte 里 `SYNC_UPDATE_TIMEOUT = 150ms`（已确认），Berth 取 150 ms（设计）。
+- **C/S 架构下必须在 daemon 侧暂停生成 ScreenDelta**，只在客户端渲染层处理不够（已确认，原方案审核结论）：
+
+```rust
+// term-core 内部
+struct SyncState { active_since: Option<Instant> }
+fn take_delta(&mut self, now: Instant) -> Option<ScreenDelta> {
+    if let Some(t0) = self.sync.active_since {
+        if now.duration_since(t0) < SYNC_TIMEOUT { return None; }   // 暂停
+        self.sync.active_since = None;                               // 超时强制结束
+    }
+    self.build_delta()
+}
+```
+
+- 同步期间 PTY 输出照常解析进网格，只是不对外发 delta；结束或超时后一次性发出（可能是整屏）。嵌套 `h` 的语义以规范为准（待核对）。
+
+## 5. Kitty 键盘协议
+
+规范：<https://github.com/kovidgoyal/kitty/blob/master/docs/keyboard-protocol.rst>（已确认；下面的位定义取自该文档的公开描述，实现前对照原文）。
+
+| 项 | 内容 |
+|---|---|
+| 标志位 | 1 = 消歧义；2 = 上报事件类型（按下/重复/释放）；4 = 上报备选键；8 = 所有键都用转义码上报；16 = 附带文本 |
+| 标志栈 | 主屏和备用屏各一个栈；`CSI > flags u` 压栈，`CSI < n u` 弹 n 层，`CSI = flags ; mode u` 修改当前栈顶（mode 1 设置、2 置位、3 清位），`CSI ? u` 查询，终端回复 `CSI ? flags u` |
+| 编码 | `CSI unicode-key-code[:shifted:base] ; modifiers[:event-type] [; text-codepoints] u` |
+| 修饰键 | 上报值 = 1 + 位掩码：shift 1、alt 2、ctrl 4、super 8、hyper 16、meta 32、caps_lock 64、num_lock 128 |
+| 事件类型 | 1 按下、2 重复、3 释放 |
+
+```rust
+bitflags! {
+    pub struct KittyFlags: u8 {
+        const DISAMBIGUATE   = 0b00001;
+        const REPORT_EVENTS  = 0b00010;
+        const REPORT_ALTERNATES = 0b00100;
+        const REPORT_ALL_KEYS = 0b01000;
+        const REPORT_TEXT    = 0b10000;
+    }
+}
+pub struct KeyEvent {
+    pub key: Key,                 // 物理/逻辑键（含功能键）
+    pub mods: Modifiers,
+    pub kind: KeyEventKind,       // Press/Repeat/Release
+    pub text: Option<SmolStr>,    // 输入法未消费且已确定的文本
+    pub shifted: Option<char>, pub base_layout: Option<char>,
+}
+pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> SmallVec<[u8; 16]>;
+```
+
+与输入法的关系（设计）：宿主视图先把按键交给 IME；IME 没消费的才变成 `KeyEvent` 送到 `encode_key`；IME 提交的文本作为 `text` 或普通 UTF-8 写入 PTY（见 [07](07-input-ime-a11y.md)）。Windows 上经 ConPTY 时 Kitty 协议能否原样穿过待验证（见 [03](03-daemon.md)）。
+
+## 6. OSC 52 剪贴板与粘贴安全
+
+- OSC 52 默认只写（程序写系统剪贴板）；读取默认拒绝，可按 pane 加白名单（设计）。写入也限制最大长度并在 UI 提示（待定值）。
+- 粘贴一律 bracketed paste；粘贴内容里的 `ESC [ 201 ~` 要剥掉，防止提前结束（设计）。
+- 多行粘贴到不支持 bracketed paste 的程序时，外壳先提示（设计）。
+
+## 7. 脱敏（redaction）
+
+**不放在解析热路径上。** 原方案「Aho-Corasick + 正则 + 熵检测，流式打 REDACTED 位」被判存疑（已确认）：密钥会跨读取块、跨折行；熵检测对 git SHA 和各种哈希误报高；热路径上会拖慢吞吐。
+
+改成（设计）：只在 **capture、导出、发给 agent** 时，对已完成的**逻辑行**（折行已合并）扫描：
+
+```rust
+pub struct Redactor { literals: AhoCorasick, patterns: Vec<Pattern>, secrets: SecretSet }
+pub struct Span { pub start: usize, pub end: usize, pub rule: RuleId }
+
+impl Redactor {
+    /// 输入是合并后的逻辑行文本；输出需要打码的区间。
+    pub fn scan(&self, line: &str) -> Vec<Span>;
+    pub fn apply(&self, text: &str, mode: RedactMode) -> Cow<'_, str>; // Mask / Hash / Remove
+}
+```
+
+规则层次：① 用户或环境声明的秘密值（精确匹配，来自配置的环境变量名）；② 已知前缀的 token 格式（如 GitHub、AWS 的固定前缀，规则表需要逐条查证再入库，待验证）；③ 熵检测默认关闭，开启时排除 40/64 位十六进制串（git/哈希）。脱敏后的输出标注「已脱敏 N 处」，原始网格不改动。
