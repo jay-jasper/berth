@@ -2,7 +2,7 @@
 
 状态：设计。画布是自绘的，这四件事系统不会替我们做，每个平台都要自己实现客户端接口。这里的 API 名称来自各平台公开文档；标注为「待验证」的是需要 spike 或逐条核对。
 
-自绘 UI 最容易翻车的六处：文本编辑、IME、选区、滚动惯性、高 DPI、无障碍。分工上的对策：多行 Compose 输入、批注框、设置这类真正的文本编辑**一律用 nsh 的 Input**（macOS 是 NSTextView，Linux 是 GtkTextView，Windows 是 nsh 自己的编辑器 + IMM32，已确认），不自己写编辑器；画布里只保留终端必须的部分：IME 预编辑、按 cell 的选区（含矩形选区、双击选词）、惯性滚动、DPI 重建、无障碍文本。
+自绘 UI 最容易翻车的六处：文本编辑、IME、选区、滚动惯性、高 DPI、无障碍。分工上的对策：多行 Compose 输入、批注框、设置这类真正的文本编辑**一律用 nsh 的 Input**（macOS 是 NSTextView，Linux 是 GtkTextView，Windows 是 nsh 自己的编辑器 + IMM32，已确认），不自己写编辑器。给 agent 写长提示的 Compose 框（[09](09-ui-blocks.md) 第 2 节）也是 nsh Input：中文长文本在系统文本控件里编辑，比在终端里经 IME 逐字送进 TUI 稳得多，这也是绕开终端内 IME 边界情况的主要手段。Windows 上 nsh Input 不是系统控件，新版微软拼音走 TSF，所以 P0 要单独验证；不通过时 Windows 改用系统 RichEdit 控件（原生支持 TSF）作退路（[06](06-shell-nsh.md) 第 4 节）。画布里只保留终端必须的部分：IME 预编辑、按 cell 的选区（含矩形选区、双击选词）、惯性滚动、DPI 重建、无障碍文本。
 
 ## 1. 统一的输入模型
 
@@ -22,14 +22,14 @@ pub enum InputEvent {
 pub struct Preedit { pub text: String, pub cursor: Option<(usize, usize)>, pub segments: Vec<PreeditSegment> }
 
 pub trait InputHandler {
-    fn handle(&mut self, ev: InputEvent) -> InputResult;     // 内部：快捷键分发（06 第 6 节）→ 编码 → 写 PTY
+    fn handle(&mut self, ev: InputEvent) -> InputResult;     // 内部：快捷键分发（06 第 6 节）→ 作为 PaneInput 发给 daemon
 }
 ```
 
 规则（设计）：
 
-1. 按键先给 IME。IME 没消费的才构造 `KeyEvent`，再按 Kitty 或 legacy 编码（[02](02-protocols.md) 第 5 节）。
-2. IME 提交的文本作为 `Text` 直接写 UTF-8 到 PTY（不走键盘协议编码，Kitty 的「附带文本」标志开启时才附带）。
+1. 按键先给 IME。IME 没消费的才构造 `KeyEvent`（客户端按平台 API 填好 `shifted`、`base_layout`），查外壳快捷键表，没命中就作为 `PaneInput` 发给 daemon；**编码在 daemon 完成**，按 term-core 里权威的 Kitty / legacy 模式状态（[02](02-protocols.md) 第 5 节、[08](08-protocol-transport.md) 第 3.2 节）。
+2. IME 提交的文本作为 `Text` 发给 daemon，由 daemon 以 UTF-8 写入 PTY（不走键盘协议编码，Kitty 的「附带文本」标志开启时才附带）。
 3. 预编辑串**只在客户端画**，不进 term-core、不进 PTY；画在光标 cell 处，带下划线和选中段高亮。
 4. 候选窗定位用「光标所在 cell 的屏幕矩形」，由宿主视图随每次光标移动、滚动、缩放更新。
 5. 组合期间退格、回车、空格、方向键归输入法；外壳快捷键不触发（终端视图自己做第一道分发，见 [06](06-shell-nsh.md)）。
@@ -46,7 +46,7 @@ pub trait InputHandler {
 
 | 项 | macOS | Windows | Linux |
 |---|---|---|---|
-| 接口 | `NSTextInputClient` | v1（spike 起）：IMM32；P3 换 TSF | `GtkIMMulticontext`（`GtkIMContext`） |
+| 接口 | `NSTextInputClient` | v1（spike 起）：IMM32；P4 换 TSF | `GtkIMMulticontext`（`GtkIMContext`） |
 | 按键进入 | `keyDown:` 先交 `inputContext.handleEvent(_:)`（或 `interpretKeyEvents:`），没被消费再自己编码 | 子 HWND 收 `WM_KEYDOWN`；IME 占用的键 `VK_PROCESSKEY`（nsh 的 Windows 键盘层也据此判断，源码已确认） | `GtkEventControllerKey` 用 `set_im_context` 把按键先过滤给 IM 上下文，未过滤的再自己处理 |
 | 预编辑 | `setMarkedText:selectedRange:replacementRange:`、`unmarkText`、`hasMarkedText`、`markedRange`、`selectedRange` | `WM_IME_STARTCOMPOSITION`、`WM_IME_COMPOSITION`（`GCS_COMPSTR`、`GCS_CURSORPOS`、`GCS_COMPATTR`）、`WM_IME_ENDCOMPOSITION`，用 `ImmGetCompositionStringW` 读取；自绘预编辑时拦截默认的组合窗口 | 信号 `preedit-start`、`preedit-changed`、`preedit-end`；`get_preedit_string` 读取 |
 | 提交 | `insertText:replacementRange:` | `GCS_RESULTSTR`（或 `WM_IME_CHAR`/`WM_CHAR`，注意代理对） | 信号 `commit` |
@@ -98,4 +98,4 @@ pub struct AccessibleSnapshot {
 }
 ```
 
-新输出的播报要合并限流（默认至多每 500 ms 一次，且跳过全屏重绘类变化；值为估算，需用户测试后调整）。阶段：P0 给出最小可读文本（当前行），P3 补齐三平台完整支持（[12](12-roadmap.md)）。
+新输出的播报要合并限流（默认至多每 500 ms 一次，且跳过全屏重绘类变化；值为估算，需用户测试后调整）。阶段：P0 给出最小可读文本（当前行），P3 三平台基础支持（当前行、选区、新输出播报），P4 补齐完整支持（[12](12-roadmap.md)）。

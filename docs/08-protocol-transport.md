@@ -1,29 +1,32 @@
 # 08 协议与传输
 
-状态：设计。同一套协议服务本机客户端、`berth` 命令、远端 daemon（SSH）和将来的手机伴侣端。类型放在 crate `term-proto`，编码用 postcard（选择理由：紧凑、serde 生态；schema 演进靠显式版本号和「只追加」规则，是否换更严格的格式待定）。
+状态：设计。同一套协议服务本机客户端、`berth` 命令、远端 daemon（SSH）和将来的手机伴侣端。类型放在 crate `term-proto`，载荷编码用 prost（protobuf），直接在 Rust 类型上 derive，不写 `.proto`（[ADR-0010](decisions/ADR-0010-protocol-encoding-prost.md)）。
 
 ## 1. 分层
 
 ```mermaid
 flowchart TB
-  A["应用消息：Command / StatePatch / ScreenDelta / ReverseRPC"]
-  B["帧：长度前缀 + 种类 + 载荷（可选 zstd）"]
-  C["传输：UDS / Named Pipe / SSH stdio / QUIC（之后）"]
+  A["应用消息：Command / StatePatch（状态）<br/>PaneInput / PaneResize / ScreenDelta（数据流）/ ReverseRPC"]
+  B["帧：长度前缀 + 种类 + 载荷（prost，可选 zstd）"]
+  C["传输：UDS / Named Pipe / SSH stdio（经 proxy）/ QUIC（之后）"]
   A --> B --> C
 ```
+
+消息分属 [ADR-0008](decisions/ADR-0008-state-layers.md) 的三层：`Command`/`StatePatch` 改变持久或易失状态，占 epoch；`PaneInput`、`PaneResize`、`ScreenDelta`、`Rows` 是数据流，不占 epoch、永不落盘。
 
 ### 1.1 帧格式（设计）
 
 ```text
 +----------+--------+-----------+----------------------+
-| len: u32 | kind:u8| flags: u8 | payload (postcard)   |   len 不含自身，小端
+| len: u32 | kind:u8| flags: u8 | payload (prost)      |   len 不含自身，小端
 +----------+--------+-----------+----------------------+
 flags: bit0 = zstd 压缩；其余保留
 kind : 0 Hello 1 HelloAck 2 Command 3 Ack/Rejected 4 StatePatch 5 Snapshot
        6 ScreenDelta 7 ScreenSnapshot 8 FetchRows 9 Rows 10 ReverseReq 11 ReverseResp 12 Ping/Pong 13 Bye
+       14 PaneInput 15 PaneResize 16 Subscribe/Unsubscribe
 ```
 
-单帧上限默认 16 MiB（设计值）；超限断开。本机连接不压缩，远端连接默认对大于 512 字节的载荷压缩（阈值为估算，待基准）。
+单帧上限默认 16 MiB（设计值）；超限断开。本机连接不压缩，远端连接默认对大于 512 字节的载荷压缩（阈值为估算，待基准）。未知的 `kind` 跳过整帧并记日志。
 
 ## 2. 握手与版本
 
@@ -31,10 +34,11 @@ kind : 0 Hello 1 HelloAck 2 Command 3 Ack/Rejected 4 StatePatch 5 Snapshot
 pub struct Hello {
     pub proto_version: u16,          // 主版本不同直接拒绝；次版本差异靠 caps 协商
     pub client_id: ClientId,         // 客户端持久 id
-    pub last_epoch: Option<Epoch>,   // 03：重连补丁或快照
+    pub resume: Option<(DaemonInstanceId, Epoch)>, // 03：实例相同才可能回放补丁，否则发 Snapshot
     pub caps: ClientCaps,            // 见下
-    pub auth: Option<AuthToken>,     // 远端用；本机靠 OS 对端凭据（03 第 6 节）
+    pub auth: Option<AuthToken>,     // 预留；本机靠 OS 对端凭据（03 第 6 节），远端靠 SSH
 }
+pub struct HelloAck { pub instance: DaemonInstanceId, pub daemon_version: String, /* … */ }
 pub struct ClientCaps {
     pub platform: Platform,          // MacOs / Linux / Windows / Mobile
     pub max_fps: u16,                // 显示器节奏提示
@@ -48,25 +52,65 @@ pub struct ClientCaps {
 
 ```rust
 pub struct CommandEnvelope { pub cmd_id: u64, pub base_epoch: Epoch, pub cmd: Command }
-pub enum Command {
+pub enum Command {                                           // prost oneof；标签只增不减
     SplitPane { target: PaneId, dir: SplitDir, spawn: SpawnRequest },
     ClosePane { pane: PaneId, reap_grace_ms: u32 },
-    FocusPane { window: WindowId, pane: PaneId },
-    ResizeLayout { window: WindowId, node: NodeId, ratio: f32 },
+    FocusPane { window: WindowId, pane: PaneId },            // 易失
+    ResizeLayout { window: WindowId, node: NodeId, ratio: f32, commit: bool }, // 拖动中 commit=false（易失），松手 true（持久）
     SetTitle { pane: PaneId, title: String },
     NewWorktree { repo: RepoId, branch: String, base: Option<String> },
     RemoveWorktree { wt: WorktreeId, force: bool },
-    SendInput { pane: PaneId, data: Bytes },                 // 已编码的字节（键盘编码在客户端完成）
-    PasteText { pane: PaneId, text: String },                // daemon 按该 pane 的 2004 模式封装
-    PtyResize { pane: PaneId, size: GridSize },              // 仅尺寸所有者可发（第 6 节）
     StartTurn { wt: WorktreeId },                            // 手动标记（04）
     RevertHunk { wt: WorktreeId, hunk: HunkId },
-    // …（只追加，不改已有变体的编号）
+    ClaimSizeOwner { pane: PaneId, mode: ClaimMode },        // 第 6 节；Take 立即接管，Request 排队
+    // 注意力（16，易失）
+    AnswerFeed { id: FeedId, decision: FeedDecision },       // 第一个回答生效，其余返回 Rejected{AlreadyAnswered}
+    MarkRead { pane: PaneId }, MarkUnread { pane: PaneId },
+    // 元数据（易失，带 TTL；调用方校验见 03 第 6 节）
+    SetPaneMeta { pane: PaneId, key: String, value: MetaValue, ttl_s: Option<u32> }, // 每 pane ≤ 32 个 key
+    SetWorktreeStatus { wt: WorktreeId, status: WorkStatus, comment: Option<String> }, // todo/in-progress/in-review/completed
+    // 布局（持久，ADR-0016）
+    ApplyLayout { window: WindowId, template: LayoutTemplate },
+    UndoClose { item: ClosedItemId },                        // 关闭后保留期内恢复（03 第 4.2 节）
 }
 pub enum CommandReply { Ack { cmd_id: u64, epoch: Epoch }, Rejected { cmd_id: u64, reason: Reason, epoch: Epoch } }
+// Reason 含 Unsupported：daemon 解出未知的 Command 变体（oneof 为 None）时返回
 ```
 
-### 3.2 StatePatch（daemon → 所有客户端，状态变化）
+### 3.2 数据流：输入与尺寸（客户端 → daemon）
+
+客户端**只发语义事件，不发编码后的字节**。键盘、鼠标、粘贴的编码由 daemon 按 term-core 里权威的模式状态完成（Kitty 标志栈、应用光标键、bracketed paste、鼠标模式、win32-input-mode），避免客户端镜像过期造成编码错误。
+
+```rust
+pub struct PaneInput { pub pane: PaneId, pub ev: InputEvent }
+pub enum InputEvent {
+    Key(KeyEvent),          // 未被 IME 消费的按键；shifted/base_layout 由客户端按平台 API 填好（02 第 5 节）
+    Text(String),           // IME 提交或普通文本
+    Paste { text: String, submit: Submit }, // daemon 按该 pane 的 2004 模式封装并剥掉 ESC [ 201 ~；见下
+    Mouse(MouseEvent),      // cell 坐标；是否上报由 daemon 按鼠标模式决定
+    Focus(bool),            // 模式 1004 开时写 CSI I / CSI O
+    Raw(Bytes),             // 仅 CLI `--raw` 与测试使用
+}
+pub struct PaneResize { pub pane: PaneId, pub size: GridSize }   // 仅尺寸所有者可发（第 6 节）
+```
+
+- **原子提交**（参考 Rex `rex send --submit`、Orca 的批注回传，均已确认）：
+
+  ```rust
+  pub enum Submit {
+      No,                                   // 只放进输入框
+      Enter,                                // 粘贴后紧跟回车，作为一次不可分割的输入
+      WhenIdle { timeout_ms: u32 },         // 先等该 pane 的 agent 进入 idle/done，再粘贴并回车；超时返回 Rejected{NotIdle}
+  }
+  ```
+
+  - agent 处于 `blocked` 时，`Enter` 与 `WhenIdle` 都返回 `Rejected { AgentBlocked }`，避免把文本当作对权限提示的回答（参考 herdr `agent_blocked`）。
+  - 批注回传（[09](09-ui-blocks.md) 第 3.1 节）、`berth pane send --submit`、`berth pane prompt --wait`（[10](10-agent-cli.md)）都走这条路径。
+- 客户端仍然负责：外壳快捷键分发（必须在发出前完成，[06](06-shell-nsh.md)）、IME 预编辑（只在客户端画）、键盘布局信息。
+- 客户端收到的 `DeltaOp::Mode` 模式镜像只用于界面判断（鼠标拖动是本地选区还是上报、备用屏下滚轮怎么转换），不参与编码；镜像过期最多导致一次点击走错方向。
+- 延迟不变：按键本来就要经过 daemon。
+
+### 3.3 StatePatch（daemon → 所有客户端，状态变化）
 
 ```rust
 pub struct StatePatch { pub from: Epoch, pub to: Epoch, pub ops: Vec<StateOp> }
@@ -74,45 +118,67 @@ pub enum StateOp {
     PaneAdded(Pane), PaneRemoved(PaneId), PaneUpdated { pane: PaneId, fields: PaneFields },
     LayoutChanged { window: WindowId, layout: LayoutTree },
     WorktreeAdded(Worktree), WorktreeUpdated { wt: WorktreeId, fields: WorktreeFields }, WorktreeRemoved(WorktreeId),
-    StatusChanged { pane: PaneId, status: PaneStatus },       // 02：OSC 7501 聚合结果
+    StatusChanged { pane: PaneId, status: PaneStatus },       // 02、16：状态、来源、turn/seen_turn、待处理 Feed 数（易失）
+    AttentionAdded(AttentionItem), AttentionRead(AttentionId),// 16：收件箱
+    FeedOpened(FeedRequest), FeedClosed { id: FeedId, outcome: FeedOutcome },
+    MetaChanged { pane: PaneId, key: String, value: Option<MetaValue> },
+    PortsChanged { pane: PaneId, ports: Vec<ListenPort> },    // 03 第 5.4 节
     SettingsChanged(SettingsPatch),
 }
+// 客户端遇到未知 StateOp：跳过并记日志
 ```
 
-### 3.3 ScreenDelta（daemon → 订阅了该 pane 的客户端，屏幕内容）
+### 3.4 ScreenDelta（daemon → 订阅了该 pane 的客户端，屏幕内容）
 
-屏幕不进 `State`，不占 epoch。每个 pane 有独立的 `pane_seq`。
+屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。
 
 ```rust
 pub struct ScreenDelta {
     pub pane: PaneId,
-    pub seq: u64,                    // 连续；客户端发现跳号就请求 ScreenSnapshot
+    pub seq: u64,                        // 连续；客户端发现跳号就请求 ScreenSnapshot
     pub size: GridSize,
+    pub styles: Vec<(StyleId, Style)>,   // 本订阅字典的新条目，先于使用下发
+    pub links: Vec<(LinkId, LinkDef)>,   // 同上；LinkDef = URI（≤ 2048 字节）+ 可选 id 参数
     pub ops: Vec<DeltaOp>,
-    pub styles: Vec<(StyleId, Style)>,  // 新出现的样式定义；StyleId 在 pane 生命周期内稳定（与页内 id 无关）
 }
 pub enum DeltaOp {
     ScrollRegion { top: u16, bottom: u16, lines: i16 },      // 负数向下
     Rows(Vec<RowPatch>),
     Cursor { x: u16, y: u16, shape: CursorShape, visible: bool },
-    Mode(ModeSnapshot),               // 与渲染、输入编码有关的模式：鼠标、bracketed paste、kitty 标志、alt screen…
+    Mode(ModeSnapshot),               // 仅供界面判断：鼠标、bracketed paste、alt screen…
     Title(String),
     Bell,
     SemanticMarks(Vec<(u16 /*row*/, RowSemantic)>),
 }
-pub struct RowPatch { pub y: u16, pub runs: Vec<Run> }
-pub struct Run { pub x: u16, pub text: CompactString, pub style: StyleId, pub width_flags: RunWidth, pub link: Option<LinkId> }
+/// 整行替换：幂等，丢一个、重复一个都容易处理。
+pub struct RowPatch { pub y: u16, pub wrapped: bool, pub runs: Vec<Run>, pub trailing_spacer: bool }
+pub struct Run {
+    pub x: u16,
+    pub text: CompactString,
+    pub style: StyleId,
+    pub link: Option<LinkId>,
+    pub layout: RunLayout,
+}
+pub enum RunLayout {
+    Narrow,                    // 每个 char 占 1 格：ASCII 与多数文本的快路径
+    Clusters(Vec<Cluster>),    // 显式的字素簇边界与格宽
+}
+pub struct Cluster { pub bytes: u8, pub cells: u8 }   // cells ∈ {1, 2}；宽字符尾部占位格由 cells = 2 隐含
 ```
 
+- **宽度由 daemon 决定。** 客户端不自己切分字素、不查宽度表，只负责字体回退和塑形，网格位置照搬 daemon 给的结果。这样 Mode 2027、模糊宽度设置、VS16、ZWJ，以及两端 Unicode 版本不同（远端 daemon 可能较旧）都不会造成错位。
+- `wrapped` 让客户端复制时能把折行拼回逻辑行；`trailing_spacer` 表示行尾因放不下宽字符而留下的占位格。
+- **字典有上限**（默认样式 4096 条、链接 1024 条，估算值）。满了就发一次 `ScreenSnapshot`，字典清零重建；`ScreenSnapshot` 本身也清零字典。ID 只在本订阅内有效，与 term-core 的页内 id 无关。
 - 编码粒度是「行内的文本 + 样式 run」，不是逐 cell：与 mosh 的状态同步同类思路（参考 `terminaldisplay.cc`，只读）。
-- 客户端只镜像可见区域（`RenderGrid`）；滚动历史用 `FetchRows { pane, from_abs_row, count }` 按需拉取，回 `Rows`。
+- 客户端只镜像可见区域（`RenderGrid`）；滚动历史用 `FetchRows { pane, from_abs_row, count }` 按需拉取，回 `Rows`（同样的 `RowPatch` 编码）。
 - 同步输出（DEC 2026）期间不发 delta，结束或 150 ms 超时后发（[02](02-protocols.md)）。
+- 客户端遇到未知 `DeltaOp`：请求一次 `ScreenSnapshot`，避免屏幕不一致。
 
-**流量估算（估算，不是承诺）**：视口 50×200、每帧整屏滚动时，按文本 + 样式 run 编码约 10 KB/帧，60 Hz 约 600 KB/s，zstd 压缩后估计 100–200 KB/s。所以「远端刷屏时流量恒定几十 KB/s」不成立；流量有上限但到不了那个量级。对策：学 mosh 做**自适应帧率**，按链路 RTT 与排队情况降低 delta 生成频率（远端默认上限 30 fps，设计）。
+**流量估算（估算，不是承诺）**：视口 50×200、每帧整屏滚动时，按文本 + 样式 run 编码约 10 KB/帧，60 Hz 约 600 KB/s，zstd 压缩后估计 100–200 KB/s。所以「远端刷屏时流量恒定几十 KB/s」不成立。对策：学 mosh 做**自适应帧率**，按链路 RTT 与排队情况降低 delta 生成频率（远端默认上限 30 fps，设计）。
 
-**背压**：daemon 对每个客户端每个 pane 维护「未确认字节」；超过阈值时丢弃中间 delta，改发一次 `ScreenSnapshot`（最新屏幕），慢客户端永远追得上最新状态而不会积压（设计）。
+**背压**：daemon 对每个订阅维护「未确认字节」；超过阈值时丢弃中间 delta，改发一次 `ScreenSnapshot`（最新屏幕），慢客户端永远追得上最新状态而不会积压（设计）。
 
-### 3.4 ReverseRPC（daemon → 客户端的请求，需要客户端回应）
+### 3.5 ReverseRPC（daemon → 客户端的请求，需要客户端回应）
 
 用于「只有客户端才能做」的事：
 
@@ -120,26 +186,48 @@ pub struct Run { pub x: u16, pub text: CompactString, pub style: StyleId, pub wi
 pub enum ReverseReq {
     ReadClipboard { pane: PaneId, kind: ClipboardKind },     // OSC 52 读（默认拒绝，需用户确认）
     WriteClipboard { pane: PaneId, kind: ClipboardKind, data: Bytes },
-    ConfirmResume { record: ResumeRecordId, argv_display: String },   // OSC 7577 恢复前确认（02）
+    ConfirmResume { records: Vec<ResumeRecordSummary> },     // OSC 7577：机器重启后一次性列出待恢复记录（02）
     RequestPermission { chat: ChatId, req: PermissionRequest },       // ACP session/request_permission（03）
     ShowNotification(Notification),
     OpenUrl(String), PickFile(PickSpec),
 }
-pub enum ReverseResp { Clipboard(Bytes), Confirmed(bool), Permission(PermissionDecision), Done, Failed(String) }
+pub enum ReverseResp { Clipboard(Bytes), Confirmed(bool), ResumeDecision(Vec<(ResumeRecordId, bool)>), Permission(PermissionDecision), Done, Failed(String) }
 ```
 
-多个客户端同时在线时，ReverseRPC 发给「该 pane 的活跃客户端」，超时（默认 30 s，设计）则按保守默认处理（拒绝）。
+多个客户端同时在线时，ReverseRPC 发给「该 pane 的活跃客户端」，超时（默认 30 s，设计）则按保守默认处理（拒绝）。例外：`ConfirmResume` 不因超时丢弃记录，记录保持「待恢复」直到用户确认或手动丢弃（[02](02-protocols.md) 第 3.4 节）。
 
 ## 4. 传输
 
 | 传输 | 用途 | 细节（设计） |
 |---|---|---|
-| UDS | macOS、Linux 本机 | 路径放在 0700 目录（macOS）或 `$XDG_RUNTIME_DIR`（Linux）；`getpeereid` / `SO_PEERCRED` 校验 uid |
+| UDS | macOS、Linux 本机 | 路径放在 0700 目录（macOS）或 `$XDG_RUNTIME_DIR`（Linux）；`getpeereid` / `SO_PEERCRED` 校验 uid 并取 pid |
 | Named Pipe | Windows 本机 | 名字带用户 SID；DACL 只给当前用户；`PIPE_REJECT_REMOTE_CLIENTS`；首个实例 `FILE_FLAG_FIRST_PIPE_INSTANCE`；tokio `named_pipe` 模块 |
-| SSH stdio | 远端 daemon | 客户端 `ssh host berthd --stdio`，帧走 stdin/stdout；认证和加密由 SSH 承担。**远端 server 自己没有鉴权**，所以不开放裸 TCP（Rex 的远程 server 目前也是靠 SSH 或 Tailscale，已确认，见 [14](14-references.md)） |
+| SSH stdio（经 proxy） | 远端 daemon | 见 4.1 |
 | QUIC | 手机伴侣端、弱网（之后，首版不做） | 库待选；连接迁移与 0-RTT 的安全影响单独评估 |
 
-**本机不用共享内存环形缓冲**：首版属于过度设计，本机 UDS 的带宽比增量帧需要的高好几个数量级（已确认，原方案审核结论）。
+**本机不用共享内存环形缓冲**：首版属于过度设计，本机 UDS 的带宽比增量帧需要的高好几个数量级（设计判断）。
+
+### 4.1 远端：proxy 模式
+
+- 客户端执行 `ssh host berth daemon proxy --stdio`。proxy 不持有状态，只做帧转发：远端已有 daemon 就连它的 UDS / Named Pipe，没有就先拉起一个，再转发。
+- SSH 断开时 proxy 跟着退出，远端 daemon 和各 `berth-pty` 照常运行；重连走第 2 节的 `(instance, epoch)` 追平。
+- 认证和加密由 SSH 承担。**远端 server 自己没有鉴权**，所以不开放裸 TCP（Rex 的远程 server 目前也是靠 SSH 或 Tailscale，已确认，见 [14](14-references.md)）。
+- 远端保活（设计）：有 systemd 时，`KillUserProcesses` 或用户 systemd 实例停止会清掉用户进程，因此把 daemon 作为 `systemd-run --user` 单元启动，并要求开启 linger（`loginctl enable-linger`；多数发行版的 polkit 默认允许用户为自己开启，待验证）；没有 systemd 时用 `setsid` 脱离会话。`berth doctor` 检测这一项并提示。
+- 远端安装：v1 由用户在远端手动安装，严格检查版本（主版本不同拒绝并提示升级）；P4 再做客户端自动上传同版本 `berthd` 到 `~/.local/share/berth/bin/<版本>/`。
+
+- 自定义传输（参考 herdr `--via`，已确认）：远端条目可以指定任意命令作为传输，例如 `--via 'fly ssh console -C "berth daemon proxy --stdio"'`、WSL、沙箱的 helper；该命令的 stdin/stdout 即帧通道。
+- 认证失败的重连退避（参考 herdr）：2 分钟、5 分钟，之后每 10 分钟一次，避免触发 fail2ban；普通断线按 1、2、4…最长 60 s 的指数退避。
+- 便利功能（P4，参考 Rex，已确认）：经同一连接复制文件（`berth cp`，原子写入）、端口转发（`berth forward`，可直接指定 pane，自动找到其中程序监听的端口，[03](03-daemon.md) 第 5.4 节）。
+
+### 4.2 一个客户端连多个 daemon
+
+- 客户端可同时连本机 daemon 和若干远端 daemon。客户端内部的所有 ID 带 `DaemonId` 前缀（daemon 的稳定标识 + 主机名），避免冲突。
+- 只有可见的 pane 订阅屏幕（`Subscribe`）；其他 daemon 只同步状态（`StatePatch`），流量与 pane 总数无关（参考 herdr 多机侧栏「只有选中的机器推送屏幕」，已确认）。每个 daemon 独立重连，断线时侧栏显示缓存状态（变暗）并禁止输入。
+- 布局树存在 daemon 里，所以 **v1 一棵分屏树只属于一个 daemon**；侧栏汇总所有已连接 daemon 的 worktree，每项标明本机或哪台远端。跨 daemon 混排分屏留到以后。
+
+### 4.3 事件流
+
+`berth events` 与客户端订阅共用同一套事件（`StatePatch` 的 op 加上数据流里的退出、端口等）：每条带单调的 `seq`；订阅方落后超过阈值（默认 8 MiB 未消费）时 daemon 断开该订阅，客户端重新订阅并用一次 `Snapshot` 对账（参考 Rex 与 herdr 的做法，已确认）。
 
 ## 5. 连接生命周期
 
@@ -150,7 +238,7 @@ stateDiagram-v2
   Handshaking --> Syncing: HelloAck（补丁或 Snapshot）
   Syncing --> Live: 已追平 epoch，订阅 pane 的 ScreenSnapshot 已收到
   Live --> Reconnecting: 断线 / Ping 超时
-  Reconnecting --> Handshaking: 重连（带 last_epoch）
+  Reconnecting --> Handshaking: 重连（带 instance + last_epoch）
   Live --> [*]: Bye
 ```
 
@@ -177,13 +265,17 @@ pub enum ObserverView {
 
 规则：
 
-1. 只有 `size_owner` 能发 `PtyResize`；owner 切换（用户在另一台设备开始输入）时 daemon 用新 owner 的尺寸 resize，并通知其他客户端。
+1. 只有 `size_owner` 能发 `PaneResize`；owner 切换（用户在另一台设备开始输入，`ClaimSizeOwner`）时 daemon 用新 owner 的尺寸 resize，并通知其他客户端。切换加 1 s 的滞后（设计），避免两端交替输入时 PTY 尺寸来回抖动。`ClaimMode::Take` 立即接管；`Request` 进入队列，当前 owner 断开或空闲后移交；原 owner 重连后收回（参考 Rex 的 block 所有权，已确认）。
 2. **观察端重排只对主屏的普通行有效**（`ObserverView::Reflow` 仅当 pane 在主屏且未处于鼠标上报/应用光标键等 TUI 模式时可用）。
-3. **「观察端靠软换行独立重排，彻底消除 tmux 黑边」不成立**（已确认，原方案审核「错」）：Claude Code、Codex、Neovim 这类按 PTY 宽度布局的 TUI 没法重排，观察端只能裁剪或缩放。文档与 UI 文案都不承诺能重排 TUI。
+3. **「观察端靠软换行独立重排，彻底消除 tmux 黑边」不成立**（已确认）：Claude Code、Codex、Neovim 这类按 PTY 宽度布局的 TUI 没法重排，观察端只能裁剪或缩放。文档与 UI 文案都不承诺能重排 TUI。
 4. 手机端（窄屏）默认 `Scale` 或 `Crop`；需要读 agent 输出的场景用「文本视图」（对 capture 后的逻辑行重排，非实时、只读，设计）。
+5. `berth attach`（[10](10-agent-cli.md)）不走本协议的屏幕同步：它直接透传 `berth-pty` 的原始字节，同一 pane 同时只能有一个 attach 端，attach 时 daemon 把尺寸所有权交给它并抖动一次尺寸触发重绘。
 
 ## 7. 兼容性与演进
 
-- 规则：变体编号只追加，不改不删；新增字段放在结构体末尾并带 `#[serde(default)]`（是否能与 postcard 的位置式编码安全配合待验证，必要时每个消息自带长度前缀的扩展区）。
-- 主版本不同拒绝连接并给出升级提示；远端 daemon 与本机客户端版本不一致时按 `caps` 降级。
-- 协议类型有序列化往返的属性测试和黄金字节样本测试（[11](11-testing-perf.md)）。
+规则见 [ADR-0010](decisions/ADR-0010-protocol-encoding-prost.md)：
+
+- 每个字段、每个 oneof 变体有 prost 标签号；**标签号只增不减、永不复用**；删除字段时把标签号记为 reserved。
+- 旧版收到新字段：忽略。新版收到旧消息：缺失字段取默认值。未知变体：`Command` 回 `Rejected { Unsupported }`，未知 `StateOp` 跳过，未知 `DeltaOp` 请求 `ScreenSnapshot`。
+- 主版本不同拒绝连接并给出升级提示；远端 daemon 与本机客户端次版本不一致时按 `caps` 降级。
+- 测试：schema 快照测试（导出全部消息的标签表与仓库基准比对，只允许新增）、黄金字节样本测试（旧版本编码的样本新版必须能解）、编解码往返的属性测试（[11](11-testing-perf.md)）。

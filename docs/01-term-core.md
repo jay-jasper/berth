@@ -43,8 +43,12 @@ pub trait TermEngine: Send {
     fn encode_paste(&self, text: &str) -> Vec<u8>; // 按 bracketed paste 模式
     fn mode(&self, m: ModeId) -> ModeState;
     fn scrollback_stats(&self) -> ScrollbackStats;
+    /// P3：序列化成检查点，daemon 重启后配合 berth-pty 的字节缓冲重放恢复（ADR-0009）。
+    fn checkpoint(&self) -> Checkpoint;
 }
 ```
+
+`encode_*` 只在 daemon 里调用：客户端发送语义输入事件，由 daemon 按这里的权威模式状态编码后写入 PTY（[08](08-protocol-transport.md) 第 3.2 节）。字素切分与格宽也只在这里决定，`ScreenDelta` 显式携带结果，客户端不重算（[08](08-protocol-transport.md) 第 3.4 节）。
 
 ## 2. 字节入口与解析器
 
@@ -238,12 +242,12 @@ pub struct ColdPage {
 ### 4.3 Screen 与 alt screen
 
 - `Terminal` 持有 `primary: Screen` 和 `alt: Screen`；模式 1049 / 1047 / 47 切换，1049 同时保存/恢复光标（设计，行为按 xterm 手册，待 esctest2 校验）。
-- 备用屏：没有滚动历史、不记 OSC 133、不重排（已确认为设计共识，原方案审核「对」）。
+- 备用屏：没有滚动历史、不记 OSC 133、不重排（设计；与 xterm 备用屏的通行行为一致，待 esctest2 校验）。
 - 光标状态（位置、样式、属性、charset、origin、wrap pending）在每个 Screen 内保存。
 
 ## 5. 重排（reflow）
 
-只对主屏的普通行有效；Claude Code、Codex、Neovim 这类按 PTY 宽度布局的全屏 TUI 无法重排（已确认，原方案审核「错」的结论），见 [08](08-protocol-transport.md) 的尺寸协商。
+只对主屏的普通行有效；Claude Code、Codex、Neovim 这类按 PTY 宽度布局的全屏 TUI 无法重排（原理性结论：这些程序自己按 PTY 宽度定位光标绘制，终端拿到的不是可重排的文本流），见 [08](08-protocol-transport.md) 的尺寸协商。
 
 算法（设计，参考 Alacritty `grid/resize.rs` 的思路，不引入代码）：
 
@@ -258,12 +262,12 @@ flowchart TD
   G --> H["可见窗口立即完成；更早的滚动页在后台分块重排，用 generation 号保证翻页时看到一致内容"]
 ```
 
-边界：`wrap pending` 状态的光标、OSC 8 超链接跨行、OSC 133 行标记随逻辑行移动。后台重排属于 P3 内容；P1 先全量同步重排并限制最大耗时（估算，需测）。
+边界：`wrap pending` 状态的光标、OSC 8 超链接跨行、OSC 133 行标记随逻辑行移动。重排整体在 P3（[12](12-roadmap.md)）：先做全量同步重排并限制最大耗时（估算，需测），后台分块重排之后再做。
 
 ## 6. Unicode：宽度、字素与 Mode 2027
 
 - 自己从 UCD 生成宽度表和字素断点表，并**锁定 Unicode 版本**；具体版本号在落地时由 ADR 记录（待定）。生成器放在 `term-core/tools/gen-unicode`，生成物入库并有测试保证可复现（设计）。
-- 默认按保守的 wcwidth 兼容宽度计算。程序打开 Mode 2027（`CSI ? 2027 h`）后才按字素簇计算宽度，规范见 contour 的 terminal-unicode-core（已确认来源）。原因：程序算宽度用的是它自己的 libc 或 Node `string-width`，一律锚定最新 Unicode 反而可能和老程序对不上（已确认为原方案审核的补充结论）。
+- 默认按保守的 wcwidth 兼容宽度计算。程序打开 Mode 2027（`CSI ? 2027 h`）后才按字素簇计算宽度，规范见 contour 的 terminal-unicode-core（已确认来源）。原因：程序算宽度用的是它自己的 libc 或 Node `string-width`，一律锚定最新 Unicode 反而可能和老程序对不上（设计判断）。
 - emoji 变体选择符（VS15/VS16）、ZWJ 序列、区域指示符、组合字符都在字素簇规则内处理；单独处理 VS16 把窄 emoji 变宽的情形（待 spike 对照主流终端）。
 - 模糊宽度（East Asian Ambiguous）：设置项，默认窄。
 
@@ -284,7 +288,7 @@ DECSET/DECRST 全表由 `modes.rs` 的静态表驱动，附 DECRQM（`CSI ? Pm $
 
 ## 8. 协议清单
 
-**必须在 P2 前完成**（原方案缺项，已确认：agent CLI 启动时会探测它们，答错会降级或显示异常）：
+**必须在 P2 完成**（初稿缺项。agent CLI 启动时会探测它们、答错会降级或显示异常，这一点待 P0 信号调研的录制确认，见 [15](15-agent-signals.md)）：
 
 | 类别 | 内容 |
 |---|---|
@@ -292,8 +296,8 @@ DECSET/DECRST 全表由 `modes.rs` 的静态表驱动，附 DECRQM（`CSI ? Pm $
 | 键盘 | legacy 编码；Kitty 键盘协议（CSI u，标志栈 push/pop/query），见 [02](02-protocols.md) |
 | 鼠标 | X10/1000/1002/1003，SGR 1006 |
 | 剪贴板 | OSC 52：默认只写不读；读需要用户确认或白名单 |
-| 通知 | OSC 9、OSC 777；OSC 99（cmux 用，待验证是否纳入） |
-| 超链接 | OSC 8 |
+| 通知 | OSC 9、OSC 777、OSC 99（Kitty 通知协议，支持 subtitle 与通知 ID；cmux 三者都处理，已确认）；解析结果交给 daemon 的统一通知管线，按不可信文本处理（[16](16-attention.md) 第 4 节） |
+| 超链接 | OSC 8（URI ≤ 2048 字节；打开时的协议白名单见 [02](02-protocols.md) 第 6 节） |
 | 语义块 | OSC 133 A/B/C/D（见 [02](02-protocols.md)） |
 | agent 协议 | OSC 7501（状态）、OSC 7577（resume） |
 | 标题与 cwd | OSC 0/2、OSC 7 |
@@ -302,7 +306,7 @@ DECSET/DECRST 全表由 `modes.rs` 的静态表驱动，附 DECRQM（`CSI ? Pm $
 
 ## 9. 脏行与 ScreenDelta
 
-每行有脏位；按帧（daemon 侧节流，默认与客户端显示节奏解耦，见 [08](08-protocol-transport.md)）生成增量：滚动用单独的操作编码（`ScrollRegion { top, bottom, n }`），其余是行补丁。参考 mosh 的状态同步思路（`src/terminal/terminaldisplay.cc`，已确认存在，只读）。DEC 2026 同步期间不产出 delta，超时 150 ms 强制恢复。
+每行有脏位；按帧（daemon 侧节流，默认与客户端显示节奏解耦，见 [08](08-protocol-transport.md)）生成增量：滚动用单独的操作编码（`ScrollRegion { top, bottom, n }`），其余是整行替换的行补丁，带显式的字素簇格宽（`RunLayout`）和按订阅的样式、超链接字典（[08](08-protocol-transport.md) 第 3.4 节）。参考 mosh 的状态同步思路（`src/terminal/terminaldisplay.cc`，已确认存在，只读）。DEC 2026 同步期间不产出 delta，超时 150 ms 强制恢复。
 
 ## 10. 与测试的关系
 

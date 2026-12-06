@@ -1,32 +1,35 @@
 # 12 路线图、验收与工期
 
-状态：设计。**所有工期都是估算。** 基准团队：2 人全职、三平台同时推进；1 人约乘 1.6，3 人约乘 0.8（估算）。「尚无代码」，下面的数字没有任何实测支撑，P0 之后用实测重估。
+状态：设计。**所有工期都是估算。** 基准团队：2 人全职、三平台同时推进；P1 起其中 1 人主要做 term-core。「尚无代码」，下面的数字没有任何实测支撑，P0 之后用实测重估。路线图按「价值先行」安排（[ADR-0012](decisions/ADR-0012-passthrough-attach-value-first.md)）：先让差异化闭环能自用，再让自研终端取代过渡方案。
 
 ## 1. 阶段总览
 
 ```mermaid
 flowchart LR
-  P0["P0 三平台 spike<br/>4–6 周"] --> P1["P1 term-core v0<br/>8–12 周"] --> P2["P2 agent 级兼容<br/>10–14 周"] --> P3["P3 产品 MVP<br/>10–14 周"] --> L["之后<br/>按需"]
+  P0["P0 三平台 spike<br/>5–7 周"] --> P1["P1 无界面闭环<br/>10–12 周<br/>开始自用"] --> P2["P2 自研终端可日用<br/>14–18 周"] --> P3["P3 产品 MVP<br/>17–24 周"] --> P4["P4<br/>按需"]
 ```
 
 | 阶段 | 周期（估算） | 交付 | 验收标准 |
 |---|---|---|---|
-| **P0 三平台 spike** | 4–6 周 | nsh 的 Rust 外壳（窗口、侧栏、两栏分屏）+ `term.surface` 组件的三套宿主：macOS NSView + CAMetalLayer、Windows 子 HWND、Linux GtkWidget + dmabuf 纹理；同一个 wgpu 渲染器画 200×60 网格；接真实 PTY（Unix 用 openpty，Windows 用随包 ConPTY）跑 zsh 和 pwsh（只需最小解析）；三平台 IME 打通；3-OS CI 跑起来 | 见第 2 节三平台清单，全部通过才进 P1；某个平台不通过就启用它的替代方案并重估工期 |
-| **P1 term-core v0** | 8–12 周 | 完整解析器（含 `:` 子参数）、8 字节 Cell 与旁路表、PageList（暂不压缩）、主屏与备用屏、SGR 全集、基本模式；三平台字体后端（CoreText、DirectWrite、fontconfig + FreeType）、字形图集和 box drawing（CPU sprite）、选区、惯性滚动 | 三平台日常可用：zsh、bash、pwsh、less、vim；vttest 光标移动与屏幕特性两个菜单通过；模糊测试 24 小时无崩溃；三个后端渲染金样通过 |
-| **P2 agent 级兼容** | 10–14 周 | Kitty 键盘协议、DEC 2026、Mode 2027 与宽度表、bracketed paste、SGR 鼠标、焦点事件、查询应答、OSC 8/52/133/7501/7577（带 MAC 校验）、win32-input-mode；daemon（UDS / Named Pipe）、Job Object 回收、agent-cli、worktree 管理、状态环 | Claude Code、Codex、Neovim、htop 的回放语料三平台全部通过（含走 ConPTY 的回放）；esctest2 通过率 80% 以上；ASCII 解析 400 MB/s 以上；按键到帧提交 p99：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内 |
-| **P3 产品 MVP** | 10–14 周 | 重排、冷页压缩与按字节限滚动、Review diff 视图 + nsh 评论面板、Last-Turn Diff（影子仓库 + ref）、CoW（clonefile / FICLONE / ReFS 块克隆 + 回退）、会话恢复（OSC 7577）、SSH 远端 daemon、三平台基础无障碍（AX / UIA / AT-SPI）、签名打包（macOS 公证、Windows Authenticode、Linux deb/rpm/AppImage）、Windows IME 换 TSF | 10 个 pane × 5 万行实测低于 250 MB；esctest2 90% 以上；三个平台各有人连续日用两周，不再回到原来的终端 |
-| **之后** | 按需 | ACP 卡片流、Windows 换 DComp visual 消除 airspace（需要 nsh 上游支持键盘与 IME）、Flatpak、nsh 做的 iOS 伴侣端、QUIC、CDP 预览 | — |
+| **P0 三平台 spike** | 5–7 周 | nsh 的 Rust 外壳（窗口、侧栏、两栏分屏）+ `term.surface` 组件的三套宿主：macOS NSView + CAMetalLayer、Windows 子 HWND、Linux GtkWidget + **回读纹理**；同一个 wgpu 渲染器画 200×60 网格；`berth-pty` 原型接真实 PTY（Unix openpty，Windows 随包 ConPTY）跑 zsh 和 pwsh（只需最小解析）；三平台 IME 打通（含 Windows 上 nsh Input 的输入法测试）；**agent 信号调研**（[15](15-agent-signals.md)）；第一周向上游确认 nsh 许可证；3-OS CI 跑起来 | 见第 2 节三平台清单，全部通过才进 P1；某个平台不通过就按 [ADR-0003](decisions/ADR-0003-nsh-as-shell.md) 的触发条件启用替代方案并重估工期 |
+| **P1 无界面闭环** | 10–12 周 | 三层状态的 daemon（[ADR-0008](decisions/ADR-0008-state-layers.md)）、`berth-pty`（[ADR-0009](decisions/ADR-0009-pty-holder-process.md)）、prost 协议（[ADR-0010](decisions/ADR-0010-protocol-encoding-prost.md)）、agent-cli（含自描述 schema、带 seq 的事件流、`pane prompt --wait`、`meta`）、**`berth attach` 透传模式**、worktree 管理（`berth.toml` 的 setup/archive/default_tabs/shared_dirs、仓库命令审批、工作区状态）、hook 状态与状态环（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）、agent 适配器与 skill 文件（[15](15-agent-signals.md)）、**注意力：未读 / 收件箱 / Feed / 通知管线**（[ADR-0013](decisions/ADR-0013-attention-inbox-feed.md)）、Last-Turn Diff（影子仓库 + ref、增量捕获、审查基准可切换）、Review 窗口（nsh 文件树与评论 + diff 画布，复用 P0 渲染器）、批量批注与原子回传；term-core 由 1 人并行开发，在 daemon 里旁路解析自用会话 | 团队用 `berth attach` 在自己的终端里日常跑 Claude Code、Codex；状态环、收件箱、回合 diff 在三平台可用；支持阻塞 hook 的 agent 能在 Feed 里批准权限；daemon 重启不丢 agent；自用会话持续产出回放语料 |
+| **P2 自研终端可日用** | 14–18 周 | 命令块的基础操作（跳转、复制、失败标红，[ADR-0015](decisions/ADR-0015-command-blocks-row-marks.md)）、Compose 框、屏幕规则兜底层与 `berth agent explain`、Undo Close；完整解析器（含 `:` 子参数）、8 字节 Cell 与旁路表、PageList（暂不压缩）、主屏与备用屏、SGR 全集、三平台字体后端（CoreText、DirectWrite、fontconfig + FreeType）、字形图集和 box drawing（CPU sprite）、选区、惯性滚动；Kitty 键盘协议、DEC 2026、Mode 2027 与宽度表、bracketed paste、SGR 鼠标、焦点事件、查询应答、OSC 8/52/133/7501/7577、win32-input-mode；daemon 重启后「空屏 + 重绘」恢复；应用内终端画布取代 attach 成为主体验；评估 Linux dmabuf 与 `GtkGLArea` 路线 | 三平台日常可用：zsh、bash、pwsh、less、vim；Claude Code、Codex、Neovim、htop 的回放语料三平台全部通过（含走 ConPTY 的回放，以 oracle 为对照）；vttest 光标移动与屏幕特性两个菜单通过；esctest2 通过率 80% 以上；模糊测试 24 小时无崩溃；三个后端渲染金样通过；ASCII 解析 400 MB/s 以上；按键到帧提交 p99：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内 |
+| **P3 产品 MVP** | 17–24 周 | 重排、冷页压缩与按字节限滚动、term-core 检查点 + 字节重放恢复、SSH 远端（proxy 模式、`--via`、退避）与多 daemon 侧栏、会话恢复（OSC 7577 + 原生 resume + 签名批准，[ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md)）、agent 休眠、命令块进阶（sticky header、书签、过滤、交给 agent）、失败 → agent 输入、AI attribution、端口扫描与 `berth open`、PR 状态、声明式布局与参数化命令（[ADR-0016](decisions/ADR-0016-extension-model.md)）、通知用户命令钩子、CoW（clonefile / FICLONE / ReFS 块克隆 + 回退）、三平台基础无障碍（当前行可读）、签名打包（macOS 公证、Windows Authenticode、Linux deb/rpm/AppImage） | 滚动区 10 个 pane × 5 万行实测低于 160 MB，整体内存达到 P1 后定下的相对目标（[11](11-testing-perf.md)）；esctest2 90% 以上；三个平台各有人连续日用两周，不再回到原来的终端 |
+| **P4** | 按需 | Windows IME 换 TSF、完整无障碍、Linux dmabuf（若 P2 评估可行）、远端自动上传 `berthd`、`berth cp` 与 `berth forward`、ACP 卡片流、编排协议（Run / Task / Dispatch）、Claude agent teams 的 tmux shim（可提前到 P3）、CDP 外部浏览器与 Design Mode、自动命名、Windows DComp visual 消除 airspace（需要 nsh 上游支持键盘与 IME）、Flatpak、nsh 做的 iOS 伴侣端、QUIC | — |
 
-**合计（估算）**：四阶段区间相加 32–46 周，约 8–11 个月（含余量），比只做 macOS 的 6–9 个月多约 30–40%。工期风险集中在：兼容性长尾（Ghostty 从开工到 1.0 约两年，已确认；本方案的「4–6 个月让主要项可用」是估算）、三平台 IME、nsh 非 mac 后端成熟度（[13](13-risks.md)）。
+**合计（估算）**：P0–P3 区间相加 46–61 周，约 11–14 个月到 MVP（2 人）；约第 4–5 个月（P1 结束）开始自用，验证产品价值。2026-12-06 竞品调研后把注意力管理、审查闭环增强等功能纳入 P1–P3（[research](research/2026-12-06-competitive-research.md) 第 4 节），比设计评审后的 10–13 个月又多约 1–2 个月；工期吃紧时，P3 里的 AI attribution、agent 休眠、声明式布局、PR 状态可以整体移到 P4，不影响 MVP 的核心闭环。比初稿的 8–11 个月长，原因是初稿低估了 P2、P3 的范围（ADR-0002 自己估计 term-core 单项要 1 名资深工程师 4–6 个月）。工期风险集中在：兼容性长尾（Ghostty 从开工到 1.0 约两年，已确认）、三平台 IME、nsh 非 mac 后端成熟度（[13](13-risks.md)）。
 
 ## 2. P0 三平台 spike 验收清单
 
 **共用：**
 
-- [ ] 同一份 wgpu 渲染器代码在三平台出图；
+- [ ] 同一份 wgpu 渲染器代码在三平台出图；无 GPU 时能回退到软件后端（Windows WARP、Linux llvmpipe）；
 - [ ] 空闲 0 帧；滚动输出时跟上显示器刷新率；
 - [ ] 拖拽窗口和分屏手柄时不拉伸、不闪黑；
 - [ ] 软件内测按键到帧提交：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内（估算目标）；
+- [ ] `berth-pty` 原型：杀掉 daemon 后 shell 继续运行，重启 daemon 能重新连上；
+- [ ] agent 信号调研完成，[15](15-agent-signals.md) 的矩阵填好；
+- [ ] nsh 许可证已向上游确认（第一周）；
 - [ ] 3-OS CI 全绿（term-core 单测、回放样例、构建、金样用软件后端）；
 - [ ] 产出一份 `spike-report`：每个「待验证」项变成「已确认」或「不支持」，并更新 [06](06-shell-nsh.md)。
 
@@ -44,22 +47,23 @@ flowchart LR
 - [ ] 子 HWND 跟随布局移动、裁剪、隐藏；
 - [ ] 100%、150%、200% 混合 DPI 的多显示器间拖动后字形清晰；
 - [ ] 点击获得焦点后 Ctrl+C、Ctrl+R、Alt 组合送到 ConPTY；外壳快捷键（如 Ctrl+Shift+T）经 `ShellHost` 转发生效；
-- [ ] 新版微软拼音、搜狗、日文 IME 能输入；预编辑画在光标处；候选窗跟随；
+- [ ] 新版微软拼音、搜狗、日文 IME 在终端画布里能输入；预编辑画在光标处；候选窗跟随；
+- [ ] 同样三种输入法在 nsh 的 Input 里能正常组合输入、候选窗位置正确；不通过则启用 RichEdit 退路（[06](06-shell-nsh.md) 第 4 节）；
 - [ ] 列出 airspace 挡住了哪些 nsh 弹层，并验证独立 popup 窗口方案可行；
-- [ ] 随包 ConPTY 跑 pwsh 和 cmd；win32-input-mode 下按键正确；OSC 7501/7577/133 透传情况；Kitty 键盘协议是否穿透；
+- [ ] 随包 ConPTY 跑 pwsh 和 cmd；`berth-pty` 长期持有 ConPTY 句柄；win32-input-mode 下按键正确；OSC 7501/7577/133 透传情况；Kitty 键盘协议是否穿透（预期不穿透）；
 - [ ] 讲述人能读出当前行（可推迟到 P1）。
 
 **Linux：**
 
 - [ ] GtkWidget 嵌入并能获得焦点；
-- [ ] dmabuf 纹理在 GNOME Wayland、KDE Wayland、X11 上都能显示；用 `GDK_DEBUG=offload,dmabuf` 确认没有回读（不行就切到回读兜底，并记下延迟）；
+- [ ] 回读纹理在 GNOME Wayland、KDE Wayland、X11 上都能显示，记录每帧拷贝耗时与按键延迟；
 - [ ] 125%、150% 分数缩放下清晰；
 - [ ] IBus 拼音、Fcitx5 拼音和日文，在 Wayland（text-input-v3）和 X11 上都能输入；候选窗跟随光标；
 - [ ] 组合时外壳快捷键不误触发；
 - [ ] GNOME 的 Orca 读屏器能读出当前行（可推迟到 P1）；
 - [ ] NVIDIA 专有驱动上也跑一遍。
 
-**判定：** 任何一项必须改 nsh 才能做到，记成 fork 补丁或上游 PR；某个平台整体不通过，就把该平台的 `ShellHost` 换成纯原生实现并重估工期。
+**判定：** 任何一项必须改 nsh 才能做到，记成 fork 补丁或上游 PR，并计入 [ADR-0003](decisions/ADR-0003-nsh-as-shell.md) 的触发条件；某个平台整体不通过，就把该平台的外壳换成原生实现（只重写 `berth-ui-model` 之上的视图层）并重估工期。
 
 ## 3. 第一版砍掉的功能
 
@@ -68,6 +72,7 @@ flowchart LR
 - 共享内存环形缓冲（本机 UDS 足够）；
 - 流式脱敏（只在 capture/导出/发给 agent 时做）；
 - 多端独立重排（只承诺裁剪/缩放；TUI 无法重排）；
+- 跨 daemon 混排分屏；
 - Flatpak 和 Snap（沙箱里起宿主 shell 要绕一层 `flatpak-spawn --host`）；
 - Windows 的 DComp 无 airspace 路线（依赖 nsh 上游）。
 
@@ -79,7 +84,7 @@ flowchart LR
 
 | 时点 | 决策 |
 |---|---|
-| P0 结束 | 每个平台的 nsh 嵌入方案定案（保留 / 提 PR / 换纯原生外壳）；重估总工期 |
-| P1 结束 | 内存与解析基线实测，修订第 [11](11-testing-perf.md) 的预算与红线 |
+| P0 结束 | 每个平台的 nsh 嵌入方案定案（保留 / 提 PR / 换原生外壳）；各 agent 的状态与回合边界来源定案；重估总工期 |
+| P1 结束 | 自用反馈：状态环、回合 diff、批注回传是否真的有用，决定 P2/P3 的优先级；内存基线实测，定下整体内存的相对目标；`berth-ui-model` 视图层代码量，修订换外壳成本 |
 | P2 结束 | 回放语料与 esctest2 通过率是否达标；决定 P3 范围是否收缩 |
-| P3 结束 | 三平台日用两周后发布第一个内部版本 |
+| P3 结束 | 三平台日用两周后发布第一个内部版本；按各平台成熟度决定对外发布顺序（[13](13-risks.md) Q3） |

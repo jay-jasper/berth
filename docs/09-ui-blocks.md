@@ -7,7 +7,8 @@
 ```mermaid
 flowchart LR
   subgraph W["窗口（nsh）"]
-    SB["侧栏<br/>worktree 列表 + 状态环<br/>（nsh List）"]
+    SB["侧栏<br/>按仓库分组的 worktree + 状态环 + 未读<br/>（nsh List）"]
+    IB["收件箱 / Feed 面板<br/>（nsh List 卡片）"]
     subgraph SP["分屏树（nsh View + flex + 拖拽手柄）"]
       T1["Terminal 块<br/>（自研画布）"]
       T2["Terminal 块"]
@@ -16,10 +17,13 @@ flowchart LR
     end
   end
   SB --- SP
+  SP --- IB
 ```
 
-- **分屏树**：nsh 的 `SplitView` 只是 2–3 栏导航栈，不是可任意嵌套、拖拽的二叉分屏树（已确认），所以分屏树自己用 nsh 的 View + flex + 拖拽手柄实现，状态由 daemon 下发（`LayoutTree`，设计）。
-- 侧栏每个 worktree 一行：分支、PR/端口等元数据（参考 cmux 的侧栏元数据，见 [14](14-references.md)）、聚合状态环（[02](02-protocols.md) 第 2.3 节）。
+- **分屏树**：nsh 的 `SplitView` 只是 2–3 栏导航栈，不是可任意嵌套、拖拽的二叉分屏树（已确认），所以分屏树自己用 nsh 的 View + flex + 拖拽手柄实现，状态由 daemon 下发（`LayoutTree`，设计）。v1 一棵分屏树只属于一个 daemon（[08](08-protocol-transport.md) 第 4.2 节）。拖动手柄时比例按易失状态更新，松手时提交一次持久状态（[ADR-0008](decisions/ADR-0008-state-layers.md)）。
+- 侧栏汇总所有已连接 daemon（本机与远端）的 worktree，按仓库分组、可嵌套，每个 worktree 一行：所属 daemon、分支与 ahead/behind、PR 状态（[04](04-git-engine.md) 第 3.6 节）、监听端口（[03](03-daemon.md) 第 5.4 节）、工作区状态与备注（[04](04-git-engine.md) 第 2 节）、agent 自报的元数据（`berth meta`，[10](10-agent-cli.md)）、聚合状态环（状态取自哪个来源也要可见，见 [15](15-agent-signals.md)）、未读点与最新一条消息（[16](16-attention.md)）。参考 cmux、Orca、herdr 的侧栏（已确认）。
+- 收件箱面板与 Feed 卡片见 [16](16-attention.md)：Feed 卡片同时出现在侧栏顶部和系统通知上，可以不切换 pane 就批准权限、审批计划、回答提问。
+- 侧栏、Review、评论、设置的状态与交互逻辑在 `berth-ui-model` 里，nsh 只做薄视图（[06](06-shell-nsh.md) 第 5 节）。
 
 ```rust
 pub enum LayoutTree {
@@ -33,13 +37,21 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
 
 - 内容：一个自研画布（wgpu）+ 平台宿主视图；输入、IME、剪贴板、无障碍按 [07](07-input-ime-a11y.md)。
 - 边缘装饰（nsh 控件，位于画布之外，避免 Windows airspace 问题）：标题栏（标题、cwd、状态图标）、右上角动作按钮；覆盖在画布上方的东西（搜索框、命令面板）用独立 popup 窗口（Windows）或同层叠放（macOS、Linux），见 [06](06-shell-nsh.md) 第 7 节。
-- 命令块导航（依赖 OSC 133，[02](02-protocols.md)）：上一条/下一条命令、复制上一条输出、重跑。
-- 状态环：来自 `PaneStatus`；`blocked` 时标题栏显示原因（`kind` + `msg`）并可以一键聚焦。通知：对终端外的效果（桌面通知、声音）限速（[02](02-protocols.md)）。
+- **命令块**（依赖 OSC 133，决定见 [ADR-0015](decisions/ADR-0015-command-blocks-row-marks.md)；参考 Warp Block 的交互，不照搬其每命令一网格）：
+  - 上一条/下一条命令跳转；复制某条命令、输出或两者；重跑；
+  - 退出码非 0 的命令在左侧标红；书签（滚动条上有位置标记）；
+  - sticky command header：长输出滚动时把命令行固定在 pane 顶部，点击跳回开头；
+  - 限定在一条命令内查找；正则过滤视图（不删行、可反选、可带上下文行）；
+  - 「交给 agent」：把某条命令和它的输出作为输入发给同 worktree 的 agent（第 3.2 节）。
+  - 阶段：跳转、复制、失败标红在 P2；其余在 P3。
+- 状态环：来自 `PaneStatus`；`blocked` 时标题栏显示原因（`kind` + `msg`）并可以一键聚焦；未读时边框显示提示环（[16](16-attention.md)）。
 - 搜索：在 term-core 里搜（含滚动历史，冷页按需解压）；高亮由渲染器画。
+- **Compose 框**（P2；参考 Warp 叠加在 CLI agent 上方的 Rich input 与 Rex 的 Compose，已确认）：在 agent pane 底部叠加一个原生多行输入框（nsh Input），支持 `@` 引用 worktree 内的文件、粘贴或拖入图片（保存到临时目录后插入路径）、发送历史；发送时走原子提交（`Submit::Enter`，[08](08-protocol-transport.md) 第 3.2 节）。用快捷键呼出与收起，终端本身的输入不受影响。Windows 上它在画布上方，按 [06](06-shell-nsh.md) 第 7 节用独立 popup 窗口实现以避开 airspace。
+- **Undo Close**：关闭 pane 后有一段时间可以撤销（[03](03-daemon.md) 第 4.2 节）。
 
 ## 3. Code Review 块
 
-目标：看 agent 上一轮改了什么、批注、回传、回滚单个 hunk。
+目标：看上一轮期间工作区改了什么、批注、回传、回滚单个 hunk。UI 文案用「本轮期间工作区的变化」，不说「agent 改了什么」（归属的限制见 [04](04-git-engine.md) 第 3.3 节）；与其他回合重叠时显示标注。P1 交付（[12](12-roadmap.md)）。
 
 | 区域 | 实现 | 说明 |
 |---|---|---|
@@ -48,24 +60,58 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
 | 评论卡片、批注输入框 | nsh List + Input | 文本编辑交给系统控件 |
 | 语法高亮 | tree-sitter，后台线程，结果作为样式区间喂给网格 | tree-sitter 是解析库，不是终端/UI 库，可用（设计；语法库的体积与许可证逐个核对，待验证） |
 
-diff 数据来自 daemon 的 `DiffSet`（[04](04-git-engine.md) 第 3.4 节），客户端按需拉取 hunk 内容。视图模式：统一、并排（宽窗口）、仅看某个 turn。
+diff 数据来自 daemon 的 `DiffSet`（[04](04-git-engine.md) 第 3.4 节），客户端按需拉取 hunk 内容。视图模式：统一、并排（宽窗口）。**审查基准**可切换：本轮（默认）、从某一轮起、未提交改动、相对 main 或任意分支（`DiffBase`，[04](04-git-engine.md) 第 3.4 节；参考 Warp）。gutter 可显示每一行是哪一轮写的（AI attribution，P3，[04](04-git-engine.md) 第 3.5 节；参考 Orca）。hunk 级操作：回滚、复制、把 hunk 作为输入交给 agent。
 
 ### 3.1 批注与回传 agent
+
+参考 Orca Annotate AI Diff 与 Warp Interactive Code Review（已确认），不引入代码。
 
 ```rust
 pub struct Annotation {
     pub id: AnnotationId,
     pub wt: WorktreeId,
     pub path: PathBuf,
-    pub range: LineRange,               // 新文件行号（或旧文件，标注 side）
-    pub side: DiffSide,
-    pub text: String,                   // 用户批注
+    pub scope: AnnotationScope,         // Line(u32) / Lines(u32, u32) / File
+    pub side: DiffSide,                 // v1 只支持修改后的一侧（New）
+    pub text: String,                   // 用户批注（Markdown）
     pub snippet: String,                // 被批注的代码，自动附带
-    pub turn: TurnId,
+    pub base: DiffBase,                 // 批注时的审查基准
+    pub state: AnnotationState,         // Draft / Sent { at } / Resolved
 }
 ```
 
-回传（设计）：把一组 `Annotation` 渲染成一段结构化文本（文件、行范围、代码片段、批注），经 `PasteText` 送进该 worktree 的 agent pane，或在 ACP 会话里作为一次 `session/prompt`（[03](03-daemon.md) 第 7 节）。回滚 hunk 后附带一句「用户回滚了 path:L–L」（[04](04-git-engine.md) 第 5 节）。Orca 的 Annotate AI Diff 是同类做法，参考其设计（已确认存在该功能，不引入代码）。
+- **批次语义**：批注先存为草稿，攒够一批后点「发送给 agent」一次性发出，避免 agent 来回摇摆；已发送的批注保留在 diff 上供复核修复，可标记 Resolved 折叠；未 Resolved 的批注在下一次发送时自动带上。发送后再编辑会清除「已发送」标记。
+- **回传格式**（确定性的纯文本，字段名与 Orca 兼容，降低 agent 的学习成本）：
+
+  ```text
+  以下是对本轮改动的审查意见，请逐条处理：
+
+  File: src/auth/login.rs
+  Lines: 42-57
+  Code:
+      <被批注的代码片段>
+  User comment: "这里没有处理 token 过期的情况"
+
+  File: src/auth/mod.rs
+  Scope: file
+  User comment: "把 login 相关的类型移到单独的模块"
+  ```
+
+- **投递**：终端 agent 走原子提交 `Submit::WhenIdle`（先等 agent 进入 idle/done，再粘贴并回车；agent 处于 blocked 时拒绝并提示，[08](08-protocol-transport.md) 第 3.2 节）；ACP 会话作为一次 `session/prompt`（[03](03-daemon.md) 第 7 节）。也可以选「只放进输入框，不提交」。
+- 回滚 hunk 后附带一句「用户回滚了 path:L–L」（[04](04-git-engine.md) 第 5 节），并入下一批。
+
+### 3.2 把失败变成 agent 输入（P3）
+
+参考 Orca 的 Fix broken checks、Fix with AI、Resolve with AI 与 Warp 的「把失败命令的输出附给 agent」（已确认）。以下来源都能一键生成一段输入，经同样的原子提交交给同一 worktree 的 agent：
+
+| 来源 | 内容 |
+|---|---|
+| 失败的命令块（退出码非 0） | 命令、退出码、输出尾部（经脱敏，长度有上限） |
+| pre-commit / git hook 失败 | hook 名称与输出 |
+| PR 上失败的 check | check 名称、链接、可取到的日志摘要（[04](04-git-engine.md) 第 3.6 节） |
+| 合并冲突 | 冲突文件列表与冲突块 |
+
+生成的文本先在 Compose 框里显示，用户可以编辑后再发。
 
 ## 4. Agent Chat 块
 
@@ -73,7 +119,7 @@ pub struct Annotation {
 - 权限请求（`session/request_permission`）渲染成批准/拒绝按钮；同时 pane 状态置 `blocked(kind=permission)`。
 - 渲染：nsh List（虚拟化，单元格复用，已确认其 List 支持）。长输出卡片内的代码块用自研画布的只读实例（避免大量文本控件，设计）。
 - 与终端互切：不是同一个流的两种视图，而是按 session id 在 ACP 进程与 CLI 进程间交接（[03](03-daemon.md)），前提是 agent 支持 `session/load`（待逐个验证）。
-- 阶段：P3 之后（[12](12-roadmap.md)）。首版 agent 都当终端程序跑。
+- 阶段：P4（[12](12-roadmap.md)）。首版 agent 都当终端程序跑。
 
 ## 5. 预览块（CDP 方案）
 
@@ -100,4 +146,7 @@ sequenceDiagram
 - **不能直接连用户日常的 Chrome/Arc**：Chrome 136 起不允许对默认用户目录开启 `--remote-debugging-port`（已确认），必须另开一个 profile，用户要在里面重新登录。所以 Berth 用专用 profile，文档要向用户明说。
 - 浏览器可执行文件的发现按平台：macOS 的 `.app` 路径、Windows 注册表与常见安装目录、Linux 的 `$PATH` 与常见包名（具体清单待写）。
 - CDP 能力：导航、截图、DOM 拾取、控制台与网络日志回传；传输用 `--remote-debugging-pipe` 比开端口更安全（可行性与各浏览器支持待验证）。
+- 给 agent 用的浏览器命令（P4，参考 cmux 移植自 agent-browser 的 API，已确认）：`berth browser open/snapshot/click/fill/eval/console`；`snapshot` 返回带 ref 的无障碍树，后续操作用 ref 指定元素，操作后可附带一份新快照。
+- Design Mode（P4，参考 Orca，已确认）：用户在外部浏览器里点选元素，Berth 把 HTML 片段、computed CSS、截图（有 source map 时附源码位置）组装成批注，走第 3.1 节的回传。
+- 远端 worktree 的预览：浏览器在本机，localhost 经连接转发到远端（[03](03-daemon.md) 第 5.4 节）。
 - 预览窗口是浏览器自己的窗口，Berth 不嵌入它；Berth 里只放控制条和结果。若将来要嵌入网页（nsh 在各平台有 WebView：Windows 的 WebView2 等，已确认），需要新的 ADR 推翻 ADR-0001，不在本设计范围。

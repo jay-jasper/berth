@@ -7,17 +7,23 @@
 | 类型 | 做法 | 门槛（估算） |
 |---|---|---|
 | 单元测试 | term-core 无 IO，直接喂字节比网格；每个 dispatch 处理器带出处（esctest2 用例名或回放语料） | 合并必过 |
-| vttest | 在无界面 term-core 里跑，把每屏网格哈希和人工确认过的基准比对（vttest：invisible-island.net，已确认存在） | P1 通过光标移动、屏幕特性两个菜单；P3 覆盖主要菜单 |
+| vttest | 在无界面 term-core 里跑，把每屏网格哈希和人工确认过的基准比对（vttest：invisible-island.net，已确认存在） | P2 通过光标移动、屏幕特性两个菜单；P3 覆盖主要菜单 |
 | esctest2 | 用 Python 脚本驱动，通过查询序列读回终端状态，自动判定（ThomasDickey/esctest2，已确认存在） | P2 通过率 80% 以上；P3 90% 以上 |
-| 真实 TUI 回放 | 录下 Claude Code、Codex、Neovim、htop 的真实会话（PTY 字节流 + 时间戳），回放进 term-core，逐帧比对网格快照 | 每个程序至少 20 段会话；P2 起全部通过才能合并 |
+| 真实 TUI 回放 | 录下 Claude Code、Codex、Neovim、htop 的真实会话（PTY 字节流 + 时间戳），回放进 term-core，逐帧比对网格快照；正确性基准来自 oracle（1.2 节）或人工确认的快照。P1 起 `berth attach` 自用会话经脱敏后持续进入语料库 | 每个程序至少 20 段会话；P2 起全部通过才能合并 |
 | 模糊测试 | cargo-fuzz 打解析器和整个 `Terminal`，随机字节夹杂随机 resize | CI 每晚跑；发布前 24 小时无崩溃 |
 | 属性测试 | proptest：重排往返（宽度 A→B→A 后逻辑行不变）、alt screen 切换不污染主屏、协议编解码往返 | P3 |
 | 渲染金样 | 离屏 wgpu 渲染到纹理，与金样图像素比对：CJK、emoji、box drawing、下划线样式；Metal、DX12、Vulkan 分别存基准，允许小容差 | P1 起 |
 | 契约测试 | `ShellHost` 与 `CanvasHost` 三平台各一份：终端有焦点时外壳快捷键命中/未命中/IME 组合中三种情形（[06](06-shell-nsh.md)） | P0 起 |
 | ConPTY 回放 | Windows 上把同一回放语料再经 ConPTY 跑一遍，比对与 Unix PTY 的网格差异（resize 重绘、win32-input-mode、Kitty 键盘协议穿透） | P2 起 |
-| 进程回收测试 | 起一棵含 `setsid`、daemonize、嵌套 shell 的进程树，关闭 pane 后断言无残留（三平台各一套实现） | P2 起 |
-| Git 测试 | 临时仓库里跑 baseline 捕获、diff、hunk 回滚、worktree 生命周期；含 `git gc --prune=now` 后 baseline 仍可用（影子仓库 + ref） | P3 |
-| IME 与平台手测 | 见 [07](07-input-ime-a11y.md) 第 3 节的矩阵 | P0 起，每次发布前 |
+| 进程回收测试 | 起一棵含 `setsid`、daemonize、嵌套 shell 的进程树，关闭 pane 后断言无残留（三平台各一套实现） | P1 起 |
+| daemon 存活测试 | 杀掉 daemon（含 `SIGKILL` 与模拟 panic=abort）后，`berth-pty` 下的进程继续运行；新 daemon 重新连上并恢复屏幕（P2「空屏 + 重绘」，P3 检查点重放）；断言输入类消息从不进入持久化路径 | P1 起 |
+| 协议兼容测试 | schema 快照测试（导出全部 prost 消息的标签表，与仓库基准比对，只允许新增）；黄金字节样本（旧版本编码的样本新版必须能解）；编解码往返的属性测试 | P1 起 |
+| Git 测试 | 临时仓库里跑 baseline 捕获、增量捕获（含文件监听丢事件时 stat 扫描兜底）、diff、hunk 回滚、worktree 生命周期；含 `git gc --prune=now` 后 baseline 仍可用（影子仓库 + ref） | P1 起 |
+| agent 适配器测试 | 每个 agent 的 hook 事件样本 → 状态 / 回合边界 / Feed 请求的映射；Feed 超时后交还 agent 的输出格式；hook 在 daemon 不可达时静默成功；屏幕规则用回放语料逐条验证（每条规则至少一段录制），`agent explain` 的输出稳定 | P1 起（屏幕规则 P2） |
+| 注意力与通知测试 | turn / seen_turn 在多客户端间一致；Feed 第一个回答生效；来自终端输出与远端的通知被剥控制字符、限长、限速；已接 hook 的 agent 不产生重复通知 | P1 起 |
+| 原子提交测试 | `Submit::WhenIdle` 在 agent 忙时等待、在 blocked 时拒绝；批注批次的发送、Resolve、下一批自动带上未解决项 | P1 起 |
+| 恢复安全测试 | 篡改批准记录（命令前缀、cwd、环境变量、签名）后不自动执行；经 socket 提出的恢复绑定只返回 `approval_required`；仓库 `berth.toml` 命令变化后重新要求审批 | P3（仓库命令审批 P1） |
+| IME 与平台手测 | 见 [07](07-input-ime-a11y.md) 第 3 节的矩阵；另测 Compose 框里的中文长文本输入 | P0 起，每次发布前 |
 
 ### 1.1 回放录制格式（设计）
 
@@ -31,7 +37,7 @@
 
 ### 1.2 差分对照（oracle）
 
-同一份录制字节同时喂 term-core 和一个现成内核（如 alacritty_terminal、libghostty-vt），比对网格。**只作离线工具**，放在 `tools/oracle`，不在产品依赖图里；CI 用依赖检查保证产品 crate 不依赖它们（[00](00-overview.md) 第 5 节）。是否允许这样用，是需要项目负责人确认的待决项（[13](13-risks.md)）。
+同一份录制字节同时喂 term-core 和一个现成内核（如 alacritty_terminal、libghostty-vt），比对网格。**只作离线工具**，放在 `tools/oracle`，不在产品依赖图里；CI 用 `cargo deny` 保证产品 crate 不依赖它们（[00](00-overview.md) 第 5 节）。项目负责人已允许（2026-12-06 设计评审，[13](13-risks.md) Q4）。oracle 与 term-core 不一致时，以规范和人工判断定是谁错，结论写进用例。
 
 ## 2. 三平台 CI 矩阵（设计）
 
@@ -57,7 +63,8 @@ steps:
   - uses: actions/checkout@v4
   - run: cargo test --workspace --locked
   - run: cargo test -p term-core --features replay   # 回放语料
-  - run: cargo deny check bans                        # 产品依赖图禁止第三方终端/UI 库
+  - run: cargo deny check bans                        # 产品依赖图禁止第三方终端/UI 库（tools/oracle 除外）
+  - run: cargo test -p term-proto --test schema_snapshot   # prost 标签表只允许新增
 ```
 
 ## 3. 基准
@@ -79,9 +86,9 @@ steps:
 |---|---|---|---|
 | 解析吞吐 | SIMD 快路径，解析 >400–500 MB/s | 只测解析器的微基准可以做到，`cat` 端到端受 PTY 和网格写入限制；瓶颈通常在样式应用和宽度查表，不在扫描 ESC（已确认） | **分开定义两个数**：解析微基准 ASCII ≥ 400 MB/s（目标）；端到端 `cat` 另设目标，P1 实测后定 |
 | 延迟 | 输入到光子 < 8 ms | 做不到：高速摄像实测 macOS 上最快的终端约 29 ms（lkhrs，2022）；显示器扫描和合成器占一帧以上；daemon 往返（已确认） | **只承诺软件内部指标**：按键事件到帧提交 p99 — macOS 8 ms、Windows 10 ms、Linux 12 ms；不承诺光子延迟 |
-| 冷启动内存 | 单会话 < 35 MB | 很紧：nsh 实测 AppKit 空窗口约 17 MB，再加 GPU 上下文、字形图集、daemon 与客户端两个进程；第三方测的空闲内存 Alacritty 约 75 MB、Ghostty 约 174 MB（旧版本，已确认来源） | **不设绝对数**；P0 实测三平台的客户端 + daemon RSS 基线，再定相对目标（待验证） |
+| 冷启动内存 | 单会话 < 35 MB | 很紧：nsh 实测 AppKit 空窗口约 17 MB，再加 GPU 上下文、字形图集、daemon 与客户端两个进程、每个 pane 一个 `berth-pty`；第三方测的空闲内存 Alacritty 约 75 MB、Ghostty 约 174 MB（旧版本，已确认来源） | **不设绝对数**；P0/P1 实测三平台的客户端 + daemon + 持有进程 RSS 基线，P1 结束时定相对目标（待验证） |
 | 帧率 | 稳定 120 FPS | 做得到，前提是 ProMotion 屏且主线程不做塑形和 IO（Zed/GPUI 公开宣称 120 FPS，已确认） | 滚动输出时跟上显示器刷新率；空闲 0 帧 |
-| 滚动内存 | 10 个 worktree、各 5 万行，总 < 250 MB | 与 16 B cell 设计自相矛盾（见下） | 8 B cell + 冷页压缩 + 按字节限制滚动，见第 5 节 |
+| 滚动内存 | 10 个 worktree、各 5 万行，总 < 250 MB | 与 16 B cell 设计自相矛盾（见下）；且把进程基线混进了滚动预算 | **只约束滚动区**：10 个 pane × 5 万行的滚动区 ≤ 160 MB；8 B cell + 冷页压缩 + 按字节限制滚动，见第 5 节。整体内存用上一行的相对目标 |
 | 远端流量 | 恒定几十 KB/s | 估算整屏滚动 60 Hz 约 600 KB/s，zstd 后约 100–200 KB/s | 自适应帧率；见 [08](08-protocol-transport.md) |
 
 ## 5. 内存预算计算
@@ -93,17 +100,18 @@ steps:
 | 原方案 16 B cell | 10 × 50,000 × 120 × 16 B | 960 MB（已确认算术） |
 | 8 B cell（Berth 布局） | 10 × 50,000 × 120 × 8 B | 480 MB（已确认算术；Ghostty 讨论区估算有效占用约 12.5 B/cell，因为空白也预分配，见 ghostty discussions #9821） |
 | 8 B + 冷页压缩 | 480 MB ÷ 5（压缩倍率为**估算**） | 约 96 MB |
-| 原目标上限 | — | 250 MB |
+| 原目标上限（含进程基线） | — | 250 MB（已改为滚动区 ≤ 160 MB，见下） |
 
-若 cell 用 16 B 且只做 5 倍压缩，也要 192 MB，加上 GPU 上下文、图集和两个进程的基线，余量很小。结论：**只有活动区用定长 cell、滚动区压缩（裁掉行尾空白、样式改存成 run、再 LZ4 或 zstd），并且按字节限制滚动长度，250 MB 才有可能做到。**
+若 cell 用 16 B 且只做 5 倍压缩，也要 192 MB，加上 GPU 上下文、图集和两个进程的基线，余量很小。结论：**只有活动区用定长 cell、滚动区压缩（裁掉行尾空白、样式改存成 run、再 LZ4 或 zstd），并且按字节限制滚动长度，滚动区才压得进 160 MB。**
 
-预算分配（设计，估算）：
+预算口径（设计，估算）：**硬目标只针对滚动区**；进程基线（daemon、客户端、持有进程）在 P0/P1 实测后定相对目标，不再和滚动区加总成一个绝对数——wgpu 在 Vulkan、DX12 上光驱动的常驻内存就可能占掉几十 MB，事先定绝对数没有依据。
 
 ```text
-总预算 250 MB（10 个 pane）
-  ├─ daemon 基线（运行时、SQLite、Git 缓存）         ≈ 30 MB
-  ├─ 客户端基线（nsh 外壳 + wgpu + 图集 + 镜像网格）  ≈ 60 MB   ← 待 P0 实测，可能更高
-  └─ 滚动区：10 × 每 pane 字节上限                    ≤ 160 MB  → 每 pane 默认上限 16 MiB（压缩后）
+滚动区：10 × 每 pane 字节上限 ≤ 160 MB → 每 pane 默认上限 16 MiB（压缩后）    ← 硬目标（P3 验收）
+进程基线（参考值，待实测）：
+  ├─ daemon（运行时、SQLite、Git 缓存）               ≈ 30 MB
+  ├─ 客户端（nsh 外壳 + wgpu + 图集 + 镜像网格）        ≈ 60 MB，可能更高
+  └─ berth-pty × 10                                   ≈ 10–20 MB
 ```
 
 每 pane 16 MiB 压缩后上限，按 5 倍压缩与行尾裁剪，大致能容纳 10 万行量级的典型输出（估算，强依赖输出内容）；上限按字节而非行数，因为宽终端和高密度输出（每行都满列、样式多变）单行体积差异很大。`ScrollbackStats` 对用户可见，用户可按 pane 调高。以上全部数字待 P1 实测后修订。

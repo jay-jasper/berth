@@ -11,7 +11,7 @@
 | 定位 | 跨平台原生 UI 框架：每个平台挂系统控件，不是统一的 GPU 场景图（已确认） |
 | 桌面后端 | macOS：AppKit（macOS 14+）；Linux：GTK 4.14+ 与 Pango；Windows：Win32 窗口 + Direct2D/DirectWrite 自绘全部视图（Windows 10 1809+），网页用 WebView2；另有 iOS、Android、Web、TUI、GPUI 后端（已确认；Berth 不用 Web、GPUI） |
 | 技术栈 | Rust 核心（信号、flex/grid 布局）；界面可用 TSX（QuickJS）或纯 Rust 写；**Berth 用纯 Rust，不用 TSX**（设计，类型可与 daemon 协议共享） |
-| 许可证 | README 写 Apache-2.0；GitHub 许可证字段显示 NOASSERTION（已确认两者不一致，实施前向上游确认） |
+| 许可证 | README 写 Apache-2.0；GitHub 许可证字段显示 NOASSERTION（已确认两者不一致）。向上游确认是 vendor 的前提，放在 P0 第一周 |
 | 文档列出的缺口 | Windows：UIA 不暴露 alert 与 toast；文本输入用 nsh 自己的编辑器 + IMM32（不是 TSF）。Linux：无障碍分组与自定义动作缺失；Ctrl+Q、F11 不能绑定；提交输入法组合的 Return 不会提交输入框（已确认） |
 | 在 Berth 里的范围 | 窗口、分屏容器、侧栏、设置、Review 文件树与评论、Chat 卡片、菜单、托盘。**终端和 diff 正文不用 nsh 的 Canvas、Shader、GPU view。** |
 
@@ -55,11 +55,11 @@ impl NativeComponent for TermSurface {
 | 环节 | macOS（AppKit） | Windows（Win32 + Direct2D） | Linux（GTK 4.14+） |
 |---|---|---|---|
 | 嵌入自定义视图 | **已确认** | **已确认**（子 HWND / DComp visual / Direct2D 三种） | **已确认**（`gtk::Widget`） |
-| wgpu surface | **已确认**：CAMetalLayer → `CoreAnimationLayer` | **已确认**（机制）：子 HWND → Win32 句柄建 DX12 surface；DComp 路线 `CompositionVisual`（仅 DX12） | **不支持直连**：GTK4 不给控件原生窗口。替代：离屏 + dmabuf 纹理（**待验证**），兜底回读 |
+| wgpu surface | **已确认**：CAMetalLayer → `CoreAnimationLayer` | **已确认**（机制）：子 HWND → Win32 句柄建 DX12 surface；DComp 路线 `CompositionVisual`（仅 DX12） | **不支持直连**：GTK4 不给控件原生窗口。P0–P1 用离屏 + 回读纹理；P2 评估 dmabuf 与 `GtkGLArea`（**待验证**，[05](05-renderer.md) 第 6 节） |
 | 键盘焦点 | **已确认**：视图成为 first responder 后，nsh 对非 nsh 的 first responder 不生成自己的 KeyEvent | **已确认**（机制）：子 HWND 拿到 Win32 焦点后 `WM_KEYDOWN` 直接分发给它；nsh 消息循环只做 `TranslateMessage`/`DispatchMessageW`（`surface.rs`） | **已确认**：控件 focusable + `grab_focus`；焦点不是 `NshView` 时 nsh 视为 editing |
 | 外壳快捷键 | **已确认**：nsh 本地事件监听先跑快捷键表，命中就吃掉键 | **待验证**：nsh 的表在它自己窗口的按键处理里匹配（`keymap.rs`），子 HWND 有焦点时看不到按键（源码推断） | **已确认**：窗口级 `ShortcutController`，capture 阶段先于焦点控件；焦点在托管控件上时只有 `in_text` 绑定会触发 |
 | 组合输入时让路（类似 hasMarkedText） | **已确认**：第一响应者遵循 NSTextInputClient 且 `hasMarkedText` 为真时整张表跳过（`keymap.rs` 的 `composing()`），注释举例就是终端 | **不需要**（子 HWND 路线）：按键不经过 nsh；nsh 自己只对 `VK_PROCESSKEY` 跳过打字类绑定 | **不支持**：`keymap.rs` 没有预编辑检查；组合期间带修饰键的 `in_text` 绑定仍可能触发 |
-| IME | **已确认**：自研 NSTextInputClient | **待验证**：子 HWND 自己处理 IMM32，v1 换 TSF。draw 与 DComp 路线的 trait 只有滚轮和指针回调，没有键盘和 IME：**不支持** | **已确认**（机制）：挂 `GtkIMMulticontext`，由 GTK 处理 text-input-v3（Wayland）与 IBus/Fcitx5 模块（X11）；实际效果待 spike |
+| IME | **已确认**：自研 NSTextInputClient | **待验证**：子 HWND 自己处理 IMM32，P4 换 TSF。draw 与 DComp 路线的 trait 只有滚轮和指针回调，没有键盘和 IME：**不支持** | **已确认**（机制）：挂 `GtkIMMulticontext`，由 GTK 处理 text-input-v3（Wayland）与 IBus/Fcitx5 模块（X11）；实际效果待 spike |
 | 层级 | **待验证**：nsh 弹层能否盖在 Metal 视图上 | **已确认限制（airspace）**：子 HWND 盖在 nsh 画的所有内容上方，nsh 画在它上面的内容被挡住（文档原文）；DComp visual 路线没有这个问题 | **已确认**：纹理在 GTK 渲染树里，正常叠放 |
 | DPI 与帧节奏 | **已确认**：`backingScaleFactor`、`NSView.displayLink` | **待验证**：Per-Monitor V2 取决于 nsh 宿主清单；子窗口 `WM_DPICHANGED_AFTERPARENT` | **已确认**（API）：`gdk_surface_get_scale`、`add_tick_callback` |
 | 无障碍 | **待验证**：自研视图报告 AXTextArea | **待验证**：子 HWND 响应 `WM_GETOBJECT`；nsh 的 UIA 树是否串入子窗口待查 | **已确认**（API）：`GtkAccessible` + `GtkAccessibleText`（4.14） |
@@ -71,7 +71,8 @@ impl NativeComponent for TermSurface {
 
 - macOS：嵌入、焦点、IME 让路都已确认；待验证项是 live resize、弹层层级、无障碍、副窗口。
 - Windows：**嵌入已确认**，v1 用子 HWND，它自己收键盘和 IME；代价是 airspace。长期方案是给上游提 PR，让 DComp visual 组件也能收到键盘、IME 与 UIA，消除 airspace。
-- Linux：**嵌 GtkWidget 已确认**，IME 走 GTK 稳；缺口是 wgpu 画面怎么交给 GTK（dmabuf 待验证，回读可用但延迟和带宽更差）和 nsh 没有组合输入让路。
+- Linux：**嵌 GtkWidget 已确认**，IME 走 GTK 稳；缺口是 wgpu 画面怎么交给 GTK（先用回读，dmabuf 与 `GtkGLArea` 在 P2 评估）和 nsh 没有组合输入让路。
+- 三个平台共同的前提：nsh 的许可证在 P0 第一周向上游确认。
 
 ## 4. 各平台的缺口与替代方案
 
@@ -79,13 +80,31 @@ impl NativeComponent for TermSurface {
 |---|---|---|
 | Windows | airspace：终端区域上方 nsh 内容被挡住 | ① 给上游提 PR（或在 fork 里补）：composed visual 组件拿到键盘、IME、UIA 回调；② 接受 airspace，终端区域上方不放 nsh 内容，命令面板、菜单、通知一律用独立 popup 窗口；③ 该平台的 `ShellHost` 换成纯 Win32 外壳 |
 | Windows | 外壳快捷键看不到子 HWND 的按键 | 终端视图自己做第一道分发，把没消费的外壳快捷键回调给 `ShellHost`（第 6 节）；或上游加转发钩子 |
-| Linux | wgpu → GTK 的画面交接 | ① dmabuf 纹理（`GdkDmabufTextureBuilder` + `GtkGraphicsOffload`）；② 回读兜底（2560×1600 的视图每帧约 16 MB，估算）；③ 参考 gtk4-rs issue #1278 的社区实现 |
+| Windows | nsh 的 Input 是 nsh 自己的编辑器 + IMM32，不是系统控件；新版微软拼音走 TSF | P0 在 nsh Input 里测新版微软拼音、搜狗、日文 IME；不通过时：① Compose 框、批注框在 Windows 上改用系统 RichEdit 控件（`MSFTEDIT_CLASS`，原生支持 TSF），作为 `NativeComponent` 子 HWND 挂进面板（输入框不在终端画布上方，不受 airspace 影响），优先采用；② 给上游 nsh 提 TSF 支持的 PR |
+| Linux | wgpu → GTK 的画面交接 | ① P0–P1 回读（2560×1600 的视图每帧约 16 MB，估算）；② P2 评估 dmabuf 纹理（`GdkDmabufTextureBuilder` + `GtkGraphicsOffload`，可参考 gtk4-rs issue #1278 的社区实现）；③ P2 评估 `GtkGLArea` + wgpu GL 后端 |
 | Linux | 无组合输入让路 | ① 终端获得焦点时不向 nsh 注册 `in_text` 绑定，外壳快捷键由终端视图自己分发（第 6 节）；② 给 nsh 的 Linux 键盘层提 PR，在 capture 阶段查询托管控件的预编辑状态；③ 该平台的 `ShellHost` 换成直接用 gtk4-rs 写的外壳（仍是 GTK，只是不经过 nsh） |
-| 全部 | nsh 年轻、API 常变、单一团队 | 锁定 git rev 并 vendor；升级单独开分支并跑三平台 spike 验收用例回归；`ShellHost` 接口保证每个平台都能整体换成纯原生实现（AppKit、Win32、gtk4-rs） |
+| 全部 | nsh 年轻、API 常变、单一团队 | 锁定 git rev 并 vendor；升级单独开分支并跑三平台 spike 验收用例回归；业务 UI 拆成视图模型 + 薄视图（第 5 节），某个平台换外壳时只重写视图层；按第 4.1 节的触发条件判断何时放弃 |
 
-## 5. `ShellHost` 接口（设计）
+### 4.1 放弃 nsh 的触发条件（设计）
 
-业务代码只依赖这个接口；nsh 是它的一个实现（crate `berth-shell` 里 `NshShellHost`），纯原生实现是备选。
+P0 结束时以及之后每个里程碑检查点（[12](12-roadmap.md) 第 4 节），按平台判断一次；满足任一条，就启动该平台的原生外壳（AppKit、Win32、gtk4-rs）：
+
+- 为该平台维护的 fork 补丁超过 5 个，或有补丁超过 8 周仍未被上游合并；
+- 有阻断级 bug，上游 4 周内没有回应；
+- 许可证问题无法解决。
+
+阈值为初值，P1 结束后按实际情况修订。
+
+## 5. 视图模型与 `ShellHost` 接口（设计）
+
+换外壳的真实成本不在窗口和菜单，而在业务面板（侧栏、Review、评论、设置、Chat）。所以业务 UI 分两层：
+
+- **视图模型**：crate `berth-ui-model`，侧栏、Review、评论、设置的全部状态与交互逻辑，纯 Rust，不依赖任何 UI 框架，可在无界面环境测试；对外暴露状态快照和意图（intent）接口。
+- **薄视图**：每个外壳实现一份，只做「把模型渲染成控件、把用户操作作为意图回传」。nsh 实现在 crate `berth-shell`。
+
+某个平台换外壳时只重写薄视图，估算每平台 4–8 周（P1 结束后按视图层实际代码量修订）。
+
+`ShellHost` 只负责平台外壳那一层：窗口、菜单、托盘、弹层、画布挂载、快捷键；nsh 是它的一个实现（`NshShellHost`），原生实现是备选。
 
 ```rust
 pub trait ShellHost: 'static {
@@ -102,6 +121,7 @@ pub trait ShellHost: 'static {
     fn unmount_canvas(&self, w: WindowHandle, slot: SlotId);
 
     // ---- 面板与弹层 ----
+    /// 挂一个业务面板：面板内容由 berth-ui-model 的视图模型驱动，宿主只提供该外壳的薄视图实现。
     fn show_panel(&self, w: WindowHandle, panel: PanelSpec);                 // Review、Chat、设置
     fn show_popup(&self, w: WindowHandle, popup: PopupSpec) -> PopupHandle;  // 命令面板、菜单；Windows 上必须是独立窗口
     fn notify(&self, n: Notification);
@@ -132,7 +152,7 @@ pub trait CanvasHost {
 
 1. **终端视图自己做第一道分发。** 按键先交给 IME；IME 没消费的，查 `ShortcutTable`（由 `ShellHost` 外壳定义）；命中就通过 `raw_shortcut_fallback` 回调给外壳执行；没命中才用 `encode_key` 编码写入 PTY。这样组合输入期间外壳快捷键天然不会误触发，三平台行为一致。（macOS 上 nsh 的本地事件监听实际先于视图运行，但因为只绑 Cmd 组合，效果相同。）
 2. **保留给终端的键**：在终端有焦点时，Esc、Tab、Shift+Tab、所有不带平台主修饰键的组合、Ctrl/Alt 组合（macOS 上的 Ctrl、Option，Windows/Linux 上的 Ctrl、Alt）一律送 PTY。
-3. **外壳快捷键的修饰键**：macOS 只用带 Cmd 的组合；Windows、Linux 用 Ctrl+Shift+字母（沿用多数终端的习惯）。取舍：用了 Kitty 键盘协议的程序收不到这些组合；可在设置里改键，是否再加 tmux 式前缀键由用户决定（待定）。
+3. **外壳快捷键的修饰键**：macOS 只用带 Cmd 的组合；Windows、Linux 用 Ctrl+Shift+字母（沿用多数终端的习惯）。取舍：用了 Kitty 键盘协议的程序收不到这些组合；可在设置里改键，tmux 式前缀键作为可选项。Windows 上 Kitty 键盘协议预计穿不过 ConPTY（[03](03-daemon.md) 第 4.3 节），所以快捷键约定不依赖它，spike 证明能通再放开。
 4. **移动焦点出终端**：Tab 属于 PTY，所以用专门的组合（如 macOS Cmd+Option+方向键，Windows/Linux Ctrl+Shift+方向键，设计）在 pane 之间和面板之间移动焦点。
 5. **nsh 无法绑定的键**：Windows 的 Alt+F4、F11、Ctrl+Q；Linux 的 Ctrl+Q、F11（已确认）。不要给它们分配 Berth 功能。
 6. 契约测试（三平台各一份）：终端有焦点时，命中外壳快捷键、未命中、IME 组合中三种情形的行为（[11](11-testing-perf.md)）。
@@ -146,7 +166,7 @@ pub trait CanvasHost {
 - 圆角、半透明背景、动画过渡经过终端区域时会露馅，UI 设计上避免；
 - 长期：推动 nsh 的 DComp visual 路线支持键盘、IME、UIA；该路线 wgpu 已有 `CompositionVisual` 接入口（已确认）。
 
-**Linux dmabuf**（待验证）：见 [05](05-renderer.md) 第 6 节。spike 需要验证：GNOME Wayland、KDE Wayland、X11、NVIDIA 专有驱动；`GtkGraphicsOffload` 是否真的直通合成器（`GDK_DEBUG=offload,dmabuf` 观察）；分数缩放下是否清晰。
+**Linux 画面交接**：P0 用回读，记录四类环境（GNOME Wayland、KDE Wayland、X11、NVIDIA 专有驱动）下的拷贝耗时与延迟、分数缩放下是否清晰。P2 评估 dmabuf（`GtkGraphicsOffload` 是否真的直通合成器，用 `GDK_DEBUG=offload,dmabuf` 观察）与 `GtkGLArea`，见 [05](05-renderer.md) 第 6 节。
 
 ## 8. 多窗口
 
@@ -159,10 +179,11 @@ nsh 的 `Window` 支持主窗口加应用自己的窗口（normal、dialog、pan
 | 1 | 组件注册、铺满容器、拖动窗口和分屏手柄时不拉伸、不闪黑 | 三平台 |
 | 2 | 子 HWND 跟随布局移动、裁剪、隐藏；混合 DPI 多显示器 | Windows |
 | 3 | 子 HWND 有焦点时外壳快捷键如何转发；nsh 覆盖层与子 HWND 的实际遮挡情形 | Windows |
-| 4 | dmabuf 纹理在四类环境能显示且无回读；兜底延迟 | Linux |
+| 4 | 回读纹理在四类环境能显示；拷贝耗时与按键延迟（dmabuf 与 `GtkGLArea` 移到 P2） | Linux |
 | 5 | GtkIMMulticontext 在 Wayland（text-input-v3）、X11（IBus、Fcitx5）下的预编辑与候选窗定位 | Linux |
 | 6 | 组合输入期间 nsh 快捷键是否误触发（预期：不会，因为终端视图自己分发） | 三平台 |
 | 7 | 弹层层级、Tab 焦点进出、无障碍树收录 | macOS 为主 |
 | 8 | 副窗口挂组件 | 三平台 |
+| 9 | nsh Input 在新版微软拼音、搜狗、日文 IME 下的组合输入与候选窗；不通过则验证 RichEdit 子 HWND 退路 | Windows |
 
-任何一项必须改 nsh 才能做到，就记成 fork 补丁或上游 PR，并重新评估该平台 `ShellHost` 切到纯原生的成本。验收清单见 [12](12-roadmap.md)。
+任何一项必须改 nsh 才能做到，就记成 fork 补丁或上游 PR，计入第 4.1 节的触发条件。验收清单见 [12](12-roadmap.md)。

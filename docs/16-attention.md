@@ -1,0 +1,122 @@
+# 16 注意力：收件箱、Feed 与通知管线
+
+状态：设计。决定见 [ADR-0013](decisions/ADR-0013-attention-inbox-feed.md)；竞品依据见 [research/2026-12-06](research/2026-12-06-competitive-research.md) 第 3.2 节。本页回答「多个 agent 并行时，Berth 怎么把需要人的那个推到用户面前，并让用户不切 pane 就能回应」。
+
+## 1. 未读与已读
+
+```rust
+pub struct PaneStatus {
+    pub state: ProgramState,          // Idle/Working/Done/Blocked/Error（02、15）
+    pub kind: Option<BlockedKind>,
+    pub msg: Option<String>,
+    pub source: StatusSource,         // Hook / Osc7501 / ScreenRule（15）
+    pub turn: u64,                    // 根状态每离开一次 Working 加一
+    pub seen_turn: u64,               // 用户已看过的 turn
+    pub pending_feed: u16,            // 待处理的 Feed 请求数
+    pub updated_at: Timestamp,
+}
+impl PaneStatus {
+    pub fn unread(&self) -> bool { self.turn > self.seen_turn || self.pending_feed > 0 }
+}
+```
+
+- 属于易失状态（[ADR-0008](decisions/ADR-0008-state-layers.md)），经 `StatePatch` 同步给所有客户端，所以桌面、远端、将来的手机看到同一份已读状态（参考 herdr 2 的 turn + seen）。
+- 更新 `seen_turn`：用户聚焦该 pane 并有输入、在收件箱里点开、或显式「标为已读」；「标为未读」把 `seen_turn` 回退一格。
+- UI：侧栏行与 tab 上的未读点；pane 边框的提示环（颜色可配置）；侧栏显示最新一条消息（`msg` 或最近的通知文本）。
+
+## 2. 收件箱
+
+daemon 维护一个有上限的注意力事件列表（默认 500 条，环形，易失）：
+
+```rust
+pub struct AttentionItem {
+    pub id: AttentionId,
+    pub pane: PaneId,
+    pub kind: AttentionKind,          // FeedRequest / TurnDone / Error / Notification
+    pub title: String, pub body: Option<String>,
+    pub origin: Origin,               // Hook / TerminalOutput / Cli / Remote(daemon)
+    pub created_at: Timestamp,
+    pub read: bool,
+}
+```
+
+- 排序：待你处理（Feed 请求、`blocked`）> 出错 > 完成 > 普通通知；同级按时间倒序。
+- 快捷键（设计）：跳到最新未读；在未读之间前后跳；打开收件箱面板。具体键位按 [06](06-shell-nsh.md) 第 6 节的约定分配。
+- 收件箱面板是 `berth-ui-model` 的一个视图模型（[06](06-shell-nsh.md) 第 5 节）；CLI 对应 `berth inbox`（[10](10-agent-cli.md)）。
+
+## 3. Feed：在侧栏直接回应 agent
+
+```mermaid
+sequenceDiagram
+  participant A as agent（阻塞式 hook）
+  participant D as berthd
+  participant C as 客户端（卡片 / 系统通知）
+  A->>D: berth hook permission --wait（stdin：agent 的事件 JSON）
+  D->>D: 校验调用方属于该 pane 进程树；生成 FeedRequest；pane 置 blocked(permission)
+  D-->>C: StatePatch + 系统通知（带按钮）
+  alt 用户在超时前回答
+    C->>D: Command::AnswerFeed{ id, decision }
+    D-->>A: 按该 agent 的 hook 输出格式返回决定
+  else 超时（默认 120 s）或 Berth 无客户端在线
+    D-->>A: 返回「无决定」，agent 回退到它自己 TUI 里的提示
+  end
+  D->>D: 记录到 feed 日志（0600，内容摘要经脱敏）
+```
+
+```rust
+pub struct FeedRequest {
+    pub id: FeedId,
+    pub pane: PaneId,
+    pub agent: AgentId,
+    pub kind: FeedKind,
+    pub created_at: Timestamp,
+    pub deadline: Timestamp,
+}
+pub enum FeedKind {
+    Permission { tool: String, summary: String },        // 例如「运行 npm test」；summary 经脱敏
+    Plan { text: String },                                // 计划审批
+    Question { prompt: String, options: Vec<String>, multi: bool },
+}
+pub enum FeedDecision { AllowOnce, AllowAlways, Deny { reason: Option<String> }, Answer(Vec<String>), ApprovePlan, RejectPlan }
+```
+
+- **第一个回答生效**：多个客户端同时在线时，任一端回答后其他端的卡片自动收起。
+- **永远是建议性的**：没有回答就交还给 agent 自己的提示，Berth 不在线、客户端崩溃都不会卡住 agent。
+- **哪些 agent 支持**：取决于其 hook 能否阻塞并接受外部决定，由 P0 信号调研回答（[15](15-agent-signals.md) 的矩阵有「Feed 阻塞 hook」一列）。不支持的 agent 只进收件箱，不显示回应按钮。
+- **安全**：只接受来自该 pane 进程树的 hook；卡片显示来源 agent、pane、worktree 与请求摘要；`AllowAlways` 只写入该 agent 自己的权限机制（由适配器决定），Berth 不维护一份独立的「全局放行」列表。
+- `Command::AnswerFeed` 属于易失层命令；Feed 请求本身不落盘，daemon 重启时未决请求全部按超时处理。
+
+## 4. 统一通知管线
+
+```mermaid
+flowchart LR
+  S1["OSC 9 / 777 / 99"] --> N["归一化"]
+  S2["OSC 7501 状态转换"] --> N
+  S3["hook 事件"] --> N
+  S4["berth notify"] --> N
+  N --> DD["去重：已接 hook 的 agent<br/>抑制其原始 OSC 通知"]
+  DD --> SAN["不可信处理（终端输出、远端来源）<br/>剥控制字符 / 限长 / 按 pane 限速"]
+  SAN --> R["规则：按状态与来源决定效果"]
+  R --> E1["收件箱条目 + 未读"]
+  R --> E2["系统通知（应用不在前台或 pane 不可见时）"]
+  R --> E3["声音 / 角标"]
+  R --> E4["用户命令钩子（stdin JSON，可选）"]
+```
+
+- 来源标注（`Origin`）贯穿到 UI：来自终端输出或远端的通知显示「来自终端输出」或主机名，防止伪造「请输入密码」一类的诱导（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）。
+- 规则（设计默认值）：`blocked` 与 Feed 请求 → 收件箱 + 系统通知 + 声音；`error` → 收件箱 + 系统通知；`done` → 收件箱（应用在后台时加系统通知）；普通 OSC 通知 → 收件箱。聚焦的 pane 不弹系统通知；可按 pane 静音。
+- 用户命令钩子：配置一个外部命令，stdin 收到 JSON 信封（通知、来源、pane、agent、拟执行的效果），可以输出修改后的效果（参考 cmux notification hooks，[ADR-0016](decisions/ADR-0016-extension-model.md)）。P3。
+
+## 5. 自动命名（P4，默认关闭）
+
+回合结束时调用该 agent 自己的 CLI（非交互模式）把对话总结成 2–5 个词，作为 worktree 或 pane 的显示名；用户手动命名后不再覆盖（参考 cmux、Rex）。
+
+## 6. 阶段
+
+| 功能 | 阶段 |
+|---|---|
+| 未读 / 已读、侧栏未读点与最新消息、跳到最新未读 | P1 |
+| 收件箱面板、`berth inbox` | P1 |
+| Feed（支持阻塞 hook 的 agent） | P1（依赖 P0 调研结论；不支持的 agent 只进收件箱） |
+| 通知管线：归一化、去重、不可信处理、默认规则 | P1；用户命令钩子 P3 |
+| 自动命名 | P4 |

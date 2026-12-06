@@ -16,7 +16,7 @@
 Berth 的使用（设计）：
 
 - term-core 在 `RowMeta.semantic` 和 `Cell.semantic` 记录标记；PageList 提供「上一条/下一条命令」跳转和「复制上一条命令的输出」。
-- **只有装了 shell integration 才有标记。** Claude Code、Codex 这类 TUI 自己不发 OSC 133（已确认，原方案审核结论）；Berth 为 zsh / bash / fish / PowerShell 各带一个注入脚本，通过启动参数或 `ZDOTDIR` 一类机制注入（具体注入手法各 shell 不同，待 spike）。
+- **只有装了 shell integration 才有标记。** Claude Code、Codex 这类 TUI 预计自己不发 OSC 133（待 P0 信号调研录制确认，见 [15](15-agent-signals.md)）；Berth 为 zsh / bash / fish / PowerShell 各带一个注入脚本，通过启动参数或 `ZDOTDIR` 一类机制注入（具体注入手法各 shell 不同，待 spike）。
 - TUI 在主屏上反复用光标重绘时，块边界不稳定（已确认）：规则是备用屏不记标记；主屏里 C 到 D 之间发生的光标上移不修改已有标记，只在 D 时封口。
 - OSC 133 A 还有一个用途：触发 OSC 7501 记录的生命周期（第 2 节）。
 
@@ -84,7 +84,8 @@ impl StatusTable {
 
 - 聚合优先级（设计）：`blocked` > `error` > `working` > `done` > `idle`。
 - 对终端之外产生的效果（桌面通知、声音）做限速，因为程序可以任意快地改状态（规范要求 SHOULD，已确认）。
-- 状态来源有三层，按可信度从高到低：OSC 7501 → agent 的 hook（Claude Code、Codex 等；hook 配置格式要逐个核对各 agent 文档，待验证；Orca 的 `~/.orca/agent-hooks` 可作为兼容目标，待验证）→ 启发式（进程名、屏幕内容匹配，只作兜底，标明「推测」）。
+- **OSC 7501 不受信**：没有 MAC，`cat` 一个文件、SSH 远端的输出都能伪造。它可以驱动状态环（参考信号），但默认**不**触发 Last-Turn baseline 捕获；由它引起的桌面通知标明来源 app 和「来自终端输出」（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）。
+- 状态来源按可信度从高到低：agent 的 hook（经 `berth hook` 上报，daemon 校验调用方属于该 pane 的进程树）→ OSC 7501 → 屏幕规则（进程识别 + 每个 agent 一份声明式屏幕规则，只作兜底，标明「推测」，[15](15-agent-signals.md) 第 5 节）。各 agent 实际发什么、hook 怎么配，见 [15](15-agent-signals.md)。Orca 会把 hook 合并进用户的 agent 配置（已确认），与 Berth 的「不侵入」原则不符，不作为兼容目标；Berth 采用 cmux 式的启动参数注入。
 
 ## 3. OSC 7577：程序恢复（resume）
 
@@ -140,7 +141,13 @@ flowchart TD
 
 ### 3.4 恢复执行（设计，依规范 Restoring 与 Threat model 的建议，细节待逐条核对）
 
-1. daemon 重启或 pane 在 daemon 重启后恢复时，对每条记录：校验 `cwd` 存在且为绝对路径，缺失则**不恢复**；
+- **何时需要恢复**：daemon 重启本身不需要——进程挂在 `berth-pty` 下继续运行（[ADR-0009](decisions/ADR-0009-pty-holder-process.md)）。只有 `berth-pty` 退出或机器重启后，才对记录执行恢复。
+- **OSC 7577 只是恢复来源之一**：调研发现目前真正上报 7577 的只有 Claude Code（经 hook）和 Pi 1.6.1+（Rex 文档，已确认）。Berth 同时支持「hook 上报 session id → agent 原生 resume 命令」和 detect 规则，三者共用本节的确认流程，自动执行前要过签名的命令前缀批准（[ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md)）。
+- **确认**：恢复请求先排队，等第一个客户端连上后一次性列出「恢复这 N 个 agent？」（`ReverseReq::ConfirmResume`，[08](08-protocol-transport.md)）；不因超时丢弃，记录保持「待恢复」直到用户确认或手动丢弃。设置里可按 app 选「总是自动恢复」。
+
+执行恢复时：
+
+1. 对每条确认要恢复的记录：校验 `cwd` 存在且为绝对路径，缺失则**不恢复**；
 2. 把 `argv` 作为参数列表直接执行，**不经 shell 拼接**（`$(reboot)`、`a; b` 只是文本）；裸命令名按严格的 PATH 查找；
 3. trust 规则：拒绝 root 用户与 sudo 场景；每条记录只恢复一次；恢复失败不重试；
 4. 用户有意关闭 pane 时丢弃记录；退出应用或重启时保留（规范 SHOULD）；
@@ -150,7 +157,7 @@ flowchart TD
 
 - 开始 `CSI ? 2026 h`，结束 `CSI ? 2026 l`，查询 `CSI ? 2026 $ p`（DECRQM）。规范：christianparpart 的 gist（已确认来源，见 [14](14-references.md)）。
 - 超时：Alacritty 的 vte 里 `SYNC_UPDATE_TIMEOUT = 150ms`（已确认），Berth 取 150 ms（设计）。
-- **C/S 架构下必须在 daemon 侧暂停生成 ScreenDelta**，只在客户端渲染层处理不够（已确认，原方案审核结论）：
+- **C/S 架构下必须在 daemon 侧暂停生成 ScreenDelta**，只在客户端渲染层处理不够（设计推论：客户端只收到增量，看不到同步区间的边界，daemon 若照常发 delta，半帧画面已经出门）：
 
 ```rust
 // term-core 内部
@@ -200,8 +207,9 @@ pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> Sma
 
 与输入法的关系（设计）：宿主视图先把按键交给 IME；IME 没消费的才变成 `KeyEvent` 送到 `encode_key`；IME 提交的文本作为 `text` 或普通 UTF-8 写入 PTY（见 [07](07-input-ime-a11y.md)）。Windows 上经 ConPTY 时 Kitty 协议能否原样穿过待验证（见 [03](03-daemon.md)）。
 
-## 6. OSC 52 剪贴板与粘贴安全
+## 6. OSC 52 剪贴板、OSC 8 链接与粘贴安全
 
+- OSC 8 超链接按协议白名单处理（设计）：`http`、`https` 直接打开；`file://` 只用编辑器打开，不执行；其他协议先弹窗确认。URI 超过 2048 字节的整条丢弃。
 - OSC 52 默认只写（程序写系统剪贴板）；读取默认拒绝，可按 pane 加白名单（设计）。写入也限制最大长度并在 UI 提示（待定值）。
 - 粘贴一律 bracketed paste；粘贴内容里的 `ESC [ 201 ~` 要剥掉，防止提前结束（设计）。
 - 多行粘贴到不支持 bracketed paste 的程序时，外壳先提示（设计）。
