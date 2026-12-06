@@ -1,0 +1,26 @@
+# Rust
+/target/
+**/target/
+**/*.rs.bk
+Cargo.lock.bak
+
+# 编辑器 / 系统
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# 本地数据与调试产物
+*.berthrec.local
+/.berth/
+/dist/
+/out/
+*.profraw
+*.profdata
+flamegraph.svg
+perf.data*
+fuzz/artifacts/
+fuzz/corpus/

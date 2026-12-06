@@ -1,0 +1,310 @@
+# 01 term-core：自研终端内核
+
+状态：设计。参考实现只读不引入代码（清单见 [14](14-references.md)）。引用的外部事实都标了依据。
+
+term-core 是纯 Rust 库：输入字节，输出网格状态和事件；不做 IO、不碰线程、不依赖任何平台 API。daemon 为每个 pane 持有一个 `Terminal`。
+
+## 1. 模块划分（设计）
+
+```text
+term-core/src/
+  scan.rs        # 字节入口：SIMD 扫描可打印 ASCII，UTF-8 增量解码
+  parser.rs      # VT 状态机（14 状态）
+  params.rs      # CSI 参数与冒号子参数
+  dispatch/      # csi.rs sgr.rs osc.rs dcs.rs esc.rs 控制字符
+  cell.rs        # 8 字节 Cell
+  style.rs       # Style 与每页 style 表
+  page.rs        # Page：定长行块 + 旁路表
+  pagelist.rs    # PageList：滚动历史、冷页压缩
+  screen.rs      # Screen（主屏/备用屏）、光标、选区锚点
+  reflow.rs      # 重排
+  unicode/       # 宽度表、字素断点表（生成物）+ 生成器入口
+  modes.rs       # DECSET/DECRST 全表
+  keys/          # 键盘编码：legacy + Kitty
+  query.rs       # DA1/DA2/XTVERSION/DECRQSS/DECRQM/OSC 10-12/DSR
+  delta.rs       # 脏行跟踪与 ScreenDelta 生成
+  engine.rs      # TermEngine trait 与 Terminal 实现
+```
+
+`TermEngine` trait（设计）把 daemon 和具体内核隔开，便于测试替身与将来重构：
+
+```rust
+pub trait TermEngine: Send {
+    /// 喂入 PTY 输出。返回本次产生的事件（标题变化、铃声、剪贴板请求、OSC 7501 记录等）。
+    fn feed(&mut self, bytes: &[u8], out: &mut Vec<TermEvent>);
+    /// 需要写回 PTY 的应答（DA、DSR、颜色查询、Kitty 查询……），顺序必须保持。
+    fn take_replies(&mut self) -> Vec<u8>;
+    fn resize(&mut self, size: GridSize, policy: ResizePolicy);
+    fn snapshot(&self, region: Region) -> ScreenSnapshot;
+    /// 自上次调用以来的增量；同步输出（DEC 2026）期间返回 None。
+    fn take_delta(&mut self, now: Instant) -> Option<ScreenDelta>;
+    fn encode_key(&self, ev: &KeyEvent) -> Vec<u8>;
+    fn encode_mouse(&self, ev: &MouseEvent) -> Option<Vec<u8>>;
+    fn encode_paste(&self, text: &str) -> Vec<u8>; // 按 bracketed paste 模式
+    fn mode(&self, m: ModeId) -> ModeState;
+    fn scrollback_stats(&self) -> ScrollbackStats;
+}
+```
+
+## 2. 字节入口与解析器
+
+### 2.1 快路径（设计）
+
+用 `memchr` 一类 SIMD 扫描找下一个 ESC、控制字符或非 ASCII 字节；之前的一整段可打印 ASCII 一次性写进网格，不进状态机。UTF-8 增量解码，多字节序列可以跨读取块续接。
+
+指标要分开定义（见 [11](11-testing-perf.md)）：解析微基准（只扫描加分派）和端到端 `cat`（受 PTY、样式应用、宽度查表限制）是两个数。第三方实测 WezTerm `cat` 11 MB 用了 1,246 ms（bitdoze，2026-11-30，已确认来源，数字的测试条件待核）。
+
+### 2.2 状态机
+
+基于 Paul Williams 的 DEC 解析器，14 个状态（已确认：vt100.net 列出从 ground 到 sos/pm/apc string 共 14 个）。原图有两处不能照抄（已确认）：
+
+1. 原图把 `:`（0x3A）当错误转入 csi ignore，会吃掉 `CSI 4:3 m`（波浪下划线）和 `38:2::r:g:b`（冒号子参数）。Berth 把 `:` 当子参数分隔符。
+2. 原图按 8 位 C1 设计。UTF-8 下 0x80–0x9F 是 UTF-8 续字节，不解释为 C1；C1 只接受 `ESC` + 0x40–0x5F 的 7 位形式。
+
+```mermaid
+stateDiagram-v2
+  [*] --> Ground
+  Ground --> Escape: ESC
+  Escape --> EscapeIntermediate: 0x20-0x2F
+  EscapeIntermediate --> Ground: 0x30-0x7E esc_dispatch
+  Escape --> Ground: 0x30-0x7E esc_dispatch
+  Escape --> CsiEntry: 左方括号
+  Escape --> OscString: 右方括号
+  Escape --> DcsEntry: P
+  Escape --> SosPmApcString: X 或 ^ 或 下划线
+  CsiEntry --> CsiParam: 数字 分号 冒号
+  CsiEntry --> CsiParam: 0x3C-0x3F（私有标记）
+  CsiEntry --> CsiIntermediate: 0x20-0x2F
+  CsiParam --> CsiParam: 数字 分号 冒号
+  CsiParam --> CsiIntermediate: 0x20-0x2F
+  CsiParam --> CsiIgnore: 0x3C-0x3F 之后又出现
+  CsiIntermediate --> CsiIgnore: 0x30-0x3F
+  CsiEntry --> Ground: 0x40-0x7E csi_dispatch
+  CsiParam --> Ground: 0x40-0x7E csi_dispatch
+  CsiIntermediate --> Ground: 0x40-0x7E csi_dispatch
+  CsiIgnore --> Ground: 0x40-0x7E
+  DcsEntry --> DcsParam
+  DcsEntry --> DcsIntermediate
+  DcsParam --> DcsIntermediate
+  DcsEntry --> DcsPassthrough: 0x40-0x7E hook
+  DcsParam --> DcsPassthrough: 0x40-0x7E hook
+  DcsIntermediate --> DcsPassthrough: 0x40-0x7E hook
+  DcsEntry --> DcsIgnore
+  DcsPassthrough --> Ground: ST unhook
+  DcsIgnore --> Ground: ST
+  OscString --> Ground: ST 或 BEL osc_dispatch
+  SosPmApcString --> Ground: ST
+```
+
+任何状态下，CAN（0x18）、SUB（0x1A）回到 Ground；ESC 开始新序列（图中不逐条画出）。
+
+### 2.3 参数与子参数（设计）
+
+```rust
+/// CSI 参数。扁平存储，冒号分隔的子参数用位掩码标记「与前一个值同组」。
+pub struct Params {
+    values: [u32; Params::MAX],   // 超出上限的参数丢弃并置 overflow
+    colon_mask: u32,              // 第 i 位为 1 表示 values[i] 是 values[i-1] 的子参数
+    len: u8,
+    overflow: bool,
+}
+impl Params {
+    pub const MAX: usize = 32;    // 上限防 DoS；值是 Berth 的设计选择
+    pub fn groups(&self) -> impl Iterator<Item = ParamGroup<'_>>; // 一组 = 主参数 + 其子参数
+}
+pub struct ParamGroup<'a> { pub main: u32, pub sub: &'a [u32] }
+```
+
+空参数记为 0（`CSI ;5H`），`38:2::r:g:b` 中间的空子参数保留为 0 并按 SGR 规则解释。单个 OSC 字符串、DCS 数据都有长度上限（默认 OSC 4096 字节起，OSC 52 和 7577 另有自己的上限，见 [02](02-protocols.md)），超限整条丢弃。
+
+### 2.4 分派接口（设计）
+
+```rust
+pub trait Perform {
+    fn print(&mut self, text: &str);                 // 已合并的一段文本，带字素与宽度处理
+    fn execute(&mut self, byte: u8);                 // C0 控制字符
+    fn csi(&mut self, params: &Params, inter: &[u8], private: Option<u8>, fin: u8);
+    fn esc(&mut self, inter: &[u8], fin: u8);
+    fn osc(&mut self, payload: &[u8], term: OscTerminator);
+    fn dcs_hook(&mut self, params: &Params, inter: &[u8], fin: u8);
+    fn dcs_put(&mut self, byte: u8);
+    fn dcs_unhook(&mut self);
+    fn apc(&mut self, payload: &[u8]);               // Kitty 图形协议：首版只解析并丢弃
+}
+```
+
+SGR 全集（含下划线样式 `4:0..5`、下划线颜色 `58/59`、`38/48` 的冒号与分号两种写法）在 `dispatch/sgr.rs`，用例对照 esctest2。
+
+## 3. 单元格：8 字节
+
+原方案的 16 字节 `PackedCell` 被推翻（已确认）：没有给下划线颜色（SGR 58）留位置；OSC 8 超链接只有一个标志位却没有 URI 的存放处；并且是 Ghostty 8 字节 cell 的两倍。Ghostty 的 `Cell = packed struct(u64)` 已在源码中确认（`src/terminal/page.zig`），样式去重到每页的 style 表，超链接和字素放进每页旁路表。
+
+Berth 同样用 8 字节，字段分配是自己的设计：
+
+```rust
+/// 8 字节单元格。位布局（低位在前）——设计，实现时以测试固定。
+///  0..2   content_tag : 0 = 单码点, 1 = 字素簇（content 是页内字素池索引）,
+///                       2 = 仅背景色（调色板）, 3 = 仅背景色（RGB）
+///  2..26  content     : 24 位，按 content_tag 解释（码点 21 位 / 池索引 / u8 调色板 / RGB24）
+/// 26..42  style_id    : 16 位，页内 style 表索引，0 = 默认样式
+/// 42..44  width       : 0 = 窄, 1 = 宽字符头, 2 = 宽字符尾（占位）, 3 = 跨行宽字符头
+/// 44..45  hyperlink   : 1 = 此 cell 有 OSC 8 超链接（URI 在页内超链接表）
+/// 45..46  protected   : DECSCA 保护
+/// 46..48  semantic    : 0 = 输出, 1 = 提示符, 2 = 用户输入（OSC 133 按 cell 标注）
+/// 48..64  reserved
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Cell(u64);
+
+impl Cell {
+    pub const EMPTY: Cell = Cell(0);
+    pub fn codepoint(self) -> Option<char>;
+    pub fn grapheme_index(self) -> Option<GraphemeIdx>;
+    pub fn style_id(self) -> StyleId;
+    pub fn width(self) -> CellWidth;
+    pub fn has_hyperlink(self) -> bool;
+}
+```
+
+样式放进 style 表，cell 里只存 16 位 id：
+
+```rust
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Style {
+    pub fg: Color,
+    pub bg: Color,
+    pub underline_color: Color,        // SGR 58/59；Neovim 诊断波浪线要用
+    pub underline: UnderlineStyle,     // None/Single/Double/Curly/Dotted/Dashed（SGR 4:n）
+    pub flags: StyleFlags,             // bold faint italic blink inverse invisible strike overline
+}
+pub enum Color { Default, Palette(u8), Rgb(u8, u8, u8) }
+```
+
+页内 style 表是引用计数的去重集合（参考 Ghostty `ref_counted_set.zig`），16 位 id 最多 65,535 种样式；用满时拆页（设计）。
+
+## 4. Page 与 PageList
+
+### 4.1 Page（设计）
+
+```rust
+pub struct Page {
+    cells: Box<[Cell]>,              // rows × cols，行主序
+    rows: Box<[RowMeta]>,
+    styles: StyleTable,              // 引用计数去重
+    graphemes: GraphemePool,         // 字素簇的额外码点，按 cell 索引
+    hyperlinks: HyperlinkTable,      // cell 偏移 -> uri id；uri 去重
+    cols: u16,
+    used_rows: u16,
+}
+pub struct RowMeta {
+    pub wrapped: bool,               // 此行因折行延续到下一行（重排用）
+    pub wrap_continuation: bool,     // 此行是上一行的延续
+    pub semantic: RowSemantic,       // OSC 133 行级标记：提示符起点 / 命令输出起点 / 退出码
+    pub dirty: bool,
+}
+```
+
+页大小随列宽决定（设计）：目标每页约 64 KiB 的 cell，`rows_per_page = max(16, 64 KiB / (cols × 8))`。120 列时每行 960 B，约 68 行；200 列时 1,600 B，约 40 行（对比 16 B cell 时 200 列一行 3.2 KB，只能放约 20 行——原方案「64 KB 定长页」的页元数据占比问题，已确认算术）。
+
+### 4.2 PageList 与滚动内存（设计）
+
+```rust
+pub struct PageList {
+    pages: VecDeque<PageSlot>,       // 最旧在前
+    active_rows: u16,                // 视口行数；最后 active_rows 行永远是热的
+    byte_cap: usize,                 // 每个 pane 的滚动上限，按字节算（压缩后）
+    bytes_used: usize,
+}
+enum PageSlot {
+    Hot(Page),
+    Cold(ColdPage),                  // 已压缩
+}
+pub struct ColdPage {
+    cols: u16, rows: u16,
+    payload: Box<[u8]>,              // 见下
+    row_meta: Box<[RowMeta]>,
+}
+```
+
+冷页压缩流水线（设计；压缩倍率 5 倍为估算）：
+
+1. 裁掉每行行尾的空白 cell（默认样式的空 cell），记录每行有效列数；
+2. cell 流改存成 run（相同 style 的连续 cell 合并），style 表原样随页保存；
+3. 整页用 LZ4 或 zstd 压缩（首选 zstd 低级别；待基准选定）；
+4. 翻看时按页解压，用一个小的热页缓存（LRU，默认 8 页，设计）。
+
+淘汰：超过 `byte_cap` 时整页从最旧端淘汰，O(1)。滚动上限按字节而非行数，原因见 [11](11-testing-perf.md) 的内存预算。
+
+### 4.3 Screen 与 alt screen
+
+- `Terminal` 持有 `primary: Screen` 和 `alt: Screen`；模式 1049 / 1047 / 47 切换，1049 同时保存/恢复光标（设计，行为按 xterm 手册，待 esctest2 校验）。
+- 备用屏：没有滚动历史、不记 OSC 133、不重排（已确认为设计共识，原方案审核「对」）。
+- 光标状态（位置、样式、属性、charset、origin、wrap pending）在每个 Screen 内保存。
+
+## 5. 重排（reflow）
+
+只对主屏的普通行有效；Claude Code、Codex、Neovim 这类按 PTY 宽度布局的全屏 TUI 无法重排（已确认，原方案审核「错」的结论），见 [08](08-protocol-transport.md) 的尺寸协商。
+
+算法（设计，参考 Alacritty `grid/resize.rs` 的思路，不引入代码）：
+
+```mermaid
+flowchart TD
+  A["resize(new_cols)"] --> B{"alt screen?"}
+  B -- 是 --> C["只调整网格，不重排；光标夹紧"]
+  B -- 否 --> D["按 wrapped 把物理行合并成逻辑行"]
+  D --> E["记录光标与选区锚点的 (逻辑行, 列偏移)"]
+  E --> F["按新列宽重新切分；宽字符不允许卡在行尾，必要时留一个占位 cell 并标 spacer"]
+  F --> G["重算光标与选区锚点"]
+  G --> H["可见窗口立即完成；更早的滚动页在后台分块重排，用 generation 号保证翻页时看到一致内容"]
+```
+
+边界：`wrap pending` 状态的光标、OSC 8 超链接跨行、OSC 133 行标记随逻辑行移动。后台重排属于 P3 内容；P1 先全量同步重排并限制最大耗时（估算，需测）。
+
+## 6. Unicode：宽度、字素与 Mode 2027
+
+- 自己从 UCD 生成宽度表和字素断点表，并**锁定 Unicode 版本**；具体版本号在落地时由 ADR 记录（待定）。生成器放在 `term-core/tools/gen-unicode`，生成物入库并有测试保证可复现（设计）。
+- 默认按保守的 wcwidth 兼容宽度计算。程序打开 Mode 2027（`CSI ? 2027 h`）后才按字素簇计算宽度，规范见 contour 的 terminal-unicode-core（已确认来源）。原因：程序算宽度用的是它自己的 libc 或 Node `string-width`，一律锚定最新 Unicode 反而可能和老程序对不上（已确认为原方案审核的补充结论）。
+- emoji 变体选择符（VS15/VS16）、ZWJ 序列、区域指示符、组合字符都在字素簇规则内处理；单独处理 VS16 把窄 emoji 变宽的情形（待 spike 对照主流终端）。
+- 模糊宽度（East Asian Ambiguous）：设置项，默认窄。
+
+## 7. 模式表
+
+DECSET/DECRST 全表由 `modes.rs` 的静态表驱动，附 DECRQM（`CSI ? Pm $ p`）应答。首版必须有的模式：
+
+| 模式 | 作用 | 备注 |
+|---|---|---|
+| 1 / 7 / 25 / 12 | 应用光标键 / 自动换行 / 光标可见 / 光标闪烁 | |
+| 47 / 1047 / 1049 | 备用屏 | 见 4.3 |
+| 1000 / 1002 / 1003 / 1006 | 鼠标上报与 SGR 编码 | 已确认：agent TUI 会用 SGR 1006 |
+| 1004 | 焦点事件 | |
+| 2004 | bracketed paste | Berth 对外壳粘贴强制使用（见 [07](07-input-ime-a11y.md)） |
+| 2026 | 同步输出 | 超时 150 ms；期间 daemon 暂停发 ScreenDelta（见 [02](02-protocols.md)） |
+| 2027 | 字素簇宽度 | 见第 6 节 |
+| 9001 | win32-input-mode | ConPTY 会请求；是否需要由 Berth 应答待验证（见 [03](03-daemon.md)） |
+
+## 8. 协议清单
+
+**必须在 P2 前完成**（原方案缺项，已确认：agent CLI 启动时会探测它们，答错会降级或显示异常）：
+
+| 类别 | 内容 |
+|---|---|
+| 查询与应答 | DA1、DA2、XTVERSION、DECRQSS、DECRQM、OSC 10/11/12 颜色查询、DSR 光标位置；应答写进 PTY 写队列，顺序不能乱 |
+| 键盘 | legacy 编码；Kitty 键盘协议（CSI u，标志栈 push/pop/query），见 [02](02-protocols.md) |
+| 鼠标 | X10/1000/1002/1003，SGR 1006 |
+| 剪贴板 | OSC 52：默认只写不读；读需要用户确认或白名单 |
+| 通知 | OSC 9、OSC 777；OSC 99（cmux 用，待验证是否纳入） |
+| 超链接 | OSC 8 |
+| 语义块 | OSC 133 A/B/C/D（见 [02](02-protocols.md)） |
+| agent 协议 | OSC 7501（状态）、OSC 7577（resume） |
+| 标题与 cwd | OSC 0/2、OSC 7 |
+
+首版不做：Kitty 图形协议、sixel、连字。
+
+## 9. 脏行与 ScreenDelta
+
+每行有脏位；按帧（daemon 侧节流，默认与客户端显示节奏解耦，见 [08](08-protocol-transport.md)）生成增量：滚动用单独的操作编码（`ScrollRegion { top, bottom, n }`），其余是行补丁。参考 mosh 的状态同步思路（`src/terminal/terminaldisplay.cc`，已确认存在，只读）。DEC 2026 同步期间不产出 delta，超时 150 ms 强制恢复。
+
+## 10. 与测试的关系
+
+- `term-core` 无 IO，所有行为可在无界面测试里跑：喂字节、比网格哈希（[11](11-testing-perf.md)）。
+- 每个 `dispatch` 处理器都要有对应的 esctest2 用例或回放语料出处，写在测试名里（设计）。

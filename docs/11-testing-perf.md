@@ -1,0 +1,109 @@
+# 11 测试、基准与性能红线
+
+状态：设计。目标是让「全自研内核」的兼容性长尾可度量、可回归。门槛数字除特别说明外都是**估算**（目标值），P0/P2 实测后修订。
+
+## 1. 测试分层
+
+| 类型 | 做法 | 门槛（估算） |
+|---|---|---|
+| 单元测试 | term-core 无 IO，直接喂字节比网格；每个 dispatch 处理器带出处（esctest2 用例名或回放语料） | 合并必过 |
+| vttest | 在无界面 term-core 里跑，把每屏网格哈希和人工确认过的基准比对（vttest：invisible-island.net，已确认存在） | P1 通过光标移动、屏幕特性两个菜单；P3 覆盖主要菜单 |
+| esctest2 | 用 Python 脚本驱动，通过查询序列读回终端状态，自动判定（ThomasDickey/esctest2，已确认存在） | P2 通过率 80% 以上；P3 90% 以上 |
+| 真实 TUI 回放 | 录下 Claude Code、Codex、Neovim、htop 的真实会话（PTY 字节流 + 时间戳），回放进 term-core，逐帧比对网格快照 | 每个程序至少 20 段会话；P2 起全部通过才能合并 |
+| 模糊测试 | cargo-fuzz 打解析器和整个 `Terminal`，随机字节夹杂随机 resize | CI 每晚跑；发布前 24 小时无崩溃 |
+| 属性测试 | proptest：重排往返（宽度 A→B→A 后逻辑行不变）、alt screen 切换不污染主屏、协议编解码往返 | P3 |
+| 渲染金样 | 离屏 wgpu 渲染到纹理，与金样图像素比对：CJK、emoji、box drawing、下划线样式；Metal、DX12、Vulkan 分别存基准，允许小容差 | P1 起 |
+| 契约测试 | `ShellHost` 与 `CanvasHost` 三平台各一份：终端有焦点时外壳快捷键命中/未命中/IME 组合中三种情形（[06](06-shell-nsh.md)） | P0 起 |
+| ConPTY 回放 | Windows 上把同一回放语料再经 ConPTY 跑一遍，比对与 Unix PTY 的网格差异（resize 重绘、win32-input-mode、Kitty 键盘协议穿透） | P2 起 |
+| 进程回收测试 | 起一棵含 `setsid`、daemonize、嵌套 shell 的进程树，关闭 pane 后断言无残留（三平台各一套实现） | P2 起 |
+| Git 测试 | 临时仓库里跑 baseline 捕获、diff、hunk 回滚、worktree 生命周期；含 `git gc --prune=now` 后 baseline 仍可用（影子仓库 + ref） | P3 |
+| IME 与平台手测 | 见 [07](07-input-ime-a11y.md) 第 3 节的矩阵 | P0 起，每次发布前 |
+
+### 1.1 回放录制格式（设计）
+
+```text
+.berthrec = 头(JSON 一行) + 记录流
+头: { "v":1, "app":"claude-code", "version":"…", "cols":120, "rows":40, "env":{…可公开部分…}, "platform":"macos" }
+记录: [t_ms: u32 | dir: u8(0=PTY输出 1=用户输入 2=resize) | len: u32 | bytes]
+```
+
+录制时先过脱敏（[02](02-protocols.md) 第 7 节）再入库；语料入库前人工确认不含秘密。`*.berthrec.local` 已在 `.gitignore`，供个人未脱敏录制使用。
+
+### 1.2 差分对照（oracle）
+
+同一份录制字节同时喂 term-core 和一个现成内核（如 alacritty_terminal、libghostty-vt），比对网格。**只作离线工具**，放在 `tools/oracle`，不在产品依赖图里；CI 用依赖检查保证产品 crate 不依赖它们（[00](00-overview.md) 第 5 节）。是否允许这样用，是需要项目负责人确认的待决项（[13](13-risks.md)）。
+
+## 2. 三平台 CI 矩阵（设计）
+
+| 作业 | macOS | Linux | Windows |
+|---|---|---|---|
+| runner | macos-15（arm64） | ubuntu-24.04 | windows-2025 |
+| term-core、协议、回放、模糊（短时） | ✓ | ✓ | ✓ |
+| 渲染金样 | Metal 在托管机上能否用待验证；不行就放自建 Mac runner | 软件 Vulkan：lavapipe | 软件 DX12：WARP |
+| 宿主视图与输入契约测试 | ✓（需要 GUI 会话，待验证） | X11 用 Xvfb；Wayland 用无头 compositor（weston 或 sway headless；注意 weston 不支持 text-input-v3，已确认，IME 测试要换别的） | ✓（交互桌面会话，待验证） |
+| PTY / 进程回收 | openpty + 轮询回收 | openpty + cgroup/subreaper | ConPTY（随包 OpenConsole）+ Job Object |
+| CoW | APFS `clonefile` | 若 runner 文件系统为 ext4 则测回退；btrfs/XFS 用 loop 设备（待验证） | ReFS 需要 Dev Drive 或 ReFS 卷（托管机是否可用待验证） |
+| 打包冒烟 | ✓ | ✓ | ✓ |
+
+runner 标签以当时 GitHub 提供的为准（待验证）。P0 起每个 PR 必须三平台全绿；只有「P0 spike 验收」里需要真机和输入法的项走手测。
+
+```yaml
+# .github/workflows/ci.yml（示意，设计；实现阶段再创建）
+strategy:
+  fail-fast: false
+  matrix:
+    os: [macos-15, ubuntu-24.04, windows-2025]
+steps:
+  - uses: actions/checkout@v4
+  - run: cargo test --workspace --locked
+  - run: cargo test -p term-core --features replay   # 回放语料
+  - run: cargo deny check bans                        # 产品依赖图禁止第三方终端/UI 库
+```
+
+## 3. 基准
+
+| 基准 | 内容 | 备注 |
+|---|---|---|
+| 解析微基准 | 纯 ASCII 日志、SGR 密集、Unicode 密集 | 只测扫描 + 分派 |
+| 端到端 `cat` | `cat` 100 MB 文件到 pane，测到网格稳定 | 受 PTY、样式应用、宽度查表限制 |
+| 内存 | 每个 pane 在 1 万和 5 万行时的 RSS | 对照第 5 节的预算 |
+| 延迟 | 按键事件到帧提交（软件内埋点） | 口径见第 4 节 |
+| 帧时间 | p50/p99 | 空闲 0 帧是硬指标 |
+| 传输 | 刷屏场景下 ScreenDelta 字节数与压缩后字节数 | 验证 [08](08-protocol-transport.md) 的流量估算 |
+
+基准进 CI 并设回归阈值（相对上一版本的变化幅度，值待基线建立后定）。
+
+## 4. 性能红线（修正口径）
+
+| 指标 | 原方案 | 问题 | 修正后的口径与目标（估算） |
+|---|---|---|---|
+| 解析吞吐 | SIMD 快路径，解析 >400–500 MB/s | 只测解析器的微基准可以做到，`cat` 端到端受 PTY 和网格写入限制；瓶颈通常在样式应用和宽度查表，不在扫描 ESC（已确认） | **分开定义两个数**：解析微基准 ASCII ≥ 400 MB/s（目标）；端到端 `cat` 另设目标，P1 实测后定 |
+| 延迟 | 输入到光子 < 8 ms | 做不到：高速摄像实测 macOS 上最快的终端约 29 ms（lkhrs，2022）；显示器扫描和合成器占一帧以上；daemon 往返（已确认） | **只承诺软件内部指标**：按键事件到帧提交 p99 — macOS 8 ms、Windows 10 ms、Linux 12 ms；不承诺光子延迟 |
+| 冷启动内存 | 单会话 < 35 MB | 很紧：nsh 实测 AppKit 空窗口约 17 MB，再加 GPU 上下文、字形图集、daemon 与客户端两个进程；第三方测的空闲内存 Alacritty 约 75 MB、Ghostty 约 174 MB（旧版本，已确认来源） | **不设绝对数**；P0 实测三平台的客户端 + daemon RSS 基线，再定相对目标（待验证） |
+| 帧率 | 稳定 120 FPS | 做得到，前提是 ProMotion 屏且主线程不做塑形和 IO（Zed/GPUI 公开宣称 120 FPS，已确认） | 滚动输出时跟上显示器刷新率；空闲 0 帧 |
+| 滚动内存 | 10 个 worktree、各 5 万行，总 < 250 MB | 与 16 B cell 设计自相矛盾（见下） | 8 B cell + 冷页压缩 + 按字节限制滚动，见第 5 节 |
+| 远端流量 | 恒定几十 KB/s | 估算整屏滚动 60 Hz 约 600 KB/s，zstd 后约 100–200 KB/s | 自适应帧率；见 [08](08-protocol-transport.md) |
+
+## 5. 内存预算计算
+
+前提：10 个 pane（每个 worktree 一个）、每个 5 万行滚动、120 列。
+
+| 方案 | 计算 | 结果 |
+|---|---|---|
+| 原方案 16 B cell | 10 × 50,000 × 120 × 16 B | 960 MB（已确认算术） |
+| 8 B cell（Berth 布局） | 10 × 50,000 × 120 × 8 B | 480 MB（已确认算术；Ghostty 讨论区估算有效占用约 12.5 B/cell，因为空白也预分配，见 ghostty discussions #9821） |
+| 8 B + 冷页压缩 | 480 MB ÷ 5（压缩倍率为**估算**） | 约 96 MB |
+| 原目标上限 | — | 250 MB |
+
+若 cell 用 16 B 且只做 5 倍压缩，也要 192 MB，加上 GPU 上下文、图集和两个进程的基线，余量很小。结论：**只有活动区用定长 cell、滚动区压缩（裁掉行尾空白、样式改存成 run、再 LZ4 或 zstd），并且按字节限制滚动长度，250 MB 才有可能做到。**
+
+预算分配（设计，估算）：
+
+```text
+总预算 250 MB（10 个 pane）
+  ├─ daemon 基线（运行时、SQLite、Git 缓存）         ≈ 30 MB
+  ├─ 客户端基线（nsh 外壳 + wgpu + 图集 + 镜像网格）  ≈ 60 MB   ← 待 P0 实测，可能更高
+  └─ 滚动区：10 × 每 pane 字节上限                    ≤ 160 MB  → 每 pane 默认上限 16 MiB（压缩后）
+```
+
+每 pane 16 MiB 压缩后上限，按 5 倍压缩与行尾裁剪，大致能容纳 10 万行量级的典型输出（估算，强依赖输出内容）；上限按字节而非行数，因为宽终端和高密度输出（每行都满列、样式多变）单行体积差异很大。`ScrollbackStats` 对用户可见，用户可按 pane 调高。以上全部数字待 P1 实测后修订。
