@@ -177,6 +177,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-font-directwrite"
+version = "0.0.0"
+dependencies = [
+ "berth-render",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "berth-host-linux"
 version = "0.0.0"
 dependencies = [
