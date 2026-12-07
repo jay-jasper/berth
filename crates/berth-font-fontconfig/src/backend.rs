@@ -40,6 +40,8 @@ pub struct FontconfigFonts {
     fc: Fontconfig,
     lib: Library,
     faces: Vec<Face>,
+    /// 已打开的 face，按（文件、索引、字号、家族）复用：不同的字常落到同一个回退字体文件。
+    opened: HashMap<(String, i32, u32, CString), FontId>,
     styled: HashMap<(FontId, FontStyle), FontId>,
     fallbacks: HashMap<(FontId, char), Option<FontId>>,
 }
@@ -53,7 +55,8 @@ fn get_bool(p: &Pattern, key: &CStr) -> Option<bool> {
 
 /// fontconfig 的渲染设置 → FreeType 的 load flags（输出总是 8 位灰度）。
 fn load_flags(p: &Pattern) -> LoadFlag {
-    let mut f = LoadFlag::RENDER;
+    // NO_BITMAP：P0a 只出灰度，内嵌点阵（文泉驿等在点阵字号上给 1 位位图）一律用轮廓重新光栅化。
+    let mut f = LoadFlag::RENDER | LoadFlag::NO_BITMAP;
     if get_bool(p, FC_HINTING) == Some(false) {
         f |= LoadFlag::NO_HINTING;
     }
@@ -85,6 +88,7 @@ impl FontconfigFonts {
             fc,
             lib,
             faces: Vec::new(),
+            opened: HashMap::new(),
             styled: HashMap::new(),
             fallbacks: HashMap::new(),
         })
@@ -111,6 +115,15 @@ impl FontconfigFonts {
     }
 
     fn open(&mut self, desc: Desc, family: CString, size_px: f32) -> Option<FontId> {
+        let key = (
+            desc.path.clone(),
+            desc.index,
+            size_px.to_bits(),
+            family.clone(),
+        );
+        if let Some(id) = self.opened.get(&key) {
+            return Some(*id);
+        }
         let face = self.lib.new_face(&desc.path, desc.index as isize).ok()?;
         face.set_pixel_sizes(0, size_px.round().max(1.0) as u32)
             .ok()?;
@@ -120,7 +133,9 @@ impl FontconfigFonts {
             size_px,
             family,
         });
-        Some(FontId(self.faces.len() as u32))
+        let id = FontId(self.faces.len() as u32);
+        self.opened.insert(key, id);
+        Some(id)
     }
 
     /// 按字符集排序后逐个候选：核对真的含该字（排序结果不保证覆盖），再取 hinting 设置。
@@ -256,9 +271,12 @@ impl FontBackend for FontconfigFonts {
             .map_err(ft_err)?;
         let slot = f.face.glyph();
         let bitmap = slot.bitmap();
-        if bitmap.pixel_mode().map_err(ft_err)? != PixelMode::Gray {
-            return Err(FontError::Raster("non-gray glyph".into()));
-        }
+        let mono = match bitmap.pixel_mode().map_err(ft_err)? {
+            PixelMode::Gray => false,
+            // 只有点阵、没有轮廓的字体即使带了 NO_BITMAP 也会给 1 位位图：展开成 0 / 255。
+            PixelMode::Mono => true,
+            _ => return Err(FontError::Raster("non-gray glyph".into())),
+        };
         let (width, rows, pitch) = (
             bitmap.width() as usize,
             bitmap.rows() as usize,
@@ -269,8 +287,19 @@ impl FontBackend for FontconfigFonts {
         let stride = pitch.unsigned_abs() as usize;
         let mut pixels = vec![0u8; width * rows];
         for y in 0..rows {
-            let src = if pitch >= 0 { y } else { rows - 1 - y } * stride;
-            pixels[y * width..][..width].copy_from_slice(&buffer[src..src + width]);
+            let src = &buffer[if pitch >= 0 { y } else { rows - 1 - y } * stride..];
+            let dst = &mut pixels[y * width..][..width];
+            if mono {
+                for (x, d) in dst.iter_mut().enumerate() {
+                    *d = if src[x / 8] & (0x80 >> (x % 8)) != 0 {
+                        255
+                    } else {
+                        0
+                    };
+                }
+            } else {
+                dst.copy_from_slice(&src[..width]);
+            }
         }
         Ok(RasterGlyph {
             width: width as u32,

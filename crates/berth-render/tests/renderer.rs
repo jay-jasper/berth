@@ -246,3 +246,18 @@ fn srgb_target_matches_linear_target() {
         }
     }
 }
+
+#[test]
+fn atlas_grows_when_one_frame_does_not_fit() {
+    let Some(gpu) = gpu() else { return };
+    // 32×32 只放得下 8 个 6×10 的字形；一帧要 30 个不同字形：清空也装不下，必须扩容。
+    let mut r = renderer(&gpu, 32);
+    let t = Theme::default();
+    let text: String = ('!'..='>').collect();
+    for _ in 0..2 {
+        let f = draw(&gpu, &mut r, text.as_bytes(), 30, 1, (240, 16));
+        for i in 0..30u32 {
+            assert_eq!(f.pixel(i * 8 + 3, 6), t.fg, "glyph {i}");
+        }
+    }
+}

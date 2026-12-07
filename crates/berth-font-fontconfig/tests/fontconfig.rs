@@ -73,3 +73,29 @@ fn private_use_char_has_no_fallback() {
     let id = f.resolve(&query(16.0)).unwrap();
     assert_eq!(f.fallback_for(id, '\u{10FFFD}'), None);
 }
+
+#[test]
+fn fallback_faces_are_shared_between_characters() {
+    // 同一个回退字体文件只打开一次（每个字都新开 FT_Face 会让内存与首帧耗时暴涨）。
+    let mut f = FontconfigFonts::new().unwrap();
+    let id = f.resolve(&query(16.0)).unwrap();
+    let a = f.fallback_for(id, '中').expect("CJK fallback");
+    let b = f.fallback_for(id, '文').expect("CJK fallback");
+    assert_eq!(a, b);
+}
+
+#[test]
+fn cjk_renders_at_every_small_size() {
+    // 带内嵌点阵的 CJK 字体（文泉驿正黑）在点阵字号上会给出 1 位位图；必须照样画出来。
+    let mut f = FontconfigFonts::new().unwrap();
+    for px in 10..=20 {
+        let id = f.resolve(&query(px as f32)).unwrap();
+        let fb = f.fallback_for(id, '中').expect("CJK fallback");
+        let g = f.glyph_index(fb, '中').unwrap();
+        let r = f
+            .rasterize(GlyphId { font: fb, index: g })
+            .unwrap_or_else(|e| panic!("{px}px: {e}"));
+        assert_eq!(r.format, GlyphFormat::Gray);
+        assert!(r.pixels.iter().any(|&p| p > 0), "{px}px: empty glyph");
+    }
+}

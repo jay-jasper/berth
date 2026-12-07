@@ -6,14 +6,23 @@ use term_core::keys::{Key, KeyEvent, Modifiers};
 /// 字符键：有文字且没按 Ctrl 时用文字（保留 Shift 后的大写与符号），否则用键位；
 /// logo（Cmd / 徽标键）丢弃：这类组合在第一道分发里已归外壳，或者不该送终端。
 pub fn to_term_key(key: &KeyInput) -> Option<KeyEvent> {
+    // AltGr（Windows 报成 Ctrl+Alt）产生了文字就是在打字：送文字，去掉 Ctrl / Alt。
+    // 与 berth_shell::keys::route_key 的 AltGr 规则一致。
+    let typed = key.text.as_deref().and_then(|t| t.chars().next());
+    if key.mods.ctrl
+        && key.mods.alt
+        && let Some(t) = typed
+    {
+        return Some(KeyEvent {
+            key: Key::Char(t),
+            mods: Modifiers::default(),
+        });
+    }
     let k = match key.code {
-        KeyCode::Char(c) => {
-            let typed = key.text.as_deref().and_then(|t| t.chars().next());
-            match typed {
-                Some(t) if !key.mods.ctrl => Key::Char(t),
-                _ => Key::Char(c),
-            }
-        }
+        KeyCode::Char(c) => match typed {
+            Some(t) if !key.mods.ctrl => Key::Char(t),
+            _ => Key::Char(c),
+        },
         KeyCode::Enter => Key::Enter,
         KeyCode::Tab => Key::Tab,
         KeyCode::Escape => Key::Escape,

@@ -99,3 +99,16 @@ fn zero_sized_canvas_does_not_resize_the_terminal() {
     assert_eq!(terminal_size((0, 600), (1, 37)), None);
     assert_eq!(terminal_size((800, 600), (47, 18)), Some((47, 18)));
 }
+
+#[test]
+fn altgr_text_is_typed_not_a_ctrl_alt_chord() {
+    // Windows 把 AltGr 报成 Ctrl+Alt；它产生了文字（德语键盘 AltGr+Q = @）就是在打字。
+    let altgr = Mods {
+        ctrl: true,
+        alt: true,
+        ..Mods::default()
+    };
+    let k = to_term_key(&key(KeyCode::Char('q'), altgr, Some("@"))).unwrap();
+    assert_eq!(k.key, Key::Char('@'));
+    assert_eq!(k.mods, Modifiers::default());
+}
