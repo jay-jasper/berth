@@ -26,16 +26,37 @@
 
 线索（来自竞品调研，已在竞品源码或文档中确认，但**仍需在我们的环境复核**）：Claude Code 有 SessionStart、UserPromptSubmit、Pre/PostToolUse、PermissionRequest、Stop、SubagentStart/Stop、SessionEnd 等 hook，可通过 `--settings` 参数注入（cmux 的做法）；cmux 的 Feed 能对 Claude Code 的权限请求、ExitPlanMode、AskUserQuestion 做出回应，但 Codex 的 `request_user_input` 与计划问题进不了 Feed、其 hook 只是非阻塞遥测；Codex 有 `notify` 配置与 `hooks.json`；Claude、Codex 的原生恢复命令分别是 `claude --resume <id>` 与 `codex resume <id>`。
 
-## 3. agent × 信号矩阵（hook 部分已填，终端序列待录制）
+## 3. agent × 信号矩阵
+
+依据（2026-12-07）：Codex 源码（openai/codex，codex-rs/tui、hooks、terminal-detection）；Claude Code 2.1.337 本机二进制中嵌入的代码（只读字符串，未执行）；cmux 源码（manaflow-ai/cmux，它已对接这两个 agent）；两家的官方文档；本机最小 hook 实测。按用户决定以源码分析代替 `berth-rec` 录制：源码能直接看到「在什么终端下发什么」的判断逻辑，比两种外层终端各录一遍覆盖更全；代价是没有实际字节流佐证，S2 实现时用 `berth-rec` 抽查。
 
 | agent | 版本 | OSC 7501 | 通知 OSC | 回合开始 hook（是否阻塞） | 回合结束 hook | 权限 / 计划 / 提问 hook 能否返回决定（Feed） | session id 上报 | 原生 resume 命令 | hook 注入方式 | 结论：状态来源 / 回合边界 / Feed / 恢复 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code | 2.1.337 | 待录制（官方文档：v2.1.295 起支持 OSC 7501，无需配置） | 待录制（文档：按终端自动选择，`preferredNotifChannel` 可改；具体 OSC 未写） | 是：`UserPromptSubmit`，同步，实测阻塞（hook 睡 2 秒，模型调用等它结束；默认超时 30 秒） | 是：`Stop`，实测被等待（进程在 hook 结束后才退出）；API 出错的回合是 `StopFailure` | 是（文档）：`PermissionRequest` 返回 `decision.behavior` allow / deny；`PreToolUse` 对 `ExitPlanMode`、`AskUserQuestion` 返回 `allow` + `updatedInput`（计划批准、问题答案）。未实测 | 是：hook 输入有 `session_id`、`transcript_path`、`cwd`、`prompt_id`（实测） | `claude --resume <id>`、`--continue`；`--session-id <uuid>` 可指定新会话 id | `--settings <文件或 JSON>`，实测生效，不改用户配置；与用户自己的 hook 合并、并存 | 状态来源：hook（回合边界）+ OSC 7501（待录制确认）；回合边界：`UserPromptSubmit` / `Stop`；Feed：可（权限、计划、提问三类）；恢复：`claude --resume <session_id>` |
-| Codex | codex-cli 0.172.0 | 待录制 | 待录制（文档：`tui.notification_method` 默认 `auto`，优先 OSC 9、退回 BEL；`tui.notifications` 可按事件过滤） | 部分：有 `UserPromptSubmit` hook（文档），但无法临时注入（见注入方式）；阻塞语义文档未写，`async: true` 的 hook 不能阻塞 | 是：`notify` 的 `agent-turn-complete`（实测，`codex exec`）；另有 `Stop` hook（文档） | 部分（文档）：`PreToolUse` 返回 `permissionDecision` allow / deny、`PermissionRequest` 返回 `decision.behavior`；计划批准与回答提问没有文档。未实测 | 是：`notify` 有 `thread-id`、`turn-id`（实测）；hook 输入有 `session_id`（文档） | `codex resume <id>`、`--last`；`codex exec resume` | `notify`：`-c notify=[...]` 实测生效。hook：`-c hooks.*` 实测**不生效**（非托管 hook 需先经信任审核）；只能写 `$CODEX_HOME/hooks.json` 或项目 `.codex/hooks.json` | 状态来源：`notify`（回合结束）+ OSC（待录制）；回合边界：回合开始没有可临时注入的信号，待录制看终端序列；Feed：权限可能可以（需装 hook），计划与提问不行；恢复：`codex resume <thread-id>` |
+| Claude Code | 2.1.337 | 是：`state=idle/working/blocked/done/error`，`app=claude-code`，`blocked` 带 `kind=permission/question/auth`，可带 `progress`、base64 的 `title` / `msg`、子项 `id`。**只在终端应答探测 `ESC]7501;?` 后才发** | 按终端选：iTerm2 → OSC 9，kitty → OSC 99，Ghostty → OSC 777，其他 BEL（`preferredNotifChannel=auto`）；另有 OSC 9;4 进度（只对新版 Ghostty / iTerm2 / ConEmu）、OSC 133 A / C / D、OSC 0 标题 | 是：`UserPromptSubmit`，同步，实测阻塞（默认超时 30 秒） | 是：`Stop`（实测被等待）；API 出错为 `StopFailure`。按 Esc 中断**不触发** `Stop`，靠 OSC 7501 的状态变化兜底（cmux 等 3 秒） | 是：`PermissionRequest` 返回 `decision.behavior` allow / deny（可带 `updatedPermissions`）；`ExitPlanMode`、`AskUserQuestion` 经 `PermissionRequest` / `PreToolUse` 返回 allow + `updatedInput`（问题答案放 `answers`）。cmux 已这样实现 | 是：hook 输入有 `session_id`、`transcript_path`（实测）；也可用 `--session-id <uuid>` 预先指定 | `claude --resume <id>`、`--continue` | `--settings <文件或 JSON>`，实测生效，与用户自己的 hook 合并；用户已传 `--settings` 时需合并成一个文件（cmux 的做法） | 状态：OSC 7501（主）+ hook；回合边界：`UserPromptSubmit` / `Stop` / `StopFailure`，Esc 中断靠 OSC 7501；Feed：权限、计划、提问三类都能答；恢复：`claude --resume <session_id>` |
+| Codex | codex-cli 0.172.0 | 是：格式同上，`app=codex`；**不需要探测，输出是 TTY 就发**（旧版 VTE 除外）。iTerm2 另发 OSC 21337 | `auto`：Ghostty、iTerm2、kitty、Warp、WezTerm → OSC 9，其他 BEL；默认只在终端失焦时发（靠 `?1004` 焦点报告）。OSC 777 需显式配置。不发 OSC 9;4、OSC 133 | 是：`UserPromptSubmit`，默认同步等待（`async: true` 的不等） | 是：`Stop`；`notify` 的 `agent-turn-complete`（实测，fire-and-forget）。Esc 中断有 `Interrupt` hook | 部分：权限可返回决定（`PermissionRequest` 的 `decision.behavior`、`PreToolUse` 的 `permissionDecision`），但 cmux 刻意不拦截，以免绕过 Codex 自己的自动审查；`request_user_input` 与计划问题没有 hook 能答 | 是：hook 输入有 `session_id`、`turn_id`；`notify` 有 `thread-id`、`turn-id`（实测） | `codex resume <id>`（cmux 另加 `-c check_for_update_on_startup=false`，避免恢复时卡在更新提示） | `-c hooks.<事件>=[...]` 加 `--enable hooks --dangerously-bypass-hook-trust`，不改 `~/.codex`（cmux 的做法；本机只加 `-c` 时未生效，原因即缺这两个参数）；`notify` 用 `-c notify=[...]` 实测生效 | 状态：OSC 7501（主）+ hook；回合边界：`UserPromptSubmit` / `Stop`；Feed：只做通知、不代答，提问类只能通知；恢复：`codex resume <session_id>`（显式 resume 不触发 `SessionStart`，需自己补记） |
 
-依据（2026-12-07，macOS）：hook 与 resume 来自官方文档（Claude Code：code.claude.com/docs/en/hooks、cli-reference、terminal-config；Codex：learn.chatgpt.com/docs/hooks、config-advanced、config-reference、developer-commands），其中注明「实测」的项用最小 hook 脚本复核过（Claude Code `-p --settings`；Codex `exec -c`）。「待录制」的列等计划 1 Task 10 的 `berth-rec` 录制（两种外层终端各一遍）。
+### 3.1 启动时的终端查询（Berth 的终端要应答）
 
-其他 agent 按用户需求追加。
+| 查询 | Claude Code | Codex | 没有应答时 |
+|---|---|---|---|
+| OSC 7501 探测 `ESC]7501;?` | 是 | 否 | Claude Code 不发状态，**Berth 必须应答** |
+| DA1 `CSI c` | 作探测结束的哨兵（推断） | 是 | Codex：250 ms 后回退 |
+| 光标位置 `CSI 6n` / `CSI ?6n` | 是 | 是 | Codex：按 (0,0) |
+| Kitty 键盘 `CSI ?u` | 是 | 是 | 当作不支持 |
+| XTVERSION `CSI >0q` | 是（据此识别 Ghostty、iTerm2、xterm.js、tmux） | 否 | 按环境变量判断终端 |
+| DECRQM | `?2026`、`?1016` | `?1007`、`8`（直连时） | 当作不支持 |
+| OSC 10 / 11 颜色 | 11（2 秒超时） | 10、11 | 用默认配色 |
+| 其他 | `CSI 16t` 格子尺寸、kitty 图形查询 | DA2（仅 SSH）；退出时再发一次 DA1 排空 | — |
+
+Codex 把整批查询一次发出、共等 250 ms，所以应答要快；超时只会让它用保守设置，不会卡住。
+
+### 3.2 对 Berth 的结论
+
+1. **OSC 7501 是两家共同的状态通道**：解析它就能得到 idle / working / blocked（permission、question、auth）/ done / error，不必为每个 agent 解析屏幕。Berth 的终端必须应答 `ESC]7501;?`，否则 Claude Code 不发。
+2. **hook 负责边界与 Feed**：Claude Code 用 `--settings` 注入，Codex 用 `-c` 加两个启用参数注入，都不改用户配置。
+3. **Feed 只对 Claude Code 做完整的代答**；Codex 的权限请求只提醒、交给它自己的界面。
+4. **Esc 中断等 hook 盲区用 OSC 7501 兜底**（cmux 的经验：状态记录结束而 hook 3 秒内没来，就把 pane 置为空闲）。
+5. 终端查询的应答顺序（S4）：OSC 7501 探测、DA1、`CSI 6n`、`CSI ?u`、OSC 10 / 11、DECRQM、XTVERSION。
 
 ## 4. agent 适配器与 hook 安装
 
