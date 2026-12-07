@@ -1,0 +1,217 @@
+//! 单写者状态（ADR-0008）：pane 记录分持久与易失两层；每个变化 epoch + 1 并产生一个补丁，
+//! 补丁存在内存环形缓冲里只供客户端追平，不写盘。
+
+use std::collections::{BTreeMap, VecDeque};
+
+use term_proto::msg::{PaneState, RemovePane, Resume, Snapshot, StateOp, StatePatch, state_op};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaneRec {
+    // 持久层
+    pub id: String,
+    pub holder: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub created_unix_ms: u64,
+    // 易失层
+    pub cols: u16,
+    pub rows: u16,
+    pub title: String,
+    pub exit_code: Option<i32>,
+    pub alive: bool,
+    pub attached: bool,
+    pub size_owner: Option<u64>,
+}
+
+/// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DurablePane {
+    pub id: String,
+    pub holder: String,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub created_unix_ms: u64,
+}
+
+impl PaneRec {
+    pub fn durable(&self) -> DurablePane {
+        DurablePane {
+            id: self.id.clone(),
+            holder: self.holder.clone(),
+            argv: self.argv.clone(),
+            cwd: self.cwd.clone(),
+            created_unix_ms: self.created_unix_ms,
+        }
+    }
+
+    pub fn from_durable(d: DurablePane) -> PaneRec {
+        PaneRec {
+            id: d.id,
+            holder: d.holder,
+            argv: d.argv,
+            cwd: d.cwd,
+            created_unix_ms: d.created_unix_ms,
+            cols: 0,
+            rows: 0,
+            title: String::new(),
+            exit_code: None,
+            alive: false,
+            attached: false,
+            size_owner: None,
+        }
+    }
+
+    pub fn to_proto(&self) -> PaneState {
+        PaneState {
+            id: self.id.clone(),
+            argv: self.argv.clone(),
+            cwd: self.cwd.clone(),
+            cols: u32::from(self.cols),
+            rows: u32::from(self.rows),
+            title: self.title.clone(),
+            exit_code: self.exit_code,
+            attached: self.attached,
+            created_unix_ms: self.created_unix_ms,
+            holder: self.holder.clone(),
+            alive: self.alive,
+        }
+    }
+}
+
+pub enum Persist {
+    None,
+    Save(DurablePane),
+    Delete(String),
+}
+
+pub struct Change {
+    pub patch: StatePatch,
+    pub persist: Persist,
+}
+
+pub enum CatchUp {
+    Patches(Vec<StatePatch>),
+    Snapshot(Snapshot),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FindError {
+    NotFound,
+    Ambiguous(Vec<String>),
+}
+
+pub struct State {
+    instance: String,
+    epoch: u64,
+    panes: BTreeMap<String, PaneRec>,
+    ring: VecDeque<StatePatch>,
+    ring_cap: usize,
+}
+
+impl State {
+    pub fn new(instance: String, ring_cap: usize) -> State {
+        State {
+            instance,
+            epoch: 0,
+            panes: BTreeMap::new(),
+            ring: VecDeque::new(),
+            ring_cap: ring_cap.max(1),
+        }
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn pane(&self, id: &str) -> Option<&PaneRec> {
+        self.panes.get(id)
+    }
+
+    pub fn panes(&self) -> impl Iterator<Item = &PaneRec> {
+        self.panes.values()
+    }
+
+    /// 完整 id 或唯一前缀。
+    pub fn find(&self, id_or_prefix: &str) -> Result<String, FindError> {
+        if self.panes.contains_key(id_or_prefix) {
+            return Ok(id_or_prefix.to_string());
+        }
+        let hits: Vec<String> = self
+            .panes
+            .keys()
+            .filter(|k| !id_or_prefix.is_empty() && k.starts_with(id_or_prefix))
+            .cloned()
+            .collect();
+        match hits.len() {
+            0 => Err(FindError::NotFound),
+            1 => Ok(hits.into_iter().next().expect("one hit")),
+            _ => Err(FindError::Ambiguous(hits)),
+        }
+    }
+
+    fn commit(&mut self, op: state_op::Op, persist: Persist) -> Change {
+        self.epoch += 1;
+        let patch = StatePatch {
+            epoch: self.epoch,
+            ops: vec![StateOp { op: Some(op) }],
+        };
+        if self.ring.len() == self.ring_cap {
+            self.ring.pop_front();
+        }
+        self.ring.push_back(patch.clone());
+        Change { patch, persist }
+    }
+
+    /// 与现值相同返回 None（不占 epoch）。
+    pub fn upsert(&mut self, rec: PaneRec) -> Option<Change> {
+        let persist = match self.panes.get(&rec.id) {
+            Some(old) if *old == rec => return None,
+            Some(old) if old.durable() == rec.durable() => Persist::None,
+            _ => Persist::Save(rec.durable()),
+        };
+        let proto = rec.to_proto();
+        self.panes.insert(rec.id.clone(), rec);
+        Some(self.commit(state_op::Op::UpsertPane(proto), persist))
+    }
+
+    pub fn remove(&mut self, id: &str) -> Option<Change> {
+        self.panes.remove(id)?;
+        Some(self.commit(
+            state_op::Op::RemovePane(RemovePane { id: id.to_string() }),
+            Persist::Delete(id.to_string()),
+        ))
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            instance: self.instance.clone(),
+            epoch: self.epoch,
+            panes: self.panes.values().map(PaneRec::to_proto).collect(),
+        }
+    }
+
+    /// 实例相同且环形缓冲覆盖 `resume.epoch + 1 ..= now` 时回放补丁，否则全量快照（docs/03 第 3 节）。
+    pub fn catch_up(&self, resume: Option<&Resume>) -> CatchUp {
+        let Some(r) = resume.filter(|r| r.instance == self.instance && r.epoch <= self.epoch)
+        else {
+            return CatchUp::Snapshot(self.snapshot());
+        };
+        if r.epoch == self.epoch {
+            return CatchUp::Patches(Vec::new());
+        }
+        match self.ring.front() {
+            Some(first) if first.epoch <= r.epoch + 1 => CatchUp::Patches(
+                self.ring
+                    .iter()
+                    .filter(|p| p.epoch > r.epoch)
+                    .cloned()
+                    .collect(),
+            ),
+            _ => CatchUp::Snapshot(self.snapshot()),
+        }
+    }
+}
