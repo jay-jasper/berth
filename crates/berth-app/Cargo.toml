@@ -15,6 +15,9 @@ env_logger.workspace = true
 log.workspace = true
 term-core = { path = "../term-core" }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 berth-host-macos = { path = "../berth-host-macos" }
 berth-font-coretext = { path = "../berth-font-coretext" }

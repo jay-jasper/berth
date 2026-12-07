@@ -22,6 +22,21 @@ pub fn presented(slot: SlotId) {
     PRESENTED.fetch_or(1 << slot.0, Ordering::Relaxed);
 }
 
+/// 冒烟只报告结果：刷新输出后立即结束进程，不跑退出处理函数。
+/// 在 Linux 上，从看门狗线程调用 `std::process::exit` 会在主线程仍在用 GTK / Mesa 时执行它们的析构，
+/// CI 上观察到偶发的段错误（输出 `smoke ok` 之后退出码 139）。
+fn finish(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    #[cfg(unix)]
+    // SAFETY: _exit 立即终止进程，不访问任何 Rust 状态。
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(not(unix))]
+    std::process::exit(code)
+}
+
 pub fn start_watchdog(slots: &[SlotId], timeout: Duration) {
     let slots = slots.to_vec();
     std::thread::spawn(move || {
@@ -30,11 +45,11 @@ pub fn start_watchdog(slots: &[SlotId], timeout: Duration) {
             let bits = PRESENTED.load(Ordering::Relaxed);
             if all_presented(bits, &slots) {
                 println!("berth: smoke ok");
-                std::process::exit(0);
+                finish(0);
             }
             if start.elapsed() > timeout {
                 println!("berth: smoke timeout; presented={bits:#b}");
-                std::process::exit(1);
+                finish(1);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
