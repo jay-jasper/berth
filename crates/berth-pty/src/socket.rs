@@ -1,5 +1,5 @@
 //! 持有进程的本地套接字：Unix 为私有目录下的 UDS 文件，Windows 为 Named Pipe。
-//! 对端身份校验与 Named Pipe DACL 在 S1（docs/03 第 6 节）。
+//! 对端身份校验（Unix）与 Named Pipe DACL（Windows）：docs/03 第 6 节、S1 规格第 7 节。
 
 use interprocess::local_socket::Name;
 #[cfg(unix)]
@@ -9,6 +9,17 @@ use interprocess::local_socket::{GenericNamespaced, ToNsName};
 use std::io;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
+
+/// 对端是否与本进程同一用户：接受连接之后、读任何帧之前调用（macOS 取 `getpeereid`，
+/// Linux 取 `SO_PEERCRED`）。取不到凭据、取不到 uid、uid 不同都算不通过。
+#[cfg(unix)]
+pub fn peer_uid_ok(creds: io::Result<interprocess::local_socket::PeerCreds>) -> bool {
+    let me = rustix::process::geteuid().as_raw();
+    match creds {
+        Ok(c) => c.euid() == Some(me),
+        Err(_) => false,
+    }
+}
 
 fn invalid(msg: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)

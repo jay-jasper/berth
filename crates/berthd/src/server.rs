@@ -98,6 +98,14 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
+                    #[cfg(unix)]
+                    {
+                        use interprocess::local_socket::traits::StreamCommon as _;
+                        if !berth_pty::socket::peer_uid_ok(stream.peer_creds()) {
+                            log::warn!("rejected connection: peer is another user (or unknown)");
+                            continue;
+                        }
+                    }
                     conns.spawn(connection(next_conn, stream, tx.clone()));
                     next_conn += 1;
                 }

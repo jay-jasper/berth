@@ -126,3 +126,31 @@ mod unix {
         assert!(err.to_string().contains("limit on this platform"), "{err}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn same_user_peer_is_accepted() {
+    use interprocess::local_socket::traits::{Listener as _, Stream as _, StreamCommon as _};
+    // 一对本进程内的 local socket：对端就是自己。
+    let dir = std::env::temp_dir().join(format!("bp-peer-{}", std::process::id()));
+    let sock = berth_pty::socket::socket_in(&dir, "peer").unwrap();
+    let _ = std::fs::remove_file(&sock);
+    let listener = interprocess::local_socket::ListenerOptions::new()
+        .name(berth_pty::socket::to_name(&sock).unwrap())
+        .create_sync()
+        .unwrap();
+    let client =
+        interprocess::local_socket::Stream::connect(berth_pty::socket::to_name(&sock).unwrap())
+            .unwrap();
+    let server = listener.accept().unwrap();
+    assert!(berth_pty::socket::peer_uid_ok(server.peer_creds()));
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn peer_check_errors_are_rejections() {
+    let err = Err(std::io::Error::other("no creds"));
+    assert!(!berth_pty::socket::peer_uid_ok(err));
+}
