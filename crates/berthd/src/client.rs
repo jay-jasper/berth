@@ -69,11 +69,128 @@ pub struct Client {
     frames: Receiver<Result<Frame, ClientError>>,
     snapshot: Snapshot,
     next_id: u64,
+    /// 连接已交给 attach 会话：丢弃时不发 Bye。
+    handed_off: bool,
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = write_frame(&mut &*self.stream, &Frame::Bye(Bye {}));
+        if !self.handed_off {
+            let _ = write_frame(&mut &*self.stream, &Frame::Bye(Bye {}));
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AttachEvent {
+    /// pane 的原始输出（第一块是 attach 画面）。
+    Output(Vec<u8>),
+    Detached(DetachReason),
+    /// 连接断开（daemon 退出或崩溃）。
+    Closed,
+}
+
+/// attach 端的写入句柄：与会话共享同一个连接，可交给另一个线程。
+#[derive(Clone)]
+pub struct AttachWriter {
+    stream: Arc<Stream>,
+    pane: String,
+}
+
+impl AttachWriter {
+    fn send(&self, f: &Frame) -> Result<(), ClientError> {
+        write_frame(&mut &*self.stream, f)?;
+        Ok(())
+    }
+
+    pub fn send_input(&self, bytes: &[u8]) -> Result<(), ClientError> {
+        self.send(&Frame::PaneInput(PaneInput {
+            pane: self.pane.clone(),
+            event: Some(pane_input::Event::Raw(bytes.to_vec())),
+        }))
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<(), ClientError> {
+        self.send(&Frame::PaneResize(PaneResize {
+            pane: self.pane.clone(),
+            cols: u32::from(cols),
+            rows: u32::from(rows),
+        }))
+    }
+
+    pub fn detach(&self) -> Result<(), ClientError> {
+        self.send(&Frame::Detach(Detach {}))
+    }
+}
+
+/// 一个 attach 会话（S1 规格 5.5）。丢弃时发 Bye（daemon 把它当作脱离）。
+pub struct AttachSession {
+    writer: AttachWriter,
+    frames: Receiver<Result<Frame, ClientError>>,
+}
+
+impl Drop for AttachSession {
+    fn drop(&mut self) {
+        let _ = self.writer.send(&Frame::Bye(Bye {}));
+    }
+}
+
+impl AttachSession {
+    fn map(item: Result<Frame, ClientError>) -> Option<AttachEvent> {
+        match item {
+            Ok(Frame::AttachOutput(o)) => Some(AttachEvent::Output(o.bytes)),
+            Ok(Frame::Detached(d)) => Some(AttachEvent::Detached(
+                DetachReason::try_from(d.reason).unwrap_or(DetachReason::Unknown),
+            )),
+            Ok(Frame::Bye(_)) | Err(_) => Some(AttachEvent::Closed),
+            Ok(_) => None, // 补丁等与 attach 无关的帧
+        }
+    }
+
+    /// 等下一个事件，最多 `timeout`；超时返回 None。
+    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<Option<AttachEvent>, ClientError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.frames.recv_timeout(left) {
+                Ok(item) => {
+                    if let Some(ev) = Self::map(item) {
+                        return Ok(Some(ev));
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => return Ok(None),
+                Err(RecvTimeoutError::Disconnected) => return Ok(Some(AttachEvent::Closed)),
+            }
+        }
+    }
+
+    pub fn recv(&mut self) -> AttachEvent {
+        loop {
+            match self.frames.recv() {
+                Ok(item) => {
+                    if let Some(ev) = Self::map(item) {
+                        return ev;
+                    }
+                }
+                Err(_) => return AttachEvent::Closed,
+            }
+        }
+    }
+
+    pub fn writer(&self) -> AttachWriter {
+        self.writer.clone()
+    }
+
+    pub fn send_input(&mut self, bytes: &[u8]) -> Result<(), ClientError> {
+        self.writer.send_input(bytes)
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), ClientError> {
+        self.writer.resize(cols, rows)
+    }
+
+    pub fn detach(&mut self) -> Result<(), ClientError> {
+        self.writer.detach()
     }
 }
 
@@ -127,6 +244,7 @@ impl Client {
             frames,
             snapshot,
             next_id: 1,
+            handed_off: false,
         })
     }
 
@@ -227,6 +345,42 @@ impl Client {
             cols: u32::from(cols),
             rows: u32::from(rows),
         }))
+    }
+
+    /// attach 到 pane：成功后这条连接交给返回的会话。
+    pub fn attach(
+        mut self,
+        pane: &str,
+        cols: u16,
+        rows: u16,
+        force: bool,
+    ) -> Result<AttachSession, ClientError> {
+        self.send(&Frame::Attach(Attach {
+            pane: pane.into(),
+            cols: u32::from(cols),
+            rows: u32::from(rows),
+            force,
+        }))?;
+        loop {
+            if let Frame::AttachReply(r) = self.next()? {
+                if !r.accepted {
+                    return Err(ClientError::Rejected {
+                        reason: Reason::try_from(r.reason).unwrap_or(Reason::Unknown),
+                        message: r.message,
+                    });
+                }
+                break;
+            }
+        }
+        self.handed_off = true;
+        let frames = std::mem::replace(&mut self.frames, channel().1);
+        Ok(AttachSession {
+            writer: AttachWriter {
+                stream: self.stream.clone(),
+                pane: pane.into(),
+            },
+            frames,
+        })
     }
 
     /// 读补丁直到 `done(快照)` 为真。
