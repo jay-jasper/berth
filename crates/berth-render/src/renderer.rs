@@ -9,7 +9,7 @@ use std::rc::Rc;
 use term_core::{MAX_COLS, MAX_ROWS, RenderGrid};
 
 use crate::atlas::GlyphAtlas;
-use crate::batch::{GlyphLookup, Instance, PlacedGlyph, build_instances};
+use crate::batch::{GlyphLookup, Instance, PlacedGlyph, PreeditOverlay, build_instances_with};
 use crate::font::{
     CellMetrics, FontBackend, FontError, FontId, FontQuery, FontStyle, GlyphFormat, GlyphId,
 };
@@ -372,7 +372,7 @@ impl Renderer {
     }
 
     /// 重建实例；返回图集是否写满过。
-    fn build(&mut self, grid: &RenderGrid) -> bool {
+    fn build(&mut self, grid: &RenderGrid, overlay: Option<&PreeditOverlay>) -> bool {
         self.instances.clear();
         let mut lookup = Lookup {
             fonts: &mut self.fonts,
@@ -382,25 +382,26 @@ impl Renderer {
             overflow: false,
         };
         let cell = lookup.fonts.cell;
-        build_instances(
+        build_instances_with(
             grid,
             cell,
             &self.cfg.theme,
             &mut lookup,
+            overlay,
             &mut self.instances,
         );
         lookup.overflow
     }
 
     /// 图集写满：先清空重建；一帧仍装不下就把图集翻倍（不超过设备上限）再建。
-    fn build_with_room(&mut self, grid: &RenderGrid) {
-        if !self.build(grid) {
+    fn build_with_room(&mut self, grid: &RenderGrid, overlay: Option<&PreeditOverlay>) {
+        if !self.build(grid, overlay) {
             return;
         }
         self.atlas.clear();
         self.cache.clear();
         let max = self.gpu.device.limits().max_texture_dimension_2d;
-        while self.build(grid) {
+        while self.build(grid, overlay) {
             let size = self.atlas.size();
             if size >= max {
                 if !self.warned_full {
@@ -425,7 +426,17 @@ impl Renderer {
 
     /// 把网格画进 `target`（先清成主题背景色）；返回待提交的命令。
     pub fn render(&mut self, grid: &RenderGrid, target: &FrameTarget) -> wgpu::CommandBuffer {
-        self.build_with_room(grid);
+        self.render_with(grid, None, target)
+    }
+
+    /// 同 `render`，另画输入法预编辑覆盖层。
+    pub fn render_with(
+        &mut self,
+        grid: &RenderGrid,
+        overlay: Option<&PreeditOverlay>,
+        target: &FrameTarget,
+    ) -> wgpu::CommandBuffer {
+        self.build_with_room(grid, overlay);
         let srgb = target.format.is_srgb();
         let globals = Globals {
             viewport: [target.size_px.0 as f32, target.size_px.1 as f32],

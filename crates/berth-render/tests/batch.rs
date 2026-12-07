@@ -146,3 +146,72 @@ fn all_backgrounds_come_before_all_glyphs() {
     let kinds: Vec<u32> = out.iter().map(|i| i.kind).collect();
     assert_eq!(kinds, vec![KIND_SOLID, KIND_SOLID, KIND_GRAY, KIND_GRAY]);
 }
+
+use berth_render::batch::{PreeditOverlay, build_instances_with};
+
+fn with_overlay(g: &term_core::RenderGrid, o: &PreeditOverlay) -> Vec<Instance> {
+    let mut fake = Fake::default();
+    let mut out = Vec::new();
+    build_instances_with(g, CELL, &Theme::default(), &mut fake, Some(o), &mut out);
+    out
+}
+
+#[test]
+fn preedit_draws_after_the_grid_and_hides_the_cursor_block() {
+    let mut g = grid(b"ab", 6, 1);
+    g.cursor = Some((2, 0));
+    let out = with_overlay(
+        &g,
+        &PreeditOverlay {
+            x: 2,
+            y: 0,
+            text: "ni".into(),
+        },
+    );
+    let t = Theme::default();
+    assert!(
+        !out.iter()
+            .any(|i| i.kind == KIND_SOLID && i.color == t.cursor),
+        "grid cursor block"
+    );
+    let tail = &out[out.len() - 4..];
+    assert_eq!(tail[0].kind, KIND_SOLID);
+    assert_eq!(tail[0].rect, [16.0, 0.0, 8.0, 16.0]);
+    assert_eq!(tail[1].kind, KIND_SOLID);
+    assert_eq!(tail[1].rect, [24.0, 0.0, 8.0, 16.0]);
+    assert_eq!(tail[2].kind, KIND_GRAY);
+    assert_eq!(tail[3].kind, KIND_GRAY);
+}
+
+#[test]
+fn wide_preedit_chars_take_two_cells() {
+    let g = grid(b"", 6, 1);
+    let out = with_overlay(
+        &g,
+        &PreeditOverlay {
+            x: 0,
+            y: 0,
+            text: "中a".into(),
+        },
+    );
+    let solids: Vec<_> = out.iter().filter(|i| i.kind == KIND_SOLID).collect();
+    assert_eq!(solids[0].rect, [0.0, 0.0, 16.0, 16.0]);
+    assert_eq!(solids[1].rect, [16.0, 0.0, 8.0, 16.0]);
+}
+
+#[test]
+fn preedit_is_clipped_at_the_right_edge() {
+    let g = grid(b"", 4, 1);
+    let out = with_overlay(
+        &g,
+        &PreeditOverlay {
+            x: 3,
+            y: 0,
+            text: "x中y".into(),
+        },
+    );
+    // 只有 'x' 放得下（第 3 列）；'中' 要两格、放不下，于是它与之后的都不画。
+    let solids: Vec<_> = out.iter().filter(|i| i.kind == KIND_SOLID).collect();
+    assert_eq!(solids.len(), 1);
+    assert_eq!(solids[0].rect, [24.0, 0.0, 8.0, 16.0]);
+}

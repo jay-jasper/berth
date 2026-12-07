@@ -261,3 +261,28 @@ fn atlas_grows_when_one_frame_does_not_fit() {
         }
     }
 }
+
+#[test]
+fn preedit_overlay_reaches_the_pixels() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let mut t = Terminal::new(2, 1);
+    let mut ev = Vec::new();
+    t.feed(b"", &mut ev);
+    let grid = t.snapshot();
+    let size = (16, 16);
+    let mut rb = Readback::new(&gpu, size);
+    let target = FrameTarget::offscreen(rb.view().clone(), size, OFFSCREEN_FORMAT);
+    let overlay = berth_render::batch::PreeditOverlay {
+        x: 0,
+        y: 0,
+        text: "A".into(),
+    };
+    gpu.queue
+        .submit([r.render_with(&grid, Some(&overlay), &target)]);
+    let f = rb.read_blocking(&gpu, gpu.device.create_command_encoder(&Default::default()));
+    let theme = Theme::default();
+    assert_eq!(f.pixel(3, 6), theme.fg, "glyph");
+    assert_ne!(f.pixel(0, 0), theme.bg, "overlay background");
+    assert_eq!(f.pixel(12, 8), theme.bg, "second cell untouched");
+}
