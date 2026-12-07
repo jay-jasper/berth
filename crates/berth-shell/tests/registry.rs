@@ -1,0 +1,184 @@
+use std::cell::RefCell;
+use std::num::NonZeroIsize;
+use std::rc::Rc;
+
+use berth_render::sink::FrameSink;
+use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
+use berth_shell::registry::{ContainerId, SlotContainer, SlotRegistry};
+use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx, SlotId};
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+struct FakeContainer {
+    name: &'static str,
+    log: Log,
+}
+
+impl SlotContainer for FakeContainer {
+    fn attach(&mut self, view: NativeView) {
+        self.log
+            .borrow_mut()
+            .push(format!("{} attach {view:?}", self.name));
+    }
+    fn detach(&mut self, view: NativeView) {
+        self.log
+            .borrow_mut()
+            .push(format!("{} detach {view:?}", self.name));
+    }
+}
+
+struct FakeCanvas {
+    id: isize,
+    log: Log,
+}
+
+impl Drop for FakeCanvas {
+    fn drop(&mut self) {
+        self.log
+            .borrow_mut()
+            .push(format!("drop canvas {}", self.id));
+    }
+}
+
+impl CanvasHost for FakeCanvas {
+    fn set_size(&mut self, _: (u32, u32), _: f64) {}
+    fn frame_sink(&mut self) -> &mut dyn FrameSink {
+        unimplemented!("not used by the registry")
+    }
+    fn set_input_handler(&mut self, _: Box<dyn InputHandler>) {}
+    fn set_ime_cursor_rect(&mut self, _: RectPx) {}
+    fn set_accessible_text(&mut self, _: AccessibleSnapshot) {}
+    fn request_focus(&mut self) {}
+    fn raw_shortcut_fallback(&mut self, _: ShortcutFallback) {}
+    fn native_view(&self) -> NativeView {
+        NativeView::Win32(NonZeroIsize::new(self.id).unwrap())
+    }
+}
+
+fn view(id: isize) -> String {
+    format!("{:?}", NativeView::Win32(NonZeroIsize::new(id).unwrap()))
+}
+
+fn setup() -> (SlotRegistry<FakeContainer>, Log) {
+    (SlotRegistry::new(), Rc::new(RefCell::new(Vec::new())))
+}
+
+fn container(name: &'static str, log: &Log) -> FakeContainer {
+    FakeContainer {
+        name,
+        log: log.clone(),
+    }
+}
+
+fn canvas(id: isize, log: &Log) -> Box<dyn CanvasHost> {
+    Box::new(FakeCanvas {
+        id,
+        log: log.clone(),
+    })
+}
+
+#[test]
+fn mount_then_container_attaches() {
+    let (mut reg, log) = setup();
+    reg.mount(SlotId(1), canvas(11, &log));
+    reg.container_created(ContainerId(1), container("A", &log));
+    assert!(log.borrow().is_empty());
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    assert_eq!(*log.borrow(), vec![format!("A attach {}", view(11))]);
+    assert_eq!(reg.attached_to(SlotId(1)), Some(ContainerId(1)));
+}
+
+#[test]
+fn container_then_mount_attaches() {
+    let (mut reg, log) = setup();
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    reg.mount(SlotId(1), canvas(11, &log));
+    assert_eq!(*log.borrow(), vec![format!("A attach {}", view(11))]);
+}
+
+#[test]
+fn newest_container_wins_and_old_one_releases() {
+    let (mut reg, log) = setup();
+    reg.mount(SlotId(1), canvas(11, &log));
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    reg.container_created(ContainerId(2), container("B", &log));
+    reg.container_slot(ContainerId(2), Some(SlotId(1)));
+    reg.container_dropped(ContainerId(1));
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            format!("A attach {}", view(11)),
+            format!("A detach {}", view(11)),
+            format!("B attach {}", view(11)),
+        ]
+    );
+    assert_eq!(reg.attached_to(SlotId(1)), Some(ContainerId(2)));
+}
+
+#[test]
+fn dropping_the_active_container_falls_back_to_another() {
+    let (mut reg, log) = setup();
+    reg.mount(SlotId(1), canvas(11, &log));
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    reg.container_created(ContainerId(2), container("B", &log));
+    reg.container_slot(ContainerId(2), Some(SlotId(1)));
+    reg.container_dropped(ContainerId(2));
+    assert_eq!(
+        log.borrow().last().unwrap(),
+        &format!("A attach {}", view(11))
+    );
+    assert_eq!(reg.attached_to(SlotId(1)), Some(ContainerId(1)));
+}
+
+#[test]
+fn swapping_slots_moves_both_canvases() {
+    let (mut reg, log) = setup();
+    reg.mount(SlotId(1), canvas(11, &log));
+    reg.mount(SlotId(2), canvas(22, &log));
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_created(ContainerId(2), container("B", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    reg.container_slot(ContainerId(2), Some(SlotId(2)));
+    reg.container_slot(ContainerId(1), Some(SlotId(2)));
+    reg.container_slot(ContainerId(2), Some(SlotId(1)));
+    assert_eq!(reg.attached_to(SlotId(1)), Some(ContainerId(2)));
+    assert_eq!(reg.attached_to(SlotId(2)), Some(ContainerId(1)));
+    assert!(!log.borrow().iter().any(|l| l.starts_with("drop")));
+}
+
+#[test]
+fn unmount_detaches_and_returns_canvas() {
+    let (mut reg, log) = setup();
+    reg.mount(SlotId(1), canvas(11, &log));
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    let c = reg.unmount(SlotId(1)).expect("canvas");
+    assert_eq!(
+        log.borrow().last().unwrap(),
+        &format!("A detach {}", view(11))
+    );
+    assert_eq!(reg.attached_to(SlotId(1)), None);
+    drop(c);
+    assert_eq!(log.borrow().last().unwrap(), "drop canvas 11");
+}
+
+#[test]
+fn remounting_a_slot_replaces_the_old_canvas() {
+    let (mut reg, log) = setup();
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    reg.mount(SlotId(1), canvas(11, &log));
+    reg.mount(SlotId(1), canvas(12, &log));
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            format!("A attach {}", view(11)),
+            format!("A detach {}", view(11)),
+            "drop canvas 11".to_owned(),
+            format!("A attach {}", view(12)),
+        ]
+    );
+}

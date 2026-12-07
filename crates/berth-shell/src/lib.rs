@@ -1,0 +1,8 @@
+//! Berth 的平台外壳接口（docs/06 第 5 节）：`ShellHost` / `CanvasHost` 草案、布局、快捷键第一道分发、
+//! 画布槽位注册表；`nsh` 模块是基于 nsh 的实现。
+
+pub mod host;
+pub mod keys;
+pub mod layout;
+pub mod registry;
+pub mod types;
