@@ -41,6 +41,8 @@ type ResizeFn = unsafe extern "system" fn(HPCON, COORD) -> i32;
 type CloseFn = unsafe extern "system" fn(HPCON);
 
 /// kill_tree 在宽限期内查询 Job 是否已空的间隔。
+/// 关闭伪控制台后等进程自己退出的时间上限（见 `kill_tree`）。
+const CONSOLE_CLOSE_GRACE: Duration = Duration::from_secs(3);
 const KILL_POLL: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,7 +347,10 @@ impl Pty {
     /// Job 里的进程全部退出就提前返回，宽限期到了还有进程则 TerminateJobObject。
     pub fn kill_tree(&self, grace: Duration) -> io::Result<()> {
         self.close_console();
-        let deadline = Instant::now() + grace;
+        // 关闭伪控制台并不会让客户端进程退出：CI（windows-2025，随包 ConPTY 1.25）上实测
+        // cmd.exe 与它的子进程在 ClosePseudoConsole 之后一直活着，CTRL_CLOSE_EVENT 没有生效。
+        // 所以 Windows 上只给 CONSOLE_CLOSE_GRACE 让进程自己退出，之后结束整个 Job。
+        let deadline = Instant::now() + grace.min(CONSOLE_CLOSE_GRACE);
         let trace = std::env::var_os("BERTH_PTY_TRACE").is_some();
         let start = Instant::now();
         let mut last_trace = None::<Instant>;
@@ -471,8 +476,18 @@ impl Pty {
                 .spawn(drain);
         }
         let close = self.api.close;
+        let trace = std::env::var_os("BERTH_PTY_TRACE").is_some();
         // SAFETY: hpc 刚从 Mutex 里取走，别处不会再用；只关闭这一次。
-        let closer = move || unsafe { close(hpc) };
+        let closer = move || {
+            let start = Instant::now();
+            unsafe { close(hpc) };
+            if trace {
+                eprintln!(
+                    "berth-pty trace: ClosePseudoConsole returned after {:?}",
+                    start.elapsed()
+                );
+            }
+        };
         if thread::Builder::new()
             .name("berth-pty-close".into())
             .spawn(closer)
