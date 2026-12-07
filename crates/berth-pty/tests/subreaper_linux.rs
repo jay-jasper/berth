@@ -25,9 +25,11 @@ fn alive(pid: i32) -> bool {
 fn adopted_orphans_die_with_the_pane_but_detached_daemons_do_not() {
     berth_pty::pty::become_subreaper().unwrap();
     // 子 shell 里各起一个后台进程后子 shell 退出：两个 sleep 成为孤儿，被本进程收养。
-    // 一个清空了环境（env -i，标签也没了），一个带着 berth 的「已脱离」标记。
+    // 一个清空了环境（env -i，标签也没了），一个像 berth 拉起的 daemon 那样去掉了 pane 标签、
+    // 带着「已脱离」标记（launch.rs 的做法）。
     let script = "(env -i /usr/bin/setsid /bin/sleep 100 & echo escapee=$!.; \
-                  BERTH_DETACHED=1 /usr/bin/setsid /bin/sleep 100 & echo daemon=$!.); sleep 100";
+                  env -u BERTH_HOLDER BERTH_DETACHED=1 /usr/bin/setsid /bin/sleep 100 & echo daemon=$!.); \
+                  sleep 100";
     let pty = Pty::spawn(&SpawnSpec {
         argv: ["/bin/sh", "-c", script]
             .iter()
