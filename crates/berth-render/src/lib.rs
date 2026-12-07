@@ -7,5 +7,6 @@ pub mod gpu;
 pub mod palette;
 pub mod readback;
 pub mod sink;
+pub mod sprite;
 pub mod surface;
 pub mod testing;
