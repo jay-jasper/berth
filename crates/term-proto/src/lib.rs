@@ -2,3 +2,5 @@
 //! 载荷直接在 Rust 类型上 derive prost，不写 `.proto`（ADR-0010）。
 
 pub mod frame;
+pub mod frame_msg;
+pub mod msg;
