@@ -8,10 +8,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[dependencies]
-berth-render = { path = "../berth-render" }
-
 [target.'cfg(target_os = "macos")'.dependencies]
+berth-render = { path = "../berth-render" }
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-core-text.workspace = true
