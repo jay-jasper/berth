@@ -29,3 +29,6 @@ berth-font-directwrite = { path = "../berth-font-directwrite" }
 [target.'cfg(target_os = "linux")'.dependencies]
 berth-host-linux = { path = "../berth-host-linux" }
 berth-font-fontconfig = { path = "../berth-font-fontconfig" }
+
+[dev-dependencies]
+png.workspace = true
