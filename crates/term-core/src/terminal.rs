@@ -118,7 +118,7 @@ impl TermEngine for Terminal {
             mouse_sgr: s.mouse_sgr,
             mouse_urxvt: s.mouse_urxvt,
             focus_reporting: s.focus_reporting,
-            kitty_flags: 0,
+            kitty_flags: s.kitty_flags(),
             modify_other_keys: s.modify_other_keys,
         }
     }

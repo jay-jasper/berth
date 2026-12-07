@@ -5,6 +5,9 @@ use crate::grid::{Color, Grid, Pen};
 use crate::parser::{Params, Perform};
 use crate::width::{is_wide, is_zero_width};
 
+/// Kitty 键盘标志栈的深度上限；超出时丢弃最老的一层。
+const KITTY_STACK_MAX: usize = 16;
+
 /// 未被取走的应答最多缓冲这么多字节；放不下的应答整条丢弃。
 const MAX_REPLY_BYTES: usize = 4096;
 
@@ -35,6 +38,9 @@ pub(crate) struct Screen {
     pub mouse_urxvt: bool,
     pub focus_reporting: bool,
     pub modify_other_keys: u8,
+    /// Kitty 键盘标志栈：主屏、备用屏各一个（Kitty 协议规定）。
+    kitty_main: Vec<u32>,
+    kitty_alt: Vec<u32>,
     pub replies: Vec<u8>,
     pub events: Vec<TermEvent>,
     pub dirty: Vec<bool>,
@@ -62,6 +68,8 @@ impl Screen {
             mouse_urxvt: false,
             focus_reporting: false,
             modify_other_keys: 0,
+            kitty_main: Vec::new(),
+            kitty_alt: Vec::new(),
             replies: Vec::new(),
             events: Vec::new(),
             dirty: vec![true; rows as usize],
@@ -223,6 +231,24 @@ impl Screen {
             self.restore_cursor(saved);
         }
         self.mark_all();
+    }
+
+    fn kitty_stack(&mut self) -> &mut Vec<u32> {
+        if self.alt {
+            &mut self.kitty_alt
+        } else {
+            &mut self.kitty_main
+        }
+    }
+
+    /// 当前屏 Kitty 键盘标志栈的栈顶（空栈为 0）。
+    pub fn kitty_flags(&self) -> u32 {
+        let stack = if self.alt {
+            &self.kitty_alt
+        } else {
+            &self.kitty_main
+        };
+        stack.last().copied().unwrap_or(0)
     }
 
     /// 主屏网格（在备用屏时是另存的那份）。
@@ -501,6 +527,40 @@ impl Perform for Screen {
                 }
             }
             (None, b'm') => self.sgr(params),
+            // Kitty 键盘协议「渐进增强」：压栈、弹栈、修改栈顶、查询。
+            (Some(b'>'), b'u') => {
+                let flags = u32::from(raw(0));
+                let stack = self.kitty_stack();
+                if stack.len() == KITTY_STACK_MAX {
+                    stack.remove(0);
+                }
+                stack.push(flags);
+            }
+            (Some(b'<'), b'u') => {
+                let n = usize::from(arg(0, 1));
+                let stack = self.kitty_stack();
+                let keep = stack.len().saturating_sub(n);
+                stack.truncate(keep);
+            }
+            (Some(b'='), b'u') => {
+                let flags = u32::from(raw(0));
+                let mode = arg(1, 1);
+                let stack = self.kitty_stack();
+                if stack.is_empty() {
+                    stack.push(0);
+                }
+                let top = stack.last_mut().expect("non-empty");
+                match mode {
+                    1 => *top = flags,
+                    2 => *top |= flags,
+                    3 => *top &= !flags,
+                    _ => {}
+                }
+            }
+            (Some(b'?'), b'u') => {
+                let reply = format!("\x1b[?{}u", self.kitty_flags());
+                self.reply(reply.as_bytes());
+            }
             // modifyOtherKeys：`CSI > 4 ; n m` 设置，`CSI > 4 m` 关闭（不是 SGR）。
             (Some(b'>'), b'm') if raw(0) == 4 => {
                 self.modify_other_keys = params.main(1).unwrap_or(0).min(2) as u8;
