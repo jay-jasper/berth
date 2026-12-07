@@ -104,6 +104,7 @@ fn draw(
         && pane.term.size() != (cols, rows)
     {
         pane.term.resize(cols, rows);
+        println!("berth: grid slot={} {cols}x{rows}", pane.slot.0);
     }
     match sink.acquire(size, scale) {
         Ok(frame) => {
