@@ -14,7 +14,7 @@ fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
 
 pub struct Terminal {
     parser: Parser,
-    screen: Screen,
+    pub(crate) screen: Screen,
 }
 
 impl Terminal {

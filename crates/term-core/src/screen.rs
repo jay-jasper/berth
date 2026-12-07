@@ -256,9 +256,29 @@ impl Screen {
         if self.alt { &self.other } else { &self.grid }
     }
 
-    /// `?1049h` 保存的主屏光标。
-    pub fn alt_saved_cursor(&self) -> Option<(u16, u16)> {
-        self.alt_saved.map(|s| (s.x, s.y))
+    /// `?1049h` 保存的主屏光标与画笔。
+    pub fn alt_saved_state(&self) -> Option<(u16, u16, Pen)> {
+        self.alt_saved.map(|s| (s.x, s.y, s.pen))
+    }
+
+    /// 主屏、备用屏 Kitty 标志栈的栈顶。
+    pub fn kitty_tops(&self) -> (u32, u32) {
+        (
+            self.kitty_main.last().copied().unwrap_or(0),
+            self.kitty_alt.last().copied().unwrap_or(0),
+        )
+    }
+
+    pub fn pen(&self) -> Pen {
+        self.pen
+    }
+
+    pub fn scroll_region(&self) -> (u16, u16) {
+        (self.scroll_top, self.scroll_bottom)
+    }
+
+    pub fn wrap_pending(&self) -> bool {
+        self.wrap_pending
     }
 
     fn reset(&mut self) {
