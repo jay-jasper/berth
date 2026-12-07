@@ -41,7 +41,7 @@ fn autostarted_daemon_outlives_the_cli() {
         );
     }
     #[cfg(windows)]
-    assert_eq!(launch, "windows");
+    assert!(launch == "windows" || launch == "windows-job", "{launch}");
 }
 
 #[test]
@@ -110,4 +110,32 @@ fn stop_then_start_right_away() {
     ok(berth(&p, &["daemon", "start"]));
     ok(berth(&p, &["daemon", "stop"]));
     ok(berth(&p, &["daemon", "start"]));
+}
+
+#[cfg(windows)]
+#[test]
+fn breakaway_refusal_is_reported() {
+    // 不允许降级时：作业对象拒绝脱离就以退出码 5 失败，status 说明原因；
+    // 没有作业限制的机器上则正常启动。
+    let p = paths("refuse");
+    let _c = Cleanup(p.clone());
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["daemon", "start"])
+        .env("BERTH_RUN_DIR", &p.run_dir)
+        .env("BERTH_DATA_DIR", &p.data_dir)
+        .env("BERTH_PTY_EXE", holder_exe())
+        .env("BERTHD_EXE", berthd_exe())
+        .env_remove("BERTH_ALLOW_NO_BREAKAWAY")
+        .output()
+        .unwrap();
+    if o.status.success() {
+        return;
+    }
+    assert_eq!(o.status.code(), Some(5));
+    let status = berth(&p, &["daemon", "status"]);
+    assert!(
+        stdout(&status).contains("上次启动失败"),
+        "{}",
+        stdout(&status)
+    );
 }

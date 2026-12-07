@@ -20,6 +20,9 @@ pub enum LaunchMode {
     Systemd,
     Setsid,
     Windows,
+    /// 作业对象不允许脱离、调用方显式允许（`BERTH_ALLOW_NO_BREAKAWAY`）时：daemon 留在作业里，
+    /// 随终端关闭而结束。
+    WindowsInJob,
 }
 
 impl LaunchMode {
@@ -28,6 +31,7 @@ impl LaunchMode {
             LaunchMode::Systemd => "systemd",
             LaunchMode::Setsid => "setsid",
             LaunchMode::Windows => "windows",
+            LaunchMode::WindowsInJob => "windows-job",
         }
     }
 }
@@ -125,7 +129,7 @@ fn spawn_setsid(mut cmd: Command, log: File) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn spawn_windows(exe: &std::path::Path, log: File) -> Result<(), String> {
+fn spawn_windows(exe: &std::path::Path, log: File) -> Result<LaunchMode, String> {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
     use windows_sys::Win32::System::Console::{
@@ -145,16 +149,31 @@ fn spawn_windows(exe: &std::path::Path, log: File) -> Result<(), String> {
             }
         }
     }
-    let err = log.try_clone().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(exe);
-    cmd.arg("--foreground")
-        .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(err)
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB);
-    match cmd.spawn() {
-        Ok(_) => Ok(()),
-        // ERROR_ACCESS_DENIED：调用方所在的作业对象不允许脱离（规格 5.2：不降级）。
+    let command = |flags: u32| -> Result<Command, String> {
+        let out = log.try_clone().map_err(|e| e.to_string())?;
+        let err = log.try_clone().map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(exe);
+        cmd.arg("--foreground")
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .creation_flags(flags);
+        Ok(cmd)
+    };
+    let detached = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    match command(detached | CREATE_BREAKAWAY_FROM_JOB)?.spawn() {
+        Ok(_) => Ok(LaunchMode::Windows),
+        // ERROR_ACCESS_DENIED：调用方所在的作业对象不允许脱离。规格 5.2：默认不降级；
+        // 调用方显式允许时（CI、明知后果的用户）留在作业里启动。
+        Err(e)
+            if e.raw_os_error() == Some(5)
+                && std::env::var_os("BERTH_ALLOW_NO_BREAKAWAY").is_some() =>
+        {
+            command(detached)?
+                .spawn()
+                .map(|_| LaunchMode::WindowsInJob)
+                .map_err(|e| e.to_string())
+        }
         Err(e) if e.raw_os_error() == Some(5) => Err(
             "当前终端的作业对象不允许子进程脱离（常见于 Windows Terminal / VS Code 的某些配置）；\
              daemon 会随终端关闭而结束，已放弃启动"
@@ -193,13 +212,13 @@ pub fn spawn_detached(paths: &Paths) -> Result<LaunchMode, String> {
         LaunchMode::Setsid
     };
     #[cfg(windows)]
-    let mode = {
-        if let Err(e) = spawn_windows(&exe, log) {
+    let mode = match spawn_windows(&exe, log) {
+        Ok(mode) => mode,
+        Err(e) => {
             // 规格 5.2：记下原因，`berth daemon status` 给出说明。
             let _ = std::fs::write(launch_file(paths), format!("failed: {e}"));
             return Err(e);
         }
-        LaunchMode::Windows
     };
     let _ = std::fs::write(launch_file(paths), mode.as_str());
     Ok(mode)
