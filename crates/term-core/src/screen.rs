@@ -1,6 +1,6 @@
 //! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
 
-use crate::engine::{MouseTracking, TermEvent};
+use crate::engine::{MouseEncoding, MouseTracking, TermEvent};
 use crate::grid::{Color, Grid, Pen};
 use crate::parser::{Params, Perform};
 use crate::width::{is_wide, is_zero_width};
@@ -34,8 +34,7 @@ pub(crate) struct Screen {
     pub app_cursor: bool,
     pub bracketed_paste: bool,
     pub mouse: MouseTracking,
-    pub mouse_sgr: bool,
-    pub mouse_urxvt: bool,
+    pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
     pub modify_other_keys: u8,
     /// Kitty 键盘标志栈：主屏、备用屏各一个（Kitty 协议规定）。
@@ -64,8 +63,7 @@ impl Screen {
             app_cursor: false,
             bracketed_paste: false,
             mouse: MouseTracking::Off,
-            mouse_sgr: false,
-            mouse_urxvt: false,
+            mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
             modify_other_keys: 0,
             kitty_main: Vec::new(),
@@ -177,6 +175,16 @@ impl Screen {
             self.grid.scroll_up(0, bottom, n, Pen::DEFAULT);
             self.y -= n;
         }
+        // 在备用屏时，另存的主屏也按同样的规则保持（保存的）光标行可见。
+        if self.alt
+            && let Some(saved) = self.alt_saved.as_mut()
+            && saved.y >= rows
+        {
+            let n = saved.y - rows + 1;
+            let bottom = self.other.rows() - 1;
+            self.other.scroll_up(0, bottom, n, Pen::DEFAULT);
+            saved.y -= n;
+        }
         self.grid.resize(cols, rows);
         self.other.resize(cols, rows);
         self.x = self.x.min(cols - 1);
@@ -267,6 +275,11 @@ impl Screen {
             self.kitty_main.last().copied().unwrap_or(0),
             self.kitty_alt.last().copied().unwrap_or(0),
         )
+    }
+
+    /// DECSC（`ESC 7`）保存的光标与画笔。
+    pub fn saved_cursor(&self) -> (u16, u16, Pen) {
+        (self.saved.x, self.saved.y, self.saved.pen)
     }
 
     pub fn pen(&self) -> Pen {
@@ -614,14 +627,21 @@ impl Perform for Screen {
                                 1002 => MouseTracking::Button,
                                 _ => MouseTracking::Any,
                             };
+                            // xterm、Ghostty、kitty：关闭任一级别都关掉鼠标上报。
+                            self.mouse = if on { level } else { MouseTracking::Off };
+                        }
+                        1006 | 1015 => {
+                            let enc = if group[0] == 1006 {
+                                MouseEncoding::Sgr
+                            } else {
+                                MouseEncoding::Urxvt
+                            };
                             if on {
-                                self.mouse = level;
-                            } else if self.mouse == level {
-                                self.mouse = MouseTracking::Off;
+                                self.mouse_encoding = enc;
+                            } else if self.mouse_encoding == enc {
+                                self.mouse_encoding = MouseEncoding::Default;
                             }
                         }
-                        1006 => self.mouse_sgr = on,
-                        1015 => self.mouse_urxvt = on,
                         1004 => self.focus_reporting = on,
                         _ => {}
                     }

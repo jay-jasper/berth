@@ -36,6 +36,12 @@ impl Terminal {
         }
     }
 
+    /// 解析器里还没走完的字节（半个转义序列或半个 UTF-8 字符）。attach 画面要附上它们，
+    /// 后续的实时字节才能在用户的终端里接成完整的序列。
+    pub fn pending_bytes(&self) -> &[u8] {
+        self.parser.in_flight()
+    }
+
     pub fn cursor(&self) -> (u16, u16) {
         (self.screen.x, self.screen.y)
     }
@@ -115,8 +121,7 @@ impl TermEngine for Terminal {
             cursor_hidden: !s.cursor_visible,
             bracketed_paste: s.bracketed_paste,
             mouse: s.mouse,
-            mouse_sgr: s.mouse_sgr,
-            mouse_urxvt: s.mouse_urxvt,
+            mouse_encoding: s.mouse_encoding,
             focus_reporting: s.focus_reporting,
             kitty_flags: s.kitty_flags(),
             modify_other_keys: s.modify_other_keys,

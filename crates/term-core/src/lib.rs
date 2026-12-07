@@ -9,7 +9,7 @@ pub mod terminal;
 pub mod width;
 
 pub use engine::{
-    Modes, MouseTracking, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent,
+    Modes, MouseEncoding, MouseTracking, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent,
 };
 pub use grid::{CellWidth, Color};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};

@@ -92,6 +92,15 @@ pub enum MouseTracking {
     Any,
 }
 
+/// 鼠标坐标编码（`?1006` / `?1015`）：后设置的生效；关闭只在与当前一致时才回到默认。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseEncoding {
+    #[default]
+    Default,
+    Sgr,
+    Urxvt,
+}
+
 /// attach 需要恢复的终端模式（S1 规格 5.6）。`Default` 是终端刚启动时的状态。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Modes {
@@ -100,8 +109,7 @@ pub struct Modes {
     pub cursor_hidden: bool,
     pub bracketed_paste: bool,
     pub mouse: MouseTracking,
-    pub mouse_sgr: bool,
-    pub mouse_urxvt: bool,
+    pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
     /// 当前屏 Kitty 键盘标志栈的栈顶（空栈为 0）。
     pub kitty_flags: u32,
