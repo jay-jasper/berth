@@ -19,7 +19,7 @@ pub struct WindowSpec {
     pub size_pt: (u32, u32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RectPx {
     pub x: i32,
     pub y: i32,
