@@ -71,3 +71,10 @@ macOS 真机检查（2026-12-07，M3 Pro）：
 - 两栏背景同色时分隔条原本不可见，已画成一条灰线（`handle_class`）。
 - 不做塑形：每格只画字素簇的第一个码点；粗体 CJK 用常规体的回退字体。
 - 本机（较新的 macOS）与 CI（macOS 15）的 CoreText 抗锯齿有 0.51% 的差异，金样以 CI 为准。
+
+## berth-pty（计划 1 Task 5–9）
+
+CI 运行 [47774424340](https://github.com/jay-jasper/berth/actions/runs/47774424340) 三平台全绿。CI 暴露并已修复的问题：
+
+- Linux：rustix 1.1.6 的 `getsid` 把内核线程的会话 id 0 直接转成 `Pid`，debug 构建里断言失败；会话扫描改用 `libc::getsid`。
+- Windows（随包 ConPTY 1.25）：`ClosePseudoConsole` 之后 `cmd.exe` 与子进程在 30 秒内一直存活，`CTRL_CLOSE_EVENT` 没有让它们退出。`kill_tree` 改为关闭伪控制台后最多等 3 秒再结束整个 Job。S1 需要复核：是否改为主动向客户端发送关闭信号，以及 docs/03 第 5.3 节的结束流程。
