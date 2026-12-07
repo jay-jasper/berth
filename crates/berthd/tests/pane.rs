@@ -33,6 +33,8 @@ fn sh(script: &str) -> Vec<OsString> {
 }
 
 struct Live {
+    /// 只有 Unix 专属的重放测试读它。
+    #[cfg_attr(windows, allow(dead_code))]
     info: HolderInfo,
     io: PaneIo,
     rx: Receiver<PaneEvent>,
