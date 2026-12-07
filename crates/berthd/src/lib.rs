@@ -4,3 +4,4 @@ pub mod holder_exe;
 pub mod ids;
 pub mod paths;
 pub mod state;
+pub mod store;
