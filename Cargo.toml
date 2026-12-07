@@ -12,3 +12,9 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
+nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }

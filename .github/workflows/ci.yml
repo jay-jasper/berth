@@ -18,11 +18,19 @@ jobs:
       matrix:
         os: [macos-15, ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      # nsh 的 Windows CI 同样设置：rustc 编译 windows crate 的绑定时可能栈溢出。
+      RUST_MIN_STACK: "268435456"
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
         run: rustup toolchain install
+      - name: Linux system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev pkg-config xvfb dbus mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri
       - uses: Swatinem/rust-cache@v2
       - name: Format
         if: runner.os == 'Linux'

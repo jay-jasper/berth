@@ -118,7 +118,7 @@ berth/
 - 新客户端连上即接管，旧客户端收到通知；任何一个客户端的行为（不读、不发握手、灌大段输入）都不能让持有进程卡死。
 - 重放的历史字节带偏移；消费方不得对历史字节里的终端查询再次应答。
 
-**nsh 依赖**：许可证已核对（2026-12-06）：仓库根 `Cargo.toml` 的 workspace 元数据写明 `license = "Apache-2.0"`，根目录有 `LICENSE-APACHE`；GitHub 的许可证字段显示 NOASSERTION，很可能只是因为该文件在标准文本之前多了一段版权声明，自动识别不出来。结论：按 Apache-2.0 使用，固定 git rev 并 vendor（保留许可证文件）；vendor 时再逐 crate 核对一次 `license` 字段。向上游提 issue 让许可证可被自动识别是可选项，不阻塞任何里程碑。
+**nsh 依赖**：许可证已核对（2026-12-06）：仓库根 `Cargo.toml` 的 workspace 元数据写明 `license = "Apache-2.0"`，根目录有 `LICENSE-APACHE`；GitHub 的许可证字段显示 NOASSERTION，很可能只是因为该文件在标准文本之前多了一段版权声明，自动识别不出来。结论：按 Apache-2.0 使用。P0a 用 git 依赖固定 rev（`Cargo.lock` 锁定提交）；出现第一个 fork 补丁时改为 fork 仓库 + `[patch]`；是否 vendor 在 S1 开始前决定；许可证已逐 crate 复核（计划 2 Task 1，全部为 Apache-2.0）。向上游提 issue 让许可证可被自动识别是可选项，不阻塞任何里程碑。
 
 ### 2.5 里程碑与闸门
 

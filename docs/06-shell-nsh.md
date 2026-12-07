@@ -1,6 +1,6 @@
 # 06 外壳：nsh 的嵌入、三平台状态与 `ShellHost`
 
-状态：设计 + 调研结论。调研对象是 nsh（<https://github.com/longbridge/nsh>，文档 <https://nsh.dev>），依据是官方文档（native-components、linux、windows 三页）和 2026-12-06 的 main 分支源码。nsh 建仓于 2026-10-14，到调研日约 7 周，v0.8.1 发布于 2026-12-04，**API 每周在变**（已确认）；实施前必须对着当时的版本重新核对本页每一项。
+状态：设计 + 调研结论。调研对象是 nsh（<https://github.com/longbridge/nsh>，文档 <https://nsh.dev>），依据是官方文档（native-components、linux、windows 三页）和 2026-12-06 的 main 分支源码。nsh 建仓于 2026-10-14，到调研日约 7 周，v0.8.1 发布于 2026-12-04，**API 每周在变**（已确认）；实施前必须对着当时的版本重新核对本页每一项。2026-12-07 已对 v0.8.1（git rev `d2a7621`，Berth 固定的版本）源码核对第 2、3 节，结论见第 2.1 节。
 
 标注：**已确认** = 文档或源码里直接看到；**待验证** = 源码推断或需要 spike；**不支持** = 文档或源码表明做不到。
 
@@ -48,7 +48,28 @@ impl NativeComponent for TermSurface {
 }
 ```
 
-注册：`AppView::register_component("term.surface", factory)`（必须在 `AppView::load` 之前）；应用自己的 crate 里用 `#[native_components(<platform>)]` 注册（已确认）。`ComponentContext::emit`、`set_size` 在 Linux、Windows 上可跨线程调用。
+注册：`AppView::register_component("term.surface", factory)`（必须在 `AppView::load` 之前）；应用自己的 crate 里用 `#[native_components(<platform>)]` 注册，**但只有 nsh CLI 生成的宿主会调用它，`cargo run` 启动时不生效**，此时用 `AppOptions.components` 或 `set_components(fn(&Components))`（已确认，v0.8.1 源码）。`ComponentContext::emit`、`set_size` 在 Linux、Windows 上可跨线程调用。
+
+### 2.1 v0.8.1 源码核对（2026-12-07）
+
+文件与行号相对于 nsh 仓库 `crates/`。
+
+| 项 | 核对结果 |
+|---|---|
+| 组件注册 | `cargo run` 启动时 `#[native_components(<平台>)]` 不生效（只有 nsh CLI 生成的宿主调用它）；用 `AppOptions.components` 或 `set_components(fn(&Components))`，后者的钩子在每个 `AppView` 创建时于 UI 线程调用（三平台 `app.rs`） |
+| 主窗口显示 | `run_app` 创建的宿主窗口不自己显示（`WindowLaunch::visible_at_launch()` 恒为 `false`，`nsh-core/src/desktop/window.rs:767`）；纯 Rust 应用的根组件必须用 `window().id("main").content(..)` 声明主窗口，否则窗口一直不可见（macOS 原型实测） |
+| `NativeComponent`（三平台） | 工厂 `Rc<dyn Fn(ComponentContext) -> Box<dyn NativeComponent>>`；没有尺寸回调、没有 destroy 钩子，资源在 `Drop` 里释放；属性在创建后立即逐个送达 |
+| 首帧时机 | 原生组件在主窗口显示之前就被创建并布局，那时 wgpu 取帧是 `Occluded`；窗口显示后 nsh 不会触发任何回调，画布必须自己补画（macOS 原型实测） |
+| macOS 尺寸 | nsh 直接 `setFrame:` 宿主 NSView，无 autoresizing；窗口 resize 时主线程最多等 engine 16 ms，错过则晚一帧（`nsh-platform-macos/src/surface.rs`） |
+| macOS 焦点 | 本地事件监听先跑快捷键表；第一响应者是 NSTextInputClient 且 `hasMarkedText` 时整张表跳过（`keymap.rs` `composing()`）。非 nsh 视图为第一响应者时按「编辑中」处理：`When::Auto` 下只触发非编辑类组合键（Cmd/Ctrl+字母，a/c/v/x/y/z 除外；F 键）。点击 nsh 的其他区域时第一响应者可能回到 nsh 的根视图（源码推断） |
+| Windows 线程 | UI 跑在 nsh 自建的 `nsh-ui` 线程，进程主线程只等待；进程经 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` 设为 Per-Monitor V2（无清单，`nsh-platform-windows/src/app.rs`） |
+| Windows 子 HWND | `window()` 只在创建后问一次；nsh 去掉 `WS_POPUP`、加 `WS_CHILD \| WS_CLIPSIBLINGS` 并 `SetParent`；每帧 present 之后按像素矩形 `SetWindowPos`，被裁剪时 `SetWindowRgn`；**组件销毁时只隐藏不销毁 HWND**；`placed()` 只服务于 DComp 路线（`native.rs`） |
+| Windows 键盘 | 子 HWND 有焦点时按键直接进它自己的窗口过程，nsh 的快捷键看不到；窗口重新激活时焦点回到 nsh 主窗口，不回子窗口 |
+| Linux 嵌入与尺寸 | 宿主 `NshView` 在 `size_allocate` 里按视图框 `allocate` 我们的控件（最小尺寸被忽略）；窗口 resize 不等 engine，至少晚一帧（`nsh-platform-linux/src/view.rs`、`surface.rs`） |
+| Linux 键盘 | 窗口级 capture 阶段的 `EventControllerKey` 与 `ShortcutController` 先于我们的控件；`keymap.rs` 没有预编辑检查；焦点不在 `NshView` 上时按「编辑中」处理；nsh 不会在点击别处时拿走自研控件的焦点 |
+| Linux GPU 视图 | nsh 自己的 GPU view 是离屏 `Rgba8Unorm` + 两个 `MAP_READ` 回读缓冲 + `GdkMemoryTexture(R8g8b8a8Premultiplied)`，后端顺序先 GL 再 PRIMARY（nsh 源码注释：Mesa 上 Vulkan 回读 8–17 ms、GL 0.2 ms） |
+| 分屏 | nsh-base 有 `h_resizable()` / `v_resizable()` / `resizable_panel()` |
+| 依赖 | 所有 nsh crate 的 `license` 都是 `Apache-2.0`；`vte` 只经 nsh-base 的 `term` feature 引入，Berth 一律 `default-features = false` |
 
 ## 3. 三平台状态总表
 
@@ -57,7 +78,7 @@ impl NativeComponent for TermSurface {
 | 嵌入自定义视图 | **已确认** | **已确认**（子 HWND / DComp visual / Direct2D 三种） | **已确认**（`gtk::Widget`） |
 | wgpu surface | **已确认**：CAMetalLayer → `CoreAnimationLayer` | **已确认**（机制）：子 HWND → Win32 句柄建 DX12 surface；DComp 路线 `CompositionVisual`（仅 DX12） | **不支持直连**：GTK4 不给控件原生窗口。P0–P1 用离屏 + 回读纹理；P2 评估 dmabuf 与 `GtkGLArea`（**待验证**，[05](05-renderer.md) 第 6 节） |
 | 键盘焦点 | **已确认**：视图成为 first responder 后，nsh 对非 nsh 的 first responder 不生成自己的 KeyEvent | **已确认**（机制）：子 HWND 拿到 Win32 焦点后 `WM_KEYDOWN` 直接分发给它；nsh 消息循环只做 `TranslateMessage`/`DispatchMessageW`（`surface.rs`） | **已确认**：控件 focusable + `grab_focus`；焦点不是 `NshView` 时 nsh 视为 editing |
-| 外壳快捷键 | **已确认**：nsh 本地事件监听先跑快捷键表，命中就吃掉键 | **待验证**：nsh 的表在它自己窗口的按键处理里匹配（`keymap.rs`），子 HWND 有焦点时看不到按键（源码推断） | **已确认**：窗口级 `ShortcutController`，capture 阶段先于焦点控件；焦点在托管控件上时只有 `in_text` 绑定会触发 |
+| 外壳快捷键 | **已确认**：nsh 本地事件监听先跑快捷键表，命中就吃掉键 | **已确认**（v0.8.1 源码）：nsh 的表在它自己窗口的按键处理里匹配（`keymap.rs`），子 HWND 有焦点时看不到按键；终端视图必须自己做第一道分发 | **已确认**：窗口级 `ShortcutController`，capture 阶段先于焦点控件；焦点在托管控件上时只有 `in_text` 绑定会触发 |
 | 组合输入时让路（类似 hasMarkedText） | **已确认**：第一响应者遵循 NSTextInputClient 且 `hasMarkedText` 为真时整张表跳过（`keymap.rs` 的 `composing()`），注释举例就是终端 | **不需要**（子 HWND 路线）：按键不经过 nsh；nsh 自己只对 `VK_PROCESSKEY` 跳过打字类绑定 | **不支持**：`keymap.rs` 没有预编辑检查；组合期间带修饰键的 `in_text` 绑定仍可能触发 |
 | IME | **已确认**：自研 NSTextInputClient | **待验证**：子 HWND 自己处理 IMM32，P4 换 TSF。draw 与 DComp 路线的 trait 只有滚轮和指针回调，没有键盘和 IME：**不支持** | **已确认**（机制）：挂 `GtkIMMulticontext`，由 GTK 处理 text-input-v3（Wayland）与 IBus/Fcitx5 模块（X11）；实际效果待 spike |
 | 层级 | **待验证**：nsh 弹层能否盖在 Metal 视图上 | **已确认限制（airspace）**：子 HWND 盖在 nsh 画的所有内容上方，nsh 画在它上面的内容被挡住（文档原文）；DComp visual 路线没有这个问题 | **已确认**：纹理在 GTK 渲染树里，正常叠放 |
