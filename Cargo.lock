@@ -247,6 +247,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-rec"
+version = "0.0.0"
+dependencies = [
+ "berth-pty",
+ "libc",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "berth-render"
 version = "0.0.0"
 dependencies = [

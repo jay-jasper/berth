@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "tools/berth-rec"]
 
 [workspace.package]
 edition = "2024"
@@ -46,3 +46,4 @@ libc = "0.2"
 png = "0.18"
 rustix = "1.1.6"
 interprocess = "2.4.11"
+berth-pty = { path = "crates/berth-pty" }
