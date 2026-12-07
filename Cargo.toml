@@ -39,3 +39,6 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontTraits", "objc2-core-graphics"] }
 windows = { version = "0.62", features = ["Win32_Graphics_DirectWrite"] }
 windows-core = "0.62"
+fontconfig = "0.11"
+yeslogic-fontconfig-sys = "6"
+freetype-rs = "0.38"

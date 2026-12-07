@@ -1,0 +1,15 @@
+[package]
+name = "berth-font-fontconfig"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+berth-render = { path = "../berth-render" }
+fontconfig.workspace = true
+yeslogic-fontconfig-sys.workspace = true
+freetype-rs.workspace = true
