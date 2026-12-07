@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use berth_pty::client::HolderInfo;
+use berth_pty::protocol::RESUME_OLDEST;
 use term_core::TermEngine;
 use term_core::TermEvent;
 use term_core::keys::{Key, KeyEvent, Modifiers};
@@ -21,6 +22,7 @@ use crate::store::Store;
 
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub enum ToDaemon {
     Connect {
@@ -40,6 +42,16 @@ pub enum ToDaemon {
         generation: u64,
         ev: PaneEvent,
     },
+    /// 持有进程已启动（还没连上）：先把记录写下来，免得连接失败或 daemon 此刻退出时留下没人知道的 shell。
+    HolderStarted {
+        id: String,
+    },
+    /// 断线后的重连结果。
+    Reconnected {
+        id: String,
+        generation: u64,
+        result: Result<(HolderInfo, PaneIo), String>,
+    },
     Spawned {
         conn: u64,
         cmd_id: u64,
@@ -57,6 +69,8 @@ pub(crate) struct PaneRt {
     pub(crate) generation: u64,
     pub(crate) closing: bool,
     pub(crate) pending: Vec<PaneEvent>,
+    /// 已处理到的输出结尾偏移（断线重连从这里续上）。
+    pub(crate) next_offset: u64,
 }
 
 pub(crate) struct Daemon {
@@ -200,7 +214,7 @@ impl Daemon {
         for r in recovered {
             let id = r.rec.id.clone();
             let (io, term) = match r.live {
-                Some((info, io)) => (Some(io), Some(PaneTerm::new(&info))),
+                Some((info, io)) => (Some(io), Some(PaneTerm::new_resumed(&info))),
                 None => (None, None),
             };
             if r.adopted {
@@ -214,6 +228,7 @@ impl Daemon {
                     generation: r.generation,
                     closing: false,
                     pending: Vec::new(),
+                    next_offset: 0,
                 },
             );
             let change = self.state.upsert(r.rec);
@@ -262,6 +277,17 @@ impl Daemon {
                 self.conns.remove(&conn);
             }
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
+            ToDaemon::HolderStarted { id } => {
+                if let Some(rec) = self.pending_recs.get(&id).cloned() {
+                    let change = self.state.upsert(rec);
+                    self.commit(change);
+                }
+            }
+            ToDaemon::Reconnected {
+                id,
+                generation,
+                result,
+            } => self.on_reconnected(&id, generation, result),
             ToDaemon::Spawned {
                 conn,
                 cmd_id,
@@ -431,6 +457,7 @@ impl Daemon {
                 generation,
                 closing: false,
                 pending: Vec::new(),
+                next_offset: 0,
             },
         );
         let rec = PaneRec {
@@ -468,8 +495,9 @@ impl Daemon {
                 },
             )
             .and_then(|()| {
+                let _ = tx.send(ToDaemon::HolderStarted { id: id.clone() });
                 let socket = paths.holder_socket(&id).map_err(|e| e.to_string())?;
-                PaneIo::connect(&socket, CONNECT_TIMEOUT, sink)
+                PaneIo::connect(&socket, RESUME_OLDEST, CONNECT_TIMEOUT, sink)
             });
             let _ = tx.send(ToDaemon::Spawned {
                 conn,
@@ -493,7 +521,13 @@ impl Daemon {
         let (info, io) = match result {
             Ok(ok) => ok,
             Err(e) => {
-                self.panes.remove(id);
+                if self.state.pane(id).is_some() {
+                    // 持有进程起来了但连不上：保留记录（标为已退出），用户能看到并关闭它。
+                    log::warn!("pane {id}: holder started but connect failed: {e}");
+                    self.update(id, |r| r.alive = false);
+                } else {
+                    self.panes.remove(id);
+                }
                 let f = rejected(cmd_id, Reason::SpawnFailed, e, self.state.epoch());
                 self.send(conn, f);
                 return;
@@ -507,7 +541,7 @@ impl Daemon {
         let pending = match self.panes.get_mut(id) {
             Some(rt) if rt.generation == generation => {
                 rt.io = Some(io);
-                rt.term = Some(PaneTerm::new(&info));
+                rt.term = Some(PaneTerm::new_fresh(&info));
                 std::mem::take(&mut rt.pending)
             }
             _ => return,
@@ -533,6 +567,7 @@ impl Daemon {
         };
         match ev {
             PaneEvent::Output { offset, bytes } => {
+                rt.next_offset = rt.next_offset.max(offset + bytes.len() as u64);
                 let (replies, events) = term.feed(offset, &bytes);
                 if let Some(io) = &rt.io {
                     io.write(replies);
@@ -561,9 +596,52 @@ impl Daemon {
                 if rt.closing {
                     self.remove(id);
                 } else {
+                    // 连接断了不等于进程没了（被别的客户端接管、暂时的读错误）：重连一次，
+                    // 连不上才认为它已退出。新的代次让旧连接迟到的事件被丢弃。
                     rt.io = None;
-                    self.update(id, |r| r.alive = false);
+                    let resume = rt.next_offset;
+                    self.next_generation += 1;
+                    let generation = self.next_generation;
+                    rt.generation = generation;
+                    let sink = self.sink(id, generation);
+                    let socket = self.paths.holder_socket(id);
+                    let tx = self.tx.clone();
+                    let id = id.to_string();
+                    tokio::task::spawn_blocking(move || {
+                        let result = socket
+                            .map_err(|e| e.to_string())
+                            .and_then(|s| PaneIo::connect(&s, resume, RECONNECT_TIMEOUT, sink));
+                        let _ = tx.send(ToDaemon::Reconnected {
+                            id,
+                            generation,
+                            result,
+                        });
+                    });
                 }
+            }
+        }
+    }
+
+    fn on_reconnected(
+        &mut self,
+        id: &str,
+        generation: u64,
+        result: Result<(HolderInfo, PaneIo), String>,
+    ) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        if rt.generation != generation {
+            return;
+        }
+        match result {
+            Ok((_, io)) => {
+                log::info!("pane {id}: reconnected");
+                rt.io = Some(io);
+            }
+            Err(e) => {
+                log::warn!("pane {id}: holder is gone ({e})");
+                self.update(id, |r| r.alive = false);
             }
         }
     }

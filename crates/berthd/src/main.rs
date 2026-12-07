@@ -28,6 +28,10 @@ fn main() -> ExitCode {
             eprintln!("berthd 已在运行");
             ExitCode::from(3)
         }
+        Err(e @ DaemonError::Crashed(_)) => {
+            eprintln!("berthd: {e}");
+            ExitCode::from(4)
+        }
         Err(e) => {
             eprintln!("berthd: {e}");
             ExitCode::from(1)

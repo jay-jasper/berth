@@ -44,6 +44,9 @@ pub enum DaemonError {
     Io(#[from] io::Error),
     #[error("store: {0}")]
     Store(#[from] StoreError),
+    /// actor 崩溃（例如解析器 panic）。持有进程不受影响（ADR-0009）。
+    #[error("berthd crashed: {0}")]
+    Crashed(String),
 }
 
 pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> {
@@ -74,23 +77,43 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         next_generation: 0,
         pending_recs: HashMap::new(),
     };
-    let mut daemon = daemon;
-    daemon.restore(records);
+    // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
+    let daemon = tokio::task::spawn_blocking(move || {
+        let mut daemon = daemon;
+        daemon.restore(records);
+        daemon
+    })
+    .await
+    .map_err(|e| DaemonError::Crashed(e.to_string()))?;
     let mut actor = tokio::spawn(daemon.run(rx));
+    let mut conns = tokio::task::JoinSet::new();
     let mut next_conn = 1u64;
-    loop {
+    let ended = loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok(stream) => {
-                    tokio::spawn(connection(next_conn, stream, tx.clone()));
+                    conns.spawn(connection(next_conn, stream, tx.clone()));
                     next_conn += 1;
                 }
-                Err(e) => log::warn!("accept: {e}"),
+                Err(e) => {
+                    log::warn!("accept: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
             },
-            _ = &mut actor => break,
+            ended = &mut actor => break ended,
+            Some(_) = conns.join_next(), if !conns.is_empty() => {}
         }
+    };
+    // 让各连接把排队的帧（StopDaemon 的 Ack、Bye）写完再退出，最多等 1 秒。
+    drop(listener);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while conns.join_next().await.is_some() {}
+    })
+    .await;
+    match ended {
+        Ok(()) => Ok(()),
+        Err(e) => Err(DaemonError::Crashed(e.to_string())),
     }
-    Ok(())
 }
 
 async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
@@ -109,7 +132,9 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
                 Err(e) => log::warn!("conn {conn}: encode: {e}"),
             }
         }
-        let _ = (&*wr).shutdown().await;
+        // 不调用 shutdown：interprocess 的实现不关闭连接，在 Windows 命名管道上还可能阻塞到
+        // 对方读完。连接在两个任务都结束、Stream 被丢弃时关闭。
+        drop(wr);
     });
     // 握手前 out_tx 由这里持有；握手时交给 actor（actor 丢弃它 = 关闭连接）。
     let mut out = Some(out_tx);

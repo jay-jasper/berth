@@ -1,5 +1,7 @@
 //! 阻塞客户端（测试与 CLI 用）：握手、命令、查询，并把收到的补丁应用到本地快照。
 
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use interprocess::local_socket::Stream;
@@ -51,19 +53,55 @@ fn rejected(r: Rejected) -> ClientError {
     }
 }
 
+/// `&Stream` 同时实现 Read 与 Write：读线程与调用方共享同一个连接。
+struct Shared(Arc<Stream>);
+
+impl std::io::Read for Shared {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        (&*self.0).read(buf)
+    }
+}
+
+/// 阻塞客户端。帧由一个后台线程读进通道：等待用通道的超时实现，不依赖 socket 的读超时
+/// （Windows 命名管道不支持 `set_recv_timeout`）。丢弃时发 `Bye`，daemon 随即关闭连接，读线程结束。
 pub struct Client {
-    stream: FrameStream<Stream>,
+    stream: Arc<Stream>,
+    frames: Receiver<Result<Frame, ClientError>>,
     snapshot: Snapshot,
     next_id: u64,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = write_frame(&mut &*self.stream, &Frame::Bye(Bye {}));
+    }
+}
+
+fn spawn_reader(stream: Arc<Stream>) -> Receiver<Result<Frame, ClientError>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut frames = FrameStream::new(Shared(stream));
+        loop {
+            let item = match frames.read() {
+                Ok(Some(f)) => Ok(f),
+                Ok(None) => Err(ClientError::Closed),
+                Err(e) => Err(ClientError::Frame(e)),
+            };
+            let last = item.is_err();
+            if tx.send(item).is_err() || last {
+                return;
+            }
+        }
+    });
+    rx
 }
 
 impl Client {
     pub fn connect(paths: &Paths, kind: ClientKind) -> Result<Client, ClientError> {
         let socket = paths.daemon_socket().map_err(ClientError::Connect)?;
-        let stream = connect_stream(&socket).map_err(ClientError::Connect)?;
-        let mut stream = FrameStream::new(stream);
+        let stream = Arc::new(connect_stream(&socket).map_err(ClientError::Connect)?);
         write_frame(
-            stream.get_mut(),
+            &mut &*stream,
             &Frame::Hello(Hello {
                 proto_major: PROTO_MAJOR,
                 proto_minor: PROTO_MINOR,
@@ -73,19 +111,20 @@ impl Client {
                 platform: platform() as i32,
             }),
         )?;
-        match stream.read()? {
-            Some(Frame::HelloAck(a)) if a.rejected.is_empty() => {}
-            Some(Frame::HelloAck(a)) => return Err(ClientError::Refused(a.rejected)),
-            None => return Err(ClientError::Closed),
-            Some(other) => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
+        let frames = spawn_reader(stream.clone());
+        let recv = || frames.recv().unwrap_or(Err(ClientError::Closed));
+        match recv()? {
+            Frame::HelloAck(a) if a.rejected.is_empty() => {}
+            Frame::HelloAck(a) => return Err(ClientError::Refused(a.rejected)),
+            other => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
         }
-        let snapshot = match stream.read()? {
-            Some(Frame::Snapshot(s)) => s,
-            None => return Err(ClientError::Closed),
-            Some(other) => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
+        let snapshot = match recv()? {
+            Frame::Snapshot(s) => s,
+            other => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
         };
         Ok(Client {
             stream,
+            frames,
             snapshot,
             next_id: 1,
         })
@@ -111,17 +150,22 @@ impl Client {
         }
     }
 
-    /// 读下一帧；补丁先应用到快照再交给调用方。
-    fn next(&mut self) -> Result<Frame, ClientError> {
-        let frame = self.stream.read()?.ok_or(ClientError::Closed)?;
+    fn accept(&mut self, item: Result<Frame, ClientError>) -> Result<Frame, ClientError> {
+        let frame = item?;
         if let Frame::StatePatch(p) = &frame {
             self.apply(p.clone());
         }
         Ok(frame)
     }
 
+    /// 读下一帧；补丁先应用到快照再交给调用方。
+    fn next(&mut self) -> Result<Frame, ClientError> {
+        let item = self.frames.recv().unwrap_or(Err(ClientError::Closed));
+        self.accept(item)
+    }
+
     fn send(&mut self, f: &Frame) -> Result<(), ClientError> {
-        write_frame(self.stream.get_mut(), f)?;
+        write_frame(&mut &*self.stream, f)?;
         Ok(())
     }
 
@@ -197,27 +241,14 @@ impl Client {
             if left.is_zero() {
                 return Err(ClientError::Timeout);
             }
-            self.stream
-                .get_mut()
-                .set_recv_timeout(Some(left.min(Duration::from_millis(100))))
-                .map_err(ClientError::Connect)?;
-            let r = self.next();
-            let _ = self.stream.get_mut().set_recv_timeout(None);
-            match r {
-                Ok(_) => {}
-                Err(ClientError::Frame(FrameError::Io(e)))
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) => {}
-                Err(e) => return Err(e),
+            match self.frames.recv_timeout(left) {
+                Ok(item) => {
+                    self.accept(item)?;
+                }
+                Err(RecvTimeoutError::Timeout) => return Err(ClientError::Timeout),
+                Err(RecvTimeoutError::Disconnected) => return Err(ClientError::Closed),
             }
         }
         Ok(())
-    }
-
-    /// 交出连接（计划 4 的 attach 接管）。
-    pub fn into_stream(self) -> FrameStream<Stream> {
-        self.stream
     }
 }

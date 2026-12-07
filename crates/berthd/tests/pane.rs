@@ -64,13 +64,14 @@ fn connect(p: &Paths, id: &str) -> Live {
     let (tx, rx) = channel();
     let (info, io) = PaneIo::connect(
         &p.holder_socket(id).unwrap(),
+        berth_pty::protocol::RESUME_OLDEST,
         Duration::from_secs(5),
         move |ev| {
             let _ = tx.send(ev);
         },
     )
     .unwrap();
-    let term = PaneTerm::new(&info);
+    let term = PaneTerm::new_resumed(&info);
     Live { info, io, rx, term }
 }
 
@@ -197,4 +198,28 @@ fn dropping_paneio_leaves_the_shell_running() {
     }
     let _ = second.term.feed(0, b"");
     cleanup(second);
+}
+
+fn info_with_history(history_end: u64) -> HolderInfo {
+    HolderInfo {
+        version: 0,
+        root_pid: 1,
+        cols: 80,
+        rows: 24,
+        output_start: 0,
+        history_end,
+        exited: None,
+    }
+}
+
+#[test]
+fn new_pane_answers_queries_from_before_the_first_connect() {
+    // 新建的 pane：连上之前 shell 发的查询没有任何终端应答过，要应答。
+    let mut fresh = PaneTerm::new_fresh(&info_with_history(3));
+    let (replies, _) = fresh.feed(0, b"\x1b[c");
+    assert!(!replies.is_empty());
+    // 恢复的 pane：历史里的查询当初已经应答过，不再应答。
+    let mut resumed = PaneTerm::new_resumed(&info_with_history(3));
+    let (replies, _) = resumed.feed(0, b"\x1b[c");
+    assert!(replies.is_empty());
 }

@@ -35,6 +35,23 @@ pub fn sh(script: &str) -> Vec<String> {
     }
 }
 
+/// 每 ~0.2 秒（Windows ~1 秒）输出一行 tickN。
+pub fn ticker() -> Vec<String> {
+    sh(if cfg!(windows) {
+        // ping -n 2 本机大约等 1 秒（-w 是应答超时，本机立即应答，不能用来计时）。
+        "for /l %i in (0,1,100000) do @(echo tick%i & ping -n 2 127.0.0.1 >nul)"
+    } else {
+        "i=0; while :; do echo tick$i; i=$((i+1)); sleep 0.2; done"
+    })
+}
+
+/// 屏幕上最大的 tickN。
+pub fn max_tick(text: &str) -> Option<u64> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter_map(|w| w.strip_prefix("tick")?.parse().ok())
+        .max()
+}
+
 /// 一直等待的命令：Unix `sleep N`，Windows 用 ping 计时。
 pub fn sleep_cmd(secs: u32) -> String {
     if cfg!(windows) {
@@ -122,10 +139,25 @@ pub fn wait_capture(c: &mut Client, pane: &str, needle: &str) -> String {
     }
 }
 
+impl Drop for InProcess {
+    /// 测试失败（panic）时也清理：关掉 pane、停掉 daemon，不留下持有进程。
+    fn drop(&mut self) {
+        if self.handle.is_some() {
+            self.cleanup();
+        }
+    }
+}
+
 impl InProcess {
     /// 关掉所有 pane 后停掉 daemon。
     pub fn finish(mut self) {
-        let mut c = connect_retry(&self.paths);
+        self.cleanup();
+    }
+
+    fn cleanup(&mut self) {
+        let Ok(mut c) = Client::connect(&self.paths, ClientKind::Cli) else {
+            return;
+        };
         let ids: Vec<String> = c.snapshot().panes.iter().map(|p| p.id.clone()).collect();
         for id in ids {
             let _ = c.command(Command::ClosePane(ClosePane {
@@ -136,7 +168,7 @@ impl InProcess {
         let _ = c.wait(Duration::from_secs(10), |s| s.panes.is_empty());
         let _ = c.command(Command::StopDaemon(StopDaemon {}));
         if let Some(h) = self.handle.take() {
-            h.join().unwrap().unwrap();
+            let _ = h.join();
         }
     }
 }

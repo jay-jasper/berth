@@ -59,3 +59,27 @@ fn install_copies_once_per_content() {
     );
     assert_eq!(std::fs::read(&a).unwrap(), b"v1");
 }
+
+#[test]
+fn concurrent_installs_do_not_corrupt_the_copy() {
+    let data = temp("data-conc");
+    let src_dir = temp("src-conc");
+    std::fs::create_dir_all(&src_dir).unwrap();
+    let src = src_dir.join("berth-pty");
+    let content = vec![7u8; 4 * 1024 * 1024];
+    std::fs::write(&src, &content).unwrap();
+    let results: Vec<_> = (0..8)
+        .map(|_| {
+            let (src, data) = (src.clone(), data.clone());
+            std::thread::spawn(move || install(&src, &data))
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect();
+    let first = results[0].as_ref().unwrap().clone();
+    for r in &results {
+        assert_eq!(r.as_ref().unwrap(), &first);
+    }
+    assert_eq!(std::fs::read(&first).unwrap(), content);
+}

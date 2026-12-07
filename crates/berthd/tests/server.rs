@@ -209,3 +209,49 @@ fn stop_daemon_leaves_holders_running() {
         Ok(berth_pty::client::HolderEvent::Exited(_)) | Err(_)
     ) {}
 }
+
+#[cfg(unix)]
+#[test]
+fn startup_queries_of_a_new_pane_are_answered() {
+    // shell 在 daemon 连上之前发出的查询也要应答：之前没有任何终端应答过它们。
+    let d = start_in_process("startq");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(
+        &mut c,
+        sh("stty raw -echo; printf '\\033[c'; dd bs=1 count=4 2>/dev/null | od -An -c; sleep 30"),
+    );
+    wait_capture(&mut c, &id, "033   [   ?   6");
+    d.finish();
+}
+
+#[test]
+fn holder_takeover_is_recovered() {
+    // 别的客户端短暂接管持有进程（daemon 收到 Detached）：daemon 重连，pane 仍然活着、输出继续。
+    let d = start_in_process("takeover");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, ticker());
+    wait_capture(&mut c, &id, "tick2");
+    {
+        let socket = d.paths.holder_socket(&id).unwrap();
+        let _thief =
+            berth_pty::client::PtyHolder::connect(&socket, berth_pty::protocol::RESUME_LIVE)
+                .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let seen = max_tick(&c.capture(&id, 0).unwrap()).unwrap_or(0);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let alive = c.snapshot().panes.iter().any(|p| p.id == id && p.alive);
+        let now = max_tick(&c.capture(&id, 0).unwrap()).unwrap_or(0);
+        if alive && now > seen + 1 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pane did not recover (alive={alive}, tick {now})"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = c.wait(Duration::from_millis(1), |_| false);
+    }
+    d.finish();
+}
