@@ -276,7 +276,7 @@ pub fn BerthRoot() -> impl IntoElement {
 }
 
 fn render(layout: Option<Layout>, status: String) -> AnyElement {
-    let sidebar_pt = layout.as_ref().and_then(|l| l.sidebar_pt);
+    let sidebar_pt = crate::nsh_view::sidebar_width(layout.as_ref());
     let body = match layout {
         Some(l) => tree(&l.tree),
         None => text("starting…").into_element(),

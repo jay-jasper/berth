@@ -31,6 +31,8 @@ pub trait CanvasHost {
     fn set_ime_cursor_rect(&mut self, rect: RectPx);
     fn set_accessible_text(&mut self, text: AccessibleSnapshot);
     fn request_focus(&mut self);
+    /// 画布当前是否有键盘焦点（布局重建把它换到另一个容器后，外壳据此把焦点还给它）。
+    fn has_focus(&self) -> bool;
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback);
     fn native_view(&self) -> NativeView;
 }

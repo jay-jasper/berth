@@ -99,6 +99,13 @@ impl Readback {
         &self.view
     }
 
+    /// 是否有已提交、尚未交出的帧（任一缓冲在映射中或已映射）。
+    pub fn in_flight(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|s| matches!(s.state.load(Ordering::Acquire), MAPPING | MAPPED))
+    }
+
     /// 把纹理拷进一个空闲的回读缓冲并提交；两个缓冲都忙时返回 false（这一帧丢弃）。
     pub fn submit(&mut self, gpu: &GpuContext, mut encoder: wgpu::CommandEncoder) -> bool {
         let Some(index) = self
@@ -196,7 +203,7 @@ pub struct ReadbackSink {
     gpu: std::rc::Rc<GpuContext>,
     readback: Option<Readback>,
     callback: crate::sink::CallbackSlot,
-    pending: bool,
+    needs_redraw: bool,
     presented: u64,
     target: ((u32, u32), f64),
 }
@@ -207,7 +214,7 @@ impl ReadbackSink {
             gpu,
             readback: None,
             callback: Default::default(),
-            pending: false,
+            needs_redraw: false,
             presented: 0,
             target: ((0, 0), 1.0),
         }
@@ -215,6 +222,7 @@ impl ReadbackSink {
 
     /// 宿主视图在需要一帧时调用。
     pub fn fire_redraw(&mut self) {
+        self.needs_redraw = false;
         if let Some((mut cb, timing)) = self.callback.take() {
             cb(self, timing);
             self.callback.restore(cb);
@@ -223,13 +231,17 @@ impl ReadbackSink {
 
     /// 是否还有已提交、尚未交出的帧。
     pub fn pending(&self) -> bool {
-        self.pending
+        self.readback.as_ref().is_some_and(Readback::in_flight)
+    }
+
+    /// 上一次 `present` 因两个回读缓冲都忙而丢了帧：宿主在交出一帧之后应再要一帧。
+    pub fn needs_redraw(&self) -> bool {
+        self.needs_redraw
     }
 
     /// 交出最新读回的一帧（没有则 `None`）。
     pub fn take_frame(&mut self) -> Option<CpuFrame> {
         let frame = self.readback.as_mut()?.take_frame(&self.gpu)?;
-        self.pending = false;
         self.presented += 1;
         Some(frame)
     }
@@ -267,10 +279,9 @@ impl crate::sink::FrameSink for ReadbackSink {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("berth readback copy"),
             });
-        if rb.submit(&self.gpu, encoder) {
-            self.pending = true;
-        } else {
-            log::debug!("readback buffers busy; frame dropped");
+        if !rb.submit(&self.gpu, encoder) {
+            log::debug!("readback buffers busy; frame dropped, will redraw");
+            self.needs_redraw = true;
         }
     }
 

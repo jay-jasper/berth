@@ -3,7 +3,7 @@
 //! 规则：一个画布任何时刻至多挂在一个容器里；同一 slot 有多个容器时，最后一个声明该 slot 的容器胜出；
 //! 容器销毁时若画布挂在它上面就解绑，并改挂到其余声明该 slot 的容器中最后声明的那个。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::host::CanvasHost;
 use crate::types::{NativeView, SlotId};
@@ -26,6 +26,8 @@ pub struct SlotRegistry<C: SlotContainer> {
     canvases: HashMap<SlotId, Box<dyn CanvasHost>>,
     containers: HashMap<ContainerId, Entry<C>>,
     attached: HashMap<SlotId, ContainerId>,
+    /// 解绑时有焦点的画布：再挂上时把焦点还给它（macOS / GTK 移除第一响应者时焦点会丢）。
+    refocus: HashSet<SlotId>,
     counter: u64,
 }
 
@@ -41,6 +43,7 @@ impl<C: SlotContainer> SlotRegistry<C> {
             canvases: HashMap::new(),
             containers: HashMap::new(),
             attached: HashMap::new(),
+            refocus: HashSet::new(),
             counter: 0,
         }
     }
@@ -55,6 +58,7 @@ impl<C: SlotContainer> SlotRegistry<C> {
     /// 解绑并交还画布。
     pub fn unmount(&mut self, slot: SlotId) -> Option<Box<dyn CanvasHost>> {
         self.detach_current(slot);
+        self.refocus.remove(&slot);
         self.canvases.remove(&slot)
     }
 
@@ -129,6 +133,9 @@ impl<C: SlotContainer> SlotRegistry<C> {
         else {
             return;
         };
+        if canvas.has_focus() {
+            self.refocus.insert(slot);
+        }
         entry.container.detach(canvas.native_view());
     }
 
@@ -149,6 +156,11 @@ impl<C: SlotContainer> SlotRegistry<C> {
         if let Some(entry) = self.containers.get_mut(&id) {
             entry.container.attach(view);
             self.attached.insert(slot, id);
+            if self.refocus.remove(&slot)
+                && let Some(canvas) = self.canvases.get_mut(&slot)
+            {
+                canvas.request_focus();
+            }
         }
     }
 }
