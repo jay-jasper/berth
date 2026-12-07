@@ -1,0 +1,170 @@
+//! 本机 IPC 服务：监听 daemon socket，每个连接一个任务，帧交给 actor。
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+
+use interprocess::local_socket::ListenerOptions;
+use interprocess::local_socket::tokio::Stream;
+use interprocess::local_socket::tokio::prelude::*;
+use term_proto::frame::FrameReader;
+use term_proto::frame_msg::Frame;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use crate::daemon::{Daemon, ToDaemon};
+use crate::holder_exe;
+use crate::ids::new_instance_id;
+use crate::paths::Paths;
+use crate::state::State;
+use crate::store::{Store, StoreError};
+
+pub struct ServeOptions {
+    /// 补丁环形缓冲的容量（ADR-0008：默认 4096）。
+    pub ring_cap: usize,
+    /// 持有进程程序的来源；None 时用 `holder_exe::source()`。
+    pub holder_src: Option<PathBuf>,
+}
+
+impl Default for ServeOptions {
+    fn default() -> ServeOptions {
+        ServeOptions {
+            ring_cap: 4096,
+            holder_src: None,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonError {
+    #[error("berthd is already running")]
+    AlreadyRunning,
+    #[error("io: {0}")]
+    Io(#[from] io::Error),
+    #[error("store: {0}")]
+    Store(#[from] StoreError),
+}
+
+pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> {
+    paths.ensure()?;
+    let store = Store::open(&paths.db())?;
+    let holder_src = match opts.holder_src {
+        Some(p) => Ok(p),
+        None => holder_exe::source(),
+    };
+    let socket = paths.daemon_socket()?;
+    // 旧 socket 文件（上一个 daemon 被杀时留下）直接覆盖：单实例由锁保证（Task 6）。
+    let listener = ListenerOptions::new()
+        .name(berth_pty::socket::to_name(&socket)?)
+        .try_overwrite(true)
+        .create_tokio()?;
+    let (tx, rx) = unbounded_channel();
+    let daemon = Daemon {
+        paths,
+        store,
+        holder_src,
+        state: State::new(new_instance_id(), opts.ring_cap),
+        panes: HashMap::new(),
+        conns: HashMap::new(),
+        tx: tx.clone(),
+        next_generation: 0,
+        pending_recs: HashMap::new(),
+    };
+    let mut actor = tokio::spawn(daemon.run(rx));
+    let mut next_conn = 1u64;
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok(stream) => {
+                    tokio::spawn(connection(next_conn, stream, tx.clone()));
+                    next_conn += 1;
+                }
+                Err(e) => log::warn!("accept: {e}"),
+            },
+            _ = &mut actor => break,
+        }
+    }
+    Ok(())
+}
+
+async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
+    // `&Stream` 同时实现 AsyncRead 与 AsyncWrite：读写两个任务共享同一个连接。
+    let stream = std::sync::Arc::new(stream);
+    let wr = stream.clone();
+    let (out_tx, mut out_rx) = unbounded_channel::<Frame>();
+    let mut writer = tokio::spawn(async move {
+        while let Some(f) = out_rx.recv().await {
+            match f.encode() {
+                Ok(bytes) => {
+                    if (&*wr).write_all(&bytes).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => log::warn!("conn {conn}: encode: {e}"),
+            }
+        }
+        let _ = (&*wr).shutdown().await;
+    });
+    // 握手前 out_tx 由这里持有；握手时交给 actor（actor 丢弃它 = 关闭连接）。
+    let mut out = Some(out_tx);
+    let mut reader = FrameReader::new();
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut reader_half: &Stream = &stream;
+    let mut writer_done = false;
+    'conn: loop {
+        // 写端结束（actor 丢弃了这条连接：拒绝握手、Bye、daemon 停止）时连读端一起结束，
+        // 连接才真正关闭——interprocess 的 shutdown 不关闭连接。
+        let n = tokio::select! {
+            r = reader_half.read(&mut buf) => match r {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            },
+            _ = &mut writer => {
+                writer_done = true;
+                break;
+            }
+        };
+        reader.push(&buf[..n]);
+        loop {
+            let raw = match reader.next_frame() {
+                Ok(Some(raw)) => raw,
+                Ok(None) => break,
+                Err(e) => {
+                    log::warn!("conn {conn}: {e}");
+                    break 'conn;
+                }
+            };
+            let frame = match Frame::decode(&raw) {
+                Ok(Some(f)) => f,
+                Ok(None) => {
+                    log::debug!("conn {conn}: skipping frame kind {}", raw.kind);
+                    continue;
+                }
+                Err(e) => {
+                    log::warn!("conn {conn}: {e}");
+                    break 'conn;
+                }
+            };
+            let msg = match (out.take(), frame) {
+                (Some(o), Frame::Hello(hello)) => ToDaemon::Connect {
+                    conn,
+                    hello,
+                    out: o,
+                },
+                (Some(_), other) => {
+                    log::warn!("conn {conn}: expected Hello, got {:?}", other.kind());
+                    break 'conn;
+                }
+                (None, frame) => ToDaemon::Frame { conn, frame },
+            };
+            if tx.send(msg).is_err() {
+                break 'conn;
+            }
+        }
+    }
+    let _ = tx.send(ToDaemon::Disconnect { conn });
+    drop(out);
+    if !writer_done {
+        let _ = writer.await;
+    }
+}
