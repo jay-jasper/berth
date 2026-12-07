@@ -272,9 +272,19 @@ fn variant(f: &Frame) -> usize {
 }
 const VARIANTS: usize = 18;
 
+/// S1 计划 2 追加的样本（v1 之后的新增）。
+fn after_v1() -> Vec<(&'static str, Frame)> {
+    // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
+    vec![(
+        "Command.StopDaemon",
+        command(command_envelope::Command::StopDaemon(StopDaemon {})),
+    )]
+}
+
 /// 当前协议的全部样本。
 pub fn all() -> Vec<(&'static str, Frame)> {
-    let samples = v1();
+    let mut samples = v1();
+    samples.extend(after_v1());
     let mut seen = [false; VARIANTS];
     for (_, f) in &samples {
         seen[variant(f)] = true;

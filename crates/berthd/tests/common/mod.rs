@@ -1,0 +1,142 @@
+//! 测试共用：临时路径、在测试进程里起 daemon、shell 命令。
+#![allow(dead_code)]
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use berthd::client::Client;
+use berthd::paths::Paths;
+use berthd::server::{DaemonError, ServeOptions, serve};
+use term_proto::msg::{
+    ClientKind, ClosePane, NewPane, StopDaemon, command_envelope::Command, command_reply::Reply,
+};
+
+pub fn paths(name: &str) -> Paths {
+    // 短路径：macOS 的 Unix socket 路径上限 104 字节。
+    let base = std::env::temp_dir().join(format!("bd{}{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    Paths {
+        run_dir: base.join("r"),
+        data_dir: base.join("d"),
+    }
+}
+
+pub fn holder_src() -> PathBuf {
+    berth_session::locate::holder_exe().expect("run `cargo build -p berth-pty` first")
+}
+
+pub fn sh(script: &str) -> Vec<String> {
+    if cfg!(windows) {
+        vec!["cmd.exe".into(), "/c".into(), script.into()]
+    } else {
+        vec!["/bin/sh".into(), "-c".into(), script.into()]
+    }
+}
+
+/// 一直等待的命令：Unix `sleep N`，Windows 用 ping 计时。
+pub fn sleep_cmd(secs: u32) -> String {
+    if cfg!(windows) {
+        format!("ping -n {} 127.0.0.1 >nul", secs + 1)
+    } else {
+        format!("sleep {secs}")
+    }
+}
+
+pub fn to_os(v: Vec<String>) -> Vec<OsString> {
+    v.into_iter().map(OsString::from).collect()
+}
+
+pub fn connect_retry(p: &Paths) -> Client {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match Client::connect(p, ClientKind::Cli) {
+            Ok(c) => return c,
+            Err(e) if Instant::now() < deadline => {
+                let _ = e;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => panic!("daemon did not come up: {e}"),
+        }
+    }
+}
+
+pub struct InProcess {
+    pub paths: Paths,
+    pub handle: Option<JoinHandle<Result<(), DaemonError>>>,
+}
+
+/// 在测试进程里的另一个线程上跑 daemon。
+pub fn start_in_process(name: &str) -> InProcess {
+    let p = paths(name);
+    let q = p.clone();
+    let handle = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(serve(
+                q,
+                ServeOptions {
+                    holder_src: Some(holder_src()),
+                    ..ServeOptions::default()
+                },
+            ))
+    });
+    drop(connect_retry(&p));
+    InProcess {
+        paths: p,
+        handle: Some(handle),
+    }
+}
+
+pub fn new_pane(c: &mut Client, argv: Vec<String>) -> String {
+    let reply = c
+        .command(Command::NewPane(NewPane {
+            argv,
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            cols: 80,
+            rows: 24,
+            env: Vec::new(),
+        }))
+        .unwrap();
+    match reply.reply {
+        Some(Reply::Ack(a)) => a.pane,
+        other => panic!("NewPane failed: {other:?}"),
+    }
+}
+
+pub fn wait_capture(c: &mut Client, pane: &str, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let text = c.capture(pane, 0).unwrap();
+        if text.contains(needle) {
+            return text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{needle:?} never appeared:\n{text}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+impl InProcess {
+    /// 关掉所有 pane 后停掉 daemon。
+    pub fn finish(mut self) {
+        let mut c = connect_retry(&self.paths);
+        let ids: Vec<String> = c.snapshot().panes.iter().map(|p| p.id.clone()).collect();
+        for id in ids {
+            let _ = c.command(Command::ClosePane(ClosePane {
+                pane: id,
+                grace_ms: 500,
+            }));
+        }
+        let _ = c.wait(Duration::from_secs(10), |s| s.panes.is_empty());
+        let _ = c.command(Command::StopDaemon(StopDaemon {}));
+        if let Some(h) = self.handle.take() {
+            h.join().unwrap().unwrap();
+        }
+    }
+}

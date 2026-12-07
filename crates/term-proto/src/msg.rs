@@ -165,6 +165,10 @@ pub struct ClaimSizeOwner {
     pub take: bool,
 }
 
+/// 结束 daemon（持有进程继续运行，ADR-0009）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct StopDaemon {}
+
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct CommandEnvelope {
     #[prost(uint64, tag = "1")]
@@ -172,7 +176,7 @@ pub struct CommandEnvelope {
     #[prost(uint64, tag = "2")]
     pub base_epoch: u64,
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
-    #[prost(oneof = "command_envelope::Command", tags = "10, 11, 12, 13")]
+    #[prost(oneof = "command_envelope::Command", tags = "10, 11, 12, 13, 14")]
     pub command: Option<command_envelope::Command>,
 }
 
@@ -187,6 +191,8 @@ pub mod command_envelope {
         SetTitle(super::SetTitle),
         #[prost(message, tag = "13")]
         ClaimSizeOwner(super::ClaimSizeOwner),
+        #[prost(message, tag = "14")]
+        StopDaemon(super::StopDaemon),
     }
 }
 

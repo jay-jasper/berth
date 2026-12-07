@@ -1,0 +1,211 @@
+mod common;
+
+use std::time::Duration;
+
+use berthd::client::Client;
+use common::*;
+use term_proto::frame_msg::Frame;
+use term_proto::io::{FrameStream, write_frame};
+use term_proto::msg::command_envelope::Command;
+use term_proto::msg::command_reply::Reply;
+use term_proto::msg::*;
+
+#[test]
+fn hello_gets_ack_then_snapshot() {
+    let d = start_in_process("hello");
+    let c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    assert!(c.snapshot().panes.is_empty());
+    assert!(!c.snapshot().instance.is_empty());
+    d.finish();
+}
+
+#[test]
+fn major_version_mismatch_is_refused() {
+    let d = start_in_process("ver");
+    let socket = d.paths.daemon_socket().unwrap();
+    let stream = berthd::client::connect_stream(&socket).unwrap();
+    let mut s = FrameStream::new(stream);
+    write_frame(
+        s.get_mut(),
+        &Frame::Hello(Hello {
+            proto_major: 99,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    match s.read().unwrap() {
+        Some(Frame::HelloAck(a)) => assert!(!a.rejected.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        matches!(s.read(), Ok(None) | Err(_)),
+        "connection is closed after rejection"
+    );
+    d.finish();
+}
+
+#[test]
+fn new_pane_capture_close() {
+    let d = start_in_process("ncc");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh(&format!("echo ready && {}", sleep_cmd(30))));
+    assert!(!id.is_empty());
+    wait_capture(&mut c, &id, "ready");
+    let r = c
+        .command(Command::ClosePane(ClosePane {
+            pane: id.clone(),
+            grace_ms: 500,
+        }))
+        .unwrap();
+    assert!(matches!(r.reply, Some(Reply::Ack(_))));
+    c.wait(Duration::from_secs(10), |s| {
+        s.panes.iter().all(|p| p.id != id)
+    })
+    .unwrap();
+    d.finish();
+}
+
+#[test]
+fn patches_reach_other_clients() {
+    let d = start_in_process("patch");
+    let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let mut b = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut a, sh(&sleep_cmd(30)));
+    b.wait(Duration::from_secs(10), |s| {
+        s.panes.iter().any(|p| p.id == id && p.alive)
+    })
+    .unwrap();
+    d.finish();
+}
+
+#[test]
+fn unknown_command_is_unsupported() {
+    let d = start_in_process("unk");
+    let socket = d.paths.daemon_socket().unwrap();
+    let mut s = FrameStream::new(berthd::client::connect_stream(&socket).unwrap());
+    write_frame(
+        s.get_mut(),
+        &Frame::Hello(Hello {
+            proto_major: PROTO_MAJOR,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(matches!(s.read().unwrap(), Some(Frame::HelloAck(_))));
+    assert!(matches!(s.read().unwrap(), Some(Frame::Snapshot(_))));
+    write_frame(
+        s.get_mut(),
+        &Frame::Command(CommandEnvelope {
+            cmd_id: 5,
+            base_epoch: 0,
+            command: None,
+        }),
+    )
+    .unwrap();
+    match s.read().unwrap() {
+        Some(Frame::CommandReply(CommandReply {
+            reply: Some(Reply::Rejected(r)),
+        })) => {
+            assert_eq!((r.cmd_id, r.reason), (5, Reason::Unsupported as i32));
+        }
+        other => panic!("{other:?}"),
+    }
+    d.finish();
+}
+
+#[test]
+fn pane_prefix_lookup() {
+    let d = start_in_process("pfx");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh(&format!("echo prefix-ok && {}", sleep_cmd(30))));
+    wait_capture(&mut c, &id[..4], "prefix-ok");
+    let err = c.capture("zzzz", 0).unwrap_err();
+    assert!(
+        err.to_string().contains("NotFound") || err.to_string().contains("not found"),
+        "{err}"
+    );
+    d.finish();
+}
+
+#[test]
+fn client_disconnect_mid_command() {
+    let d = start_in_process("drop");
+    {
+        let socket = d.paths.daemon_socket().unwrap();
+        let mut s = FrameStream::new(berthd::client::connect_stream(&socket).unwrap());
+        write_frame(
+            s.get_mut(),
+            &Frame::Hello(Hello {
+                proto_major: PROTO_MAJOR,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let _ = s.read();
+        let _ = s.read();
+        let cmd = Command::NewPane(NewPane {
+            argv: sh(&sleep_cmd(30)),
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            cols: 80,
+            rows: 24,
+            env: Vec::new(),
+        });
+        write_frame(
+            s.get_mut(),
+            &Frame::Command(CommandEnvelope {
+                cmd_id: 1,
+                base_epoch: 0,
+                command: Some(cmd),
+            }),
+        )
+        .unwrap();
+        // 不读回复，直接断开。
+    }
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    c.wait(Duration::from_secs(10), |s| {
+        s.panes.len() == 1 && s.panes[0].alive
+    })
+    .unwrap();
+    d.finish();
+}
+
+#[test]
+fn close_dead_pane_removes_it() {
+    let d = start_in_process("dead");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh("exit 3"));
+    c.wait(Duration::from_secs(10), |s| {
+        s.panes
+            .iter()
+            .any(|p| p.id == id && !p.alive && p.exit_code == Some(3))
+    })
+    .unwrap();
+    c.command(Command::ClosePane(ClosePane {
+        pane: id.clone(),
+        grace_ms: 0,
+    }))
+    .unwrap();
+    c.wait(Duration::from_secs(2), |s| s.panes.is_empty())
+        .unwrap();
+    d.finish();
+}
+
+#[test]
+fn stop_daemon_leaves_holders_running() {
+    let mut d = start_in_process("stop");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh(&sleep_cmd(30)));
+    let r = c.command(Command::StopDaemon(StopDaemon {})).unwrap();
+    assert!(matches!(r.reply, Some(Reply::Ack(_))));
+    d.handle.take().unwrap().join().unwrap().unwrap();
+    let socket = d.paths.holder_socket(&id).unwrap();
+    let holder =
+        berth_pty::client::PtyHolder::connect(&socket, berth_pty::protocol::RESUME_LIVE).unwrap();
+    let (mut out, mut input) = holder.split();
+    input.kill_tree(Duration::from_secs(1)).unwrap();
+    // 等 Exited 送达：否则持有进程会为了交付它而多等 10 分钟。
+    while !matches!(
+        out.recv(),
+        Ok(berth_pty::client::HolderEvent::Exited(_)) | Err(_)
+    ) {}
+}
