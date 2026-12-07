@@ -38,6 +38,12 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
+      - name: Fetch bundled ConPTY
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = ./scripts/fetch-conpty.ps1 -Arch x64 -Dest target/conpty
+          "BERTH_CONPTY_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
