@@ -107,6 +107,8 @@ pub enum FrameError {
     Decode(String),
     #[error("unexpected frame kind {0}")]
     UnexpectedKind(u8),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
 }
 
 pub fn encode_raw(kind: u8, flags: u8, payload: &[u8]) -> Result<Vec<u8>, FrameError> {

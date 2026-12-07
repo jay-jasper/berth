@@ -22,8 +22,10 @@ flowchart TB
 +----------+--------+-----------+----------------------+
 flags: bit0 = zstd 压缩；其余保留
 kind : 0 Hello 1 HelloAck 2 Command 3 Ack/Rejected 4 StatePatch 5 Snapshot
-       6 ScreenDelta 7 ScreenSnapshot 8 FetchRows 9 Rows 10 ReverseReq 11 ReverseResp 12 Ping/Pong 13 Bye
+       6 ScreenDelta 7 ScreenSnapshot 8 FetchRows 9 Rows 10 ReverseReq 11 ReverseResp 12 Ping 13 Bye
        14 PaneInput 15 PaneResize 16 Subscribe/Unsubscribe
+       17 Request 18 Response 19 Attach 20 AttachReply 21 AttachOutput 22 Detach 23 Detached 24 Pong
+       （17–24 由 S1 加入，见 crates/term-proto 的 FrameKind）
 ```
 
 单帧上限默认 16 MiB（设计值）；超限断开。本机连接不压缩，远端连接默认对大于 512 字节的载荷压缩（阈值为估算，待基准）。未知的 `kind` 跳过整帧并记日志。
@@ -269,7 +271,7 @@ pub enum ObserverView {
 2. **观察端重排只对主屏的普通行有效**（`ObserverView::Reflow` 仅当 pane 在主屏且未处于鼠标上报/应用光标键等 TUI 模式时可用）。
 3. **「观察端靠软换行独立重排，彻底消除 tmux 黑边」不成立**（已确认）：Claude Code、Codex、Neovim 这类按 PTY 宽度布局的 TUI 没法重排，观察端只能裁剪或缩放。文档与 UI 文案都不承诺能重排 TUI。
 4. 手机端（窄屏）默认 `Scale` 或 `Crop`；需要读 agent 输出的场景用「文本视图」（对 capture 后的逻辑行重排，非实时、只读，设计）。
-5. `berth attach`（[10](10-agent-cli.md)）不走本协议的屏幕同步：它直接透传 `berth-pty` 的原始字节，同一 pane 同时只能有一个 attach 端，attach 时 daemon 把尺寸所有权交给它并抖动一次尺寸触发重绘。
+5. `berth attach`（[10](10-agent-cli.md)）不走本协议的屏幕同步：daemon 把 `berth-pty` 的原始字节经 `AttachOutput` 帧原样转发给它（S1 规格第 5.5 节选定「经 daemon 转发」，持有进程保持单客户端），同一 pane 同时只能有一个 attach 端，attach 时 daemon 把尺寸所有权交给它、先发一份由 term-core 状态生成的画面（含终端模式），再抖动一次尺寸触发重绘。
 
 ## 7. 兼容性与演进
 

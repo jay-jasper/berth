@@ -66,7 +66,8 @@ berth schema  [CMD]                                         # 机器可读 schem
 
 ### 2.1 `berth attach`（设计）
 
-- 直接透传 `berth-pty` 的原始字节：用户自己的终端负责解析与渲染；daemon 里的 term-core 并行解析同一份字节，用于 capture、搜索、状态判断，它的缺陷不影响用户看到的画面。
+- 透传 `berth-pty` 的原始字节，经 daemon 转发（[S1 规格](superpowers/specs/2026-12-07-s1-daemon-core-design.md)第 5.5 节）：用户自己的终端负责解析与渲染；daemon 里的 term-core 并行解析同一份字节，用于 capture、搜索、状态判断，它的缺陷不影响用户看到的画面。daemon 崩溃时 attach 画面中断、进程不受影响，daemon 重启后重新 attach。
+- attach 时先发一份由 term-core 状态生成的画面（含备用屏、括号粘贴、鼠标等终端模式），脱离时把用户的终端模式复原（S1 规格第 5.6 节）。有 attach 端时终端查询由用户的终端应答，daemon 不应答。
 - 同一 pane 同时只能有一个 attach 端；attach 时 daemon 把尺寸所有权交给它，并抖动一次 PTY 尺寸触发程序重绘。
 - 脱离：默认 `Ctrl+\` 两次（可配置），脱离后 pane 继续运行。
 - P1 的自用通道，长期保留为可选功能；主体验是 Berth 自己的窗口（[ADR-0012](decisions/ADR-0012-passthrough-attach-value-first.md)）。
