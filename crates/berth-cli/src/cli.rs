@@ -18,6 +18,16 @@ pub enum Cmd {
         #[command(subcommand)]
         action: DaemonCmd,
     },
+    /// 在当前终端里使用一个 pane（连按两次脱离键脱离）
+    Attach {
+        pane: String,
+        /// 接管正在被别人 attach 的 pane
+        #[arg(long)]
+        force: bool,
+        /// 脱离键，形如 ^\\（默认）或 ^X；1 秒内连按两次脱离
+        #[arg(long, default_value = "^\\")]
+        detach_key: String,
+    },
     /// 列出 pane
     Ls {
         #[arg(long)]

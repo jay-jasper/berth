@@ -183,6 +183,7 @@ dependencies = [
 name = "berth-cli"
 version = "0.0.0"
 dependencies = [
+ "berth-pty",
  "berth-session",
  "berthd",
  "clap",

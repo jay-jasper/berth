@@ -256,6 +256,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         }
         Cmd::Pane { action } => pane(action, paths),
         Cmd::Daemon { action } => daemon(action, paths),
+        Cmd::Attach { .. } => unreachable!("handled in main"),
     }
 }
 
