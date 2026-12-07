@@ -71,6 +71,8 @@ pub(crate) struct PaneRt {
     pub(crate) pending: Vec<PaneEvent>,
     /// 已处理到的输出结尾偏移（断线重连从这里续上）。
     pub(crate) next_offset: u64,
+    /// attach 端的连接（S1 规格 5.5：同时只有一个）。
+    pub(crate) attach: Option<u64>,
 }
 
 pub(crate) struct Daemon {
@@ -182,6 +184,15 @@ impl Daemon {
                 break;
             }
         }
+        let attached: Vec<u64> = self.panes.values().filter_map(|rt| rt.attach).collect();
+        for conn in attached {
+            self.send(
+                conn,
+                Frame::Detached(Detached {
+                    reason: DetachReason::DaemonStopping as i32,
+                }),
+            );
+        }
         for (_, out) in self.conns.drain() {
             let _ = out.send(Frame::Bye(Bye {}));
         }
@@ -229,6 +240,7 @@ impl Daemon {
                     closing: false,
                     pending: Vec::new(),
                     next_offset: 0,
+                    attach: None,
                 },
             );
             let change = self.state.upsert(r.rec);
@@ -275,6 +287,7 @@ impl Daemon {
             ToDaemon::Frame { conn, frame } => return self.on_frame(conn, frame),
             ToDaemon::Disconnect { conn } => {
                 self.conns.remove(&conn);
+                self.end_attach(conn, None);
             }
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
             ToDaemon::HolderStarted { id } => {
@@ -359,7 +372,10 @@ impl Daemon {
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
+                self.end_attach(conn, None);
             }
+            Frame::Attach(a) => self.on_attach(conn, a),
+            Frame::Detach(_) => self.end_attach(conn, Some(DetachReason::ClientRequest)),
             other => log::debug!("conn {conn}: ignoring {:?}", other.kind()),
         }
         Flow::Continue
@@ -458,6 +474,7 @@ impl Daemon {
                 closing: false,
                 pending: Vec::new(),
                 next_offset: 0,
+                attach: None,
             },
         );
         let rec = PaneRec {
@@ -569,8 +586,18 @@ impl Daemon {
             PaneEvent::Output { offset, bytes } => {
                 rt.next_offset = rt.next_offset.max(offset + bytes.len() as u64);
                 let (replies, events) = term.feed(offset, &bytes);
-                if let Some(io) = &rt.io {
-                    io.write(replies);
+                match rt.attach {
+                    // attach 期间查询由用户的终端应答（它收到同样的字节），daemon 不再应答。
+                    Some(conn) => {
+                        if let Some(out) = self.conns.get(&conn) {
+                            let _ = out.send(Frame::AttachOutput(AttachOutput { bytes }));
+                        }
+                    }
+                    None => {
+                        if let Some(io) = &rt.io {
+                            io.write(replies);
+                        }
+                    }
                 }
                 let title = events.into_iter().rev().find_map(|e| match e {
                     TermEvent::Title(t) => Some(t),
@@ -581,6 +608,17 @@ impl Daemon {
                 }
             }
             PaneEvent::Exited(code) => {
+                if let Some(conn) = rt.attach.take() {
+                    self.send(
+                        conn,
+                        Frame::Detached(Detached {
+                            reason: DetachReason::PaneExited as i32,
+                        }),
+                    );
+                }
+                let Some(rt) = self.panes.get_mut(id) else {
+                    return;
+                };
                 if rt.closing {
                     self.remove(id);
                 } else {
@@ -588,6 +626,8 @@ impl Daemon {
                     self.update(id, |r| {
                         r.alive = false;
                         r.exit_code = Some(code);
+                        r.attached = false;
+                        r.size_owner = None;
                     });
                 }
             }
@@ -641,8 +681,121 @@ impl Daemon {
             }
             Err(e) => {
                 log::warn!("pane {id}: holder is gone ({e})");
-                self.update(id, |r| r.alive = false);
+                if let Some(conn) = rt.attach.take() {
+                    self.send(
+                        conn,
+                        Frame::Detached(Detached {
+                            reason: DetachReason::PaneExited as i32,
+                        }),
+                    );
+                }
+                self.update(id, |r| {
+                    r.alive = false;
+                    r.attached = false;
+                });
             }
+        }
+    }
+
+    fn attach_reply(&self, conn: u64, reason: Reason, message: impl Into<String>) {
+        self.send(
+            conn,
+            Frame::AttachReply(AttachReply {
+                accepted: false,
+                reason: reason as i32,
+                message: message.into(),
+            }),
+        );
+    }
+
+    fn on_attach(&mut self, conn: u64, a: Attach) {
+        let id = match self.find(&a.pane) {
+            Ok(id) => id,
+            Err((reason, msg)) => return self.attach_reply(conn, reason, msg),
+        };
+        let alive = self.state.pane(&id).is_some_and(|r| r.alive);
+        let Some(rt) = self.panes.get_mut(&id) else {
+            return self.attach_reply(conn, Reason::Invalid, "pane 已退出");
+        };
+        if !alive || rt.io.is_none() || rt.term.is_none() {
+            return self.attach_reply(conn, Reason::Invalid, "pane 已退出");
+        }
+        if let Some(old) = rt.attach
+            && old != conn
+        {
+            if !a.force {
+                return self.attach_reply(
+                    conn,
+                    Reason::Busy,
+                    "pane 正被另一个终端 attach（用 --force 接管）",
+                );
+            }
+            rt.attach = None;
+            self.send(
+                old,
+                Frame::Detached(Detached {
+                    reason: DetachReason::TakenOver as i32,
+                }),
+            );
+        }
+        let Some(rt) = self.panes.get_mut(&id) else {
+            return;
+        };
+        let (Some(io), Some(term)) = (&rt.io, rt.term.as_mut()) else {
+            return;
+        };
+        let cols = u16::try_from(a.cols).ok().filter(|&c| c > 0).unwrap_or(80);
+        let rows = u16::try_from(a.rows).ok().filter(|&r| r > 0).unwrap_or(24);
+        // 先把 pane 改成 attach 端的尺寸，再生成画面（attach_sequence 的前提）；
+        // 尺寸没变时抖动一次，让全屏程序重画。
+        if term.term.size() == (cols, rows) {
+            io.resize(cols, if rows > 1 { rows - 1 } else { rows + 1 });
+        }
+        term.term.resize(cols, rows);
+        io.resize(cols, rows);
+        let screen = term_core::attach::attach_sequence(&term.term);
+        rt.attach = Some(conn);
+        self.send(
+            conn,
+            Frame::AttachReply(AttachReply {
+                accepted: true,
+                reason: Reason::Unknown as i32,
+                message: String::new(),
+            }),
+        );
+        self.send(conn, Frame::AttachOutput(AttachOutput { bytes: screen }));
+        self.update(&id, |r| {
+            r.attached = true;
+            r.size_owner = Some(conn);
+            r.cols = cols;
+            r.rows = rows;
+        });
+    }
+
+    /// attach 端脱离或断开：`reply` 为 Some 时回一个 Detached。
+    fn end_attach(&mut self, conn: u64, reply: Option<DetachReason>) {
+        let ids: Vec<String> = self
+            .panes
+            .iter()
+            .filter(|(_, rt)| rt.attach == Some(conn))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Some(rt) = self.panes.get_mut(&id) {
+                rt.attach = None;
+            }
+            self.update(&id, |r| {
+                r.attached = false;
+                r.size_owner = None;
+            });
+        }
+        if let Some(reason) = reply {
+            self.send(
+                conn,
+                Frame::Detached(Detached {
+                    reason: reason as i32,
+                }),
+            );
         }
     }
 
