@@ -18,3 +18,7 @@ nsh-core = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa
 nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
 nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
 nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
+wgpu = { version = "29", default-features = false, features = ["std", "wgsl", "metal", "dx12", "vulkan", "gles"] }
+pollster = "0.4"
+thiserror = "2.0.21"
+log = "0.4"

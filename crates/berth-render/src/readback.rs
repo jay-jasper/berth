@@ -1,0 +1,191 @@
+//! 离屏渲染 + 回读（照 nsh 的 GPU view）：Linux 用它上屏，测试用它检查像素。
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use crate::gpu::GpuContext;
+
+pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// 回读缓冲每行的字节数：`width * 4` 向上对齐到 `COPY_BYTES_PER_ROW_ALIGNMENT`（256）。
+pub fn padded_stride(width: u32) -> u32 {
+    (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+}
+
+#[derive(Clone, Debug)]
+pub struct CpuFrame {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl CpuFrame {
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        let i = (y * self.stride + x * 4) as usize;
+        [
+            self.pixels[i],
+            self.pixels[i + 1],
+            self.pixels[i + 2],
+            self.pixels[i + 3],
+        ]
+    }
+}
+
+const IDLE: u8 = 0;
+const MAPPING: u8 = 1;
+const MAPPED: u8 = 2;
+const FAILED: u8 = 3;
+
+struct Slot {
+    buffer: wgpu::Buffer,
+    state: Arc<AtomicU8>,
+    serial: u64,
+}
+
+pub struct Readback {
+    size: (u32, u32),
+    stride: u32,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    slots: [Slot; 2],
+    serial: u64,
+}
+
+impl Readback {
+    pub fn new(gpu: &GpuContext, size_px: (u32, u32)) -> Readback {
+        let (width, height) = (size_px.0.max(1), size_px.1.max(1));
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("berth offscreen"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OFFSCREEN_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let stride = padded_stride(width);
+        let slot = || Slot {
+            buffer: gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("berth readback"),
+                size: stride as u64 * height as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            state: Arc::new(AtomicU8::new(IDLE)),
+            serial: 0,
+        };
+        Readback {
+            size: (width, height),
+            stride,
+            _texture: texture,
+            view,
+            slots: [slot(), slot()],
+            serial: 0,
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+
+    /// 把纹理拷进一个空闲的回读缓冲并提交；两个缓冲都忙时返回 false（这一帧丢弃）。
+    pub fn submit(&mut self, gpu: &GpuContext, mut encoder: wgpu::CommandEncoder) -> bool {
+        let Some(index) = self
+            .slots
+            .iter()
+            .position(|s| matches!(s.state.load(Ordering::Acquire), IDLE | FAILED))
+        else {
+            return false;
+        };
+        let (width, height) = self.size;
+        let slot = &mut self.slots[index];
+        if slot.state.load(Ordering::Acquire) == FAILED {
+            slot.buffer.unmap();
+        }
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self._texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &slot.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.stride),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        self.serial += 1;
+        slot.serial = self.serial;
+        slot.state.store(MAPPING, Ordering::Release);
+        let state = slot.state.clone();
+        slot.buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                state.store(
+                    if result.is_ok() { MAPPED } else { FAILED },
+                    Ordering::Release,
+                );
+            });
+        true
+    }
+
+    /// 轮询一次设备，交出序号最新的已映射帧；更旧的已映射缓冲一并释放。
+    pub fn take_frame(&mut self, gpu: &GpuContext) -> Option<CpuFrame> {
+        let _ = gpu.device.poll(wgpu::PollType::Poll);
+        let newest = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.state.load(Ordering::Acquire) == MAPPED)
+            .max_by_key(|(_, s)| s.serial)
+            .map(|(i, s)| (i, s.serial))?;
+        let (index, serial) = newest;
+        let pixels = self.slots[index]
+            .buffer
+            .slice(..)
+            .get_mapped_range()
+            .to_vec();
+        for slot in &mut self.slots {
+            if slot.state.load(Ordering::Acquire) == MAPPED && slot.serial <= serial {
+                slot.buffer.unmap();
+                slot.state.store(IDLE, Ordering::Release);
+            }
+        }
+        Some(CpuFrame {
+            width: self.size.0,
+            height: self.size.1,
+            stride: self.stride,
+            pixels,
+        })
+    }
+
+    /// 测试用：提交并等到这一帧读回。
+    pub fn read_blocking(&mut self, gpu: &GpuContext, encoder: wgpu::CommandEncoder) -> CpuFrame {
+        assert!(self.submit(gpu, encoder), "both readback buffers busy");
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("device poll");
+        self.take_frame(gpu).expect("mapped frame")
+    }
+}
