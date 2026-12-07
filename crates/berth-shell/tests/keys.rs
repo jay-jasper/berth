@@ -214,3 +214,60 @@ fn repeat_and_letter_case_do_not_matter_for_lookup() {
     k.repeat = true;
     assert_eq!(mac_table().lookup(&k), Some(ShortcutId(1)));
 }
+
+#[test]
+fn composing_keys_go_to_the_ime() {
+    for code in [
+        KeyCode::Enter,
+        KeyCode::Backspace,
+        KeyCode::Left,
+        KeyCode::Char('a'),
+    ] {
+        assert_eq!(
+            ime_route(&key(code, NONE, None), true, true),
+            ImeRoute::Ime,
+            "{code:?}"
+        );
+    }
+    assert_eq!(
+        ime_route(&key(KeyCode::Char('k'), CMD, Some("k")), true, true),
+        ImeRoute::Ime
+    );
+}
+
+#[test]
+fn control_chords_and_special_keys_skip_the_ime() {
+    assert_eq!(
+        ime_route(&key(KeyCode::Char('c'), CTRL, None), false, true),
+        ImeRoute::Raw
+    );
+    assert_eq!(
+        ime_route(&key(KeyCode::Enter, NONE, None), false, true),
+        ImeRoute::Raw
+    );
+    assert_eq!(
+        ime_route(&key(KeyCode::F(5), NONE, None), false, true),
+        ImeRoute::Raw
+    );
+}
+
+#[test]
+fn typing_goes_through_the_ime() {
+    assert_eq!(
+        ime_route(&key(KeyCode::Char('n'), NONE, Some("n")), false, true),
+        ImeRoute::Ime
+    );
+}
+
+#[test]
+fn option_follows_the_option_as_alt_setting() {
+    let opt = Mods { alt: true, ..NONE };
+    assert_eq!(
+        ime_route(&key(KeyCode::Char('a'), opt, Some("å")), false, true),
+        ImeRoute::Raw
+    );
+    assert_eq!(
+        ime_route(&key(KeyCode::Char('a'), opt, Some("å")), false, false),
+        ImeRoute::Ime
+    );
+}
