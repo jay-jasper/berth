@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::engine::{Modes, MouseTracking, TermEngine};
+use crate::engine::{Modes, MouseEncoding, MouseTracking, TermEngine};
 use crate::grid::{CellWidth, Color, Grid, Pen};
 use crate::terminal::Terminal;
 
@@ -45,6 +45,8 @@ fn cup(out: &mut String, x: u16, y: u16) {
 }
 
 /// 逐行画出网格：同属性连续格合并成一次 SGR；宽字符尾格跳过；行尾默认属性的空白不写。
+/// 非 ASCII 的字素簇之后用 CHA 把列重新对齐：真实终端对某些字符（⚠️ 之类）的宽度判断
+/// 可能与 term-core 不同，不对齐的话这一行后面全部错位。
 fn paint(out: &mut String, grid: &Grid) {
     let mut cur = Pen::DEFAULT;
     for y in 0..grid.rows() {
@@ -56,7 +58,7 @@ fn paint(out: &mut String, grid: &Grid) {
             continue;
         };
         cup(out, 0, y);
-        for cell in &row[..=last] {
+        for (x, cell) in row[..=last].iter().enumerate() {
             if cell.width == CellWidth::WideTail {
                 continue;
             }
@@ -64,12 +66,25 @@ fn paint(out: &mut String, grid: &Grid) {
                 out.push_str(&sgr(cell.pen));
                 cur = cell.pen;
             }
-            out.push_str(cell.text.as_str());
+            let text = cell.text.as_str();
+            out.push_str(text);
+            let ascii = text.len() == 1 && text.as_bytes()[0] < 0x80;
+            let next = x + if cell.width == CellWidth::WideHead {
+                2
+            } else {
+                1
+            };
+            if !ascii && next <= last {
+                let _ = write!(out, "\x1b[{}G", next + 1);
+            }
         }
     }
     out.push_str("\x1b[0m");
 }
 
+/// 生成 attach 画面。前提：目标终端的尺寸等于 `t.size()`（调用方先把 pane 改成 attach 端的
+/// 尺寸再生成），否则每行都会折行、底部滚动。末尾附上解析器里还没走完的字节，后续的实时字节
+/// 在目标终端里接成完整的序列。
 pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     let s = &t.screen;
     let (cols, rows) = t.size();
@@ -108,11 +123,10 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         MouseTracking::Button => out.push_str("\x1b[?1002h"),
         MouseTracking::Any => out.push_str("\x1b[?1003h"),
     }
-    if m.mouse_sgr {
-        out.push_str("\x1b[?1006h");
-    }
-    if m.mouse_urxvt {
-        out.push_str("\x1b[?1015h");
+    match m.mouse_encoding {
+        MouseEncoding::Default => {}
+        MouseEncoding::Sgr => out.push_str("\x1b[?1006h"),
+        MouseEncoding::Urxvt => out.push_str("\x1b[?1015h"),
     }
     if m.focus_reporting {
         out.push_str("\x1b[?1004h");
@@ -120,35 +134,57 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if m.modify_other_keys != 0 {
         let _ = write!(out, "\x1b[>4;{}m", m.modify_other_keys);
     }
-    // 光标：待折行状态（刚写满最后一列）要靠重写最后一格来恢复。
+    // DECSC（`ESC 7`）保存的位置：进度条之类的程序靠它在原处刷新。
+    let (sx, sy, spen) = s.saved_cursor();
+    if (sx, sy, spen) != (0, 0, Pen::DEFAULT) {
+        cup(&mut out, sx, sy);
+        out.push_str(&sgr(spen));
+        out.push_str("\x1b7");
+    }
+    // 光标：待折行状态（刚写满最后一列）要靠重写最后一格来恢复；最后一格是宽字符的
+    // 尾格时重写它的头格。
     let (x, y) = t.cursor();
-    let last = s.grid.row(y).get(usize::from(cols - 1)).copied();
-    match last {
-        Some(cell) if s.wrap_pending() && x == cols - 1 && cell.width == CellWidth::Narrow => {
-            cup(&mut out, x, y);
+    let row = s.grid.row(y);
+    let last_col = usize::from(cols - 1);
+    let rewrite = if s.wrap_pending() && x == cols - 1 {
+        match row.get(last_col) {
+            Some(c) if c.width == CellWidth::Narrow => Some((cols - 1, *c)),
+            Some(c) if c.width == CellWidth::WideTail && cols >= 2 => {
+                row.get(last_col - 1).map(|head| (cols - 2, *head))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    match rewrite {
+        Some((cx, cell)) => {
+            cup(&mut out, cx, y);
             out.push_str(&sgr(cell.pen));
             out.push_str(cell.text.as_str());
         }
-        _ => cup(&mut out, x, y),
+        None => cup(&mut out, x, y),
     }
     if m.cursor_hidden {
         out.push_str("\x1b[?25l");
     }
     out.push_str(&sgr(s.pen()));
-    out.into_bytes()
+    let mut bytes = out.into_bytes();
+    bytes.extend_from_slice(t.pending_bytes());
+    bytes
 }
 
+/// 脱离序列。Kitty 键盘标志：attach 可能在主屏、备用屏各压过一层，透传期间程序还可能压更多，
+/// 所以两个屏的栈都弹空（前台程序运行时 shell 的栈本应为空）。
 pub fn detach_sequence(m: &Modes) -> Vec<u8> {
     let mut out = String::new();
     if m.alt_screen {
-        out.push_str("\x1b[?1049l");
+        out.push_str("\x1b[<16u\x1b[?1049l");
     }
+    out.push_str("\x1b[<16u");
     out.push_str("\x1b[?2004l\x1b[?1l");
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
-    if m.kitty_flags != 0 {
-        out.push_str("\x1b[<u");
-    }
     out.push_str("\x1b[>4m\x1b[?25h\x1b[r\x1b[0m");
     out.into_bytes()
 }

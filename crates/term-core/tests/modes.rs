@@ -1,4 +1,4 @@
-use term_core::{Modes, MouseTracking, TermEngine, Terminal};
+use term_core::{Modes, MouseEncoding, MouseTracking, TermEngine, Terminal};
 
 fn fed(s: &str) -> Modes {
     let mut t = Terminal::new(20, 5);
@@ -21,14 +21,17 @@ fn simple_dec_modes() {
 #[test]
 fn mouse_levels_are_exclusive() {
     assert_eq!(fed("\x1b[?1000h\x1b[?1003h").mouse, MouseTracking::Any);
-    assert_eq!(
-        fed("\x1b[?1002h\x1b[?1000l").mouse,
-        MouseTracking::Button,
-        "resetting another level is a no-op"
-    );
+    // xterm、Ghostty、kitty：关闭任一级别都关掉鼠标上报。
+    assert_eq!(fed("\x1b[?1003h\x1b[?1000l").mouse, MouseTracking::Off);
     assert_eq!(fed("\x1b[?1002h\x1b[?1002l").mouse, MouseTracking::Off);
-    let m = fed("\x1b[?1006h\x1b[?1015h");
-    assert!(m.mouse_sgr && m.mouse_urxvt);
+    assert_eq!(
+        fed("\x1b[?1006h\x1b[?1015h").mouse_encoding,
+        MouseEncoding::Urxvt
+    );
+    assert_eq!(
+        fed("\x1b[?1015h\x1b[?1006h").mouse_encoding,
+        MouseEncoding::Sgr
+    );
 }
 
 #[test]

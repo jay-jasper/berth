@@ -175,7 +175,13 @@ pub struct Parser {
     osc_overflow: bool,
     esc_in_string: bool,
     utf8: Utf8Decoder,
+    /// 上次回到「空闲」（Ground 且没有半个 UTF-8 字符）以来收到的字节。
+    in_flight: Vec<u8>,
+    in_flight_overflow: bool,
 }
+
+/// `in_flight` 的上限：超长的 OSC / DCS 不再记录（attach 时放弃附上它）。
+const MAX_IN_FLIGHT: usize = 64 * 1024;
 
 impl Default for Parser {
     fn default() -> Self {
@@ -198,12 +204,31 @@ impl Parser {
             osc_overflow: false,
             esc_in_string: false,
             utf8: Utf8Decoder::default(),
+            in_flight: Vec::new(),
+            in_flight_overflow: false,
         }
     }
 
     pub fn feed<P: Perform>(&mut self, p: &mut P, bytes: &[u8]) {
         for &b in bytes {
             self.advance(p, b);
+            if matches!(self.state, State::Ground) && !self.utf8.pending() {
+                self.in_flight.clear();
+                self.in_flight_overflow = false;
+            } else if self.in_flight.len() < MAX_IN_FLIGHT {
+                self.in_flight.push(b);
+            } else {
+                self.in_flight_overflow = true;
+            }
+        }
+    }
+
+    /// 还没走完的序列的字节；超过上限时为空。
+    pub fn in_flight(&self) -> &[u8] {
+        if self.in_flight_overflow {
+            &[]
+        } else {
+            &self.in_flight
         }
     }
 
