@@ -4,3 +4,10 @@
 mod unix;
 #[cfg(unix)]
 pub use unix::Pty;
+
+pub mod winspawn;
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{ConptySource, Pty, conpty_source};
