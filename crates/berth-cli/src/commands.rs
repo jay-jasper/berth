@@ -1,0 +1,249 @@
+//! 子命令的实现。
+
+use std::ffi::OsString;
+use std::io::Read;
+use std::time::Duration;
+
+use berthd::client::{Client, ClientError};
+use berthd::paths::Paths;
+use term_proto::msg::command_envelope::Command;
+use term_proto::msg::command_reply::Reply;
+use term_proto::msg::{ClientKind, ClosePane, EnvVar, NewPane, Reason, pane_input};
+
+use crate::cli::{Cmd, PaneCmd};
+use crate::tty;
+
+/// 退出码（docs/10 第 4 节的 S1 子集）。
+pub mod exit {
+    pub const ERROR: i32 = 1;
+    pub const NOT_FOUND: i32 = 4;
+    pub const BUSY: i32 = 5;
+}
+
+pub struct Fail {
+    pub code: i32,
+    pub msg: String,
+}
+
+impl Fail {
+    pub fn new(msg: impl Into<String>) -> Fail {
+        Fail {
+            code: exit::ERROR,
+            msg: msg.into(),
+        }
+    }
+}
+
+impl From<ClientError> for Fail {
+    fn from(e: ClientError) -> Fail {
+        let code = match &e {
+            ClientError::Rejected {
+                reason: Reason::NotFound,
+                ..
+            } => exit::NOT_FOUND,
+            ClientError::Rejected {
+                reason: Reason::Busy,
+                ..
+            } => exit::BUSY,
+            _ => exit::ERROR,
+        };
+        Fail {
+            code,
+            msg: match e {
+                ClientError::Rejected { message, .. } => message,
+                other => other.to_string(),
+            },
+        }
+    }
+}
+
+fn reply(r: term_proto::msg::CommandReply) -> Result<String, Fail> {
+    match r.reply {
+        Some(Reply::Ack(a)) => Ok(a.pane),
+        Some(Reply::Rejected(x)) => Err(ClientError::Rejected {
+            reason: Reason::try_from(x.reason).unwrap_or(Reason::Unknown),
+            message: x.message,
+        }
+        .into()),
+        None => Err(Fail::new("empty reply")),
+    }
+}
+
+pub fn connect(paths: &Paths) -> Result<Client, Fail> {
+    Client::connect(paths, ClientKind::Cli).map_err(|e| Fail::new(format!("连不上 berthd（{e}）")))
+}
+
+fn parse_size(s: &str) -> Result<(u16, u16), Fail> {
+    let bad = || Fail::new(format!("尺寸应为 COLSxROWS：{s:?}"));
+    let (c, r) = s.split_once(['x', 'X']).ok_or_else(bad)?;
+    let (c, r) = (
+        c.parse::<u16>().map_err(|_| bad())?,
+        r.parse::<u16>().map_err(|_| bad())?,
+    );
+    if c == 0 || r == 0 {
+        return Err(bad());
+    }
+    Ok((c, r))
+}
+
+fn parse_duration(s: &str) -> Result<Duration, Fail> {
+    let bad = || Fail::new(format!("时长应形如 500ms、2s：{s:?}"));
+    if let Some(ms) = s.strip_suffix("ms") {
+        return ms.parse().map(Duration::from_millis).map_err(|_| bad());
+    }
+    let secs = s.strip_suffix('s').unwrap_or(s);
+    secs.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(Duration::from_secs_f64)
+        .ok_or_else(bad)
+}
+
+fn parse_hex(s: &str) -> Result<Vec<u8>, Fail> {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if s.len() % 2 != 0 {
+        return Err(Fail::new("十六进制长度应为偶数"));
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&s[i..i + 2], 16)
+                .map_err(|_| Fail::new(format!("不是十六进制：{s:?}")))
+        })
+        .collect()
+}
+
+fn os_bytes(s: OsString) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        s.into_vec()
+    }
+    #[cfg(windows)]
+    {
+        s.to_string_lossy().into_owned().into_bytes()
+    }
+}
+
+fn status_text(p: &term_proto::msg::PaneState) -> String {
+    if p.alive {
+        "alive".into()
+    } else {
+        match p.exit_code {
+            Some(c) => format!("exited {c}"),
+            None => "exited".into(),
+        }
+    }
+}
+
+pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
+    match cmd {
+        Cmd::Ls { json } => {
+            let c = connect(paths)?;
+            let panes = &c.snapshot().panes;
+            if json {
+                let list: Vec<serde_json::Value> = panes
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!({
+                            "id": p.id, "alive": p.alive, "exit_code": p.exit_code,
+                            "cols": p.cols, "rows": p.rows, "attached": p.attached,
+                            "argv": p.argv, "cwd": p.cwd, "title": p.title,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::json!({ "panes": list }));
+            } else {
+                for p in panes {
+                    println!(
+                        "{}  {}  {}x{}  {}  {}",
+                        p.id,
+                        status_text(p),
+                        p.cols,
+                        p.rows,
+                        if p.attached { "attached" } else { "-" },
+                        p.argv.join(" ")
+                    );
+                }
+            }
+            Ok(())
+        }
+        Cmd::Pane { action } => pane(action, paths),
+    }
+}
+
+fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
+    let mut c = connect(paths)?;
+    match action {
+        PaneCmd::New { cwd, size, cmd } => {
+            let (cols, rows) = match size {
+                Some(s) => parse_size(&s)?,
+                None => tty::size().unwrap_or((80, 24)),
+            };
+            let cwd = match cwd {
+                Some(d) => d,
+                None => std::env::current_dir().map_err(|e| Fail::new(format!("当前目录：{e}")))?,
+            };
+            let env = std::env::vars_os()
+                .map(|(k, v)| EnvVar {
+                    key: os_bytes(k),
+                    value: os_bytes(v),
+                })
+                .collect();
+            let id = reply(c.command(Command::NewPane(NewPane {
+                argv: cmd,
+                cwd: cwd.to_string_lossy().into_owned(),
+                cols: u32::from(cols),
+                rows: u32::from(rows),
+                env,
+            }))?)?;
+            println!("{id}");
+        }
+        PaneCmd::Close { pane, grace } => {
+            let grace = parse_duration(&grace)?;
+            reply(c.command(Command::ClosePane(ClosePane {
+                pane,
+                grace_ms: u32::try_from(grace.as_millis()).unwrap_or(u32::MAX).max(1),
+            }))?)?;
+        }
+        PaneCmd::Send {
+            pane,
+            text,
+            stdin,
+            raw,
+            enter,
+        } => {
+            let mut bytes = if let Some(t) = text {
+                t.into_bytes()
+            } else if let Some(h) = raw {
+                parse_hex(&h)?
+            } else if stdin {
+                let mut buf = Vec::new();
+                std::io::stdin()
+                    .read_to_end(&mut buf)
+                    .map_err(|e| Fail::new(format!("标准输入：{e}")))?;
+                buf
+            } else {
+                return Err(Fail::new("需要 --text、--stdin 或 --raw 之一"));
+            };
+            if enter {
+                bytes.push(b'\r');
+            }
+            // 先确认 pane 存在（输入是数据流，daemon 不回应）。
+            c.capture(&pane, 1)?;
+            c.input(&pane, pane_input::Event::Raw(bytes))?;
+            // 等 daemon 处理完再退出：一次往返。
+            c.capture(&pane, 1)?;
+        }
+        PaneCmd::Capture { pane, lines } => {
+            println!("{}", c.capture(&pane, lines)?);
+        }
+        PaneCmd::Resize { pane, size } => {
+            let (cols, rows) = parse_size(&size)?;
+            c.capture(&pane, 1)?;
+            c.resize(&pane, cols, rows)?;
+            c.capture(&pane, 1)?;
+        }
+    }
+    Ok(())
+}

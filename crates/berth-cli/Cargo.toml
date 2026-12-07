@@ -1,0 +1,32 @@
+[package]
+name = "berth-cli"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "berth"
+path = "src/main.rs"
+
+[dependencies]
+berthd = { path = "../berthd" }
+term-proto = { path = "../term-proto" }
+term-core = { path = "../term-core" }
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+berth-session = { path = "../berth-session" }
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["termios", "stdio"] }
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = ["Win32_System_Console", "Win32_Foundation"]

@@ -1,0 +1,71 @@
+//! 命令行定义（S1 规格 5.7，docs/10 的子集）。
+
+use std::path::PathBuf;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "berth", version, about = "Berth：终端与 agent 的工作台")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// 列出 pane
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 管理 pane
+    Pane {
+        #[command(subcommand)]
+        action: PaneCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PaneCmd {
+    /// 新建 pane（默认运行 $SHELL / %COMSPEC%），打印 PaneId
+    New {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// COLSxROWS；缺省取当前终端尺寸
+        #[arg(long)]
+        size: Option<String>,
+        #[arg(last = true)]
+        cmd: Vec<String>,
+    },
+    /// 关闭 pane（结束其进程树）
+    Close {
+        pane: String,
+        /// 宽限时间，如 500ms、2s
+        #[arg(long, default_value = "2s")]
+        grace: String,
+    },
+    /// 向 pane 输入
+    Send {
+        pane: String,
+        #[arg(long, group = "src")]
+        text: Option<String>,
+        /// 读完标准输入后发送
+        #[arg(long, group = "src")]
+        stdin: bool,
+        /// 十六进制字节
+        #[arg(long, group = "src")]
+        raw: Option<String>,
+        /// 末尾追加回车
+        #[arg(long)]
+        enter: bool,
+    },
+    /// 当前屏幕文本
+    Capture {
+        pane: String,
+        /// 只取最后 N 行（0 = 整屏）
+        #[arg(long, default_value_t = 0)]
+        lines: u32,
+    },
+    /// 改变 pane 尺寸
+    Resize { pane: String, size: String },
+}
