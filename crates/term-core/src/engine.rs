@@ -82,6 +82,33 @@ pub struct ScreenDelta {
     pub cursor: Option<(u16, u16)>,
 }
 
+/// 鼠标上报级别（`?1000` / `?1002` / `?1003`，互斥）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MouseTracking {
+    #[default]
+    Off,
+    Normal,
+    Button,
+    Any,
+}
+
+/// attach 需要恢复的终端模式（S1 规格 5.6）。`Default` 是终端刚启动时的状态。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Modes {
+    pub alt_screen: bool,
+    pub app_cursor: bool,
+    pub cursor_hidden: bool,
+    pub bracketed_paste: bool,
+    pub mouse: MouseTracking,
+    pub mouse_sgr: bool,
+    pub mouse_urxvt: bool,
+    pub focus_reporting: bool,
+    /// 当前屏 Kitty 键盘标志栈的栈顶（空栈为 0）。
+    pub kitty_flags: u32,
+    /// modifyOtherKeys 级别（0 = 关）。
+    pub modify_other_keys: u8,
+}
+
 pub trait TermEngine: Send {
     /// 喂入 PTY 输出，产生的事件追加到 `out`。
     /// 一次调用至多追加一个 `Bell` 和一个 `Title`（取最后一次设置的标题）。
@@ -101,5 +128,7 @@ pub trait TermEngine: Send {
     /// 自上次调用以来的脏行；没有变化时返回 None。调用即清除脏标记，所以只支持单个消费者。
     fn take_delta(&mut self) -> Option<ScreenDelta>;
     fn encode_key(&self, ev: &KeyEvent) -> Vec<u8>;
+    /// 当前的终端模式。
+    fn modes(&self) -> Modes;
     fn encode_paste(&self, text: &str) -> Vec<u8>;
 }

@@ -1,6 +1,6 @@
 //! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
 
-use crate::engine::TermEvent;
+use crate::engine::{MouseTracking, TermEvent};
 use crate::grid::{Color, Grid, Pen};
 use crate::parser::{Params, Perform};
 use crate::width::{is_wide, is_zero_width};
@@ -23,6 +23,11 @@ pub(crate) struct Screen {
     pub cursor_visible: bool,
     pub app_cursor: bool,
     pub bracketed_paste: bool,
+    pub mouse: MouseTracking,
+    pub mouse_sgr: bool,
+    pub mouse_urxvt: bool,
+    pub focus_reporting: bool,
+    pub modify_other_keys: u8,
     pub replies: Vec<u8>,
     pub events: Vec<TermEvent>,
     pub dirty: Vec<bool>,
@@ -42,6 +47,11 @@ impl Screen {
             cursor_visible: true,
             app_cursor: false,
             bracketed_paste: false,
+            mouse: MouseTracking::Off,
+            mouse_sgr: false,
+            mouse_urxvt: false,
+            focus_reporting: false,
+            modify_other_keys: 0,
             replies: Vec::new(),
             events: Vec::new(),
             dirty: vec![true; rows as usize],
@@ -423,6 +433,10 @@ impl Perform for Screen {
                 }
             }
             (None, b'm') => self.sgr(params),
+            // modifyOtherKeys：`CSI > 4 ; n m` 设置，`CSI > 4 m` 关闭（不是 SGR）。
+            (Some(b'>'), b'm') if raw(0) == 4 => {
+                self.modify_other_keys = params.main(1).unwrap_or(0).min(2) as u8;
+            }
             (None, b'n') => match raw(0) {
                 5 => self.reply(b"\x1b[0n"),
                 6 => self.reply(format!("\x1b[{};{}R", y + 1, x + 1).as_bytes()),
@@ -440,6 +454,21 @@ impl Perform for Screen {
                             self.mark(y);
                         }
                         2004 => self.bracketed_paste = on,
+                        1000 | 1002 | 1003 => {
+                            let level = match group[0] {
+                                1000 => MouseTracking::Normal,
+                                1002 => MouseTracking::Button,
+                                _ => MouseTracking::Any,
+                            };
+                            if on {
+                                self.mouse = level;
+                            } else if self.mouse == level {
+                                self.mouse = MouseTracking::Off;
+                            }
+                        }
+                        1006 => self.mouse_sgr = on,
+                        1015 => self.mouse_urxvt = on,
+                        1004 => self.focus_reporting = on,
                         _ => {}
                     }
                 }

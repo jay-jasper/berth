@@ -1,0 +1,44 @@
+use term_core::{Modes, MouseTracking, TermEngine, Terminal};
+
+fn fed(s: &str) -> Modes {
+    let mut t = Terminal::new(20, 5);
+    t.feed(s.as_bytes(), &mut Vec::new());
+    t.modes()
+}
+
+#[test]
+fn defaults_are_the_initial_state() {
+    assert_eq!(Terminal::new(10, 3).modes(), Modes::default());
+}
+
+#[test]
+fn simple_dec_modes() {
+    let m = fed("\x1b[?1h\x1b[?25l\x1b[?2004h\x1b[?1004h");
+    assert!(m.app_cursor && m.cursor_hidden && m.bracketed_paste && m.focus_reporting);
+    assert_eq!(fed("\x1b[?1h\x1b[?1l\x1b[?25l\x1b[?25h"), Modes::default());
+}
+
+#[test]
+fn mouse_levels_are_exclusive() {
+    assert_eq!(fed("\x1b[?1000h\x1b[?1003h").mouse, MouseTracking::Any);
+    assert_eq!(
+        fed("\x1b[?1002h\x1b[?1000l").mouse,
+        MouseTracking::Button,
+        "resetting another level is a no-op"
+    );
+    assert_eq!(fed("\x1b[?1002h\x1b[?1002l").mouse, MouseTracking::Off);
+    let m = fed("\x1b[?1006h\x1b[?1015h");
+    assert!(m.mouse_sgr && m.mouse_urxvt);
+}
+
+#[test]
+fn modify_other_keys_is_not_sgr() {
+    let m = fed("\x1b[>4;2m");
+    assert_eq!(m.modify_other_keys, 2);
+    assert_eq!(fed("\x1b[>4;2m\x1b[>4m").modify_other_keys, 0);
+    // 不能被当成 SGR 4（下划线）或其他属性：屏幕属性不变
+    let mut t = Terminal::new(5, 1);
+    t.feed(b"\x1b[>4;2mA", &mut Vec::new());
+    let g = t.snapshot();
+    assert!(!g.cell(0, 0).bold() && !g.cell(0, 0).inverse());
+}
