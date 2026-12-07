@@ -165,7 +165,11 @@ pub struct Renderer {
     layout: wgpu::PipelineLayout,
     pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     uniform: wgpu::Buffer,
+    bind_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     bind_group: wgpu::BindGroup,
+    /// 图集已经长到设备上限仍装不下一帧时只警告一次。
+    warned_full: bool,
     vertices: Option<(wgpu::Buffer, u64)>,
     instances: Vec<Instance>,
 }
@@ -181,6 +185,37 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
         },
         count: None,
     }
+}
+
+fn bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    uniform: &wgpu::Buffer,
+    atlas: &GlyphAtlas,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("berth grid"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(atlas.gray_view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(atlas.color_view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 /// sRGB 编码的分量（0–255）→ 线性。
@@ -242,28 +277,7 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("berth grid"),
-            layout: &bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(atlas.gray_view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(atlas.color_view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-        });
+        let bind_group = bind_group(device, &bgl, &uniform, &atlas, &sampler);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("berth grid"),
             bind_group_layouts: &[Some(&bgl)],
@@ -279,7 +293,10 @@ impl Renderer {
             layout,
             pipelines: HashMap::new(),
             uniform,
+            bind_layout: bgl,
+            sampler,
             bind_group,
+            warned_full: false,
             vertices: None,
             instances: Vec::new(),
             gpu,
@@ -375,15 +392,40 @@ impl Renderer {
         lookup.overflow
     }
 
+    /// 图集写满：先清空重建；一帧仍装不下就把图集翻倍（不超过设备上限）再建。
+    fn build_with_room(&mut self, grid: &RenderGrid) {
+        if !self.build(grid) {
+            return;
+        }
+        self.atlas.clear();
+        self.cache.clear();
+        let max = self.gpu.device.limits().max_texture_dimension_2d;
+        while self.build(grid) {
+            let size = self.atlas.size();
+            if size >= max {
+                if !self.warned_full {
+                    log::warn!(
+                        "glyph atlas at the device limit ({max}²) cannot hold one frame; some glyphs are missing"
+                    );
+                    self.warned_full = true;
+                }
+                return;
+            }
+            self.atlas.resize(&self.gpu.device, (size * 2).min(max));
+            self.cache.clear();
+            self.bind_group = bind_group(
+                &self.gpu.device,
+                &self.bind_layout,
+                &self.uniform,
+                &self.atlas,
+                &self.sampler,
+            );
+        }
+    }
+
     /// 把网格画进 `target`（先清成主题背景色）；返回待提交的命令。
     pub fn render(&mut self, grid: &RenderGrid, target: &FrameTarget) -> wgpu::CommandBuffer {
-        if self.build(grid) {
-            self.atlas.clear();
-            self.cache.clear();
-            if self.build(grid) {
-                log::warn!("glyph atlas too small for one frame; some glyphs are missing");
-            }
-        }
+        self.build_with_room(grid);
         let srgb = target.format.is_srgb();
         let globals = Globals {
             viewport: [target.size_px.0 as f32, target.size_px.1 as f32],

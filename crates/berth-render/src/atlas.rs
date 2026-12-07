@@ -155,4 +155,9 @@ impl GlyphAtlas {
         self.gray_pack.clear();
         self.color_pack.clear();
     }
+
+    /// 换成 `size × size` 的新纹理（内容清空）；调用方要重建引用旧纹理视图的 bind group。
+    pub fn resize(&mut self, device: &wgpu::Device, size: u32) {
+        *self = GlyphAtlas::new(device, size);
+    }
 }
