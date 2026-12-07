@@ -36,6 +36,8 @@ const RESTART_WAIT: Duration = Duration::from_secs(2);
 thread_local! {
     static PANES: RefCell<HashMap<u32, Rc<RefCell<Pane>>>> = RefCell::new(HashMap::new());
     static SHELL: RefCell<Option<NshShellHost>> = const { RefCell::new(None) };
+    /// 重连上的 slot（侧栏只有一行状态，所以合在一起显示）。
+    static RECONNECTED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
 struct Pane {
@@ -89,7 +91,14 @@ impl Pane {
                 }
                 Ok(session) => {
                     if session.reconnected() {
-                        set_status(&format!("slot {}: reconnected", slot.0));
+                        let slots = RECONNECTED.with(|r| {
+                            let mut r = r.borrow_mut();
+                            if !r.contains(&slot.0) {
+                                r.push(slot.0);
+                            }
+                            r.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+                        });
+                        set_status(&format!("reconnected: slot {slots}"));
                     }
                     println!(
                         "berth: session slot={} {} reconnected={}",
