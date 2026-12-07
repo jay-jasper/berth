@@ -1,7 +1,7 @@
 # S1：daemon 核心 设计
 
 - 日期：2026-12-07
-- 状态：草稿，待项目负责人审阅
+- 状态：负责人已审阅通过（2026-12-07）
 - 依据：[总体规划第 1 部分](2026-12-06-berth-plan-and-p0a-spike-design.md)（S1 的范围与验收）；[spike-report](../../spike-report.md) 的「S1 冻结的接口」「已知问题与 S1 必修」；[docs/03](../../03-daemon.md)、[docs/08](../../08-protocol-transport.md)、[docs/10](../../10-agent-cli.md)；ADR-0008、0009、0010、0012
 - 范围：第 1 部分的子项目 S1。S1b（客户端连 daemon）、S2（agent 集成）、S3（Git）各自另写规格
 
