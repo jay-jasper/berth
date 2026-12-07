@@ -166,6 +166,7 @@ dependencies = [
  "berth-render",
  "berth-shell",
  "env_logger",
+ "libc",
  "log",
  "term-core",
 ]
