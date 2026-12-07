@@ -138,7 +138,7 @@ G1 要回答的是 P0 里不确定性最大的问题（nsh 能否在三平台嵌
 | 计划 1：骨架与平台无关核心（[已写](../plans/2026-12-06-p0a-plan1-skeleton-core.md)） | Task 1 是 workspace 与三平台 CI；其余是 term-core 最小实现、`berth-pty`、`berth-rec` 与两项人工任务 | Task 1 最先做，完成即开始计划 2。其余 Task 全部可自动验证，交给 agent 作为后台线，与计划 2 并行，不在 G1 的关键路径上 |
 | 计划 2：三平台嵌入 spike（[已写](../plans/2026-12-07-p0a-plan2-embedding-spike.md)） | 固定 nsh rev 并阅读源码；nsh 空窗口；`ShellHost` / `CanvasHost` / `FrameSink` 接口草案；三平台各自把纯色 wgpu 画面嵌进 nsh；焦点、resize、键盘路由。产出 G1 的结论 | 负责人的前台线，Task 1 完成后立即开始；在动手前写，因为要先读 nsh 当时的源码 |
 | 计划 3：渲染器与字体后端（[已写](../plans/2026-12-07-p0a-plan3-renderer-fonts.md)） | `berth-render`、`FontBackend` 与三个字体后端、图集、金样 | G1 通过后；依赖计划 1 的 `RenderGrid` |
-| 计划 4：输入法、集成与验收 | 三平台输入法、`berth-app` 接上 term-core 与 `berth-pty`、macOS 验收清单、延迟埋点、`spike-report` | 计划 2、3 之后 |
+| 计划 4：输入法、集成与验收（[已写](../plans/2026-12-08-p0a-plan4-ime-integration.md)） | 三平台输入法、`berth-app` 接上 term-core 与 `berth-pty`、macOS 验收清单、延迟埋点、`spike-report` | 计划 2、3 之后 |
 
 虚拟机环境（Windows 11 ARM 上跑 x64 构建、Linux aarch64）的搭建属于 M0，和 Task 1 同时进行：它占用的是日历时间，不是工作量。
 
