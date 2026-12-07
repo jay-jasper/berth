@@ -81,7 +81,11 @@ impl LayoutTree {
                 sizes: sizes_pt.len(),
             });
         }
-        if let Some(bad) = sizes_pt.iter().flatten().find(|s| !(**s > 0.0)) {
+        if let Some(bad) = sizes_pt
+            .iter()
+            .flatten()
+            .find(|s| !s.is_finite() || **s <= 0.0)
+        {
             return Err(LayoutError::BadSize(*bad));
         }
         children.iter().try_for_each(LayoutTree::validate_shape)
