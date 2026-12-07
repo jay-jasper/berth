@@ -269,6 +269,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-session"
+version = "0.0.0"
+dependencies = [
+ "term-core",
+]
+
+[[package]]
 name = "berth-shell"
 version = "0.0.0"
 dependencies = [
