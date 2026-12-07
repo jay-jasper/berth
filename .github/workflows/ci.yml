@@ -30,7 +30,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev pkg-config xvfb dbus mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri
+          sudo apt-get install -y libgtk-4-dev pkg-config xvfb dbus mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri libfontconfig1-dev libfreetype-dev fonts-dejavu-core fonts-wqy-zenhei
       - uses: Swatinem/rust-cache@v2
       - name: Format
         if: runner.os == 'Linux'
