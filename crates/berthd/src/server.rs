@@ -81,6 +81,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         tx: tx.clone(),
         next_generation: 0,
         pending_recs: HashMap::new(),
+        slow: std::cell::RefCell::new(Vec::new()),
     };
     // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
     let daemon = tokio::task::spawn_blocking(move || {
@@ -125,7 +126,7 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     // `&Stream` 同时实现 AsyncRead 与 AsyncWrite：读写两个任务共享同一个连接。
     let stream = std::sync::Arc::new(stream);
     let wr = stream.clone();
-    let (out_tx, mut out_rx) = unbounded_channel::<Frame>();
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Frame>(crate::daemon::CONN_QUEUE);
     let mut writer = tokio::spawn(async move {
         while let Some(f) = out_rx.recv().await {
             match f.encode() {

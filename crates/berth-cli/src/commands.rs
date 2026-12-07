@@ -17,8 +17,12 @@ use crate::tty;
 /// 退出码（docs/10 第 4 节的 S1 子集）。
 pub mod exit {
     pub const ERROR: i32 = 1;
+    pub const USAGE: i32 = 2;
+    /// 冲突（pane 已有 attach 端）。
+    pub const CONFLICT: i32 = 3;
     pub const NOT_FOUND: i32 = 4;
-    pub const BUSY: i32 = 5;
+    /// daemon 不可达或协议版本不兼容。
+    pub const UNREACHABLE: i32 = 5;
 }
 
 pub struct Fail {
@@ -30,6 +34,20 @@ impl Fail {
     pub fn new(msg: impl Into<String>) -> Fail {
         Fail {
             code: exit::ERROR,
+            msg: msg.into(),
+        }
+    }
+
+    pub fn usage(msg: impl Into<String>) -> Fail {
+        Fail {
+            code: exit::USAGE,
+            msg: msg.into(),
+        }
+    }
+
+    pub fn unreachable(msg: impl Into<String>) -> Fail {
+        Fail {
+            code: exit::UNREACHABLE,
             msg: msg.into(),
         }
     }
@@ -45,7 +63,10 @@ impl From<ClientError> for Fail {
             ClientError::Rejected {
                 reason: Reason::Busy,
                 ..
-            } => exit::BUSY,
+            } => exit::CONFLICT,
+            ClientError::Connect(_) | ClientError::Closed | ClientError::Refused(_) => {
+                exit::UNREACHABLE
+            }
             _ => exit::ERROR,
         };
         Fail {
@@ -72,7 +93,19 @@ fn reply(r: term_proto::msg::CommandReply) -> Result<String, Fail> {
 
 /// 连上 daemon，不在时自动拉起。
 pub fn connect(paths: &Paths) -> Result<Client, Fail> {
-    launch::ensure_daemon(paths).map_err(Fail::new)
+    launch::ensure_daemon(paths).map_err(Fail::unreachable)
+}
+
+fn lock_is_free(paths: &Paths) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(paths.lock_file())
+    else {
+        return true;
+    };
+    f.try_lock().is_ok()
 }
 
 fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
@@ -93,8 +126,10 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
             };
             reply(c.command(Command::StopDaemon(term_proto::msg::StopDaemon {}))?)?;
             drop(c);
+            // 等旧 daemon 真正退出（实例锁可以拿到）：socket 先关，锁在它收尾后才释放，
+            // 只看 socket 的话紧接着的 `daemon start` 会撞上锁。
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while Client::connect(paths, ClientKind::Cli).is_ok() {
+            while !lock_is_free(paths) {
                 if std::time::Instant::now() >= deadline {
                     return Err(Fail::new("berthd 没有在 5 秒内退出"));
                 }
@@ -160,7 +195,7 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
 }
 
 fn parse_size(s: &str) -> Result<(u16, u16), Fail> {
-    let bad = || Fail::new(format!("尺寸应为 COLSxROWS：{s:?}"));
+    let bad = || Fail::usage(format!("尺寸应为 COLSxROWS：{s:?}"));
     let (c, r) = s.split_once(['x', 'X']).ok_or_else(bad)?;
     let (c, r) = (
         c.parse::<u16>().map_err(|_| bad())?,
@@ -173,7 +208,7 @@ fn parse_size(s: &str) -> Result<(u16, u16), Fail> {
 }
 
 fn parse_duration(s: &str) -> Result<Duration, Fail> {
-    let bad = || Fail::new(format!("时长应形如 500ms、2s：{s:?}"));
+    let bad = || Fail::usage(format!("时长应形如 500ms、2s：{s:?}"));
     if let Some(ms) = s.strip_suffix("ms") {
         return ms.parse().map(Duration::from_millis).map_err(|_| bad());
     }
@@ -188,13 +223,13 @@ fn parse_duration(s: &str) -> Result<Duration, Fail> {
 fn parse_hex(s: &str) -> Result<Vec<u8>, Fail> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     if !s.len().is_multiple_of(2) {
-        return Err(Fail::new("十六进制长度应为偶数"));
+        return Err(Fail::usage("十六进制长度应为偶数"));
     }
     (0..s.len())
         .step_by(2)
         .map(|i| {
             u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|_| Fail::new(format!("不是十六进制：{s:?}")))
+                .map_err(|_| Fail::usage(format!("不是十六进制：{s:?}")))
         })
         .collect()
 }
@@ -312,7 +347,7 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                     .map_err(|e| Fail::new(format!("标准输入：{e}")))?;
                 buf
             } else {
-                return Err(Fail::new("需要 --text、--stdin 或 --raw 之一"));
+                return Err(Fail::usage("需要 --text、--stdin 或 --raw 之一"));
             };
             if enter {
                 bytes.push(b'\r');
