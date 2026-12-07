@@ -2,6 +2,7 @@
 
 pub mod holder_exe;
 pub mod ids;
+pub mod pane;
 pub mod paths;
 pub mod state;
 pub mod store;

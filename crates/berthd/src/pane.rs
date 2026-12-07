@@ -1,0 +1,213 @@
+//! pane 运行时：拉起持有进程、连接、读写线程，以及 daemon 侧的终端（规格 5.3）。
+//!
+//! 持有进程的客户端库是同步的：读线程阻塞在 `recv` 上，把事件交给回调（daemon 把它转进 actor）；
+//! 写线程从通道取输入、尺寸与结束请求。term-core 的终端在 actor 里，不跨线程。
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
+
+use berth_pty::client::{HolderEvent, HolderInfo, PtyHolder, spawn_holder};
+use berth_pty::protocol::RESUME_OLDEST;
+use berth_pty::spawn::SpawnSpec;
+use berth_session::gate::ReplyGate;
+use term_core::{TermEngine, TermEvent, Terminal};
+
+use crate::holder_exe;
+use crate::paths::Paths;
+
+#[derive(Debug)]
+pub enum PaneEvent {
+    Output { offset: u64, bytes: Vec<u8> },
+    Exited(i32),
+    Lost(String),
+}
+
+pub struct PaneSpawn {
+    pub argv: Vec<OsString>,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// `requested` 为空时用 daemon 自己的环境；覆盖 `TERM` / `COLORTERM`，设 `BERTH_PANE_ID`。
+pub fn build_env(requested: Vec<(OsString, OsString)>, pane_id: &str) -> Vec<(OsString, OsString)> {
+    let base = if requested.is_empty() {
+        SpawnSpec::current_env()
+    } else {
+        requested
+    };
+    let mut env: Vec<(OsString, OsString)> = base
+        .into_iter()
+        .filter(|(k, _)| {
+            !["TERM", "COLORTERM", "BERTH_PANE_ID"]
+                .iter()
+                .any(|n| k == n)
+        })
+        .collect();
+    env.push(("TERM".into(), "xterm-256color".into()));
+    env.push(("COLORTERM".into(), "truecolor".into()));
+    env.push(("BERTH_PANE_ID".into(), pane_id.into()));
+    env
+}
+
+/// 安装持有进程副本并拉起它（阻塞：调用方放进 `spawn_blocking`）。
+pub fn spawn(paths: &Paths, pane_id: &str, holder_src: &Path, s: PaneSpawn) -> Result<(), String> {
+    let exe = holder_exe::install(holder_src, &paths.data_dir)
+        .map_err(|e| format!("install {}: {e}", holder_src.display()))?;
+    let socket = paths.holder_socket(pane_id).map_err(|e| e.to_string())?;
+    let spec = SpawnSpec {
+        argv: s.argv,
+        cwd: s.cwd,
+        env: s.env,
+        cols: s.cols.max(1),
+        rows: s.rows.max(1),
+    };
+    let spawned = spawn_holder(&exe, &spec, &socket).map_err(|e| e.to_string())?;
+    spawned.detach();
+    Ok(())
+}
+
+enum WriteOp {
+    Input(Vec<u8>),
+    Resize(u16, u16),
+    Kill(Duration),
+}
+
+/// 到一个持有进程的连接。丢弃时写线程丢弃连接（发 `Bye`），持有进程继续运行。
+pub struct PaneIo {
+    tx: Sender<WriteOp>,
+    closed: Arc<AtomicBool>,
+}
+
+impl PaneIo {
+    pub fn connect(
+        socket: &str,
+        timeout: Duration,
+        events: impl Fn(PaneEvent) + Send + 'static,
+    ) -> Result<(HolderInfo, PaneIo), String> {
+        let holder = PtyHolder::connect_with_retry(socket, RESUME_OLDEST, timeout)
+            .map_err(|e| e.to_string())?;
+        let info = holder.info();
+        let (mut output, mut input) = holder.split();
+        let closed = Arc::new(AtomicBool::new(false));
+        let reader_closed = closed.clone();
+        std::thread::Builder::new()
+            .name("berthd-pane-read".into())
+            .spawn(move || {
+                loop {
+                    let (ev, last) = match output.recv() {
+                        Ok(HolderEvent::Output { offset, bytes }) => {
+                            (PaneEvent::Output { offset, bytes }, false)
+                        }
+                        Ok(HolderEvent::Exited(code)) => (PaneEvent::Exited(code), true),
+                        Ok(HolderEvent::Error { code, message }) => (
+                            PaneEvent::Lost(format!("holder error {code}: {message}")),
+                            true,
+                        ),
+                        Ok(HolderEvent::Detached) => {
+                            (PaneEvent::Lost("taken over by another client".into()), true)
+                        }
+                        Err(e) => (PaneEvent::Lost(e.to_string()), true),
+                    };
+                    // 有意丢弃的连接不再上报（之后的读错误只是 Bye 的结果）。
+                    if reader_closed.load(Ordering::Acquire) {
+                        return;
+                    }
+                    events(ev);
+                    if last {
+                        return;
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let (tx, rx) = channel::<WriteOp>();
+        std::thread::Builder::new()
+            .name("berthd-pane-write".into())
+            .spawn(move || {
+                for op in rx {
+                    let result = match op {
+                        WriteOp::Input(bytes) => input.send_input(&bytes),
+                        WriteOp::Resize(cols, rows) => input.resize(cols, rows),
+                        WriteOp::Kill(grace) => input.kill_tree(grace),
+                    };
+                    if let Err(e) = result {
+                        log::warn!("pane write: {e}");
+                    }
+                }
+                // 通道关闭：丢弃 input，发 Bye。
+            })
+            .map_err(|e| e.to_string())?;
+        Ok((info, PaneIo { tx, closed }))
+    }
+
+    pub fn write(&self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            let _ = self.tx.send(WriteOp::Input(bytes));
+        }
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let _ = self.tx.send(WriteOp::Resize(cols, rows));
+    }
+
+    /// 结束进程树（宽限后强制）。连接保留，好让持有进程把 Exited 送达后立即退出。
+    pub fn kill(&self, grace: Duration) {
+        let _ = self.tx.send(WriteOp::Kill(grace));
+    }
+}
+
+impl Drop for PaneIo {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Release);
+    }
+}
+
+/// daemon 里的终端：解析输出（用于 capture、标题与查询应答），重放历史时不重复应答。
+pub struct PaneTerm {
+    pub term: Terminal,
+    gate: ReplyGate,
+}
+
+impl PaneTerm {
+    pub fn new(info: &HolderInfo) -> PaneTerm {
+        PaneTerm {
+            term: Terminal::new(info.cols.max(1), info.rows.max(1)),
+            gate: ReplyGate::new(info.history_end),
+        }
+    }
+
+    /// 返回要写回 PTY 的应答与终端事件。
+    pub fn feed(&mut self, offset: u64, bytes: &[u8]) -> (Vec<u8>, Vec<TermEvent>) {
+        let mut events = Vec::new();
+        let replies = self
+            .gate
+            .feed_events(&mut self.term, offset, bytes, &mut events);
+        (replies, events)
+    }
+
+    /// 当前屏幕逐行文本：去掉行尾空白与末尾空行；`lines > 0` 时只取最后 `lines` 行。
+    pub fn capture(&self, lines: u32) -> String {
+        let grid = self.term.snapshot();
+        let mut rows: Vec<String> = (0..grid.rows)
+            .map(|y| {
+                (0..grid.cols)
+                    .map(|x| grid.cell(x, y).text())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect();
+        while rows.last().is_some_and(String::is_empty) {
+            rows.pop();
+        }
+        if lines > 0 && rows.len() > lines as usize {
+            rows.drain(..rows.len() - lines as usize);
+        }
+        rows.join("\n")
+    }
+}
