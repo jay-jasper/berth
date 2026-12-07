@@ -10,3 +10,6 @@ workspace = true
 
 [dependencies]
 term-core = { path = "../term-core" }
+berth-pty.workspace = true
+thiserror.workspace = true
+log.workspace = true

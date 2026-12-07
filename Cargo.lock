@@ -272,7 +272,10 @@ dependencies = [
 name = "berth-session"
 version = "0.0.0"
 dependencies = [
+ "berth-pty",
+ "log",
  "term-core",
+ "thiserror",
 ]
 
 [[package]]
