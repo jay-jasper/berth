@@ -16,7 +16,7 @@
 
 - 工具链锁定 `1.100.0`（`rust-toolchain.toml`），edition 2024，workspace `resolver = "3"`。并行开工前先串行安装一次工具链（Task 1 Step 1），多个进程同时触发 rustup 自动安装会互相冲突。
 - 产品依赖图禁止第三方终端 / UI 库：alacritty_terminal、vte、vtparse、wezterm-term、termwiz、portable-pty、cosmic-text、gpui、libghostty-vt、ghostty-sys（ADR-0002、`deny.toml`）。
-- 三平台 CI（macos-15、ubuntu-24.04、windows-2025）每个 PR 必须全绿：`cargo fmt --all --check`、`cargo clippy -D warnings`、`cargo test --workspace --locked`、`cargo deny check bans`。
+- 三平台 CI（macos-15、ubuntu-24.04、windows-2025）只手动触发（`gh workflow run ci --ref <分支>`），合并前手动跑一次且必须全绿：`cargo fmt --all --check`、`cargo clippy -D warnings`、`cargo test --workspace --locked`、`cargo deny check bans`。
 - term-core 不依赖任何 crate，不做 IO；内部网格类型不公开，外部只通过 `RenderGrid` / `RenderCell` 的访问器读取（S4 会换成 8 字节 cell）。
 - 持有进程不含解析器、不引入异步运行时（ADR-0009）。
 - 持有进程协议 v0 里以后改起来贵的部分按正式形态实现：客户端先发的双向握手与版本协商、未知帧跳过、输出带字节偏移、输出环形缓冲与按偏移续传、启动规格经标准输入传递。`SpawnSpec::env` 是根进程的**完整**环境，PTY 后端不混入持有进程自己的环境。
@@ -937,17 +937,16 @@ Expected: 单元测试（`src/lib.rs`，即 `grid::tests`）12 个、`tests/widt
 ```yaml
 name: ci
 
+# 只手动触发：gh workflow run ci --ref <分支>，或在 GitHub 的 Actions 页面点 Run workflow。
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -980,7 +979,7 @@ jobs:
           command: check bans
 ```
 
-版本依据（2026-12-06 核对）：GitHub 托管 runner 已于 2026-09-23 移除 Node 20，JavaScript action 必须声明 `node24`。`actions/checkout@v7`（v7.0.1）与 `Swatinem/rust-cache@v2`（v2.9.3）的 `action.yml` 都是 `using: node24`；`actions/checkout@v4` 仍是 `node20`，不能再用。`EmbarkStudios/cargo-deny-action@v2`（v2.1.5，内含 cargo-deny 0.22.2）是 Docker action，不受 Node 版本影响，它会按仓库里的 `rust-toolchain.toml` 自行安装工具链。`concurrency` 只取消同一个 PR 上被新提交取代的运行，`main` 上的运行不取消。
+版本依据（2026-12-06 核对）：GitHub 托管 runner 已于 2026-09-23 移除 Node 20，JavaScript action 必须声明 `node24`。`actions/checkout@v7`（v7.0.1）与 `Swatinem/rust-cache@v2`（v2.9.3）的 `action.yml` 都是 `using: node24`；`actions/checkout@v4` 仍是 `node20`，不能再用。`EmbarkStudios/cargo-deny-action@v2`（v2.1.5，内含 cargo-deny 0.22.2）是 Docker action，不受 Node 版本影响，它会按仓库里的 `rust-toolchain.toml` 自行安装工具链。CI 不自动触发（推送与 PR 都不跑），需要验证时手动运行：`gh workflow run ci --ref <分支>`；同一分支上新的手动运行会取消旧的。
 
 - [ ] **Step 9: 本地跑完整检查并生成 Cargo.lock**
 
@@ -1000,6 +999,7 @@ Run（需要你本人的 `gh` 登录；默认私有仓库）：
 
 ```bash
 gh repo create berth --private --source . --push
+gh workflow run ci --ref main
 gh run watch
 ```
 
