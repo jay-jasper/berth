@@ -57,3 +57,102 @@ impl ShelfPacker {
         self.shelves.clear();
     }
 }
+
+use crate::font::{GlyphFormat, RasterGlyph};
+
+/// 两张字形图集：R8 灰度覆盖率与 RGBA8 彩色（预乘、sRGB 编码）。写满时由渲染器整张清空重建。
+pub struct GlyphAtlas {
+    size: u32,
+    gray: wgpu::Texture,
+    color: wgpu::Texture,
+    gray_view: wgpu::TextureView,
+    color_view: wgpu::TextureView,
+    gray_pack: ShelfPacker,
+    color_pack: ShelfPacker,
+}
+
+fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("berth glyph atlas"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+impl GlyphAtlas {
+    pub fn new(device: &wgpu::Device, size: u32) -> GlyphAtlas {
+        let gray = atlas_texture(device, size, wgpu::TextureFormat::R8Unorm);
+        let color = atlas_texture(device, size, wgpu::TextureFormat::Rgba8Unorm);
+        GlyphAtlas {
+            size,
+            gray_view: gray.create_view(&wgpu::TextureViewDescriptor::default()),
+            color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
+            gray,
+            color,
+            gray_pack: ShelfPacker::new(size, size),
+            color_pack: ShelfPacker::new(size, size),
+        }
+    }
+
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    pub fn gray_view(&self) -> &wgpu::TextureView {
+        &self.gray_view
+    }
+
+    pub fn color_view(&self) -> &wgpu::TextureView {
+        &self.color_view
+    }
+
+    /// 放进图集并上传；返回纹素矩形 (x0, y0, x1, y1)。放不下返回 None。
+    pub fn insert(&mut self, queue: &wgpu::Queue, glyph: &RasterGlyph) -> Option<[f32; 4]> {
+        let (pack, texture, bpp) = match glyph.format {
+            GlyphFormat::Gray => (&mut self.gray_pack, &self.gray, 1),
+            GlyphFormat::Color => (&mut self.color_pack, &self.color, 4),
+        };
+        let (x, y) = pack.insert(glyph.width, glyph.height)?;
+        if glyph.width > 0 && glyph.height > 0 {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &glyph.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(glyph.width * bpp),
+                    rows_per_image: Some(glyph.height),
+                },
+                wgpu::Extent3d {
+                    width: glyph.width,
+                    height: glyph.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        Some([
+            x as f32,
+            y as f32,
+            (x + glyph.width) as f32,
+            (y + glyph.height) as f32,
+        ])
+    }
+
+    pub fn clear(&mut self) {
+        self.gray_pack.clear();
+        self.color_pack.clear();
+    }
+}

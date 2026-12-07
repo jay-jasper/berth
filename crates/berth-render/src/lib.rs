@@ -7,6 +7,7 @@ pub mod font;
 pub mod gpu;
 pub mod palette;
 pub mod readback;
+pub mod renderer;
 pub mod sink;
 pub mod sprite;
 pub mod surface;
