@@ -101,7 +101,7 @@ fn parse_duration(s: &str) -> Result<Duration, Fail> {
 
 fn parse_hex(s: &str) -> Result<Vec<u8>, Fail> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err(Fail::new("十六进制长度应为偶数"));
     }
     (0..s.len())
