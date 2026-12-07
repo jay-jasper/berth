@@ -283,7 +283,8 @@ fn holder_command(exe: &Path, socket: &str, options: &HolderOptions) -> Command 
     cmd.arg("--socket")
         .arg(socket)
         .args(options.to_args())
-        .env_remove(crate::pty::TAG_VAR);
+        .env_remove(crate::pty::TAG_VAR)
+        .env(crate::pty::DETACHED_VAR, "1");
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
