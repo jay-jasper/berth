@@ -13,6 +13,8 @@
 
 ## 2. 命令一览（设计）
 
+**S1 已实现**（`crates/berth-cli`，[S1 规格](superpowers/specs/2026-12-07-s1-daemon-core-design.md)第 5.7 节）：`berth daemon start|stop|status [--json]`、`berth ls [--json]`、`berth pane new|close|send|capture|resize`、`berth attach PANE [--force] [--detach-key KEY]`。daemon 不在时任何命令都会自动拉起它（`BERTH_NO_AUTOSTART=1` 关闭）。S1 的退出码：0 成功、1 一般错误、2 用法错误、4 找不到 pane、5 pane 正被别人 attach。其余命令在后续子项目实现。
+
 ```text
 berth daemon  start|stop|status|logs            # 管理本机 daemon
 berth daemon  proxy --stdio                     # 远端用：转发帧到本机 daemon，没有就拉起（08 第 4.1 节）

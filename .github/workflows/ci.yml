@@ -49,7 +49,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build berth-pty
-        run: cargo build -p berth-pty -p berthd --locked
+        run: cargo build -p berth-pty -p berthd -p berth-cli --locked
       - name: Test
         run: cargo test --workspace --locked
       - name: Disk usage
