@@ -172,8 +172,10 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
                 println!("  socket   {socket}");
                 println!("  log      {log}");
                 if !launch.is_empty() {
-                    let note = if cfg!(target_os = "linux") && launch == "setsid" {
-                        "（随登录会话结束）"
+                    let note = if (cfg!(target_os = "linux") && launch == "setsid")
+                        || launch == "windows-job"
+                    {
+                        "（随登录会话 / 终端关闭而结束）"
                     } else {
                         ""
                     };
@@ -181,6 +183,9 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
                 }
             } else {
                 println!("berthd 未在运行");
+                if let Some(reason) = launch.strip_prefix("failed: ") {
+                    println!("  上次启动失败：{reason}");
+                }
             }
             if running {
                 Ok(())

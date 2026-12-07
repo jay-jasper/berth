@@ -39,6 +39,8 @@ pub fn envs(p: &Paths) -> Vec<(&'static str, std::ffi::OsString)> {
         ("BERTH_DATA_DIR", p.data_dir.clone().into()),
         ("BERTH_PTY_EXE", holder_exe().into()),
         ("BERTHD_EXE", berthd_exe().into()),
+        // CI 的 Windows 运行机不允许脱离作业对象：测试允许留在作业里启动。
+        ("BERTH_ALLOW_NO_BREAKAWAY", "1".into()),
     ]
 }
 
