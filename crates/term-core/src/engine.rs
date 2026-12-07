@@ -1,0 +1,105 @@
+//! TermEngine：把持有终端状态的一方（S1 起是 daemon，P0a 是客户端进程）与具体内核隔开。
+//! P0a 子集，完整形态见 docs/01 第 1 节。
+
+use crate::grid::{Cell, CellText, CellWidth, Color};
+use crate::keys::KeyEvent;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TermEvent {
+    /// OSC 0 / 2 设置的标题，控制字符已剥掉。
+    Title(String),
+    Bell,
+}
+
+/// 渲染器消费的单元格（计划 3）。字段不公开，S4 换成 8 字节 cell 与 style 表时访问器不变。
+/// 颜色未解析：`Default` 与调色板索引由渲染器按主题解析，`inverse` 由渲染器交换前景背景。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderCell {
+    text: CellText,
+    fg: Color,
+    bg: Color,
+    bold: bool,
+    inverse: bool,
+    width: CellWidth,
+}
+
+impl RenderCell {
+    pub(crate) fn from_cell(cell: &Cell) -> RenderCell {
+        RenderCell {
+            text: cell.text,
+            fg: cell.pen.fg,
+            bg: cell.pen.bg,
+            bold: cell.pen.attrs.bold,
+            inverse: cell.pen.attrs.inverse,
+            width: cell.width,
+        }
+    }
+
+    /// 这个 cell 的字素簇：基础字符加上并入它的零宽码点。
+    /// 空白 cell 是 `" "`，宽字符尾部占位（`CellWidth::WideTail`）是 `""`。
+    pub fn text(&self) -> &str {
+        self.text.as_str()
+    }
+
+    pub fn fg(&self) -> Color {
+        self.fg
+    }
+
+    pub fn bg(&self) -> Color {
+        self.bg
+    }
+
+    pub fn bold(&self) -> bool {
+        self.bold
+    }
+
+    pub fn inverse(&self) -> bool {
+        self.inverse
+    }
+
+    pub fn width(&self) -> CellWidth {
+        self.width
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderGrid {
+    pub cols: u16,
+    pub rows: u16,
+    pub cells: Vec<RenderCell>,
+    pub cursor: Option<(u16, u16)>,
+}
+
+impl RenderGrid {
+    pub fn cell(&self, x: u16, y: u16) -> &RenderCell {
+        &self.cells[y as usize * self.cols as usize + x as usize]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScreenDelta {
+    pub dirty_rows: Vec<u16>,
+    pub cursor: Option<(u16, u16)>,
+}
+
+pub trait TermEngine: Send {
+    /// 喂入 PTY 输出，产生的事件追加到 `out`。
+    /// 一次调用至多追加一个 `Bell` 和一个 `Title`（取最后一次设置的标题）。
+    fn feed(&mut self, bytes: &[u8], out: &mut Vec<TermEvent>);
+    /// 需要写回 PTY 的应答（DA、DSR……），按产生顺序。
+    /// 未取走的应答最多缓冲 4096 字节，放不下的应答整条丢弃。
+    fn take_replies(&mut self) -> Vec<u8>;
+    /// 尺寸被夹到 `1..=MAX_COLS` × `1..=MAX_ROWS`；实际生效的值用 `size` 读取。
+    fn resize(&mut self, cols: u16, rows: u16);
+    /// 当前的 (cols, rows)。
+    fn size(&self) -> (u16, u16);
+    /// P0a：可见区域全量。
+    fn snapshot(&self) -> RenderGrid;
+    /// 把第 y 行写进 `out`（先清空）；y 越界时 `out` 为空。
+    /// 配合 `take_delta` 的脏行号使用，不必每帧取整屏快照。
+    fn snapshot_row(&self, y: u16, out: &mut Vec<RenderCell>);
+    /// 自上次调用以来的脏行；没有变化时返回 None。调用即清除脏标记，所以只支持单个消费者。
+    fn take_delta(&mut self) -> Option<ScreenDelta>;
+    fn encode_key(&self, ev: &KeyEvent) -> Vec<u8>;
+    fn encode_paste(&self, text: &str) -> Vec<u8>;
+}

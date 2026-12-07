@@ -1,0 +1,495 @@
+//! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
+
+use crate::engine::TermEvent;
+use crate::grid::{Color, Grid, Pen};
+use crate::parser::{Params, Perform};
+use crate::width::{is_wide, is_zero_width};
+
+/// 未被取走的应答最多缓冲这么多字节；放不下的应答整条丢弃。
+const MAX_REPLY_BYTES: usize = 4096;
+
+#[derive(Clone, Copy)]
+struct SavedCursor {
+    x: u16,
+    y: u16,
+    pen: Pen,
+    wrap_pending: bool,
+}
+
+pub(crate) struct Screen {
+    pub grid: Grid,
+    pub x: u16,
+    pub y: u16,
+    pub cursor_visible: bool,
+    pub app_cursor: bool,
+    pub bracketed_paste: bool,
+    pub replies: Vec<u8>,
+    pub events: Vec<TermEvent>,
+    pub dirty: Vec<bool>,
+    wrap_pending: bool,
+    pen: Pen,
+    saved: SavedCursor,
+    scroll_top: u16,
+    scroll_bottom: u16,
+}
+
+impl Screen {
+    pub fn new(cols: u16, rows: u16) -> Screen {
+        Screen {
+            grid: Grid::new(cols, rows),
+            x: 0,
+            y: 0,
+            cursor_visible: true,
+            app_cursor: false,
+            bracketed_paste: false,
+            replies: Vec::new(),
+            events: Vec::new(),
+            dirty: vec![true; rows as usize],
+            wrap_pending: false,
+            pen: Pen::DEFAULT,
+            saved: SavedCursor {
+                x: 0,
+                y: 0,
+                pen: Pen::DEFAULT,
+                wrap_pending: false,
+            },
+            scroll_top: 0,
+            scroll_bottom: rows - 1,
+        }
+    }
+
+    fn cols(&self) -> u16 {
+        self.grid.cols()
+    }
+
+    fn rows(&self) -> u16 {
+        self.grid.rows()
+    }
+
+    fn mark(&mut self, y: u16) {
+        if let Some(d) = self.dirty.get_mut(y as usize) {
+            *d = true;
+        }
+    }
+
+    fn mark_rows(&mut self, top: u16, bottom: u16) {
+        for y in top..=bottom {
+            self.mark(y);
+        }
+    }
+
+    fn mark_all(&mut self) {
+        self.dirty.iter_mut().for_each(|d| *d = true);
+    }
+
+    fn move_to(&mut self, x: u16, y: u16) {
+        self.mark(self.y);
+        self.x = x.min(self.cols() - 1);
+        self.y = y.min(self.rows() - 1);
+        self.wrap_pending = false;
+        self.mark(self.y);
+    }
+
+    /// 把 [top, scroll_bottom] 上滚 n 行（LF、SU、DL 共用）。
+    fn scroll_up(&mut self, top: u16, n: u16) {
+        let bottom = self.scroll_bottom;
+        self.grid.scroll_up(top, bottom, n, self.pen);
+        self.mark_rows(top, bottom);
+    }
+
+    /// 把 [top, scroll_bottom] 下滚 n 行（RI、SD、IL 共用）。
+    fn scroll_down(&mut self, top: u16, n: u16) {
+        let bottom = self.scroll_bottom;
+        self.grid.scroll_down(top, bottom, n, self.pen);
+        self.mark_rows(top, bottom);
+    }
+
+    fn linefeed(&mut self) {
+        self.wrap_pending = false;
+        if self.y == self.scroll_bottom {
+            self.scroll_up(self.scroll_top, 1);
+        } else if self.y < self.rows() - 1 {
+            self.move_to(self.x, self.y + 1);
+        }
+    }
+
+    fn reverse_index(&mut self) {
+        self.wrap_pending = false;
+        if self.y == self.scroll_top {
+            self.scroll_down(self.scroll_top, 1);
+        } else if self.y > 0 {
+            self.move_to(self.x, self.y - 1);
+        }
+    }
+
+    fn in_scroll_region(&self) -> bool {
+        (self.scroll_top..=self.scroll_bottom).contains(&self.y)
+    }
+
+    /// IL：在光标行插入 n 个空行；光标回到行首（DEC STD 070，xterm 同）。
+    fn insert_lines(&mut self, n: u16) {
+        if self.in_scroll_region() {
+            self.scroll_down(self.y, n);
+            self.move_to(0, self.y);
+        }
+    }
+
+    /// DL：删除光标行起的 n 行；光标回到行首。
+    fn delete_lines(&mut self, n: u16) {
+        if self.in_scroll_region() {
+            self.scroll_up(self.y, n);
+            self.move_to(0, self.y);
+        }
+    }
+
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        if self.y >= rows {
+            let n = self.y - rows + 1;
+            let bottom = self.rows() - 1;
+            self.grid.scroll_up(0, bottom, n, Pen::DEFAULT);
+            self.y -= n;
+        }
+        self.grid.resize(cols, rows);
+        self.x = self.x.min(cols - 1);
+        self.scroll_top = 0;
+        self.scroll_bottom = rows - 1;
+        self.wrap_pending = false;
+        self.dirty = vec![true; rows as usize];
+    }
+
+    fn reset(&mut self) {
+        let (cols, rows) = (self.cols(), self.rows());
+        let replies = std::mem::take(&mut self.replies);
+        let events = std::mem::take(&mut self.events);
+        *self = Screen {
+            replies,
+            events,
+            ..Screen::new(cols, rows)
+        };
+    }
+
+    fn reply(&mut self, bytes: &[u8]) {
+        if self.replies.len() + bytes.len() <= MAX_REPLY_BYTES {
+            self.replies.extend_from_slice(bytes);
+        }
+    }
+
+    /// 待取走的事件里至多一个 Bell、一个 Title（后到的标题替换先到的）。
+    fn push_event(&mut self, ev: TermEvent) {
+        match ev {
+            TermEvent::Bell if self.events.contains(&TermEvent::Bell) => return,
+            TermEvent::Bell => {}
+            TermEvent::Title(_) => self.events.retain(|e| !matches!(e, TermEvent::Title(_))),
+        }
+        self.events.push(ev);
+    }
+
+    fn erase_display(&mut self, mode: u16) {
+        let (x, y, pen, cols, rows) = (self.x, self.y, self.pen, self.cols(), self.rows());
+        match mode {
+            0 => {
+                self.grid.erase(y, x, cols, pen);
+                for r in y + 1..rows {
+                    self.grid.erase(r, 0, cols, pen);
+                }
+            }
+            1 => {
+                for r in 0..y {
+                    self.grid.erase(r, 0, cols, pen);
+                }
+                self.grid.erase(y, 0, x + 1, pen);
+            }
+            2 | 3 => {
+                for r in 0..rows {
+                    self.grid.erase(r, 0, cols, pen);
+                }
+            }
+            _ => return,
+        }
+        self.mark_all();
+    }
+
+    fn erase_line(&mut self, mode: u16) {
+        let (x, y, pen, cols) = (self.x, self.y, self.pen, self.cols());
+        match mode {
+            0 => self.grid.erase(y, x, cols, pen),
+            1 => self.grid.erase(y, 0, x + 1, pen),
+            2 => self.grid.erase(y, 0, cols, pen),
+            _ => return,
+        }
+        self.mark(y);
+    }
+
+    /// 光标左侧最近写入的 cell：零宽码点并入它的字素簇。行首且没有待折行时没有这样的 cell。
+    fn prev_cell(&self) -> Option<(u16, u16)> {
+        if self.wrap_pending {
+            Some((self.x, self.y))
+        } else if self.x > 0 {
+            Some((self.x - 1, self.y))
+        } else {
+            None
+        }
+    }
+
+    /// 把码点并入前一个 cell 的字素簇；没有前一个 cell 或超过长度上限时丢弃。
+    fn attach(&mut self, c: char) {
+        if let Some((x, y)) = self.prev_cell()
+            && self.grid.append(x, y, c)
+        {
+            self.mark(y);
+        }
+    }
+
+    fn sgr(&mut self, params: &Params) {
+        if params.is_empty() {
+            self.pen = Pen::DEFAULT;
+            return;
+        }
+        let mut groups = params.groups();
+        while let Some(group) = groups.next() {
+            let p = group[0];
+            if group.len() > 1 {
+                // 冒号写法：整组一起解释；不支持的组（4:x、58:…）整组忽略。
+                if let (38 | 48, Some(color)) = (p, colon_color(&group[1..])) {
+                    self.set_color(p, color);
+                }
+                continue;
+            }
+            match p {
+                0 => self.pen = Pen::DEFAULT,
+                1 => self.pen.attrs.bold = true,
+                22 => self.pen.attrs.bold = false,
+                7 => self.pen.attrs.inverse = true,
+                27 => self.pen.attrs.inverse = false,
+                30..=37 => self.pen.fg = Color::Indexed((p - 30) as u8),
+                39 => self.pen.fg = Color::Default,
+                40..=47 => self.pen.bg = Color::Indexed((p - 40) as u8),
+                49 => self.pen.bg = Color::Default,
+                90..=97 => self.pen.fg = Color::Indexed((p - 90 + 8) as u8),
+                100..=107 => self.pen.bg = Color::Indexed((p - 100 + 8) as u8),
+                // 分号写法：38 / 48 / 58 吃掉后面属于自己的参数；58（下划线颜色）解析后忽略。
+                38 | 48 | 58 => {
+                    if let Some(color) = semicolon_color(&mut groups) {
+                        self.set_color(p, color);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn set_color(&mut self, selector: u16, color: Color) {
+        match selector {
+            38 => self.pen.fg = color,
+            48 => self.pen.bg = color,
+            _ => {}
+        }
+    }
+}
+
+fn channel(v: u16) -> u8 {
+    v.min(255) as u8
+}
+
+/// `38:5:n`、`38:2:r:g:b`、`38:2:<色彩空间>:r:g:b` 里主参数之后的部分。
+fn colon_color(sub: &[u16]) -> Option<Color> {
+    match *sub {
+        [5, n, ..] => Some(Color::Indexed(channel(n))),
+        [2, r, g, b] | [2, _, r, g, b, ..] => Some(Color::Rgb(channel(r), channel(g), channel(b))),
+        _ => None,
+    }
+}
+
+/// `38;5;n` 与 `38;2;r;g;b`：从后续的组里取参数。类型不认识时只吃掉类型那一组，
+/// 参数不全时吃到序列结束；取走的参数不会再被当成别的 SGR。
+fn semicolon_color<'a>(groups: &mut impl Iterator<Item = &'a [u16]>) -> Option<Color> {
+    let mut single = || match groups.next() {
+        Some(&[v]) => Some(v),
+        _ => None,
+    };
+    match single()? {
+        5 => Some(Color::Indexed(channel(single()?))),
+        2 => {
+            let (r, g, b) = (single()?, single()?, single()?);
+            Some(Color::Rgb(channel(r), channel(g), channel(b)))
+        }
+        _ => None,
+    }
+}
+
+impl Perform for Screen {
+    fn print(&mut self, c: char) {
+        // P0a 的字素簇规则（不是完整的 UAX #29）：零宽码点并入前一个 cell，光标不动。
+        // ZWJ 之后的码点仍按自己的宽度另占 cell（wcwidth 兼容，docs/01 第 6 节）。
+        if is_zero_width(c) {
+            self.attach(c);
+            return;
+        }
+        let wide = is_wide(c);
+        let cols = self.cols();
+        if wide && cols < 2 {
+            return;
+        }
+        if self.wrap_pending {
+            self.x = 0;
+            self.linefeed();
+        }
+        if wide && self.x == cols - 1 {
+            let (x, y, pen) = (self.x, self.y, self.pen);
+            self.grid.erase(y, x, x + 1, pen);
+            self.mark(y);
+            self.x = 0;
+            self.linefeed();
+        }
+        let (x, y) = (self.x, self.y);
+        self.grid.put(x, y, c, self.pen, wide);
+        self.mark(y);
+        let advance = if wide { 2 } else { 1 };
+        if x + advance >= cols {
+            self.x = cols - 1;
+            self.wrap_pending = true;
+        } else {
+            self.x = x + advance;
+        }
+    }
+
+    fn execute(&mut self, byte: u8) {
+        match byte {
+            0x07 => self.push_event(TermEvent::Bell),
+            0x08 => {
+                if self.x > 0 {
+                    self.move_to(self.x - 1, self.y);
+                } else {
+                    self.wrap_pending = false;
+                }
+            }
+            0x09 => {
+                let next = (self.x / 8 + 1).saturating_mul(8);
+                self.move_to(next, self.y);
+            }
+            0x0A..=0x0C => self.linefeed(),
+            0x0D => self.move_to(0, self.y),
+            _ => {}
+        }
+    }
+
+    fn csi_dispatch(
+        &mut self,
+        params: &Params,
+        private: Option<u8>,
+        intermediates: &[u8],
+        action: u8,
+    ) {
+        if !intermediates.is_empty() {
+            return;
+        }
+        let arg = |i: usize, default: u16| params.main(i).filter(|&v| v != 0).unwrap_or(default);
+        let raw = |i: usize| params.main(i).unwrap_or(0);
+        let (x, y) = (self.x, self.y);
+        match (private, action) {
+            (None, b'A') => self.move_to(x, y.saturating_sub(arg(0, 1))),
+            (None, b'B') => self.move_to(x, y.saturating_add(arg(0, 1))),
+            (None, b'C') => self.move_to(x.saturating_add(arg(0, 1)), y),
+            (None, b'D') => self.move_to(x.saturating_sub(arg(0, 1)), y),
+            (None, b'G') => self.move_to(arg(0, 1) - 1, y),
+            (None, b'd') => self.move_to(x, arg(0, 1) - 1),
+            (None, b'H') | (None, b'f') => self.move_to(arg(1, 1) - 1, arg(0, 1) - 1),
+            (None, b'J') => self.erase_display(raw(0)),
+            (None, b'K') => self.erase_line(raw(0)),
+            (None, b'X') => {
+                self.grid.erase(y, x, x.saturating_add(arg(0, 1)), self.pen);
+                self.mark(y);
+            }
+            (None, b'@') => {
+                self.grid.insert_blanks(x, y, arg(0, 1), self.pen);
+                self.mark(y);
+            }
+            (None, b'P') => {
+                self.grid.delete_chars(x, y, arg(0, 1), self.pen);
+                self.mark(y);
+            }
+            (None, b'L') => self.insert_lines(arg(0, 1)),
+            (None, b'M') => self.delete_lines(arg(0, 1)),
+            (None, b'S') => self.scroll_up(self.scroll_top, arg(0, 1)),
+            (None, b'T') => self.scroll_down(self.scroll_top, arg(0, 1)),
+            (None, b'r') => {
+                let rows = self.rows();
+                let top = arg(0, 1) - 1;
+                let bottom = arg(1, rows).min(rows) - 1;
+                if top < bottom {
+                    self.scroll_top = top;
+                    self.scroll_bottom = bottom;
+                    self.move_to(0, 0);
+                }
+            }
+            (None, b'm') => self.sgr(params),
+            (None, b'n') => match raw(0) {
+                5 => self.reply(b"\x1b[0n"),
+                6 => self.reply(format!("\x1b[{};{}R", y + 1, x + 1).as_bytes()),
+                _ => {}
+            },
+            (None, b'c') if raw(0) == 0 => self.reply(b"\x1b[?62;22c"),
+            (Some(b'>'), b'c') if raw(0) == 0 => self.reply(b"\x1b[>0;0;0c"),
+            (Some(b'?'), b'h') | (Some(b'?'), b'l') => {
+                let on = action == b'h';
+                for group in params.groups() {
+                    match group[0] {
+                        1 => self.app_cursor = on,
+                        25 => {
+                            self.cursor_visible = on;
+                            self.mark(y);
+                        }
+                        2004 => self.bracketed_paste = on,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+        if !intermediates.is_empty() {
+            return;
+        }
+        match byte {
+            b'7' => {
+                self.saved = SavedCursor {
+                    x: self.x,
+                    y: self.y,
+                    pen: self.pen,
+                    wrap_pending: self.wrap_pending,
+                };
+            }
+            b'8' => {
+                let saved = self.saved;
+                self.pen = saved.pen;
+                self.move_to(saved.x, saved.y);
+                // 待折行状态只在光标仍落在最后一列时才有意义（resize 之后可能不在了）。
+                self.wrap_pending = saved.wrap_pending && self.x == self.cols() - 1;
+            }
+            b'M' => self.reverse_index(),
+            b'D' => self.linefeed(),
+            b'E' => {
+                self.move_to(0, self.y);
+                self.linefeed();
+            }
+            b'c' => {
+                self.reset();
+                self.mark_all();
+            }
+            _ => {}
+        }
+    }
+
+    fn osc_dispatch(&mut self, data: &[u8]) {
+        let s = String::from_utf8_lossy(data);
+        if let Some((code, rest)) = s.split_once(';')
+            && (code == "0" || code == "2")
+        {
+            // 标题来自不可信输出：控制字符（C0、DEL、C1）一律剥掉。
+            let title = rest.chars().filter(|c| !c.is_control()).collect();
+            self.push_event(TermEvent::Title(title));
+        }
+    }
+}
