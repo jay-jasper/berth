@@ -127,7 +127,8 @@ impl Cell {
 pub(crate) struct Grid {
     cols: u16,
     rows: u16,
-    cells: Vec<Cell>,
+    /// 按行存：滚动只移动行（指针），不搬运 cell（`yes` 之类的大量输出每行都要滚一次）。
+    lines: Vec<Vec<Cell>>,
 }
 
 impl Grid {
@@ -136,7 +137,7 @@ impl Grid {
         Grid {
             cols,
             rows,
-            cells: vec![Cell::BLANK; cols as usize * rows as usize],
+            lines: vec![vec![Cell::BLANK; cols as usize]; rows as usize],
         }
     }
 
@@ -148,26 +149,26 @@ impl Grid {
         self.rows
     }
 
-    fn index(&self, x: u16, y: u16) -> usize {
+    fn check(&self, x: u16, y: u16) {
         assert!(
             x < self.cols && y < self.rows,
             "cell ({x},{y}) out of bounds"
         );
-        y as usize * self.cols as usize + x as usize
     }
 
     pub fn cell(&self, x: u16, y: u16) -> &Cell {
-        &self.cells[self.index(x, y)]
+        self.check(x, y);
+        &self.lines[y as usize][x as usize]
     }
 
     fn cell_mut(&mut self, x: u16, y: u16) -> &mut Cell {
-        let i = self.index(x, y);
-        &mut self.cells[i]
+        self.check(x, y);
+        &mut self.lines[y as usize][x as usize]
     }
 
     pub fn row(&self, y: u16) -> &[Cell] {
-        let start = self.index(0, y);
-        &self.cells[start..start + self.cols as usize]
+        self.check(0, y);
+        &self.lines[y as usize]
     }
 
     /// 一行的可见文本：宽字符尾部占位的文本为空，行尾空白被裁掉。
@@ -273,10 +274,10 @@ impl Grid {
     pub fn insert_blanks(&mut self, x: u16, y: u16, n: u16, pen: Pen) {
         let n = n.min(self.cols - x) as usize;
         self.split_wide(x, y);
-        let start = self.index(x, y);
-        let end = self.index(0, y) + self.cols as usize;
-        self.cells[start..end].rotate_right(n);
-        for c in &mut self.cells[start..start + n] {
+        self.check(x, y);
+        let line = &mut self.lines[y as usize][x as usize..];
+        line.rotate_right(n);
+        for c in &mut line[..n] {
             *c = Cell::erased(pen);
         }
         self.repair_row(y);
@@ -285,10 +286,11 @@ impl Grid {
     /// DCH：删除 (x, y) 起的 n 个 cell，右侧内容左移，行尾补空白。
     pub fn delete_chars(&mut self, x: u16, y: u16, n: u16, pen: Pen) {
         let n = n.min(self.cols - x) as usize;
-        let start = self.index(x, y);
-        let end = self.index(0, y) + self.cols as usize;
-        self.cells[start..end].rotate_left(n);
-        for c in &mut self.cells[end - n..end] {
+        self.check(x, y);
+        let line = &mut self.lines[y as usize][x as usize..];
+        line.rotate_left(n);
+        let len = line.len();
+        for c in &mut line[len - n..] {
             *c = Cell::erased(pen);
         }
         self.repair_row(y);
@@ -296,40 +298,35 @@ impl Grid {
 
     /// 在 [top, bottom] 行区域内上滚 n 行，底部补空白行。
     pub fn scroll_up(&mut self, top: u16, bottom: u16, n: u16, pen: Pen) {
-        let cols = self.cols as usize;
-        let start = top as usize * cols;
-        let end = (bottom as usize + 1) * cols;
-        let shift = (n as usize * cols).min(end - start);
-        self.cells[start..end].rotate_left(shift);
-        for c in &mut self.cells[end - shift..end] {
-            *c = Cell::erased(pen);
+        let region = &mut self.lines[top as usize..=bottom as usize];
+        let shift = (n as usize).min(region.len());
+        region.rotate_left(shift);
+        let len = region.len();
+        for line in &mut region[len - shift..] {
+            line.fill(Cell::erased(pen));
         }
     }
 
     /// 在 [top, bottom] 行区域内下滚 n 行，顶部补空白行。
     pub fn scroll_down(&mut self, top: u16, bottom: u16, n: u16, pen: Pen) {
-        let cols = self.cols as usize;
-        let start = top as usize * cols;
-        let end = (bottom as usize + 1) * cols;
-        let shift = (n as usize * cols).min(end - start);
-        self.cells[start..end].rotate_right(shift);
-        for c in &mut self.cells[start..start + shift] {
-            *c = Cell::erased(pen);
+        let region = &mut self.lines[top as usize..=bottom as usize];
+        let shift = (n as usize).min(region.len());
+        region.rotate_right(shift);
+        for line in &mut region[..shift] {
+            line.fill(Cell::erased(pen));
         }
     }
 
     /// 改变尺寸，保留左上角内容（P0a 不重排，重排见 docs/01 第 5 节）。
     pub fn resize(&mut self, cols: u16, rows: u16) {
         assert!(cols > 0 && rows > 0, "grid must be at least 1x1");
-        let mut cells = vec![Cell::BLANK; cols as usize * rows as usize];
-        for y in 0..rows.min(self.rows) {
-            for x in 0..cols.min(self.cols) {
-                cells[y as usize * cols as usize + x as usize] = *self.cell(x, y);
-            }
+        self.lines
+            .resize(rows as usize, vec![Cell::BLANK; self.cols as usize]);
+        for line in &mut self.lines {
+            line.resize(cols as usize, Cell::BLANK);
         }
         self.cols = cols;
         self.rows = rows;
-        self.cells = cells;
         for y in 0..rows {
             self.repair_row(y);
         }

@@ -55,3 +55,21 @@ fn a_second_key_before_the_frame_keeps_the_first() {
         Some(Duration::from_millis(5))
     );
 }
+
+#[test]
+fn output_long_after_the_key_is_not_an_echo() {
+    // `sleep 10` 后回车：10 秒后才有输出，那是命令的结果，不是按键的回显。
+    let t0 = Instant::now();
+    let mut k = KeyToPresent::new();
+    k.pressed(t0);
+    k.output_arrived_at(t0 + Duration::from_secs(10));
+    assert_eq!(k.presented(t0 + Duration::from_secs(10)), None);
+    // 之后新的按键照常计时。
+    let t1 = t0 + Duration::from_secs(11);
+    k.pressed(t1);
+    k.output_arrived_at(t1 + Duration::from_millis(5));
+    assert_eq!(
+        k.presented(t1 + Duration::from_millis(8)),
+        Some(Duration::from_millis(8))
+    );
+}
