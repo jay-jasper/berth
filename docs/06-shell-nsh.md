@@ -76,21 +76,21 @@ impl NativeComponent for TermSurface {
 | 环节 | macOS（AppKit） | Windows（Win32 + Direct2D） | Linux（GTK 4.14+） |
 |---|---|---|---|
 | 嵌入自定义视图 | **已确认** | **已确认**（子 HWND / DComp visual / Direct2D 三种） | **已确认**（`gtk::Widget`） |
-| wgpu surface | **已确认**：CAMetalLayer → `CoreAnimationLayer` | **已确认**（机制）：子 HWND → Win32 句柄建 DX12 surface；DComp 路线 `CompositionVisual`（仅 DX12） | **不支持直连**：GTK4 不给控件原生窗口。P0–P1 用离屏 + 回读纹理；P2 评估 dmabuf 与 `GtkGLArea`（**待验证**，[05](05-renderer.md) 第 6 节） |
+| wgpu surface | **已确认**：CAMetalLayer → `CoreAnimationLayer` | **已确认**（机制）：子 HWND → Win32 句柄建 DX12 surface；DComp 路线 `CompositionVisual`（仅 DX12） | **不支持直连**：GTK4 不给控件原生窗口。P0–P1 用离屏 + 回读纹理；P2 评估 dmabuf 与 `GtkGLArea`（P2 评估，[05](05-renderer.md) 第 6 节） |
 | 键盘焦点 | **已确认**：视图成为 first responder 后，nsh 对非 nsh 的 first responder 不生成自己的 KeyEvent | **已确认**（机制）：子 HWND 拿到 Win32 焦点后 `WM_KEYDOWN` 直接分发给它；nsh 消息循环只做 `TranslateMessage`/`DispatchMessageW`（`surface.rs`） | **已确认**：控件 focusable + `grab_focus`；焦点不是 `NshView` 时 nsh 视为 editing |
 | 外壳快捷键 | **已确认**：nsh 本地事件监听先跑快捷键表，命中就吃掉键 | **已确认**（v0.8.1 源码）：nsh 的表在它自己窗口的按键处理里匹配（`keymap.rs`），子 HWND 有焦点时看不到按键；终端视图必须自己做第一道分发 | **已确认**：窗口级 `ShortcutController`，capture 阶段先于焦点控件；焦点在托管控件上时只有 `in_text` 绑定会触发 |
-| 组合输入时让路（类似 hasMarkedText） | **已确认**：第一响应者遵循 NSTextInputClient 且 `hasMarkedText` 为真时整张表跳过（`keymap.rs` 的 `composing()`），注释举例就是终端 | **不需要**（子 HWND 路线）：按键不经过 nsh；nsh 自己只对 `VK_PROCESSKEY` 跳过打字类绑定 | **不支持**：`keymap.rs` 没有预编辑检查；组合期间带修饰键的 `in_text` 绑定仍可能触发 |
-| IME | **已确认**：自研 NSTextInputClient | **待验证**：子 HWND 自己处理 IMM32，P4 换 TSF。draw 与 DComp 路线的 trait 只有滚轮和指针回调，没有键盘和 IME：**不支持** | **已确认**（机制）：挂 `GtkIMMulticontext`，由 GTK 处理 text-input-v3（Wayland）与 IBus/Fcitx5 模块（X11）；实际效果待 spike |
-| 层级 | **待验证**：nsh 弹层能否盖在 Metal 视图上 | **已确认限制（airspace）**：子 HWND 盖在 nsh 画的所有内容上方，nsh 画在它上面的内容被挡住（文档原文）；DComp visual 路线没有这个问题 | **已确认**：纹理在 GTK 渲染树里，正常叠放 |
-| DPI 与帧节奏 | **已确认**：`backingScaleFactor`、`NSView.displayLink` | **待验证**：Per-Monitor V2 取决于 nsh 宿主清单；子窗口 `WM_DPICHANGED_AFTERPARENT` | **已确认**（API）：`gdk_surface_get_scale`、`add_tick_callback` |
-| 无障碍 | **待验证**：自研视图报告 AXTextArea | **待验证**：子 HWND 响应 `WM_GETOBJECT`；nsh 的 UIA 树是否串入子窗口待查 | **已确认**（API）：`GtkAccessible` + `GtkAccessibleText`（4.14） |
-| 副窗口挂组件 | **待验证** | **待验证**：文档说组件移到另一窗口时 `visual()` 会用新窗口设备再调一次 | **待验证** |
+| 组合输入时让路（类似 hasMarkedText） | **已确认**：第一响应者遵循 NSTextInputClient 且 `hasMarkedText` 为真时整张表跳过（`keymap.rs` 的 `composing()`），注释举例就是终端 | **不需要**（子 HWND 路线）：按键不经过 nsh；nsh 自己只对 `VK_PROCESSKEY` 跳过打字类绑定 | **不支持**（nsh 侧）：`keymap.rs` 没有预编辑检查。Berth 不受影响：快捷键不注册给 nsh，由画布第一道分发处理，有预编辑时跳过 |
+| IME | **已确认**（P0a 真机：拼音、emoji 面板）：自研 NSTextInputClient | **已实现、未验证**：子 HWND 自己处理 IMM32（P0a 最小实现，CI 只证明编译；效果待虚拟机 / P0b），P4 换 TSF。draw 与 DComp 路线的 trait 只有滚轮和指针回调，没有键盘和 IME：**不支持** | **已确认**（机制）：挂 `GtkIMMulticontext`，由 GTK 处理 text-input-v3（Wayland）与 IBus/Fcitx5 模块（X11）；P0a 已实现，效果待虚拟机 / P0b |
+| 层级 | **未验证，S1b**：P0a 没有弹层 | **已确认限制（airspace）**：子 HWND 盖在 nsh 画的所有内容上方，nsh 画在它上面的内容被挡住（文档原文）；DComp visual 路线没有这个问题 | **已确认**：纹理在 GTK 渲染树里，正常叠放 |
+| DPI 与帧节奏 | **已确认**：`backingScaleFactor`、`NSView.displayLink` | **待 P0b**（P0a 虚拟机检查未做）：Per-Monitor V2 取决于 nsh 宿主清单；子窗口 `WM_DPICHANGED_AFTERPARENT` | **已确认**（API）：`gdk_surface_get_scale`、`add_tick_callback` |
+| 无障碍 | **已确认**（P0a 真机）：自研视图报告 AXTextArea，VoiceOver 读出当前行 | **待 P0b**（推迟到 P1）：子 HWND 响应 `WM_GETOBJECT`；nsh 的 UIA 树是否串入子窗口待查 | **已确认**（API）：`GtkAccessible` + `GtkAccessibleText`（4.14） |
+| 副窗口挂组件 | **未验证，S1b** | **未验证，S1b**：文档说组件移到另一窗口时 `visual()` 会用新窗口设备再调一次 | **未验证，S1b** |
 
 ### 3.1 结论
 
 **「nsh 做跨平台外壳」成立，但三个平台的确定性不同：**
 
-- macOS：嵌入、焦点、IME 让路都已确认；待验证项是 live resize、弹层层级、无障碍、副窗口。
+- macOS：嵌入、焦点、IME、live resize、无障碍都已在 P0a 真机确认（[spike-report](spike-report.md)）；弹层层级与副窗口在 S1b 验证。
 - Windows：**嵌入已确认**，v1 用子 HWND，它自己收键盘和 IME；代价是 airspace。长期方案是给上游提 PR，让 DComp visual 组件也能收到键盘、IME 与 UIA，消除 airspace。
 - Linux：**嵌 GtkWidget 已确认**，IME 走 GTK 稳；缺口是 wgpu 画面怎么交给 GTK（先用回读，dmabuf 与 `GtkGLArea` 在 P2 评估）和 nsh 没有组合输入让路。
 - 许可证已核对为 Apache-2.0（第 1 节），不再是前提条件。

@@ -1,6 +1,6 @@
 # P0a spike 报告
 
-状态：草稿。G1 一节由计划 2 Task 8 定稿；其余小节由计划 4 补齐。状态只用「已确认」「不支持」「待 P0b」，尚未检查的项写「待人工检查」（规格 2.8）。
+状态：P0a 定稿（2026-12-07，计划 4 Task 9）。状态只用「已确认」「不支持」「待 P0b」；还没做的检查写「未做」并注明原因，不写结论（规格 2.8）。Windows / Linux 的虚拟机检查（计划 2 Task 8）与 agent 信号调研（计划 1 Task 10）尚未进行，所以 G2 出口标准第 2、4 条未满足，见文末「P0a 剩余项」。
 
 ## G1：三平台嵌入
 
@@ -101,4 +101,81 @@ CI 运行 [47774424340](https://github.com/jay-jasper/berth/actions/runs/4777442
 - Linux 的 `post_ui` 原本用 `MainContext::invoke`，在主线程上会当场执行闭包，画帧时 post 的闭包因此在注册表被借用时运行（CI 冒烟 panic）；三个平台现在都推迟到下一轮事件循环。
 - 5 次从终端启动 release 构建中有 1 次，窗口建好了却始终没被放到屏幕上（主线程空闲，`activate` 也无效），之后 4 次没有复现。打包成 .app 后复核。
 - `Session::shutdown` 原本发完结束请求就断开连接，持有进程交不出退出码，会等 10 分钟才退出；改为保留连接到 `Session` 被丢弃。
+
+## 待验证项结论（G2 第 5 条）
+
+依据：计划 1–4 的 CI（最近一次全绿 [47793085361](https://github.com/jay-jasper/berth/actions/runs/47793085361)）、计划 1–3 的整体审查、macOS 真机检查与上节验收。docs/06 第 3 节的状态表已按此更新。
+
+| 项（docs/06 第 3 节 / docs/12 第 2 节） | macOS | Windows | Linux |
+|---|---|---|---|
+| 嵌入自定义视图 | 已确认 | 已确认（CI 冒烟：子 HWND 上屏） | 已确认（CI 冒烟：GtkWidget + 回读上屏） |
+| wgpu 出图；无 GPU 时软件后端 | 已确认（Metal） | 已确认（CI：DX12 WARP） | 已确认（CI：GL llvmpipe） |
+| 焦点、按键第一道分发、外壳快捷键 | 已确认 | 未做（虚拟机检查暂缓） | 未做（同左） |
+| 组合输入时外壳快捷键不触发 | 已确认（画布自己的第一道分发在组合中跳过） | 未做；实现与 macOS 相同（`WM_IME_STARTCOMPOSITION` 到 `ENDCOMPOSITION` 之间跳过） | 未做；不依赖 nsh 的 `ShortcutController`（快捷键不注册给 nsh），画布在有预编辑时跳过 |
+| 输入法 | 已确认（拼音、emoji 面板；双拼、日文未测） | 未做；IMM32 最小实现，CI 只证明编译。TSF 在 P4 | 未做；`GtkIMMulticontext` 最小实现，CI 只证明编译。XIM 不做 |
+| live resize 不拉伸、不闪黑 | 已确认 | 未做 | 未做 |
+| DPI / 倍率切换 | 已确认（Retina ↔ 1x） | 未做（Per-Monitor V2 待虚拟机与 P0b） | 未做（分数缩放待虚拟机） |
+| 空闲 0 帧；大量输出跟得上 | 已确认（空闲 CPU 0.0%；20 万行修复后不卡） | 待 P0b | 待 P0b |
+| 按键到帧提交 | 未达标：p99 10.9–14.4 ms（目标 8 ms），p50 5.5–6.0 ms | 待 P0b | 待 P0b（回读耗时同） |
+| 无障碍（读出当前行） | 已确认（VoiceOver） | 未做（P1） | 未做（P1） |
+| nsh 弹层层级；副窗口挂终端 | 未验证，S1b（P0a 没有弹层与副窗口） | 同左；airspace 是已知限制 | 同左 |
+| `berth-pty`：客户端退出后 shell 存活、重连补回输出 | 已确认（真机 + CI） | 已确认（CI：`survival.rs` 与 berth-session 集成测试，cmd） | 已确认（CI：bash / sh） |
+| 重放历史时不重复应答终端查询 | 已确认（CI，`reconnect_replays_without_answering_again`） | 未做：该测试只在 Unix 上编译（cmd 没有可用的查询序列）；持有进程层面的重连与补发字节在 CI 上已确认（`survival.rs`） | 已确认（CI） |
+| 托管 runner 能否跑 Metal（规格 2.9） | 已确认：macos-15 拿到 Apple Paravirtual device | — | — |
+| Windows 持有进程脱离客户端的 Job Object（规格 2.8） | — | 未做：CI 上 `spawn_holder` 正常、会话测试通过，但没有在 Windows Terminal / VS Code 宿主下观察。S1 改由 daemon 拉起持有进程，绕开这个问题 | — |
+| 关闭 pane 后 OpenConsole 是否残留（规格 2.9） | — | 未做：CI 只观察到 `cmd.exe` 在 `ClosePseudoConsole` 后不退出（已用 3 秒宽限 + `TerminateJobObject` 处理），OpenConsole 是否在 Job 里需要在虚拟机里看进程树 | — |
+
+## S1 冻结的接口（G2 第 6 条）
+
+「冻结」指 S1 开始时以下面的形态为准，S1 的规格只做列出的改动；其余改动要另立 ADR。
+
+| 接口 | P0a 的实际形态 | 与设计文档的差异 | S1 打算 |
+|---|---|---|---|
+| `ShellHost`（berth-shell） | 窗口只有主窗口；`apply_layout`、`focus_pane`、`mount_canvas` / `unmount_canvas`、`register_shortcuts`、`set_shortcut_handler`；`NshShellHost` 另有 `with_canvas`、`redraw`；全局 `post_ui`（总是推迟到下一轮事件循环）与 `set_status` | 快捷键表只交给画布的第一道分发，不注册给 nsh（三平台一致的唯一办法）；`open_window`、`show_panel`、`show_popup`、`notify` 是占位 | 保持分发方式；S1b 实现多窗口、弹层、通知。`with_canvas` 闭包里不能再调宿主（注册表借用），S1 改成消息式 API |
+| `CanvasHost` | `set_size`、`frame_sink`、`set_input_handler`、`set_ime_cursor_rect`、`set_accessible_text`、`request_focus`、`raw_shortcut_fallback`、`has_focus`、`native_view` | 新增 `native_view`、`has_focus`；`set_size` 在 nsh 下不驱动尺寸（只记录） | 保持；决定是否删 `set_size`（目前只有测试用） |
+| `InputHandler` | `key(&KeyInput)`、`text(&str)`、`preedit(Option<Preedit>)`、`focus(bool)`，都返回「要重画」 | 预编辑只在客户端画，不进 term-core | 保持；S1 加鼠标与滚轮 |
+| `FrameSink` | `request_redraw_callback(FnMut(&mut dyn FrameSink, FrameTiming))`、`request_redraw`、`acquire` / `present`、`presented`、`set_target_size` / `target_size`；`SharedSink` 包装 | 回调多一个 sink 参数（回调里 acquire / present）；不实现 `FrameDelivery`；不接 displayLink，按需出帧 | 保持；S5 接 displayLink / 帧节奏时再扩展 |
+| `FontBackend` | `resolve`、`styled`、`metrics`、`glyph_index`、`fallback_for`、`rasterize`；`FontId` = 字体 × 像素字号；不要求 `Send` | 不塑形（每格只取第一个码点）；样式与字形索引拆成显式方法；DirectWrite 回退用固定清单，fontconfig 只出灰度 | S1 不动；S5 加塑形（rustybuzz）、`MapCharacters`、彩色与合成粗体 |
+| `TermEngine`（term-core） | `feed`、`take_replies`、`resize(cols, rows)`、`snapshot() -> RenderGrid`、`snapshot_row`、`take_delta`、`size`、`encode_key` | 解析器 9 个状态、无 SIMD；`Params` 为 `u16`；不重排；`take_delta` 单消费者、只有脏行与光标；`RenderCell` 只有前景、背景、粗体、反色；网格按行存储（验收中为吞吐改过） | S1 冻结 `feed` / `take_replies` / `snapshot` 的形态；`ScreenDelta` 换成完整的 `DeltaOp`（多客户端）；S4 换 8 字节 `Cell`、重排与 UCD 宽度表（`grid` 模块是私有的，替换不破坏公开 API） |
+| `PtyHolder` 与持有进程协议 v0（berth-pty） | 帧：`ClientHello` / `Hello`、`Input`、`Resize`、`Kill`、`Bye`、`Output { offset }`、`Exited`、`Error`、`Detached`；`RESUME_OLDEST` / `RESUME_LIVE`；`HolderInfo.history_end` 标出重放边界；客户端 `connect` / `connect_with_retry` / `split` / `kill_tree`；`spawn_holder` | `SpawnSpec` 用 `cols/rows`、`env` 为全量，没有 `pane_tag`；没有 `ProcessReaper`；Windows 用 `windows-sys` | 协议 v0 冻结为 S1 的基线，版本协商已就位；S1 由 daemon 拉起持有进程并加 `pane_tag`；加对端身份校验（见下节） |
+| `Session`（berth-session） | `open(cfg, notify)` 先重连后启动；`pump`、`terminal`、`key`、`text`、`resize`、`exit_code`、`reconnected`、`shutdown`（保留连接到丢弃，让持有进程交付 Exited 后立即退出）；`ReplyGate`；`KeyToPresent` / `LatencyStats` | 设计文档没有这一层：P0a 由客户端直接启动持有进程 | 原样搬进 S1 的 daemon，客户端改为经 daemon 访问 |
+
+## 已知问题与 S1 必修
+
+S1 必修：
+
+1. **Windows Named Pipe 的 DACL**：默认权限允许其他本地用户连上读终端输出（规格 2.9）。
+2. **Unix socket 的对端 uid 校验**：`berth-pty` 目前只靠目录权限（计划 1 Global Constraints）。
+3. **ConPTY 关闭后客户端不退出**：`ClosePseudoConsole` 之后 `cmd.exe` 存活，现在靠 3 秒宽限 + `TerminateJobObject`；S1 复核是否主动给客户端发关闭信号，并更新 docs/03 第 5.3 节。
+4. **`setsid` 逃逸**：自己另立会话的后代进程 `kill_tree` 找不到（`pty_unix.rs` 里有一个 `#[ignore]` 测试记录缺口）；S1 用 cgroup / `PR_SET_CHILD_SUBREAPER`（Linux）与环境变量标签（macOS），并定 `ProcessReaper`。
+5. **按键延迟 p99**：macOS 实测 p99 超出 8 ms 目标，S1 先拆分各段耗时。
+
+已知问题（不阻塞 S1）：
+
+- 偶发：从终端启动时窗口建好了但没放到屏幕上（5 次里 1 次）；打包成 .app 后复核。
+- 终端变窄后再变宽，被截掉的内容不恢复（不重排，S4）。
+- 计划 1–3 整体审查推迟的小问题：
+  - GPU `request_device` 失败时直接返回，不尝试下一个后端或软件后端；
+  - `focus_pane` 在 `request_focus` 期间借着注册表；
+  - 回读缓冲在失败状态下 `unmap` 会打一条 wgpu 校验错误；
+  - `SlotRegistry::canvases_mut` 与 `ShortcutTable::style()` 没有调用方；
+  - `nsh/macos.rs` 的 `child_view` 返回 `&'static NSView`；
+  - 每帧每格一次字形缓存键的 `String` 分配；
+  - `sprite()` 先分配画布再判断字符；
+  - 每次缩放变化都新增 face 且不释放，`set_scale` 失败时每帧重试并打日志；
+  - 粗体 CJK 用常规体回退；
+  - 金样容差 0.5% 可能漏掉单个缺字，金样不含粗体、反色与光标，本机尺寸不符会 panic 而像素不符只警告；
+  - sRGB 测试没覆盖清屏色，没有「缺字只光栅化一次」的渲染器级测试。
+- 计划 1–3 的「Windows `VK_PROCESSKEY` 送到处理器」「spike 回显丢掉 Option 组合出的字符」两条，已由计划 4 的输入法与 Option 当 Alt 解决。
+
+## P0a 剩余项
+
+| 项 | 状态 | 原因 |
+|---|---|---|
+| Windows / Linux 虚拟机检查（计划 2 Task 8；G2 第 2 条） | 未做 | 用户决定暂缓 |
+| agent 信号调研、docs/15 矩阵（计划 1 Task 10；G2 第 4 条） | 未做 | 需要人工录制各 agent 的会话 |
+| 录制冒烟（计划 1 Task 9 Step 10） | 未做 | 人工项 |
+| 按键延迟 p99 达标 | 未达标 | 见「S1 必修」第 5 条 |
+
+这些完成之前 P0a 不算通过 G2；S1 可以先按上面的冻结接口开工，虚拟机检查若发现必须改接口的问题，按 ADR 处理。
 
