@@ -17,6 +17,8 @@
 
 生命周期（设计）：首个客户端或 `berth` 命令发现没有 daemon 时拉起它；daemon 不随最后一个客户端退出；用户显式 `berth daemon stop` 或系统关机才结束。
 
+**S1 的实际形态**（[S1 规格](superpowers/specs/2026-12-07-s1-daemon-core-design.md)，`crates/berthd`）：一个 tokio 进程，所有状态由一个 actor 独占；每个 pane 的持有进程由 daemon 拉起（会话 id `berthd-<运行目录哈希>-<PaneId>`，程序先复制到 `<数据目录>/holders/<内容哈希>/` 再启动）；持久层只有 pane 记录（SQLite `panes` 表）；daemon 启动时先取单实例锁，再按记录重连持有进程、重放其缓冲重建屏幕，Unix 上另接管运行目录里同前缀但没有记录的持有进程；连不上的 pane 标为已退出。自动化测试 `daemon_restart_keeps_panes_and_processes` 在三个平台上验证：daemon 被强制结束后重启，pane 与其中的进程都还在。
+
 **daemon 重启保留运行中的进程**（[ADR-0009](decisions/ADR-0009-pty-holder-process.md)）：进程挂在各自的 `berth-pty` 下，daemon 崩溃、升级、被杀都不影响它们；新 daemon 启动后扫描持有进程目录并重新连上。只有 `berth-pty` 退出或机器重启才会丢进程，后者靠布局 + OSC 7577 记录恢复（[02](02-protocols.md)）。
 
 ```mermaid
