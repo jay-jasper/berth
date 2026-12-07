@@ -34,3 +34,6 @@ workspace = true
 [[bin]]
 name = "berth-pty"
 path = "src/main.rs"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_Foundation"] }
