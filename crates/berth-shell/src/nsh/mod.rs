@@ -88,7 +88,8 @@ pub fn run(spec: WindowSpec, setup: impl FnOnce(&NshShellHost) + Send + 'static)
     platform::run(&spec)
 }
 
-/// 任意线程调用：在 UI 线程上执行 `f`。
+/// 任意线程调用：在 UI 线程上执行 `f`。总是推迟到事件循环的下一轮，即使在 UI 线程上调用
+/// 也不当场执行（调用方可能正持有借用）。
 pub fn post_ui(f: Box<dyn FnOnce() + Send>) {
     platform::post_ui(f);
 }

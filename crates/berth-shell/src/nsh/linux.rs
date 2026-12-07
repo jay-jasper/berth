@@ -36,7 +36,9 @@ pub(super) fn run(spec: &WindowSpec) -> ExitCode {
 }
 
 pub(super) fn post_ui(f: Box<dyn FnOnce() + Send>) {
-    glib::MainContext::default().invoke(f);
+    // 不用 `MainContext::invoke`：在主线程上调用时它当场执行 `f`，而调用方可能正借着注册表
+    // （例如画帧时 post 出来的闭包），必须推迟到下一轮事件循环。
+    glib::timeout_add_once(std::time::Duration::ZERO, f);
 }
 
 fn register(components: &Components) {
