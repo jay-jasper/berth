@@ -236,6 +236,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-pty"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "berth-render"
 version = "0.0.0"
 dependencies = [
