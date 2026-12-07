@@ -15,6 +15,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use crate::daemon::{Daemon, ToDaemon};
 use crate::holder_exe;
 use crate::ids::new_instance_id;
+use crate::lock::InstanceLock;
 use crate::paths::Paths;
 use crate::state::State;
 use crate::store::{Store, StoreError};
@@ -47,7 +48,10 @@ pub enum DaemonError {
 
 pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> {
     paths.ensure()?;
+    // 先拿锁：之后才能安全地覆盖旧 socket、连接持有进程。
+    let _lock = InstanceLock::acquire(&paths)?;
     let store = Store::open(&paths.db())?;
+    let records = store.load()?;
     let holder_src = match opts.holder_src {
         Some(p) => Ok(p),
         None => holder_exe::source(),
@@ -70,6 +74,8 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         next_generation: 0,
         pending_recs: HashMap::new(),
     };
+    let mut daemon = daemon;
+    daemon.restore(records);
     let mut actor = tokio::spawn(daemon.run(rx));
     let mut next_conn = 1u64;
     loop {
