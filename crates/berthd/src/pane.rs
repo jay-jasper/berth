@@ -11,7 +11,6 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use berth_pty::client::{HolderEvent, HolderInfo, PtyHolder, spawn_holder};
-use berth_pty::protocol::RESUME_OLDEST;
 use berth_pty::spawn::SpawnSpec;
 use berth_session::gate::ReplyGate;
 use term_core::{TermEngine, TermEvent, Terminal};
@@ -85,12 +84,19 @@ pub struct PaneIo {
 }
 
 impl PaneIo {
+    /// `resume_from`：首次连接用 `RESUME_OLDEST`；断线重连用上次读到的结尾偏移。
     pub fn connect(
         socket: &str,
+        resume_from: u64,
         timeout: Duration,
         events: impl Fn(PaneEvent) + Send + 'static,
     ) -> Result<(HolderInfo, PaneIo), String> {
-        let holder = PtyHolder::connect_with_retry(socket, RESUME_OLDEST, timeout)
+        // Unix：socket 文件不存在就是持有进程不在了，不必重试到超时。
+        #[cfg(unix)]
+        if !Path::new(socket).exists() {
+            return Err(format!("{socket}: no such holder"));
+        }
+        let holder = PtyHolder::connect_with_retry(socket, resume_from, timeout)
             .map_err(|e| e.to_string())?;
         let info = holder.info();
         let (mut output, mut input) = holder.split();
@@ -174,11 +180,21 @@ pub struct PaneTerm {
 }
 
 impl PaneTerm {
-    pub fn new(info: &HolderInfo) -> PaneTerm {
+    fn with_gate(info: &HolderInfo, history_end: u64) -> PaneTerm {
         PaneTerm {
             term: Terminal::new(info.cols.max(1), info.rows.max(1)),
-            gate: ReplyGate::new(info.history_end),
+            gate: ReplyGate::new(history_end),
         }
+    }
+
+    /// 刚由 daemon 拉起的 pane：连上之前 shell 发出的查询从没有终端应答过，全部照常应答。
+    pub fn new_fresh(info: &HolderInfo) -> PaneTerm {
+        PaneTerm::with_gate(info, 0)
+    }
+
+    /// 重连已有的 pane（daemon 重启）：历史里的查询当初已经应答过，重放时不再应答。
+    pub fn new_resumed(info: &HolderInfo) -> PaneTerm {
+        PaneTerm::with_gate(info, info.history_end)
     }
 
     /// 返回要写回 PTY 的应答与终端事件。

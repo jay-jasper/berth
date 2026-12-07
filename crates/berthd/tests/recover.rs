@@ -47,21 +47,6 @@ fn stop(p: &Paths, mut child: Child) {
     let _ = child.wait();
 }
 
-/// 屏幕上最大的 tickN。
-fn max_tick(text: &str) -> Option<u64> {
-    text.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter_map(|w| w.strip_prefix("tick")?.parse().ok())
-        .max()
-}
-
-fn ticker() -> Vec<String> {
-    sh(if cfg!(windows) {
-        "for /l %i in (0,1,100000) do @(echo tick%i & ping -n 1 -w 200 127.0.0.1 >nul)"
-    } else {
-        "i=0; while :; do echo tick$i; i=$((i+1)); sleep 0.2; done"
-    })
-}
-
 #[test]
 fn daemon_restart_keeps_panes_and_processes() {
     let p = paths("restart");
@@ -196,4 +181,36 @@ fn unrecorded_holder_with_our_prefix_is_adopted() {
         out.recv(),
         Ok(berth_pty::client::HolderEvent::Exited(_)) | Err(_)
     ) {}
+}
+
+#[test]
+fn dead_records_do_not_slow_startup() {
+    // 5 条持有进程早已不在的记录：daemon 仍要很快开始服务（CLI 只等 5 秒）。
+    let p = paths("deadrec");
+    p.ensure().unwrap();
+    {
+        let mut store = berthd::store::Store::open(&p.db()).unwrap();
+        for i in 0..5 {
+            store
+                .apply(&berthd::state::Persist::Save(berthd::state::DurablePane {
+                    id: format!("gone000{i}"),
+                    holder: p.holder_id(&format!("gone000{i}")),
+                    argv: vec!["sh".into()],
+                    cwd: "/".into(),
+                    created_unix_ms: 1,
+                }))
+                .unwrap();
+        }
+    }
+    let start = Instant::now();
+    let d = spawn_daemon(&p);
+    let c = connect_retry(&p);
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "startup took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(c.snapshot().panes.iter().filter(|x| !x.alive).count(), 5);
+    drop(c);
+    stop(&p, d);
 }

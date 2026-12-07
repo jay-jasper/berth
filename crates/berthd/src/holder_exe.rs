@@ -3,6 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::paths::fnv1a;
 
@@ -42,13 +43,26 @@ pub fn install(src: &Path, data_dir: &Path) -> io::Result<PathBuf> {
         return Ok(dest);
     }
     std::fs::create_dir_all(&dir)?;
-    let tmp = dir.join(format!(".{}.{}.tmp", exe_name(), std::process::id()));
+    // 同一进程里可能并发安装（两个 NewPane）：临时文件名带计数器，各写各的。
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".{}.{}.{seq}.tmp", exe_name(), std::process::id()));
     std::fs::write(&tmp, &bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::rename(&tmp, &dest)?;
-    Ok(dest)
+    match std::fs::rename(&tmp, &dest) {
+        Ok(()) => Ok(dest),
+        // 别人已经装好了同样的内容（Windows 上目标正在运行时不能覆盖）。
+        Err(_) if std::fs::metadata(&dest).is_ok_and(|m| m.len() == bytes.len() as u64) => {
+            let _ = std::fs::remove_file(&tmp);
+            Ok(dest)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }

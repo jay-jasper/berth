@@ -3,6 +3,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use berth_pty::client::HolderInfo;
+use berth_pty::protocol::RESUME_OLDEST;
 
 use crate::pane::{PaneEvent, PaneIo};
 use crate::paths::Paths;
@@ -70,15 +71,26 @@ pub fn recover(
             ));
         }
     }
+    // 并行重连：每条记录最多等 RECONNECT_TIMEOUT，串行的话失效记录一多启动就很慢。
+    let attempts: Vec<_> = todo
+        .into_iter()
+        .map(|(d, adopted)| {
+            let id = d.id.clone();
+            let (generation, events) = sink(&id);
+            let socket = paths.holder_socket(&id).map_err(|e| e.to_string());
+            let handle = std::thread::spawn(move || {
+                socket.and_then(|s| PaneIo::connect(&s, RESUME_OLDEST, RECONNECT_TIMEOUT, events))
+            });
+            (d, adopted, generation, handle)
+        })
+        .collect();
     let mut out = Vec::new();
-    for (d, adopted) in todo {
+    for (d, adopted, generation, handle) in attempts {
         let id = d.id.clone();
         let mut rec = PaneRec::from_durable(d);
-        let (generation, events) = sink(&id);
-        let live = paths
-            .holder_socket(&id)
-            .map_err(|e| e.to_string())
-            .and_then(|socket| PaneIo::connect(&socket, RECONNECT_TIMEOUT, events));
+        let live = handle
+            .join()
+            .unwrap_or_else(|_| Err("reconnect thread panicked".into()));
         match live {
             Ok((info, io)) => {
                 rec.alive = true;
