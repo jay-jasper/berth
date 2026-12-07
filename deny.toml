@@ -1,0 +1,19 @@
+[graph]
+all-features = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  { crate = "alacritty_terminal", reason = "ADR-0002：终端内核自研" },
+  { crate = "vte", reason = "ADR-0002：终端内核自研" },
+  { crate = "vtparse", reason = "ADR-0002：终端内核自研" },
+  { crate = "wezterm-term", reason = "ADR-0002：终端内核自研" },
+  { crate = "termwiz", reason = "ADR-0002：终端内核自研" },
+  { crate = "libghostty-vt", reason = "ADR-0002：不用 libghostty" },
+  { crate = "ghostty-sys", reason = "ADR-0002：不用 libghostty" },
+  { crate = "portable-pty", reason = "docs/03：PTY 自研" },
+  { crate = "cosmic-text", reason = "ADR-0002 / ADR-0004：渲染自研" },
+  { crate = "gpui", reason = "ADR-0002 / ADR-0004：不用 GPUI" },
+]

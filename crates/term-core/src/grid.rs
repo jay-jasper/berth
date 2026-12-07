@@ -1,0 +1,516 @@
+//! P0a 的网格（crate 内部）：每个 cell 直接存字素簇文本与画笔。
+//! 8 字节 Cell 与每页 style 表在 S4 实现（docs/01 第 3 节），届时本模块整体替换，
+//! 所以 crate 之外只导出 `Color` 与 `CellWidth`。
+//!
+//! 不变量：`WideHead` 的右邻一定是 `WideTail`，`WideTail` 的左邻一定是 `WideHead`。
+//! 所有会改动 cell 的方法都负责维持它；被拆开的另一半变成空白（保留原画笔）。
+
+use std::fmt;
+
+/// 单个 cell 的字素簇上限（UTF-8 字节数）；放不下的码点整个丢弃。
+pub(crate) const MAX_CLUSTER_BYTES: usize = 31;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Color {
+    Default,
+    Indexed(u8),
+    Rgb(u8, u8, u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Attrs {
+    pub bold: bool,
+    pub inverse: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pen {
+    pub fg: Color,
+    pub bg: Color,
+    pub attrs: Attrs,
+}
+
+impl Pen {
+    pub const DEFAULT: Pen = Pen {
+        fg: Color::Default,
+        bg: Color::Default,
+        attrs: Attrs {
+            bold: false,
+            inverse: false,
+        },
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellWidth {
+    Narrow,
+    WideHead,
+    WideTail,
+}
+
+/// 定长内联存储的字素簇文本。未用到的字节恒为 0，所以可以直接按字节比较。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CellText {
+    len: u8,
+    buf: [u8; MAX_CLUSTER_BYTES],
+}
+
+impl CellText {
+    pub const EMPTY: CellText = CellText {
+        len: 0,
+        buf: [0; MAX_CLUSTER_BYTES],
+    };
+
+    pub const SPACE: CellText = {
+        let mut buf = [0; MAX_CLUSTER_BYTES];
+        buf[0] = b' ';
+        CellText { len: 1, buf }
+    };
+
+    pub fn from_char(c: char) -> CellText {
+        let mut text = CellText::EMPTY;
+        text.push(c);
+        text
+    }
+
+    /// 追加一个码点；放不下时返回 false，内容不变。
+    pub fn push(&mut self, c: char) -> bool {
+        let start = self.len as usize;
+        let end = start + c.len_utf8();
+        if end > MAX_CLUSTER_BYTES {
+            return false;
+        }
+        c.encode_utf8(&mut self.buf[start..end]);
+        self.len = end as u8;
+        true
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len as usize]).unwrap_or("")
+    }
+}
+
+impl fmt::Debug for CellText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Cell {
+    pub text: CellText,
+    pub pen: Pen,
+    pub width: CellWidth,
+}
+
+impl Cell {
+    pub const BLANK: Cell = Cell {
+        text: CellText::SPACE,
+        pen: Pen::DEFAULT,
+        width: CellWidth::Narrow,
+    };
+
+    /// 擦除后的空白 cell：保留当前背景色（BCE），其余属性复位。
+    pub fn erased(pen: Pen) -> Cell {
+        Cell {
+            text: CellText::SPACE,
+            pen: Pen {
+                bg: pen.bg,
+                ..Pen::DEFAULT
+            },
+            width: CellWidth::Narrow,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Grid {
+    cols: u16,
+    rows: u16,
+    cells: Vec<Cell>,
+}
+
+impl Grid {
+    pub fn new(cols: u16, rows: u16) -> Grid {
+        assert!(cols > 0 && rows > 0, "grid must be at least 1x1");
+        Grid {
+            cols,
+            rows,
+            cells: vec![Cell::BLANK; cols as usize * rows as usize],
+        }
+    }
+
+    pub fn cols(&self) -> u16 {
+        self.cols
+    }
+
+    pub fn rows(&self) -> u16 {
+        self.rows
+    }
+
+    fn index(&self, x: u16, y: u16) -> usize {
+        assert!(
+            x < self.cols && y < self.rows,
+            "cell ({x},{y}) out of bounds"
+        );
+        y as usize * self.cols as usize + x as usize
+    }
+
+    pub fn cell(&self, x: u16, y: u16) -> &Cell {
+        &self.cells[self.index(x, y)]
+    }
+
+    fn cell_mut(&mut self, x: u16, y: u16) -> &mut Cell {
+        let i = self.index(x, y);
+        &mut self.cells[i]
+    }
+
+    pub fn row(&self, y: u16) -> &[Cell] {
+        let start = self.index(0, y);
+        &self.cells[start..start + self.cols as usize]
+    }
+
+    /// 一行的可见文本：宽字符尾部占位的文本为空，行尾空白被裁掉。
+    pub fn row_text(&self, y: u16) -> String {
+        let s: String = self.row(y).iter().map(|c| c.text.as_str()).collect();
+        s.trim_end().to_string()
+    }
+
+    /// 把一个 cell 变成空白，保留它的画笔。
+    fn blank(&mut self, x: u16, y: u16) {
+        let cell = self.cell_mut(x, y);
+        cell.text = CellText::SPACE;
+        cell.width = CellWidth::Narrow;
+    }
+
+    /// 若 (x, y) 是宽字符的一半，把两半都变成空白。
+    fn split_wide(&mut self, x: u16, y: u16) {
+        match self.cell(x, y).width {
+            CellWidth::Narrow => {}
+            CellWidth::WideHead => {
+                self.blank(x, y);
+                if x + 1 < self.cols {
+                    self.blank(x + 1, y);
+                }
+            }
+            CellWidth::WideTail => {
+                self.blank(x, y);
+                if x > 0 {
+                    self.blank(x - 1, y);
+                }
+            }
+        }
+    }
+
+    /// 清掉一行里落单的宽字符半边（整行移位、改变列数之后调用）。
+    fn repair_row(&mut self, y: u16) {
+        let mut x = 0;
+        while x < self.cols {
+            match self.cell(x, y).width {
+                CellWidth::Narrow => {}
+                CellWidth::WideHead
+                    if x + 1 < self.cols && self.cell(x + 1, y).width == CellWidth::WideTail =>
+                {
+                    x += 1;
+                }
+                _ => self.blank(x, y),
+            }
+            x += 1;
+        }
+    }
+
+    /// 在 (x, y) 写入一个字符；`wide` 时占 x 与 x + 1 两格（调用方保证 x + 1 < cols）。
+    /// 被覆盖到的宽字符先整体清掉。
+    pub fn put(&mut self, x: u16, y: u16, c: char, pen: Pen, wide: bool) {
+        self.split_wide(x, y);
+        let width = if wide {
+            self.split_wide(x + 1, y);
+            *self.cell_mut(x + 1, y) = Cell {
+                text: CellText::EMPTY,
+                pen,
+                width: CellWidth::WideTail,
+            };
+            CellWidth::WideHead
+        } else {
+            CellWidth::Narrow
+        };
+        *self.cell_mut(x, y) = Cell {
+            text: CellText::from_char(c),
+            pen,
+            width,
+        };
+    }
+
+    /// (x, y) 所属字素簇的起始列：宽字符尾部归到头部。
+    fn cluster_x(&self, x: u16, y: u16) -> u16 {
+        if self.cell(x, y).width == CellWidth::WideTail && x > 0 {
+            x - 1
+        } else {
+            x
+        }
+    }
+
+    /// 把一个码点并入 (x, y) 所在 cell 的字素簇；超过 `MAX_CLUSTER_BYTES` 时丢弃并返回 false。
+    pub fn append(&mut self, x: u16, y: u16, c: char) -> bool {
+        let x = self.cluster_x(x, y);
+        self.cell_mut(x, y).text.push(c)
+    }
+
+    /// 把第 y 行的 [x0, x1) 擦成空白；边界上被切开的宽字符整体清掉。
+    pub fn erase(&mut self, y: u16, x0: u16, x1: u16, pen: Pen) {
+        let x1 = x1.min(self.cols);
+        if x0 >= x1 {
+            return;
+        }
+        self.split_wide(x0, y);
+        self.split_wide(x1 - 1, y);
+        for x in x0..x1 {
+            *self.cell_mut(x, y) = Cell::erased(pen);
+        }
+    }
+
+    /// ICH：在 (x, y) 处插入 n 个空白，右侧内容右移，移出行尾的丢弃。
+    pub fn insert_blanks(&mut self, x: u16, y: u16, n: u16, pen: Pen) {
+        let n = n.min(self.cols - x) as usize;
+        self.split_wide(x, y);
+        let start = self.index(x, y);
+        let end = self.index(0, y) + self.cols as usize;
+        self.cells[start..end].rotate_right(n);
+        for c in &mut self.cells[start..start + n] {
+            *c = Cell::erased(pen);
+        }
+        self.repair_row(y);
+    }
+
+    /// DCH：删除 (x, y) 起的 n 个 cell，右侧内容左移，行尾补空白。
+    pub fn delete_chars(&mut self, x: u16, y: u16, n: u16, pen: Pen) {
+        let n = n.min(self.cols - x) as usize;
+        let start = self.index(x, y);
+        let end = self.index(0, y) + self.cols as usize;
+        self.cells[start..end].rotate_left(n);
+        for c in &mut self.cells[end - n..end] {
+            *c = Cell::erased(pen);
+        }
+        self.repair_row(y);
+    }
+
+    /// 在 [top, bottom] 行区域内上滚 n 行，底部补空白行。
+    pub fn scroll_up(&mut self, top: u16, bottom: u16, n: u16, pen: Pen) {
+        let cols = self.cols as usize;
+        let start = top as usize * cols;
+        let end = (bottom as usize + 1) * cols;
+        let shift = (n as usize * cols).min(end - start);
+        self.cells[start..end].rotate_left(shift);
+        for c in &mut self.cells[end - shift..end] {
+            *c = Cell::erased(pen);
+        }
+    }
+
+    /// 在 [top, bottom] 行区域内下滚 n 行，顶部补空白行。
+    pub fn scroll_down(&mut self, top: u16, bottom: u16, n: u16, pen: Pen) {
+        let cols = self.cols as usize;
+        let start = top as usize * cols;
+        let end = (bottom as usize + 1) * cols;
+        let shift = (n as usize * cols).min(end - start);
+        self.cells[start..end].rotate_right(shift);
+        for c in &mut self.cells[start..start + shift] {
+            *c = Cell::erased(pen);
+        }
+    }
+
+    /// 改变尺寸，保留左上角内容（P0a 不重排，重排见 docs/01 第 5 节）。
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        assert!(cols > 0 && rows > 0, "grid must be at least 1x1");
+        let mut cells = vec![Cell::BLANK; cols as usize * rows as usize];
+        for y in 0..rows.min(self.rows) {
+            for x in 0..cols.min(self.cols) {
+                cells[y as usize * cols as usize + x as usize] = *self.cell(x, y);
+            }
+        }
+        self.cols = cols;
+        self.rows = rows;
+        self.cells = cells;
+        for y in 0..rows {
+            self.repair_row(y);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PEN: Pen = Pen::DEFAULT;
+
+    fn put_str(g: &mut Grid, x: u16, y: u16, s: &str) {
+        let mut x = x;
+        for c in s.chars() {
+            let wide = c as u32 >= 0x2E80;
+            g.put(x, y, c, PEN, wide);
+            x += if wide { 2 } else { 1 };
+        }
+    }
+
+    fn widths(g: &Grid, y: u16) -> String {
+        g.row(y)
+            .iter()
+            .map(|c| match c.width {
+                CellWidth::Narrow => 'n',
+                CellWidth::WideHead => 'H',
+                CellWidth::WideTail => 'T',
+            })
+            .collect()
+    }
+
+    fn assert_no_orphans(g: &Grid) {
+        for y in 0..g.rows() {
+            let w = widths(g, y);
+            assert!(!w.replace("HT", "").contains(['H', 'T']), "row {y}: {w}");
+        }
+    }
+
+    #[test]
+    fn new_grid_is_blank() {
+        let g = Grid::new(4, 2);
+        assert_eq!((g.cols(), g.rows()), (4, 2));
+        assert_eq!(g.row_text(0), "");
+        assert_eq!(*g.cell(3, 1), Cell::BLANK);
+    }
+
+    #[test]
+    fn scroll_up_moves_rows_and_blanks_bottom() {
+        let mut g = Grid::new(3, 3);
+        put_str(&mut g, 0, 1, "b");
+        put_str(&mut g, 0, 2, "c");
+        g.scroll_up(0, 2, 1, PEN);
+        assert_eq!(g.row_text(0), "b");
+        assert_eq!(g.row_text(1), "c");
+        assert_eq!(g.row_text(2), "");
+    }
+
+    #[test]
+    fn scroll_down_within_region() {
+        let mut g = Grid::new(2, 3);
+        put_str(&mut g, 0, 0, "a");
+        put_str(&mut g, 0, 1, "b");
+        g.scroll_down(1, 2, 1, PEN);
+        assert_eq!(g.row_text(0), "a");
+        assert_eq!(g.row_text(1), "");
+        assert_eq!(g.row_text(2), "b");
+    }
+
+    #[test]
+    fn scroll_by_more_than_region_clears_it() {
+        let mut g = Grid::new(2, 4);
+        for y in 0..4 {
+            put_str(&mut g, 0, y, "x");
+        }
+        g.scroll_up(1, 2, 2, PEN);
+        g.scroll_down(1, 2, 9, PEN);
+        assert_eq!(g.row_text(0), "x");
+        assert_eq!(g.row_text(1), "");
+        assert_eq!(g.row_text(2), "");
+        assert_eq!(g.row_text(3), "x");
+    }
+
+    #[test]
+    fn erase_keeps_background_only() {
+        let mut g = Grid::new(3, 1);
+        let pen = Pen {
+            fg: Color::Indexed(1),
+            bg: Color::Indexed(4),
+            ..Pen::DEFAULT
+        };
+        put_str(&mut g, 1, 0, "x");
+        g.erase(0, 0, 3, pen);
+        let c = g.cell(1, 0);
+        assert_eq!(c.text.as_str(), " ");
+        assert_eq!(c.pen.bg, Color::Indexed(4));
+        assert_eq!(c.pen.fg, Color::Default);
+    }
+
+    #[test]
+    fn wide_char_occupies_head_and_tail() {
+        let mut g = Grid::new(4, 1);
+        put_str(&mut g, 0, 0, "中a");
+        assert_eq!(widths(&g, 0), "HTnn");
+        assert_eq!(g.cell(1, 0).text.as_str(), "");
+        assert_eq!(g.row_text(0), "中a");
+    }
+
+    #[test]
+    fn overwriting_half_of_wide_clears_the_other_half() {
+        let mut g = Grid::new(6, 2);
+        put_str(&mut g, 0, 0, "中中");
+        g.put(1, 0, 'a', PEN, false);
+        assert_eq!(widths(&g, 0), "nnHTnn");
+        assert_eq!(g.row_text(0), " a中");
+        g.put(2, 0, 'b', PEN, false);
+        assert_eq!(widths(&g, 0), "nnnnnn");
+        assert_eq!(g.row_text(0), " ab");
+        put_str(&mut g, 0, 1, "中中");
+        g.put(1, 1, '文', PEN, true);
+        assert_eq!(widths(&g, 1), "nHTnnn");
+        assert_eq!(g.row_text(1), " 文");
+    }
+
+    #[test]
+    fn erase_splits_wide_at_both_edges() {
+        let mut g = Grid::new(6, 1);
+        put_str(&mut g, 0, 0, "中中中");
+        g.erase(0, 1, 5, PEN);
+        assert_eq!(widths(&g, 0), "nnnnnn");
+        assert_eq!(g.row_text(0), "");
+    }
+
+    #[test]
+    fn insert_and_delete_never_leave_orphans() {
+        let mut g = Grid::new(4, 3);
+        put_str(&mut g, 0, 0, "ab中");
+        g.insert_blanks(0, 0, 1, PEN);
+        assert_eq!(widths(&g, 0), "nnnn");
+        assert_eq!(g.row_text(0), " ab");
+        put_str(&mut g, 0, 1, "中b");
+        g.insert_blanks(1, 1, 1, PEN);
+        assert_eq!(g.row_text(1), "   b");
+        put_str(&mut g, 0, 2, "中b");
+        g.delete_chars(0, 2, 1, PEN);
+        assert_eq!(widths(&g, 2), "nnnn");
+        assert_eq!(g.row_text(2), " b");
+        assert_no_orphans(&g);
+    }
+
+    #[test]
+    fn resize_keeps_top_left_and_drops_cut_wide_char() {
+        let mut g = Grid::new(3, 2);
+        put_str(&mut g, 0, 0, "a中");
+        put_str(&mut g, 2, 1, "z");
+        g.resize(2, 3);
+        assert_eq!((g.cols(), g.rows()), (2, 3));
+        assert_eq!(g.row_text(0), "a");
+        assert_eq!(g.row_text(1), "");
+        assert_no_orphans(&g);
+    }
+
+    #[test]
+    fn append_builds_a_cluster_and_caps_its_length() {
+        let mut g = Grid::new(4, 1);
+        put_str(&mut g, 0, 0, "e");
+        assert!(g.append(0, 0, '\u{301}'));
+        assert_eq!(g.cell(0, 0).text.as_str(), "e\u{301}");
+        for _ in 0..40 {
+            g.append(0, 0, '\u{301}');
+        }
+        assert_eq!(g.cell(0, 0).text.as_str().len(), MAX_CLUSTER_BYTES);
+        assert!(!g.append(0, 0, '\u{301}'));
+    }
+
+    #[test]
+    fn append_on_wide_tail_targets_the_head() {
+        let mut g = Grid::new(4, 1);
+        put_str(&mut g, 0, 0, "中");
+        assert!(g.append(1, 0, '\u{200D}'));
+        assert_eq!(g.cell(0, 0).text.as_str(), "中\u{200D}");
+        assert_eq!(g.cell(1, 0).text.as_str(), "");
+    }
+}
