@@ -305,3 +305,53 @@ impl crate::sink::FrameSink for ReadbackSink {
         self.target
     }
 }
+
+/// 测试用：把任意 4 字节像素格式的纹理整张读回。
+pub fn read_texture(gpu: &GpuContext, texture: &wgpu::Texture, size_px: (u32, u32)) -> CpuFrame {
+    let (width, height) = size_px;
+    let stride = padded_stride(width);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("berth read_texture"),
+        size: stride as u64 * height as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([encoder.finish()]);
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("device poll");
+    let pixels = buffer.slice(..).get_mapped_range().to_vec();
+    CpuFrame {
+        width,
+        height,
+        stride,
+        pixels,
+    }
+}
