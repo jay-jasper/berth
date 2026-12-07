@@ -3,6 +3,7 @@
 
 pub mod frame;
 pub mod frame_msg;
+pub mod io;
 pub mod msg;
 pub mod samples;
 pub mod schema;
