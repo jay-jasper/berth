@@ -1,0 +1,216 @@
+use berth_shell::keys::*;
+
+fn key(code: KeyCode, mods: Mods, text: Option<&str>) -> KeyInput {
+    KeyInput {
+        code,
+        mods,
+        text: text.map(str::to_owned),
+        repeat: false,
+    }
+}
+const CMD: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    logo: true,
+};
+const CTRL_SHIFT: Mods = Mods {
+    shift: true,
+    ctrl: true,
+    alt: false,
+    logo: false,
+};
+const CTRL: Mods = Mods {
+    shift: false,
+    ctrl: true,
+    alt: false,
+    logo: false,
+};
+const NONE: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    logo: false,
+};
+
+fn mac_table() -> ShortcutTable {
+    let mut t = ShortcutTable::new(ShortcutStyle::MacCmd);
+    t.insert(
+        Chord {
+            code: KeyCode::Char('t'),
+            mods: CMD,
+        },
+        ShortcutId(1),
+    )
+    .unwrap();
+    t
+}
+
+fn pc_table() -> ShortcutTable {
+    let mut t = ShortcutTable::new(ShortcutStyle::CtrlShift);
+    t.insert(
+        Chord {
+            code: KeyCode::Char('t'),
+            mods: CTRL_SHIFT,
+        },
+        ShortcutId(1),
+    )
+    .unwrap();
+    t
+}
+
+#[test]
+fn hit_goes_to_shell_miss_goes_to_terminal() {
+    assert_eq!(
+        route_key(
+            &mac_table(),
+            &key(KeyCode::Char('t'), CMD, Some("t")),
+            false
+        ),
+        KeyRoute::Shell(ShortcutId(1))
+    );
+    assert_eq!(
+        route_key(
+            &mac_table(),
+            &key(KeyCode::Char('u'), CMD, Some("u")),
+            false
+        ),
+        KeyRoute::Terminal
+    );
+    assert_eq!(
+        route_key(
+            &pc_table(),
+            &key(KeyCode::Char('t'), CTRL_SHIFT, Some("T")),
+            false
+        ),
+        KeyRoute::Shell(ShortcutId(1))
+    );
+    assert_eq!(
+        route_key(&pc_table(), &key(KeyCode::Char('t'), CTRL, None), false),
+        KeyRoute::Terminal
+    );
+}
+
+#[test]
+fn composing_routes_everything_to_ime() {
+    assert_eq!(
+        route_key(&mac_table(), &key(KeyCode::Char('t'), CMD, Some("t")), true),
+        KeyRoute::Ime
+    );
+    assert_eq!(
+        route_key(&pc_table(), &key(KeyCode::Enter, NONE, None), true),
+        KeyRoute::Ime
+    );
+}
+
+#[test]
+fn terminal_keys_cannot_be_bound() {
+    let mut mac = ShortcutTable::new(ShortcutStyle::MacCmd);
+    for chord in [
+        Chord {
+            code: KeyCode::Escape,
+            mods: NONE,
+        },
+        Chord {
+            code: KeyCode::Tab,
+            mods: NONE,
+        },
+        Chord {
+            code: KeyCode::Tab,
+            mods: Mods {
+                shift: true,
+                ..NONE
+            },
+        },
+        Chord {
+            code: KeyCode::Char('c'),
+            mods: CTRL,
+        },
+        Chord {
+            code: KeyCode::Char('x'),
+            mods: Mods { alt: true, ..NONE },
+        },
+    ] {
+        assert_eq!(
+            mac.insert(chord, ShortcutId(9)),
+            Err(ShortcutError::ReservedForTerminal(chord))
+        );
+    }
+    let mut pc = ShortcutTable::new(ShortcutStyle::CtrlShift);
+    let ctrl_t = Chord {
+        code: KeyCode::Char('t'),
+        mods: CTRL,
+    };
+    assert_eq!(
+        pc.insert(ctrl_t, ShortcutId(9)),
+        Err(ShortcutError::ReservedForTerminal(ctrl_t))
+    );
+}
+
+#[test]
+fn nsh_unbindable_keys_are_refused() {
+    let mut pc = ShortcutTable::new(ShortcutStyle::CtrlShift);
+    for chord in [
+        Chord {
+            code: KeyCode::Char('q'),
+            mods: CTRL_SHIFT,
+        },
+        Chord {
+            code: KeyCode::F(11),
+            mods: CTRL_SHIFT,
+        },
+    ] {
+        assert_eq!(
+            pc.insert(chord, ShortcutId(9)),
+            Err(ShortcutError::Unbindable(chord))
+        );
+    }
+}
+
+#[test]
+fn duplicates_are_refused() {
+    let mut t = mac_table();
+    let chord = Chord {
+        code: KeyCode::Char('t'),
+        mods: CMD,
+    };
+    assert_eq!(
+        t.insert(chord, ShortcutId(2)),
+        Err(ShortcutError::Duplicate(chord))
+    );
+}
+
+#[test]
+fn altgr_text_goes_to_terminal() {
+    // Windows 把 AltGr 报成 Ctrl+Alt；它产生了文字就是在打字，不是快捷键。
+    let t = pc_table();
+    let altgr = Mods {
+        shift: true,
+        ctrl: true,
+        alt: true,
+        logo: false,
+    };
+    assert_eq!(
+        route_key(&t, &key(KeyCode::Char('t'), altgr, Some("ŧ")), false),
+        KeyRoute::Terminal
+    );
+    let altgr_no_shift = Mods {
+        shift: false,
+        ..altgr
+    };
+    assert_eq!(
+        route_key(
+            &t,
+            &key(KeyCode::Char('q'), altgr_no_shift, Some("@")),
+            false
+        ),
+        KeyRoute::Terminal
+    );
+}
+
+#[test]
+fn repeat_and_letter_case_do_not_matter_for_lookup() {
+    let mut k = key(KeyCode::Char('t'), CMD, Some("T"));
+    k.repeat = true;
+    assert_eq!(mac_table().lookup(&k), Some(ShortcutId(1)));
+}

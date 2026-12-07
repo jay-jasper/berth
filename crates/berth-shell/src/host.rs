@@ -1,0 +1,51 @@
+//! `ShellHost` / `CanvasHost` / `InputHandler`（docs/06 第 5 节的 P0a 草案）。
+
+use berth_render::sink::FrameSink;
+
+use crate::keys::{KeyInput, ShortcutTable};
+use crate::layout::Layout;
+use crate::types::{
+    AccessibleSnapshot, MenuSpec, NativeView, Notification, PaneId, PanelSpec, PopupHandle,
+    PopupSpec, RectPx, SlotId, WindowHandle, WindowSpec,
+};
+
+pub trait InputHandler {
+    /// 返回 true 表示画面需要重画。
+    fn key(&mut self, key: &KeyInput) -> bool;
+    fn focus(&mut self, focused: bool) -> bool;
+    /// 输入法提交的文字（计划 4 接上；P0a 宿主不调用）。
+    fn text(&mut self, _text: &str) -> bool {
+        false
+    }
+}
+
+/// 未被输入法消费的按键先交给它；返回 true 表示外壳处理了这个键。
+pub type ShortcutFallback = Box<dyn FnMut(&KeyInput) -> bool>;
+
+/// 画布宿主：平台实现，负责 wgpu 上屏、输入、IME、无障碍。
+pub trait CanvasHost {
+    /// 经 nsh 的外壳由平台决定尺寸，这里只记录（docs/06 差异说明）。
+    fn set_size(&mut self, size_px: (u32, u32), scale: f64);
+    fn frame_sink(&mut self) -> &mut dyn FrameSink;
+    fn set_input_handler(&mut self, h: Box<dyn InputHandler>);
+    fn set_ime_cursor_rect(&mut self, rect: RectPx);
+    fn set_accessible_text(&mut self, text: AccessibleSnapshot);
+    fn request_focus(&mut self);
+    fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback);
+    fn native_view(&self) -> NativeView;
+}
+
+pub trait ShellHost: 'static {
+    fn open_window(&self, spec: WindowSpec) -> WindowHandle;
+    fn close_window(&self, w: WindowHandle);
+    fn apply_layout(&self, w: WindowHandle, layout: &Layout);
+    fn focus_pane(&self, w: WindowHandle, pane: PaneId);
+    fn mount_canvas(&self, w: WindowHandle, slot: SlotId, canvas: Box<dyn CanvasHost>);
+    fn unmount_canvas(&self, w: WindowHandle, slot: SlotId);
+    fn show_panel(&self, w: WindowHandle, panel: PanelSpec);
+    fn show_popup(&self, w: WindowHandle, popup: PopupSpec) -> PopupHandle;
+    fn notify(&self, n: Notification);
+    fn register_shortcuts(&self, table: &ShortcutTable);
+    fn set_menu(&self, menu: &MenuSpec);
+    fn post_ui(&self, f: Box<dyn FnOnce() + Send>);
+}
