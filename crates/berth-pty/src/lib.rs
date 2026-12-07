@@ -2,4 +2,7 @@
 
 pub mod cmdline;
 pub mod protocol;
+pub mod pty;
 pub mod spawn;
+#[cfg(unix)]
+mod sys;
