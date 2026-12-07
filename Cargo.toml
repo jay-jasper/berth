@@ -22,6 +22,8 @@ wgpu = { version = "29", default-features = false, features = ["std", "wgsl", "m
 pollster = "0.4"
 thiserror = "2.0.21"
 prost = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 log = "0.4"
 nsh-base = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
 serde_json = "1"
@@ -46,5 +48,5 @@ freetype-rs = "0.38"
 libc = "0.2"
 png = "0.18"
 rustix = "1.1.6"
-interprocess = "2.4.11"
+interprocess = { version = "2.4.11", features = ["tokio"] }
 berth-pty = { path = "crates/berth-pty" }
