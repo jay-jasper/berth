@@ -15,7 +15,7 @@ use berth_render::surface::SurfaceSink;
 use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
 use berth_shell::keys::Mods;
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
-use wgpu::rwh::{RawWindowHandle, Win32WindowHandle};
+use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -261,7 +261,8 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     // SAFETY: 指针在 WinCanvas::drop 里清零后才释放。
     unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, state as isize) };
     let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-        raw_display_handle: None,
+        // wgpu 29 用窗口句柄建 surface 时必须给显示句柄（CI 上 None 报 “No `DisplayHandle` is available”）。
+        raw_display_handle: Some(RawDisplayHandle::Windows(WindowsDisplayHandle::new())),
         raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(handle)),
     };
     // SAFETY: 窗口在 WinCanvas::drop 里先释放 sink 再销毁。
