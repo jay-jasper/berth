@@ -1,0 +1,292 @@
+//! 每种消息的完整样本：schema 快照与黄金字节测试的输入，daemon 的测试也会用。
+//!
+//! 约定（保证扫描结果稳定）：
+//! - 用**不带 `..Default::default()` 的结构体字面量**写全所有字段：以后加字段时这里编译不过，
+//!   逼着补样本；
+//! - 所有标量取非默认值（proto3 不编码默认值，否则这一行会从快照里消失）；
+//! - 字符串以 `~` 开头、字节以 `0xFF` 开头：这两个字节的线类型非法，扫描器不会把它们误当成嵌套消息；
+//! - 含 oneof 的消息，每个变体一个样本，名字形如 `"Command.NewPane"`。
+//!
+//! 演进：`v1()` 是冻结的 S1 样本。以后给消息加字段时，`v1()` 里给新字段补默认值（不改已有值），
+//! `all()` 改为 `v1()` 加上覆盖新字段的样本。
+
+use crate::frame_msg::Frame;
+use crate::msg::*;
+
+fn s(v: &str) -> String {
+    format!("~{v}")
+}
+
+fn b(v: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xFF];
+    out.extend_from_slice(v);
+    out
+}
+
+fn pane_state() -> PaneState {
+    PaneState {
+        id: s("p1"),
+        argv: vec![s("zsh"), s("-l")],
+        cwd: s("/tmp"),
+        cols: 120,
+        rows: 40,
+        title: s("title"),
+        exit_code: Some(3),
+        attached: true,
+        created_unix_ms: 1_796_000_000_000,
+        holder: s("berthd-p1"),
+        alive: true,
+    }
+}
+
+fn rejected() -> Rejected {
+    Rejected {
+        cmd_id: 9,
+        reason: Reason::NotFound as i32,
+        message: s("no such pane"),
+        epoch: 12,
+    }
+}
+
+fn command(c: command_envelope::Command) -> Frame {
+    Frame::Command(CommandEnvelope {
+        cmd_id: 7,
+        base_epoch: 41,
+        command: Some(c),
+    })
+}
+
+fn input(e: pane_input::Event) -> Frame {
+    Frame::PaneInput(PaneInput {
+        pane: s("p1"),
+        event: Some(e),
+    })
+}
+
+/// 冻结的 S1 样本（见模块说明）。
+fn v1() -> Vec<(&'static str, Frame)> {
+    vec![
+        (
+            "Hello",
+            Frame::Hello(Hello {
+                proto_major: 1,
+                proto_minor: 2,
+                client_id: s("client"),
+                resume: Some(Resume {
+                    instance: s("inst"),
+                    epoch: 5,
+                }),
+                client_kind: ClientKind::Attach as i32,
+                platform: Platform::MacOs as i32,
+            }),
+        ),
+        (
+            "HelloAck",
+            Frame::HelloAck(HelloAck {
+                instance: s("inst"),
+                epoch: 6,
+                daemon_version: s("0.1.0"),
+                proto_minor: 3,
+                rejected: s("too old"),
+            }),
+        ),
+        (
+            "Command.NewPane",
+            command(command_envelope::Command::NewPane(NewPane {
+                argv: vec![s("zsh")],
+                cwd: s("/home"),
+                cols: 80,
+                rows: 24,
+                env: vec![EnvVar {
+                    key: b(b"LANG"),
+                    value: b(b"C.UTF-8"),
+                }],
+            })),
+        ),
+        (
+            "Command.ClosePane",
+            command(command_envelope::Command::ClosePane(ClosePane {
+                pane: s("p1"),
+                grace_ms: 2000,
+            })),
+        ),
+        (
+            "Command.SetTitle",
+            command(command_envelope::Command::SetTitle(SetTitle {
+                pane: s("p1"),
+                title: s("hi"),
+            })),
+        ),
+        (
+            "Command.ClaimSizeOwner",
+            command(command_envelope::Command::ClaimSizeOwner(ClaimSizeOwner {
+                pane: s("p1"),
+                take: true,
+            })),
+        ),
+        (
+            "CommandReply.Ack",
+            Frame::CommandReply(CommandReply {
+                reply: Some(command_reply::Reply::Ack(Ack {
+                    cmd_id: 7,
+                    epoch: 42,
+                    pane: s("p2"),
+                })),
+            }),
+        ),
+        (
+            "CommandReply.Rejected",
+            Frame::CommandReply(CommandReply {
+                reply: Some(command_reply::Reply::Rejected(rejected())),
+            }),
+        ),
+        (
+            "StatePatch.UpsertPane",
+            Frame::StatePatch(StatePatch {
+                epoch: 43,
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(pane_state())),
+                }],
+            }),
+        ),
+        (
+            "StatePatch.RemovePane",
+            Frame::StatePatch(StatePatch {
+                epoch: 44,
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::RemovePane(RemovePane { id: s("p1") })),
+                }],
+            }),
+        ),
+        (
+            "Snapshot",
+            Frame::Snapshot(Snapshot {
+                instance: s("inst"),
+                epoch: 45,
+                panes: vec![pane_state()],
+            }),
+        ),
+        ("Ping", Frame::Ping(Ping { nonce: 11 })),
+        ("Pong", Frame::Pong(Pong { nonce: 11 })),
+        ("Bye", Frame::Bye(Bye {})),
+        (
+            "PaneInput.Key",
+            input(pane_input::Event::Key(KeyInput {
+                key: NamedKey::F as i32,
+                ch: 'x' as u32,
+                f: 5,
+                shift: true,
+                alt: true,
+                ctrl: true,
+            })),
+        ),
+        ("PaneInput.Text", input(pane_input::Event::Text(s("ls")))),
+        ("PaneInput.Raw", input(pane_input::Event::Raw(b(b"\x1b[A")))),
+        (
+            "PaneResize",
+            Frame::PaneResize(PaneResize {
+                pane: s("p1"),
+                cols: 100,
+                rows: 30,
+            }),
+        ),
+        (
+            "Request.Capture",
+            Frame::Request(Request {
+                req_id: 3,
+                req: Some(request::Req::Capture(Capture {
+                    pane: s("p1"),
+                    lines: 10,
+                })),
+            }),
+        ),
+        (
+            "Response.CaptureText",
+            Frame::Response(Response {
+                req_id: 3,
+                resp: Some(response::Resp::CaptureText(s("$ ls"))),
+            }),
+        ),
+        (
+            "Response.Error",
+            Frame::Response(Response {
+                req_id: 4,
+                resp: Some(response::Resp::Error(rejected())),
+            }),
+        ),
+        (
+            "Attach",
+            Frame::Attach(Attach {
+                pane: s("p1"),
+                cols: 90,
+                rows: 25,
+                force: true,
+            }),
+        ),
+        (
+            "AttachReply",
+            Frame::AttachReply(AttachReply {
+                accepted: true,
+                reason: Reason::Busy as i32,
+                message: s("busy"),
+            }),
+        ),
+        (
+            "AttachOutput",
+            Frame::AttachOutput(AttachOutput {
+                bytes: b(b"\x1b[31mred"),
+            }),
+        ),
+        ("Detach", Frame::Detach(Detach {})),
+        (
+            "Detached",
+            Frame::Detached(Detached {
+                reason: DetachReason::TakenOver as i32,
+            }),
+        ),
+    ]
+}
+
+/// `Frame` 的变体序号：没有通配分支，新增变体时这里编译不过，提醒补样本。
+fn variant(f: &Frame) -> usize {
+    match f {
+        Frame::Hello(_) => 0,
+        Frame::HelloAck(_) => 1,
+        Frame::Command(_) => 2,
+        Frame::CommandReply(_) => 3,
+        Frame::StatePatch(_) => 4,
+        Frame::Snapshot(_) => 5,
+        Frame::Ping(_) => 6,
+        Frame::Pong(_) => 7,
+        Frame::Bye(_) => 8,
+        Frame::PaneInput(_) => 9,
+        Frame::PaneResize(_) => 10,
+        Frame::Request(_) => 11,
+        Frame::Response(_) => 12,
+        Frame::Attach(_) => 13,
+        Frame::AttachReply(_) => 14,
+        Frame::AttachOutput(_) => 15,
+        Frame::Detach(_) => 16,
+        Frame::Detached(_) => 17,
+    }
+}
+const VARIANTS: usize = 18;
+
+/// 当前协议的全部样本。
+pub fn all() -> Vec<(&'static str, Frame)> {
+    let samples = v1();
+    let mut seen = [false; VARIANTS];
+    for (_, f) in &samples {
+        seen[variant(f)] = true;
+    }
+    assert!(
+        seen.iter().all(|&x| x),
+        "every Frame variant needs a sample"
+    );
+    samples
+}
+
+/// 冻结的 S1 样本：黄金字节文件由它生成，以后的版本必须能解码成同样的值。
+pub fn golden_v1() -> Vec<(&'static str, Frame)> {
+    v1()
+}
