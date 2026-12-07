@@ -12,23 +12,30 @@ use std::sync::Once;
 use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_render::surface::SurfaceSink;
-use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
-use berth_shell::keys::Mods;
+use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
+use berth_shell::keys::{ImeRoute, Mods, ime_route};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::Ime::{
+    CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_CURSORPOS,
+    GCS_RESULTSTR, IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext,
+    ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_PROCESSKEY, VK_RWIN,
+    VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
     GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
     RegisterClassExW, SetWindowLongPtrW, WM_CHAR, WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
+    WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
 };
 
 use crate::keymap::map_vk;
@@ -43,6 +50,12 @@ fn wide(s: &str) -> Vec<u16> {
 struct CanvasShared {
     handler: Option<Box<dyn InputHandler>>,
     fallback: Option<ShortcutFallback>,
+    /// 输入法组合中（WM_IME_STARTCOMPOSITION 到 WM_IME_ENDCOMPOSITION）。
+    composing: bool,
+    /// 光标格的客户区像素矩形，组合窗与候选窗定位用。
+    ime_rect: RectPx,
+    /// WM_CHAR 拆开送来的代理对的前半。
+    high_surrogate: Option<u16>,
 }
 
 struct WindowState {
@@ -151,28 +164,150 @@ fn focus_changed(hwnd: HWND, st: &WindowState, focused: bool) {
     }
 }
 
+/// 取出输入处理器调用、放回；返回它的「要重画」。
+fn with_handler(st: &WindowState, f: impl FnOnce(&mut dyn InputHandler) -> bool) -> bool {
+    let handler = st.shared.borrow_mut().handler.take();
+    let Some(mut handler) = handler else {
+        return false;
+    };
+    let again = f(handler.as_mut());
+    st.shared.borrow_mut().handler.get_or_insert(handler);
+    again
+}
+
 fn handle_key(hwnd: HWND, st: &WindowState, vk: u16, lparam: LPARAM) {
     let text = peek_text(hwnd, false);
     let Some(mut key) = map_vk(vk, mods(), text) else {
         return;
     };
     key.repeat = lparam & (1 << 30) != 0;
-    let fallback = st.shared.borrow_mut().fallback.take();
-    if let Some(mut fallback) = fallback {
-        let consumed = fallback(&key);
-        st.shared.borrow_mut().fallback.get_or_insert(fallback);
-        if consumed {
-            let _ = peek_text(hwnd, true);
-            return;
+    let composing = st.shared.borrow().composing;
+    if !composing {
+        let fallback = st.shared.borrow_mut().fallback.take();
+        if let Some(mut fallback) = fallback {
+            let consumed = fallback(&key);
+            st.shared.borrow_mut().fallback.get_or_insert(fallback);
+            if consumed {
+                let _ = peek_text(hwnd, true);
+                return;
+            }
         }
     }
-    let handler = st.shared.borrow_mut().handler.take();
-    if let Some(mut handler) = handler {
-        let again = handler.key(&key);
-        st.shared.borrow_mut().handler.get_or_insert(handler);
-        if again {
-            redraw(hwnd, st);
+    // 产生文字的普通按键交给随后的 WM_CHAR（输入法在那之前已有机会处理）；其余直接编码，
+    // 并取走紧随的字符消息，免得再按文字送一次。
+    // Windows 的 Alt 总是 Alt（AltGr 报成 Ctrl+Alt，走直接编码）：Alt 组合不当打字。
+    if ime_route(&key, composing, true) == ImeRoute::Ime {
+        return;
+    }
+    let _ = peek_text(hwnd, true);
+    if with_handler(st, |h| h.key(&key)) {
+        redraw(hwnd, st);
+    }
+}
+
+/// WM_CHAR：UTF-16 单元，代理对分两条送来；控制字符已作为按键处理过。
+fn handle_char(hwnd: HWND, st: &WindowState, unit: u16) {
+    let c = {
+        let mut shared = st.shared.borrow_mut();
+        match unit {
+            0xD800..=0xDBFF => {
+                shared.high_surrogate = Some(unit);
+                return;
+            }
+            0xDC00..=0xDFFF => {
+                let Some(high) = shared.high_surrogate.take() else {
+                    return;
+                };
+                char::decode_utf16([high, unit]).next().and_then(Result::ok)
+            }
+            _ => {
+                shared.high_surrogate = None;
+                char::from_u32(u32::from(unit))
+            }
         }
+    };
+    let Some(c) = c.filter(|c| !c.is_control()) else {
+        return;
+    };
+    if with_handler(st, |h| h.text(c.encode_utf8(&mut [0; 4]))) {
+        redraw(hwnd, st);
+    }
+}
+
+/// 把组合窗与候选窗移到光标格（客户区坐标）。
+fn place_ime_windows(hwnd: HWND, st: &WindowState) {
+    let r = st.shared.borrow().ime_rect;
+    // SAFETY: 本线程窗口的输入法上下文，用完释放；结构体是纯数据。
+    unsafe {
+        let himc = ImmGetContext(hwnd);
+        if himc.is_null() {
+            return;
+        }
+        let comp = COMPOSITIONFORM {
+            dwStyle: CFS_POINT,
+            ptCurrentPos: POINT { x: r.x, y: r.y },
+            rcArea: std::mem::zeroed(),
+        };
+        ImmSetCompositionWindow(himc, &comp);
+        let cand = CANDIDATEFORM {
+            dwIndex: 0,
+            dwStyle: CFS_CANDIDATEPOS,
+            ptCurrentPos: POINT {
+                x: r.x,
+                y: r.y + r.h as i32,
+            },
+            rcArea: std::mem::zeroed(),
+        };
+        ImmSetCandidateWindow(himc, &cand);
+        ImmReleaseContext(hwnd, himc);
+    }
+}
+
+/// 读组合串（GCS_RESULTSTR / GCS_COMPSTR）。
+fn composition_string(hwnd: HWND, which: IME_COMPOSITION_STRING) -> Option<(String, usize)> {
+    // SAFETY: 先查长度（字节）再读进足够大的缓冲；上下文用完释放。
+    unsafe {
+        let himc = ImmGetContext(hwnd);
+        if himc.is_null() {
+            return None;
+        }
+        let bytes = ImmGetCompositionStringW(himc, which, null_mut(), 0);
+        let mut out = None;
+        if bytes >= 0 {
+            let mut buf = vec![0u16; bytes as usize / 2];
+            let read = ImmGetCompositionStringW(himc, which, buf.as_mut_ptr().cast(), bytes as u32);
+            if read >= 0 {
+                buf.truncate(read as usize / 2);
+                let cursor16 =
+                    ImmGetCompositionStringW(himc, GCS_CURSORPOS, null_mut(), 0).max(0) as usize;
+                let text = String::from_utf16_lossy(&buf);
+                let cursor = char::decode_utf16(buf.iter().copied().take(cursor16)).count();
+                out = Some((text, cursor));
+            }
+        }
+        ImmReleaseContext(hwnd, himc);
+        out
+    }
+}
+
+fn handle_composition(hwnd: HWND, st: &WindowState, flags: u32) {
+    let mut again = false;
+    if flags & GCS_RESULTSTR != 0
+        && let Some((text, _)) = composition_string(hwnd, GCS_RESULTSTR)
+    {
+        again |= with_handler(st, |h| h.preedit(None));
+        if !text.is_empty() {
+            again |= with_handler(st, |h| h.text(&text));
+        }
+    }
+    if flags & GCS_COMPSTR != 0
+        && let Some((text, cursor)) = composition_string(hwnd, GCS_COMPSTR)
+    {
+        let preedit = (!text.is_empty()).then_some(Preedit { text, cursor });
+        again |= with_handler(st, |h| h.preedit(preedit));
+    }
+    if again {
+        redraw(hwnd, st);
     }
 }
 
@@ -221,12 +356,36 @@ unsafe extern "system" fn window_proc(
             // SAFETY: 标准的默认处理。
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        // 输入法正在处理这个按键。
+        WM_KEYDOWN if wparam as u16 == VK_PROCESSKEY => 0,
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             handle_key(hwnd, st, wparam as u16, lparam);
             0
         }
+        WM_CHAR => {
+            handle_char(hwnd, st, wparam as u16);
+            0
+        }
+        WM_IME_STARTCOMPOSITION => {
+            st.shared.borrow_mut().composing = true;
+            place_ime_windows(hwnd, st);
+            0
+        }
+        WM_IME_COMPOSITION => {
+            handle_composition(hwnd, st, lparam as u32);
+            0
+        }
+        WM_IME_ENDCOMPOSITION => {
+            st.shared.borrow_mut().composing = false;
+            if with_handler(st, |h| h.preedit(None)) {
+                redraw(hwnd, st);
+            }
+            0
+        }
+        // 结果已在 WM_IME_COMPOSITION 的 GCS_RESULTSTR 里送出。
+        WM_IME_CHAR => 0,
         // 不交给 DefWindowProcW：否则单按 Alt / F10 会激活菜单。
-        WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => 0,
+        WM_SYSKEYUP | WM_SYSCHAR => 0,
         // SAFETY: 标准的默认处理。
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -328,7 +487,9 @@ impl CanvasHost for WinCanvas {
         self.shared.borrow_mut().handler = Some(h);
     }
 
-    fn set_ime_cursor_rect(&mut self, _rect: RectPx) {}
+    fn set_ime_cursor_rect(&mut self, rect: RectPx) {
+        self.shared.borrow_mut().ime_rect = rect;
+    }
 
     fn set_accessible_text(&mut self, _text: AccessibleSnapshot) {}
 
