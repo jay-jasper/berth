@@ -157,12 +157,22 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 name = "berth-app"
 version = "0.0.0"
 dependencies = [
+ "berth-host-linux",
  "berth-host-macos",
  "berth-host-windows",
  "berth-render",
  "berth-shell",
  "env_logger",
  "log",
+]
+
+[[package]]
+name = "berth-host-linux"
+version = "0.0.0"
+dependencies = [
+ "berth-render",
+ "berth-shell",
+ "nsh-platform-linux",
 ]
 
 [[package]]
