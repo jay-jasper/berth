@@ -1,0 +1,119 @@
+//! 帧 ↔ 消息。
+
+use prost::Message;
+
+use crate::frame::{FrameError, FrameKind, RawFrame, encode_raw};
+use crate::msg::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Frame {
+    Hello(Hello),
+    HelloAck(HelloAck),
+    Command(CommandEnvelope),
+    CommandReply(CommandReply),
+    StatePatch(StatePatch),
+    Snapshot(Snapshot),
+    Ping(Ping),
+    Pong(Pong),
+    Bye(Bye),
+    PaneInput(PaneInput),
+    PaneResize(PaneResize),
+    Request(Request),
+    Response(Response),
+    Attach(Attach),
+    AttachReply(AttachReply),
+    AttachOutput(AttachOutput),
+    Detach(Detach),
+    Detached(Detached),
+}
+
+fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
+    M::decode(payload).map_err(|e| FrameError::Decode(e.to_string()))
+}
+
+impl Frame {
+    pub fn kind(&self) -> FrameKind {
+        match self {
+            Frame::Hello(_) => FrameKind::Hello,
+            Frame::HelloAck(_) => FrameKind::HelloAck,
+            Frame::Command(_) => FrameKind::Command,
+            Frame::CommandReply(_) => FrameKind::CommandReply,
+            Frame::StatePatch(_) => FrameKind::StatePatch,
+            Frame::Snapshot(_) => FrameKind::Snapshot,
+            Frame::Ping(_) => FrameKind::Ping,
+            Frame::Pong(_) => FrameKind::Pong,
+            Frame::Bye(_) => FrameKind::Bye,
+            Frame::PaneInput(_) => FrameKind::PaneInput,
+            Frame::PaneResize(_) => FrameKind::PaneResize,
+            Frame::Request(_) => FrameKind::Request,
+            Frame::Response(_) => FrameKind::Response,
+            Frame::Attach(_) => FrameKind::Attach,
+            Frame::AttachReply(_) => FrameKind::AttachReply,
+            Frame::AttachOutput(_) => FrameKind::AttachOutput,
+            Frame::Detach(_) => FrameKind::Detach,
+            Frame::Detached(_) => FrameKind::Detached,
+        }
+    }
+
+    fn payload(&self) -> Vec<u8> {
+        match self {
+            Frame::Hello(m) => m.encode_to_vec(),
+            Frame::HelloAck(m) => m.encode_to_vec(),
+            Frame::Command(m) => m.encode_to_vec(),
+            Frame::CommandReply(m) => m.encode_to_vec(),
+            Frame::StatePatch(m) => m.encode_to_vec(),
+            Frame::Snapshot(m) => m.encode_to_vec(),
+            Frame::Ping(m) => m.encode_to_vec(),
+            Frame::Pong(m) => m.encode_to_vec(),
+            Frame::Bye(m) => m.encode_to_vec(),
+            Frame::PaneInput(m) => m.encode_to_vec(),
+            Frame::PaneResize(m) => m.encode_to_vec(),
+            Frame::Request(m) => m.encode_to_vec(),
+            Frame::Response(m) => m.encode_to_vec(),
+            Frame::Attach(m) => m.encode_to_vec(),
+            Frame::AttachReply(m) => m.encode_to_vec(),
+            Frame::AttachOutput(m) => m.encode_to_vec(),
+            Frame::Detach(m) => m.encode_to_vec(),
+            Frame::Detached(m) => m.encode_to_vec(),
+        }
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, FrameError> {
+        encode_raw(self.kind() as u8, 0, &self.payload())
+    }
+
+    /// 未知种类与 S1 未实现的保留种类返回 `Ok(None)`（调用方跳过该帧）。
+    pub fn decode(raw: &RawFrame) -> Result<Option<Frame>, FrameError> {
+        let p = raw.payload.as_slice();
+        let Some(kind) = FrameKind::from_u8(raw.kind) else {
+            return Ok(None);
+        };
+        Ok(Some(match kind {
+            FrameKind::Hello => Frame::Hello(decode(p)?),
+            FrameKind::HelloAck => Frame::HelloAck(decode(p)?),
+            FrameKind::Command => Frame::Command(decode(p)?),
+            FrameKind::CommandReply => Frame::CommandReply(decode(p)?),
+            FrameKind::StatePatch => Frame::StatePatch(decode(p)?),
+            FrameKind::Snapshot => Frame::Snapshot(decode(p)?),
+            FrameKind::Ping => Frame::Ping(decode(p)?),
+            FrameKind::Pong => Frame::Pong(decode(p)?),
+            FrameKind::Bye => Frame::Bye(decode(p)?),
+            FrameKind::PaneInput => Frame::PaneInput(decode(p)?),
+            FrameKind::PaneResize => Frame::PaneResize(decode(p)?),
+            FrameKind::Request => Frame::Request(decode(p)?),
+            FrameKind::Response => Frame::Response(decode(p)?),
+            FrameKind::Attach => Frame::Attach(decode(p)?),
+            FrameKind::AttachReply => Frame::AttachReply(decode(p)?),
+            FrameKind::AttachOutput => Frame::AttachOutput(decode(p)?),
+            FrameKind::Detach => Frame::Detach(decode(p)?),
+            FrameKind::Detached => Frame::Detached(decode(p)?),
+            FrameKind::ScreenDelta
+            | FrameKind::ScreenSnapshot
+            | FrameKind::FetchRows
+            | FrameKind::Rows
+            | FrameKind::ReverseReq
+            | FrameKind::ReverseResp
+            | FrameKind::Subscribe => return Ok(None),
+        }))
+    }
+}
