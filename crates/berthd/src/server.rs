@@ -66,10 +66,16 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     };
     let socket = paths.daemon_socket()?;
     // 旧 socket 文件（上一个 daemon 被杀时留下）直接覆盖：单实例由锁保证（Task 6）。
-    let listener = ListenerOptions::new()
+    let options = ListenerOptions::new()
         .name(berth_pty::socket::to_name(&socket)?)
-        .try_overwrite(true)
-        .create_tokio()?;
+        .try_overwrite(true);
+    // Windows：只允许当前用户连接（S1 规格第 7 节第 1 项）；Unix 上靠私有目录 + 对端 uid 校验。
+    #[cfg(windows)]
+    let options = {
+        use interprocess::os::windows::local_socket::ListenerOptionsExt;
+        options.security_descriptor(berth_pty::socket::pipe_security()?)
+    };
+    let listener = options.create_tokio()?;
     let (tx, rx) = unbounded_channel();
     let daemon = Daemon {
         paths,

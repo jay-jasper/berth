@@ -21,6 +21,59 @@ pub fn peer_uid_ok(creds: io::Result<interprocess::local_socket::PeerCreds>) -> 
     }
 }
 
+/// 当前进程用户的 SID 字符串（`S-1-5-21-…`）。
+#[cfg(windows)]
+pub fn current_user_sid() -> io::Result<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    // SAFETY: 句柄与缓冲区都由本函数持有并在返回前释放；长度如实传入。
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut len = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        // u64 对齐的缓冲区：TOKEN_USER 里有指针。
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len);
+        let err = io::Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 {
+            return Err(err);
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut wide: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut wide) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let n = (0..).take_while(|&i| *wide.add(i) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(wide, n));
+        LocalFree(wide.cast());
+        Ok(sid)
+    }
+}
+
+/// 管道的安全描述符（SDDL）：受保护的 DACL，只给当前用户完全访问；
+/// 管理员、SYSTEM 与其他用户都没有条目（S1 规格第 7 节第 1 项）。
+#[cfg(windows)]
+pub fn pipe_sddl() -> io::Result<String> {
+    Ok(format!("D:P(A;;GA;;;{})", current_user_sid()?))
+}
+
+/// [`pipe_sddl`] 对应的安全描述符，给 `ListenerOptionsExt::security_descriptor`。
+/// 取不到时返回错误：调用方不能退回默认描述符（所有人可连）。
+#[cfg(windows)]
+pub fn pipe_security()
+-> io::Result<interprocess::os::windows::security_descriptor::SecurityDescriptor> {
+    let sddl =
+        widestring::U16CString::from_str(pipe_sddl()?).map_err(|e| invalid(e.to_string()))?;
+    interprocess::os::windows::security_descriptor::SecurityDescriptor::deserialize(&sddl)
+}
+
 fn invalid(msg: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg)
 }
