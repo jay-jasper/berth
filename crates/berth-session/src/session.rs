@@ -52,6 +52,8 @@ pub struct Session {
     next_offset: Option<u64>,
     exit: Option<i32>,
     reconnected: bool,
+    /// 已调用 `shutdown`：不再写入，但连接留着，好让持有进程把 Exited 送出后立即结束。
+    closing: bool,
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -148,6 +150,7 @@ impl Session {
             next_offset: None,
             exit: None,
             reconnected,
+            closing: false,
         };
         session.resize(cfg.cols, cfg.rows);
         Ok(session)
@@ -167,7 +170,7 @@ impl Session {
     }
 
     fn running(&self) -> bool {
-        self.exit.is_none() && self.input.is_some()
+        self.exit.is_none() && self.input.is_some() && !self.closing
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -245,10 +248,16 @@ impl Session {
     }
 
     /// 结束 shell 及其进程树（关闭 pane 时用）；只是丢弃 `Session` 不会结束 shell。
+    /// 连接保留到 `Session` 被丢弃：持有进程把 Exited 送达这条连接后就结束，不再等待重连。
     pub fn shutdown(&mut self) {
-        if let Some(input) = self.input.as_mut() {
+        if self.closing {
+            return;
+        }
+        self.closing = true;
+        if self.exit.is_none()
+            && let Some(input) = self.input.as_mut()
+        {
             let _ = input.kill_tree(SHUTDOWN_GRACE);
         }
-        self.input = None;
     }
 }

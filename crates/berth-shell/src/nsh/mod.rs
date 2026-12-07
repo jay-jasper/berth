@@ -167,6 +167,18 @@ impl NshShellHost {
     pub fn set_shortcut_handler(&self, h: ShortcutHandler) {
         *self.state.handler.borrow_mut() = Some(h);
     }
+
+    /// 对挂在 `slot` 上的画布调用 `f`（没有时什么也不做）。`f` 里不能再调用本宿主的方法。
+    pub fn with_canvas(&self, slot: SlotId, f: impl FnOnce(&mut dyn CanvasHost)) {
+        if let Some(canvas) = self.state.registry.borrow_mut().canvas_mut(slot) {
+            f(canvas);
+        }
+    }
+
+    /// 让 `slot` 的画布画一帧。
+    pub fn redraw(&self, slot: SlotId) {
+        self.with_canvas(slot, |c| c.frame_sink().request_redraw());
+    }
 }
 
 impl ShellHost for NshShellHost {

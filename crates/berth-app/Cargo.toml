@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 berth-shell = { path = "../berth-shell" }
 berth-render = { path = "../berth-render" }
+berth-session = { path = "../berth-session" }
 env_logger.workspace = true
 log.workspace = true
 term-core = { path = "../term-core" }
