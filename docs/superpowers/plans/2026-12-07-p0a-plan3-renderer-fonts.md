@@ -871,12 +871,12 @@ fn glyph_pixels_are_foreground_and_the_rest_is_background() {
     let t = Theme::default();
     let f = draw(&gpu, &mut r, b"\x1b[31mA", 2, 1, (16, 16));
     // TestFont 的 'A'：6×10、left 1、top 10，基线 12 → 覆盖 x 1..7、y 2..12。
-    assert_eq!(f.pixel(1, 2), (t.ansi[1]));
-    assert_eq!(f.pixel(6, 11), (t.ansi[1]));
-    assert_eq!(f.pixel(0, 2), (t.bg));
-    assert_eq!(f.pixel(7, 2), (t.bg));
-    assert_eq!(f.pixel(3, 12), (t.bg));
-    assert_eq!(f.pixel(12, 8), (t.bg), "second cell is empty");
+    assert_eq!(f.pixel(1, 2), t.ansi[1]);
+    assert_eq!(f.pixel(6, 11), t.ansi[1]);
+    assert_eq!(f.pixel(0, 2), t.bg);
+    assert_eq!(f.pixel(7, 2), t.bg);
+    assert_eq!(f.pixel(3, 12), t.bg);
+    assert_eq!(f.pixel(12, 8), t.bg, "second cell is empty");
 }
 
 #[test]
@@ -885,10 +885,10 @@ fn background_color_fills_its_cell() {
     let mut r = renderer(&gpu, 1024);
     let t = Theme::default();
     let f = draw(&gpu, &mut r, b" \x1b[44m \x1b[0m", 3, 1, (24, 16));
-    assert_eq!(f.pixel(8, 0), (t.ansi[4]));
-    assert_eq!(f.pixel(15, 15), (t.ansi[4]));
-    assert_eq!(f.pixel(7, 0), (t.bg));
-    assert_eq!(f.pixel(16, 0), (t.bg));
+    assert_eq!(f.pixel(8, 0), t.ansi[4]);
+    assert_eq!(f.pixel(15, 15), t.ansi[4]);
+    assert_eq!(f.pixel(7, 0), t.bg);
+    assert_eq!(f.pixel(16, 0), t.bg);
 }
 
 #[test]
@@ -898,9 +898,9 @@ fn wide_cjk_glyph_comes_from_the_fallback_font() {
     let t = Theme::default();
     let f = draw(&gpu, &mut r, "中".as_bytes(), 2, 1, (16, 16));
     // '中'：14×12、left 1、top 11 → x 1..15、y 1..13。
-    assert_eq!(f.pixel(1, 1), (t.fg));
-    assert_eq!(f.pixel(14, 12), (t.fg));
-    assert_eq!(f.pixel(15, 1), (t.bg));
+    assert_eq!(f.pixel(1, 1), t.fg);
+    assert_eq!(f.pixel(14, 12), t.fg);
+    assert_eq!(f.pixel(15, 1), t.bg);
 }
 
 #[test]
@@ -918,7 +918,7 @@ fn box_drawing_comes_from_sprites() {
     let t = Theme::default();
     let f = draw(&gpu, &mut r, "──".as_bytes(), 2, 1, (16, 16));
     for x in 0..16 {
-        assert_eq!(f.pixel(x, 8), (t.fg), "x={x}: no gap between cells");
+        assert_eq!(f.pixel(x, 8), t.fg, "x={x}: no gap between cells");
     }
 }
 
@@ -930,7 +930,7 @@ fn unknown_char_renders_nothing() {
     let f = draw(&gpu, &mut r, "\u{E000}".as_bytes(), 1, 1, (8, 16));
     for y in 0..16 {
         for x in 0..8 {
-            assert_eq!(f.pixel(x, y), (t.bg));
+            assert_eq!(f.pixel(x, y), t.bg);
         }
     }
 }
@@ -941,9 +941,9 @@ fn partial_cells_are_background() {
     let mut r = renderer(&gpu, 1024);
     let t = Theme::default();
     let f = draw(&gpu, &mut r, b"\x1b[41m\x1b[2J", 1, 1, (13, 21));
-    assert_eq!(f.pixel(0, 0), (t.ansi[1]));
-    assert_eq!(f.pixel(10, 5), (t.bg));
-    assert_eq!(f.pixel(3, 18), (t.bg));
+    assert_eq!(f.pixel(0, 0), t.ansi[1]);
+    assert_eq!(f.pixel(10, 5), t.bg);
+    assert_eq!(f.pixel(3, 18), t.bg);
 }
 
 #[test]
@@ -958,7 +958,7 @@ fn atlas_overflow_rebuilds_and_still_draws() {
         assert_eq!(text.chars().count(), 30);
         let f = draw(&gpu, &mut r, text.as_bytes(), 30, 1, (240, 16));
         for i in 0..30u32 {
-            assert_eq!(f.pixel(i * 8 + 3, 6), (t.fg), "glyph {i} of {text}");
+            assert_eq!(f.pixel(i * 8 + 3, 6), t.fg, "glyph {i} of {text}");
         }
     }
 }
