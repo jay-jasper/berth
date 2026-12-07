@@ -21,26 +21,28 @@ flowchart LR
 
 ## 2. P0 三平台 spike 验收清单
 
+P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike-design.md) 第 2 部分）：**P0a** 在 macOS 真机与 Windows / Linux 虚拟机上证明链路能通；**P0b** 在真实硬件上补测延迟、帧节奏、驱动与输入法，虚拟机证明不了的项都记「待 P0b」。下面勾选的是 P0a 已通过的项，结论与证据见 [spike-report](spike-report.md)。
+
 **共用：**
 
-- [ ] 同一份 wgpu 渲染器代码在三平台出图；无 GPU 时能回退到软件后端（Windows WARP、Linux llvmpipe）；
-- [ ] 空闲 0 帧；滚动输出时跟上显示器刷新率；
-- [ ] 拖拽窗口和分屏手柄时不拉伸、不闪黑；
-- [ ] 软件内测按键到帧提交：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内（估算目标）；
-- [ ] `berth-pty` 原型：杀掉 daemon 后 shell 继续运行，重启 daemon 能重新连上；
+- [x] 同一份 wgpu 渲染器代码在三平台出图；无 GPU 时能回退到软件后端（Windows WARP、Linux llvmpipe）；（CI）
+- [ ] 空闲 0 帧；滚动输出时跟上显示器刷新率；（macOS 已确认；Windows / Linux 待 P0b）
+- [ ] 拖拽窗口和分屏手柄时不拉伸、不闪黑；（macOS 已确认；Windows / Linux 虚拟机检查未做）
+- [ ] 软件内测按键到帧提交：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内（估算目标）；（macOS 实测 p50 5.5–6.0 ms、p99 10.9–14.4 ms，p99 未达标；Windows / Linux 待 P0b）
+- [x] `berth-pty` 原型：杀掉 daemon 后 shell 继续运行，重启 daemon 能重新连上；（P0a 没有 daemon，以客户端退出、重开重连验证）
 - [ ] agent 信号调研完成，[15](15-agent-signals.md) 的矩阵填好；
 - [x] nsh 许可证已核对（2026-12-06：Apache-2.0，见 [13](13-risks.md) Q6）；
-- [ ] 3-OS CI 全绿（term-core 单测、回放样例、构建、金样用软件后端）；
-- [ ] 产出一份 `spike-report`：每个「待验证」项变成「已确认」或「不支持」，并更新 [06](06-shell-nsh.md)。
+- [x] 3-OS CI 全绿（term-core 单测、回放样例、构建、金样用软件后端）；
+- [x] 产出一份 `spike-report`：每个「待验证」项变成「已确认」或「不支持」，并更新 [06](06-shell-nsh.md)。（虚拟机检查未做的项写「未做」）
 
 **macOS：**
 
-- [ ] 在 Retina 屏和 1x 外接屏之间拖动，字形按新倍率重建、保持清晰；
-- [ ] 点击成为 first responder；Tab 和 Shift+Tab 能进出；
-- [ ] Cmd 快捷键归外壳（如 Cmd+T）；Ctrl+C、Ctrl+R、Option 组合、Esc 送到 PTY；
-- [ ] 拼音、双拼、日文假名、emoji 面板（Ctrl+Cmd+Space）能输入；预编辑画在光标处，候选窗跟随；组合期间退格/回车/空格归输入法；
-- [ ] nsh 弹层盖在视图上方；第二个窗口也能挂终端；
-- [ ] VoiceOver 能把终端读成文本区域并读出当前行。
+- [x] 在 Retina 屏和 1x 外接屏之间拖动，字形按新倍率重建、保持清晰；
+- [x] 点击成为 first responder；Tab 和 Shift+Tab 能进出；
+- [x] Cmd 快捷键归外壳（如 Cmd+T）；Ctrl+C、Ctrl+R、Option 组合、Esc 送到 PTY；
+- [ ] 拼音、双拼、日文假名、emoji 面板（Ctrl+Cmd+Space）能输入；预编辑画在光标处，候选窗跟随；组合期间退格/回车/空格归输入法；（拼音、emoji 已确认；双拼、日文未测）
+- [ ] nsh 弹层盖在视图上方；第二个窗口也能挂终端；（P0a 没有弹层与副窗口，S1b）
+- [x] VoiceOver 能把终端读成文本区域并读出当前行。
 
 **Windows：**
 
