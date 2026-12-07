@@ -324,7 +324,13 @@ fn bind(socket: &str) -> io::Result<Listener> {
             }
         }
     }
-    ListenerOptions::new().name(to_name(socket)?).create_sync()
+    let options = ListenerOptions::new().name(to_name(socket)?);
+    #[cfg(windows)]
+    let options = {
+        use interprocess::os::windows::local_socket::ListenerOptionsExt;
+        options.security_descriptor(crate::socket::pipe_security()?)
+    };
+    options.create_sync()
 }
 
 /// 已经监听、根进程已经启动的持有进程。

@@ -154,3 +154,31 @@ fn peer_check_errors_are_rejections() {
     let err = Err(std::io::Error::other("no creds"));
     assert!(!berth_pty::socket::peer_uid_ok(err));
 }
+
+#[cfg(windows)]
+#[test]
+fn pipe_sddl_grants_only_the_current_user() {
+    let sid = berth_pty::socket::current_user_sid().unwrap();
+    assert!(sid.starts_with("S-1-"), "{sid}");
+    assert_eq!(
+        berth_pty::socket::pipe_sddl().unwrap(),
+        format!("D:P(A;;GA;;;{sid})")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn secured_pipe_still_accepts_the_owner() {
+    use interprocess::local_socket::traits::{Listener as _, Stream as _};
+    use interprocess::os::windows::local_socket::ListenerOptionsExt;
+    let name = format!("berth-pty-dacl-{}", std::process::id());
+    let listener = interprocess::local_socket::ListenerOptions::new()
+        .name(berth_pty::socket::to_name(&name).unwrap())
+        .security_descriptor(berth_pty::socket::pipe_security().unwrap())
+        .create_sync()
+        .unwrap();
+    let _client =
+        interprocess::local_socket::Stream::connect(berth_pty::socket::to_name(&name).unwrap())
+            .unwrap();
+    let _server = listener.accept().unwrap();
+}
