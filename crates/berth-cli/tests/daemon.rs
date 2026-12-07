@@ -78,3 +78,36 @@ fn log_is_rotated_when_large() {
         .unwrap_or(0);
     assert!(len < 1024 * 1024, "new log is {len} bytes");
 }
+
+#[test]
+fn stop_keeps_pane_processes_running() {
+    // daemon 退出不结束持有进程（ADR-0009）；Linux 上用 systemd 拉起时也必须成立。
+    let p = paths("keep");
+    let _c = Cleanup(p.clone());
+    let argv = sh(&sleep_cmd(60));
+    let mut args = vec!["pane", "new", "--"];
+    args.extend(argv.iter().map(String::as_str));
+    let id = ok(berth(&p, &args)).trim().to_string();
+    ok(berth(&p, &["daemon", "stop"]));
+    let v = json(&ok(berth(&p, &["ls", "--json"])));
+    let pane = v["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id.as_str())
+        .cloned();
+    assert_eq!(
+        pane.map(|x| x["alive"].clone()),
+        Some(serde_json::Value::Bool(true))
+    );
+}
+
+#[test]
+fn stop_then_start_right_away() {
+    // 升级脚本常见的 `berth daemon stop && berth daemon start`：新 daemon 不能撞上还没释放的锁。
+    let p = paths("restart");
+    let _c = Cleanup(p.clone());
+    ok(berth(&p, &["daemon", "start"]));
+    ok(berth(&p, &["daemon", "stop"]));
+    ok(berth(&p, &["daemon", "start"]));
+}

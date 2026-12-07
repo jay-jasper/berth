@@ -31,12 +31,18 @@ fn ls_is_empty_then_lists_a_new_pane() {
 #[test]
 fn send_and_capture() {
     let d = start_daemon("send");
-    let script = if cfg!(windows) {
-        "set /p x= & echo got:%x% & ping -n 30 127.0.0.1 >nul".to_string()
+    // Windows：%x% 在 cmd 解析整行时就展开了，要用延迟展开 !x!。
+    let argv = if cfg!(windows) {
+        vec![
+            "cmd.exe".to_string(),
+            "/v:on".into(),
+            "/c".into(),
+            "set /p x= & echo got:!x! & ping -n 30 127.0.0.1 >nul".into(),
+        ]
     } else {
-        format!("read x; echo \"got:$x\"; {}", sleep_cmd(30))
+        sh(&format!("read x; echo \"got:$x\"; {}", sleep_cmd(30)))
     };
-    let id = new_pane(&d.paths, sh(&script));
+    let id = new_pane(&d.paths, argv);
     ok(berth(
         &d.paths,
         &["pane", "send", &id, "--text", "hello", "--enter"],
@@ -61,10 +67,45 @@ fn missing_pane_exits_4() {
 }
 
 #[test]
-fn daemon_unreachable_exits_1() {
+fn daemon_unreachable_exits_5() {
+    // docs/10 第 4 节：5 = daemon 不可达。
     let p = paths("unreach");
     let o = berth_no_autostart(&p, &["ls"]);
-    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(o.status.code(), Some(5));
+}
+
+#[test]
+fn usage_errors_exit_2() {
+    let d = start_daemon("usage");
+    let id = new_pane(&d.paths, sh(&sleep_cmd(30)));
+    assert_eq!(
+        berth(&d.paths, &["pane", "resize", &id, "wide"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        berth(&d.paths, &["pane", "send", &id]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        berth(&d.paths, &["attach", &id, "--detach-key", "x"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn attach_to_a_busy_pane_exits_3() {
+    // docs/10 第 4 节：3 = 冲突（pane 已有 attach 端）。
+    let d = start_daemon("busy");
+    let id = new_pane(&d.paths, sh(&sleep_cmd(30)));
+    let _holder = berthd::client::Client::connect(&d.paths, term_proto::msg::ClientKind::Attach)
+        .unwrap()
+        .attach(&id, 80, 24, false)
+        .unwrap();
+    assert_eq!(berth(&d.paths, &["attach", &id]).status.code(), Some(3));
 }
 
 #[test]

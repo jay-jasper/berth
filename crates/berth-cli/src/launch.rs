@@ -90,50 +90,29 @@ fn berth_env() -> Vec<(String, String)> {
     .collect()
 }
 
+/// systemd 用户实例可用时，经 `systemd-run --user --scope` 拉起：daemon 与它拉起的持有进程
+/// 进入一个新的 scope，离开调用方终端标签页所在的 cgroup（关标签页不再连带结束它们）。
+/// 用 scope 而不是服务：服务的主进程退出时 systemd 会结束整个 cgroup，也就是所有 shell；
+/// scope 只在里面的进程全部退出后才结束（规格 5.2）。scope 里的命令在前台运行，所以仍按
+/// setsid 的方式拉起 `systemd-run` 本身。
 #[cfg(target_os = "linux")]
-fn try_systemd(paths: &Paths, exe: &std::path::Path) -> bool {
-    // 用户实例可用：is-system-running 的退出码 0（running）或 1（degraded 等）都算可用；
+fn systemd_usable() -> bool {
+    // is-system-running 的退出码 0（running）或 1（degraded 等）都算可用；
     // 命令不存在或连不上用户实例算不可用。
-    let usable = Command::new("systemctl")
+    Command::new("systemctl")
         .args(["--user", "is-system-running", "--quiet"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .is_ok_and(|s| matches!(s.code(), Some(0 | 1)));
-    if !usable {
-        return false;
-    }
-    let log = log_file(paths);
-    let mut cmd = Command::new("systemd-run");
-    cmd.args(["--user", "--collect", "--quiet", "--unit"])
-        .arg(format!("berthd-{}", paths.tag()));
-    for (k, v) in berth_env() {
-        cmd.arg(format!("--setenv={k}={v}"));
-    }
-    cmd.arg(format!(
-        "--property=StandardOutput=append:{}",
-        log.display()
-    ))
-    .arg(format!("--property=StandardError=append:{}", log.display()))
-    .arg("--")
-    .arg(exe)
-    .arg("--foreground")
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    cmd.status().is_ok_and(|s| s.success())
+        .is_ok_and(|s| matches!(s.code(), Some(0 | 1)))
 }
 
 #[cfg(unix)]
-fn spawn_setsid(exe: &std::path::Path, log: File) -> Result<(), String> {
+fn spawn_setsid(mut cmd: Command, log: File) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let err = log.try_clone().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(exe);
-    cmd.arg("--foreground")
-        .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(err);
+    cmd.stdin(Stdio::null()).stdout(log).stderr(err);
     // SAFETY: fork 之后只调用 async-signal-safe 的 setsid。
     unsafe {
         cmd.pre_exec(|| {
@@ -148,9 +127,24 @@ fn spawn_setsid(exe: &std::path::Path, log: File) -> Result<(), String> {
 #[cfg(windows)]
 fn spawn_windows(exe: &std::path::Path, log: File) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
     use windows_sys::Win32::System::Threading::{
         CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, DETACHED_PROCESS,
     };
+    // CreateProcess 以 bInheritHandles = TRUE 启动：先让本进程的标准句柄不可继承，否则 daemon
+    // 会继承调用方的输出管道，`$(berth …)` 之类读到 EOF 前会一直等。
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: 标准句柄；只清除继承标志。
+        unsafe {
+            let h = GetStdHandle(which);
+            if !h.is_null() {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
     let err = log.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(exe);
     cmd.arg("--foreground")
@@ -175,22 +169,36 @@ pub fn spawn_detached(paths: &Paths) -> Result<LaunchMode, String> {
     paths.ensure().map_err(|e| e.to_string())?;
     let exe = berthd_exe()?;
     let log = open_log(paths)?;
+    #[cfg(unix)]
+    let mut direct = Command::new(&exe);
+    #[cfg(unix)]
+    direct.arg("--foreground");
     #[cfg(target_os = "linux")]
-    let mode = if try_systemd(paths, &exe) {
-        drop(log);
+    let mode = if systemd_usable() {
+        let mut cmd = Command::new("systemd-run");
+        cmd.args(["--user", "--scope", "--collect", "--quiet"]);
+        for (k, v) in berth_env() {
+            cmd.arg(format!("--setenv={k}={v}"));
+        }
+        cmd.arg("--").arg(&exe).arg("--foreground");
+        spawn_setsid(cmd, log)?;
         LaunchMode::Systemd
     } else {
-        spawn_setsid(&exe, log)?;
+        spawn_setsid(direct, log)?;
         LaunchMode::Setsid
     };
     #[cfg(all(unix, not(target_os = "linux")))]
     let mode = {
-        spawn_setsid(&exe, log)?;
+        spawn_setsid(direct, log)?;
         LaunchMode::Setsid
     };
     #[cfg(windows)]
     let mode = {
-        spawn_windows(&exe, log)?;
+        if let Err(e) = spawn_windows(&exe, log) {
+            // 规格 5.2：记下原因，`berth daemon status` 给出说明。
+            let _ = std::fs::write(launch_file(paths), format!("failed: {e}"));
+            return Err(e);
+        }
         LaunchMode::Windows
     };
     let _ = std::fs::write(launch_file(paths), mode.as_str());

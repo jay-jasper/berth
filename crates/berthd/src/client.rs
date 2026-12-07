@@ -95,10 +95,13 @@ pub enum AttachEvent {
 pub struct AttachWriter {
     stream: Arc<Stream>,
     pane: String,
+    /// 输入线程与主线程都会写：一帧要整块写完，不能交错。
+    lock: Arc<std::sync::Mutex<()>>,
 }
 
 impl AttachWriter {
     fn send(&self, f: &Frame) -> Result<(), ClientError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         write_frame(&mut &*self.stream, f)?;
         Ok(())
     }
@@ -378,6 +381,7 @@ impl Client {
             writer: AttachWriter {
                 stream: self.stream.clone(),
                 pane: pane.into(),
+                lock: Arc::new(std::sync::Mutex::new(())),
             },
             frames,
         })

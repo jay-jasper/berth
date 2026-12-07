@@ -12,7 +12,8 @@ use term_core::TermEvent;
 use term_core::keys::{Key, KeyEvent, Modifiers};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::*;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender};
 
 use crate::ids::new_pane_id;
 use crate::pane::{self, PaneEvent, PaneIo, PaneSpawn, PaneTerm, build_env};
@@ -22,13 +23,16 @@ use crate::store::Store;
 
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
+/// 等它追上后发一份新画面（像 tmux 对落后的客户端那样重画），daemon 内存因此有上限。
+pub(crate) const CONN_QUEUE: usize = 4096;
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub enum ToDaemon {
     Connect {
         conn: u64,
         hello: Hello,
-        out: UnboundedSender<Frame>,
+        out: Sender<Frame>,
     },
     Frame {
         conn: u64,
@@ -73,6 +77,8 @@ pub(crate) struct PaneRt {
     pub(crate) next_offset: u64,
     /// attach 端的连接（S1 规格 5.5：同时只有一个）。
     pub(crate) attach: Option<u64>,
+    /// attach 端的队列满过：暂停转发，追上后重发画面。
+    pub(crate) lagging: bool,
 }
 
 pub(crate) struct Daemon {
@@ -81,11 +87,13 @@ pub(crate) struct Daemon {
     pub(crate) holder_src: Result<PathBuf, String>,
     pub(crate) state: State,
     pub(crate) panes: HashMap<String, PaneRt>,
-    pub(crate) conns: HashMap<u64, UnboundedSender<Frame>>,
+    pub(crate) conns: HashMap<u64, Sender<Frame>>,
     pub(crate) tx: UnboundedSender<ToDaemon>,
     pub(crate) next_generation: u64,
     /// 正在拉起的 pane 的记录（`Spawned` 到达后才进状态）。
     pub(crate) pending_recs: HashMap<String, PaneRec>,
+    /// 队列排满的普通连接：处理完当前消息后断开。
+    pub(crate) slow: std::cell::RefCell<Vec<u64>>,
 }
 
 fn now_ms() -> u64 {
@@ -180,7 +188,9 @@ impl Daemon {
 
     pub(crate) async fn run(mut self, mut rx: UnboundedReceiver<ToDaemon>) {
         while let Some(msg) = rx.recv().await {
-            if self.handle(msg) == Flow::Stop {
+            let flow = self.handle(msg);
+            self.drop_slow();
+            if flow == Flow::Stop {
                 break;
             }
         }
@@ -194,7 +204,7 @@ impl Daemon {
             );
         }
         for (_, out) in self.conns.drain() {
-            let _ = out.send(Frame::Bye(Bye {}));
+            let _ = out.try_send(Frame::Bye(Bye {}));
         }
         // 丢弃连接（发 Bye）；持有进程继续运行（ADR-0009）。
         self.panes.clear();
@@ -241,6 +251,7 @@ impl Daemon {
                     pending: Vec::new(),
                     next_offset: 0,
                     attach: None,
+                    lagging: false,
                 },
             );
             let change = self.state.upsert(r.rec);
@@ -249,8 +260,26 @@ impl Daemon {
     }
 
     fn send(&self, conn: u64, f: Frame) {
-        if let Some(out) = self.conns.get(&conn) {
-            let _ = out.send(f);
+        if let Some(out) = self.conns.get(&conn)
+            && let Err(TrySendError::Full(_)) = out.try_send(f)
+        {
+            self.slow.borrow_mut().push(conn);
+        }
+    }
+
+    /// 是某个 pane 的 attach 端（不需要状态补丁）。
+    fn is_attacher(&self, conn: u64) -> bool {
+        self.panes.values().any(|rt| rt.attach == Some(conn))
+    }
+
+    /// 断开队列排满的连接。
+    fn drop_slow(&mut self) {
+        let slow = std::mem::take(&mut *self.slow.borrow_mut());
+        for conn in slow {
+            if self.conns.remove(&conn).is_some() {
+                log::warn!("conn {conn}: client too slow, disconnected");
+                self.end_attach(conn, None);
+            }
         }
     }
 
@@ -261,8 +290,14 @@ impl Daemon {
         if let Err(e) = self.store.apply(&change.persist) {
             log::error!("persist: {e}");
         }
-        for out in self.conns.values() {
-            let _ = out.send(Frame::StatePatch(change.patch.clone()));
+        let targets: Vec<u64> = self
+            .conns
+            .keys()
+            .copied()
+            .filter(|c| !self.is_attacher(*c))
+            .collect();
+        for conn in targets {
+            self.send(conn, Frame::StatePatch(change.patch.clone()));
         }
     }
 
@@ -312,15 +347,15 @@ impl Daemon {
         Flow::Continue
     }
 
-    fn on_hello(&mut self, conn: u64, hello: Hello, out: UnboundedSender<Frame>) {
+    fn on_hello(&mut self, conn: u64, hello: Hello, out: Sender<Frame>) {
         if let Err(msg) = check_version(&hello) {
-            let _ = out.send(Frame::HelloAck(HelloAck {
+            let _ = out.try_send(Frame::HelloAck(HelloAck {
                 rejected: msg,
                 ..Default::default()
             }));
             return; // 丢弃 out：写完这一帧后连接关闭
         }
-        let _ = out.send(Frame::HelloAck(HelloAck {
+        let _ = out.try_send(Frame::HelloAck(HelloAck {
             instance: self.state.instance().to_string(),
             epoch: self.state.epoch(),
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -329,11 +364,11 @@ impl Daemon {
         }));
         match self.state.catch_up(hello.resume.as_ref()) {
             CatchUp::Snapshot(s) => {
-                let _ = out.send(Frame::Snapshot(s));
+                let _ = out.try_send(Frame::Snapshot(s));
             }
             CatchUp::Patches(ps) => {
                 for p in ps {
-                    let _ = out.send(Frame::StatePatch(p));
+                    let _ = out.try_send(Frame::StatePatch(p));
                 }
             }
         }
@@ -368,7 +403,7 @@ impl Daemon {
             Frame::Command(env) => return self.on_command(conn, env),
             Frame::Request(req) => self.on_request(conn, req),
             Frame::PaneInput(input) => self.on_input(input),
-            Frame::PaneResize(r) => self.on_resize(r),
+            Frame::PaneResize(r) => self.on_resize(conn, r),
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
@@ -475,6 +510,7 @@ impl Daemon {
                 pending: Vec::new(),
                 next_offset: 0,
                 attach: None,
+                lagging: false,
             },
         );
         let rec = PaneRec {
@@ -590,7 +626,25 @@ impl Daemon {
                     // attach 期间查询由用户的终端应答（它收到同样的字节），daemon 不再应答。
                     Some(conn) => {
                         if let Some(out) = self.conns.get(&conn) {
-                            let _ = out.send(Frame::AttachOutput(AttachOutput { bytes }));
+                            if rt.lagging {
+                                // 追上了一半：发一份当前画面（已含这块输出）代替积压的字节。
+                                if out.capacity() >= CONN_QUEUE / 2 {
+                                    let screen = term_core::attach::attach_sequence(&term.term);
+                                    if out
+                                        .try_send(Frame::AttachOutput(AttachOutput {
+                                            bytes: screen,
+                                        }))
+                                        .is_ok()
+                                    {
+                                        rt.lagging = false;
+                                    }
+                                }
+                            } else if let Err(TrySendError::Full(_)) =
+                                out.try_send(Frame::AttachOutput(AttachOutput { bytes }))
+                            {
+                                log::info!("pane {id}: attach client is behind; pausing output");
+                                rt.lagging = true;
+                            }
                         }
                     }
                     None => {
@@ -692,6 +746,7 @@ impl Daemon {
                 self.update(id, |r| {
                     r.alive = false;
                     r.attached = false;
+                    r.size_owner = None;
                 });
             }
         }
@@ -786,7 +841,9 @@ impl Daemon {
             }
             self.update(&id, |r| {
                 r.attached = false;
-                r.size_owner = None;
+                if r.size_owner == Some(conn) {
+                    r.size_owner = None;
+                }
             });
         }
         if let Some(reason) = reply {
@@ -854,10 +911,20 @@ impl Daemon {
         io.write(bytes);
     }
 
-    fn on_resize(&mut self, r: PaneResize) {
+    fn on_resize(&mut self, conn: u64, r: PaneResize) {
         let Ok(id) = self.state.find(&r.pane) else {
             return;
         };
+        // 有 attach 端时只有它能改尺寸（规格 5.5：attach 端是 size_owner）。
+        if self
+            .panes
+            .get(&id)
+            .and_then(|rt| rt.attach)
+            .is_some_and(|a| a != conn)
+        {
+            log::debug!("pane {id}: resize from conn {conn} ignored while attached");
+            return;
+        }
         let (Ok(cols), Ok(rows)) = (u16::try_from(r.cols), u16::try_from(r.rows)) else {
             return;
         };

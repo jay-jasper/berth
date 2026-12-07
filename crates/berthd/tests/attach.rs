@@ -51,12 +51,21 @@ fn attach(
 fn attach_sends_screen_then_live_bytes() {
     let d = start_in_process("att1");
     let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
-    let script = if cfg!(windows) {
-        "echo before & set /p x= & echo after:%x% & ping -n 30 127.0.0.1 >nul".to_string()
+    // Windows：%x% 在 cmd 解析整行时就展开了，要用延迟展开 !x!。
+    let argv = if cfg!(windows) {
+        vec![
+            "cmd.exe".to_string(),
+            "/v:on".into(),
+            "/c".into(),
+            "echo before & set /p x= & echo after:!x! & ping -n 30 127.0.0.1 >nul".into(),
+        ]
     } else {
-        format!("echo before; read x; echo \"after:$x\"; {}", sleep_cmd(30))
+        sh(&format!(
+            "echo before; read x; echo \"after:$x\"; {}",
+            sleep_cmd(30)
+        ))
     };
-    let id = new_pane(&mut c, sh(&script));
+    let id = new_pane(&mut c, argv);
     wait_capture(&mut c, &id, "before");
     let mut s = attach(&d, &id, 80, 24, false).unwrap();
     read_until(&mut s, |t| t.contains("before"));
@@ -154,5 +163,30 @@ fn queries_are_not_answered_while_attached() {
         text.contains("W   X   Y   Z"),
         "daemon answered the query itself:\n{text}"
     );
+    d.finish();
+}
+
+#[test]
+fn only_the_attacher_resizes_while_attached() {
+    // 有 attach 端时，别的连接（例如 agent 的 `berth pane resize`）改不了尺寸。
+    let d = start_in_process("att7");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh(&sleep_cmd(30)));
+    let _s = attach(&d, &id, 40, 10, false).unwrap();
+    c.wait(Duration::from_secs(10), |snap| {
+        snap.panes.iter().any(|p| p.id == id && p.cols == 40)
+    })
+    .unwrap();
+    c.resize(&id, 100, 30).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = c.wait(Duration::from_millis(300), |_| false);
+    let p = c
+        .snapshot()
+        .panes
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .unwrap();
+    assert_eq!((p.cols, p.rows), (40, 10));
     d.finish();
 }

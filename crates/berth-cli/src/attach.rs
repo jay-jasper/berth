@@ -1,6 +1,8 @@
 //! `berth attach`：在用户的终端里使用 daemon 管理的 pane（S1 规格 5.5、5.6）。
 
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 use std::sync::mpsc::{TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,7 +23,7 @@ const SIZE_POLL: Duration = Duration::from_millis(250);
 
 /// `^\`（默认）、`^]`、`^X` 之类 → 控制字节。
 pub fn parse_detach_key(s: &str) -> Result<u8, Fail> {
-    let bad = || Fail::new(format!("脱离键应形如 ^\\\\ 或 ^X：{s:?}"));
+    let bad = || Fail::usage(format!("脱离键应形如 ^\\\\ 或 ^X：{s:?}"));
     let c = s.strip_prefix('^').ok_or_else(bad)?;
     let mut chars = c.chars();
     match (chars.next(), chars.next()) {
@@ -31,6 +33,105 @@ pub fn parse_detach_key(s: &str) -> Result<u8, Fail> {
         _ => Err(bad()),
     }
 }
+
+/// 输入切分的单元：脱离键的一次按下（保留原样的字节，单按时照常转发），或普通字节。
+#[derive(Debug, PartialEq, Eq)]
+enum Unit {
+    Key(Vec<u8>),
+    Bytes(Vec<u8>),
+}
+
+/// 控制字节在 Kitty / modifyOtherKeys 编码里对应的码点：`^\` → `\`（92），`^X` → `x`（120）。
+fn key_codepoint(key: u8) -> u32 {
+    let c = (key | 0x40) as char;
+    u32::from(c.to_ascii_lowercase())
+}
+
+/// 把一次读到的输入切成单元。脱离键的三种形式：原始控制字节；Kitty 键盘协议
+/// `CSI <cp> ; 5 u`（可带 `:1` 事件类型）；modifyOtherKeys `CSI 27 ; 5 ; <cp> ~`。
+/// 程序开了 Kitty 协议时用户的终端发的是后两种（审查发现：只认原始字节会脱离不了）。
+/// 同一个键的松开（`:3`）与重复（`:2`）丢弃，不打断「连按两次」。跨两次读的序列不识别。
+fn classify(input: &[u8], key: u8) -> Vec<Unit> {
+    let cp = key_codepoint(key);
+    let press = [
+        format!("\x1b[{cp};5u"),
+        format!("\x1b[{cp};5:1u"),
+        format!("\x1b[27;5;{cp}~"),
+    ];
+    let ignore = [format!("\x1b[{cp};5:2u"), format!("\x1b[{cp};5:3u")];
+    let mut units = Vec::new();
+    let mut bytes = Vec::new();
+    let mut i = 0;
+    'scan: while i < input.len() {
+        let rest = &input[i..];
+        if rest[0] == key {
+            if !bytes.is_empty() {
+                units.push(Unit::Bytes(std::mem::take(&mut bytes)));
+            }
+            units.push(Unit::Key(vec![key]));
+            i += 1;
+            continue;
+        }
+        if rest[0] == 0x1b {
+            for seq in &press {
+                if rest.starts_with(seq.as_bytes()) {
+                    if !bytes.is_empty() {
+                        units.push(Unit::Bytes(std::mem::take(&mut bytes)));
+                    }
+                    units.push(Unit::Key(seq.as_bytes().to_vec()));
+                    i += seq.len();
+                    continue 'scan;
+                }
+            }
+            for seq in &ignore {
+                if rest.starts_with(seq.as_bytes()) {
+                    i += seq.len();
+                    continue 'scan;
+                }
+            }
+        }
+        bytes.push(rest[0]);
+        i += 1;
+    }
+    if !bytes.is_empty() {
+        units.push(Unit::Bytes(bytes));
+    }
+    units
+}
+
+/// 读用户的输入。Windows 上直接 ReadFile：std 的控制台 stdin 会把单独的 Ctrl+Z 当成 EOF。
+#[cfg(unix)]
+fn read_input(buf: &mut [u8]) -> std::io::Result<usize> {
+    std::io::stdin().read(buf)
+}
+
+#[cfg(windows)]
+fn read_input(buf: &mut [u8]) -> std::io::Result<usize> {
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    let mut n = 0u32;
+    let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+    // SAFETY: 缓冲区可写，长度如实传入；同步读。
+    let ok = unsafe {
+        ReadFile(
+            GetStdHandle(STD_INPUT_HANDLE),
+            buf.as_mut_ptr(),
+            len,
+            &mut n,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(n as usize)
+}
+
+/// 挂起的一次脱离键：按下的时刻与它的原样字节。
+type Pending = Option<(Instant, Vec<u8>)>;
+
+/// 读到 0 字节是否表示终端没了：Unix 是；Windows 控制台的 0 字节读不是 EOF。
+const ZERO_READ_IS_EOF: bool = cfg!(unix);
 
 enum End {
     Detached,
@@ -48,17 +149,17 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
     let raw = RawMode::enter().map_err(|e| Fail::new(format!("终端：{e}")))?;
     let writer = session.writer();
 
-    // 输入线程：转发按键；识别「1 秒内连按两次脱离键」。
-    let pending: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+    // 输入线程：转发按键；识别「1 秒内连按两次脱离键」。挂起的是那次按键的原样字节。
+    let pending: Arc<Mutex<Pending>> = Arc::new(Mutex::new(None));
     let (detach_tx, detach_rx) = channel::<()>();
     {
         let writer = writer.clone();
         let pending = pending.clone();
         std::thread::spawn(move || {
-            let mut stdin = std::io::stdin();
             let mut buf = [0u8; 4096];
             loop {
-                let n = match stdin.read(&mut buf) {
+                let n = match read_input(&mut buf) {
+                    Ok(0) if !ZERO_READ_IS_EOF => continue,
                     Ok(0) | Err(_) => {
                         // 终端没了：按脱离处理。
                         let _ = detach_tx.send(());
@@ -68,26 +169,26 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
                 };
                 let mut out = Vec::with_capacity(n);
                 let mut detach = false;
-                for &b in &buf[..n] {
+                for unit in classify(&buf[..n], key) {
                     let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
-                    if b == key {
-                        match *p {
-                            Some(t) if t.elapsed() < DOUBLE_PRESS => {
-                                *p = None;
+                    match unit {
+                        Unit::Key(raw) => match p.take() {
+                            Some((t, _)) if t.elapsed() < DOUBLE_PRESS => {
                                 detach = true;
                                 break;
                             }
-                            Some(_) => {
-                                out.push(key);
-                                *p = Some(Instant::now());
+                            Some((_, old)) => {
+                                out.extend_from_slice(&old);
+                                *p = Some((Instant::now(), raw));
                             }
-                            None => *p = Some(Instant::now()),
+                            None => *p = Some((Instant::now(), raw)),
+                        },
+                        Unit::Bytes(b) => {
+                            if let Some((_, old)) = p.take() {
+                                out.extend_from_slice(&old);
+                            }
+                            out.extend_from_slice(&b);
                         }
-                    } else {
-                        if p.take().is_some() {
-                            out.push(key);
-                        }
-                        out.push(b);
                     }
                 }
                 if !out.is_empty() && writer.send_input(&out).is_err() {
@@ -111,9 +212,10 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
         // 单按一次脱离键超过 1 秒：照常发给 pane。
         {
             let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
-            if p.is_some_and(|t| t.elapsed() >= DOUBLE_PRESS) {
-                *p = None;
-                let _ = writer.send_input(&[key]);
+            if p.as_ref().is_some_and(|(t, _)| t.elapsed() >= DOUBLE_PRESS)
+                && let Some((_, raw)) = p.take()
+            {
+                let _ = writer.send_input(&raw);
             }
         }
         if RawMode::signalled() {
@@ -179,4 +281,59 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
     };
     eprintln!("\n[{msg}]");
     Ok(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Unit, classify};
+
+    fn units(input: &[u8]) -> Vec<Unit> {
+        classify(input, 0x1c)
+    }
+
+    #[test]
+    fn raw_byte_is_the_detach_key() {
+        assert_eq!(
+            units(b"a\x1cb"),
+            vec![
+                Unit::Bytes(b"a".to_vec()),
+                Unit::Key(vec![0x1c]),
+                Unit::Bytes(b"b".to_vec())
+            ]
+        );
+    }
+
+    #[test]
+    fn kitty_and_modify_other_keys_forms_are_recognised() {
+        // 程序开了 Kitty 键盘协议时，用户的终端把 Ctrl+\ 发成 CSI 92;5u（或带事件类型 :1）。
+        assert_eq!(
+            units(b"\x1b[92;5u"),
+            vec![Unit::Key(b"\x1b[92;5u".to_vec())]
+        );
+        assert_eq!(
+            units(b"\x1b[92;5:1u"),
+            vec![Unit::Key(b"\x1b[92;5:1u".to_vec())]
+        );
+        assert_eq!(
+            units(b"\x1b[27;5;92~"),
+            vec![Unit::Key(b"\x1b[27;5;92~".to_vec())]
+        );
+        // 松开与重复不算一次按下。
+        assert_eq!(units(b"\x1b[92;5:3u"), vec![]);
+        assert_eq!(units(b"\x1b[92;5:2u"), vec![]);
+        // 别的键照常是字节。
+        assert_eq!(
+            units(b"\x1b[97;5u"),
+            vec![Unit::Bytes(b"\x1b[97;5u".to_vec())]
+        );
+    }
+
+    #[test]
+    fn letter_keys_use_lowercase_codepoints() {
+        // ^X → 0x18；Kitty 编码里是小写 x（120）。
+        assert_eq!(
+            classify(b"\x1b[120;5u", 0x18),
+            vec![Unit::Key(b"\x1b[120;5u".to_vec())]
+        );
+    }
 }
