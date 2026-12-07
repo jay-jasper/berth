@@ -152,6 +152,12 @@ fn ensure_tick(widget: &CanvasWidget, st: &Rc<State>) {
             w.queue_draw();
             record(&st, start.elapsed(), (frame.width, frame.height));
         }
+        if st.sink.borrow().needs_redraw() {
+            // 上一帧因两个回读缓冲都忙被丢掉了：缓冲空出来后补画。
+            st.ticking.set(false);
+            redraw(w);
+            return glib::ControlFlow::Break;
+        }
         if st.sink.borrow().pending() {
             glib::ControlFlow::Continue
         } else {
@@ -202,9 +208,18 @@ fn focus_changed(widget: &CanvasWidget, focused: bool) {
     }
 }
 
+/// 键位用不带修饰键时的 keysym（GTK 报的是 Shift 之后的，Shift+] 会是 `braceright`）。
+fn base_keyval(widget: &CanvasWidget, keyval: gdk::Key, keycode: u32, layout: u32) -> gdk::Key {
+    widget
+        .display()
+        .translate_key(keycode, gdk::ModifierType::empty(), layout as i32)
+        .map_or(keyval, |(base, ..)| base)
+}
+
 fn key_pressed(
     widget: &CanvasWidget,
     keyval: gdk::Key,
+    base: gdk::Key,
     state: gdk::ModifierType,
 ) -> glib::Propagation {
     let Some(st) = state_of(widget) else {
@@ -214,7 +229,7 @@ fn key_pressed(
         .to_unicode()
         .filter(|c| !c.is_control())
         .map(String::from);
-    let Some(key) = map_keyval(keyval.into_glib(), mods(state), text) else {
+    let Some(key) = map_keyval(base.into_glib(), mods(state), text) else {
         return glib::Propagation::Proceed;
     };
     let fallback = st.shared.borrow_mut().fallback.take();
@@ -282,8 +297,15 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
 
     let keys = gtk::EventControllerKey::new();
     let weak = widget.downgrade();
-    keys.connect_key_pressed(move |_, keyval, _code, state| match weak.upgrade() {
-        Some(w) => key_pressed(&w, keyval, state),
+    keys.connect_key_pressed(move |ctrl, keyval, keycode, state| match weak.upgrade() {
+        Some(w) => {
+            let layout = ctrl
+                .current_event()
+                .and_then(|e| e.downcast::<gdk::KeyEvent>().ok())
+                .map_or(0, |e| e.layout());
+            let base = base_keyval(&w, keyval, keycode, layout);
+            key_pressed(&w, keyval, base, state)
+        }
         None => glib::Propagation::Proceed,
     });
     widget.add_controller(keys);
@@ -328,6 +350,10 @@ impl CanvasHost for LinuxCanvas {
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {
         self.shared.borrow_mut().fallback = Some(cb);
+    }
+
+    fn has_focus(&self) -> bool {
+        self.widget.has_focus()
     }
 
     fn native_view(&self) -> NativeView {

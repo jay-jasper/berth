@@ -30,6 +30,7 @@ impl SlotContainer for FakeContainer {
 struct FakeCanvas {
     id: isize,
     log: Log,
+    focused: bool,
 }
 
 impl Drop for FakeCanvas {
@@ -48,7 +49,15 @@ impl CanvasHost for FakeCanvas {
     fn set_input_handler(&mut self, _: Box<dyn InputHandler>) {}
     fn set_ime_cursor_rect(&mut self, _: RectPx) {}
     fn set_accessible_text(&mut self, _: AccessibleSnapshot) {}
-    fn request_focus(&mut self) {}
+    fn request_focus(&mut self) {
+        self.focused = true;
+        self.log
+            .borrow_mut()
+            .push(format!("focus canvas {}", self.id));
+    }
+    fn has_focus(&self) -> bool {
+        self.focused
+    }
     fn raw_shortcut_fallback(&mut self, _: ShortcutFallback) {}
     fn native_view(&self) -> NativeView {
         NativeView::Win32(NonZeroIsize::new(self.id).unwrap())
@@ -74,6 +83,7 @@ fn canvas(id: isize, log: &Log) -> Box<dyn CanvasHost> {
     Box::new(FakeCanvas {
         id,
         log: log.clone(),
+        focused: false,
     })
 }
 
@@ -181,4 +191,36 @@ fn remounting_a_slot_replaces_the_old_canvas() {
             format!("A attach {}", view(12)),
         ]
     );
+}
+
+#[test]
+fn focused_canvas_regains_focus_after_swap() {
+    let (mut reg, log) = setup();
+    reg.mount(
+        SlotId(1),
+        Box::new(FakeCanvas {
+            id: 11,
+            log: log.clone(),
+            focused: true,
+        }),
+    );
+    reg.mount(SlotId(2), canvas(22, &log));
+    reg.container_created(ContainerId(1), container("A", &log));
+    reg.container_created(ContainerId(2), container("B", &log));
+    reg.container_slot(ContainerId(1), Some(SlotId(1)));
+    reg.container_slot(ContainerId(2), Some(SlotId(2)));
+    log.borrow_mut().clear();
+    reg.container_slot(ContainerId(1), Some(SlotId(2)));
+    reg.container_slot(ContainerId(2), Some(SlotId(1)));
+    let log = log.borrow();
+    let attach = log
+        .iter()
+        .position(|l| l == &format!("B attach {}", view(11)))
+        .expect("11 re-attached");
+    let focus = log
+        .iter()
+        .position(|l| l == "focus canvas 11")
+        .expect("11 refocused");
+    assert!(focus > attach, "{log:?}");
+    assert!(!log.iter().any(|l| l == "focus canvas 22"), "{log:?}");
 }

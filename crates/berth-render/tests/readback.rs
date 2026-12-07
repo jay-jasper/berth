@@ -129,3 +129,36 @@ fn readback_sink_delivers_presented_frames() {
     assert_eq!(f.pixel(39, 29), [0, 0, 255, 255]);
     assert_eq!(sink.presented(), 1);
 }
+
+#[test]
+fn busy_present_asks_for_another_redraw() {
+    use berth_render::readback::ReadbackSink;
+    use berth_render::sink::FrameSink;
+    let Some(gpu) = gpu() else { return };
+    let gpu = std::rc::Rc::new(gpu);
+    let mut sink = ReadbackSink::new(gpu.clone());
+    for _ in 0..3 {
+        let frame = sink.acquire((8, 8), 1.0).expect("frame");
+        let enc = encode_clear(
+            &gpu,
+            &frame.view,
+            Rgba {
+                r: 1.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            },
+        );
+        gpu.queue.submit([enc.finish()]);
+        sink.present(frame);
+    }
+    assert!(sink.needs_redraw(), "third present found both buffers busy");
+    gpu.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
+    assert!(sink.take_frame().is_some());
+    assert!(
+        !sink.pending(),
+        "both buffers released after the newest frame"
+    );
+}

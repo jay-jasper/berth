@@ -21,7 +21,7 @@ use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
@@ -75,10 +75,19 @@ fn register_class() {
     });
 }
 
-fn state<'a>(hwnd: HWND) -> Option<&'a WindowState> {
-    // SAFETY: GWLP_USERDATA 要么是 0，要么是 new_canvas 放进去的 Box<WindowState> 指针；
-    // WinCanvas::drop 先清零再释放。
-    unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }
+/// 取出窗口状态的一份强引用，在整条消息处理期间持有：处理器里的外壳快捷键可能卸下这个画布
+/// （`WinCanvas::drop` 释放它那一份），状态仍活到消息处理结束。
+fn state(hwnd: HWND) -> Option<Rc<WindowState>> {
+    // SAFETY: GWLP_USERDATA 要么是 0，要么是 new_canvas 里 Rc::into_raw 得到的指针，
+    // 那一份引用由 WinCanvas 持有，WinCanvas::drop 先清零再释放它。
+    unsafe {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState;
+        if ptr.is_null() {
+            return None;
+        }
+        Rc::increment_strong_count(ptr);
+        Some(Rc::from_raw(ptr))
+    }
 }
 
 fn mods() -> Mods {
@@ -177,6 +186,7 @@ unsafe extern "system" fn window_proc(
         // SAFETY: 标准的默认处理。
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
+    let st = &*st;
     match msg {
         WM_ERASEBKGND => 1,
         WM_PAINT => {
@@ -224,9 +234,10 @@ unsafe extern "system" fn window_proc(
 
 pub struct WinCanvas {
     hwnd: HWND,
-    state: *mut WindowState,
+    state: *const WindowState,
     shared: Rc<RefCell<CanvasShared>>,
-    sink: SharedSink<SurfaceSink>,
+    /// `Option`：drop 时必须先释放 surface（DX12 swapchain）再销毁 HWND。
+    sink: Option<SharedSink<SurfaceSink>>,
     size: ((u32, u32), f64),
 }
 
@@ -254,7 +265,7 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     let handle = NonZeroIsize::new(hwnd as isize)
         .ok_or_else(|| GpuError::Surface("CreateWindowExW failed".into()))?;
     let shared = Rc::new(RefCell::new(CanvasShared::default()));
-    let state = Box::into_raw(Box::new(WindowState {
+    let state = Rc::into_raw(Rc::new(WindowState {
         shared: shared.clone(),
         sink: RefCell::new(None),
     }));
@@ -272,30 +283,33 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
             // SAFETY: 清掉刚放进去的状态并销毁窗口。
             unsafe {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                drop(Box::from_raw(state));
+                drop(Rc::from_raw(state));
                 DestroyWindow(hwnd);
             }
             return Err(e);
         }
     };
-    // SAFETY: state 刚由 Box::into_raw 得到，仍然有效。
+    // SAFETY: state 刚由 Rc::into_raw 得到，仍然有效。
     unsafe { &*state }.sink.replace(Some(sink.clone()));
     Ok(Box::new(WinCanvas {
         hwnd,
         state,
         shared,
-        sink: SharedSink(sink),
+        sink: Some(SharedSink(sink)),
         size: ((0, 0), 1.0),
     }))
 }
 
 impl Drop for WinCanvas {
     fn drop(&mut self) {
-        // SAFETY: 先让窗口过程看不到状态，再释放 sink 与状态，最后销毁窗口（nsh 从不销毁它）。
+        // 顺序：窗口过程看不到状态 → 释放两份 sink 引用（surface 随之释放）→ 释放状态 → 销毁窗口
+        // （nsh 从不销毁它）。正在处理消息的窗口过程自己还持有一份状态引用，见 `state()`。
+        // SAFETY: self.state 来自 Rc::into_raw，只在这里还原一次。
         unsafe {
             SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
             (*self.state).sink.borrow_mut().take();
-            drop(Box::from_raw(self.state));
+            self.sink.take();
+            drop(Rc::from_raw(self.state));
             DestroyWindow(self.hwnd);
         }
     }
@@ -307,7 +321,7 @@ impl CanvasHost for WinCanvas {
     }
 
     fn frame_sink(&mut self) -> &mut dyn FrameSink {
-        &mut self.sink
+        self.sink.as_mut().expect("sink lives until drop")
     }
 
     fn set_input_handler(&mut self, h: Box<dyn InputHandler>) {
@@ -325,6 +339,11 @@ impl CanvasHost for WinCanvas {
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {
         self.shared.borrow_mut().fallback = Some(cb);
+    }
+
+    fn has_focus(&self) -> bool {
+        // SAFETY: 读本线程的焦点窗口。
+        unsafe { GetFocus() == self.hwnd }
     }
 
     fn native_view(&self) -> NativeView {

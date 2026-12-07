@@ -16,8 +16,12 @@ use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
-use objc2_app_kit::{NSEvent, NSView, NSWindowDidChangeOcclusionStateNotification};
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel,
+};
+use objc2_app_kit::{
+    NSEvent, NSEventModifierFlags, NSView, NSWindowDidChangeOcclusionStateNotification,
+};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
@@ -116,6 +120,8 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            // 外壳快捷键可能卸下这个画布（释放 MacCanvas）；处理期间自己保活。
+            let _keep = self.retain();
             self.handle_key(event);
         }
     }
@@ -231,8 +237,10 @@ impl CanvasView {
     }
 
     fn handle_key(&self, event: &NSEvent) {
+        // 键位用不带任何修饰键的字符（`charactersIgnoringModifiers` 仍受 Shift 影响，Cmd+Shift+] 会变成 `}`）。
         let ignoring = event
-            .charactersIgnoringModifiers()
+            .charactersByApplyingModifiers(NSEventModifierFlags::empty())
+            .or_else(|| event.charactersIgnoringModifiers())
             .map(|s| s.to_string())
             .unwrap_or_default();
         let chars = event
@@ -293,8 +301,8 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
         .layer()
         .ok_or_else(|| GpuError::Surface("view has no layer".into()))?;
     let ptr = Retained::as_ptr(&layer) as *mut c_void;
-    // SAFETY: 图层归视图所有；sink 存在视图的 ivars 与 MacCanvas 里，MacCanvas 被 drop 时先清掉 ivars
-    // 里的那一份，视图（以及图层）至少活得和 MacCanvas 一样久。
+    // SAFETY: wgpu-hal 的 Metal 后端在建 surface 时 retain 这个 CAMetalLayer（`from_layer`），
+    // 所以无论视图与 sink 谁先释放，图层都活到 surface 释放之后。
     let sink =
         unsafe { SurfaceSink::new(gpu, wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(ptr))? };
     let sink = Rc::new(RefCell::new(sink));
@@ -340,6 +348,17 @@ impl CanvasHost for MacCanvas {
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {
         self.shared.borrow_mut().fallback = Some(cb);
+    }
+
+    fn has_focus(&self) -> bool {
+        self.view.window().is_some_and(|w| {
+            w.firstResponder().is_some_and(|r| {
+                std::ptr::eq(
+                    Retained::as_ptr(&r).cast(),
+                    Retained::as_ptr(&self.view).cast::<()>(),
+                )
+            })
+        })
     }
 
     fn native_view(&self) -> NativeView {
