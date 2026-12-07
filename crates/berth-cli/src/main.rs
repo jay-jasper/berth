@@ -2,6 +2,7 @@
 
 mod cli;
 mod commands;
+mod launch;
 mod tty;
 
 use std::process::ExitCode;

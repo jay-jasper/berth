@@ -13,6 +13,11 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Cmd {
+    /// 管理本机 daemon
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonCmd,
+    },
     /// 列出 pane
     Ls {
         #[arg(long)]
@@ -22,6 +27,19 @@ pub enum Cmd {
     Pane {
         #[command(subcommand)]
         action: PaneCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum DaemonCmd {
+    /// 启动（已在运行时什么也不做）
+    Start,
+    /// 停止（pane 里的进程继续运行）
+    Stop,
+    /// 运行状态
+    Status {
+        #[arg(long)]
+        json: bool,
     },
 }
 

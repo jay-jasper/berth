@@ -24,9 +24,12 @@ berth-session = { path = "../berth-session" }
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["termios", "stdio"] }
+rustix = { workspace = true, features = ["termios", "stdio", "process"] }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 workspace = true
-features = ["Win32_System_Console", "Win32_Foundation"]
+features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_Threading"]
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
