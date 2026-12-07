@@ -1,8 +1,10 @@
 //! Berth 渲染器（计划 2：GPU 上下文、FrameSink、上屏与回读骨架；`Renderer` 与字体在计划 3）。
 
+pub mod atlas;
 pub mod clear;
 pub mod font;
 pub mod gpu;
+pub mod palette;
 pub mod readback;
 pub mod sink;
 pub mod surface;
