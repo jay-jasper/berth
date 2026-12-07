@@ -12,7 +12,8 @@ use std::rc::Rc;
 use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_render::surface::SurfaceSink;
-use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
+use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
+use berth_shell::keys::{ImeRoute, KeyInput, ime_route};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
@@ -20,9 +21,13 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSEvent, NSEventModifierFlags, NSView, NSWindowDidChangeOcclusionStateNotification,
+    NSAccessibilityTextAreaRole, NSEvent, NSEventModifierFlags, NSTextInputClient, NSView,
+    NSWindowDidChangeOcclusionStateNotification,
 };
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSRect, NSSize};
+use objc2_foundation::{
+    NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect,
+    NSSize, NSString,
+};
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 use crate::keymap::map_key;
@@ -35,6 +40,14 @@ const MAX_RETRIES: u32 = 20;
 struct CanvasShared {
     handler: Option<Box<dyn InputHandler>>,
     fallback: Option<ShortcutFallback>,
+    /// 输入法的预编辑串与光标（char 下标）；Some 表示组合中。
+    marked: Option<(String, usize)>,
+    /// 光标格的像素矩形（左上原点），候选窗定位用。
+    ime_rect: RectPx,
+    /// 交给输入法的那个按键：输入法没消费、回调 doCommandBySelector 时按它编码。
+    current_key: Option<KeyInput>,
+    /// 无障碍：当前行文本。
+    accessible: String,
 }
 
 pub struct Ivars {
@@ -118,11 +131,121 @@ define_class!(
             ok
         }
 
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method_id(accessibilityRole))]
+        fn accessibility_role(&self) -> Option<Retained<NSString>> {
+            // SAFETY: AppKit 导出的常量字符串。
+            Some(unsafe { NSAccessibilityTextAreaRole }.retain())
+        }
+
+        #[unsafe(method_id(accessibilityValue))]
+        fn accessibility_value(&self) -> Option<Retained<NSString>> {
+            Some(NSString::from_str(&self.ivars().shared.borrow().accessible))
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             // 外壳快捷键可能卸下这个画布（释放 MacCanvas）；处理期间自己保活。
             let _keep = self.retain();
             self.handle_key(event);
+        }
+    }
+
+    // SAFETY: 选择子与参数类型照 NSTextInputClient 协议声明。
+    unsafe impl NSTextInputClient for CanvasView {
+        #[unsafe(method(insertText:replacementRange:))]
+        unsafe fn insert_text(&self, text: &AnyObject, _range: NSRange) {
+            let s = text_of(text);
+            {
+                let mut shared = self.ivars().shared.borrow_mut();
+                shared.marked = None;
+                shared.current_key = None;
+            }
+            let a = self.with_handler(|h| h.preedit(None));
+            let b = self.with_handler(|h| h.text(&s));
+            if a || b {
+                self.redraw();
+            }
+        }
+
+        #[unsafe(method(doCommandBySelector:))]
+        unsafe fn do_command(&self, _selector: Sel) {
+            let key = self.ivars().shared.borrow_mut().current_key.take();
+            if let Some(key) = key {
+                self.deliver_key(&key);
+            }
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        unsafe fn set_marked_text(&self, text: &AnyObject, selected: NSRange, _range: NSRange) {
+            let s = text_of(text);
+            let preedit = if s.is_empty() {
+                None
+            } else {
+                let cursor = char_index(&s, selected.location);
+                Some(Preedit { text: s.clone(), cursor })
+            };
+            self.ivars().shared.borrow_mut().marked = preedit.as_ref().map(|p| (p.text.clone(), p.cursor));
+            if self.with_handler(|h| h.preedit(preedit)) {
+                self.redraw();
+            }
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            self.ivars().shared.borrow_mut().marked = None;
+            if self.with_handler(|h| h.preedit(None)) {
+                self.redraw();
+            }
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected_range(&self) -> NSRange {
+            match &self.ivars().shared.borrow().marked {
+                Some((s, cursor)) => NSRange::new(utf16_len(s, *cursor), 0),
+                None => NSRange::new(0, 0),
+            }
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked_range(&self) -> NSRange {
+            match &self.ivars().shared.borrow().marked {
+                Some((s, _)) => NSRange::new(0, s.encode_utf16().count()),
+                None => NSRange::new(isize::MAX as usize, 0),
+            }
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked_text(&self) -> bool {
+            self.ivars().shared.borrow().marked.is_some()
+        }
+
+        #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
+        unsafe fn attributed_substring(
+            &self,
+            _range: NSRange,
+            _actual: *mut NSRange,
+        ) -> Option<Retained<NSAttributedString>> {
+            None
+        }
+
+        #[unsafe(method_id(validAttributesForMarkedText))]
+        fn valid_attributes(&self) -> Retained<NSArray<NSString>> {
+            NSArray::new()
+        }
+
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        unsafe fn first_rect(&self, _range: NSRange, _actual: *mut NSRange) -> NSRect {
+            self.ime_screen_rect()
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn character_index(&self, _point: NSPoint) -> usize {
+            0
         }
     }
 );
@@ -256,32 +379,104 @@ impl CanvasView {
             return;
         };
         key.repeat = event.isARepeat();
-        let fallback = self.ivars().shared.borrow_mut().fallback.take();
-        if let Some(mut fallback) = fallback {
-            let consumed = fallback(&key);
-            self.ivars()
-                .shared
-                .borrow_mut()
-                .fallback
-                .get_or_insert(fallback);
-            if consumed {
-                return;
+        let composing = self.ivars().shared.borrow().marked.is_some();
+        // 组合中外壳快捷键不触发（docs/07 第 1 节规则 5）。
+        if !composing {
+            let fallback = self.ivars().shared.borrow_mut().fallback.take();
+            if let Some(mut fallback) = fallback {
+                let consumed = fallback(&key);
+                self.ivars()
+                    .shared
+                    .borrow_mut()
+                    .fallback
+                    .get_or_insert(fallback);
+                if consumed {
+                    return;
+                }
             }
         }
+        match ime_route(&key, composing, true) {
+            ImeRoute::Raw => self.deliver_key(&key),
+            ImeRoute::Ime => {
+                self.ivars().shared.borrow_mut().current_key = Some(key);
+                // 输入法会同步回调 setMarkedText / insertText / doCommandBySelector；调用期间不持有借用。
+                let handled = self
+                    .inputContext()
+                    .is_some_and(|context| context.handleEvent(event));
+                let leftover = self.ivars().shared.borrow_mut().current_key.take();
+                if !handled && let Some(key) = leftover {
+                    self.deliver_key(&key);
+                }
+            }
+        }
+    }
+
+    /// 取出输入处理器调用、放回；返回它的「要重画」。
+    fn with_handler(&self, f: impl FnOnce(&mut dyn InputHandler) -> bool) -> bool {
         let handler = self.ivars().shared.borrow_mut().handler.take();
         let Some(mut handler) = handler else {
-            return;
+            return false;
         };
-        let redraw = handler.key(&key);
+        let redraw = f(handler.as_mut());
         self.ivars()
             .shared
             .borrow_mut()
             .handler
             .get_or_insert(handler);
-        if redraw {
+        redraw
+    }
+
+    fn deliver_key(&self, key: &KeyInput) {
+        if self.with_handler(|h| h.key(key)) {
             self.redraw();
         }
     }
+
+    /// 光标格的屏幕矩形（候选窗定位）：像素、左上原点 → 视图点坐标（左下原点）→ 屏幕。
+    fn ime_screen_rect(&self) -> NSRect {
+        let r = self.ivars().shared.borrow().ime_rect;
+        let Some(window) = self.window() else {
+            return NSRect::ZERO;
+        };
+        let scale = window.backingScaleFactor();
+        let height = self.bounds().size.height;
+        let local = NSRect::new(
+            NSPoint::new(
+                f64::from(r.x) / scale,
+                height - (f64::from(r.y) + f64::from(r.h)) / scale,
+            ),
+            NSSize::new(f64::from(r.w) / scale, f64::from(r.h) / scale),
+        );
+        window.convertRectToScreen(self.convertRect_toView(local, None))
+    }
+}
+
+/// 输入法给的文字：NSString 或 NSAttributedString。
+fn text_of(obj: &AnyObject) -> String {
+    if let Some(a) = obj.downcast_ref::<NSAttributedString>() {
+        a.string().to_string()
+    } else if let Some(s) = obj.downcast_ref::<NSString>() {
+        s.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// UTF-16 下标 → char 下标（超出时取末尾）。
+fn char_index(s: &str, utf16: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in s.chars().enumerate() {
+        if units >= utf16 {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    s.chars().count()
+}
+
+/// char 下标 → UTF-16 长度。
+fn utf16_len(s: &str, chars: usize) -> usize {
+    s.chars().take(chars).map(char::len_utf16).sum()
 }
 
 pub struct MacCanvas {
@@ -336,9 +531,13 @@ impl CanvasHost for MacCanvas {
         self.shared.borrow_mut().handler = Some(h);
     }
 
-    fn set_ime_cursor_rect(&mut self, _rect: RectPx) {}
+    fn set_ime_cursor_rect(&mut self, rect: RectPx) {
+        self.shared.borrow_mut().ime_rect = rect;
+    }
 
-    fn set_accessible_text(&mut self, _text: AccessibleSnapshot) {}
+    fn set_accessible_text(&mut self, text: AccessibleSnapshot) {
+        self.shared.borrow_mut().accessible = text.line;
+    }
 
     fn request_focus(&mut self) {
         if let Some(window) = self.view.window() {
