@@ -64,3 +64,18 @@ fn invalid_trees_are_rejected() {
     };
     assert_eq!(bad.validate(), Err(LayoutError::BadSize(0.0)));
 }
+
+#[test]
+fn non_finite_sizes_are_rejected() {
+    for size in [f32::NAN, f32::INFINITY, -1.0] {
+        let tree = LayoutTree::Split {
+            axis: Axis::Horizontal,
+            children: vec![leaf(1), leaf(2)],
+            sizes_pt: vec![Some(size), None],
+        };
+        assert!(
+            matches!(tree.validate(), Err(LayoutError::BadSize(_))),
+            "{size}"
+        );
+    }
+}
