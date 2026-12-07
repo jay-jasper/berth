@@ -22,7 +22,7 @@
 | **WezTerm** | 终端 | Rust | MIT | — | `vtparse`、`wezterm-escape-parser`、`term/src/terminalstate` 的协议覆盖（kitty 图形、sixel）；稳定版 tag 停在 2024-02 | 参考，不采用 |
 | **kitty** | 终端；Kitty 键盘协议、图形协议的来源 | C/Python | GPL-3.0（待核对） | — | `docs/keyboard-protocol.rst`、`kitty/key_encoding.c` | 只读规范；不引入代码 |
 | **mosh** | 状态同步远程终端 | C++ | GPL-3.0（待核对） | — | `terminaldisplay.cc` 的状态差分思路 | 参考，不采用 |
-| **nsh**（longbridge） | 跨平台原生 UI 框架 | Rust 核心 + 可选 TSX | README Apache-2.0；GitHub 字段 NOASSERTION | 3,939 · 12/6 | —— | **采用**（仅外壳），见 [06](06-shell-nsh.md) |
+| **nsh**（longbridge） | 跨平台原生 UI 框架 | Rust 核心 + 可选 TSX | Apache-2.0（`Cargo.toml` 与 `LICENSE-APACHE`；GitHub 字段显示 NOASSERTION，见 [13](13-risks.md) Q6） | 3,939 · 12/6 | —— | **采用**（仅外壳），见 [06](06-shell-nsh.md) |
 
 ## 2. 来源链接
 

@@ -19,6 +19,7 @@
 
 1. 写一个最小录制器：PTY 透传 + 落盘（复用 `berth-pty` 原型），格式同 [11](11-testing-perf.md) 的 `.berthrec`。
 2. 分别录 Claude Code、Codex 的真实会话（各覆盖：发提示、工具调用、请求权限、提交计划、提问、完成、出错、被用户中断），统计它们实际发出的序列：OSC 7501、OSC 9/777/99 通知、OSC 133、OSC 0/2 标题、DEC 2026。
+   - **外层终端会影响结果**：录制器把 agent 的终端查询（OSC 7501 探测、DA1、XTVERSION、DECRQM 等）原样交给外层终端，agent 发什么可能取决于应答和 `TERM_PROGRAM` 一类的环境变量。每个 agent 至少在两种外层终端下各录一遍：一种支持 OSC 7501 / 7577（如 Rex），一种不支持（如 Terminal.app）。录制头记下外层终端标识，统计时同时列出 agent 发出的查询与收到的应答；矩阵里的每条结论注明观察时的外层终端。Berth 自己将来应答哪些查询，也以这份记录为依据。
 3. 核对各 agent 的 hook 机制：事件名、触发时机、是否**同步阻塞**（决定 baseline 能否在 hook 内捕获，[04](04-git-engine.md) 第 3.3 节；决定 Feed 能否回应，[16](16-attention.md) 第 3 节）、能否在 hook 输出里返回权限决定、配置位置与注入方式、能否上报 session id。
 4. 核对各 agent 的原生 resume 命令（[ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md)）。
 5. 把结果填进第 3 节的矩阵，并据此为每个 agent 定下状态来源、回合边界来源、Feed 支持与恢复方式。

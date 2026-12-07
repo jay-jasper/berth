@@ -11,7 +11,7 @@
 | 定位 | 跨平台原生 UI 框架：每个平台挂系统控件，不是统一的 GPU 场景图（已确认） |
 | 桌面后端 | macOS：AppKit（macOS 14+）；Linux：GTK 4.14+ 与 Pango；Windows：Win32 窗口 + Direct2D/DirectWrite 自绘全部视图（Windows 10 1809+），网页用 WebView2；另有 iOS、Android、Web、TUI、GPUI 后端（已确认；Berth 不用 Web、GPUI） |
 | 技术栈 | Rust 核心（信号、flex/grid 布局）；界面可用 TSX（QuickJS）或纯 Rust 写；**Berth 用纯 Rust，不用 TSX**（设计，类型可与 daemon 协议共享） |
-| 许可证 | README 写 Apache-2.0；GitHub 许可证字段显示 NOASSERTION（已确认两者不一致）。向上游确认是 vendor 的前提，放在 P0 第一周 |
+| 许可证 | Apache-2.0。已核对（2026-12-06）：仓库根 `Cargo.toml` 写明 `license = "Apache-2.0"`，根目录有 `LICENSE-APACHE`；GitHub 的许可证字段显示 NOASSERTION，很可能只是因为该文件在标准文本之前多了一段版权声明、自动识别不出来。按 Apache-2.0 使用并 vendor（保留许可证文件），vendor 时逐 crate 复核 `license` 字段；向上游提 issue 让它可被自动识别是可选项（[13](13-risks.md) Q6） |
 | 文档列出的缺口 | Windows：UIA 不暴露 alert 与 toast；文本输入用 nsh 自己的编辑器 + IMM32（不是 TSF）。Linux：无障碍分组与自定义动作缺失；Ctrl+Q、F11 不能绑定；提交输入法组合的 Return 不会提交输入框（已确认） |
 | 在 Berth 里的范围 | 窗口、分屏容器、侧栏、设置、Review 文件树与评论、Chat 卡片、菜单、托盘。**终端和 diff 正文不用 nsh 的 Canvas、Shader、GPU view。** |
 
@@ -72,7 +72,7 @@ impl NativeComponent for TermSurface {
 - macOS：嵌入、焦点、IME 让路都已确认；待验证项是 live resize、弹层层级、无障碍、副窗口。
 - Windows：**嵌入已确认**，v1 用子 HWND，它自己收键盘和 IME；代价是 airspace。长期方案是给上游提 PR，让 DComp visual 组件也能收到键盘、IME 与 UIA，消除 airspace。
 - Linux：**嵌 GtkWidget 已确认**，IME 走 GTK 稳；缺口是 wgpu 画面怎么交给 GTK（先用回读，dmabuf 与 `GtkGLArea` 在 P2 评估）和 nsh 没有组合输入让路。
-- 三个平台共同的前提：nsh 的许可证在 P0 第一周向上游确认。
+- 许可证已核对为 Apache-2.0（第 1 节），不再是前提条件。
 
 ## 4. 各平台的缺口与替代方案
 
