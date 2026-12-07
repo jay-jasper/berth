@@ -8,6 +8,8 @@ mod screen;
 pub mod terminal;
 pub mod width;
 
-pub use engine::{RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent};
+pub use engine::{
+    Modes, MouseTracking, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent,
+};
 pub use grid::{CellWidth, Color};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};

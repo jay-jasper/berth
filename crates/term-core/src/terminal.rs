@@ -1,4 +1,4 @@
-use crate::engine::{RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent};
+use crate::engine::{Modes, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent};
 use crate::keys::{KeyEvent, encode_legacy, encode_paste};
 use crate::parser::Parser;
 use crate::screen::Screen;
@@ -105,6 +105,22 @@ impl TermEngine for Terminal {
             dirty_rows,
             cursor: self.visible_cursor(),
         })
+    }
+
+    fn modes(&self) -> Modes {
+        let s = &self.screen;
+        Modes {
+            alt_screen: false,
+            app_cursor: s.app_cursor,
+            cursor_hidden: !s.cursor_visible,
+            bracketed_paste: s.bracketed_paste,
+            mouse: s.mouse,
+            mouse_sgr: s.mouse_sgr,
+            mouse_urxvt: s.mouse_urxvt,
+            focus_reporting: s.focus_reporting,
+            kitty_flags: 0,
+            modify_other_keys: s.modify_other_keys,
+        }
     }
 
     fn encode_key(&self, ev: &KeyEvent) -> Vec<u8> {
