@@ -16,3 +16,6 @@ log.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 berth-host-macos = { path = "../berth-host-macos" }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+berth-host-windows = { path = "../berth-host-windows" }

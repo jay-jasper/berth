@@ -27,6 +27,7 @@ dispatch2.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 nsh-platform-windows.workspace = true
+windows-sys.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux.workspace = true

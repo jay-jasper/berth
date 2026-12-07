@@ -4,7 +4,7 @@
 pub mod host;
 pub mod keys;
 pub mod layout;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod nsh;
 pub mod registry;
 pub mod types;

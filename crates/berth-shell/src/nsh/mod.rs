@@ -32,6 +32,10 @@ use crate::types::{
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as platform;
 
 /// 原生组件的名字。
 pub const SURFACE_COMPONENT: &str = "term.surface";

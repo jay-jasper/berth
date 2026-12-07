@@ -100,6 +100,11 @@ fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> {
     berth_host_macos::new_canvas(gpu)
 }
 
+#[cfg(target_os = "windows")]
+fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> {
+    berth_host_windows::new_canvas(gpu)
+}
+
 fn chord(c: char) -> Chord {
     let mods = match ShortcutStyle::current() {
         ShortcutStyle::MacCmd => Mods {
