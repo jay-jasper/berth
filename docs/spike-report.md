@@ -142,12 +142,12 @@ CI 运行 [47774424340](https://github.com/jay-jasper/berth/actions/runs/4777442
 
 ## 已知问题与 S1 必修
 
-S1 必修：
+S1 必修（第 1–4 条已在 S1 计划 5 完成，状态见每条末尾；第 5 条留给 S1b）：
 
-1. **Windows Named Pipe 的 DACL**：默认权限允许其他本地用户连上读终端输出（规格 2.9）。
-2. **Unix socket 的对端 uid 校验**：`berth-pty` 目前只靠目录权限（计划 1 Global Constraints）。
-3. **ConPTY 关闭后客户端不退出**：`ClosePseudoConsole` 之后 `cmd.exe` 存活，现在靠 3 秒宽限 + `TerminateJobObject`；S1 复核是否主动给客户端发关闭信号，并更新 docs/03 第 5.3 节。
-4. **`setsid` 逃逸**：自己另立会话的后代进程 `kill_tree` 找不到（`pty_unix.rs` 里有一个 `#[ignore]` 测试记录缺口）；S1 用 cgroup / `PR_SET_CHILD_SUBREAPER`（Linux）与环境变量标签（macOS），并定 `ProcessReaper`。
+1. **Windows Named Pipe 的 DACL**：默认权限允许其他本地用户连上读终端输出（规格 2.9）。**已完成**：daemon 与持有进程的管道都用只给当前用户 SID 的受保护 DACL（`D:P(A;;GA;;;<SID>)`），远程客户端被拒（`PIPE_REJECT_REMOTE_CLIENTS`）；Windows CI 验证所有者仍能连接。
+2. **Unix socket 的对端 uid 校验**：`berth-pty` 目前只靠目录权限（计划 1 Global Constraints）。**已完成**：daemon 与持有进程 accept 之后先取对端凭据（macOS `getpeereid`、Linux `SO_PEERCRED`），uid 不同或取不到就断开。
+3. **ConPTY 关闭后客户端不退出**：`ClosePseudoConsole` 之后 `cmd.exe` 存活，现在靠 3 秒宽限 + `TerminateJobObject`；S1 复核是否主动给客户端发关闭信号，并更新 docs/03 第 5.3 节。**已复核**：`kill_tree` 之后 ConPTY 宿主进程（CI 上是随包的 OpenConsole.exe）5 秒内退出（`tests/conpty_host.rs`），不需要额外处理；结论写进 docs/03 第 5.3 节。
+4. **`setsid` 逃逸**：自己另立会话的后代进程 `kill_tree` 找不到（`pty_unix.rs` 里有一个 `#[ignore]` 测试记录缺口）；S1 用 cgroup / `PR_SET_CHILD_SUBREAPER`（Linux）与环境变量标签（macOS），并定 `ProcessReaper`。**已完成**（测试已转正）：`kill_tree` 找会话成员 ∪ 根进程的后代 ∪ 环境带 `BERTH_HOLDER=<tag>` 的进程，Linux 上持有进程另为 subreaper 并找它的后代。已知缺口：macOS 不给别的进程读 Apple 平台二进制（`/bin/sh`、`/usr/bin/perl` 等）的环境，这类进程另立会话且父进程已退出时找不到。daemon 与持有进程启动时去掉外层 pane 的标签。
 5. **按键延迟 p99**：Berth 自身 p99 约 9 ms（目标 8 ms），尾部在读线程到主线程的调度排队（见验收第 8 项的分段数据）。S1 的做法：按键写出后在主线程上短暂等待回显再画，或换成优先级更高的主线程唤醒（CFRunLoopSource），然后用同样的分段计时复测。
 
 已知问题（不阻塞 S1）：
