@@ -12,7 +12,7 @@ use berth_render::batch::PreeditOverlay;
 use berth_render::gpu::{GpuContext, GpuError, GpuOptions};
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::{FrameError, FrameSink, SkipReason};
-use berth_session::latency::{KeyToPresent, LatencyStats};
+use berth_session::latency::{ECHO_WINDOW, KeyToPresent, LatencyStats};
 use berth_session::locate::default_shell;
 use berth_session::session::{Session, SessionConfig};
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShellHost};
@@ -50,6 +50,10 @@ struct Pane {
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
+    /// 分段计时（诊断 p99）：按键时刻与 UI 线程收到输出的时刻。
+    stage: Option<(Instant, Option<Instant>)>,
+    /// 按键 → UI 线程收到输出、收到 → 取到画布、取到 → 提交完成。
+    stages: [LatencyStats; 3],
     /// 上次交给画布的光标矩形与当前行（只在变化时再交）。
     ime_sent: Option<(RectPx, String)>,
 }
@@ -136,6 +140,9 @@ fn pump(slot: SlotId) {
         let changed = pane.session.as_mut().is_some_and(Session::pump);
         if changed {
             pane.latency.output_arrived();
+            if let Some((_, got @ None)) = pane.stage.as_mut() {
+                *got = Some(Instant::now());
+            }
         }
         changed
     };
@@ -179,7 +186,14 @@ impl InputHandler for PaneInput {
             }
             return false;
         }
-        pane.latency.pressed(Instant::now());
+        let now = Instant::now();
+        pane.latency.pressed(now);
+        if pane
+            .stage
+            .is_none_or(|(key, _)| now.saturating_duration_since(key) > ECHO_WINDOW)
+        {
+            pane.stage = Some((now, None));
+        }
         if let Some(session) = pane.session.as_mut() {
             session.key(&ev);
         }
@@ -191,7 +205,14 @@ impl InputHandler for PaneInput {
         if pane.exited() {
             return false;
         }
-        pane.latency.pressed(Instant::now());
+        let now = Instant::now();
+        pane.latency.pressed(now);
+        if pane
+            .stage
+            .is_none_or(|(key, _)| now.saturating_duration_since(key) > ECHO_WINDOW)
+        {
+            pane.stage = Some((now, None));
+        }
         if let Some(session) = pane.session.as_mut() {
             session.text(text);
         }
@@ -262,8 +283,10 @@ fn draw(
         }
         return;
     };
+    let before_acquire = Instant::now();
     match sink.acquire(size, scale) {
         Ok(frame) => {
+            let acquired = Instant::now();
             let mut grid = term_core::TermEngine::snapshot(session.terminal());
             let cursor = grid.cursor;
             if !pane.focused {
@@ -283,6 +306,13 @@ fn draw(
             smoke::presented(pane.slot);
             pane.last_skip = None;
             if let Some(sample) = pane.latency.presented(Instant::now()) {
+                if let Some((key, Some(got))) = pane.stage.take() {
+                    let done = Instant::now();
+                    pane.stages[0].record(got.saturating_duration_since(key));
+                    pane.stages[1]
+                        .record(acquired.saturating_duration_since(got.max(before_acquire)));
+                    pane.stages[2].record(done.saturating_duration_since(acquired));
+                }
                 pane.stats.record(sample);
                 pane.since_report += 1;
                 if pane.since_report >= LATENCY_EVERY {
@@ -294,6 +324,22 @@ fn draw(
                         pane.stats.len(),
                         ms(0.5),
                         ms(0.99)
+                    );
+                    let stage = |i: usize, p| {
+                        pane.stages[i]
+                            .percentile(p)
+                            .unwrap_or_default()
+                            .as_secs_f64()
+                            * 1000.0
+                    };
+                    println!(
+                        "berth: latency stages p50/p99 ms: key→pump {:.1}/{:.1}  pump→acquire {:.1}/{:.1}  acquire→present {:.1}/{:.1}",
+                        stage(0, 0.5),
+                        stage(0, 0.99),
+                        stage(1, 0.5),
+                        stage(1, 0.99),
+                        stage(2, 0.5),
+                        stage(2, 0.99)
                     );
                 }
             }
@@ -415,6 +461,8 @@ pub fn setup(shell: &NshShellHost) {
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
+            stage: None,
+            stages: std::array::from_fn(|_| LatencyStats::new(1000)),
             ime_sent: None,
         };
         pane.open((80, 24), false);

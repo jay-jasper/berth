@@ -28,7 +28,7 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
 - [x] 同一份 wgpu 渲染器代码在三平台出图；无 GPU 时能回退到软件后端（Windows WARP、Linux llvmpipe）；（CI）
 - [ ] 空闲 0 帧；滚动输出时跟上显示器刷新率；（macOS 已确认；Windows / Linux 待 P0b）
 - [ ] 拖拽窗口和分屏手柄时不拉伸、不闪黑；（macOS 已确认；Windows / Linux 虚拟机检查未做）
-- [ ] 软件内测按键到帧提交：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内（估算目标）；（macOS 实测 p50 5.5–6.0 ms、p99 10.9–14.4 ms，p99 未达标；Windows / Linux 待 P0b）
+- [ ] 软件内测按键到帧提交：macOS 8 ms、Windows 10 ms、Linux 12 ms 以内（估算目标）；（macOS 实测 Berth 自身 p50 1.5 ms、p99 8.7–9.1 ms，p99 差约 1 ms；Windows / Linux 待 P0b）
 - [x] `berth-pty` 原型：杀掉 daemon 后 shell 继续运行，重启 daemon 能重新连上；（P0a 没有 daemon，以客户端退出、重开重连验证）
 - [ ] agent 信号调研完成，[15](15-agent-signals.md) 的矩阵填好；
 - [x] nsh 许可证已核对（2026-12-06：Apache-2.0，见 [13](13-risks.md) Q6）；
