@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 /// `kill_tree` 在宽限期内查看进程是否都已退出的间隔。
 const KILL_POLL: Duration = Duration::from_millis(20);
 
-use super::TAG_VAR;
+use super::{DETACHED_VAR, TAG_VAR};
 
 static NEXT_TAG: AtomicU64 = AtomicU64::new(0);
 /// 本进程是 subreaper（`become_subreaper` 之后）：`kill_tree` 也找本进程的后代。
@@ -124,7 +124,7 @@ impl Pty {
         }
         // 放在 spec.env 之后：调用方环境里继承来的外层标签被覆盖。
         let tag = new_tag();
-        cmd.env(TAG_VAR, &tag);
+        cmd.env(TAG_VAR, &tag).env_remove(DETACHED_VAR);
         cmd.stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave));
@@ -140,12 +140,13 @@ impl Pty {
                 Ok(())
             });
         }
+        // 拿着 ROOTS 的锁 spawn：根进程若立刻退出，回收线程也要等它登记之后才能扫描，
+        // 不会把根进程当成收养的孤儿回收掉（审查 I2）。
+        let mut roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
         let child = cmd.spawn()?;
         let pid = Pid::from_child(&child);
-        ROOTS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(pid.as_raw_nonzero().get());
+        roots.push(pid.as_raw_nonzero().get());
+        drop(roots);
         Ok(Pty {
             master,
             pid,
@@ -213,25 +214,42 @@ impl Pty {
     fn session_members(&self) -> io::Result<Vec<(Pid, Pid)>> {
         let root_exited = self.root_exited();
         let me = rustix::process::getpid();
+        let my_uid = rustix::process::geteuid().as_raw();
         let needle = format!("{TAG_VAR}={}", self.tag);
+        let detached = format!("{DETACHED_VAR}=1");
         let pids = all_pids()?;
+        let infos: Vec<(Pid, ProcInfo)> = pids
+            .iter()
+            .filter_map(|&pid| proc_info(pid).map(|i| (pid, i)))
+            .collect();
+        let mut buf = Vec::new();
+        // 读环境之前先排除别的用户与卡在不可中断睡眠里的进程：读它们的环境要拿目标进程的
+        // 内存锁，可能一直挂住，kill_tree 就到不了 SIGKILL（审查 I1）。
+        let readable = |i: &ProcInfo| i.uid == Some(my_uid) && !i.blocked;
         // 根进程的后代（另立会话但父进程还在的，平台二进制的环境读不到时靠这一条）；
-        // Linux 上本进程是 subreaper 时再加上本进程的后代（被收养的孤儿）。
+        // Linux 上本进程是 subreaper 时再加上本进程的后代（被收养的孤儿）——但 berth 自己
+        // 拉起的 daemon 与持有进程（带 BERTH_DETACHED=1）连同它们的后代除外：在 pane 里
+        // `berth daemon start` 拉起的 daemon 成为孤儿后会被这里收养（审查 C1）。
         let mut roots = vec![self.pid];
         if SUBREAPER.load(Ordering::Relaxed) {
             roots.push(me);
         }
-        let descendants = descendants(&pids, &roots);
-        let mut buf = Vec::new();
+        let descendants = descendants(&infos, &roots, |pid, info| {
+            info.ppid == Some(me)
+                && pid != self.pid
+                && readable(info)
+                && environ_contains(pid, detached.as_bytes(), &mut Vec::new())
+        });
         let mut members = Vec::new();
-        for pid in pids {
+        for (pid, info) in &infos {
+            let pid = *pid;
             if pid == me || (root_exited && pid == self.pid) {
                 continue;
             }
             // 便宜的判断在前：读环境最贵（macOS 上每个进程一次 sysctl）。
             let ours = session_of(pid) == Some(self.pid)
                 || descendants.contains(&pid)
-                || environ_contains(pid, needle.as_bytes(), &mut buf);
+                || (readable(info) && environ_contains(pid, needle.as_bytes(), &mut buf));
             if !ours || is_zombie(pid) {
                 continue;
             }
@@ -460,18 +478,35 @@ fn environ_entries(env: &[u8]) -> impl Iterator<Item = &[u8]> {
     env.split(|b| *b == 0).take_while(|e| !e.is_empty())
 }
 
-/// `roots` 的所有后代（不含 roots 自己），按这一次扫描时的父进程号计算。
-fn descendants(pids: &[Pid], roots: &[Pid]) -> HashSet<Pid> {
-    let parents: Vec<(Pid, Pid)> = pids
-        .iter()
-        .filter_map(|&pid| parent_of(pid).map(|pp| (pid, pp)))
-        .collect();
+/// 一次扫描里读到的进程信息。
+struct ProcInfo {
+    ppid: Option<Pid>,
+    uid: Option<u32>,
+    /// Linux 上处于不可中断睡眠（`D`）：读它的环境可能挂住。
+    blocked: bool,
+}
+
+/// `roots` 的所有后代（不含 roots 自己），按这一次扫描时的父进程号计算。`prune(pid, info)`
+/// 为 true 的进程连同它的后代都不算。
+fn descendants(
+    infos: &[(Pid, ProcInfo)],
+    roots: &[Pid],
+    mut prune: impl FnMut(Pid, &ProcInfo) -> bool,
+) -> HashSet<Pid> {
     let mut found: HashSet<Pid> = roots.iter().copied().collect();
+    let mut pruned: HashSet<Pid> = HashSet::new();
     loop {
         let before = found.len();
-        for (pid, pp) in &parents {
-            if found.contains(pp) {
-                found.insert(*pid);
+        for (pid, info) in infos {
+            if found.contains(pid) || pruned.contains(pid) {
+                continue;
+            }
+            if info.ppid.is_some_and(|pp| found.contains(&pp)) {
+                if prune(*pid, info) {
+                    pruned.insert(*pid);
+                } else {
+                    found.insert(*pid);
+                }
             }
         }
         if found.len() == before {
@@ -484,18 +519,34 @@ fn descendants(pids: &[Pid], roots: &[Pid]) -> HashSet<Pid> {
     found
 }
 
-/// /proc/<pid>/stat 里的父进程号（Linux）。
+/// Linux：/proc/<pid>/stat 的状态与父进程号，/proc/<pid> 的属主。
 #[cfg(target_os = "linux")]
-fn parent_of(pid: Pid) -> Option<Pid> {
-    let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero())).ok()?;
+fn proc_info(pid: Pid) -> Option<ProcInfo> {
+    use std::os::unix::fs::MetadataExt;
+    let dir = format!("/proc/{}", pid.as_raw_nonzero());
+    let stat = std::fs::read_to_string(format!("{dir}/stat")).ok()?;
     let (_, rest) = stat.rsplit_once(')')?;
-    let ppid: i32 = rest.split_whitespace().nth(1)?.parse().ok()?;
-    Pid::from_raw(ppid)
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?;
+    let ppid = fields
+        .next()
+        .and_then(|s| s.parse::<i32>().ok())
+        .and_then(Pid::from_raw);
+    Some(ProcInfo {
+        ppid,
+        uid: std::fs::metadata(&dir).ok().map(|m| m.uid()),
+        blocked: state == "D",
+    })
 }
 
-/// 父进程号（macOS，`proc_pidinfo(PROC_PIDTBSDINFO)`）。
-#[cfg(target_os = "macos")]
+#[cfg(target_os = "linux")]
 fn parent_of(pid: Pid) -> Option<Pid> {
+    proc_info(pid)?.ppid
+}
+
+/// macOS：`proc_pidinfo(PROC_PIDTBSDINFO)`。
+#[cfg(target_os = "macos")]
+fn proc_info(pid: Pid) -> Option<ProcInfo> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: 缓冲区大小如实传入；返回写入的字节数。
@@ -512,8 +563,12 @@ fn parent_of(pid: Pid) -> Option<Pid> {
         return None;
     }
     // SAFETY: proc_pidinfo 写满了整个结构。
-    let ppid = unsafe { info.assume_init() }.pbi_ppid;
-    i32::try_from(ppid).ok().and_then(Pid::from_raw)
+    let info = unsafe { info.assume_init() };
+    Some(ProcInfo {
+        ppid: i32::try_from(info.pbi_ppid).ok().and_then(Pid::from_raw),
+        uid: Some(info.pbi_uid),
+        blocked: false,
+    })
 }
 
 /// 让本进程成为 subreaper（Linux）：后代里的孤儿进程归它而不是 init，`kill_tree` 就能按祖先
@@ -531,7 +586,8 @@ pub fn become_subreaper() -> io::Result<()> {
         loop {
             std::thread::sleep(Duration::from_secs(1));
             let Ok(pids) = procfs_pids() else { continue };
-            let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            // 整个回收过程拿着锁：新根进程 spawn 与登记期间不扫描（见 `Pty::spawn`）。
+            let roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
             for pid in pids {
                 if roots.contains(&pid.as_raw_nonzero().get())
                     || parent_of(pid) != Some(me)

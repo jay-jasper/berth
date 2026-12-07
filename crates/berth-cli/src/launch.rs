@@ -16,6 +16,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(5);
 /// 外层 pane 的标签（`berth_pty::pty::TAG_VAR`）：在某个 pane 里拉起的 daemon 不能带着它，
 /// 否则关闭那个 pane 时 daemon 会被当成它的后代一起结束。
 const PANE_TAG_VAR: &str = "BERTH_HOLDER";
+/// `berth_pty::pty::DETACHED_VAR`：标明 daemon 是 berth 拉起的，Linux 上被某个 pane 的持有进程
+/// 收养时不随那个 pane 结束。
+const DETACHED_VAR: &str = "BERTH_DETACHED";
 
 /// 每个平台只构造其中一部分变体。
 #[allow(dead_code)]
@@ -121,6 +124,7 @@ fn spawn_setsid(mut cmd: Command, log: File) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let err = log.try_clone().map_err(|e| e.to_string())?;
     cmd.env_remove(PANE_TAG_VAR)
+        .env(DETACHED_VAR, "1")
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(err);
@@ -161,6 +165,7 @@ fn spawn_windows(exe: &std::path::Path, log: File) -> Result<LaunchMode, String>
         let err = log.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = Command::new(exe);
         cmd.env_remove(PANE_TAG_VAR)
+            .env(DETACHED_VAR, "1")
             .arg("--foreground")
             .stdin(Stdio::null())
             .stdout(out)
