@@ -33,7 +33,7 @@ pub fn berthd_exe() -> PathBuf {
     holder_exe().with_file_name(name)
 }
 
-fn envs(p: &Paths) -> Vec<(&'static str, std::ffi::OsString)> {
+pub fn envs(p: &Paths) -> Vec<(&'static str, std::ffi::OsString)> {
     vec![
         ("BERTH_RUN_DIR", p.run_dir.clone().into()),
         ("BERTH_DATA_DIR", p.data_dir.clone().into()),
@@ -127,6 +127,16 @@ pub fn shutdown(p: &Paths) {
     }
     let _ = c.wait(Duration::from_secs(10), |s| s.panes.is_empty());
     let _ = c.command(Cmd::StopDaemon(StopDaemon {}));
+}
+
+impl Daemon {
+    /// 强制结束 daemon（Unix SIGKILL / Windows TerminateProcess），模拟崩溃。
+    pub fn kill(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
 }
 
 impl Drop for Daemon {
