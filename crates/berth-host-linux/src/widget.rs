@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::readback::ReadbackSink;
 use berth_render::sink::{FrameSink, SharedSink};
-use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
+use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
 use berth_shell::keys::Mods;
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use gtk::glib::object::ObjectType;
@@ -27,6 +27,8 @@ use crate::keymap::map_keyval;
 struct CanvasShared {
     handler: Option<Box<dyn InputHandler>>,
     fallback: Option<ShortcutFallback>,
+    /// 输入法组合中（有非空预编辑串）。
+    composing: bool,
 }
 
 /// 回读耗时统计：每 60 帧打印一次（docs/06 第 9 节第 4 题）。
@@ -216,6 +218,31 @@ fn base_keyval(widget: &CanvasWidget, keyval: gdk::Key, keycode: u32, layout: u3
         .map_or(keyval, |(base, ..)| base)
 }
 
+/// 取出输入处理器调用、放回；返回它的「要重画」。
+fn with_handler(widget: &CanvasWidget, f: impl FnOnce(&mut dyn InputHandler) -> bool) {
+    let Some(st) = state_of(widget) else {
+        return;
+    };
+    let handler = st.shared.borrow_mut().handler.take();
+    let Some(mut handler) = handler else {
+        return;
+    };
+    let again = f(handler.as_mut());
+    st.shared.borrow_mut().handler.get_or_insert(handler);
+    if again {
+        redraw(widget);
+    }
+}
+
+fn preedit_changed(widget: &CanvasWidget, preedit: Option<Preedit>) {
+    if let Some(st) = state_of(widget) {
+        st.shared.borrow_mut().composing = preedit.is_some();
+    }
+    with_handler(widget, |h| h.preedit(preedit));
+}
+
+/// 输入法过滤之后剩下的按键（EventControllerKey 先把按键交给 `set_im_context` 的输入法，
+/// 它消费了的不会到这里），所以这里照常编码；组合中外壳快捷键不触发。
 fn key_pressed(
     widget: &CanvasWidget,
     keyval: gdk::Key,
@@ -232,6 +259,10 @@ fn key_pressed(
     let Some(key) = map_keyval(base.into_glib(), mods(state), text) else {
         return glib::Propagation::Proceed;
     };
+    let composing = st.shared.borrow().composing;
+    if composing {
+        return glib::Propagation::Proceed;
+    }
     let fallback = st.shared.borrow_mut().fallback.take();
     if let Some(mut fallback) = fallback {
         let consumed = fallback(&key);
@@ -240,19 +271,13 @@ fn key_pressed(
             return glib::Propagation::Stop;
         }
     }
-    let handler = st.shared.borrow_mut().handler.take();
-    if let Some(mut handler) = handler {
-        let again = handler.key(&key);
-        st.shared.borrow_mut().handler.get_or_insert(handler);
-        if again {
-            redraw(widget);
-        }
-    }
+    with_handler(widget, |h| h.key(&key));
     glib::Propagation::Stop
 }
 
 pub struct LinuxCanvas {
     widget: CanvasWidget,
+    im: gtk::IMMulticontext,
     shared: Rc<RefCell<CanvasShared>>,
     sink: SharedSink<ReadbackSink>,
     size: ((u32, u32), f64),
@@ -280,15 +305,45 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     });
     widget.add_controller(click);
 
+    let im = gtk::IMMulticontext::new();
+    im.set_client_widget(Some(&widget));
+    let weak = widget.downgrade();
+    im.connect_preedit_changed(move |im| {
+        if let Some(w) = weak.upgrade() {
+            let (text, _attrs, cursor) = im.preedit_string();
+            let preedit = (!text.is_empty()).then(|| Preedit {
+                text: text.to_string(),
+                cursor: cursor.max(0) as usize,
+            });
+            preedit_changed(&w, preedit);
+        }
+    });
+    let weak = widget.downgrade();
+    im.connect_preedit_end(move |_| {
+        if let Some(w) = weak.upgrade() {
+            preedit_changed(&w, None);
+        }
+    });
+    let weak = widget.downgrade();
+    im.connect_commit(move |_, text| {
+        if let Some(w) = weak.upgrade() {
+            with_handler(&w, |h| h.text(text));
+        }
+    });
+
     let focus = gtk::EventControllerFocus::new();
     let weak = widget.downgrade();
+    let im_in = im.clone();
     focus.connect_enter(move |_| {
+        im_in.focus_in();
         if let Some(w) = weak.upgrade() {
             focus_changed(&w, true);
         }
     });
     let weak = widget.downgrade();
+    let im_out = im.clone();
     focus.connect_leave(move |_| {
+        im_out.focus_out();
         if let Some(w) = weak.upgrade() {
             focus_changed(&w, false);
         }
@@ -296,6 +351,7 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     widget.add_controller(focus);
 
     let keys = gtk::EventControllerKey::new();
+    keys.set_im_context(Some(&im));
     let weak = widget.downgrade();
     keys.connect_key_pressed(move |ctrl, keyval, keycode, state| match weak.upgrade() {
         Some(w) => {
@@ -312,6 +368,7 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
 
     Ok(Box::new(LinuxCanvas {
         widget,
+        im,
         shared,
         sink: SharedSink(sink),
         size: ((0, 0), 1.0),
@@ -340,7 +397,16 @@ impl CanvasHost for LinuxCanvas {
         self.shared.borrow_mut().handler = Some(h);
     }
 
-    fn set_ime_cursor_rect(&mut self, _rect: RectPx) {}
+    fn set_ime_cursor_rect(&mut self, rect: RectPx) {
+        // 设备像素 → 控件的逻辑坐标。
+        let scale = self.widget.scale_factor().max(1);
+        self.im.set_cursor_location(&gdk::Rectangle::new(
+            rect.x / scale,
+            rect.y / scale,
+            rect.w as i32 / scale,
+            rect.h as i32 / scale,
+        ));
+    }
 
     fn set_accessible_text(&mut self, _text: AccessibleSnapshot) {}
 
