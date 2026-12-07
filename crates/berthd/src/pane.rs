@@ -66,7 +66,18 @@ pub fn spawn(paths: &Paths, pane_id: &str, holder_src: &Path, s: PaneSpawn) -> R
         cols: s.cols.max(1),
         rows: s.rows.max(1),
     };
-    let spawned = spawn_holder(&exe, &spec, &socket).map_err(|e| e.to_string())?;
+    // Linux：刚写完的副本可能还被某个并发 fork 出、尚未 exec 的子进程持有写句柄，
+    // exec 会得到 ETXTBSY（Text file busy）。这是暂时的，短暂重试即可。
+    let mut attempts = 0;
+    let spawned = loop {
+        match spawn_holder(&exe, &spec, &socket) {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 20 => {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            other => break other.map_err(|e| e.to_string())?,
+        }
+    };
     spawned.detach();
     Ok(())
 }
