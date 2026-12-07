@@ -12,3 +12,21 @@ workspace = true
 berth-render = { path = "../berth-render" }
 thiserror.workspace = true
 log.workspace = true
+nsh-core.workspace = true
+nsh-base.workspace = true
+serde_json.workspace = true
+futures-channel.workspace = true
+futures-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+dispatch2.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux.workspace = true
