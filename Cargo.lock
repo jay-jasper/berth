@@ -164,6 +164,7 @@ dependencies = [
  "berth-host-macos",
  "berth-host-windows",
  "berth-render",
+ "berth-session",
  "berth-shell",
  "env_logger",
  "libc",

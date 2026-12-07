@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use berth_shell::nsh::post_ui;
 use berth_shell::types::SlotId;
 
 static PRESENTED: AtomicU32 = AtomicU32::new(0);
@@ -37,6 +38,18 @@ fn finish(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// 冒烟开的 shell 不留下：在 UI 线程上结束它们再退出；UI 线程卡住时 5 秒后直接退出。
+fn end(code: i32) -> ! {
+    post_ui(Box::new(move || {
+        crate::spike::shutdown_sessions();
+        // 连接还开着时持有进程才能把 Exited 送出去，送出后它立即结束（否则会等 10 分钟）。
+        std::thread::sleep(Duration::from_millis(300));
+        finish(code);
+    }));
+    std::thread::sleep(Duration::from_secs(5));
+    finish(code)
+}
+
 pub fn start_watchdog(slots: &[SlotId], timeout: Duration) {
     let slots = slots.to_vec();
     std::thread::spawn(move || {
@@ -45,11 +58,11 @@ pub fn start_watchdog(slots: &[SlotId], timeout: Duration) {
             let bits = PRESENTED.load(Ordering::Relaxed);
             if all_presented(bits, &slots) {
                 println!("berth: smoke ok");
-                finish(0);
+                end(0);
             }
             if start.elapsed() > timeout {
                 println!("berth: smoke timeout; presented={bits:#b}");
-                finish(1);
+                end(1);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
