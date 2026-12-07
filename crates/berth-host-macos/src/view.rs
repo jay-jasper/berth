@@ -22,7 +22,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibilityTextAreaRole, NSCursor, NSEvent, NSEventModifierFlags, NSTextInputClient,
-    NSView, NSWindowDidChangeOcclusionStateNotification,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindowDidChangeOcclusionStateNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect,
@@ -90,6 +90,7 @@ define_class!(
         #[unsafe(method(viewDidMoveToWindow))]
         fn did_move_to_window(&self) {
             self.observe_occlusion();
+            self.track_mouse();
             self.ivars().retries.set(0);
             self.redraw();
         }
@@ -106,10 +107,28 @@ define_class!(
             self.redraw();
         }
 
-        /// 终端区域用文本指针。不声明的话，经过 nsh 分隔条后指针一直停在左右箭头。
+        /// 终端区域用文本指针。只靠 cursor rect 不够：nsh 的分隔条紧挨着画布，离开分隔条时
+        /// AppKit 不一定判定为进入了画布的 rect，左右箭头会留着。所以鼠标在画布上移动时也设一次。
         #[unsafe(method(resetCursorRects))]
         fn reset_cursor_rects(&self) {
             self.addCursorRect_cursor(self.bounds(), &NSCursor::IBeamCursor());
+        }
+
+        #[unsafe(method(cursorUpdate:))]
+        fn cursor_update(&self, event: &NSEvent) {
+            self.ibeam_if_inside(event);
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.ibeam_if_inside(event);
+        }
+
+        /// 窗口开了鼠标移动事件时，`mouseMoved:` 发给第一响应者（有焦点的画布），不论鼠标在哪：
+        /// 必须核对位置，否则在 nsh 分隔条上也会把左右箭头改成文本指针。
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.ibeam_if_inside(event);
         }
 
         #[unsafe(method(mouseDown:))]
@@ -418,6 +437,44 @@ impl CanvasView {
     }
 
     /// 取出输入处理器调用、放回；返回它的「要重画」。
+    /// 鼠标在画布内、且不在左右两侧 `SPLITTER_MARGIN` 以内时设文本指针。nsh 的分隔条
+    /// （9pt 宽）有一部分盖在画布上、由 nsh 先处理鼠标；那一段留给它的左右箭头。
+    fn ibeam_if_inside(&self, event: &NSEvent) {
+        const SPLITTER_MARGIN: f64 = 6.0;
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        let b = self.bounds();
+        let inside = p.x >= b.origin.x + SPLITTER_MARGIN
+            && p.y >= b.origin.y
+            && p.x < b.origin.x + b.size.width - SPLITTER_MARGIN
+            && p.y < b.origin.y + b.size.height;
+        if inside {
+            NSCursor::IBeamCursor().set();
+        }
+    }
+
+    /// 跟踪鼠标进入与移动（随可见区域自动调整，只加一次）。
+    fn track_mouse(&self) {
+        if self.trackingAreas().count() > 0 {
+            return;
+        }
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::CursorUpdate
+            | NSTrackingAreaOptions::ActiveInKeyWindow
+            | NSTrackingAreaOptions::InVisibleRect;
+        // SAFETY: owner 是视图自己（跟踪区域不持有它）；没有 userInfo。
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                self.mtm().alloc::<NSTrackingArea>(),
+                NSRect::ZERO,
+                options,
+                Some(self),
+                None,
+            )
+        };
+        self.addTrackingArea(&area);
+    }
+
     fn with_handler(&self, f: impl FnOnce(&mut dyn InputHandler) -> bool) -> bool {
         let handler = self.ivars().shared.borrow_mut().handler.take();
         let Some(mut handler) = handler else {
