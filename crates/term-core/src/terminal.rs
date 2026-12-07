@@ -1,0 +1,117 @@
+use crate::engine::{RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent};
+use crate::keys::{KeyEvent, encode_legacy, encode_paste};
+use crate::parser::Parser;
+use crate::screen::Screen;
+
+/// 列数上限（P0a 设计值）。
+pub const MAX_COLS: u16 = 1024;
+/// 行数上限（P0a 设计值）。
+pub const MAX_ROWS: u16 = 512;
+
+fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
+    (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
+}
+
+pub struct Terminal {
+    parser: Parser,
+    screen: Screen,
+}
+
+impl Terminal {
+    /// 尺寸被夹到 `1..=MAX_COLS` × `1..=MAX_ROWS`。
+    pub fn new(cols: u16, rows: u16) -> Terminal {
+        let (cols, rows) = clamp_size(cols, rows);
+        Terminal {
+            parser: Parser::new(),
+            screen: Screen::new(cols, rows),
+        }
+    }
+
+    /// 第 y 行的可见文本（裁掉行尾空白）；y 越界时返回空串。
+    pub fn row_text(&self, y: u16) -> String {
+        if y < self.screen.grid.rows() {
+            self.screen.grid.row_text(y)
+        } else {
+            String::new()
+        }
+    }
+
+    pub fn cursor(&self) -> (u16, u16) {
+        (self.screen.x, self.screen.y)
+    }
+
+    fn visible_cursor(&self) -> Option<(u16, u16)> {
+        self.screen
+            .cursor_visible
+            .then_some((self.screen.x, self.screen.y))
+    }
+}
+
+impl TermEngine for Terminal {
+    fn feed(&mut self, bytes: &[u8], out: &mut Vec<TermEvent>) {
+        self.parser.feed(&mut self.screen, bytes);
+        out.append(&mut self.screen.events);
+    }
+
+    fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.screen.replies)
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) {
+        let (cols, rows) = clamp_size(cols, rows);
+        self.screen.resize(cols, rows);
+    }
+
+    fn size(&self) -> (u16, u16) {
+        (self.screen.grid.cols(), self.screen.grid.rows())
+    }
+
+    fn snapshot(&self) -> RenderGrid {
+        let g = &self.screen.grid;
+        let mut cells = Vec::with_capacity(g.cols() as usize * g.rows() as usize);
+        for y in 0..g.rows() {
+            cells.extend(g.row(y).iter().map(RenderCell::from_cell));
+        }
+        RenderGrid {
+            cols: g.cols(),
+            rows: g.rows(),
+            cells,
+            cursor: self.visible_cursor(),
+        }
+    }
+
+    fn snapshot_row(&self, y: u16, out: &mut Vec<RenderCell>) {
+        out.clear();
+        let g = &self.screen.grid;
+        if y < g.rows() {
+            out.extend(g.row(y).iter().map(RenderCell::from_cell));
+        }
+    }
+
+    fn take_delta(&mut self) -> Option<ScreenDelta> {
+        let dirty_rows: Vec<u16> = self
+            .screen
+            .dirty
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| **d)
+            .map(|(i, _)| i as u16)
+            .collect();
+        if dirty_rows.is_empty() {
+            return None;
+        }
+        self.screen.dirty.iter_mut().for_each(|d| *d = false);
+        Some(ScreenDelta {
+            dirty_rows,
+            cursor: self.visible_cursor(),
+        })
+    }
+
+    fn encode_key(&self, ev: &KeyEvent) -> Vec<u8> {
+        encode_legacy(ev, self.screen.app_cursor)
+    }
+
+    fn encode_paste(&self, text: &str) -> Vec<u8> {
+        encode_paste(text, self.screen.bracketed_paste)
+    }
+}
