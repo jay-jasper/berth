@@ -189,3 +189,108 @@ impl Readback {
         self.take_frame(gpu).expect("mapped frame")
     }
 }
+
+/// 回读上屏的 `FrameSink`（Linux）。约定：调用方先把画面提交进 `acquire` 给的离屏纹理，再 `present`；
+/// `present` 只把纹理拷进回读缓冲。之后在宿主的帧回调里反复 `take_frame` 取出像素交给 GTK。
+pub struct ReadbackSink {
+    gpu: std::rc::Rc<GpuContext>,
+    readback: Option<Readback>,
+    callback: crate::sink::CallbackSlot,
+    pending: bool,
+    presented: u64,
+    target: ((u32, u32), f64),
+}
+
+impl ReadbackSink {
+    pub fn new(gpu: std::rc::Rc<GpuContext>) -> ReadbackSink {
+        ReadbackSink {
+            gpu,
+            readback: None,
+            callback: Default::default(),
+            pending: false,
+            presented: 0,
+            target: ((0, 0), 1.0),
+        }
+    }
+
+    /// 宿主视图在需要一帧时调用。
+    pub fn fire_redraw(&mut self) {
+        if let Some((mut cb, timing)) = self.callback.take() {
+            cb(self, timing);
+            self.callback.restore(cb);
+        }
+    }
+
+    /// 是否还有已提交、尚未交出的帧。
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// 交出最新读回的一帧（没有则 `None`）。
+    pub fn take_frame(&mut self) -> Option<CpuFrame> {
+        let frame = self.readback.as_mut()?.take_frame(&self.gpu)?;
+        self.pending = false;
+        self.presented += 1;
+        Some(frame)
+    }
+}
+
+impl crate::sink::FrameSink for ReadbackSink {
+    fn acquire(
+        &mut self,
+        size_px: (u32, u32),
+        _scale: f64,
+    ) -> Result<crate::sink::FrameTarget, crate::sink::FrameError> {
+        use crate::sink::{FrameError, FrameTarget, SkipReason, surface_size};
+        let max = self.gpu.device.limits().max_texture_dimension_2d;
+        let Some(size) = surface_size(size_px, max) else {
+            return Err(FrameError::Skipped(SkipReason::ZeroSize));
+        };
+        if self.readback.as_ref().map(Readback::size) != Some(size) {
+            self.readback = Some(Readback::new(&self.gpu, size));
+        }
+        let rb = self.readback.as_ref().expect("readback just made");
+        Ok(FrameTarget::offscreen(
+            rb.view().clone(),
+            size,
+            OFFSCREEN_FORMAT,
+        ))
+    }
+
+    fn present(&mut self, _frame: crate::sink::FrameTarget) {
+        let Some(rb) = self.readback.as_mut() else {
+            return;
+        };
+        let encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("berth readback copy"),
+            });
+        if rb.submit(&self.gpu, encoder) {
+            self.pending = true;
+        } else {
+            log::debug!("readback buffers busy; frame dropped");
+        }
+    }
+
+    fn request_redraw_callback(&mut self, cb: crate::sink::RedrawCallback) {
+        self.callback.set(cb);
+    }
+
+    fn request_redraw(&mut self) {
+        self.fire_redraw();
+    }
+
+    fn presented(&self) -> u64 {
+        self.presented
+    }
+
+    fn set_target_size(&mut self, size_px: (u32, u32), scale: f64) {
+        self.target = (size_px, scale);
+    }
+
+    fn target_size(&self) -> ((u32, u32), f64) {
+        self.target
+    }
+}

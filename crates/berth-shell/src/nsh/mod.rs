@@ -36,6 +36,10 @@ use macos as platform;
 mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
 
 /// 原生组件的名字。
 pub const SURFACE_COMPONENT: &str = "term.surface";

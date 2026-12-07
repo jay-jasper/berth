@@ -94,3 +94,38 @@ fn no_backends_reports_what_was_tried() {
         Ok(_) => panic!("an adapter with no backends"),
     }
 }
+
+#[test]
+fn readback_sink_delivers_presented_frames() {
+    use berth_render::readback::ReadbackSink;
+    use berth_render::sink::FrameSink;
+    let Some(gpu) = gpu() else { return };
+    let gpu = std::rc::Rc::new(gpu);
+    let mut sink = ReadbackSink::new(gpu.clone());
+    let frame = sink.acquire((40, 30), 1.0).expect("frame");
+    let enc = encode_clear(
+        &gpu,
+        &frame.view,
+        Rgba {
+            r: 0.0,
+            g: 0.0,
+            b: 1.0,
+            a: 1.0,
+        },
+    );
+    gpu.queue.submit([enc.finish()]);
+    sink.present(frame);
+    assert!(sink.pending());
+    let mut got = None;
+    for _ in 0..200 {
+        if let Some(f) = sink.take_frame() {
+            got = Some(f);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let f = got.expect("a frame within 1 s");
+    assert_eq!((f.width, f.height), (40, 30));
+    assert_eq!(f.pixel(39, 29), [0, 0, 255, 255]);
+    assert_eq!(sink.presented(), 1);
+}

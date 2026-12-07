@@ -19,3 +19,6 @@ berth-host-macos = { path = "../berth-host-macos" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 berth-host-windows = { path = "../berth-host-windows" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+berth-host-linux = { path = "../berth-host-linux" }
