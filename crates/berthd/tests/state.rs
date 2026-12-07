@@ -1,0 +1,109 @@
+use berthd::state::*;
+use term_proto::msg::{Resume, state_op};
+
+fn rec(id: &str) -> PaneRec {
+    PaneRec {
+        id: id.into(),
+        holder: format!("berthd-x-{id}"),
+        argv: vec!["sh".into()],
+        cwd: "/tmp".into(),
+        created_unix_ms: 1,
+        cols: 80,
+        rows: 24,
+        title: String::new(),
+        exit_code: None,
+        alive: true,
+        attached: false,
+        size_owner: None,
+    }
+}
+
+#[test]
+fn each_change_bumps_epoch_and_yields_a_patch() {
+    let mut s = State::new("i1".into(), 16);
+    let c = s.upsert(rec("aaaa1111")).unwrap();
+    assert_eq!((s.epoch(), c.patch.epoch), (1, 1));
+    assert!(matches!(c.persist, Persist::Save(ref d) if d.id == "aaaa1111"));
+    assert!(
+        matches!(c.patch.ops[0].op, Some(state_op::Op::UpsertPane(ref p)) if p.id == "aaaa1111")
+    );
+    assert!(
+        s.upsert(rec("aaaa1111")).is_none(),
+        "no-op does not take an epoch"
+    );
+    assert_eq!(s.epoch(), 1);
+}
+
+#[test]
+fn volatile_changes_are_not_persisted() {
+    let mut s = State::new("i1".into(), 16);
+    s.upsert(rec("aaaa1111"));
+    let mut r = rec("aaaa1111");
+    r.title = "vim".into();
+    r.cols = 120;
+    let c = s.upsert(r).unwrap();
+    assert!(matches!(c.persist, Persist::None));
+    assert_eq!(s.epoch(), 2);
+}
+
+#[test]
+fn remove_deletes_and_patches() {
+    let mut s = State::new("i1".into(), 16);
+    s.upsert(rec("aaaa1111"));
+    let c = s.remove("aaaa1111").unwrap();
+    assert!(matches!(c.persist, Persist::Delete(ref id) if id == "aaaa1111"));
+    assert!(s.remove("aaaa1111").is_none());
+}
+
+#[test]
+fn catch_up_replays_or_snapshots() {
+    let mut s = State::new("i1".into(), 3);
+    for id in ["a0000001", "a0000002", "a0000003", "a0000004", "a0000005"] {
+        s.upsert(rec(id));
+    }
+    // 环形缓冲保留 epoch 3..=5
+    match s.catch_up(Some(&Resume {
+        instance: "i1".into(),
+        epoch: 3,
+    })) {
+        CatchUp::Patches(p) => {
+            assert_eq!(p.iter().map(|p| p.epoch).collect::<Vec<_>>(), vec![4, 5])
+        }
+        CatchUp::Snapshot(_) => panic!("expected patches"),
+    }
+    assert!(matches!(
+        s.catch_up(Some(&Resume {
+            instance: "i1".into(),
+            epoch: 1
+        })),
+        CatchUp::Snapshot(_)
+    ));
+    assert!(matches!(
+        s.catch_up(Some(&Resume {
+            instance: "other".into(),
+            epoch: 4
+        })),
+        CatchUp::Snapshot(_)
+    ));
+    assert!(
+        matches!(s.catch_up(None), CatchUp::Snapshot(ref snap) if snap.panes.len() == 5 && snap.epoch == 5)
+    );
+    match s.catch_up(Some(&Resume {
+        instance: "i1".into(),
+        epoch: 5,
+    })) {
+        CatchUp::Patches(p) => assert!(p.is_empty()),
+        CatchUp::Snapshot(_) => panic!("up to date"),
+    }
+}
+
+#[test]
+fn find_by_unique_prefix() {
+    let mut s = State::new("i1".into(), 16);
+    s.upsert(rec("abcd1111"));
+    s.upsert(rec("abce2222"));
+    assert_eq!(s.find("abcd").ok(), Some("abcd1111".to_string()));
+    assert!(matches!(s.find("abc"), Err(FindError::Ambiguous(ref v)) if v.len() == 2));
+    assert!(matches!(s.find("zzz"), Err(FindError::NotFound)));
+    assert_eq!(s.find("abce2222").ok(), Some("abce2222".to_string()));
+}
