@@ -13,12 +13,16 @@ berth-shell = { path = "../berth-shell" }
 berth-render = { path = "../berth-render" }
 env_logger.workspace = true
 log.workspace = true
+term-core = { path = "../term-core" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 berth-host-macos = { path = "../berth-host-macos" }
+berth-font-coretext = { path = "../berth-font-coretext" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 berth-host-windows = { path = "../berth-host-windows" }
+berth-font-directwrite = { path = "../berth-font-directwrite" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 berth-host-linux = { path = "../berth-host-linux" }
+berth-font-fontconfig = { path = "../berth-font-fontconfig" }
