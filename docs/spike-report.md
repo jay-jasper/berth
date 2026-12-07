@@ -111,7 +111,7 @@ CI 运行 [47774424340](https://github.com/jay-jasper/berth/actions/runs/4777442
 | 嵌入自定义视图 | 已确认 | 已确认（CI 冒烟：子 HWND 上屏） | 已确认（CI 冒烟：GtkWidget + 回读上屏） |
 | wgpu 出图；无 GPU 时软件后端 | 已确认（Metal） | 已确认（CI：DX12 WARP） | 已确认（CI：GL llvmpipe） |
 | 焦点、按键第一道分发、外壳快捷键 | 已确认 | 未做（虚拟机检查暂缓） | 未做（同左） |
-| 组合输入时外壳快捷键不触发 | 已确认（画布自己的第一道分发在组合中跳过） | 未做；实现与 macOS 相同（`WM_IME_STARTCOMPOSITION` 到 `ENDCOMPOSITION` 之间跳过） | 未做；不依赖 nsh 的 `ShortcutController`（快捷键不注册给 nsh），画布在有预编辑时跳过 |
+| 组合输入时外壳快捷键不触发 | 已确认（画布自己的第一道分发在组合中跳过） | 未做；组合中跳过快捷键的做法与 macOS 相同（`WM_IME_STARTCOMPOSITION` 到 `ENDCOMPOSITION` 之间）。文字的送达方式不同：普通打字走 `WM_CHAR`，输入法结果走 `GCS_RESULTSTR` | 未做；不依赖 nsh 的 `ShortcutController`（快捷键不注册给 nsh），画布在有预编辑时跳过 |
 | 输入法 | 已确认（拼音、emoji 面板；双拼、日文未测） | 未做；IMM32 最小实现，CI 只证明编译。TSF 在 P4 | 未做；`GtkIMMulticontext` 最小实现，CI 只证明编译。XIM 不做 |
 | live resize 不拉伸、不闪黑 | 已确认 | 未做 | 未做 |
 | DPI / 倍率切换 | 已确认（Retina ↔ 1x） | 未做（Per-Monitor V2 待虚拟机与 P0b） | 未做（分数缩放待虚拟机） |

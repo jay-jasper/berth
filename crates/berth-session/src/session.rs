@@ -106,7 +106,7 @@ impl Session {
             }
         };
         let info = holder.info();
-        let mut term = Terminal::new(info.cols.max(1), info.rows.max(1));
+        let term = Terminal::new(info.cols.max(1), info.rows.max(1));
         let (mut output, input) = holder.split();
         let (tx, rx) = channel();
         let thread_name = format!("berth-session-{}", cfg.id);
@@ -139,9 +139,6 @@ impl Session {
                 }
             })
             .map_err(|e| SessionError::Connect(e.to_string()))?;
-        if info.exited.is_none() && (info.cols, info.rows) != (cfg.cols, cfg.rows) {
-            term.resize(cfg.cols, cfg.rows);
-        }
         let mut session = Session {
             term,
             gate: ReplyGate::new(info.history_end),
@@ -152,7 +149,11 @@ impl Session {
             reconnected,
             closing: false,
         };
-        session.resize(cfg.cols, cfg.rows);
+        // 终端此刻是持有进程的尺寸；改成调用方要的尺寸时终端与 PTY 一起改（重放的历史随后
+        // 按新尺寸喂进来）。已退出的持有进程不再改。
+        if info.exited.is_none() {
+            session.resize(cfg.cols, cfg.rows);
+        }
         Ok(session)
     }
 
@@ -167,6 +168,11 @@ impl Session {
 
     pub fn exit_code(&self) -> Option<i32> {
         self.exit
+    }
+
+    /// shell 已退出或到持有进程的连接已断：不能再写入，界面据此提供重启。
+    pub fn is_dead(&self) -> bool {
+        self.exit.is_some() || self.input.is_none()
     }
 
     fn running(&self) -> bool {

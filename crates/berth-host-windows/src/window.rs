@@ -32,10 +32,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
     GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-    RegisterClassExW, SetWindowLongPtrW, WM_CHAR, WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND,
-    WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
+    RegisterClassExW, SetWindowLongPtrW, WM_CHAR, WM_DEADCHAR, WM_DPICHANGED_AFTERPARENT,
+    WM_ERASEBKGND, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
+    WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
 };
 
 use crate::keymap::map_vk;
@@ -114,6 +114,27 @@ fn mods() -> Mods {
     }
 }
 
+/// `WM_CHAR` 的一个 UTF-16 单元是不是文字。代理对的任一半算文字（返回占位的 U+FFFD）：
+/// 按键据此走文字路径，两半由 `handle_char` 拼起来。控制字符不是文字（已作为按键处理）。
+fn char_message_text(unit: u32) -> Option<String> {
+    if (0xD800..=0xDFFF).contains(&unit) {
+        return Some(char::REPLACEMENT_CHARACTER.to_string());
+    }
+    char::from_u32(unit)
+        .filter(|c| !c.is_control())
+        .map(String::from)
+}
+
+/// 紧随按键的是 `WM_DEADCHAR` / `WM_SYSDEADCHAR`：这是死键（如法语键盘的 `^`），
+/// 它要和下一个键组合成一个字符，由随后的 `WM_CHAR` 送出；按键本身不能编码成键位字符。
+fn dead_key_pending(hwnd: HWND) -> bool {
+    [WM_DEADCHAR, WM_SYSDEADCHAR].into_iter().any(|kind| {
+        // SAFETY: MSG 是纯数据；PeekMessageW 只写它，不移除消息。
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        unsafe { PeekMessageW(&mut msg, hwnd, kind, kind, PM_NOREMOVE) != 0 }
+    })
+}
+
 /// 看一眼紧随按键的 `WM_CHAR` / `WM_SYSCHAR`（nsh 的消息循环已经 `TranslateMessage` 过）。
 fn peek_text(hwnd: HWND, remove: bool) -> Option<String> {
     let flag = if remove { PM_REMOVE } else { PM_NOREMOVE };
@@ -121,9 +142,7 @@ fn peek_text(hwnd: HWND, remove: bool) -> Option<String> {
         // SAFETY: MSG 是纯数据；PeekMessageW 只写它。
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         if unsafe { PeekMessageW(&mut msg, hwnd, kind, kind, flag) } != 0 {
-            return char::from_u32(msg.wParam as u32)
-                .filter(|c| !c.is_control())
-                .map(String::from);
+            return char_message_text(msg.wParam as u32);
         }
     }
     None
@@ -176,6 +195,9 @@ fn with_handler(st: &WindowState, f: impl FnOnce(&mut dyn InputHandler) -> bool)
 }
 
 fn handle_key(hwnd: HWND, st: &WindowState, vk: u16, lparam: LPARAM) {
+    if dead_key_pending(hwnd) {
+        return;
+    }
     let text = peek_text(hwnd, false);
     let Some(mut key) = map_vk(vk, mods(), text) else {
         return;
@@ -509,5 +531,26 @@ impl CanvasHost for WinCanvas {
 
     fn native_view(&self) -> NativeView {
         NativeView::Win32(NonZeroIsize::new(self.hwnd as isize).expect("live window"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::char_message_text;
+
+    #[test]
+    fn printable_units_are_text_and_controls_are_not() {
+        assert_eq!(char_message_text(u32::from('a')).as_deref(), Some("a"));
+        assert_eq!(char_message_text(0x4E2D).as_deref(), Some("中"));
+        assert_eq!(char_message_text(0x0D), None);
+        assert_eq!(char_message_text(0x03), None);
+    }
+
+    #[test]
+    fn a_surrogate_half_counts_as_text() {
+        // emoji 等 BMP 之外的字符分两条 WM_CHAR 送来：前半也要让按键走文字路径，
+        // 由 handle_char 把两半拼起来，而不是被当成「没有文字」丢掉。
+        assert!(char_message_text(0xD83D).is_some());
+        assert!(char_message_text(0xDE00).is_some());
     }
 }

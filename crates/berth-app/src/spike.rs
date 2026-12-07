@@ -120,10 +120,9 @@ impl Pane {
         }
     }
 
+    /// 没有会话、shell 已退出或连接已断：按回车重启。
     fn exited(&self) -> bool {
-        self.session
-            .as_ref()
-            .is_none_or(|s| s.exit_code().is_some())
+        self.session.as_ref().is_none_or(Session::is_dead)
     }
 }
 
