@@ -1,0 +1,154 @@
+//! attach 画面与脱离序列（S1 规格 5.5、5.6）：从终端状态生成字节，让「用户的终端」还原
+//! 屏幕与模式；脱离时把它复原。只读终端状态，不改动它。
+
+use std::fmt::Write as _;
+
+use crate::engine::{Modes, MouseTracking, TermEngine};
+use crate::grid::{CellWidth, Color, Grid, Pen};
+use crate::terminal::Terminal;
+
+fn color(out: &mut String, c: Color, base: u8) {
+    // base 30（前景）或 40（背景）
+    match c {
+        Color::Default => {}
+        Color::Indexed(n) if n < 8 => {
+            let _ = write!(out, ";{}", base + n);
+        }
+        Color::Indexed(n) if n < 16 => {
+            let _ = write!(out, ";{}", base + 60 + n - 8);
+        }
+        Color::Indexed(n) => {
+            let _ = write!(out, ";{};5;{n}", base + 8);
+        }
+        Color::Rgb(r, g, b) => {
+            let _ = write!(out, ";{};2;{r};{g};{b}", base + 8);
+        }
+    }
+}
+
+fn sgr(pen: Pen) -> String {
+    let mut s = String::from("\x1b[0");
+    if pen.attrs.bold {
+        s.push_str(";1");
+    }
+    if pen.attrs.inverse {
+        s.push_str(";7");
+    }
+    color(&mut s, pen.fg, 30);
+    color(&mut s, pen.bg, 40);
+    s.push('m');
+    s
+}
+
+fn cup(out: &mut String, x: u16, y: u16) {
+    let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
+}
+
+/// 逐行画出网格：同属性连续格合并成一次 SGR；宽字符尾格跳过；行尾默认属性的空白不写。
+fn paint(out: &mut String, grid: &Grid) {
+    let mut cur = Pen::DEFAULT;
+    for y in 0..grid.rows() {
+        let row = grid.row(y);
+        let blank = |c: &crate::grid::Cell| {
+            c.width == CellWidth::Narrow && c.text.as_str() == " " && c.pen == Pen::DEFAULT
+        };
+        let Some(last) = row.iter().rposition(|c| !blank(c)) else {
+            continue;
+        };
+        cup(out, 0, y);
+        for cell in &row[..=last] {
+            if cell.width == CellWidth::WideTail {
+                continue;
+            }
+            if cell.pen != cur {
+                out.push_str(&sgr(cell.pen));
+                cur = cell.pen;
+            }
+            out.push_str(cell.text.as_str());
+        }
+    }
+    out.push_str("\x1b[0m");
+}
+
+pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
+    let s = &t.screen;
+    let (cols, rows) = t.size();
+    let (kitty_main, kitty_alt) = s.kitty_tops();
+    let mut out = String::from("\x1b[0m\x1b[r\x1b[H\x1b[2J");
+    paint(&mut out, s.main_grid());
+    if kitty_main != 0 {
+        let _ = write!(out, "\x1b[>{kitty_main}u");
+    }
+    if s.alt {
+        // `?1049h` 会保存当前光标与画笔：先摆成主屏当时的样子，离开备用屏后才对得上。
+        if let Some((x, y, pen)) = s.alt_saved_state() {
+            cup(&mut out, x, y);
+            out.push_str(&sgr(pen));
+        }
+        out.push_str("\x1b[?1049h\x1b[0m\x1b[H\x1b[2J");
+        paint(&mut out, &s.grid);
+        if kitty_alt != 0 {
+            let _ = write!(out, "\x1b[>{kitty_alt}u");
+        }
+    }
+    let (top, bottom) = s.scroll_region();
+    if top != 0 || bottom != rows - 1 {
+        let _ = write!(out, "\x1b[{};{}r", top + 1, bottom + 1);
+    }
+    let m = t.modes();
+    if m.app_cursor {
+        out.push_str("\x1b[?1h");
+    }
+    if m.bracketed_paste {
+        out.push_str("\x1b[?2004h");
+    }
+    match m.mouse {
+        MouseTracking::Off => {}
+        MouseTracking::Normal => out.push_str("\x1b[?1000h"),
+        MouseTracking::Button => out.push_str("\x1b[?1002h"),
+        MouseTracking::Any => out.push_str("\x1b[?1003h"),
+    }
+    if m.mouse_sgr {
+        out.push_str("\x1b[?1006h");
+    }
+    if m.mouse_urxvt {
+        out.push_str("\x1b[?1015h");
+    }
+    if m.focus_reporting {
+        out.push_str("\x1b[?1004h");
+    }
+    if m.modify_other_keys != 0 {
+        let _ = write!(out, "\x1b[>4;{}m", m.modify_other_keys);
+    }
+    // 光标：待折行状态（刚写满最后一列）要靠重写最后一格来恢复。
+    let (x, y) = t.cursor();
+    let last = s.grid.row(y).get(usize::from(cols - 1)).copied();
+    match last {
+        Some(cell) if s.wrap_pending() && x == cols - 1 && cell.width == CellWidth::Narrow => {
+            cup(&mut out, x, y);
+            out.push_str(&sgr(cell.pen));
+            out.push_str(cell.text.as_str());
+        }
+        _ => cup(&mut out, x, y),
+    }
+    if m.cursor_hidden {
+        out.push_str("\x1b[?25l");
+    }
+    out.push_str(&sgr(s.pen()));
+    out.into_bytes()
+}
+
+pub fn detach_sequence(m: &Modes) -> Vec<u8> {
+    let mut out = String::new();
+    if m.alt_screen {
+        out.push_str("\x1b[?1049l");
+    }
+    out.push_str("\x1b[?2004l\x1b[?1l");
+    out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
+    out.push_str("\x1b[?1004l");
+    if m.kitty_flags != 0 {
+        out.push_str("\x1b[<u");
+    }
+    out.push_str("\x1b[>4m\x1b[?25h\x1b[r\x1b[0m");
+    out.into_bytes()
+}

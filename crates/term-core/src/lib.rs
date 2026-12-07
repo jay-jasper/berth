@@ -13,3 +13,4 @@ pub use engine::{
 };
 pub use grid::{CellWidth, Color};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};
+pub mod attach;
