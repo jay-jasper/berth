@@ -53,6 +53,11 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     paths.ensure()?;
     // 先拿锁：之后才能安全地覆盖旧 socket、连接持有进程。
     let _lock = InstanceLock::acquire(&paths)?;
+    // `berth daemon status` 与测试据此找到 daemon 进程。
+    std::fs::write(
+        paths.run_dir.join("berthd.pid"),
+        std::process::id().to_string(),
+    )?;
     let store = Store::open(&paths.db())?;
     let records = store.load()?;
     let holder_src = match opts.holder_src {

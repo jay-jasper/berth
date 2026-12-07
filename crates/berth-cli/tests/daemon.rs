@@ -1,0 +1,80 @@
+mod common;
+
+use common::*;
+
+fn json(s: &str) -> serde_json::Value {
+    serde_json::from_str(s).unwrap_or_else(|e| panic!("bad json {s:?}: {e}"))
+}
+
+/// 测试结束时停掉自动拉起的 daemon。
+struct Cleanup(berthd::paths::Paths);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        shutdown(&self.0);
+    }
+}
+
+#[test]
+fn autostarted_daemon_outlives_the_cli() {
+    let p = paths("auto");
+    let _c = Cleanup(p.clone());
+    let mut args = vec!["pane", "new", "--"];
+    let argv = sh(&sleep_cmd(30));
+    args.extend(argv.iter().map(String::as_str));
+    ok(berth(&p, &args));
+    // 拉起它的 CLI 进程已经结束，daemon 仍在。
+    let v = json(&ok(berth(&p, &["daemon", "status", "--json"])));
+    assert_eq!(v["running"], true);
+    let launch = v["launch"].as_str().unwrap().to_string();
+    if cfg!(target_os = "macos") {
+        assert_eq!(launch, "setsid");
+    }
+    #[cfg(unix)]
+    {
+        let pid = v["pid"].as_i64().expect("pid") as libc::pid_t;
+        // SAFETY: getsid 只读进程信息。
+        let (theirs, ours) = unsafe { (libc::getsid(pid), libc::getsid(0)) };
+        assert!(
+            theirs > 0 && theirs != ours,
+            "daemon must not share our session ({theirs} vs {ours})"
+        );
+    }
+    #[cfg(windows)]
+    assert_eq!(launch, "windows");
+}
+
+#[test]
+fn stop_then_status_reports_not_running() {
+    let p = paths("stop");
+    let _c = Cleanup(p.clone());
+    ok(berth(&p, &["daemon", "start"]));
+    ok(berth(&p, &["daemon", "stop"]));
+    let o = berth(&p, &["daemon", "status", "--json"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(json(&stdout(&o))["running"], false);
+}
+
+#[test]
+fn start_twice_is_fine() {
+    let p = paths("twice");
+    let _c = Cleanup(p.clone());
+    ok(berth(&p, &["daemon", "start"]));
+    let second = ok(berth(&p, &["daemon", "start"]));
+    assert!(second.contains("已在运行"), "{second}");
+}
+
+#[test]
+fn log_is_rotated_when_large() {
+    let p = paths("rotate");
+    let _c = Cleanup(p.clone());
+    let logs = p.data_dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("berthd.log"), vec![b'x'; 11 * 1024 * 1024]).unwrap();
+    ok(berth(&p, &["daemon", "start"]));
+    assert!(logs.join("berthd.log.1").exists());
+    let len = std::fs::metadata(logs.join("berthd.log"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    assert!(len < 1024 * 1024, "new log is {len} bytes");
+}

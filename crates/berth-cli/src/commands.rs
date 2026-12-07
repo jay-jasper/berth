@@ -10,7 +10,8 @@ use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{ClientKind, ClosePane, EnvVar, NewPane, Reason, pane_input};
 
-use crate::cli::{Cmd, PaneCmd};
+use crate::cli::{Cmd, DaemonCmd, PaneCmd};
+use crate::launch;
 use crate::tty;
 
 /// 退出码（docs/10 第 4 节的 S1 子集）。
@@ -69,8 +70,93 @@ fn reply(r: term_proto::msg::CommandReply) -> Result<String, Fail> {
     }
 }
 
+/// 连上 daemon，不在时自动拉起。
 pub fn connect(paths: &Paths) -> Result<Client, Fail> {
-    Client::connect(paths, ClientKind::Cli).map_err(|e| Fail::new(format!("连不上 berthd（{e}）")))
+    launch::ensure_daemon(paths).map_err(Fail::new)
+}
+
+fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
+    match action {
+        DaemonCmd::Start => {
+            if Client::connect(paths, ClientKind::Cli).is_ok() {
+                println!("berthd 已在运行");
+                return Ok(());
+            }
+            connect(paths)?;
+            println!("berthd 已启动");
+            Ok(())
+        }
+        DaemonCmd::Stop => {
+            let Ok(mut c) = Client::connect(paths, ClientKind::Cli) else {
+                println!("berthd 未在运行");
+                return Ok(());
+            };
+            reply(c.command(Command::StopDaemon(term_proto::msg::StopDaemon {}))?)?;
+            drop(c);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while Client::connect(paths, ClientKind::Cli).is_ok() {
+                if std::time::Instant::now() >= deadline {
+                    return Err(Fail::new("berthd 没有在 5 秒内退出"));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            println!("berthd 已停止（pane 里的进程继续运行）");
+            Ok(())
+        }
+        DaemonCmd::Status { json } => {
+            let client = Client::connect(paths, ClientKind::Cli).ok();
+            let launch = std::fs::read_to_string(launch::launch_file(paths))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            let pid = std::fs::read_to_string(paths.run_dir.join("berthd.pid"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok());
+            let socket = paths.daemon_socket().unwrap_or_default();
+            let log = launch::log_file(paths).display().to_string();
+            let running = client.is_some();
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "running": running,
+                        "pid": if running { pid } else { None },
+                        "instance": client.as_ref().map(|c| c.snapshot().instance.clone()),
+                        "panes": client.as_ref().map(|c| c.snapshot().panes.len()),
+                        "socket": socket,
+                        "log": log,
+                        "launch": launch,
+                    })
+                );
+            } else if let Some(c) = &client {
+                println!("berthd 正在运行");
+                if let Some(pid) = pid {
+                    println!("  pid      {pid}");
+                }
+                println!("  instance {}", c.snapshot().instance);
+                println!("  panes    {}", c.snapshot().panes.len());
+                println!("  socket   {socket}");
+                println!("  log      {log}");
+                if !launch.is_empty() {
+                    let note = if cfg!(target_os = "linux") && launch == "setsid" {
+                        "（随登录会话结束）"
+                    } else {
+                        ""
+                    };
+                    println!("  launch   {launch}{note}");
+                }
+            } else {
+                println!("berthd 未在运行");
+            }
+            if running {
+                Ok(())
+            } else {
+                Err(Fail {
+                    code: exit::ERROR,
+                    msg: "berthd 未在运行".into(),
+                })
+            }
+        }
+    }
 }
 
 fn parse_size(s: &str) -> Result<(u16, u16), Fail> {
@@ -169,6 +255,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             Ok(())
         }
         Cmd::Pane { action } => pane(action, paths),
+        Cmd::Daemon { action } => daemon(action, paths),
     }
 }
 
