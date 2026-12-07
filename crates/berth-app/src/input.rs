@@ -4,7 +4,7 @@ use berth_shell::keys::{KeyCode, KeyInput};
 use term_core::keys::{Key, KeyEvent, Modifiers};
 
 /// 字符键：有文字且没按 Ctrl 时用文字（保留 Shift 后的大写与符号），否则用键位；
-/// logo（Cmd / 徽标键）丢弃：这类组合在第一道分发里已归外壳，或者不该送终端。
+/// 带 logo（Cmd / 徽标键）的组合返回 None：它们在第一道分发里已归外壳，没绑定的也不该送终端。
 pub fn to_term_key(key: &KeyInput) -> Option<KeyEvent> {
     to_term_key_with(key, cfg!(target_os = "macos"))
 }
@@ -12,6 +12,9 @@ pub fn to_term_key(key: &KeyInput) -> Option<KeyEvent> {
 /// `option_as_alt`（docs/07 第 2 节，macOS 默认开）：Alt 组合用键位字符并带 Alt，
 /// 而不是 Option 组合出的文字（å、∫ ……）。
 pub fn to_term_key_with(key: &KeyInput, option_as_alt: bool) -> Option<KeyEvent> {
+    if key.mods.logo {
+        return None;
+    }
     // AltGr（Windows 报成 Ctrl+Alt）产生了文字就是在打字：送文字，去掉 Ctrl / Alt。
     // 与 berth_shell::keys::route_key 的 AltGr 规则一致。
     let typed = key.text.as_deref().and_then(|t| t.chars().next());

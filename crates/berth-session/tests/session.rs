@@ -145,3 +145,36 @@ fn notify_is_called_for_output() {
         "output + exit"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn reconnect_with_a_new_size_resizes_the_pty() {
+    // 窗口在两次启动之间变了大小：重连后 PTY 要是新尺寸，历史也按新尺寸的终端重放。
+    let mut cfg = config("resize", vec!["/bin/sh".into()]);
+    let first = Session::open(&cfg, Box::new(|| {})).unwrap();
+    drop(first);
+    cfg.cols = 70;
+    cfg.rows = 9;
+    let mut second = Session::open(&cfg, Box::new(|| {})).unwrap();
+    assert!(second.reconnected());
+    assert_eq!(second.terminal().size(), (70, 9));
+    second.text("stty size\n");
+    pump_until(&mut second, |s| screen(s).contains("9 70"));
+    second.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn lost_holder_makes_the_session_dead() {
+    // 持有进程被杀：会话不再可写，界面据此允许按回车重启。
+    let cfg = config("lost", vec!["/bin/sh".into()]);
+    let mut s = Session::open(&cfg, Box::new(|| {})).unwrap();
+    assert!(!s.is_dead());
+    let status = std::process::Command::new("pkill")
+        .args(["-f", &format!("{}.sock", cfg.id)])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    pump_until(&mut s, Session::is_dead);
+    assert_eq!(s.exit_code(), None);
+}

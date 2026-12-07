@@ -46,6 +46,8 @@ struct CanvasShared {
     ime_rect: RectPx,
     /// 交给输入法的那个按键：输入法没消费、回调 doCommandBySelector 时按它编码。
     current_key: Option<KeyInput>,
+    /// 这个按键的 handleEvent 期间输入法已经上屏过文字。
+    inserted: bool,
     /// 无障碍：当前行文本。
     accessible: String,
 }
@@ -188,7 +190,9 @@ define_class!(
             {
                 let mut shared = self.ivars().shared.borrow_mut();
                 shared.marked = None;
-                shared.current_key = None;
+                // 不清 current_key：有的输入法（如韩文）上屏后紧接着用 doCommandBySelector
+                // 转发同一个回车 / 方向键，那时仍要送出这个键。
+                shared.inserted = true;
             }
             let a = self.with_handler(|h| h.preedit(None));
             let b = self.with_handler(|h| h.text(&s));
@@ -423,13 +427,24 @@ impl CanvasView {
         match ime_route(&key, composing, true) {
             ImeRoute::Raw => self.deliver_key(&key),
             ImeRoute::Ime => {
-                self.ivars().shared.borrow_mut().current_key = Some(key);
+                {
+                    let mut shared = self.ivars().shared.borrow_mut();
+                    shared.current_key = Some(key);
+                    shared.inserted = false;
+                }
                 // 输入法会同步回调 setMarkedText / insertText / doCommandBySelector；调用期间不持有借用。
                 let handled = self
                     .inputContext()
                     .is_some_and(|context| context.handleEvent(event));
-                let leftover = self.ivars().shared.borrow_mut().current_key.take();
-                if !handled && let Some(key) = leftover {
+                let (leftover, inserted) = {
+                    let mut shared = self.ivars().shared.borrow_mut();
+                    (shared.current_key.take(), shared.inserted)
+                };
+                // 输入法没处理、也没上屏：按原样编码。上屏了却没转发：这个键用于上屏，不再送。
+                if !handled
+                    && !inserted
+                    && let Some(key) = leftover
+                {
                     self.deliver_key(&key);
                 }
             }

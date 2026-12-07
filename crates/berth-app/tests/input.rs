@@ -75,17 +75,19 @@ fn special_keys_map_one_to_one() {
 }
 
 #[test]
-fn logo_is_dropped_and_unknown_keys_are_none() {
-    let k = to_term_key(&key(
-        KeyCode::Char('k'),
-        Mods {
-            logo: true,
-            ..Mods::default()
-        },
-        Some("k"),
-    ))
-    .unwrap();
-    assert_eq!(k.mods, Modifiers::default());
+fn logo_combinations_and_unknown_keys_are_none() {
+    // Cmd / 徽标键组合要么归外壳，要么没有含义：不送进终端（Cmd+S 不该往 shell 里打一个 s）。
+    assert_eq!(
+        to_term_key(&key(
+            KeyCode::Char('k'),
+            Mods {
+                logo: true,
+                ..Mods::default()
+            },
+            Some("k"),
+        )),
+        None
+    );
     assert_eq!(
         to_term_key(&key(KeyCode::Other(0xAD), Mods::default(), None)),
         None
