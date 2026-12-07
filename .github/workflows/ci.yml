@@ -39,6 +39,17 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Smoke (macOS)
+        if: runner.os == 'macOS'
+        run: cargo run -p berth-app --locked -- --smoke
+      - name: Smoke (Linux, Xvfb)
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x1024x24' cargo run -p berth-app --locked -- --smoke
+        env:
+          GDK_BACKEND: x11
+      - name: Smoke (Windows)
+        if: runner.os == 'Windows'
+        run: cargo run -p berth-app --locked -- --smoke
 
   deny:
     runs-on: ubuntu-24.04
