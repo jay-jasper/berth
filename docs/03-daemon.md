@@ -174,11 +174,14 @@ daemon 重启后的屏幕恢复（设计）：P2 先做「空屏 + 抖动一次 
 3. 对已知 pid 用 kqueue `EVFILT_PROC` + `NOTE_EXIT` 只监听「直接已知进程」的退出。
 4. 清理流程：先对整棵树 `SIGHUP`，等待宽限期（默认 2 s，设计），再 `SIGKILL` 剩余；最后再扫一遍标签。
 
+S1 的实现（Unix 两个平台共用，`berth-pty/src/pty/unix.rs`）：`kill_tree` 只在关闭时扫描，不常驻轮询。属于 pane 的进程 = 根进程会话的成员 ∪ 根进程的后代（按这一次扫描的 ppid）∪ 环境带 `BERTH_HOLDER=<tag>` 的进程；Linux 上持有进程另设 `PR_SET_CHILD_SUBREAPER`，再加上持有进程的后代。标签变量名定为 `BERTH_HOLDER`（值为每个根进程唯一的串），daemon 与持有进程启动时去掉它。读环境的权限边界（已确认）：同用户的普通程序可读；**Apple 平台二进制（`/bin/sh`、`/bin/sleep`、`/usr/bin/perl` 等）的环境不给别的进程看**，这类进程另立会话且父进程已退出时找不到（已知缺口）。
+
 ### 5.3 Windows（设计）
 
 - `berth-pty` 持有一个 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）。没有它 Windows 上同样留孤儿（已确认）。持有进程本身不在该 Job 里，所以 daemon 退出不影响它。
 - 创建进程时用 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 直接把子进程放进 Job，避免「`CREATE_SUSPENDED` 再 `AssignProcessToJobObject`」的竞态（Windows 10 22H2 以上可用，待核对）。不开 `BREAKAWAY_OK`；OpenConsole 进程也放进同一个 Job。
 - 关闭 pane：先 `ClosePseudoConsole`，给宽限期，再 `TerminateJobObject`。
+- S1 结论（Windows CI，`crates/berth-pty/tests/conpty_host.rs`）：随包 ConPTY 的宿主 OpenConsole.exe 由 `CreatePseudoConsole` 以持有进程为父进程启动；`kill_tree`（`ClosePseudoConsole` + 宽限 + `TerminateJobObject`）之后它在 5 秒内退出，不需要另外把它加进 Job。`ClosePseudoConsole` 之后 `cmd.exe` 本身可能不退出，由 `TerminateJobObject` 结束（P0a 已知）。
 
 ```rust
 pub trait ProcessReaper: Send {           // 在 berth-pty 内实现，daemon 经持有进程协议调用
