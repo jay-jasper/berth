@@ -44,6 +44,9 @@ impl LatencyStats {
     }
 }
 
+/// 按键之后多久之内到达的输出算作它的回显。
+pub const ECHO_WINDOW: Duration = Duration::from_secs(1);
+
 /// 一次按键从宿主视图收到到对应帧提交：按键之后要有输出到达，下一次上屏才算一个样本。
 #[derive(Default)]
 pub struct KeyToPresent {
@@ -65,8 +68,19 @@ impl KeyToPresent {
     }
 
     pub fn output_arrived(&mut self) {
-        if self.pending.is_some() {
-            self.output = true;
+        self.output_arrived_at(Instant::now());
+    }
+
+    /// 按键之后超过 `ECHO_WINDOW` 才来的输出是命令的结果（`sleep 10` 后回车），不是回显：
+    /// 丢弃这次按键，不计样本。
+    pub fn output_arrived_at(&mut self, at: Instant) {
+        match self.pending {
+            Some(t) if at.saturating_duration_since(t) > ECHO_WINDOW => {
+                self.pending = None;
+                self.output = false;
+            }
+            Some(_) => self.output = true,
+            None => {}
         }
     }
 

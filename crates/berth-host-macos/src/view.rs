@@ -21,8 +21,8 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSAccessibilityTextAreaRole, NSEvent, NSEventModifierFlags, NSTextInputClient, NSView,
-    NSWindowDidChangeOcclusionStateNotification,
+    NSAccessibilityTextAreaRole, NSCursor, NSEvent, NSEventModifierFlags, NSTextInputClient,
+    NSView, NSWindowDidChangeOcclusionStateNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect,
@@ -104,6 +104,12 @@ define_class!(
         fn occlusion_changed(&self, _note: &NSNotification) {
             self.ivars().retries.set(0);
             self.redraw();
+        }
+
+        /// 终端区域用文本指针。不声明的话，经过 nsh 分隔条后指针一直停在左右箭头。
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            self.addCursorRect_cursor(self.bounds(), &NSCursor::IBeamCursor());
         }
 
         #[unsafe(method(mouseDown:))]
