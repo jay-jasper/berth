@@ -92,7 +92,7 @@ CI 运行 [47774424340](https://github.com/jay-jasper/berth/actions/runs/4777442
 | 5 | VoiceOver 读成文本区域并读出当前行 | 已确认 | |
 | 6 | 空闲 0 帧；`yes` / `cat` 大文件时跟得上 | 已确认（修复后） | 验收中发现：term-core 每次换行都旋转整个 cell 数组，`yes \| head -200000` 让界面卡死十几秒。改为按行存储后同样的数据 0.6 秒（debug）。空闲时 CPU 0.0%（`ps` / `top` 采样 9 秒，release 构建）；只在有输出、输入或宿主要求时画帧 |
 | 7 | 拖动窗口与分隔条不拉伸、不闪黑 | 已确认 | |
-| 8 | 按键到帧提交 p99（目标 8 ms，含持有进程往返） | 未达标 | release 构建、约 200 个样本：p50 5.5–6.0 ms，p99 10.9–14.4 ms；按规格 2.2 再加 1 ms 的 daemon 一跳。p50 在目标内，p99 超出。S1 用 Instruments 拆分各段（持有进程往返、喂终端、渲染、present 等待）再定。统计口径修正：按键 1 秒后才到的输出（`sleep 10` 后回车）不算回显 |
+| 8 | 按键到帧提交 p99（目标 8 ms，含持有进程往返） | 未达标（差约 1 ms） | release 构建。**Berth 自身**（在 pane 里跑 `cat`，内核回显，150 个样本）：p50 1.5 ms，p99 8.7–9.1 ms；按规格 2.2 再加 1 ms 的 daemon 一跳。分段 p99：按键 → UI 线程收到输出 7.8 ms、收到 → 取到画布 2.1–4.6 ms、取到 → 提交 1.3–1.4 ms。会话层基准（`tests/round_trip.rs`，不经界面）测得持有进程往返 p50 0.23 ms、p99 0.39 ms，所以第一段的尾部几乎全是读线程把事件交给主线程（`dispatch_async` 到主队列）的排队。**用户的 zsh**（语法高亮插件）：p50 4.1–4.3 ms，p99 15–38 ms，随行长增长，多出来的是 shell 自己处理按键的时间。统计口径：按键 1 秒后才到的输出不算回显 |
 | 9 | 存活：Cmd+Q 后 shell 继续运行；重开后重连并补回输出 | 已确认 | 侧栏显示 `reconnected: slot 1, 2`，`ls` 等输出按原样补回 |
 | 10 | nsh 弹层盖在视图上方；第二个窗口挂终端 | 未验证，S1b | P0a 没有弹层与副窗口 |
 
@@ -116,7 +116,7 @@ CI 运行 [47774424340](https://github.com/jay-jasper/berth/actions/runs/4777442
 | live resize 不拉伸、不闪黑 | 已确认 | 未做 | 未做 |
 | DPI / 倍率切换 | 已确认（Retina ↔ 1x） | 未做（Per-Monitor V2 待虚拟机与 P0b） | 未做（分数缩放待虚拟机） |
 | 空闲 0 帧；大量输出跟得上 | 已确认（空闲 CPU 0.0%；20 万行修复后不卡） | 待 P0b | 待 P0b |
-| 按键到帧提交 | 未达标：p99 10.9–14.4 ms（目标 8 ms），p50 5.5–6.0 ms | 待 P0b | 待 P0b（回读耗时同） |
+| 按键到帧提交 | 未达标（差约 1 ms）：Berth 自身 p50 1.5 ms、p99 8.7–9.1 ms（目标 8 ms） | 待 P0b | 待 P0b（回读耗时同） |
 | 无障碍（读出当前行） | 已确认（VoiceOver） | 未做（P1） | 未做（P1） |
 | nsh 弹层层级；副窗口挂终端 | 未验证，S1b（P0a 没有弹层与副窗口） | 同左；airspace 是已知限制 | 同左 |
 | `berth-pty`：客户端退出后 shell 存活、重连补回输出 | 已确认（真机 + CI） | 已确认（CI：`survival.rs` 与 berth-session 集成测试，cmd） | 已确认（CI：bash / sh） |
@@ -148,7 +148,7 @@ S1 必修：
 2. **Unix socket 的对端 uid 校验**：`berth-pty` 目前只靠目录权限（计划 1 Global Constraints）。
 3. **ConPTY 关闭后客户端不退出**：`ClosePseudoConsole` 之后 `cmd.exe` 存活，现在靠 3 秒宽限 + `TerminateJobObject`；S1 复核是否主动给客户端发关闭信号，并更新 docs/03 第 5.3 节。
 4. **`setsid` 逃逸**：自己另立会话的后代进程 `kill_tree` 找不到（`pty_unix.rs` 里有一个 `#[ignore]` 测试记录缺口）；S1 用 cgroup / `PR_SET_CHILD_SUBREAPER`（Linux）与环境变量标签（macOS），并定 `ProcessReaper`。
-5. **按键延迟 p99**：macOS 实测 p99 超出 8 ms 目标，S1 先拆分各段耗时。
+5. **按键延迟 p99**：Berth 自身 p99 约 9 ms（目标 8 ms），尾部在读线程到主线程的调度排队（见验收第 8 项的分段数据）。S1 的做法：按键写出后在主线程上短暂等待回显再画，或换成优先级更高的主线程唤醒（CFRunLoopSource），然后用同样的分段计时复测。
 
 已知问题（不阻塞 S1）：
 
