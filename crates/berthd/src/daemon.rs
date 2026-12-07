@@ -175,6 +175,52 @@ impl Daemon {
         self.panes.clear();
     }
 
+    /// 启动时恢复已有的 pane（在开始服务之前调用）。
+    pub(crate) fn restore(&mut self, records: Vec<crate::state::DurablePane>) {
+        let tx = self.tx.clone();
+        let mut next = self.next_generation;
+        let mut sink = |id: &str| -> crate::recover::Sink {
+            next += 1;
+            let generation = next;
+            let tx = tx.clone();
+            let id = id.to_string();
+            (
+                generation,
+                Box::new(move |ev| {
+                    let _ = tx.send(ToDaemon::Pane {
+                        id: id.clone(),
+                        generation,
+                        ev,
+                    });
+                }),
+            )
+        };
+        let recovered = crate::recover::recover(&self.paths, records, &mut sink);
+        self.next_generation = next;
+        for r in recovered {
+            let id = r.rec.id.clone();
+            let (io, term) = match r.live {
+                Some((info, io)) => (Some(io), Some(PaneTerm::new(&info))),
+                None => (None, None),
+            };
+            if r.adopted {
+                log::info!("pane {id}: adopted an unrecorded holder");
+            }
+            self.panes.insert(
+                id,
+                PaneRt {
+                    io,
+                    term,
+                    generation: r.generation,
+                    closing: false,
+                    pending: Vec::new(),
+                },
+            );
+            let change = self.state.upsert(r.rec);
+            self.commit(change);
+        }
+    }
+
     fn send(&self, conn: u64, f: Frame) {
         if let Some(out) = self.conns.get(&conn) {
             let _ = out.send(f);
