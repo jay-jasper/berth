@@ -25,3 +25,10 @@ windows-sys = { workspace = true, features = [
   "Win32_System_Pipes",
   "Win32_System_Threading",
 ] }
+
+[dependencies.interprocess]
+workspace = true
+
+[[bin]]
+name = "berth-pty"
+path = "src/main.rs"
