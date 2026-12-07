@@ -25,6 +25,8 @@ jobs:
       # CI 不需要调试信息；带调试信息时每个测试可执行文件都静态链接 wgpu，
       # Linux runner 磁盘被撑满，lld 以 Bus error 崩溃。
       CARGO_PROFILE_DEV_DEBUG: "0"
+      # Windows 的 kill_tree 每秒打印 Job 里的进程（只在测试失败时显示）。
+      BERTH_PTY_TRACE: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain

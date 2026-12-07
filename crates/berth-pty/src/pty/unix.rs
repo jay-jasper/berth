@@ -9,8 +9,8 @@ use crate::sys;
 use rustix::fs::{Mode, OFlags};
 use rustix::io::Errno;
 use rustix::process::{
-    Pid, Signal, WaitId, WaitIdOptions, WaitIdStatus, getpgid, getsid, kill_process,
-    kill_process_group, waitid,
+    Pid, Signal, WaitId, WaitIdOptions, WaitIdStatus, getpgid, kill_process, kill_process_group,
+    waitid,
 };
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -173,7 +173,7 @@ impl Pty {
             if root_exited && pid == self.pid {
                 continue;
             }
-            if getsid(Some(pid)).ok() != Some(self.pid) || is_zombie(pid) {
+            if session_of(pid) != Some(self.pid) || is_zombie(pid) {
                 continue;
             }
             if let Ok(pgid) = getpgid(Some(pid)) {
@@ -253,6 +253,16 @@ fn libproc_pids() -> io::Result<Vec<Pid>> {
     }
     pids.truncate(count as usize);
     Ok(pids.into_iter().filter_map(Pid::from_raw).collect())
+}
+
+/// 进程所在会话的 id。不用 rustix 的 `getsid`：Linux 内核线程的会话 id 是 0，rustix 1.1.6 的
+/// linux_raw 后端把返回值直接转成 `Pid`，在 debug 构建里以 `assertion failed: raw > 0` panic
+/// （`kill_tree` 扫描 /proc 时会遇到内核线程，CI 的 ubuntu 作业实测）。
+fn session_of(pid: Pid) -> Option<Pid> {
+    // SAFETY: getsid 只读进程信息；出错返回 -1。
+    let sid = unsafe { libc::getsid(pid.as_raw_nonzero().get()) };
+    // -1 是出错（进程已不在），0 是内核线程；`Pid::from_raw` 在 debug 构建里不接受负数。
+    if sid > 0 { Pid::from_raw(sid) } else { None }
 }
 
 /// Linux：/proc 下的数字目录。

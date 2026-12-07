@@ -20,7 +20,8 @@ use windows_sys::Win32::Foundation::{HANDLE, HMODULE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Console::{COORD, HPCON};
 use windows_sys::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
     TerminateJobObject,
 };
@@ -29,9 +30,10 @@ use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, STARTF_USESTDHANDLES,
+    STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 type CreateFn = unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> i32;
@@ -344,9 +346,21 @@ impl Pty {
     pub fn kill_tree(&self, grace: Duration) -> io::Result<()> {
         self.close_console();
         let deadline = Instant::now() + grace;
+        let trace = std::env::var_os("BERTH_PTY_TRACE").is_some();
+        let start = Instant::now();
+        let mut last_trace = None::<Instant>;
         loop {
             // 查询失败时当作还有进程，走到宽限期结束后的强制结束。
-            if matches!(self.active_processes(), Ok(0)) {
+            let active = self.active_processes();
+            if trace && last_trace.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                last_trace = Some(Instant::now());
+                eprintln!(
+                    "berth-pty trace: kill_tree t={:?} active={active:?} members={:?}",
+                    start.elapsed(),
+                    self.job_members()
+                );
+            }
+            if matches!(active, Ok(0)) {
                 return Ok(());
             }
             let left = deadline.saturating_duration_since(Instant::now());
@@ -360,6 +374,60 @@ impl Pty {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    /// 诊断用（`BERTH_PTY_TRACE`）：Job 里的进程号与程序路径。
+    fn job_members(&self) -> Vec<(usize, String)> {
+        #[repr(C)]
+        struct List {
+            head: JOBOBJECT_BASIC_PROCESS_ID_LIST,
+            more: [usize; 63],
+        }
+        // SAFETY: 全零是合法初值；结构体前部就是 JOBOBJECT_BASIC_PROCESS_ID_LIST，后面留出 63 个位置。
+        let mut list: List = unsafe { zeroed() };
+        // SAFETY: 指针与长度描述同一块内存；Job 句柄在 self 生命周期内有效。
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle() as HANDLE,
+                JobObjectBasicProcessIdList,
+                &mut list as *mut _ as *mut c_void,
+                size_of::<List>() as u32,
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Vec::new();
+        }
+        let count = (list.head.NumberOfProcessIdsInList as usize).min(64);
+        // SAFETY: ProcessIdList 后面紧跟 `more`，共 64 个连续的 usize。
+        let ids = unsafe { std::slice::from_raw_parts(list.head.ProcessIdList.as_ptr(), count) };
+        ids.iter()
+            .map(|&pid| {
+                let mut name = [0u16; 260];
+                let mut len = name.len() as u32;
+                // SAFETY: 只查询进程映像路径；句柄用完即关。
+                let path = unsafe {
+                    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+                    if h.is_null() {
+                        String::from("?")
+                    } else {
+                        let ok = QueryFullProcessImageNameW(
+                            h,
+                            PROCESS_NAME_WIN32,
+                            name.as_mut_ptr(),
+                            &mut len,
+                        );
+                        windows_sys::Win32::Foundation::CloseHandle(h);
+                        if ok == 0 {
+                            String::from("?")
+                        } else {
+                            String::from_utf16_lossy(&name[..len as usize])
+                        }
+                    }
+                };
+                (pid, path)
+            })
+            .collect()
     }
 
     /// Job 里还没退出的进程数。
