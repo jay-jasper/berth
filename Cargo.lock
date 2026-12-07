@@ -158,6 +158,7 @@ name = "berth-app"
 version = "0.0.0"
 dependencies = [
  "berth-host-macos",
+ "berth-host-windows",
  "berth-render",
  "berth-shell",
  "env_logger",
@@ -176,6 +177,17 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "wgpu",
+]
+
+[[package]]
+name = "berth-host-windows"
+version = "0.0.0"
+dependencies = [
+ "berth-render",
+ "berth-shell",
+ "log",
+ "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -207,6 +219,7 @@ dependencies = [
  "objc2-foundation",
  "serde_json",
  "thiserror",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

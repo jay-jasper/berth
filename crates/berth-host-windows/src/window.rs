@@ -1,0 +1,332 @@
+//! 画布窗口：先以隐藏的顶层 `WS_POPUP` 创建，再由外壳的容器改成子窗口（docs/06 第 2.1 节）。
+//! 状态放在 `GWLP_USERDATA` 指向的 `WindowState` 里；所有消息都在创建它的线程（nsh 的 `nsh-ui`）上处理。
+//!
+//! 未在 Windows 上运行，以 CI 与虚拟机为准。
+
+use std::cell::RefCell;
+use std::num::NonZeroIsize;
+use std::ptr::{null, null_mut};
+use std::rc::Rc;
+use std::sync::Once;
+
+use berth_render::gpu::{GpuContext, GpuError};
+use berth_render::sink::{FrameSink, SharedSink};
+use berth_render::surface::SurfaceSink;
+use berth_shell::host::{CanvasHost, InputHandler, ShortcutFallback};
+use berth_shell::keys::Mods;
+use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
+use wgpu::rwh::{RawWindowHandle, Win32WindowHandle};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
+    GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
+    RegisterClassExW, SetWindowLongPtrW, WM_CHAR, WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
+};
+
+use crate::keymap::map_vk;
+
+const CLASS_NAME: &str = "BerthCanvas";
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+#[derive(Default)]
+struct CanvasShared {
+    handler: Option<Box<dyn InputHandler>>,
+    fallback: Option<ShortcutFallback>,
+}
+
+struct WindowState {
+    shared: Rc<RefCell<CanvasShared>>,
+    sink: RefCell<Option<Rc<RefCell<SurfaceSink>>>>,
+}
+
+fn register_class() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let name = wide(CLASS_NAME);
+        // SAFETY: 标准的窗口类注册；类名缓冲在调用期间有效（系统会复制它）。
+        unsafe {
+            let class = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_OWNDC,
+                lpfnWndProc: Some(window_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: GetModuleHandleW(null()),
+                hIcon: null_mut(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: name.as_ptr(),
+                hIconSm: null_mut(),
+            };
+            RegisterClassExW(&class);
+        }
+    });
+}
+
+fn state<'a>(hwnd: HWND) -> Option<&'a WindowState> {
+    // SAFETY: GWLP_USERDATA 要么是 0，要么是 new_canvas 放进去的 Box<WindowState> 指针；
+    // WinCanvas::drop 先清零再释放。
+    unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }
+}
+
+fn mods() -> Mods {
+    // SAFETY: GetKeyState 读当前线程的键盘状态。
+    let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+    Mods {
+        shift: down(VK_SHIFT),
+        ctrl: down(VK_CONTROL),
+        alt: down(VK_MENU),
+        logo: down(VK_LWIN) || down(VK_RWIN),
+    }
+}
+
+/// 看一眼紧随按键的 `WM_CHAR` / `WM_SYSCHAR`（nsh 的消息循环已经 `TranslateMessage` 过）。
+fn peek_text(hwnd: HWND, remove: bool) -> Option<String> {
+    let flag = if remove { PM_REMOVE } else { PM_NOREMOVE };
+    for kind in [WM_CHAR, WM_SYSCHAR] {
+        // SAFETY: MSG 是纯数据；PeekMessageW 只写它。
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        if unsafe { PeekMessageW(&mut msg, hwnd, kind, kind, flag) } != 0 {
+            return char::from_u32(msg.wParam as u32)
+                .filter(|c| !c.is_control())
+                .map(String::from);
+        }
+    }
+    None
+}
+
+fn redraw(hwnd: HWND, st: &WindowState) {
+    let Some(sink) = st.sink.borrow().clone() else {
+        return;
+    };
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: hwnd 是本线程的有效窗口。
+    unsafe { GetClientRect(hwnd, &mut rect) };
+    let size = (
+        (rect.right - rect.left).max(0) as u32,
+        (rect.bottom - rect.top).max(0) as u32,
+    );
+    // SAFETY: 同上。
+    let scale = f64::from(unsafe { GetDpiForWindow(hwnd) }.max(96)) / 96.0;
+    let mut sink = sink.borrow_mut();
+    sink.set_target_size(size, scale);
+    sink.fire_redraw();
+}
+
+fn focus_changed(hwnd: HWND, st: &WindowState, focused: bool) {
+    let handler = st.shared.borrow_mut().handler.take();
+    let Some(mut handler) = handler else {
+        return;
+    };
+    let again = handler.focus(focused);
+    st.shared.borrow_mut().handler.get_or_insert(handler);
+    if again {
+        redraw(hwnd, st);
+    }
+}
+
+fn handle_key(hwnd: HWND, st: &WindowState, vk: u16, lparam: LPARAM) {
+    let text = peek_text(hwnd, false);
+    let Some(mut key) = map_vk(vk, mods(), text) else {
+        return;
+    };
+    key.repeat = lparam & (1 << 30) != 0;
+    let fallback = st.shared.borrow_mut().fallback.take();
+    if let Some(mut fallback) = fallback {
+        let consumed = fallback(&key);
+        st.shared.borrow_mut().fallback.get_or_insert(fallback);
+        if consumed {
+            let _ = peek_text(hwnd, true);
+            return;
+        }
+    }
+    let handler = st.shared.borrow_mut().handler.take();
+    if let Some(mut handler) = handler {
+        let again = handler.key(&key);
+        st.shared.borrow_mut().handler.get_or_insert(handler);
+        if again {
+            redraw(hwnd, st);
+        }
+    }
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let Some(st) = state(hwnd) else {
+        // SAFETY: 标准的默认处理。
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    };
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_PAINT => {
+            // SAFETY: PAINTSTRUCT 是纯数据；BeginPaint / EndPaint 成对调用。
+            unsafe {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                BeginPaint(hwnd, &mut ps);
+                EndPaint(hwnd, &ps);
+            }
+            redraw(hwnd, st);
+            0
+        }
+        WM_SIZE | WM_DPICHANGED_AFTERPARENT => {
+            redraw(hwnd, st);
+            0
+        }
+        WM_LBUTTONDOWN => {
+            // SAFETY: 本线程的窗口。
+            unsafe { SetFocus(hwnd) };
+            0
+        }
+        WM_SETFOCUS => {
+            focus_changed(hwnd, st, true);
+            0
+        }
+        WM_KILLFOCUS => {
+            focus_changed(hwnd, st, false);
+            0
+        }
+        WM_SYSKEYDOWN if wparam as u16 == VK_F4 => {
+            // Alt+F4 交给系统关窗口。
+            // SAFETY: 标准的默认处理。
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            handle_key(hwnd, st, wparam as u16, lparam);
+            0
+        }
+        // 不交给 DefWindowProcW：否则单按 Alt / F10 会激活菜单。
+        WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => 0,
+        // SAFETY: 标准的默认处理。
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+pub struct WinCanvas {
+    hwnd: HWND,
+    state: *mut WindowState,
+    shared: Rc<RefCell<CanvasShared>>,
+    sink: SharedSink<SurfaceSink>,
+    size: ((u32, u32), f64),
+}
+
+/// 创建一个画布。必须在 nsh 的 UI 线程（`nsh-ui`）上调用。
+pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> {
+    register_class();
+    let class = wide(CLASS_NAME);
+    // SAFETY: 隐藏的顶层 WS_POPUP；外壳的容器之后把它改成子窗口。
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            null(),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        )
+    };
+    let handle = NonZeroIsize::new(hwnd as isize)
+        .ok_or_else(|| GpuError::Surface("CreateWindowExW failed".into()))?;
+    let shared = Rc::new(RefCell::new(CanvasShared::default()));
+    let state = Box::into_raw(Box::new(WindowState {
+        shared: shared.clone(),
+        sink: RefCell::new(None),
+    }));
+    // SAFETY: 指针在 WinCanvas::drop 里清零后才释放。
+    unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, state as isize) };
+    let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+        raw_display_handle: None,
+        raw_window_handle: RawWindowHandle::Win32(Win32WindowHandle::new(handle)),
+    };
+    // SAFETY: 窗口在 WinCanvas::drop 里先释放 sink 再销毁。
+    let sink = match unsafe { SurfaceSink::new(gpu, target) } {
+        Ok(sink) => Rc::new(RefCell::new(sink)),
+        Err(e) => {
+            // SAFETY: 清掉刚放进去的状态并销毁窗口。
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                drop(Box::from_raw(state));
+                DestroyWindow(hwnd);
+            }
+            return Err(e);
+        }
+    };
+    // SAFETY: state 刚由 Box::into_raw 得到，仍然有效。
+    unsafe { &*state }.sink.replace(Some(sink.clone()));
+    Ok(Box::new(WinCanvas {
+        hwnd,
+        state,
+        shared,
+        sink: SharedSink(sink),
+        size: ((0, 0), 1.0),
+    }))
+}
+
+impl Drop for WinCanvas {
+    fn drop(&mut self) {
+        // SAFETY: 先让窗口过程看不到状态，再释放 sink 与状态，最后销毁窗口（nsh 从不销毁它）。
+        unsafe {
+            SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+            (*self.state).sink.borrow_mut().take();
+            drop(Box::from_raw(self.state));
+            DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+impl CanvasHost for WinCanvas {
+    fn set_size(&mut self, size_px: (u32, u32), scale: f64) {
+        self.size = (size_px, scale);
+    }
+
+    fn frame_sink(&mut self) -> &mut dyn FrameSink {
+        &mut self.sink
+    }
+
+    fn set_input_handler(&mut self, h: Box<dyn InputHandler>) {
+        self.shared.borrow_mut().handler = Some(h);
+    }
+
+    fn set_ime_cursor_rect(&mut self, _rect: RectPx) {}
+
+    fn set_accessible_text(&mut self, _text: AccessibleSnapshot) {}
+
+    fn request_focus(&mut self) {
+        // SAFETY: 本线程的窗口。
+        unsafe { SetFocus(self.hwnd) };
+    }
+
+    fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {
+        self.shared.borrow_mut().fallback = Some(cb);
+    }
+
+    fn native_view(&self) -> NativeView {
+        NativeView::Win32(NonZeroIsize::new(self.hwnd as isize).expect("live window"))
+    }
+}
