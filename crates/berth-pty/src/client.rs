@@ -280,7 +280,10 @@ pub fn spawn_holder_with(
 
 fn holder_command(exe: &Path, socket: &str, options: &HolderOptions) -> Command {
     let mut cmd = Command::new(exe);
-    cmd.arg("--socket").arg(socket).args(options.to_args());
+    cmd.arg("--socket")
+        .arg(socket)
+        .args(options.to_args())
+        .env_remove(crate::pty::TAG_VAR);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

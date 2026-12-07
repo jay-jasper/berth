@@ -270,7 +270,6 @@ fn kill_tree_after_exit_finds_nothing_to_signal() {
 }
 
 #[test]
-#[ignore = "留到 S1：cgroup / 环境变量标签（setsid() 另立会话的进程不在根进程的会话里，kill_tree 找不到）"]
 fn kill_tree_kills_processes_that_called_setsid() {
     let script = "perl -e 'use POSIX; setsid(); print \"pid=$$\\n\"; sleep 100' & wait";
     let pty = sh(script);
@@ -284,4 +283,55 @@ fn kill_tree_kills_processes_that_called_setsid() {
     let survived = test_kill_process(escapee).is_ok();
     let _ = rustix::process::kill_process(escapee, rustix::process::Signal::KILL);
     assert!(!survived, "the setsid() escapee survived kill_tree");
+}
+
+#[test]
+fn unreadable_environ_is_skipped() {
+    // pid 1 的环境本进程读不到（或没有这个标签）：不报错、不算进来。
+    assert!(!berth_pty::pty::process_has_tag(1, "berth-nonexistent-tag"));
+}
+
+#[test]
+fn root_process_carries_a_unique_tag() {
+    // 外层环境里的标签（例如在某个 pane 里跑测试）被覆盖成这个 pane 自己的。
+    let a = Guard(
+        Pty::spawn(&spec(
+            "echo tag=$BERTH_HOLDER.; sleep 100",
+            &[("BERTH_HOLDER", "outer")],
+        ))
+        .unwrap(),
+    );
+    let b = sh("sleep 100");
+    assert_ne!(a.tag(), b.tag());
+    let out = read_until(a.reader().unwrap(), ".", Duration::from_secs(10));
+    assert!(out.contains(&format!("tag={}.", a.tag())), "{out:?}");
+    // macOS 不给别的进程看 Apple 平台二进制（/bin/sh）的环境，只在 Linux 上直接读。
+    #[cfg(target_os = "linux")]
+    {
+        assert!(berth_pty::pty::process_has_tag(a.root_pid(), a.tag()));
+        assert!(!berth_pty::pty::process_has_tag(a.root_pid(), b.tag()));
+    }
+}
+
+/// 父进程已经退出的逃逸者：不在会话里、也不再是根进程的后代，只能靠环境标签找到。
+/// （macOS 上 Apple 平台二进制的环境读不到，只在 Linux 上测。）
+#[cfg(target_os = "linux")]
+#[test]
+fn kill_tree_kills_orphaned_setsid_escapee() {
+    let script =
+        "perl -e 'use POSIX; exit 0 if fork; setsid(); print \"pid=$$\\n\"; sleep 100'; sleep 100";
+    let pty = sh(script);
+    let out = read_until(pty.reader().unwrap(), "\n", Duration::from_secs(10));
+    let escapee = pid_after(&out, "pid=");
+    pty.kill_tree(Duration::from_millis(100)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while test_kill_process(escapee).is_ok() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let survived = test_kill_process(escapee).is_ok();
+    let _ = rustix::process::kill_process(escapee, rustix::process::Signal::KILL);
+    assert!(
+        !survived,
+        "the orphaned setsid() escapee survived kill_tree"
+    );
 }

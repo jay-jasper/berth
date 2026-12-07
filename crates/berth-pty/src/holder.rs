@@ -343,6 +343,10 @@ pub struct Holder {
 
 /// 先监听 `socket`，再启动根进程。任何一步失败都不留下套接字文件，也不留下进程。
 pub fn start(spec: &SpawnSpec, socket: &str, options: HolderOptions) -> io::Result<Holder> {
+    // Linux：孤儿进程归持有进程，kill_tree 能按祖先找到清掉了环境标签的逃逸者。失败（老内核）
+    // 不致命：环境标签仍然有效。
+    #[cfg(target_os = "linux")]
+    let _ = crate::pty::become_subreaper();
     // Unix 上套接字是一个文件：之后会离开当前目录，先把路径转成绝对路径；退出时要删掉它。
     let (socket, socket_file) = if cfg!(unix) {
         let path = std::path::absolute(socket)?;

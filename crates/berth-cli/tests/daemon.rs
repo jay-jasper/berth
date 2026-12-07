@@ -139,3 +139,22 @@ fn breakaway_refusal_is_reported() {
         stdout(&status)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn daemon_started_inside_a_pane_does_not_carry_its_tag() {
+    // 在某个 pane 里运行 `berth` 拉起 daemon：daemon 不能带着那个 pane 的标签，
+    // 否则关闭那个 pane 时 kill_tree 会把 daemon（以及所有 pane）一起结束。
+    let p = paths("tag");
+    let _c = Cleanup(p.clone());
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["daemon", "start"])
+        .envs(envs(&p))
+        .env("BERTH_HOLDER", "outer-pane-tag")
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    let v = json(&ok(berth(&p, &["daemon", "status", "--json"])));
+    let pid = v["pid"].as_i64().expect("pid") as u32;
+    assert!(!berth_pty::pty::process_has_tag(pid, "outer-pane-tag"));
+}

@@ -13,6 +13,10 @@ use term_proto::msg::ClientKind;
 const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// 外层 pane 的标签（`berth_pty::pty::TAG_VAR`）：在某个 pane 里拉起的 daemon 不能带着它，
+/// 否则关闭那个 pane 时 daemon 会被当成它的后代一起结束。
+const PANE_TAG_VAR: &str = "BERTH_HOLDER";
+
 /// 每个平台只构造其中一部分变体。
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +120,10 @@ fn systemd_usable() -> bool {
 fn spawn_setsid(mut cmd: Command, log: File) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let err = log.try_clone().map_err(|e| e.to_string())?;
-    cmd.stdin(Stdio::null()).stdout(log).stderr(err);
+    cmd.env_remove(PANE_TAG_VAR)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(err);
     // SAFETY: fork 之后只调用 async-signal-safe 的 setsid。
     unsafe {
         cmd.pre_exec(|| {
@@ -153,7 +160,8 @@ fn spawn_windows(exe: &std::path::Path, log: File) -> Result<LaunchMode, String>
         let out = log.try_clone().map_err(|e| e.to_string())?;
         let err = log.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = Command::new(exe);
-        cmd.arg("--foreground")
+        cmd.env_remove(PANE_TAG_VAR)
+            .arg("--foreground")
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err)
