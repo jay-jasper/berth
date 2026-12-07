@@ -440,6 +440,14 @@ impl Holder {
         for conn in listener.incoming() {
             match conn {
                 Ok(stream) => {
+                    #[cfg(unix)]
+                    {
+                        use interprocess::local_socket::traits::StreamCommon as _;
+                        if !crate::socket::peer_uid_ok(stream.peer_creds()) {
+                            // 其他用户（或取不到身份）：不读任何帧，直接断开。
+                            continue;
+                        }
+                    }
                     let shared = shared.clone();
                     thread::spawn(move || serve_connection(&shared, stream));
                 }
