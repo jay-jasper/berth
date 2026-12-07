@@ -26,12 +26,14 @@
 
 线索（来自竞品调研，已在竞品源码或文档中确认，但**仍需在我们的环境复核**）：Claude Code 有 SessionStart、UserPromptSubmit、Pre/PostToolUse、PermissionRequest、Stop、SubagentStart/Stop、SessionEnd 等 hook，可通过 `--settings` 参数注入（cmux 的做法）；cmux 的 Feed 能对 Claude Code 的权限请求、ExitPlanMode、AskUserQuestion 做出回应，但 Codex 的 `request_user_input` 与计划问题进不了 Feed、其 hook 只是非阻塞遥测；Codex 有 `notify` 配置与 `hooks.json`；Claude、Codex 的原生恢复命令分别是 `claude --resume <id>` 与 `codex resume <id>`。
 
-## 3. agent × 信号矩阵（待填）
+## 3. agent × 信号矩阵（hook 部分已填，终端序列待录制）
 
 | agent | 版本 | OSC 7501 | 通知 OSC | 回合开始 hook（是否阻塞） | 回合结束 hook | 权限 / 计划 / 提问 hook 能否返回决定（Feed） | session id 上报 | 原生 resume 命令 | hook 注入方式 | 结论：状态来源 / 回合边界 / Feed / 恢复 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code | 待填 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研（预期 `--settings`） | 待定 |
-| Codex | 待填 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待调研 | 待定 |
+| Claude Code | 2.1.337 | 待录制（官方文档：v2.1.295 起支持 OSC 7501，无需配置） | 待录制（文档：按终端自动选择，`preferredNotifChannel` 可改；具体 OSC 未写） | 是：`UserPromptSubmit`，同步，实测阻塞（hook 睡 2 秒，模型调用等它结束；默认超时 30 秒） | 是：`Stop`，实测被等待（进程在 hook 结束后才退出）；API 出错的回合是 `StopFailure` | 是（文档）：`PermissionRequest` 返回 `decision.behavior` allow / deny；`PreToolUse` 对 `ExitPlanMode`、`AskUserQuestion` 返回 `allow` + `updatedInput`（计划批准、问题答案）。未实测 | 是：hook 输入有 `session_id`、`transcript_path`、`cwd`、`prompt_id`（实测） | `claude --resume <id>`、`--continue`；`--session-id <uuid>` 可指定新会话 id | `--settings <文件或 JSON>`，实测生效，不改用户配置；与用户自己的 hook 合并、并存 | 状态来源：hook（回合边界）+ OSC 7501（待录制确认）；回合边界：`UserPromptSubmit` / `Stop`；Feed：可（权限、计划、提问三类）；恢复：`claude --resume <session_id>` |
+| Codex | codex-cli 0.172.0 | 待录制 | 待录制（文档：`tui.notification_method` 默认 `auto`，优先 OSC 9、退回 BEL；`tui.notifications` 可按事件过滤） | 部分：有 `UserPromptSubmit` hook（文档），但无法临时注入（见注入方式）；阻塞语义文档未写，`async: true` 的 hook 不能阻塞 | 是：`notify` 的 `agent-turn-complete`（实测，`codex exec`）；另有 `Stop` hook（文档） | 部分（文档）：`PreToolUse` 返回 `permissionDecision` allow / deny、`PermissionRequest` 返回 `decision.behavior`；计划批准与回答提问没有文档。未实测 | 是：`notify` 有 `thread-id`、`turn-id`（实测）；hook 输入有 `session_id`（文档） | `codex resume <id>`、`--last`；`codex exec resume` | `notify`：`-c notify=[...]` 实测生效。hook：`-c hooks.*` 实测**不生效**（非托管 hook 需先经信任审核）；只能写 `$CODEX_HOME/hooks.json` 或项目 `.codex/hooks.json` | 状态来源：`notify`（回合结束）+ OSC（待录制）；回合边界：回合开始没有可临时注入的信号，待录制看终端序列；Feed：权限可能可以（需装 hook），计划与提问不行；恢复：`codex resume <thread-id>` |
+
+依据（2026-12-07，macOS）：hook 与 resume 来自官方文档（Claude Code：code.claude.com/docs/en/hooks、cli-reference、terminal-config；Codex：learn.chatgpt.com/docs/hooks、config-advanced、config-reference、developer-commands），其中注明「实测」的项用最小 hook 脚本复核过（Claude Code `-p --settings`；Codex `exec -c`）。「待录制」的列等计划 1 Task 10 的 `berth-rec` 录制（两种外层终端各一遍）。
 
 其他 agent 按用户需求追加。
 
