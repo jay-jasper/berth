@@ -13,10 +13,22 @@ pub trait InputHandler {
     /// 返回 true 表示画面需要重画。
     fn key(&mut self, key: &KeyInput) -> bool;
     fn focus(&mut self, focused: bool) -> bool;
-    /// 输入法提交的文字（计划 4 接上；P0a 宿主不调用）。
+    /// 输入法提交的文字（UTF-8，原样写进 PTY）。
     fn text(&mut self, _text: &str) -> bool {
         false
     }
+    /// 预编辑更新；None 表示组合结束（提交或取消）。返回 true 表示要重画。
+    fn preedit(&mut self, _p: Option<Preedit>) -> bool {
+        false
+    }
+}
+
+/// 输入法的预编辑串：只在客户端画，不进 term-core、不写 PTY（docs/07 第 1 节）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preedit {
+    pub text: String,
+    /// 光标在 `text` 里的 char 下标。
+    pub cursor: usize,
 }
 
 /// 未被输入法消费的按键先交给它；返回 true 表示外壳处理了这个键。

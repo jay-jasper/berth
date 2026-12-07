@@ -160,3 +160,25 @@ pub fn route_key(table: &ShortcutTable, key: &KeyInput, composing: bool) -> KeyR
         None => KeyRoute::Terminal,
     }
 }
+
+/// 外壳快捷键之后、写终端之前的第二道分发。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImeRoute {
+    /// 交给系统输入法（它决定组合、提交或回调 doCommandBySelector）。
+    Ime,
+    /// 不经输入法，直接按键编码写进终端（Ctrl / Alt 组合、没有文字的特殊键）。
+    Raw,
+}
+
+/// 组合中一律交给输入法；Ctrl 组合、Option 当 Alt 时的 Alt 组合、不产生文字的键直接编码。
+pub fn ime_route(key: &KeyInput, composing: bool, option_as_alt: bool) -> ImeRoute {
+    if composing {
+        return ImeRoute::Ime;
+    }
+    let typed = key.text.as_deref().is_some_and(|t| !t.is_empty());
+    if key.mods.ctrl || (key.mods.alt && option_as_alt) || !typed {
+        ImeRoute::Raw
+    } else {
+        ImeRoute::Ime
+    }
+}

@@ -112,3 +112,17 @@ fn altgr_text_is_typed_not_a_ctrl_alt_chord() {
     assert_eq!(k.key, Key::Char('@'));
     assert_eq!(k.mods, Modifiers::default());
 }
+
+#[test]
+fn option_as_alt_sends_the_key_position_with_alt() {
+    use berth_app::input::to_term_key_with;
+    let opt = Mods {
+        alt: true,
+        ..Mods::default()
+    };
+    let k = to_term_key_with(&key(KeyCode::Char('a'), opt, Some("å")), true).unwrap();
+    assert_eq!(k.key, Key::Char('a'));
+    assert!(k.mods.alt);
+    let k = to_term_key_with(&key(KeyCode::Char('a'), opt, Some("å")), false).unwrap();
+    assert_eq!(k.key, Key::Char('å'));
+}
