@@ -92,3 +92,41 @@ pub fn diff(baseline: &BTreeSet<String>, current: &BTreeSet<String>) -> Vec<Stri
         .map(|line| format!("{line}  ← 当前协议里没有了（删除了字段，或改了它的标签号 / 类型）"))
         .collect()
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// 基准与当前一致。
+    Unchanged,
+    /// 更新模式下有新增条目：把这份（基准 ∪ 当前）写回基准文件。
+    Write(BTreeSet<String>),
+}
+
+/// 比对基准与当前协议。
+/// - 基准里有、当前没有：不兼容的改动，**更新模式也拒绝**（删除字段要手工改基准，记为 reserved）；
+/// - 当前有、基准没有：新增，只有更新模式（`BERTH_UPDATE_SCHEMA=1`）才接受，否则失败，
+///   以免新字段没进基准、以后被改了也发现不了。
+pub fn check(
+    baseline: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+    updating: bool,
+) -> Result<Outcome, Vec<String>> {
+    let missing = diff(baseline, current);
+    if !missing.is_empty() {
+        return Err(missing);
+    }
+    let added: Vec<&String> = current.difference(baseline).collect();
+    if added.is_empty() {
+        return Ok(Outcome::Unchanged);
+    }
+    if updating {
+        return Ok(Outcome::Write(baseline.union(current).cloned().collect()));
+    }
+    Err(added
+        .into_iter()
+        .map(|line| {
+            format!(
+                "{line}  ← 新增条目还不在基准里：用 BERTH_UPDATE_SCHEMA=1 重跑并提交 baseline.txt"
+            )
+        })
+        .collect())
+}

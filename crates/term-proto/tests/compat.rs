@@ -17,25 +17,22 @@ fn updating() -> bool {
 fn schema_matches_baseline() {
     let path = dir("schema/baseline.txt");
     let current = schema::current_table();
-    if updating() {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            current.iter().cloned().collect::<Vec<_>>().join("\n") + "\n",
-        )
-        .unwrap();
-    }
     let baseline: BTreeSet<String> = std::fs::read_to_string(&path)
-        .unwrap()
+        .unwrap_or_default()
         .lines()
         .map(str::to_owned)
         .collect();
-    let missing = schema::diff(&baseline, &current);
-    assert!(
-        missing.is_empty(),
-        "协议不兼容的改动（ADR-0010 只允许新增）：\n{}",
-        missing.join("\n")
-    );
+    match schema::check(&baseline, &current, updating()) {
+        Ok(schema::Outcome::Unchanged) => {}
+        Ok(schema::Outcome::Write(all)) => {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, all.into_iter().collect::<Vec<_>>().join("\n") + "\n").unwrap();
+        }
+        Err(lines) => panic!(
+            "协议与基准不一致（ADR-0010 只允许新增）：\n{}",
+            lines.join("\n")
+        ),
+    }
 }
 
 #[test]
@@ -76,4 +73,31 @@ fn golden_v1_bytes_still_decode() {
             .unwrap();
         assert_eq!(back, f, "{name}：旧版本编码的样本必须仍能解成同样的值");
     }
+}
+
+fn set(lines: &[&str]) -> BTreeSet<String> {
+    lines.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn new_entries_fail_until_the_baseline_is_updated() {
+    let baseline = set(&["Ping 1 varint"]);
+    let current = set(&["Ping 1 varint", "Ping 2 len"]);
+    let err = schema::check(&baseline, &current, false).unwrap_err();
+    assert!(
+        err.iter()
+            .any(|l| l.contains("Ping 2 len") && l.contains("BERTH_UPDATE_SCHEMA"))
+    );
+    match schema::check(&baseline, &current, true).unwrap() {
+        schema::Outcome::Write(all) => assert_eq!(all, current),
+        schema::Outcome::Unchanged => panic!("expected a write"),
+    }
+}
+
+#[test]
+fn update_mode_refuses_breaking_changes() {
+    let baseline = set(&["PaneResize 2 varint", "Ping 1 varint"]);
+    let current = set(&["PaneResize 2 len", "Ping 1 varint"]);
+    let err = schema::check(&baseline, &current, true).unwrap_err();
+    assert!(err.iter().any(|l| l.contains("PaneResize 2 varint")));
 }
