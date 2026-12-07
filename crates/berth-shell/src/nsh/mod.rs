@@ -305,11 +305,12 @@ fn tree(node: &LayoutTree) -> AnyElement {
             children,
             sizes_pt,
         } => {
-            let mut group = match axis {
-                Axis::Horizontal => h_resizable(),
-                Axis::Vertical => v_resizable(),
-            }
-            .flex_1();
+            // 分隔条要看得见：两栏背景同色时，否则拖动了也看不出来。
+            let (group, line) = match axis {
+                Axis::Horizontal => (h_resizable(), "w-px bg-neutral-500"),
+                Axis::Vertical => (v_resizable(), "h-px bg-neutral-500"),
+            };
+            let mut group = group.handle_class(line).flex_1();
             for (child, size) in children.iter().zip(sizes_pt) {
                 let panel = match size {
                     Some(s) => resizable_panel().size(px(*s)),
