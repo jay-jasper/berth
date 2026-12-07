@@ -110,7 +110,7 @@ impl TermEngine for Terminal {
     fn modes(&self) -> Modes {
         let s = &self.screen;
         Modes {
-            alt_screen: false,
+            alt_screen: s.alt,
             app_cursor: s.app_cursor,
             cursor_hidden: !s.cursor_visible,
             bracketed_paste: s.bracketed_paste,

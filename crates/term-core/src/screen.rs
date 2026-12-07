@@ -17,7 +17,14 @@ struct SavedCursor {
 }
 
 pub(crate) struct Screen {
+    /// 当前显示的网格（主屏或备用屏）。
     pub grid: Grid,
+    /// 另一套网格：在备用屏时这里是主屏，反之是备用屏。
+    other: Grid,
+    /// 当前在备用屏。
+    pub alt: bool,
+    /// `?1049h` 时保存的主屏光标。
+    alt_saved: Option<SavedCursor>,
     pub x: u16,
     pub y: u16,
     pub cursor_visible: bool,
@@ -42,6 +49,9 @@ impl Screen {
     pub fn new(cols: u16, rows: u16) -> Screen {
         Screen {
             grid: Grid::new(cols, rows),
+            other: Grid::new(cols, rows),
+            alt: false,
+            alt_saved: None,
             x: 0,
             y: 0,
             cursor_visible: true,
@@ -160,11 +170,69 @@ impl Screen {
             self.y -= n;
         }
         self.grid.resize(cols, rows);
+        self.other.resize(cols, rows);
         self.x = self.x.min(cols - 1);
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.wrap_pending = false;
         self.dirty = vec![true; rows as usize];
+    }
+
+    fn cursor_state(&self) -> SavedCursor {
+        SavedCursor {
+            x: self.x,
+            y: self.y,
+            pen: self.pen,
+            wrap_pending: self.wrap_pending,
+        }
+    }
+
+    fn restore_cursor(&mut self, saved: SavedCursor) {
+        self.pen = saved.pen;
+        self.move_to(saved.x, saved.y);
+        self.wrap_pending = saved.wrap_pending && self.x == self.cols() - 1;
+    }
+
+    /// 切到备用屏（已在备用屏时什么也不做）。`?47`：不清屏；`?1047`：清屏；`?1049`：保存光标并清屏。
+    fn enter_alt(&mut self, clear: bool, save_cursor: bool) {
+        if self.alt {
+            return;
+        }
+        if save_cursor {
+            self.alt_saved = Some(self.cursor_state());
+        }
+        std::mem::swap(&mut self.grid, &mut self.other);
+        self.alt = true;
+        if clear {
+            self.grid = Grid::new(self.cols(), self.rows());
+        }
+        self.mark_all();
+    }
+
+    /// 回到主屏（已在主屏时什么也不做）。`?1047`：先清备用屏；`?1049`：恢复光标。
+    fn leave_alt(&mut self, clear: bool, restore_cursor: bool) {
+        if !self.alt {
+            return;
+        }
+        if clear {
+            self.grid = Grid::new(self.cols(), self.rows());
+        }
+        std::mem::swap(&mut self.grid, &mut self.other);
+        self.alt = false;
+        if restore_cursor && let Some(saved) = self.alt_saved.take() {
+            self.restore_cursor(saved);
+        }
+        self.mark_all();
+    }
+
+    /// 主屏网格（在备用屏时是另存的那份）。
+    pub fn main_grid(&self) -> &Grid {
+        if self.alt { &self.other } else { &self.grid }
+    }
+
+    /// `?1049h` 保存的主屏光标。
+    pub fn alt_saved_cursor(&self) -> Option<(u16, u16)> {
+        self.alt_saved.map(|s| (s.x, s.y))
     }
 
     fn reset(&mut self) {
@@ -454,6 +522,12 @@ impl Perform for Screen {
                             self.mark(y);
                         }
                         2004 => self.bracketed_paste = on,
+                        47 if on => self.enter_alt(false, false),
+                        47 => self.leave_alt(false, false),
+                        1047 if on => self.enter_alt(true, false),
+                        1047 => self.leave_alt(true, false),
+                        1049 if on => self.enter_alt(true, true),
+                        1049 => self.leave_alt(false, true),
                         1000 | 1002 | 1003 => {
                             let level = match group[0] {
                                 1000 => MouseTracking::Normal,
