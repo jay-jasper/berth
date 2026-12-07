@@ -4,5 +4,7 @@
 pub mod host;
 pub mod keys;
 pub mod layout;
+#[cfg(target_os = "macos")]
+pub mod nsh;
 pub mod registry;
 pub mod types;
