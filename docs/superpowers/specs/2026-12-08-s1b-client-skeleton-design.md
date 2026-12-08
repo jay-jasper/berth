@@ -1,6 +1,6 @@
 # S1b：客户端骨架 设计
 
-- 状态：草稿（2026-12-08）
+- 状态：已批准（2026-12-08）
 - 依据：[总体规格](2026-12-06-berth-plan-and-p0a-spike-design.md) 第 1 部分 S1b 一行；[S1 规格](2026-12-07-s1-daemon-core-design.md) 第 2 节非目标；[docs/08](../../08-protocol-transport.md) 第 3.4 节；[spike-report](../../spike-report.md) 验收第 8、10 项与「S1 冻结的接口」
 - 范围：第 1 部分的子项目 S1b。S2（agent 状态、收件箱）、S3（worktree、审查）、S4（term-core 兼容）各自另写规格
 
