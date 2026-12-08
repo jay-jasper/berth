@@ -3,6 +3,7 @@
 pub mod agent;
 mod daemon;
 pub mod holder_exe;
+pub mod inbox;
 pub mod lock;
 pub mod pane;
 pub mod procs;
