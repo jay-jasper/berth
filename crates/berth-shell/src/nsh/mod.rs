@@ -128,6 +128,27 @@ pub struct SidebarRow {
     pub msg: String,
     pub unread: bool,
     pub selected: bool,
+    /// 这个 pane 挂着的 Feed 请求（S2b）。
+    pub cards: Vec<FeedCard>,
+}
+
+/// Feed 卡片上的一个按钮（S2b）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FeedChoice {
+    Allow,
+    AllowAlways,
+    Deny,
+    /// 单选提问的一个选项（label）。
+    Answer(String),
+}
+
+/// 侧栏 pane 行下方的一张 Feed 卡片（S2b）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedCard {
+    pub id: u64,
+    pub title: String,
+    pub summary: String,
+    pub buttons: Vec<(String, FeedChoice)>,
 }
 
 /// 收件箱面板的一行（S2b）。
@@ -165,6 +186,8 @@ pub enum SidebarAction {
     ToggleInbox,
     /// 点了收件箱里的一条。
     OpenItem(u64),
+    /// 点了 Feed 卡片上的按钮。
+    AnswerFeed(u64, FeedChoice),
 }
 
 /// 打开着的新建弹层：窗口 → 输入框当前的文字。
@@ -715,6 +738,23 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                 line = line.bg(rgb(0xcfd8e6));
             }
             list = list.child(line);
+            for card in row.cards {
+                let id = card.id;
+                let c = view()
+                    .flex_col()
+                    .bg(rgb(0xfff4e6))
+                    .child(text(card.title).text_color(rgb(0xe8590c)))
+                    .child(text(card.summary));
+                let mut buttons = view().flex_row();
+                for (label, choice) in card.buttons {
+                    buttons = buttons.child(view().child(text(format!(" [{label}] "))).on_press(
+                        move |_: &()| {
+                            sidebar_action(handle, SidebarAction::AnswerFeed(id, choice.clone()))
+                        },
+                    ));
+                }
+                list = list.child(c.child(buttons));
+            }
         }
         list = list.child(
             view()
