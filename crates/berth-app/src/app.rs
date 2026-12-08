@@ -31,7 +31,7 @@ use term_proto::msg::{ClosePane, CommandEnvelope, Snapshot, StopDaemon, command_
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
 use crate::input::to_proto_key;
-use crate::message::message_grid;
+use crate::message::{message_grid, with_notice};
 use crate::sidebar;
 use crate::smoke;
 
@@ -77,6 +77,10 @@ pub struct App {
     canvas: RefCell<CanvasState>,
     smoke: bool,
     smoke_created: Cell<bool>,
+    /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
+    shutting_down: Cell<bool>,
+    /// 上次显示的连接错误（同样的错误不重复刷新状态行）。
+    last_error: RefCell<String>,
 }
 
 fn with_app(f: impl FnOnce(&Rc<App>)) {
@@ -96,6 +100,9 @@ fn home() -> PathBuf {
 
 impl App {
     fn connect(self: &Rc<App>) {
+        if self.shutting_down.get() {
+            return;
+        }
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         let base = self.snapshot.borrow().clone();
@@ -110,6 +117,10 @@ impl App {
         }
         match msg {
             ConnMsg::Connected { snapshot, writer } => {
+                if !self.last_error.borrow().is_empty() {
+                    self.last_error.borrow_mut().clear();
+                    set_status("");
+                }
                 *self.link.borrow_mut() = Some(Link::new(writer));
                 *self.snapshot.borrow_mut() = Some(snapshot.clone());
                 let empty = snapshot.panes.is_empty();
@@ -134,6 +145,11 @@ impl App {
                 log::warn!("connect: {e}");
                 if self.smoke {
                     eprintln!("berth: connect failed: {e}");
+                }
+                // 侧栏状态行写明原因（例如找不到 berthd），同样的错误不重复刷新（审查 I3）。
+                if *self.last_error.borrow() != e {
+                    set_status(&format!("连不上 daemon：{e}"));
+                    *self.last_error.borrow_mut() = e;
                 }
                 let first = self.model.borrow().conn() == ConnState::Connecting;
                 self.apply(if first {
@@ -182,6 +198,7 @@ impl App {
                     post_ui(Box::new(|| with_app(|a| a.shell.redraw(SLOT))));
                 }
                 Effect::RedrawSidebar => self.update_sidebar(),
+                Effect::Reconnect { .. } if self.shutting_down.get() => {}
                 Effect::Reconnect { after } => {
                     std::thread::spawn(move || {
                         std::thread::sleep(after);
@@ -231,6 +248,7 @@ impl App {
     /// 冒烟结束：关掉所有 pane，等它们从列表里消失（daemon 的停止不会结束 pane），
     /// 再停掉 daemon（冒烟的 daemon 与持有进程不该留下）。
     fn smoke_cleanup(self: &Rc<App>) {
+        self.shutting_down.set(true);
         self.send_smoke(true);
         self.smoke_wait(Instant::now() + std::time::Duration::from_secs(3));
     }
@@ -382,6 +400,10 @@ fn frame_grid(app: &App, cols: u16, rows: u16) -> (RenderGrid, bool) {
         let stale = model.is_stale(WIN);
         if stale {
             dim(&mut g);
+        }
+        // 断线中：旧画面调暗，底行写明在重连（审查 I2）。
+        if model.conn() != ConnState::Connected {
+            with_notice(&mut g, "daemon 已断开，正在重连…");
         }
         return (g, !stale);
     }
@@ -599,6 +621,8 @@ pub fn setup(shell: &NshShellHost) {
         }),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
+        shutting_down: Cell::new(false),
+        last_error: RefCell::new(String::new()),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
