@@ -402,6 +402,26 @@ impl Daemon {
         self.feed_close(feeds, "withdrawn");
     }
 
+    /// 回答方在发出请求的 pane 里，或在一个正接着 agent 的 pane 里：拒绝（理由）。
+    fn answer_refused(&self, conn: u64, id: u64) -> Option<String> {
+        let target = self.feeds.get(id)?.pane.clone();
+        let pid = *self.peer_pids.get(&conn)?;
+        let roots: HashMap<u32, String> = self
+            .panes
+            .iter()
+            .filter_map(|(id, rt)| rt.root_pid.map(|p| (p, id.clone())))
+            .collect();
+        let from = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid)?.clone();
+        let now = Instant::now();
+        if from == target {
+            return Some("不能在发出请求的 pane 里回答它".into());
+        }
+        if self.panes.get(&from).is_some_and(|rt| rt.agent.hooked(now)) {
+            return Some("不能在正运行 agent 的 pane 里回答 Feed 请求".into());
+        }
+        None
+    }
+
     /// 有窗口或一直连着的 CLI（`berth inbox --follow`）在线。
     fn online(&self) -> bool {
         self.conn_kinds
@@ -634,9 +654,13 @@ impl Daemon {
             return Some(String::new());
         };
         // agent 往下走了（用户在它自己的界面里答了、一轮结束、新的提问）：这个 pane 挂着的卡片收起。
-        if matches!(
+        // 并行的工具：PostToolUse 只收起同一次调用的卡片（审查 I5）。
+        if h.event == "PostToolUse" {
+            let gone = self.feeds.take_matching(&id, &h.payload);
+            self.feed_close(gone, "withdrawn");
+        } else if matches!(
             h.event.as_str(),
-            "PostToolUse" | "Stop" | "StopFailure" | "UserPromptSubmit" | "SessionEnd"
+            "Stop" | "StopFailure" | "UserPromptSubmit" | "SessionEnd"
         ) {
             let gone = self.feeds.take_pane(&id);
             self.feed_close(gone, "withdrawn");
@@ -657,9 +681,13 @@ impl Daemon {
 
     /// `--wait` 的 hook：能建 Feed 请求就挂起（None），否则立即「无决定」。
     fn feed_open(&mut self, conn: u64, cmd_id: u64, pane: &str, h: &Hook) -> Option<String> {
-        let parsed = crate::feed::parse(&h.event, &h.payload)?;
-        // 没人在线、或用户正看着这个 pane：让 agent 自己的提示马上出现（规格 5.6）。
-        if !self.online() || self.watched(pane) {
+        // 不是 Feed 管的（计划 / 提问工具的 PermissionRequest、看不懂的载荷）：立即「无决定」，
+        // 不能让 agent 白等（审查 C1）。
+        let Some(parsed) = crate::feed::parse(&h.event, &h.payload) else {
+            return Some(crate::agent::hook_output(&h.agent, &h.event, pane));
+        };
+        // 没人在线、用户正看着这个 pane、或卡片答不了（多个问题 / 多选）：让 agent 自己的提示马上出现。
+        if !self.online() || self.watched(pane) || !parsed.card_can_answer() {
             return Some(String::new());
         }
         let deadline = now_unix_ms() + u64::try_from(self.feed_timeout.as_millis()).unwrap_or(0);
@@ -802,7 +830,20 @@ impl Daemon {
                 self.forget_conn(conn);
             }
             Frame::Subscribe(s) => self.on_subscribe(conn, s),
-            Frame::Attach(a) => self.on_attach(conn, a),
+            Frame::Attach(a) => {
+                let pane = a.pane.clone();
+                self.on_attach(conn, a);
+                // 用户在终端里 attach 了挂着卡片的 pane：交还给 agent 自己的界面（审查 I4）。
+                if let Ok(id) = self.find(&pane)
+                    && self
+                        .panes
+                        .get(&id)
+                        .is_some_and(|rt| rt.attach == Some(conn))
+                {
+                    let gone = self.feeds.take_pane(&id);
+                    self.feed_close(gone, "withdrawn");
+                }
+            }
             Frame::Detach(_) => self.end_attach(conn, Some(DetachReason::ClientRequest)),
             other => log::debug!("conn {conn}: ignoring {:?}", other.kind()),
         }
@@ -839,12 +880,20 @@ impl Daemon {
             if f.pane.is_empty() {
                 self.focus.remove(&conn);
             } else {
+                // 用户转去看挂着卡片的 pane：交还给 agent 自己的界面（审查 I4）。
+                let gone = self.feeds.take_pane(&f.pane);
+                self.feed_close(gone, "withdrawn");
                 self.focus.insert(conn, f.pane);
             }
             self.ack(conn, cmd_id, String::new());
             return Flow::Continue;
         }
         if let Command::AnswerFeed(a) = cmd {
+            // pane 里的进程（可能是被注入的 agent）不能批准自己或别的在跑的 agent 的请求（审查 I1）。
+            if let Some(reason) = self.answer_refused(conn, a.id) {
+                self.send(conn, rejected(cmd_id, Reason::Invalid, reason, epoch));
+                return Flow::Continue;
+            }
             match self.feeds.take(a.id) {
                 Some(p) => {
                     let decision =

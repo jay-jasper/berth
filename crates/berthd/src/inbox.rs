@@ -50,6 +50,12 @@ pub fn sanitize(s: &str, max: usize) -> String {
         .filter_map(|c| match c {
             '\n' | '\r' | '\t' => Some(' '),
             c if c.is_control() => None,
+            // 双向文字控制与零宽字符：能让显示出来的文字和实际内容不一样。
+            '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}' => None,
             c => Some(c),
         })
         .take(max)
@@ -332,6 +338,13 @@ mod tests {
             assert!(it.body.starts_with("a[31mb c"), "{:?}", it.body);
             assert_eq!(it.body.chars().count(), TEXT_MAX);
         }
+    }
+
+    #[test]
+    fn sanitize_drops_bidi_and_zero_width() {
+        // RLO 之类能把命令显示成另一个样子（审查 I2）。
+        let s = sanitize("rm\u{202e}fr-\u{200b} x\u{2066}y\u{2069}\u{feff}", 100);
+        assert_eq!(s, "rmfr- xy");
     }
 
     #[test]
