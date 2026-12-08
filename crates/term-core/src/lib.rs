@@ -5,6 +5,7 @@ mod grid;
 pub mod keys;
 pub mod parser;
 mod screen;
+pub mod status;
 pub mod terminal;
 pub mod width;
 

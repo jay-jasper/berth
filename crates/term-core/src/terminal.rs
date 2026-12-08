@@ -47,6 +47,21 @@ impl Terminal {
         self.screen.sync_ends
     }
 
+    /// 这个终端当前的 OSC 7501 状态：有根记录取根记录，否则取最近更新的。
+    pub fn status(&self) -> Option<&crate::status::StatusRecord> {
+        self.screen.status.effective()
+    }
+
+    /// 记录表里的记录数。
+    pub fn status_records(&self) -> usize {
+        self.screen.status.len()
+    }
+
+    /// 进程退出：丢弃 working / blocked 记录（docs/02 第 2.2 节的生命周期）。
+    pub fn drop_transient_status(&mut self) -> bool {
+        self.screen.status.drop_transient()
+    }
+
     pub fn cursor(&self) -> (u16, u16) {
         (self.screen.x, self.screen.y)
     }

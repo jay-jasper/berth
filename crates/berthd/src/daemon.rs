@@ -689,7 +689,8 @@ impl Daemon {
                 }
                 let title = events.into_iter().rev().find_map(|e| match e {
                     TermEvent::Title(t) => Some(t),
-                    TermEvent::Bell => None,
+                    // OSC 7501 / OSC 9 在 S2a 计划 1 Task 4 接上。
+                    TermEvent::Bell | TermEvent::Status | TermEvent::Osc9(_) => None,
                 });
                 if let Some(t) = title {
                     self.update(id, |r| r.title = t);
