@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use berth_pty::client::HolderInfo;
 use berth_pty::protocol::RESUME_OLDEST;
@@ -18,6 +18,10 @@ use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender};
 use crate::ids::new_pane_id;
 use crate::pane::{self, PaneEvent, PaneIo, PaneSpawn, PaneTerm, build_env};
 use crate::paths::Paths;
+use crate::screen::{
+    ACTIVITY_INTERVAL, FRAME_INTERVAL, FlushAt, SendPolicy, Subscription, Update, flush_at,
+    next_update, send_policy,
+};
 use crate::state::{CatchUp, Change, FindError, PaneRec, State};
 use crate::store::Store;
 
@@ -63,6 +67,26 @@ pub enum ToDaemon {
         generation: u64,
         result: Result<(HolderInfo, PaneIo), String>,
     },
+    /// 屏幕推送或 `PaneActivity` 的定时点到了（S1b 规格 5.2）。
+    Tick {
+        pane: String,
+    },
+}
+
+/// 一个 pane 的屏幕同步状态（S1b）。
+#[derive(Default)]
+pub(crate) struct ScreenRt {
+    /// 订阅了这个 pane 的连接。
+    pub(crate) subs: HashMap<u64, Subscription>,
+    /// 输出计数：每块新输出加 1。
+    pub(crate) out_seq: u64,
+    last_flush: Option<Instant>,
+    /// DEC 2026 同步输出从什么时候开始（没在同步为 None）。
+    sync_since: Option<Instant>,
+    last_activity: Option<Instant>,
+    activity_pending: bool,
+    /// 已经排好的最早一个 `Tick`。
+    tick_at: Option<Instant>,
 }
 
 /// 一个 pane 的运行时。`term` 为 None 表示连接还没就绪（事件先进 `pending`），
@@ -79,6 +103,7 @@ pub(crate) struct PaneRt {
     pub(crate) attach: Option<u64>,
     /// attach 端的队列满过：暂停转发，追上后重发画面。
     pub(crate) lagging: bool,
+    pub(crate) screen: ScreenRt,
 }
 
 pub(crate) struct Daemon {
@@ -252,6 +277,7 @@ impl Daemon {
                     next_offset: 0,
                     attach: None,
                     lagging: false,
+                    screen: ScreenRt::default(),
                 },
             );
             let change = self.state.upsert(r.rec);
@@ -278,7 +304,7 @@ impl Daemon {
         for conn in slow {
             if self.conns.remove(&conn).is_some() {
                 log::warn!("conn {conn}: client too slow, disconnected");
-                self.end_attach(conn, None);
+                self.forget_conn(conn);
             }
         }
     }
@@ -322,8 +348,9 @@ impl Daemon {
             ToDaemon::Frame { conn, frame } => return self.on_frame(conn, frame),
             ToDaemon::Disconnect { conn } => {
                 self.conns.remove(&conn);
-                self.end_attach(conn, None);
+                self.forget_conn(conn);
             }
+            ToDaemon::Tick { pane } => self.on_tick(&pane),
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
             ToDaemon::HolderStarted { id } => {
                 if let Some(rec) = self.pending_recs.get(&id).cloned() {
@@ -363,7 +390,10 @@ impl Daemon {
             rejected: String::new(),
         }));
         match self.state.catch_up(hello.resume.as_ref()) {
-            CatchUp::Snapshot(s) => {
+            CatchUp::Snapshot(mut s) => {
+                for p in &mut s.panes {
+                    p.out_seq = self.panes.get(&p.id).map_or(0, |rt| rt.screen.out_seq);
+                }
                 let _ = out.try_send(Frame::Snapshot(s));
             }
             CatchUp::Patches(ps) => {
@@ -407,8 +437,9 @@ impl Daemon {
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
-                self.end_attach(conn, None);
+                self.forget_conn(conn);
             }
+            Frame::Subscribe(s) => self.on_subscribe(conn, s),
             Frame::Attach(a) => self.on_attach(conn, a),
             Frame::Detach(_) => self.end_attach(conn, Some(DetachReason::ClientRequest)),
             other => log::debug!("conn {conn}: ignoring {:?}", other.kind()),
@@ -511,6 +542,7 @@ impl Daemon {
                 next_offset: 0,
                 attach: None,
                 lagging: false,
+                screen: ScreenRt::default(),
             },
         );
         let rec = PaneRec {
@@ -660,8 +692,14 @@ impl Daemon {
                 if let Some(t) = title {
                     self.update(id, |r| r.title = t);
                 }
+                self.after_output(id);
             }
             PaneEvent::Exited(code) => {
+                // 退出前最后的输出也要送到订阅端（不等节流）。
+                self.flush_pane(id);
+                let Some(rt) = self.panes.get_mut(id) else {
+                    return;
+                };
                 if let Some(conn) = rt.attach.take() {
                     self.send(
                         conn,
@@ -902,8 +940,7 @@ impl Daemon {
         let bytes = match input.event {
             Some(pane_input::Event::Text(t)) => t.into_bytes(),
             Some(pane_input::Event::Raw(b)) => b,
-            // S1b 计划 1 Task 3 接上。
-            Some(pane_input::Event::Paste(_)) => return,
+            Some(pane_input::Event::Paste(t)) => term.term.encode_paste(&t),
             Some(pane_input::Event::Key(k)) => match to_term_key(&k) {
                 Some(ev) => term.term.encode_key(&ev),
                 None => return,
@@ -911,6 +948,194 @@ impl Daemon {
             None => return,
         };
         io.write(bytes);
+    }
+
+    /// 连接断开：结束它的 attach、删掉它的所有订阅。
+    fn forget_conn(&mut self, conn: u64) {
+        self.end_attach(conn, None);
+        for rt in self.panes.values_mut() {
+            rt.screen.subs.remove(&conn);
+        }
+    }
+
+    fn on_subscribe(&mut self, conn: u64, s: Subscribe) {
+        let Ok(id) = self.state.find(&s.pane) else {
+            return;
+        };
+        let Some(rt) = self.panes.get_mut(&id) else {
+            return;
+        };
+        if s.unsubscribe {
+            rt.screen.subs.remove(&conn);
+            return;
+        }
+        // 重复订阅：seq 继续递增，下一帧改为快照（S1b 计划 1 Global Constraints）。
+        rt.screen
+            .subs
+            .entry(conn)
+            .or_insert_with(Subscription::new)
+            .force_snapshot();
+        self.send_screen(&id, conn);
+    }
+
+    /// 一块新输出之后：输出计数加 1，按节流广播 `PaneActivity`、推送屏幕。
+    fn after_output(&mut self, id: &str) {
+        let now = Instant::now();
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        rt.screen.out_seq += 1;
+        let syncing = rt
+            .term
+            .as_ref()
+            .is_some_and(|t| t.term.modes().synchronized_output);
+        rt.screen.sync_since = match (syncing, rt.screen.sync_since) {
+            (true, Some(since)) => Some(since),
+            (true, None) => Some(now),
+            (false, _) => None,
+        };
+        rt.screen.activity_pending = true;
+        self.on_tick_at(id, now);
+    }
+
+    fn on_tick(&mut self, id: &str) {
+        if let Some(rt) = self.panes.get_mut(id) {
+            rt.screen.tick_at = None;
+        }
+        self.on_tick_at(id, Instant::now());
+    }
+
+    /// 到了 `now`：该发的 `PaneActivity` 与屏幕发掉，没到时间的排一个 `Tick`。
+    fn on_tick_at(&mut self, id: &str, now: Instant) {
+        let Some(rt) = self.panes.get(id) else {
+            return;
+        };
+        let mut next: Option<Instant> = None;
+        if rt.screen.activity_pending {
+            match rt.screen.last_activity {
+                Some(last) if now < last + ACTIVITY_INTERVAL => {
+                    next = Some(last + ACTIVITY_INTERVAL);
+                }
+                _ => self.broadcast_activity(id, now),
+            }
+        }
+        let Some(rt) = self.panes.get(id) else {
+            return;
+        };
+        if !rt.screen.subs.is_empty() {
+            match flush_at(now, rt.screen.last_flush, rt.screen.sync_since) {
+                FlushAt::Now => self.flush_pane(id),
+                FlushAt::At(at) => next = Some(next.map_or(at, |n| n.min(at))),
+            }
+        }
+        if let Some(at) = next {
+            self.schedule_tick(id, at);
+        }
+    }
+
+    fn broadcast_activity(&mut self, id: &str, now: Instant) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        rt.screen.activity_pending = false;
+        rt.screen.last_activity = Some(now);
+        let frame = Frame::PaneActivity(PaneActivity {
+            pane: id.to_string(),
+            out_seq: rt.screen.out_seq,
+        });
+        let targets: Vec<u64> = self
+            .conns
+            .keys()
+            .copied()
+            .filter(|c| !self.is_attacher(*c))
+            .collect();
+        for conn in targets {
+            self.send(conn, frame.clone());
+        }
+    }
+
+    /// 在 `at` 发一个 `Tick`；已经排了更早的就不再排。
+    fn schedule_tick(&mut self, id: &str, at: Instant) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        if rt.screen.tick_at.is_some_and(|t| t <= at) {
+            return;
+        }
+        rt.screen.tick_at = Some(at);
+        let tx = self.tx.clone();
+        let pane = id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep_until(at.into()).await;
+            let _ = tx.send(ToDaemon::Tick { pane });
+        });
+    }
+
+    /// 立即给这个 pane 的所有订阅推送一次（不看节流）。
+    fn flush_pane(&mut self, id: &str) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        rt.screen.last_flush = Some(Instant::now());
+        let conns: Vec<u64> = rt.screen.subs.keys().copied().collect();
+        for conn in conns {
+            self.send_screen(id, conn);
+        }
+    }
+
+    /// 按背压策略给一个订阅发下一帧（S1b 规格 5.3）。
+    fn send_screen(&mut self, id: &str, conn: u64) {
+        let Some(out) = self.conns.get(&conn) else {
+            return;
+        };
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        let (Some(term), Some(sub)) = (rt.term.as_ref(), rt.screen.subs.get_mut(&conn)) else {
+            return;
+        };
+        let lag = match send_policy(out.capacity(), CONN_QUEUE, sub.lagging) {
+            SendPolicy::Lag => true,
+            policy => {
+                if policy == SendPolicy::Recover {
+                    sub.lagging = false;
+                    sub.force_snapshot();
+                }
+                match next_update(id, &term.term, sub) {
+                    Some(update) => {
+                        let frame = match update {
+                            Update::Snapshot(s) => Frame::ScreenSnapshot(s),
+                            Update::Delta(d) => Frame::ScreenDelta(d),
+                        };
+                        matches!(out.try_send(frame), Err(TrySendError::Full(_)))
+                    }
+                    None => false,
+                }
+            }
+        };
+        if lag {
+            self.lag_conn(conn);
+        }
+    }
+
+    /// 连接的队列不够了：它的所有订阅一起落后，各自过一会儿再看能不能恢复。
+    fn lag_conn(&mut self, conn: u64) {
+        let retry = Instant::now() + FRAME_INTERVAL * 4;
+        let ids: Vec<String> = self
+            .panes
+            .iter_mut()
+            .filter_map(|(id, rt)| {
+                let sub = rt.screen.subs.get_mut(&conn)?;
+                if !sub.lagging {
+                    log::info!("pane {id}: conn {conn} is behind; pausing screen updates");
+                }
+                sub.lagging = true;
+                Some(id.clone())
+            })
+            .collect();
+        for id in ids {
+            self.schedule_tick(&id, retry);
+        }
     }
 
     fn on_resize(&mut self, conn: u64, r: PaneResize) {
@@ -939,6 +1164,8 @@ impl Daemon {
             term.term.resize(cols, rows);
             io.resize(cols, rows);
         }
+        // 尺寸变了：订阅端下一帧是新尺寸的快照。
+        self.flush_pane(&id);
         self.update(&id, |rec| {
             rec.cols = cols;
             rec.rows = rows;
