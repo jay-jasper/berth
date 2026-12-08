@@ -21,6 +21,8 @@ pub struct PaneRec {
     pub alive: bool,
     pub attached: bool,
     pub size_owner: Option<u64>,
+    /// agent 状态（S2a；易失，不进 `DurablePane`）。
+    pub status: Option<term_proto::msg::PaneStatus>,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -58,6 +60,7 @@ impl PaneRec {
             alive: false,
             attached: false,
             size_owner: None,
+            status: None,
         }
     }
 
@@ -76,7 +79,7 @@ impl PaneRec {
             alive: self.alive,
             // 运行时的输出计数由 daemon 在发送前填入（S1b 计划 1 Task 3）。
             out_seq: 0,
-            status: None,
+            status: self.status.clone(),
         }
     }
 }

@@ -15,6 +15,7 @@ fn rec(id: &str) -> PaneRec {
         alive: true,
         attached: false,
         size_owner: None,
+        status: None,
     }
 }
 

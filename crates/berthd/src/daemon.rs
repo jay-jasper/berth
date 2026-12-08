@@ -37,6 +37,8 @@ pub enum ToDaemon {
         conn: u64,
         hello: Hello,
         out: Sender<Frame>,
+        /// 连接对端的 pid（取不到为 None）：hook 用它归属 pane。
+        peer_pid: Option<u32>,
     },
     Frame {
         conn: u64,
@@ -73,6 +75,27 @@ pub enum ToDaemon {
     },
 }
 
+/// 交给 `agent_signal` 的信号（拥有的数据，避免借用 pane 的终端）。
+pub(crate) enum AgentInput {
+    Osc7501,
+    Osc9(String),
+    Exited,
+    Hook {
+        agent: String,
+        event: String,
+        payload: String,
+    },
+}
+
+/// 只有消息或进度变化时，状态补丁每 pane 至多这么久一次。
+const STATUS_INTERVAL: Duration = Duration::from_secs(1);
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 /// 一个 pane 的屏幕同步状态（S1b）。
 #[derive(Default)]
 pub(crate) struct ScreenRt {
@@ -106,6 +129,13 @@ pub(crate) struct PaneRt {
     /// attach 端的队列满过：暂停转发，追上后重发画面。
     pub(crate) lagging: bool,
     pub(crate) screen: ScreenRt,
+    /// agent 状态仲裁（S2a）。
+    pub(crate) agent: crate::agent::AgentState,
+    /// pane 根进程的 pid（hook 归属用；连上持有进程之前为 None）。
+    pub(crate) root_pid: Option<u32>,
+    /// 上次推送状态补丁的时刻与是否有被节流压住的更新（只有 msg / progress 变化时每秒至多一次）。
+    pub(crate) status_sent: Option<Instant>,
+    pub(crate) status_pending: bool,
 }
 
 pub(crate) struct Daemon {
@@ -119,6 +149,8 @@ pub(crate) struct Daemon {
     pub(crate) next_generation: u64,
     /// 正在拉起的 pane 的记录（`Spawned` 到达后才进状态）。
     pub(crate) pending_recs: HashMap<String, PaneRec>,
+    /// 连接 → 对端 pid（S2a）。
+    pub(crate) peer_pids: HashMap<u64, u32>,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
 }
@@ -261,9 +293,13 @@ impl Daemon {
         self.next_generation = next;
         for r in recovered {
             let id = r.rec.id.clone();
-            let (io, term) = match r.live {
-                Some((info, io)) => (Some(io), Some(PaneTerm::new_resumed(&info))),
-                None => (None, None),
+            let (io, term, root_pid) = match r.live {
+                Some((info, io)) => (
+                    Some(io),
+                    Some(PaneTerm::new_resumed(&info)),
+                    Some(info.root_pid),
+                ),
+                None => (None, None, None),
             };
             if r.adopted {
                 log::info!("pane {id}: adopted an unrecorded holder");
@@ -280,6 +316,10 @@ impl Daemon {
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
+                    agent: crate::agent::AgentState::new(),
+                    root_pid,
+                    status_sent: None,
+                    status_pending: false,
                 },
             );
             let change = self.state.upsert(r.rec);
@@ -346,7 +386,17 @@ impl Daemon {
 
     fn handle(&mut self, msg: ToDaemon) -> Flow {
         match msg {
-            ToDaemon::Connect { conn, hello, out } => self.on_hello(conn, hello, out),
+            ToDaemon::Connect {
+                conn,
+                hello,
+                out,
+                peer_pid,
+            } => {
+                if let Some(pid) = peer_pid {
+                    self.peer_pids.insert(conn, pid);
+                }
+                self.on_hello(conn, hello, out)
+            }
             ToDaemon::Frame { conn, frame } => return self.on_frame(conn, frame),
             ToDaemon::Disconnect { conn } => {
                 self.conns.remove(&conn);
@@ -418,6 +468,10 @@ impl Daemon {
     }
 
     fn ack(&self, conn: u64, cmd_id: u64, pane: String) {
+        self.ack_with(conn, cmd_id, pane, String::new());
+    }
+
+    fn ack_with(&self, conn: u64, cmd_id: u64, pane: String, output: String) {
         self.send(
             conn,
             Frame::CommandReply(CommandReply {
@@ -425,10 +479,132 @@ impl Daemon {
                     cmd_id,
                     epoch: self.state.epoch(),
                     pane,
-                    output: String::new(),
+                    output,
                 })),
             }),
         );
+    }
+
+    /// hook 事件：按连接的对端 pid 沿父进程链找到 pane；找不到就什么都不做（不是 pane 里的
+    /// agent 调的）。返回要写到 hook stdout 的内容。
+    fn on_hook(&mut self, conn: u64, h: &Hook) -> String {
+        let Some(&pid) = self.peer_pids.get(&conn) else {
+            return String::new();
+        };
+        let roots: HashMap<u32, String> = self
+            .panes
+            .iter()
+            .filter_map(|(id, rt)| rt.root_pid.map(|p| (p, id.clone())))
+            .collect();
+        let Some(id) = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid).cloned()
+        else {
+            log::debug!("hook {} from pid {pid}: not in any pane", h.event);
+            return String::new();
+        };
+        self.agent_signal(
+            &id,
+            AgentInput::Hook {
+                agent: h.agent.clone(),
+                event: h.event.clone(),
+                payload: h.payload.clone(),
+            },
+        );
+        crate::agent::hook_output(&h.agent, &h.event, &id)
+    }
+
+    /// 把一个信号交给 pane 的状态仲裁，变了就（按节流）推送，并排它的下一个定时点。
+    fn agent_signal(&mut self, id: &str, input: AgentInput) {
+        let now = Instant::now();
+        let wall = now_unix_ms();
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        let before = rt.agent.status();
+        let changed = match &input {
+            AgentInput::Osc7501 => {
+                let record = rt.term.as_ref().and_then(|t| t.term.status().cloned());
+                rt.agent
+                    .apply(crate::agent::Signal::Osc7501(record.as_ref()), now, wall)
+            }
+            AgentInput::Osc9(s) => rt.agent.apply(crate::agent::Signal::Osc9(s), now, wall),
+            AgentInput::Exited => rt.agent.apply(crate::agent::Signal::Exited, now, wall),
+            AgentInput::Hook {
+                agent,
+                event,
+                payload,
+            } => rt.agent.apply(
+                crate::agent::Signal::Hook {
+                    agent,
+                    event,
+                    payload,
+                },
+                now,
+                wall,
+            ),
+        };
+        let deadline = rt.agent.next_deadline();
+        if changed {
+            let after = rt.agent.status();
+            let important = (
+                before.state,
+                before.kind,
+                before.source,
+                before.turn,
+                before.seen_turn,
+            ) != (
+                after.state,
+                after.kind,
+                after.source,
+                after.turn,
+                after.seen_turn,
+            );
+            self.publish_status(id, important);
+        }
+        if let Some(at) = deadline {
+            self.schedule_tick(id, at);
+        }
+    }
+
+    /// 把 pane 的状态写进状态（推补丁）。`important` 立即推；否则每秒至多一次，压住的排一个 `Tick`。
+    fn publish_status(&mut self, id: &str, important: bool) {
+        let now = Instant::now();
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        if !important
+            && let Some(last) = rt.status_sent
+            && now < last + STATUS_INTERVAL
+        {
+            rt.status_pending = true;
+            let at = last + STATUS_INTERVAL;
+            self.schedule_tick(id, at);
+            return;
+        }
+        rt.status_sent = Some(now);
+        rt.status_pending = false;
+        let status = rt.agent.status();
+        self.update(id, |r| r.status = Some(status));
+    }
+
+    /// 定时点到了：状态仲裁的到期处理（Esc 兜底、hook 过期）与被节流压住的状态补丁。
+    fn agent_tick(&mut self, id: &str, now: Instant) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        let changed = rt.agent.tick(now, now_unix_ms());
+        let pending = rt.status_pending
+            && rt
+                .status_sent
+                .is_none_or(|last| now >= last + STATUS_INTERVAL);
+        let deadline = rt.agent.next_deadline();
+        if changed {
+            self.publish_status(id, true);
+        } else if pending {
+            self.publish_status(id, false);
+        }
+        if let Some(at) = deadline {
+            self.schedule_tick(id, at);
+        }
     }
 
     fn on_frame(&mut self, conn: u64, frame: Frame) -> Flow {
@@ -469,9 +645,23 @@ impl Daemon {
             self.new_pane(conn, cmd_id, np);
             return Flow::Continue;
         }
-        // S2a 计划 1 Task 4 接上；先只确认。
-        if let Command::Hook(_) | Command::MarkSeen(_) = cmd {
-            self.ack(conn, cmd_id, String::new());
+        if let Command::Hook(h) = cmd {
+            let output = self.on_hook(conn, &h);
+            self.ack_with(conn, cmd_id, String::new(), output);
+            return Flow::Continue;
+        }
+        if let Command::MarkSeen(m) = cmd {
+            match self.find(&m.pane) {
+                Ok(id) => {
+                    if let Some(rt) = self.panes.get_mut(&id)
+                        && rt.agent.mark_seen(m.unseen)
+                    {
+                        self.publish_status(&id, true);
+                    }
+                    self.ack(conn, cmd_id, id);
+                }
+                Err((reason, msg)) => self.send(conn, rejected(cmd_id, reason, msg, epoch)),
+            }
             return Flow::Continue;
         }
         let pane = match &cmd {
@@ -557,6 +747,10 @@ impl Daemon {
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
+                agent: crate::agent::AgentState::new(),
+                root_pid: None,
+                status_sent: None,
+                status_pending: false,
             },
         );
         let rec = PaneRec {
@@ -574,6 +768,7 @@ impl Daemon {
             exit_code: None,
             alive: true,
             attached: false,
+            status: None,
             size_owner: None,
         };
         self.pending_recs.insert(id.clone(), rec);
@@ -640,6 +835,7 @@ impl Daemon {
         let pending = match self.panes.get_mut(id) {
             Some(rt) if rt.generation == generation => {
                 rt.io = Some(io);
+                rt.root_pid = Some(info.root_pid);
                 rt.term = Some(PaneTerm::new_fresh(&info));
                 std::mem::take(&mut rt.pending)
             }
@@ -699,19 +895,36 @@ impl Daemon {
                         }
                     }
                 }
-                let title = events.into_iter().rev().find_map(|e| match e {
-                    TermEvent::Title(t) => Some(t),
-                    // OSC 7501 / OSC 9 在 S2a 计划 1 Task 4 接上。
-                    TermEvent::Bell | TermEvent::Status | TermEvent::Osc9(_) => None,
-                });
+                let mut status_changed = false;
+                let mut osc9 = Vec::new();
+                let mut title = None;
+                for e in events {
+                    match e {
+                        TermEvent::Title(t) => title = Some(t),
+                        TermEvent::Status => status_changed = true,
+                        TermEvent::Osc9(s) => osc9.push(s),
+                        TermEvent::Bell => {}
+                    }
+                }
                 if let Some(t) = title {
                     self.update(id, |r| r.title = t);
+                }
+                if status_changed {
+                    self.agent_signal(id, AgentInput::Osc7501);
+                }
+                for s in osc9 {
+                    self.agent_signal(id, AgentInput::Osc9(s));
                 }
                 self.after_output(id);
             }
             PaneEvent::Exited(code) => {
                 // 退出前最后的输出也要送到订阅端（不等节流）。
                 self.flush_pane(id);
+                // working / blocked 不能永远亮着：丢掉 OSC 7501 的临时记录，hook 来源的也清掉。
+                if let Some(term) = self.panes.get_mut(id).and_then(|rt| rt.term.as_mut()) {
+                    term.term.drop_transient_status();
+                }
+                self.agent_signal(id, AgentInput::Exited);
                 let Some(rt) = self.panes.get_mut(id) else {
                     return;
                 };
@@ -968,6 +1181,7 @@ impl Daemon {
     /// 连接断开：结束它的 attach、删掉它的所有订阅。
     fn forget_conn(&mut self, conn: u64) {
         self.end_attach(conn, None);
+        self.peer_pids.remove(&conn);
         for rt in self.panes.values_mut() {
             rt.screen.subs.remove(&conn);
         }
@@ -1014,7 +1228,9 @@ impl Daemon {
         if let Some(rt) = self.panes.get_mut(id) {
             rt.screen.tick_at = None;
         }
-        self.on_tick_at(id, Instant::now());
+        let now = Instant::now();
+        self.agent_tick(id, now);
+        self.on_tick_at(id, now);
     }
 
     /// 到了 `now`：该发的 `PaneActivity` 与屏幕发掉，没到时间的排一个 `Tick`。
