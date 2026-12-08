@@ -585,6 +585,8 @@ impl AppModel {
                         None => self.panes.push(view),
                     }
                 }
+                // 收件箱：S2b 计划 1 Task 5 接上。
+                Some(state_op::Op::UpsertAttention(_) | state_op::Op::RemoveAttention(_)) => {}
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);

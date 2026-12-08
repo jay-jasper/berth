@@ -157,3 +157,24 @@ fn osc9_notification_but_not_progress() {
     let (_, ev) = fed(b"\x1b]9;4;50\x1b\\");
     assert!(!ev.iter().any(|e| matches!(e, TermEvent::Osc9(_))));
 }
+
+#[test]
+fn osc777_and_osc99_notify() {
+    let notify = |t: &str, b: &str| TermEvent::Notify {
+        title: t.into(),
+        body: b.into(),
+    };
+    let (_, ev) = fed(b"\x1b]777;notify;Build;done\x07");
+    assert!(ev.contains(&notify("Build", "done")), "{ev:?}");
+    let (_, ev) = fed(b"\x1b]99;;hello\x1b\\");
+    assert!(ev.contains(&notify("", "hello")), "{ev:?}");
+    let (_, ev) = fed(b"\x1b]99;p=title;Hi\x1b\\");
+    assert!(ev.contains(&notify("Hi", "")), "{ev:?}");
+    for quiet in [&b"\x1b]99;d=0;part\x1b\\"[..], b"\x1b]777;other;x\x07"] {
+        let (_, ev) = fed(quiet);
+        assert!(
+            !ev.iter().any(|e| matches!(e, TermEvent::Notify { .. })),
+            "{ev:?}"
+        );
+    }
+}

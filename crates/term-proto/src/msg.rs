@@ -178,7 +178,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -202,6 +202,12 @@ pub mod command_envelope {
         /// 用户看过了 / 标为未读（S2a）。
         #[prost(message, tag = "16")]
         MarkSeen(super::MarkSeen),
+        /// 收件箱条目标为已读 / 未读（S2b）。
+        #[prost(message, tag = "17")]
+        MarkRead(super::MarkRead),
+        /// `berth notify`：往收件箱加一条通知（S2b）。
+        #[prost(message, tag = "18")]
+        Notify(super::Notify),
     }
 }
 
@@ -290,6 +296,9 @@ pub struct Snapshot {
     pub epoch: u64,
     #[prost(message, repeated, tag = "3")]
     pub panes: Vec<PaneState>,
+    /// 收件箱（S2b），按 id 升序。
+    #[prost(message, repeated, tag = "4")]
+    pub attention: Vec<AttentionItem>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -301,7 +310,7 @@ pub struct RemovePane {
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
-    #[prost(oneof = "state_op::Op", tags = "1, 2")]
+    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4")]
     pub op: Option<state_op::Op>,
 }
 
@@ -314,6 +323,11 @@ pub mod state_op {
         UpsertPane(super::PaneState),
         #[prost(message, tag = "2")]
         RemovePane(super::RemovePane),
+        /// 收件箱条目新增或变化（S2b）。
+        #[prost(message, tag = "3")]
+        UpsertAttention(super::AttentionItem),
+        #[prost(message, tag = "4")]
+        RemoveAttention(super::RemoveAttention),
     }
 }
 
@@ -717,6 +731,78 @@ pub struct Hook {
     /// agent 给 hook 的事件 JSON（原样）。
     #[prost(string, tag = "3")]
     pub payload: String,
+}
+
+/// 收件箱条目的种类（S2b）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum AttentionKind {
+    Unspecified = 0,
+    FeedRequest = 1,
+    Blocked = 2,
+    TurnDone = 3,
+    Error = 4,
+    Notification = 5,
+}
+
+/// 收件箱条目从哪里来（S2b）。来自终端输出的不可信。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum AttentionOrigin {
+    Unspecified = 0,
+    Hook = 1,
+    TerminalOutput = 2,
+    Cli = 3,
+}
+
+/// 收件箱的一条（S2b；易失，不落盘）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct AttentionItem {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    /// 所属 pane（`berth notify` 不指定时为空）。
+    #[prost(string, tag = "2")]
+    pub pane: String,
+    #[prost(enumeration = "AttentionKind", tag = "3")]
+    pub kind: i32,
+    #[prost(string, tag = "4")]
+    pub title: String,
+    #[prost(string, tag = "5")]
+    pub body: String,
+    #[prost(enumeration = "AttentionOrigin", tag = "6")]
+    pub origin: i32,
+    #[prost(uint64, tag = "7")]
+    pub created_unix_ms: u64,
+    #[prost(bool, tag = "8")]
+    pub read: bool,
+    /// 产生时 pane 的 turn（去重用）。
+    #[prost(uint64, tag = "9")]
+    pub turn: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoveAttention {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct MarkRead {
+    #[prost(uint64, repeated, tag = "1")]
+    pub ids: Vec<u64>,
+    /// true：标为未读。
+    #[prost(bool, tag = "2")]
+    pub unread: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Notify {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub title: String,
+    #[prost(string, tag = "3")]
+    pub body: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

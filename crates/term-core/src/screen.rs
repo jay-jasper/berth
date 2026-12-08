@@ -331,7 +331,7 @@ impl Screen {
             TermEvent::Bell => {}
             TermEvent::Title(_) => self.events.retain(|e| !matches!(e, TermEvent::Title(_))),
             TermEvent::Status if self.events.contains(&TermEvent::Status) => return,
-            TermEvent::Status | TermEvent::Osc9(_) => {}
+            TermEvent::Status | TermEvent::Osc9(_) | TermEvent::Notify { .. } => {}
         }
         self.events.push(ev);
     }
@@ -740,6 +740,42 @@ impl Perform for Screen {
                 }
                 let text: String = rest.chars().filter(|c| !c.is_control()).collect();
                 self.push_event(TermEvent::Osc9(text));
+            }
+            // OSC 777 ; notify ; 标题 ; 正文（rxvt / Warp）。
+            "777" => {
+                let mut parts = rest.splitn(3, ';');
+                if parts.next() != Some("notify") {
+                    return;
+                }
+                let clean = |s: Option<&str>| -> String {
+                    s.unwrap_or("")
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .collect()
+                };
+                let title = clean(parts.next());
+                let body = clean(parts.next());
+                self.push_event(TermEvent::Notify { title, body });
+            }
+            // OSC 99 ; 元数据 ; 内容（kitty）。只处理单段：`d=0` 表示还有后续，忽略。
+            "99" => {
+                let Some((meta, payload)) = rest.split_once(';') else {
+                    return;
+                };
+                let keys: Vec<(&str, &str)> = meta
+                    .split(':')
+                    .filter_map(|kv| kv.split_once('='))
+                    .collect();
+                if keys.iter().any(|(k, v)| *k == "d" && *v == "0") {
+                    return;
+                }
+                let text: String = payload.chars().filter(|c| !c.is_control()).collect();
+                let (title, body) = if keys.iter().any(|(k, v)| *k == "p" && *v == "title") {
+                    (text, String::new())
+                } else {
+                    (String::new(), text)
+                };
+                self.push_event(TermEvent::Notify { title, body });
             }
             _ => {}
         }

@@ -132,6 +132,7 @@ mod tests {
     fn sidebar_rows_follow_model_order() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            attention: Vec::new(),
             instance: "i".into(),
             epoch: 1,
             panes: vec![
@@ -166,6 +167,7 @@ mod tests {
     fn sidebar_label_is_short() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            attention: Vec::new(),
             instance: "i".into(),
             epoch: 1,
             panes: vec![pane(
@@ -202,6 +204,7 @@ mod tests {
     fn model(panes: Vec<PaneState>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            attention: Vec::new(),
             instance: "i".into(),
             epoch: 1,
             panes,

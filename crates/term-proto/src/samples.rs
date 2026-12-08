@@ -166,6 +166,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot",
             Frame::Snapshot(Snapshot {
+                attention: Vec::new(),
                 instance: s("inst"),
                 epoch: 45,
                 panes: vec![pane_state()],
@@ -383,6 +384,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.status",
             Frame::Snapshot(Snapshot {
+                attention: Vec::new(),
                 instance: s("inst"),
                 epoch: 6,
                 panes: vec![PaneState {
@@ -404,6 +406,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.out_seq",
             Frame::Snapshot(Snapshot {
+                attention: Vec::new(),
                 instance: s("inst"),
                 epoch: 5,
                 panes: vec![PaneState {

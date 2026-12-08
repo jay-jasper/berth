@@ -671,6 +671,14 @@ impl Daemon {
             }
             return Flow::Continue;
         }
+        if matches!(cmd, Command::MarkRead(_) | Command::Notify(_)) {
+            // S2b 计划 1 Task 3 接上。
+            self.send(
+                conn,
+                rejected(cmd_id, Reason::Unsupported, "not yet", epoch),
+            );
+            return Flow::Continue;
+        }
         let pane = match &cmd {
             Command::ClosePane(c) => &c.pane,
             Command::SetTitle(c) => &c.pane,
@@ -678,7 +686,9 @@ impl Daemon {
             Command::NewPane(_)
             | Command::StopDaemon(_)
             | Command::Hook(_)
-            | Command::MarkSeen(_) => unreachable!(),
+            | Command::MarkSeen(_)
+            | Command::MarkRead(_)
+            | Command::Notify(_) => unreachable!(),
         };
         let id = match self.find(pane) {
             Ok(id) => id,
@@ -709,7 +719,9 @@ impl Daemon {
             Command::NewPane(_)
             | Command::StopDaemon(_)
             | Command::Hook(_)
-            | Command::MarkSeen(_) => unreachable!(),
+            | Command::MarkSeen(_)
+            | Command::MarkRead(_)
+            | Command::Notify(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
         Flow::Continue
@@ -915,6 +927,8 @@ impl Daemon {
                         TermEvent::Title(t) => title = Some(t),
                         TermEvent::Status => status_changed = true,
                         TermEvent::Osc9(s) => osc9.push(s),
+                        // 收件箱在 S2b 计划 1 Task 3 接上。
+                        TermEvent::Notify { .. } => {}
                         TermEvent::Bell => {}
                     }
                 }

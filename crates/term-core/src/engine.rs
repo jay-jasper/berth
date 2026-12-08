@@ -13,6 +13,11 @@ pub enum TermEvent {
     Status,
     /// OSC 9 通知的文本（控制字符已剥掉；`9;4;…` 这类第二段是数字的不产生）。
     Osc9(String),
+    /// OSC 777 `notify;标题;正文` 与 OSC 99（单段）的通知（控制字符已剥掉）。
+    Notify {
+        title: String,
+        body: String,
+    },
 }
 
 /// 渲染器消费的单元格（计划 3）。字段不公开，S4 换成 8 字节 cell 与 style 表时访问器不变。
