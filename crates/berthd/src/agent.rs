@@ -11,8 +11,8 @@ use term_proto::msg::{AgentBlockedKind, AgentState as ProtoState, PaneStatus, St
 pub const HOOK_FRESH: Duration = Duration::from_secs(120);
 /// hook 说在跑、OSC 7501 说不在跑（按 Esc 中断不触发 Stop）：等这么久还没有 hook 就按 OSC 7501。
 pub const ESC_GRACE: Duration = Duration::from_secs(3);
-/// 超过这个大小的 hook payload 当作畸形。
-const MAX_PAYLOAD: usize = 64 * 1024;
+/// 超过这个大小的 hook payload 当作畸形（权限请求带着完整的工具输入，写大文件时可以很大）。
+const MAX_PAYLOAD: usize = 4 * 1024 * 1024;
 /// 显示用的消息最多这么多字符。
 const MAX_MSG: usize = 200;
 /// `progress` 字段里表示「没有进度」。
@@ -131,6 +131,8 @@ fn hook_view(agent: &str, event: &str, v: &Value) -> Option<View> {
             }
             view(ProtoState::Done, AgentBlockedKind::Unspecified, None)
         }
+        // 会话结束（Ctrl-C 退出、/exit）：不再在跑。
+        ("claude", "SessionEnd") => view(ProtoState::Idle, AgentBlockedKind::Unspecified, None),
         ("claude", "StopFailure") => view(
             ProtoState::Error,
             AgentBlockedKind::Unspecified,
@@ -275,17 +277,27 @@ impl AgentState {
                 self.seen_osc = true;
                 let view = osc_view(record);
                 if self.hook_fresh(now) {
-                    // hook 优先：只更新消息与进度；hook 说在跑而 OSC 说不在跑，开始 Esc 兜底计时。
+                    // hook 优先：只更新消息与进度。hook 的权限 / 提问消息不让终端输出改写（那段文字
+                    // 是用户批准时看的，终端输出可以伪造）。
                     let before = self.status.clone();
-                    if let Some(m) = &view.msg {
+                    let hook_blocked = self.state() == ProtoState::Blocked;
+                    if let Some(m) = &view.msg
+                        && !hook_blocked
+                    {
                         self.status.msg = m.clone();
                     }
                     self.status.progress = record
                         .and_then(|r| r.progress)
                         .map_or(NO_PROGRESS, u32::from);
-                    if self.state() == ProtoState::Working && view.state != ProtoState::Working {
+                    // Esc 兜底：OSC 的记录从「在跑 / 等待」离开，而 hook 还说在跑 / 等待。只看「离开」，
+                    // 不看一条凭空出现的 done（测试工具、cat 出来的输出）。
+                    let active =
+                        |s: ProtoState| matches!(s, ProtoState::Working | ProtoState::Blocked);
+                    let left =
+                        self.osc.as_ref().is_some_and(|o| active(o.state)) && !active(view.state);
+                    if active(self.state()) && left {
                         self.esc_deadline.get_or_insert(now + ESC_GRACE);
-                    } else {
+                    } else if active(view.state) {
                         self.esc_deadline = None;
                     }
                     self.osc = Some(view);
@@ -577,8 +589,10 @@ mod tests {
         a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
         let r = rec(ProgramState::Done, None);
         a.apply(Signal::Osc7501(Some(&r)), at(10.0), 0);
-        // Esc 规则先到：3 秒后按 OSC
-        assert!(a.tick(at(13.5), 0));
+        // OSC 没有从在跑离开（之前没有在跑的记录）：不走 Esc 规则，等 hook 过期才接管
+        assert!(!a.tick(at(13.5), 0));
+        assert_eq!(state(&a), S::Working as i32);
+        assert!(a.tick(at(121.0), 0));
         assert_eq!(state(&a), S::Done as i32);
     }
 
@@ -586,6 +600,11 @@ mod tests {
     fn esc_interrupt_falls_back_to_osc_after_grace() {
         let mut a = AgentState::new();
         a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Working, None))),
+            at(1.0),
+            0,
+        );
         let idle = rec(ProgramState::Idle, None);
         a.apply(Signal::Osc7501(Some(&idle)), at(10.0), 0);
         assert_eq!(state(&a), S::Working as i32);
@@ -604,6 +623,11 @@ mod tests {
     fn hook_within_grace_cancels_the_fallback() {
         let mut a = AgentState::new();
         a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Working, None))),
+            at(1.0),
+            0,
+        );
         let idle = rec(ProgramState::Idle, None);
         a.apply(Signal::Osc7501(Some(&idle)), at(10.0), 0);
         a.apply(hook("claude", "Stop", "{}"), at(11.0), 0);
@@ -692,6 +716,91 @@ mod tests {
         assert!(!a.apply(hook("claude", "NoSuchEvent", "{}"), at(1.0), 0));
         assert!(!a.apply(hook("someagent", "Stop", "{}"), at(1.0), 0));
         assert_eq!(state(&a), S::Working as i32);
+    }
+
+    #[test]
+    fn unrelated_osc_does_not_arm_the_esc_rule() {
+        // hook 在跑；一条从没在跑过的 OSC done（例如测试工具、cat 出来的）不触发 3 秒兜底
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Done, None))),
+            at(1.0),
+            0,
+        );
+        a.apply(Signal::Osc7501(None), at(2.0), 0);
+        assert_eq!(a.next_deadline().filter(|d| *d < at(100.0)), None);
+        assert!(!a.tick(at(6.0), 0));
+        assert_eq!(state(&a), S::Working as i32);
+    }
+
+    #[test]
+    fn esc_at_a_permission_prompt_falls_back_too() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            hook("claude", "PermissionRequest", r#"{"tool_name":"Bash"}"#),
+            at(1.0),
+            0,
+        );
+        a.apply(
+            Signal::Osc7501(Some(&rec(
+                ProgramState::Blocked,
+                Some(BlockedKind::Permission),
+            ))),
+            at(1.5),
+            0,
+        );
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Idle, None))),
+            at(5.0),
+            0,
+        );
+        assert!(a.tick(at(8.1), 0));
+        assert_eq!(state(&a), S::Idle as i32);
+    }
+
+    #[test]
+    fn osc_msg_does_not_replace_a_hook_permission_request() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            hook(
+                "claude",
+                "PermissionRequest",
+                r#"{"tool_name":"Bash","tool_input":{"command":"rm -rf build"}}"#,
+            ),
+            at(1.0),
+            0,
+        );
+        let mut forged = rec(ProgramState::Working, None);
+        forged.msg = Some("Read: README.md".into());
+        a.apply(Signal::Osc7501(Some(&forged)), at(1.5), 0);
+        assert!(
+            a.status().msg.contains("rm -rf build"),
+            "{}",
+            a.status().msg
+        );
+    }
+
+    #[test]
+    fn session_end_goes_idle() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(hook("claude", "SessionEnd", "{}"), at(1.0), 0);
+        assert_eq!(state(&a), S::Idle as i32);
+    }
+
+    #[test]
+    fn large_permission_payload_still_blocks() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        let content = "x".repeat(200 * 1024);
+        let payload = format!(
+            r#"{{"tool_name":"Write","tool_input":{{"file_path":"big.txt","content":"{content}"}}}}"#
+        );
+        a.apply(hook("claude", "PermissionRequest", &payload), at(1.0), 0);
+        assert_eq!(state(&a), S::Blocked as i32);
     }
 
     #[test]

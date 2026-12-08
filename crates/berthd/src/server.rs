@@ -137,15 +137,41 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     }
 }
 
-async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
-    // 对端 pid：hook 靠它归属到 pane（S2 规格 5.3）。
-    let peer_pid = {
+/// 取连接对端的 pid。Unix：把底层 socket 换成 fd 读 socket 选项（macOS 的 `peer_creds` 不给
+/// pid）再换回来；Windows：命名管道的 `peer_creds` 给出客户端 pid。换不回来时连接作废。
+fn peer_pid(stream: Stream) -> std::io::Result<(Stream, Option<u32>)> {
+    #[cfg(unix)]
+    {
+        use interprocess::os::unix::uds_local_socket::tokio::Stream as Uds;
+        use std::os::fd::{AsFd, OwnedFd};
+        match stream {
+            Stream::UdSocket(s) => {
+                let fd = OwnedFd::try_from(s)?;
+                let pid = crate::procs::peer_pid_fd(fd.as_fd());
+                Ok((Stream::UdSocket(Uds::try_from(fd)?), pid))
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
         use interprocess::local_socket::traits::StreamCommon as _;
-        stream
+        let pid = stream
             .peer_creds()
             .ok()
             .and_then(|c| c.pid())
-            .and_then(|p| u32::try_from(p).ok())
+            .and_then(|p| u32::try_from(p).ok());
+        Ok((stream, pid))
+    }
+}
+
+async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
+    // 对端 pid：hook 靠它归属到 pane（S2 规格 5.3）。
+    let (stream, peer_pid) = match peer_pid(stream) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("conn {conn}: {e}");
+            return;
+        }
     };
     // `&Stream` 同时实现 AsyncRead 与 AsyncWrite：读写两个任务共享同一个连接。
     let stream = std::sync::Arc::new(stream);

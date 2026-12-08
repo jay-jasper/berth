@@ -176,3 +176,22 @@ fn msg_updates_are_throttled() {
     );
     d.finish();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_throttled_msg_update_is_eventually_sent() {
+    let d = start_in_process("st7");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    // 第二条只改了 msg，落在节流窗口里；输出同时排了一个更早的 PaneActivity 定时点。
+    let id = new_pane(
+        &mut c,
+        sh(&format!(
+            "printf '\\033]7501;state=working:msg={}\\033\\\\'; sleep 0.05; echo out; sleep 0.05; printf '\\033]7501;state=working:msg={}\\033\\\\'; sleep 30",
+            b64("first"),
+            b64("second")
+        )),
+    );
+    let s = wait_status(&mut c, &id, |s| s.msg == "second");
+    assert_eq!(s.state, AgentState::Working as i32);
+    d.finish();
+}

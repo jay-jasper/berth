@@ -64,6 +64,48 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
     }
 }
 
+/// 本地 socket 对端进程的 pid。macOS 上 interprocess 的 `peer_creds` 不给 pid（xucred 里没有），
+/// 用 `LOCAL_PEERPID`；Linux 用 `SO_PEERCRED`。
+#[cfg(target_os = "macos")]
+pub fn peer_pid_fd(fd: std::os::fd::BorrowedFd<'_>) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let mut len = size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: 输出缓冲区是一个 pid_t，长度如实传入；fd 在调用期间有效。
+    let rc = unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &mut len,
+        )
+    };
+    (rc == 0 && pid > 0).then_some(pid as u32)
+}
+
+#[cfg(target_os = "linux")]
+pub fn peer_pid_fd(fd: std::os::fd::BorrowedFd<'_>) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: 输出缓冲区是一个 ucred，长度如实传入；fd 在调用期间有效。
+    let rc = unsafe {
+        libc::getsockopt(
+            fd.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    (rc == 0 && cred.pid > 0).then_some(cred.pid as u32)
+}
+
 /// 沿父进程链（`parent`）往上找，碰到某个 pane 的根进程 pid 即返回那个 pane。
 /// 最多走 `MAX_DEPTH` 层；遇到环或走到头返回 None。
 pub fn owner_pane(
@@ -102,6 +144,14 @@ mod tests {
     #[test]
     fn parent_of_self_is_known() {
         assert!(parent_pid(std::process::id()).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn peer_pid_of_a_local_socket_is_the_connecting_process() {
+        use std::os::fd::AsFd;
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert_eq!(peer_pid_fd(a.as_fd()), Some(std::process::id()));
     }
 
     #[test]
