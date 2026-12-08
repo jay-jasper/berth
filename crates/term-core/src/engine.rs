@@ -9,6 +9,10 @@ pub enum TermEvent {
     /// OSC 0 / 2 设置的标题，控制字符已剥掉。
     Title(String),
     Bell,
+    /// OSC 7501 记录表变了（一次 `feed` 至多一个；新状态用 `Terminal::status` 读）。
+    Status,
+    /// OSC 9 通知的文本（控制字符已剥掉；`9;4;…` 这类第二段是数字的不产生）。
+    Osc9(String),
 }
 
 /// 渲染器消费的单元格（计划 3）。字段不公开，S4 换成 8 字节 cell 与 style 表时访问器不变。

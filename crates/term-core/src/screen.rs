@@ -45,6 +45,8 @@ pub(crate) struct Screen {
     kitty_alt: Vec<u32>,
     pub replies: Vec<u8>,
     pub events: Vec<TermEvent>,
+    /// OSC 7501 记录表（属于终端，不属于屏幕：主 / 备用屏切换不影响）。
+    pub status: crate::status::StatusTable,
     pub dirty: Vec<bool>,
     wrap_pending: bool,
     pen: Pen,
@@ -74,6 +76,7 @@ impl Screen {
             kitty_main: Vec::new(),
             kitty_alt: Vec::new(),
             replies: Vec::new(),
+            status: crate::status::StatusTable::new(),
             events: Vec::new(),
             dirty: vec![true; rows as usize],
             wrap_pending: false,
@@ -303,11 +306,16 @@ impl Screen {
         let (cols, rows) = (self.cols(), self.rows());
         let replies = std::mem::take(&mut self.replies);
         let events = std::mem::take(&mut self.events);
+        // RIS 清空 OSC 7501 记录表（docs/02 第 2.2 节）。
+        let had_status = !self.status.is_empty();
         *self = Screen {
             replies,
             events,
             ..Screen::new(cols, rows)
         };
+        if had_status {
+            self.push_event(TermEvent::Status);
+        }
     }
 
     fn reply(&mut self, bytes: &[u8]) {
@@ -322,6 +330,8 @@ impl Screen {
             TermEvent::Bell if self.events.contains(&TermEvent::Bell) => return,
             TermEvent::Bell => {}
             TermEvent::Title(_) => self.events.retain(|e| !matches!(e, TermEvent::Title(_))),
+            TermEvent::Status if self.events.contains(&TermEvent::Status) => return,
+            TermEvent::Status | TermEvent::Osc9(_) => {}
         }
         self.events.push(ev);
     }
@@ -698,12 +708,40 @@ impl Perform for Screen {
 
     fn osc_dispatch(&mut self, data: &[u8]) {
         let s = String::from_utf8_lossy(data);
-        if let Some((code, rest)) = s.split_once(';')
-            && (code == "0" || code == "2")
-        {
-            // 标题来自不可信输出：控制字符（C0、DEL、C1）一律剥掉。
-            let title = rest.chars().filter(|c| !c.is_control()).collect();
-            self.push_event(TermEvent::Title(title));
+        let Some((code, rest)) = s.split_once(';') else {
+            return;
+        };
+        match code {
+            "0" | "2" => {
+                // 标题来自不可信输出：控制字符（C0、DEL、C1）一律剥掉。
+                let title = rest.chars().filter(|c| !c.is_control()).collect();
+                self.push_event(TermEvent::Title(title));
+            }
+            "7501" => match crate::status::parse_report(rest) {
+                Some(crate::status::Report::Probe) => self.reply(crate::status::PROBE_REPLY),
+                Some(report) => {
+                    if self.status.apply(report) {
+                        self.push_event(TermEvent::Status);
+                    }
+                }
+                None => {}
+            },
+            // OSC 133 ; A：新提示符，丢弃 working / blocked 记录。
+            "133" if rest.starts_with('A') => {
+                if self.status.drop_transient() {
+                    self.push_event(TermEvent::Status);
+                }
+            }
+            "9" => {
+                // `9;4;…`（ConEmu 进度）这类第二段是数字的不是通知。
+                let first = rest.split(';').next().unwrap_or("");
+                if !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit()) {
+                    return;
+                }
+                let text: String = rest.chars().filter(|c| !c.is_control()).collect();
+                self.push_event(TermEvent::Osc9(text));
+            }
+            _ => {}
         }
     }
 }
