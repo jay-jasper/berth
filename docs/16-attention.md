@@ -4,6 +4,8 @@
 
 ## 1. 未读与已读
 
+> **S2a 的实际做法**（2026-12-08）：有 agent 状态的 pane 未读 = `turn > seen_turn`（daemon 记录，所有窗口共用）；窗口选中它且窗口有焦点、或用户在它里面输入时，客户端发 `MarkSeen`（每个 turn 一次，重连后重发）。画布失焦（点侧栏、切到别的应用）时不算在看。没有 agent 状态的 pane 仍按输出计数（每个窗口各自记）。侧栏状态字符：空闲「○」、在跑「◐」（灰）、等人「◉」（橙 `#e8590c`）、完成「●」（绿 `#2f9e44`）、出错「✕」（红 `#e03131`），行尾灰色显示最新消息（截到 32 字）；侧栏底部一行显示选中 pane 的状态与来源（hook / OSC 7501 / OSC 9）。没有停留计时：选中即算看过。
+
 ```rust
 pub struct PaneStatus {
     pub state: ProgramState,          // Idle/Working/Done/Blocked/Error（02、15）
