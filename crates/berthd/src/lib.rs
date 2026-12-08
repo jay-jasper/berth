@@ -8,6 +8,7 @@ pub mod lock;
 pub mod pane;
 pub mod paths;
 pub mod recover;
+pub mod screen;
 pub mod server;
 pub mod state;
 pub mod store;

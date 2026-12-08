@@ -111,6 +111,8 @@ pub struct Modes {
     pub mouse: MouseTracking,
     pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
+    /// DEC 2026 同步输出进行中：程序在批量重画，客户端暂不取屏幕（S1b）。attach 不恢复它。
+    pub synchronized_output: bool,
     /// 当前屏 Kitty 键盘标志栈的栈顶（空栈为 0）。
     pub kitty_flags: u32,
     /// modifyOtherKeys 级别（0 = 关）。
