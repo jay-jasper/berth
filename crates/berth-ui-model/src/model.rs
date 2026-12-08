@@ -196,8 +196,11 @@ pub struct AppModel {
     pending_new: HashMap<u64, WindowId>,
     /// 确认已到、但 pane 还没出现在列表里：出现时在那个窗口选中它。
     awaiting: Vec<(WindowId, String)>,
-    /// 已经为哪个 turn 发过 MarkSeen（每个 turn 只发一次；补丁到了 seen_turn 会追上）。
-    marked: HashMap<String, u64>,
+    /// 为哪个 turn 发过 MarkSeen，以及 daemon 的补丁是否已经体现（`seen_turn` 追上）。
+    /// 在途的不重发；已落地的只在用户再次去看（选中、聚焦、输入）时重发（`berth inbox unread` 之后）。
+    marked: HashMap<String, (u64, bool)>,
+    /// 状态刚被清掉的 pane：它的下一次输出计数仍记成看过（daemon 先发补丁、后发计数）。
+    cleared: std::collections::HashSet<String>,
 }
 
 impl Default for AppModel {
@@ -221,6 +224,7 @@ impl AppModel {
             pending_new: HashMap::new(),
             awaiting: Vec::new(),
             marked: HashMap::new(),
+            cleared: Default::default(),
         }
     }
 
@@ -342,7 +346,7 @@ impl AppModel {
                 if self.windows.contains_key(&window) {
                     self.focused = Some(window);
                     self.resize_if_owner(window, &mut fx);
-                    self.mark_seen(window, false, &mut fx);
+                    self.mark_seen(window, false, true, &mut fx);
                     fx.push(Effect::RedrawSidebar);
                 }
             }
@@ -355,7 +359,8 @@ impl AppModel {
             Event::Select { window, pane } => {
                 if self.windows.contains_key(&window) && self.pane(&pane).is_some() {
                     self.set_selection(window, Some(pane), &mut fx);
-                    self.mark_seen(window, false, &mut fx);
+                    // 点选本身就是在看（点侧栏时画布会失焦）。
+                    self.mark_seen(window, true, true, &mut fx);
                 }
             }
             Event::Screen(frame) => self.on_screen(frame, &mut fx),
@@ -438,7 +443,7 @@ impl AppModel {
             return;
         }
         // 在 pane 里输入就算看过（规格 5.4），窗口有没有焦点都一样。
-        self.mark_seen(w, true, fx);
+        self.mark_seen(w, true, true, fx);
         fx.push(Effect::Send(Frame::PaneInput(PaneInput {
             pane: id,
             event: Some(ev),
@@ -570,6 +575,9 @@ impl AppModel {
                     let mut view = PaneView::from_state(&p);
                     match self.panes.iter_mut().find(|x| x.id == view.id) {
                         Some(slot) => {
+                            if slot.status.is_some() && view.status.is_none() {
+                                self.cleared.insert(view.id.clone());
+                            }
                             // 补丁里的 out_seq 可能落后于 PaneActivity。
                             view.out_seq = view.out_seq.max(slot.out_seq);
                             *slot = view;
@@ -580,6 +588,7 @@ impl AppModel {
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
+                    self.cleared.remove(&r.id);
                 }
                 None => {}
             }
@@ -612,13 +621,29 @@ impl AppModel {
                 win.seen.insert(p.id.clone(), p.out_seq);
             }
         }
+        // daemon 已经体现的标记记为落地；状态没了的丢掉。
+        let panes = &self.panes;
+        self.marked.retain(|id, (turn, landed)| {
+            match panes
+                .iter()
+                .find(|p| &p.id == id)
+                .and_then(|p| p.status.as_ref())
+            {
+                Some(s) => {
+                    *landed |= s.seen_turn >= *turn;
+                    true
+                }
+                None => false,
+            }
+        });
         if let Some(w) = self.focused {
-            self.mark_seen(w, false, fx);
+            self.mark_seen(w, false, false, fx);
         }
     }
 
-    /// 窗口 `w` 选中的 agent pane 有未读且（`force` 或窗口有焦点）：发 `MarkSeen`，每个 turn 一次。
-    fn mark_seen(&mut self, w: WindowId, force: bool, fx: &mut Vec<Effect>) {
+    /// 窗口 `w` 选中的 agent pane 有未读且（`force` 或窗口有焦点）：发 `MarkSeen`。
+    /// 同一个 turn 在途时不重发；`rearm`（用户主动去看）时已落地的可以再发。
+    fn mark_seen(&mut self, w: WindowId, force: bool, rearm: bool, fx: &mut Vec<Effect>) {
         if !force && self.focused != Some(w) {
             return;
         }
@@ -633,7 +658,11 @@ impl AppModel {
         else {
             return;
         };
-        if self.marked.get(&id).is_some_and(|m| *m >= turn) {
+        if self
+            .marked
+            .get(&id)
+            .is_some_and(|(m, landed)| *m >= turn && !(rearm && *landed))
+        {
             return;
         }
         let cmd = command_envelope::Command::MarkSeen(MarkSeen {
@@ -641,7 +670,7 @@ impl AppModel {
             unseen: false,
         });
         if self.command(cmd, fx).is_some() {
-            self.marked.insert(id, turn);
+            self.marked.insert(id, (turn, false));
         }
     }
 
@@ -651,7 +680,7 @@ impl AppModel {
         };
         p.out_seq = p.out_seq.max(a.out_seq);
         let out_seq = p.out_seq;
-        let agent = p.status.is_some();
+        let agent = p.status.is_some() || self.cleared.remove(&a.pane);
         for win in self.windows.values_mut() {
             if agent || win.selected.as_deref() == Some(a.pane.as_str()) {
                 win.seen.insert(a.pane.clone(), out_seq);
@@ -731,6 +760,8 @@ impl AppModel {
             }
             self.resize_if_owner(w, fx);
         }
+        // 自动选中（新窗口、新建、改选）也可能把未读的 agent pane 摆到用户眼前。
+        self.mark_seen(w, false, false, fx);
         fx.push(Effect::RedrawCanvas(w));
         fx.push(Effect::RedrawSidebar);
     }

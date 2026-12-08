@@ -212,3 +212,77 @@ fn mark_seen_sent_once_per_turn() {
     }
     assert_eq!(total, 1);
 }
+
+#[test]
+fn select_marks_seen_even_when_blurred() {
+    // 点侧栏会让画布失焦：点选本身就是在看（审查 I1）。
+    let mut m = setup(vec![
+        pane("p1", None, 1),
+        pane("p2", Some(status(2, 1, AgentState::Done)), 2),
+    ]);
+    m.handle(Event::WindowBlurred(1));
+    assert_eq!(marks(&select(&mut m, 1, "p2")), ["p2"]);
+}
+
+#[test]
+fn auto_selected_pane_in_new_window_marks_seen() {
+    // 新窗口自动选中第一个 pane（审查 I3）。
+    let mut m = AppModel::new();
+    m.handle(snapshot(vec![pane(
+        "p2",
+        Some(status(2, 1, AgentState::Done)),
+        1,
+    )]));
+    let fx = m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 80,
+        rows: 24,
+    });
+    assert_eq!(marks(&fx), ["p2"]);
+}
+
+#[test]
+fn activity_after_status_cleared_does_not_flash() {
+    // daemon 先发状态清掉的补丁、再发输出计数（审查 I4）。
+    let mut m = setup(base());
+    open(&mut m, 2);
+    select(&mut m, 2, "p1");
+    m.handle(upsert(pane("p2", None, 2), 2));
+    m.handle(Event::Activity(PaneActivity {
+        pane: "p2".into(),
+        out_seq: 5,
+    }));
+    assert!(!m.is_unread(1, "p2"));
+    assert!(!m.is_unread(2, "p2"));
+    // 之后的输出照常算未读
+    m.handle(Event::Activity(PaneActivity {
+        pane: "p2".into(),
+        out_seq: 6,
+    }));
+    assert!(m.is_unread(2, "p2"));
+}
+
+#[test]
+fn cli_unread_is_cleared_by_looking_again() {
+    // `berth inbox unread` 把 seen_turn 退回之后，再看一次要能标回已读（审查 I5）。
+    let mut m = setup(vec![
+        pane("p1", None, 1),
+        pane("p2", Some(status(2, 1, AgentState::Done)), 2),
+    ]);
+    assert_eq!(marks(&select(&mut m, 1, "p2")), ["p2"]);
+    m.handle(upsert(
+        pane("p2", Some(status(2, 2, AgentState::Done)), 2),
+        2,
+    ));
+    let fx = m.handle(upsert(
+        pane("p2", Some(status(2, 1, AgentState::Done)), 2),
+        3,
+    ));
+    assert!(
+        marks(&fx).is_empty(),
+        "an explicit unread is not undone by a patch"
+    );
+    select(&mut m, 1, "p1");
+    assert!(m.is_unread(1, "p2"));
+    assert_eq!(marks(&select(&mut m, 1, "p2")), ["p2"]);
+}
