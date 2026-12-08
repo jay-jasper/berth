@@ -227,6 +227,23 @@ fn spawn_reader(stream: Arc<Stream>) -> Receiver<Result<Frame, ClientError>> {
     rx
 }
 
+/// 把一个状态补丁应用到快照上（客户端各自保存的状态镜像用）。
+pub fn apply_patch(snapshot: &mut Snapshot, patch: StatePatch) {
+    snapshot.epoch = patch.epoch;
+    for op in patch.ops {
+        match op.op {
+            Some(state_op::Op::UpsertPane(p)) => {
+                match snapshot.panes.iter_mut().find(|x| x.id == p.id) {
+                    Some(slot) => *slot = p,
+                    None => snapshot.panes.push(p),
+                }
+            }
+            Some(state_op::Op::RemovePane(r)) => snapshot.panes.retain(|x| x.id != r.id),
+            None => {}
+        }
+    }
+}
+
 impl Client {
     pub fn connect(paths: &Paths, kind: ClientKind) -> Result<Client, ClientError> {
         Client::handshake(paths, kind, None)
@@ -334,19 +351,7 @@ impl Client {
     }
 
     fn apply(&mut self, patch: StatePatch) {
-        self.snapshot.epoch = patch.epoch;
-        for op in patch.ops {
-            match op.op {
-                Some(state_op::Op::UpsertPane(p)) => {
-                    match self.snapshot.panes.iter_mut().find(|x| x.id == p.id) {
-                        Some(slot) => *slot = p,
-                        None => self.snapshot.panes.push(p),
-                    }
-                }
-                Some(state_op::Op::RemovePane(r)) => self.snapshot.panes.retain(|x| x.id != r.id),
-                None => {}
-            }
-        }
+        apply_patch(&mut self.snapshot, patch);
     }
 
     fn accept(&mut self, item: Result<Frame, ClientError>) -> Result<Frame, ClientError> {

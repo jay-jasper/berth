@@ -41,9 +41,9 @@ fn finish(code: i32) -> ! {
 /// 冒烟开的 shell 不留下：在 UI 线程上结束它们再退出；UI 线程卡住时 5 秒后直接退出。
 fn end(code: i32) -> ! {
     post_ui(Box::new(move || {
-        crate::spike::shutdown_sessions();
-        // 连接还开着时持有进程才能把 Exited 送出去，送出后它立即结束（否则会等 10 分钟）。
-        std::thread::sleep(Duration::from_millis(300));
+        crate::app::smoke_cleanup();
+        // 给 daemon 时间结束 pane 并退出。
+        std::thread::sleep(Duration::from_millis(1500));
         finish(code);
     }));
     std::thread::sleep(Duration::from_secs(5));
