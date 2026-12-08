@@ -4,8 +4,26 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use term_core::RenderGrid;
 use term_proto::frame_msg::Frame;
-use term_proto::msg::{PaneActivity, PaneState, Snapshot, StatePatch, state_op};
+use term_proto::msg::{
+    ClosePane, CommandEnvelope, KeyInput, NewPane, PaneActivity, PaneInput, PaneResize, PaneState,
+    ScreenDelta, ScreenSnapshot, Snapshot, StatePatch, Subscribe, command_envelope, pane_input,
+    state_op,
+};
+
+use crate::mirror::{Applied, ScreenMirror};
+
+/// 重连退避的起点与上限（S1b 规格 5.4）。
+const BACKOFF_START: Duration = Duration::from_millis(100);
+const BACKOFF_MAX: Duration = Duration::from_secs(2);
+
+/// daemon 推来的屏幕帧。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScreenFrameIn {
+    Snapshot(ScreenSnapshot),
+    Delta(ScreenDelta),
+}
 
 pub type WindowId = u64;
 
@@ -70,6 +88,37 @@ pub enum Event {
         window: WindowId,
         pane: String,
     },
+    Screen(ScreenFrameIn),
+    CanvasResized {
+        window: WindowId,
+        cols: u16,
+        rows: u16,
+    },
+    Key {
+        window: WindowId,
+        key: KeyInput,
+    },
+    Text {
+        window: WindowId,
+        text: String,
+    },
+    Paste {
+        window: WindowId,
+        text: String,
+    },
+    /// 在这个窗口里新建 pane（按画布尺寸），daemon 确认后选中它。
+    NewPane {
+        window: WindowId,
+        argv: Vec<String>,
+        cwd: String,
+    },
+    ClosePane(String),
+    /// daemon 对某个命令的确认（`CommandReply::Ack`）。
+    CommandAck {
+        cmd_id: u64,
+        pane: String,
+    },
+    ReconnectFailed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +146,14 @@ pub struct AppModel {
     panes: Vec<PaneView>,
     windows: BTreeMap<WindowId, Window>,
     focused: Option<WindowId>,
+    /// 已订阅的 pane 与它的镜像（按 pane，多个窗口共用；有窗口显示它才订阅）。
+    mirrors: HashMap<String, ScreenMirror>,
+    backoff: Duration,
+    next_cmd: u64,
+    /// 新建命令 id → 发起的窗口。
+    pending_new: HashMap<u64, WindowId>,
+    /// 确认已到、但 pane 还没出现在列表里：出现时在那个窗口选中它。
+    awaiting: Vec<(WindowId, String)>,
 }
 
 impl Default for AppModel {
@@ -114,7 +171,18 @@ impl AppModel {
             panes: Vec::new(),
             windows: BTreeMap::new(),
             focused: None,
+            mirrors: HashMap::new(),
+            backoff: BACKOFF_START,
+            next_cmd: 1,
+            pending_new: HashMap::new(),
+            awaiting: Vec::new(),
         }
+    }
+
+    /// 这个窗口显示的 pane 的屏幕；还没有快照时为 None。
+    pub fn grid(&self, w: WindowId) -> Option<&RenderGrid> {
+        let id = self.windows.get(&w)?.selected.as_deref()?;
+        self.mirrors.get(id)?.grid()
     }
 
     pub fn conn(&self) -> ConnState {
@@ -152,7 +220,24 @@ impl AppModel {
             Event::Connected(s) => self.on_connected(s, &mut fx),
             Event::Disconnected => {
                 self.conn = ConnState::Disconnected;
+                // 旧流的 seq 作废：重连后只接受新快照。
+                for m in self.mirrors.values_mut() {
+                    m.reset();
+                }
+                self.backoff = BACKOFF_START;
+                fx.push(Effect::Reconnect {
+                    after: self.backoff,
+                });
                 fx.push(Effect::RedrawSidebar);
+                for w in self.windows.keys() {
+                    fx.push(Effect::RedrawCanvas(*w));
+                }
+            }
+            Event::ReconnectFailed => {
+                self.backoff = (self.backoff * 2).min(BACKOFF_MAX);
+                fx.push(Effect::Reconnect {
+                    after: self.backoff,
+                });
             }
             Event::Patch(p) => self.on_patch(p, &mut fx),
             Event::Activity(a) => self.on_activity(a, &mut fx),
@@ -185,6 +270,7 @@ impl AppModel {
             Event::WindowFocused(window) => {
                 if self.windows.contains_key(&window) {
                     self.focused = Some(window);
+                    self.resize_if_owner(window, &mut fx);
                 }
             }
             Event::Select { window, pane } => {
@@ -192,8 +278,141 @@ impl AppModel {
                     self.set_selection(window, Some(pane), &mut fx);
                 }
             }
+            Event::Screen(frame) => self.on_screen(frame, &mut fx),
+            Event::CanvasResized { window, cols, rows } => {
+                if let Some(win) = self.windows.get_mut(&window) {
+                    win.cols = cols;
+                    win.rows = rows;
+                    self.resize_if_owner(window, &mut fx);
+                }
+            }
+            Event::Key { window, key } => self.input(window, pane_input::Event::Key(key), &mut fx),
+            Event::Text { window, text } => {
+                self.input(window, pane_input::Event::Text(text), &mut fx)
+            }
+            Event::Paste { window, text } => {
+                self.input(window, pane_input::Event::Paste(text), &mut fx)
+            }
+            Event::NewPane { window, argv, cwd } => {
+                let Some(win) = self.windows.get(&window) else {
+                    return fx;
+                };
+                let cmd = command_envelope::Command::NewPane(NewPane {
+                    argv,
+                    cwd,
+                    cols: u32::from(win.cols),
+                    rows: u32::from(win.rows),
+                    env: Vec::new(),
+                });
+                if let Some(cmd_id) = self.command(cmd, &mut fx) {
+                    self.pending_new.insert(cmd_id, window);
+                }
+            }
+            Event::ClosePane(pane) => {
+                let cmd = command_envelope::Command::ClosePane(ClosePane { pane, grace_ms: 0 });
+                self.command(cmd, &mut fx);
+            }
+            Event::CommandAck { cmd_id, pane } => {
+                if let Some(window) = self.pending_new.remove(&cmd_id) {
+                    if self.pane(&pane).is_some() {
+                        self.set_selection(window, Some(pane), &mut fx);
+                    } else {
+                        self.awaiting.push((window, pane));
+                    }
+                }
+            }
         }
         fx
+    }
+
+    /// 连接着时发一个命令，返回它的 id。
+    fn command(&mut self, cmd: command_envelope::Command, fx: &mut Vec<Effect>) -> Option<u64> {
+        if self.conn != ConnState::Connected {
+            return None;
+        }
+        let cmd_id = self.next_cmd;
+        self.next_cmd += 1;
+        fx.push(Effect::Send(Frame::Command(CommandEnvelope {
+            cmd_id,
+            base_epoch: self.epoch,
+            command: Some(cmd),
+        })));
+        Some(cmd_id)
+    }
+
+    /// 输入只发给连接着时、窗口正在显示、且还活着的 pane；其余丢弃。
+    fn input(&mut self, w: WindowId, ev: pane_input::Event, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        let Some(id) = self.windows.get(&w).and_then(|w| w.selected.clone()) else {
+            return;
+        };
+        if !self.pane(&id).is_some_and(|p| p.alive) {
+            return;
+        }
+        fx.push(Effect::Send(Frame::PaneInput(PaneInput {
+            pane: id,
+            event: Some(ev),
+        })));
+    }
+
+    fn on_screen(&mut self, frame: ScreenFrameIn, fx: &mut Vec<Effect>) {
+        let pane = match &frame {
+            ScreenFrameIn::Snapshot(s) => s.pane.clone(),
+            ScreenFrameIn::Delta(d) => d.pane.clone(),
+        };
+        let Some(mirror) = self.mirrors.get_mut(&pane) else {
+            return; // 已经退订
+        };
+        let applied = match &frame {
+            ScreenFrameIn::Snapshot(s) => mirror.apply_snapshot(s),
+            ScreenFrameIn::Delta(d) => mirror.apply_delta(d),
+        };
+        match applied {
+            Applied::Ok => {
+                for (id, w) in &self.windows {
+                    if w.selected.as_deref() == Some(pane.as_str()) {
+                        fx.push(Effect::RedrawCanvas(*id));
+                    }
+                }
+            }
+            Applied::NeedSnapshot => self.subscribe(&pane, fx),
+        }
+    }
+
+    fn subscribe(&self, pane: &str, fx: &mut Vec<Effect>) {
+        if self.conn == ConnState::Connected {
+            fx.push(Effect::Send(Frame::Subscribe(Subscribe {
+                pane: pane.into(),
+                unsubscribe: false,
+            })));
+        }
+    }
+
+    /// 这个窗口是它所显示 pane 的尺寸归属者时（有焦点，或者是唯一显示它的窗口），
+    /// 把 pane 改成画布尺寸（负责人决定 A）。
+    fn resize_if_owner(&self, w: WindowId, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        let Some(win) = self.windows.get(&w) else {
+            return;
+        };
+        let Some(id) = win.selected.as_deref() else {
+            return;
+        };
+        let shared = self
+            .windows
+            .iter()
+            .any(|(other, o)| *other != w && o.selected.as_deref() == Some(id));
+        if (self.focused == Some(w) || !shared) && win.cols > 0 && win.rows > 0 {
+            fx.push(Effect::Send(Frame::PaneResize(PaneResize {
+                pane: id.into(),
+                cols: u32::from(win.cols),
+                rows: u32::from(win.rows),
+            })));
+        }
     }
 
     fn on_connected(&mut self, s: Snapshot, fx: &mut Vec<Effect>) {
@@ -217,8 +436,27 @@ impl AppModel {
         self.instance = Some(s.instance);
         self.epoch = s.epoch;
         self.conn = ConnState::Connected;
+        self.backoff = BACKOFF_START;
+        // 还在的 pane 重新订阅（新快照会到）；已经不在的丢掉镜像。
+        let alive: Vec<String> = self
+            .mirrors
+            .keys()
+            .filter(|id| self.pane(id).is_some())
+            .cloned()
+            .collect();
+        self.mirrors.retain(|id, _| alive.contains(id));
+        for id in &alive {
+            if let Some(m) = self.mirrors.get_mut(id) {
+                m.reset();
+            }
+            self.subscribe(id, fx);
+        }
         self.prune_selections(fx);
         self.ensure_selections(fx);
+        let windows: Vec<WindowId> = self.windows.keys().copied().collect();
+        for w in windows {
+            self.resize_if_owner(w, fx);
+        }
         fx.push(Effect::RedrawSidebar);
     }
 
@@ -243,6 +481,19 @@ impl AppModel {
         }
         self.panes.sort_by_key(|p| p.created);
         self.prune_selections(fx);
+        // 新建确认先到、pane 后到：出现时选中。
+        let ready: Vec<(WindowId, String)> = self
+            .awaiting
+            .iter()
+            .filter(|(_, id)| self.pane(id).is_some())
+            .cloned()
+            .collect();
+        let panes = &self.panes;
+        self.awaiting
+            .retain(|(_, id)| !panes.iter().any(|p| &p.id == id));
+        for (w, id) in ready {
+            self.set_selection(w, Some(id), fx);
+        }
         self.ensure_selections(fx);
         fx.push(Effect::RedrawSidebar);
     }
@@ -309,7 +560,29 @@ impl AppModel {
         if win.selected == pane {
             return;
         }
-        win.selected = pane;
+        let old = std::mem::replace(&mut win.selected, pane.clone());
+        // 没有别的窗口显示旧 pane 了：退订（pane 已不在时只丢镜像）。
+        if let Some(old) = old
+            && !self
+                .windows
+                .values()
+                .any(|o| o.selected.as_deref() == Some(old.as_str()))
+        {
+            self.mirrors.remove(&old);
+            if self.pane(&old).is_some() && self.conn == ConnState::Connected {
+                fx.push(Effect::Send(Frame::Subscribe(Subscribe {
+                    pane: old,
+                    unsubscribe: true,
+                })));
+            }
+        }
+        if let Some(new) = pane {
+            if !self.mirrors.contains_key(&new) {
+                self.mirrors.insert(new.clone(), ScreenMirror::new());
+                self.subscribe(&new, fx);
+            }
+            self.resize_if_owner(w, fx);
+        }
         fx.push(Effect::RedrawCanvas(w));
         fx.push(Effect::RedrawSidebar);
     }
