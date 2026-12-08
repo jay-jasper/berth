@@ -1,5 +1,6 @@
 //! 阻塞客户端（测试与 CLI 用）：握手、命令、查询，并把收到的补丁应用到本地快照。
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -71,6 +72,16 @@ pub struct Client {
     next_id: u64,
     /// 连接已交给 attach 会话：丢弃时不发 Bye。
     handed_off: bool,
+    /// 收到但还没被 `next_screen` 取走的屏幕帧与 `PaneActivity`（别的读帧路径遇到也放进来）。
+    screen: VecDeque<ScreenFrame>,
+}
+
+/// 屏幕订阅的帧与 pane 的输出计数（S1b）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScreenFrame {
+    Snapshot(ScreenSnapshot),
+    Delta(ScreenDelta),
+    Activity(PaneActivity),
 }
 
 impl Drop for Client {
@@ -248,6 +259,7 @@ impl Client {
             snapshot,
             next_id: 1,
             handed_off: false,
+            screen: VecDeque::new(),
         })
     }
 
@@ -273,8 +285,12 @@ impl Client {
 
     fn accept(&mut self, item: Result<Frame, ClientError>) -> Result<Frame, ClientError> {
         let frame = item?;
-        if let Frame::StatePatch(p) = &frame {
-            self.apply(p.clone());
+        match &frame {
+            Frame::StatePatch(p) => self.apply(p.clone()),
+            Frame::ScreenSnapshot(s) => self.screen.push_back(ScreenFrame::Snapshot(s.clone())),
+            Frame::ScreenDelta(d) => self.screen.push_back(ScreenFrame::Delta(d.clone())),
+            Frame::PaneActivity(a) => self.screen.push_back(ScreenFrame::Activity(a.clone())),
+            _ => {}
         }
         Ok(frame)
     }
@@ -385,6 +401,39 @@ impl Client {
             },
             frames,
         })
+    }
+
+    /// 订阅一个 pane 的屏幕：daemon 先发快照，之后发增量（S1b 规格 5.1）。
+    pub fn subscribe(&mut self, pane: &str) -> Result<(), ClientError> {
+        self.send(&Frame::Subscribe(Subscribe {
+            pane: pane.into(),
+            unsubscribe: false,
+        }))
+    }
+
+    pub fn unsubscribe(&mut self, pane: &str) -> Result<(), ClientError> {
+        self.send(&Frame::Subscribe(Subscribe {
+            pane: pane.into(),
+            unsubscribe: true,
+        }))
+    }
+
+    /// 下一个屏幕帧或 `PaneActivity`；`timeout` 内没有就是 `Ok(None)`。
+    pub fn next_screen(&mut self, timeout: Duration) -> Result<Option<ScreenFrame>, ClientError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(f) = self.screen.pop_front() {
+                return Ok(Some(f));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.frames.recv_timeout(left) {
+                Ok(item) => {
+                    self.accept(item)?;
+                }
+                Err(RecvTimeoutError::Timeout) => return Ok(None),
+                Err(RecvTimeoutError::Disconnected) => return Err(ClientError::Closed),
+            }
+        }
     }
 
     /// 读补丁直到 `done(快照)` 为真。
