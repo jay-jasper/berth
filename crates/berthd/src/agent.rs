@@ -1,0 +1,708 @@
+//! pane 里 agent 的状态仲裁（S2 规格 5.3、5.4；ADR-0011）。纯逻辑：输入信号与当前时刻，
+//! 输出新的 `PaneStatus` 与下一个定时点。
+
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use term_core::status::{BlockedKind, ProgramState, StatusRecord};
+use term_proto::msg::{AgentBlockedKind, AgentState as ProtoState, PaneStatus, StatusSource};
+
+/// hook 给出的状态在这么久内优先于 OSC 7501。
+pub const HOOK_FRESH: Duration = Duration::from_secs(120);
+/// hook 说在跑、OSC 7501 说不在跑（按 Esc 中断不触发 Stop）：等这么久还没有 hook 就按 OSC 7501。
+pub const ESC_GRACE: Duration = Duration::from_secs(3);
+/// 超过这个大小的 hook payload 当作畸形。
+const MAX_PAYLOAD: usize = 64 * 1024;
+/// 显示用的消息最多这么多字符。
+const MAX_MSG: usize = 200;
+/// `progress` 字段里表示「没有进度」。
+const NO_PROGRESS: u32 = 101;
+
+/// 进入仲裁的一个信号。
+pub enum Signal<'a> {
+    Hook {
+        agent: &'a str,
+        event: &'a str,
+        payload: &'a str,
+    },
+    /// 终端当前的 OSC 7501 状态（记录表空了为 None）。
+    Osc7501(Option<&'a StatusRecord>),
+    Osc9(&'a str),
+    /// pane 的根进程退出了。
+    Exited,
+}
+
+/// 一个状态判断：状态、阻塞种类、消息。
+#[derive(Clone, Debug, PartialEq)]
+struct View {
+    state: ProtoState,
+    kind: AgentBlockedKind,
+    msg: Option<String>,
+}
+
+pub struct AgentState {
+    status: PaneStatus,
+    /// 最近一次改了状态的 hook。
+    hook_at: Option<Instant>,
+    /// OSC 7501 最新的判断（hook 新鲜时被压住，过期或 Esc 兜底时用它）。
+    osc: Option<View>,
+    /// Esc 兜底的定时点。
+    esc_deadline: Option<Instant>,
+    seen_hook: bool,
+    seen_osc: bool,
+    session_id: Option<String>,
+}
+
+impl Default for AgentState {
+    fn default() -> Self {
+        AgentState::new()
+    }
+}
+
+fn truncate(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).collect();
+    if s.chars().count() > MAX_MSG {
+        s.chars().take(MAX_MSG).chain(['…']).collect()
+    } else {
+        s
+    }
+}
+
+fn kind_of(k: Option<BlockedKind>) -> AgentBlockedKind {
+    match k {
+        Some(BlockedKind::Permission) => AgentBlockedKind::Permission,
+        Some(BlockedKind::Question) => AgentBlockedKind::Question,
+        Some(BlockedKind::Auth) => AgentBlockedKind::Auth,
+        None => AgentBlockedKind::Unspecified,
+    }
+}
+
+fn osc_view(r: Option<&StatusRecord>) -> View {
+    match r {
+        None => View {
+            state: ProtoState::Idle,
+            kind: AgentBlockedKind::Unspecified,
+            msg: None,
+        },
+        Some(r) => View {
+            state: match r.state {
+                ProgramState::Idle => ProtoState::Idle,
+                ProgramState::Working => ProtoState::Working,
+                ProgramState::Done => ProtoState::Done,
+                ProgramState::Blocked => ProtoState::Blocked,
+                ProgramState::Error => ProtoState::Error,
+            },
+            kind: kind_of(r.kind),
+            msg: r.msg.as_deref().map(truncate),
+        },
+    }
+}
+
+/// `tool_name` 加上工具输入里最能说明它要干什么的一段（命令、文件路径）。
+fn tool_summary(v: &Value) -> String {
+    let tool = v.get("tool_name").and_then(Value::as_str).unwrap_or("tool");
+    let input = v.get("tool_input");
+    let detail = ["command", "file_path", "path", "url"]
+        .iter()
+        .find_map(|k| input.and_then(|i| i.get(*k)).and_then(Value::as_str));
+    match detail {
+        Some(d) => truncate(&format!("{tool}: {d}")),
+        None => truncate(tool),
+    }
+}
+
+fn non_empty_array(v: &Value, key: &str) -> bool {
+    v.get(key)
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+}
+
+/// hook 事件 → 新的状态判断；None 表示这个事件不改状态。
+fn hook_view(agent: &str, event: &str, v: &Value) -> Option<View> {
+    let view = |state, kind, msg: Option<String>| Some(View { state, kind, msg });
+    match (agent, event) {
+        ("claude", "UserPromptSubmit") => {
+            view(ProtoState::Working, AgentBlockedKind::Unspecified, None)
+        }
+        ("claude", "Stop") => {
+            // 还有后台任务或定时任务：只是暂停，不算一轮完成（Warp 的做法）。
+            if non_empty_array(v, "background_tasks") || non_empty_array(v, "session_crons") {
+                return None;
+            }
+            view(ProtoState::Done, AgentBlockedKind::Unspecified, None)
+        }
+        ("claude", "StopFailure") => view(
+            ProtoState::Error,
+            AgentBlockedKind::Unspecified,
+            v.get("error").and_then(Value::as_str).map(truncate),
+        ),
+        ("claude", "PermissionRequest") => view(
+            ProtoState::Blocked,
+            AgentBlockedKind::Permission,
+            Some(tool_summary(v)),
+        ),
+        ("claude", "PreToolUse") => match v.get("tool_name").and_then(Value::as_str) {
+            Some("ExitPlanMode") | Some("AskUserQuestion") => view(
+                ProtoState::Blocked,
+                AgentBlockedKind::Question,
+                Some(tool_summary(v)),
+            ),
+            _ => None,
+        },
+        ("claude", "Notification") => match v.get("notification_type").and_then(Value::as_str) {
+            Some("agent_needs_input") => view(
+                ProtoState::Blocked,
+                AgentBlockedKind::Question,
+                v.get("message").and_then(Value::as_str).map(truncate),
+            ),
+            _ => None,
+        },
+        ("codex", "notify") => match v.get("type").and_then(Value::as_str) {
+            Some("agent-turn-complete") => {
+                view(ProtoState::Done, AgentBlockedKind::Unspecified, None)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+impl AgentState {
+    pub fn new() -> AgentState {
+        AgentState {
+            status: PaneStatus {
+                progress: NO_PROGRESS,
+                ..PaneStatus::default()
+            },
+            hook_at: None,
+            osc: None,
+            esc_deadline: None,
+            seen_hook: false,
+            seen_osc: false,
+            session_id: None,
+        }
+    }
+
+    pub fn status(&self) -> PaneStatus {
+        self.status.clone()
+    }
+
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+
+    fn state(&self) -> ProtoState {
+        ProtoState::try_from(self.status.state).unwrap_or(ProtoState::None)
+    }
+
+    fn hook_fresh(&self, now: Instant) -> bool {
+        self.hook_at.is_some_and(|t| now < t + HOOK_FRESH)
+    }
+
+    /// 换成新的判断；离开 Working 进入 Done / Blocked / Error 时 turn 加一。返回是否变了。
+    fn set(&mut self, v: &View, source: StatusSource, wall_ms: u64) -> bool {
+        let before = self.status.clone();
+        let old = self.state();
+        if old == ProtoState::Working
+            && matches!(
+                v.state,
+                ProtoState::Done | ProtoState::Blocked | ProtoState::Error
+            )
+        {
+            self.status.turn += 1;
+        }
+        self.status.state = v.state as i32;
+        self.status.kind = v.kind as i32;
+        if let Some(m) = &v.msg {
+            self.status.msg = m.clone();
+        } else if v.state != old {
+            self.status.msg.clear();
+        }
+        self.status.source = source as i32;
+        let changed = self.status != before;
+        if changed {
+            self.status.updated_unix_ms = wall_ms;
+        }
+        changed
+    }
+
+    pub fn apply(&mut self, signal: Signal, now: Instant, wall_ms: u64) -> bool {
+        match signal {
+            Signal::Hook {
+                agent,
+                event,
+                payload,
+            } => {
+                if payload.len() > MAX_PAYLOAD {
+                    return false;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(payload) else {
+                    return false;
+                };
+                if !v.is_object() {
+                    return false;
+                }
+                if agent == "claude"
+                    && event == "SessionStart"
+                    && let Some(id) = v.get("session_id").and_then(Value::as_str)
+                {
+                    self.session_id = Some(id.to_string());
+                }
+                // PostToolUse：只在等批准时有意义（用户在 agent 自己的界面里回答了）。
+                if agent == "claude" && event == "PostToolUse" {
+                    if self.state() != ProtoState::Blocked {
+                        return false;
+                    }
+                    self.seen_hook = true;
+                    self.hook_at = Some(now);
+                    self.esc_deadline = None;
+                    let working = View {
+                        state: ProtoState::Working,
+                        kind: AgentBlockedKind::Unspecified,
+                        msg: None,
+                    };
+                    return self.set(&working, StatusSource::Hook, wall_ms);
+                }
+                let Some(view) = hook_view(agent, event, &v) else {
+                    return false;
+                };
+                self.seen_hook = true;
+                self.hook_at = Some(now);
+                self.esc_deadline = None;
+                self.set(&view, StatusSource::Hook, wall_ms)
+            }
+            Signal::Osc7501(record) => {
+                self.seen_osc = true;
+                let view = osc_view(record);
+                if self.hook_fresh(now) {
+                    // hook 优先：只更新消息与进度；hook 说在跑而 OSC 说不在跑，开始 Esc 兜底计时。
+                    let before = self.status.clone();
+                    if let Some(m) = &view.msg {
+                        self.status.msg = m.clone();
+                    }
+                    self.status.progress = record
+                        .and_then(|r| r.progress)
+                        .map_or(NO_PROGRESS, u32::from);
+                    if self.state() == ProtoState::Working && view.state != ProtoState::Working {
+                        self.esc_deadline.get_or_insert(now + ESC_GRACE);
+                    } else {
+                        self.esc_deadline = None;
+                    }
+                    self.osc = Some(view);
+                    if self.status != before {
+                        self.status.updated_unix_ms = wall_ms;
+                        return true;
+                    }
+                    return false;
+                }
+                self.status.app = record
+                    .and_then(|r| r.app.clone())
+                    .unwrap_or_else(|| self.status.app.clone());
+                self.status.progress = record
+                    .and_then(|r| r.progress)
+                    .map_or(NO_PROGRESS, u32::from);
+                let changed = self.set(&view, StatusSource::Osc7501, wall_ms);
+                self.osc = Some(view);
+                changed
+            }
+            Signal::Osc9(_) => {
+                // 只在什么都没收到过时兜底（没装 hook 的 Codex 的完成通知）。
+                if self.seen_hook || self.seen_osc {
+                    return false;
+                }
+                let done = View {
+                    state: ProtoState::Done,
+                    kind: AgentBlockedKind::Unspecified,
+                    msg: None,
+                };
+                self.set(&done, StatusSource::Osc9, wall_ms)
+            }
+            Signal::Exited => {
+                self.hook_at = None;
+                self.esc_deadline = None;
+                if matches!(self.state(), ProtoState::Working | ProtoState::Blocked) {
+                    let idle = View {
+                        state: ProtoState::Idle,
+                        kind: AgentBlockedKind::Unspecified,
+                        msg: None,
+                    };
+                    let source =
+                        StatusSource::try_from(self.status.source).unwrap_or(StatusSource::Unknown);
+                    return self.set(&idle, source, wall_ms);
+                }
+                false
+            }
+        }
+    }
+
+    /// 处理到期的定时点：Esc 兜底、hook 过期后 OSC 7501 接管。
+    pub fn tick(&mut self, now: Instant, wall_ms: u64) -> bool {
+        let esc_due = self.esc_deadline.is_some_and(|d| now >= d);
+        let stale = self.hook_at.is_some() && !self.hook_fresh(now);
+        if !(esc_due || stale) {
+            return false;
+        }
+        self.esc_deadline = None;
+        if stale {
+            self.hook_at = None;
+        }
+        match self.osc.clone() {
+            Some(view) if view.state != self.state() || esc_due => {
+                self.hook_at = None;
+                self.set(&view, StatusSource::Osc7501, wall_ms)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let stale = self
+            .hook_at
+            .filter(|_| self.osc.as_ref().is_some_and(|o| o.state != self.state()))
+            .map(|t| t + HOOK_FRESH);
+        match (self.esc_deadline, stale) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// `unseen`：标为未读（seen_turn 回退一格）；否则标为已读。返回是否变了。
+    pub fn mark_seen(&mut self, unseen: bool) -> bool {
+        let before = self.status.seen_turn;
+        self.status.seen_turn = if unseen {
+            self.status.turn.saturating_sub(1).min(before)
+        } else {
+            self.status.turn
+        };
+        self.status.seen_turn != before
+    }
+}
+
+/// 写到 hook stdout 的内容：会话开始时告诉 agent 它在哪个 pane、能用哪些 `berth` 命令。
+pub fn hook_output(agent: &str, event: &str, pane: &str) -> String {
+    if agent == "claude" && event == "SessionStart" {
+        return format!(
+            "You are running inside Berth pane {pane}. `berth pane ls` lists panes; \
+             `berth pane send <id> --text <t>` types into another pane; \
+             `berth pane capture <id>` reads its screen."
+        );
+    }
+    String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use term_core::status::{BlockedKind, ProgramState, StatusRecord};
+    use term_proto::msg::{AgentBlockedKind, AgentState as S, StatusSource};
+
+    fn base() -> Instant {
+        static B: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        *B.get_or_init(Instant::now)
+    }
+
+    fn at(secs: f64) -> Instant {
+        base() + Duration::from_secs_f64(secs)
+    }
+
+    fn hook<'a>(agent: &'a str, event: &'a str, payload: &'a str) -> Signal<'a> {
+        Signal::Hook {
+            agent,
+            event,
+            payload,
+        }
+    }
+
+    fn rec(state: ProgramState, kind: Option<BlockedKind>) -> StatusRecord {
+        StatusRecord {
+            id: String::new(),
+            state,
+            kind,
+            progress: None,
+            app: Some("claude-code".into()),
+            title: None,
+            msg: Some("from osc".into()),
+            updated: 1,
+        }
+    }
+
+    fn state(a: &AgentState) -> i32 {
+        a.status().state
+    }
+
+    #[test]
+    fn claude_turn_cycle_counts_turns() {
+        let mut a = AgentState::new();
+        assert_eq!(state(&a), S::None as i32);
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        assert_eq!(state(&a), S::Working as i32);
+        a.apply(hook("claude", "Stop", "{}"), at(5.0), 0);
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.turn, s.seen_turn, s.source),
+            (S::Done as i32, 1, 0, StatusSource::Hook as i32)
+        );
+        a.mark_seen(false);
+        assert_eq!(a.status().seen_turn, 1);
+    }
+
+    #[test]
+    fn permission_then_answered_in_agent_ui() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            hook(
+                "claude",
+                "PermissionRequest",
+                r#"{"tool_name":"Bash","tool_input":{"command":"rm -rf build"}}"#,
+            ),
+            at(1.0),
+            0,
+        );
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.kind, s.turn),
+            (S::Blocked as i32, AgentBlockedKind::Permission as i32, 1)
+        );
+        assert!(
+            s.msg.contains("Bash") && s.msg.contains("rm -rf build"),
+            "{}",
+            s.msg
+        );
+        a.apply(
+            hook("claude", "PostToolUse", r#"{"tool_name":"Bash"}"#),
+            at(2.0),
+            0,
+        );
+        assert_eq!(state(&a), S::Working as i32);
+        a.apply(hook("claude", "Stop", "{}"), at(3.0), 0);
+        assert_eq!(a.status().turn, 2);
+    }
+
+    #[test]
+    fn plan_and_question_tools_block() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            hook("claude", "PreToolUse", r#"{"tool_name":"Read"}"#),
+            at(0.5),
+            0,
+        );
+        assert_eq!(state(&a), S::Working as i32);
+        a.apply(
+            hook("claude", "PreToolUse", r#"{"tool_name":"AskUserQuestion"}"#),
+            at(1.0),
+            0,
+        );
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.kind),
+            (S::Blocked as i32, AgentBlockedKind::Question as i32)
+        );
+    }
+
+    #[test]
+    fn stop_with_background_work_is_not_done() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            hook("claude", "Stop", r#"{"background_tasks":[{"id":"x"}]}"#),
+            at(1.0),
+            0,
+        );
+        assert_eq!((state(&a), a.status().turn), (S::Working as i32, 0));
+    }
+
+    #[test]
+    fn stop_failure_is_error() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(
+            hook("claude", "StopFailure", r#"{"error":"rate_limit"}"#),
+            at(1.0),
+            0,
+        );
+        let s = a.status();
+        assert_eq!((s.state, s.msg.as_str()), (S::Error as i32, "rate_limit"));
+    }
+
+    #[test]
+    fn idle_prompt_notification_is_ignored_but_needs_input_blocks() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(hook("claude", "Stop", "{}"), at(1.0), 0);
+        assert!(!a.apply(
+            hook(
+                "claude",
+                "Notification",
+                r#"{"notification_type":"idle_prompt"}"#
+            ),
+            at(2.0),
+            0
+        ));
+        assert_eq!(state(&a), S::Done as i32);
+        a.apply(
+            hook(
+                "claude",
+                "Notification",
+                r#"{"notification_type":"agent_needs_input","message":"pick one"}"#,
+            ),
+            at(3.0),
+            0,
+        );
+        assert_eq!(state(&a), S::Blocked as i32);
+    }
+
+    #[test]
+    fn fresh_hook_state_is_not_overridden_by_osc() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        let r = rec(ProgramState::Blocked, Some(BlockedKind::Permission));
+        a.apply(Signal::Osc7501(Some(&r)), at(1.0), 0);
+        assert_eq!(state(&a), S::Working as i32);
+        assert_eq!(a.status().msg, "from osc");
+        // 2 分钟没有 hook：OSC 7501 接管
+        a.apply(Signal::Osc7501(Some(&r)), at(121.0), 0);
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.source),
+            (S::Blocked as i32, StatusSource::Osc7501 as i32)
+        );
+    }
+
+    #[test]
+    fn stale_hook_is_taken_over_on_tick() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        let r = rec(ProgramState::Done, None);
+        a.apply(Signal::Osc7501(Some(&r)), at(10.0), 0);
+        // Esc 规则先到：3 秒后按 OSC
+        assert!(a.tick(at(13.5), 0));
+        assert_eq!(state(&a), S::Done as i32);
+    }
+
+    #[test]
+    fn esc_interrupt_falls_back_to_osc_after_grace() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        let idle = rec(ProgramState::Idle, None);
+        a.apply(Signal::Osc7501(Some(&idle)), at(10.0), 0);
+        assert_eq!(state(&a), S::Working as i32);
+        assert_eq!(a.next_deadline(), Some(at(10.0) + ESC_GRACE));
+        assert!(!a.tick(at(12.0), 0));
+        assert_eq!(state(&a), S::Working as i32);
+        assert!(a.tick(at(13.1), 0));
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.source),
+            (S::Idle as i32, StatusSource::Osc7501 as i32)
+        );
+    }
+
+    #[test]
+    fn hook_within_grace_cancels_the_fallback() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        let idle = rec(ProgramState::Idle, None);
+        a.apply(Signal::Osc7501(Some(&idle)), at(10.0), 0);
+        a.apply(hook("claude", "Stop", "{}"), at(11.0), 0);
+        a.tick(at(14.0), 0);
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.source),
+            (S::Done as i32, StatusSource::Hook as i32)
+        );
+    }
+
+    #[test]
+    fn osc_only_agent_follows_osc() {
+        let mut a = AgentState::new();
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Working, None))),
+            at(0.0),
+            0,
+        );
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Done, None))),
+            at(1.0),
+            0,
+        );
+        let s = a.status();
+        assert_eq!(
+            (s.state, s.turn, s.source, s.app.as_str()),
+            (
+                S::Done as i32,
+                1,
+                StatusSource::Osc7501 as i32,
+                "claude-code"
+            )
+        );
+    }
+
+    #[test]
+    fn codex_notify_and_osc9_fallback() {
+        let mut a = AgentState::new();
+        a.apply(
+            hook("codex", "notify", r#"{"type":"agent-turn-complete"}"#),
+            at(0.0),
+            0,
+        );
+        assert_eq!(state(&a), S::Done as i32);
+        let mut b = AgentState::new();
+        assert!(b.apply(Signal::Osc9("done"), at(0.0), 0));
+        assert_eq!(
+            (state(&b), b.status().source),
+            (S::Done as i32, StatusSource::Osc9 as i32)
+        );
+        let mut c = AgentState::new();
+        c.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Working, None))),
+            at(0.0),
+            0,
+        );
+        assert!(!c.apply(Signal::Osc9("done"), at(1.0), 0));
+    }
+
+    #[test]
+    fn exit_clears_transient_state() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(Signal::Exited, at(1.0), 0);
+        assert_eq!(state(&a), S::Idle as i32);
+        let mut b = AgentState::new();
+        b.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        b.apply(hook("claude", "Stop", "{}"), at(1.0), 0);
+        b.apply(Signal::Exited, at(2.0), 0);
+        assert_eq!(state(&b), S::Done as i32);
+    }
+
+    #[test]
+    fn malformed_payload_is_ignored() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        let big = "x".repeat(10 << 20);
+        for p in ["not json", "[1,2]", big.as_str()] {
+            assert!(
+                !a.apply(hook("claude", "Stop", p), at(1.0), 0),
+                "{}",
+                &p[..p.len().min(20)]
+            );
+        }
+        assert!(!a.apply(hook("claude", "NoSuchEvent", "{}"), at(1.0), 0));
+        assert!(!a.apply(hook("someagent", "Stop", "{}"), at(1.0), 0));
+        assert_eq!(state(&a), S::Working as i32);
+    }
+
+    #[test]
+    fn unseen_moves_seen_turn_back_one() {
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(0.0), 0);
+        a.apply(hook("claude", "Stop", "{}"), at(1.0), 0);
+        a.mark_seen(false);
+        a.mark_seen(true);
+        assert_eq!(a.status().seen_turn, 0);
+        a.mark_seen(true);
+        assert_eq!(a.status().seen_turn, 0);
+    }
+}
