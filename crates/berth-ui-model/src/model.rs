@@ -7,9 +7,9 @@ use std::time::Duration;
 use term_core::RenderGrid;
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    ClosePane, CommandEnvelope, KeyInput, NewPane, PaneActivity, PaneInput, PaneResize, PaneState,
-    ScreenDelta, ScreenSnapshot, Snapshot, StatePatch, Subscribe, command_envelope, pane_input,
-    state_op,
+    AgentBlockedKind, AgentState, ClosePane, CommandEnvelope, KeyInput, MarkSeen, NewPane,
+    PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, ScreenDelta, ScreenSnapshot,
+    Snapshot, StatePatch, StatusSource, Subscribe, command_envelope, pane_input, state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
@@ -34,6 +34,43 @@ pub enum ConnState {
     Disconnected,
 }
 
+/// pane 里 agent 的状态（S2a；daemon 仲裁后的结果）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentView {
+    pub state: AgentState,
+    pub kind: Option<AgentBlockedKind>,
+    pub msg: String,
+    pub app: String,
+    pub source: StatusSource,
+    pub turn: u64,
+    pub seen_turn: u64,
+}
+
+impl AgentView {
+    /// `state` 为 None（或不认识）时没有 agent 状态。
+    fn from_status(s: &PaneStatus) -> Option<AgentView> {
+        let state = AgentState::try_from(s.state).ok()?;
+        if state == AgentState::None {
+            return None;
+        }
+        Some(AgentView {
+            state,
+            kind: AgentBlockedKind::try_from(s.kind)
+                .ok()
+                .filter(|k| *k != AgentBlockedKind::Unspecified),
+            msg: s.msg.clone(),
+            app: s.app.clone(),
+            source: StatusSource::try_from(s.source).unwrap_or(StatusSource::Unknown),
+            turn: s.turn,
+            seen_turn: s.seen_turn,
+        })
+    }
+
+    pub fn unread(&self) -> bool {
+        self.turn > self.seen_turn
+    }
+}
+
 /// 侧栏里的一个 pane。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneView {
@@ -46,6 +83,8 @@ pub struct PaneView {
     pub out_seq: u64,
     pub cols: u16,
     pub rows: u16,
+    /// agent 状态；有它时未读按 turn 算（S2a），否则按输出计数（S1b）。
+    pub status: Option<AgentView>,
     created: u64,
 }
 
@@ -65,6 +104,7 @@ impl PaneView {
             out_seq: p.out_seq,
             cols: u16::try_from(p.cols).unwrap_or(u16::MAX),
             rows: u16::try_from(p.rows).unwrap_or(u16::MAX),
+            status: p.status.as_ref().and_then(AgentView::from_status),
             created: p.created_unix_ms,
         }
     }
@@ -84,6 +124,8 @@ pub enum Event {
     },
     WindowClosed(WindowId),
     WindowFocused(WindowId),
+    /// 窗口失去焦点（画布失焦、切到别的应用）：它选中的 pane 不再算「正在看」。
+    WindowBlurred(WindowId),
     Select {
         window: WindowId,
         pane: String,
@@ -154,6 +196,8 @@ pub struct AppModel {
     pending_new: HashMap<u64, WindowId>,
     /// 确认已到、但 pane 还没出现在列表里：出现时在那个窗口选中它。
     awaiting: Vec<(WindowId, String)>,
+    /// 已经为哪个 turn 发过 MarkSeen（每个 turn 只发一次；补丁到了 seen_turn 会追上）。
+    marked: HashMap<String, u64>,
 }
 
 impl Default for AppModel {
@@ -176,6 +220,7 @@ impl AppModel {
             next_cmd: 1,
             pending_new: HashMap::new(),
             awaiting: Vec::new(),
+            marked: HashMap::new(),
         }
     }
 
@@ -210,8 +255,12 @@ impl AppModel {
         let (Some(win), Some(p)) = (self.windows.get(&w), self.pane(pane)) else {
             return false;
         };
-        win.selected.as_deref() != Some(pane)
-            && p.out_seq > win.seen.get(pane).copied().unwrap_or(0)
+        let watching = win.selected.as_deref() == Some(pane);
+        if let Some(st) = &p.status {
+            // 选中且窗口有焦点：正在看（MarkSeen 已发出，等 daemon 的补丁）。
+            return st.unread() && !(watching && self.focused == Some(w));
+        }
+        !watching && p.out_seq > win.seen.get(pane).copied().unwrap_or(0)
     }
 
     /// 握手用的 (instance, epoch)：同一实例时 daemon 只补发错过的补丁。
@@ -293,11 +342,20 @@ impl AppModel {
                 if self.windows.contains_key(&window) {
                     self.focused = Some(window);
                     self.resize_if_owner(window, &mut fx);
+                    self.mark_seen(window, false, &mut fx);
+                    fx.push(Effect::RedrawSidebar);
+                }
+            }
+            Event::WindowBlurred(window) => {
+                if self.focused == Some(window) {
+                    self.focused = None;
+                    fx.push(Effect::RedrawSidebar);
                 }
             }
             Event::Select { window, pane } => {
                 if self.windows.contains_key(&window) && self.pane(&pane).is_some() {
                     self.set_selection(window, Some(pane), &mut fx);
+                    self.mark_seen(window, false, &mut fx);
                 }
             }
             Event::Screen(frame) => self.on_screen(frame, &mut fx),
@@ -379,6 +437,8 @@ impl AppModel {
         if !self.pane(&id).is_some_and(|p| p.alive) {
             return;
         }
+        // 在 pane 里输入就算看过（规格 5.4），窗口有没有焦点都一样。
+        self.mark_seen(w, true, fx);
         fx.push(Effect::Send(Frame::PaneInput(PaneInput {
             pane: id,
             event: Some(ev),
@@ -472,6 +532,8 @@ impl AppModel {
         }
         panes.sort_by_key(|p| p.created);
         self.panes = panes;
+        // 新快照是准的：之前发过的 MarkSeen 可能随断线丢了。
+        self.marked.clear();
         self.instance = Some(s.instance);
         self.epoch = s.epoch;
         self.conn = ConnState::Connected;
@@ -496,6 +558,7 @@ impl AppModel {
         for w in windows {
             self.resize_if_owner(w, fx);
         }
+        self.after_status_change(fx);
         fx.push(Effect::RedrawSidebar);
     }
 
@@ -514,7 +577,10 @@ impl AppModel {
                         None => self.panes.push(view),
                     }
                 }
-                Some(state_op::Op::RemovePane(r)) => self.panes.retain(|p| p.id != r.id),
+                Some(state_op::Op::RemovePane(r)) => {
+                    self.panes.retain(|p| p.id != r.id);
+                    self.marked.remove(&r.id);
+                }
                 None => {}
             }
         }
@@ -534,7 +600,49 @@ impl AppModel {
             self.set_selection(w, Some(id), fx);
         }
         self.ensure_selections(fx);
+        self.after_status_change(fx);
         fx.push(Effect::RedrawSidebar);
+    }
+
+    /// 状态可能变了：agent pane 的输出计数记成看过（状态清掉后不冒输出未读点）；
+    /// 有焦点的窗口正看着的 pane 标为已读。
+    fn after_status_change(&mut self, fx: &mut Vec<Effect>) {
+        for p in self.panes.iter().filter(|p| p.status.is_some()) {
+            for win in self.windows.values_mut() {
+                win.seen.insert(p.id.clone(), p.out_seq);
+            }
+        }
+        if let Some(w) = self.focused {
+            self.mark_seen(w, false, fx);
+        }
+    }
+
+    /// 窗口 `w` 选中的 agent pane 有未读且（`force` 或窗口有焦点）：发 `MarkSeen`，每个 turn 一次。
+    fn mark_seen(&mut self, w: WindowId, force: bool, fx: &mut Vec<Effect>) {
+        if !force && self.focused != Some(w) {
+            return;
+        }
+        let Some(id) = self.windows.get(&w).and_then(|x| x.selected.clone()) else {
+            return;
+        };
+        let Some(turn) = self
+            .pane(&id)
+            .and_then(|p| p.status.as_ref())
+            .filter(|s| s.unread())
+            .map(|s| s.turn)
+        else {
+            return;
+        };
+        if self.marked.get(&id).is_some_and(|m| *m >= turn) {
+            return;
+        }
+        let cmd = command_envelope::Command::MarkSeen(MarkSeen {
+            pane: id.clone(),
+            unseen: false,
+        });
+        if self.command(cmd, fx).is_some() {
+            self.marked.insert(id, turn);
+        }
     }
 
     fn on_activity(&mut self, a: PaneActivity, fx: &mut Vec<Effect>) {
@@ -543,8 +651,9 @@ impl AppModel {
         };
         p.out_seq = p.out_seq.max(a.out_seq);
         let out_seq = p.out_seq;
+        let agent = p.status.is_some();
         for win in self.windows.values_mut() {
-            if win.selected.as_deref() == Some(a.pane.as_str()) {
+            if agent || win.selected.as_deref() == Some(a.pane.as_str()) {
                 win.seen.insert(a.pane.clone(), out_seq);
             }
         }
