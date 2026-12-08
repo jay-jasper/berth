@@ -163,6 +163,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 name = "berth-app"
 version = "0.0.0"
 dependencies = [
+ "berth-client",
  "berth-font-coretext",
  "berth-font-directwrite",
  "berth-font-fontconfig",
@@ -172,11 +173,15 @@ dependencies = [
  "berth-render",
  "berth-session",
  "berth-shell",
+ "berth-ui-model",
+ "berthd",
  "env_logger",
  "libc",
  "log",
  "png",
  "term-core",
+ "term-proto",
+ "tokio",
 ]
 
 [[package]]
