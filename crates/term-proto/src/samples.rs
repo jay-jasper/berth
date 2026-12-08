@@ -166,6 +166,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot",
             Frame::Snapshot(Snapshot {
+                feed: Vec::new(),
                 attention: Vec::new(),
                 instance: s("inst"),
                 epoch: 45,
@@ -297,6 +298,28 @@ fn attention_item() -> AttentionItem {
     }
 }
 
+fn feed_request() -> FeedRequest {
+    FeedRequest {
+        id: 1,
+        pane: s("p1"),
+        agent: s("claude"),
+        kind: FeedKind::Question as i32,
+        tool: s("AskUserQuestion"),
+        summary: s("q"),
+        questions: vec![FeedQuestion {
+            question: s("q"),
+            header: s("h"),
+            options: vec![FeedOption {
+                label: s("a"),
+                description: s("d"),
+            }],
+            multi: true,
+        }],
+        can_always: true,
+        deadline_unix_ms: 9,
+    }
+}
+
 fn after_v1() -> Vec<(&'static str, Frame)> {
     // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
     vec![
@@ -372,6 +395,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Command.Hook",
             command(command_envelope::Command::Hook(Hook {
+                wait: false,
                 agent: s("claude"),
                 event: s("Stop"),
                 payload: s("{}"),
@@ -383,6 +407,58 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 unseen: true,
             })),
+        ),
+        // S2b 计划 2：Feed。
+        (
+            "Command.AnswerFeed",
+            command(command_envelope::Command::AnswerFeed(AnswerFeed {
+                id: 7,
+                decision: FeedDecision::AllowAlways as i32,
+                answers: vec![FeedAnswer {
+                    question: s("q"),
+                    labels: vec![s("a")],
+                }],
+                message: s("m"),
+            })),
+        ),
+        (
+            "Command.SetFocus",
+            command(command_envelope::Command::SetFocus(SetFocus {
+                pane: s("p1"),
+            })),
+        ),
+        (
+            "Command.Hook.wait",
+            command(command_envelope::Command::Hook(Hook {
+                agent: s("claude"),
+                event: s("PermissionRequest"),
+                payload: s("{}"),
+                wait: true,
+            })),
+        ),
+        (
+            "Snapshot.feed",
+            Frame::Snapshot(Snapshot {
+                instance: s("i"),
+                epoch: 1,
+                panes: vec![],
+                attention: vec![],
+                feed: vec![feed_request()],
+            }),
+        ),
+        (
+            "StatePatch.feed",
+            Frame::StatePatch(StatePatch {
+                epoch: 2,
+                ops: vec![
+                    StateOp {
+                        op: Some(state_op::Op::UpsertFeed(feed_request())),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::RemoveFeed(RemoveFeed { id: 1 })),
+                    },
+                ],
+            }),
         ),
         // S2b 计划 1：收件箱。
         (
@@ -403,6 +479,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.attention",
             Frame::Snapshot(Snapshot {
+                feed: Vec::new(),
                 instance: s("i"),
                 epoch: 1,
                 panes: vec![],
@@ -437,6 +514,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.status",
             Frame::Snapshot(Snapshot {
+                feed: Vec::new(),
                 attention: Vec::new(),
                 instance: s("inst"),
                 epoch: 6,
@@ -459,6 +537,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.out_seq",
             Frame::Snapshot(Snapshot {
+                feed: Vec::new(),
                 attention: Vec::new(),
                 instance: s("inst"),
                 epoch: 5,

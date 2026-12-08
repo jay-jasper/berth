@@ -229,6 +229,7 @@ impl State {
             epoch: self.epoch,
             panes: self.panes.values().map(PaneRec::to_proto).collect(),
             attention: self.attention.values().cloned().collect(),
+            feed: Vec::new(),
         }
     }
 

@@ -41,6 +41,7 @@ fn report(paths: &Paths, event: String, agent: String, payload: Option<String>) 
         return String::new();
     };
     match c.command(Command::Hook(Hook {
+        wait: false,
         agent,
         event,
         payload,

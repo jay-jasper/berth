@@ -10,6 +10,8 @@ pub enum ClientKind {
     Cli = 1,
     App = 2,
     Attach = 3,
+    /// 一直连着看变化的 CLI（`berth inbox --follow`）：算「有客户端在线」（S2b Feed）。
+    Follow = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -178,7 +180,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -208,6 +210,12 @@ pub mod command_envelope {
         /// `berth notify`：往收件箱加一条通知（S2b）。
         #[prost(message, tag = "18")]
         Notify(super::Notify),
+        /// 回答一个 Feed 请求（S2b）。
+        #[prost(message, tag = "19")]
+        AnswerFeed(super::AnswerFeed),
+        /// 窗口报告用户正看着哪个 pane（S2b Feed 的立即交还）。
+        #[prost(message, tag = "20")]
+        SetFocus(super::SetFocus),
     }
 }
 
@@ -299,6 +307,9 @@ pub struct Snapshot {
     /// 收件箱（S2b），按 id 升序。
     #[prost(message, repeated, tag = "4")]
     pub attention: Vec<AttentionItem>,
+    /// 挂起的 Feed 请求（S2b），按 id 升序。
+    #[prost(message, repeated, tag = "5")]
+    pub feed: Vec<FeedRequest>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -310,7 +321,7 @@ pub struct RemovePane {
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
-    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6")]
     pub op: Option<state_op::Op>,
 }
 
@@ -328,6 +339,11 @@ pub mod state_op {
         UpsertAttention(super::AttentionItem),
         #[prost(message, tag = "4")]
         RemoveAttention(super::RemoveAttention),
+        /// Feed 请求新增或变化（S2b）。
+        #[prost(message, tag = "5")]
+        UpsertFeed(super::FeedRequest),
+        #[prost(message, tag = "6")]
+        RemoveFeed(super::RemoveFeed),
     }
 }
 
@@ -731,6 +747,9 @@ pub struct Hook {
     /// agent 给 hook 的事件 JSON（原样）。
     #[prost(string, tag = "3")]
     pub payload: String,
+    /// 等回答（Feed，S2b）：daemon 在回答、超时或撤回后才回复。
+    #[prost(bool, tag = "4")]
+    pub wait: bool,
 }
 
 /// 收件箱条目的种类（S2b）。
@@ -803,6 +822,102 @@ pub struct Notify {
     pub title: String,
     #[prost(string, tag = "3")]
     pub body: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum FeedKind {
+    Unspecified = 0,
+    Permission = 1,
+    Plan = 2,
+    Question = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum FeedDecision {
+    Unspecified = 0,
+    Allow = 1,
+    AllowAlways = 2,
+    Deny = 3,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FeedOption {
+    #[prost(string, tag = "1")]
+    pub label: String,
+    #[prost(string, tag = "2")]
+    pub description: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FeedQuestion {
+    #[prost(string, tag = "1")]
+    pub question: String,
+    #[prost(string, tag = "2")]
+    pub header: String,
+    #[prost(message, repeated, tag = "3")]
+    pub options: Vec<FeedOption>,
+    #[prost(bool, tag = "4")]
+    pub multi: bool,
+}
+
+/// 一个挂起的 Feed 请求（S2b；易失）。文字都已清洗、限长。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FeedRequest {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub pane: String,
+    #[prost(string, tag = "3")]
+    pub agent: String,
+    #[prost(enumeration = "FeedKind", tag = "4")]
+    pub kind: i32,
+    #[prost(string, tag = "5")]
+    pub tool: String,
+    /// 权限：工具摘要；计划：计划文本；提问：第一个问题。
+    #[prost(string, tag = "6")]
+    pub summary: String,
+    #[prost(message, repeated, tag = "7")]
+    pub questions: Vec<FeedQuestion>,
+    /// 有可用的「总是允许」（Claude Code 给了允许类的权限建议）。
+    #[prost(bool, tag = "8")]
+    pub can_always: bool,
+    #[prost(uint64, tag = "9")]
+    pub deadline_unix_ms: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoveFeed {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FeedAnswer {
+    #[prost(string, tag = "1")]
+    pub question: String,
+    #[prost(string, repeated, tag = "2")]
+    pub labels: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct AnswerFeed {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(enumeration = "FeedDecision", tag = "2")]
+    pub decision: i32,
+    #[prost(message, repeated, tag = "3")]
+    pub answers: Vec<FeedAnswer>,
+    /// 拒绝 / 驳回时给 agent 的话（空则用默认文案）。
+    #[prost(string, tag = "4")]
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SetFocus {
+    #[prost(string, tag = "1")]
+    pub pane: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
