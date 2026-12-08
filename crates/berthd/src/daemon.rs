@@ -415,7 +415,7 @@ impl Daemon {
         let Some(rt) = self.panes.get(id) else {
             return;
         };
-        if rt.agent.hooked() {
+        if rt.agent.hooked(Instant::now()) {
             return;
         }
         let turn = rt.agent.status().turn;

@@ -67,9 +67,8 @@ impl Inbox {
             }
             _ => {}
         }
-        if item.origin == AttentionOrigin::TerminalOutput
-            && item.kind == AttentionKind::Notification
-        {
+        // 来自终端输出的（通知与 OSC 7501 带来的状态条目）每 pane 10 秒至多一条（规格 5.7）。
+        if item.origin == AttentionOrigin::TerminalOutput {
             if self
                 .last_term
                 .get(&item.pane)
@@ -298,6 +297,23 @@ mod tests {
             1
         );
         assert_eq!(ib.items().count(), 3);
+    }
+
+    #[test]
+    fn terminal_status_items_are_rate_limited_too() {
+        // OSC 7501 循环 working/done：每轮 turn 都加一，按 turn 去重挡不住（审查 I1）。
+        let mut ib = Inbox::default();
+        let t0 = Instant::now();
+        for (i, turn) in (1..=20).enumerate() {
+            let at = t0 + Duration::from_millis(100 * i as u64);
+            ib.push(new("p1", K::TurnDone, O::TerminalOutput, turn, ""), at, 0);
+        }
+        assert_eq!(ib.items().count(), 1);
+        // hook 来源的不受限
+        for turn in 1..=3 {
+            ib.push(new("p1", K::TurnDone, O::Hook, 100 + turn, ""), t0, 0);
+        }
+        assert_eq!(ib.items().count(), 4);
     }
 
     #[test]

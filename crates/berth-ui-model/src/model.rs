@@ -209,6 +209,8 @@ pub struct AppModel {
     cleared: std::collections::HashSet<String>,
     /// 收件箱（S2b），新到旧。
     inbox: Vec<AttentionItem>,
+    /// 为哪个 pane 的收件箱条目（到哪个 id 为止）发过 MarkSeen。
+    inbox_marked: HashMap<String, u64>,
 }
 
 impl Default for AppModel {
@@ -234,6 +236,7 @@ impl AppModel {
             marked: HashMap::new(),
             cleared: Default::default(),
             inbox: Vec::new(),
+            inbox_marked: HashMap::new(),
         }
     }
 
@@ -572,6 +575,7 @@ impl AppModel {
         panes.sort_by_key(|p| p.created);
         self.panes = panes;
         self.inbox = s.attention;
+        self.inbox_marked.clear();
         self.inbox.sort_by_key(|i| std::cmp::Reverse(i.id));
         // 新快照是准的：之前发过的 MarkSeen 可能随断线丢了。
         self.marked.clear();
@@ -634,6 +638,7 @@ impl AppModel {
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
+                    self.inbox_marked.remove(&r.id);
                     self.cleared.remove(&r.id);
                 }
                 None => {}
@@ -696,19 +701,26 @@ impl AppModel {
         let Some(id) = self.windows.get(&w).and_then(|x| x.selected.clone()) else {
             return;
         };
-        let Some(turn) = self
+        let turn = self
             .pane(&id)
             .and_then(|p| p.status.as_ref())
             .filter(|s| s.unread())
             .map(|s| s.turn)
-        else {
-            return;
-        };
-        if self
-            .marked
-            .get(&id)
-            .is_some_and(|(m, landed)| *m >= turn && !(rearm && *landed))
-        {
+            .filter(|turn| {
+                !self
+                    .marked
+                    .get(&id)
+                    .is_some_and(|(m, landed)| m >= turn && !(rearm && *landed))
+            });
+        // 这个 pane 在收件箱里有没发过的未读条目（普通 shell pane 的通知也算看过，审查 I4）。
+        let inbox = self
+            .inbox
+            .iter()
+            .filter(|i| i.pane == id && !i.read)
+            .map(|i| i.id)
+            .max()
+            .filter(|m| *m > self.inbox_marked.get(&id).copied().unwrap_or(0));
+        if turn.is_none() && inbox.is_none() {
             return;
         }
         let cmd = command_envelope::Command::MarkSeen(MarkSeen {
@@ -716,7 +728,12 @@ impl AppModel {
             unseen: false,
         });
         if self.command(cmd, fx).is_some() {
-            self.marked.insert(id, (turn, false));
+            if let Some(turn) = turn {
+                self.marked.insert(id.clone(), (turn, false));
+            }
+            if let Some(m) = inbox {
+                self.inbox_marked.insert(id, m);
+            }
         }
     }
 

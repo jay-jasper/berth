@@ -48,7 +48,8 @@ pub struct AgentState {
     osc: Option<View>,
     /// Esc 兜底的定时点。
     esc_deadline: Option<Instant>,
-    seen_hook: bool,
+    /// 最近一次合法 hook 的时间（任何事件；用于抑制原始 OSC 通知与 OSC 9 兜底）。
+    last_hook: Option<Instant>,
     seen_osc: bool,
     session_id: Option<String>,
 }
@@ -179,7 +180,7 @@ impl AgentState {
             hook_at: None,
             osc: None,
             esc_deadline: None,
-            seen_hook: false,
+            last_hook: None,
             seen_osc: false,
             session_id: None,
         }
@@ -190,8 +191,12 @@ impl AgentState {
     }
 
     /// 收到过 hook（这个 agent 的原始 OSC 通知要被抑制，规格 5.5）。
-    pub fn hooked(&self) -> bool {
-        self.seen_hook
+    /// agent 正接着 hook：最近 `HOOK_FRESH` 内有 hook，或 hook 说它在跑 / 等待。
+    /// 一个 hook 不让这个 pane 永远不收终端通知（agent 退出后 shell 里的程序照常）。
+    pub fn hooked(&self, now: Instant) -> bool {
+        self.last_hook.is_some_and(|t| now < t + HOOK_FRESH)
+            || (self.status.source == StatusSource::Hook as i32
+                && matches!(self.state(), ProtoState::Working | ProtoState::Blocked))
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -249,8 +254,8 @@ impl AgentState {
                 if !v.is_object() {
                     return false;
                 }
-                // 任何合法的 hook 都说明这个 agent 接上了 hook：不再用 OSC 9 兜底，原始 OSC 通知也抑制。
-                self.seen_hook = true;
+                // 任何合法的 hook 都说明这个 agent 接上了 hook：OSC 9 兜底与原始 OSC 通知暂停。
+                self.last_hook = Some(now);
                 if agent == "claude"
                     && event == "SessionStart"
                     && let Some(id) = v.get("session_id").and_then(Value::as_str)
@@ -262,7 +267,6 @@ impl AgentState {
                     if self.state() != ProtoState::Blocked {
                         return false;
                     }
-                    self.seen_hook = true;
                     self.hook_at = Some(now);
                     self.esc_deadline = None;
                     let working = View {
@@ -275,7 +279,6 @@ impl AgentState {
                 let Some(view) = hook_view(agent, event, &v) else {
                     return false;
                 };
-                self.seen_hook = true;
                 self.hook_at = Some(now);
                 self.esc_deadline = None;
                 self.set(&view, StatusSource::Hook, wall_ms)
@@ -326,7 +329,7 @@ impl AgentState {
             }
             Signal::Osc9(_) => {
                 // 只在什么都没收到过时兜底（没装 hook 的 Codex 的完成通知）。
-                if self.seen_hook || self.seen_osc {
+                if self.seen_osc || self.hooked(now) {
                     return false;
                 }
                 let done = View {
@@ -338,6 +341,7 @@ impl AgentState {
             }
             Signal::Exited => {
                 self.hook_at = None;
+                self.last_hook = None;
                 self.esc_deadline = None;
                 if matches!(self.state(), ProtoState::Working | ProtoState::Blocked) {
                     let idle = View {
@@ -693,6 +697,31 @@ mod tests {
             0,
         );
         assert!(!c.apply(Signal::Osc9("done"), at(1.0), 0));
+    }
+
+    #[test]
+    fn hooked_only_while_agent_is_around() {
+        // 一个 hook 不能让这个 pane 永远不收终端通知（审查 I2）。
+        let mut a = AgentState::new();
+        a.apply(
+            hook("claude", "SessionStart", r#"{"session_id":"s"}"#),
+            at(0.0),
+            0,
+        );
+        assert!(a.hooked(at(1.0)));
+        assert!(!a.hooked(at(200.0)), "no hook for a while and not active");
+        a.apply(hook("claude", "UserPromptSubmit", "{}"), at(300.0), 0);
+        assert!(a.hooked(at(1000.0)), "still working by hook");
+        a.apply(hook("claude", "Stop", "{}"), at(1001.0), 0);
+        assert!(!a.hooked(at(1200.0)));
+        let mut b = AgentState::new();
+        b.apply(hook("claude", "SessionStart", "{}"), at(0.0), 0);
+        b.apply(Signal::Exited, at(1.0), 0);
+        assert!(!b.hooked(at(2.0)), "agent exited");
+        // 很久以前接过 hook 的 pane，OSC 9 兜底重新可用
+        let mut c = AgentState::new();
+        c.apply(hook("claude", "SessionStart", "{}"), at(0.0), 0);
+        assert!(c.apply(Signal::Osc9("done"), at(500.0), 0));
     }
 
     #[test]
