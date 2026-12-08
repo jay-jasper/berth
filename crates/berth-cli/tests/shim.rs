@@ -36,7 +36,7 @@ fn fixture(name: &str) -> Fixture {
         write_exe(
             &shims.join(agent),
             &format!(
-                "#!/bin/sh\nexec '{}' shim {agent} -- \"$@\"\n",
+                "#!/bin/sh\n# berth-shim\nexec '{}' shim {agent} -- \"$@\"\n",
                 env!("CARGO_BIN_EXE_berth")
             ),
         );
@@ -185,4 +185,66 @@ fn missing_real_command_is_127_and_no_recursion() {
         String::from_utf8_lossy(&o.stderr).contains("找不到 claude"),
         "{o:?}"
     );
+}
+
+/// 跑一个命令，最多等 10 秒（防止死循环卡住测试）。
+fn run_capped(mut c: Command) -> Output {
+    let mut child = c
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("shim looped");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn shim_dir_unknown_does_not_loop() {
+    let f = fixture("c6");
+    let mut c = Command::new(f.shims.join("claude"));
+    c.arg("x").env_clear().env(
+        "PATH",
+        format!(
+            "{}:{}:/usr/bin:/bin",
+            f.shims.display(),
+            f.fakebin.display()
+        ),
+    );
+    let o = run_capped(c);
+    assert!(args_of(&o).contains(&"x".to_string()), "{o:?}");
+    let mut c = Command::new(f.shims.join("claude"));
+    c.arg("x")
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", f.shims.display()));
+    let o = run_capped(c);
+    assert_eq!(o.status.code(), Some(127), "{o:?}");
+}
+
+#[test]
+fn codex_user_notify_is_kept() {
+    let f = fixture("c7");
+    let codex_home = f.root.join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(
+        codex_home.join("config.toml"),
+        "model = \"o3\"\nnotify = [\"my-notify\"]\n\n[tui]\nx = 1\n",
+    )
+    .unwrap();
+    let o = f.run("codex", &["hi"], &[]);
+    assert_eq!(args_of(&o), ["hi"], "{o:?}");
+    // 只有段落里的 notify 不算
+    std::fs::write(codex_home.join("config.toml"), "[tui]\nnotify = true\n").unwrap();
+    let o = f.run("codex", &["hi"], &[]);
+    assert_eq!(args_of(&o)[0], "-c");
+    // 命令行上自己给了 notify
+    std::fs::remove_file(codex_home.join("config.toml")).unwrap();
+    let o = f.run("codex", &["-c", "notify=[\"mine\"]", "hi"], &[]);
+    assert_eq!(args_of(&o), ["-c", "notify=[\"mine\"]", "hi"]);
 }

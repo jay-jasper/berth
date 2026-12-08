@@ -105,3 +105,72 @@ fn shim_stays_first_after_user_rc_bash() {
     };
     run_shell("b", &bash, ".bashrc");
 }
+
+/// 在 `shell` 的 pane 里执行 `cmd`，等到屏幕上出现 `want`。`setup` 在临时 HOME 里写文件。
+fn expect_in_shell(name: &str, shell: &Path, files: &[(&str, &str)], cmd: &str, want: &str) {
+    let p = paths(name);
+    let _c = Cleanup(p.clone());
+    let h = std::env::temp_dir().join(format!("bsh{}{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&h);
+    for (rel, body) in files {
+        let f = h.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, body).unwrap();
+    }
+    std::fs::create_dir_all(&h).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["pane", "new", "--"])
+        .arg(shell)
+        .envs(envs(&p))
+        .env("HOME", &h)
+        .env_remove("ZDOTDIR")
+        .env_remove("PROMPT_COMMAND")
+        .output()
+        .unwrap();
+    let id = ok(o).trim().to_string();
+    std::thread::sleep(Duration::from_millis(800));
+    ok(berth(&p, &["pane", "send", &id, "--text", cmd, "--enter"]));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let text = ok(berth(&p, &["pane", "capture", &id]));
+        if text.contains(want) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "never saw {want:?}:\n{text}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn zsh_user_zshenv_can_default_zdotdir() {
+    let Some(zsh) = which("zsh") else {
+        return;
+    };
+    expect_in_shell(
+        "zd",
+        &zsh,
+        &[
+            (
+                ".zshenv",
+                "export ZDOTDIR=\"${ZDOTDIR:-$HOME/.config/zsh}\"\n",
+            ),
+            (".config/zsh/.zshrc", "alias hi='echo XDG-RC-OK'\n"),
+        ],
+        "hi",
+        "XDG-RC-OK",
+    );
+}
+
+#[test]
+fn bash_prompt_command_sees_last_status() {
+    let Some(bash) = which("bash") else {
+        return;
+    };
+    expect_in_shell(
+        "bs",
+        &bash,
+        &[(".bashrc", "PROMPT_COMMAND='echo LAST=$?'\n")],
+        "false",
+        "LAST=1",
+    );
+}
