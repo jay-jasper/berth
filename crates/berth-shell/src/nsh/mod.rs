@@ -49,7 +49,8 @@ pub const SURFACE_COMPONENT: &str = "term.surface";
 
 type Setup = Box<dyn FnOnce(&NshShellHost) + Send>;
 /// 外壳快捷键的处理器。
-pub type ShortcutHandler = Box<dyn FnMut(ShortcutId)>;
+/// 外壳快捷键：`SlotId` 是按下它时有焦点的画布（多窗口时据此知道作用在哪个窗口）。
+pub type ShortcutHandler = Box<dyn FnMut(ShortcutId, SlotId)>;
 
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
 static TITLE: Mutex<String> = Mutex::new(String::new());
@@ -117,6 +118,8 @@ pub enum SidebarAction {
     New,
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
     NewCommand(String),
+    /// 新建弹层被取消（Escape、「取消」）：调用方把键盘焦点还给终端画布。
+    PopupClosed,
 }
 
 /// 打开着的新建弹层：窗口 → 输入框当前的文字。
@@ -127,11 +130,14 @@ static POPUP_DEFAULTS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new()
 /// 在窗口 `w` 里打开新建 pane 的弹层（S1b 计划 4）：输入框预填 `default_command`。
 /// 弹层画在 nsh 的 overlay 里，盖住终端画布的一部分（同时验证 nsh 内容能盖在原生画布上方）。
 pub fn open_new_pane_popover(w: WindowHandle, default_command: String) {
+    let mut open = POPUPS.lock().expect("popup lock");
+    // 已经开着：不动它（否则会把用户正在编辑的文字换回默认值）。
+    if open.contains_key(&w.0) {
+        return;
+    }
+    open.insert(w.0, default_command.clone());
+    drop(open);
     POPUP_DEFAULTS
-        .lock()
-        .expect("popup lock")
-        .insert(w.0, default_command.clone());
-    POPUPS
         .lock()
         .expect("popup lock")
         .insert(w.0, default_command);
@@ -139,19 +145,30 @@ pub fn open_new_pane_popover(w: WindowHandle, default_command: String) {
 }
 
 fn close_popup(handle: u32) {
-    POPUPS.lock().expect("popup lock").remove(&handle);
+    let was_open = POPUPS.lock().expect("popup lock").remove(&handle).is_some();
+    POPUP_DEFAULTS.lock().expect("popup lock").remove(&handle);
     wake_engine();
+    if was_open {
+        sidebar_action(handle, SidebarAction::PopupClosed);
+    }
 }
 
-fn submit_popup(handle: u32) {
+/// 用输入框里实际的文字确定（`on_submit` 给的，或「新建」按钮时最近一次 `on_change` 的）。
+fn submit_popup(handle: u32, text: String) {
+    // 全是空白的命令不关弹层，让用户改（调用方也会拒绝它）。
+    if text.trim().is_empty() {
+        return;
+    }
+    POPUPS.lock().expect("popup lock").remove(&handle);
+    POPUP_DEFAULTS.lock().expect("popup lock").remove(&handle);
+    wake_engine();
+    sidebar_action(handle, SidebarAction::NewCommand(text));
+}
+
+fn submit_current(handle: u32) {
     let text = POPUPS.lock().expect("popup lock").get(&handle).cloned();
     if let Some(text) = text {
-        // 全是空白的命令不关弹层，让用户改（调用方也会拒绝它）。
-        if text.trim().is_empty() {
-            return;
-        }
-        close_popup(handle);
-        sidebar_action(handle, SidebarAction::NewCommand(text));
+        submit_popup(handle, text);
     }
 }
 
@@ -196,10 +213,10 @@ struct ShellState {
 }
 
 impl ShellState {
-    fn dispatch(&self, id: ShortcutId) {
+    fn dispatch(&self, id: ShortcutId, slot: SlotId) {
         let handler = self.handler.borrow_mut().take();
         if let Some(mut handler) = handler {
-            handler(id);
+            handler(id, slot);
             self.handler.borrow_mut().get_or_insert(handler);
         }
     }
@@ -360,7 +377,7 @@ impl ShellHost for NshShellHost {
             let route = route_key(&state.table.borrow(), key, false);
             match route {
                 KeyRoute::Shell(id) => {
-                    state.dispatch(id);
+                    state.dispatch(id, slot);
                     true
                 }
                 KeyRoute::Ime | KeyRoute::Terminal => false,
@@ -409,8 +426,12 @@ struct View {
     extra: BTreeMap<u32, String>,
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
-    /// 打开着新建弹层的窗口 → 默认命令（输入框的文字不进视图，免得每敲一个字重建输入框）。
-    popups: BTreeMap<u32, String>,
+}
+
+/// 打开着新建弹层的窗口 → 打开时的默认命令。单独一个信号：只在弹层开关时重建弹层，
+/// 侧栏或状态变化不会把用户正在编辑的输入框重建回默认值。
+fn current_popups() -> BTreeMap<u32, String> {
+    POPUP_DEFAULTS.lock().expect("popup lock").clone()
 }
 
 fn current_view() -> View {
@@ -419,13 +440,6 @@ fn current_view() -> View {
         extra: EXTRA_WINDOWS.lock().expect("windows lock").clone(),
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
-        popups: {
-            let open = POPUPS.lock().expect("popup lock");
-            let defaults = POPUP_DEFAULTS.lock().expect("popup lock");
-            open.keys()
-                .map(|k| (*k, defaults.get(k).cloned().unwrap_or_default()))
-                .collect()
-        },
     }
 }
 
@@ -437,16 +451,22 @@ pub fn BerthRoot() -> impl IntoElement {
     // 先登记唤醒端，再读全局状态：之后的任何修改都会唤醒下面的任务。
     *WAKE.lock().expect("wake lock") = Some(tx);
     let state = signal(current_view());
-    // 窗口集合单独一个信号：只有开关窗口时才重建 `window()` 元素（内容随 `state` 更新）。
-    let windows = signal(state.get().extra.clone());
+    // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
+    let windows = signal(window_list(&state.get()));
+    let popups = signal(current_popups());
     let _task = spawn(async move {
         while std::future::poll_fn(|cx| Pin::new(&mut rx).poll_next(cx))
             .await
             .is_some()
         {
             let next = current_view();
-            if windows.get() != next.extra {
-                windows.set(next.extra.clone());
+            let list = window_list(&next);
+            if windows.get() != list {
+                windows.set(list);
+            }
+            let p = current_popups();
+            if popups.get() != p {
+                popups.set(p);
             }
             if state.get() != next {
                 state.set(next);
@@ -454,16 +474,45 @@ pub fn BerthRoot() -> impl IntoElement {
         }
     });
     let title = TITLE.lock().expect("title lock").clone();
-    window().id("main").title(title).content(move || {
-        vec![
-            dynamic(move || window_body(&state.get(), 0)),
-            dynamic(move || extra_windows(&windows.get(), state)),
-        ]
-    })
+    window()
+        .id("main")
+        .title(title)
+        // 关掉主窗口就退出应用（其他窗口在 nsh 的树里挂在主窗口下面，没有主窗口就都没了）；
+        // daemon 与 pane 继续运行。
+        .on_open_change(|e| {
+            if !e.open {
+                nsh_core::element::desktop::quit();
+            }
+        })
+        .content(move || {
+            vec![
+                dynamic(move || window_body(&state.get(), 0)),
+                dynamic(move || popup_for(&popups.get(), 0)),
+                each(
+                    windows,
+                    |(handle, _): &(u32, String)| *handle,
+                    move |w, _| {
+                        let (handle, title) = w.get();
+                        extra_window(handle, title, state, popups)
+                    },
+                ),
+            ]
+        })
+}
+
+fn window_list(v: &View) -> Vec<(u32, String)> {
+    v.extra.iter().map(|(h, t)| (*h, t.clone())).collect()
+}
+
+fn popup_for(popups: &BTreeMap<u32, String>, handle: u32) -> AnyElement {
+    match popups.get(&handle) {
+        Some(default) => new_pane_popup(handle, default.clone()),
+        None => view().into_element(),
+    }
 }
 
 fn window_body(v: &View, handle: u32) -> AnyElement {
-    let body = render(
+    render(
         handle,
         v.layouts.get(&handle).cloned(),
         if handle == 0 {
@@ -472,15 +521,7 @@ fn window_body(v: &View, handle: u32) -> AnyElement {
             String::new()
         },
         v.sidebars.get(&handle).cloned(),
-    );
-    match v.popups.get(&handle) {
-        Some(default) => view()
-            .flex_1()
-            .child(body)
-            .child(new_pane_popup(handle, default.clone()))
-            .into_element(),
-        None => body,
-    }
+    )
 }
 
 /// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。
@@ -495,7 +536,7 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
                 .expect("popup lock")
                 .insert(handle, text.to_owned());
         })
-        .on_submit(move |_: &str| submit_popup(handle))
+        .on_submit(move |text: &str| submit_popup(handle, text.to_owned()))
         .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
             if e.key.as_ref() == "Escape" {
                 close_popup(handle);
@@ -506,7 +547,7 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
         .child(
             view()
                 .child(text(" 新建 "))
-                .on_press(move |_: &()| submit_popup(handle)),
+                .on_press(move |_: &()| submit_current(handle)),
         )
         .child(
             view()
@@ -529,29 +570,32 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
         .into_element()
 }
 
-/// 主窗口之外的窗口：每个一个 nsh `window()`（在元素树里即打开，离开树即关闭）。
-/// nsh 只在窗口打开时构造一次内容，所以内容是一个随 `state` 变化的 `dynamic`。
-fn extra_windows(extra: &BTreeMap<u32, String>, state: Signal<View>) -> AnyElement {
-    let mut holder = view();
-    for (handle, title) in extra {
-        let handle = *handle;
-        holder = holder.child(
-            window()
-                .id(format!("w{handle}"))
-                .title(title.clone())
-                .on_open_change(move |e| {
-                    if !e.open {
-                        window_closed(handle);
-                    }
-                })
-                .content(move || {
-                    // 新窗口放到最前面并取得焦点（否则可能开在当前窗口后面，被整个盖住）。
-                    nsh_core::element::desktop::current_window().focus();
-                    vec![dynamic(move || window_body(&state.get(), handle))]
-                }),
-        );
-    }
-    holder.into_element()
+/// 主窗口之外的一个窗口（nsh `window()`：在元素树里即打开，离开树即关闭）。
+/// nsh 只在窗口打开时构造一次内容，所以内容是随 `state` / `popups` 变化的 `dynamic`；
+/// 窗口由 `each` 按 handle 保持，开关别的窗口不会重建它。
+fn extra_window(
+    handle: u32,
+    title: String,
+    state: Signal<View>,
+    popups: Signal<BTreeMap<u32, String>>,
+) -> AnyElement {
+    window()
+        .id(format!("w{handle}"))
+        .title(title)
+        .on_open_change(move |e| {
+            if !e.open {
+                window_closed(handle);
+            }
+        })
+        .content(move || {
+            // 新窗口放到最前面并取得焦点（否则可能开在当前窗口后面，被整个盖住）。
+            nsh_core::element::desktop::current_window().focus();
+            vec![
+                dynamic(move || window_body(&state.get(), handle)),
+                dynamic(move || popup_for(&popups.get(), handle)),
+            ]
+        })
+        .into_element()
 }
 
 /// 侧栏：标题、可滚动的 pane 列表（点行选中，点「×」关闭）、「+ 新建」、底部连接状态。

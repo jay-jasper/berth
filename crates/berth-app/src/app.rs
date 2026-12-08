@@ -110,7 +110,6 @@ pub struct App {
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
-    renderer: Rc<RefCell<Renderer>>,
     smoke: bool,
     smoke_created: Cell<bool>,
     /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
@@ -310,7 +309,25 @@ impl App {
                 if let Some(argv) = crate::command::parse_command(&text) {
                     self.new_pane_with(w, argv);
                 }
+                self.focus_canvas(w);
             }
+            SidebarAction::PopupClosed => self.focus_canvas(w),
+        }
+    }
+
+    /// 弹层关掉后把键盘焦点还给这个窗口的终端画布（下一轮：外壳可能正借着注册表）。
+    fn focus_canvas(&self, w: WindowId) {
+        post_ui(Box::new(move || {
+            with_app(|a| a.shell.with_canvas(slot(w), |c| c.request_focus()));
+        }));
+    }
+
+    /// 键盘输入来自窗口 `w`：它就是当前窗口（点标题栏、Cmd+` 切换窗口时画布收不到
+    /// 焦点通知，只能靠输入判断）。
+    fn touch(self: &Rc<App>, w: WindowId) {
+        if self.current.get() != w {
+            self.current.set(w);
+            self.apply(Event::WindowFocused(w));
         }
     }
 
@@ -321,7 +338,12 @@ impl App {
             Err(e) => return fail("canvas", &e),
         };
         canvas.set_input_handler(Box::new(CanvasInput { w }));
-        let (g, r) = (self.gpu.clone(), self.renderer.clone());
+        // 每个窗口一个渲染器：两个窗口在不同缩放的显示器上时，共用一个会每帧重建字形。
+        let r = match new_renderer(&self.gpu) {
+            Ok(r) => Rc::new(RefCell::new(r)),
+            Err(e) => return fail("fonts", &e),
+        };
+        let g = self.gpu.clone();
         canvas
             .frame_sink()
             .request_redraw_callback(Box::new(move |sink, _timing| draw(w, &g, &r, sink)));
@@ -452,7 +474,10 @@ impl InputHandler for CanvasInput {
         };
         let w = self.w;
         CanvasInput::pressed(w);
-        with_app(|a| a.apply(Event::Key { window: w, key: k }));
+        with_app(|a| {
+            a.touch(w);
+            a.apply(Event::Key { window: w, key: k });
+        });
         false
     }
 
@@ -460,7 +485,10 @@ impl InputHandler for CanvasInput {
         let w = self.w;
         CanvasInput::pressed(w);
         let text = text.to_owned();
-        with_app(|a| a.apply(Event::Text { window: w, text }));
+        with_app(|a| {
+            a.touch(w);
+            a.apply(Event::Text { window: w, text });
+        });
         false
     }
 
@@ -706,6 +734,16 @@ fn chord(c: char, shift: bool) -> Chord {
     }
 }
 
+fn new_renderer(gpu: &Rc<GpuContext>) -> Result<Renderer, Box<dyn std::error::Error>> {
+    let (fonts, families) = platform_fonts()?;
+    Ok(Renderer::new(
+        gpu.clone(),
+        fonts,
+        RendererConfig::with_families(families),
+        1.0,
+    )?)
+}
+
 fn fail(what: &str, e: &dyn std::fmt::Display) {
     eprintln!("berth: {what}: {e}");
     set_status(&format!("{what}: {e}"));
@@ -721,17 +759,10 @@ pub fn setup(shell: &NshShellHost) {
         "berth: gpu {:?} {} software={}",
         gpu.info.backend, gpu.info.name, gpu.info.software
     );
-    let renderer = match platform_fonts().and_then(|(fonts, families)| {
-        Renderer::new(
-            gpu.clone(),
-            fonts,
-            RendererConfig::with_families(families),
-            1.0,
-        )
-    }) {
-        Ok(r) => Rc::new(RefCell::new(r)),
-        Err(e) => return fail("fonts", &e),
-    };
+    // 字体在这里先试一次：失败就在侧栏写明，不开窗口。
+    if let Err(e) = new_renderer(&gpu) {
+        return fail("fonts", &e);
+    }
     let paths = Paths::from_env();
     let app = Rc::new(App {
         shell: shell.clone(),
@@ -743,7 +774,6 @@ pub fn setup(shell: &NshShellHost) {
         canvases: RefCell::new(HashMap::new()),
         current: Cell::new(MAIN),
         gpu: gpu.clone(),
-        renderer: renderer.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
         shutting_down: Cell::new(false),
@@ -763,9 +793,11 @@ pub fn setup(shell: &NshShellHost) {
     }
     shell.register_shortcuts(&table);
     // 快捷键作用在最近获得焦点的窗口上。
-    shell.set_shortcut_handler(Box::new(|id| {
+    shell.set_shortcut_handler(Box::new(|id, s| {
         with_app(|a| {
-            let w = a.current.get();
+            // 按下快捷键时有焦点的画布所在的窗口。
+            let w = u64::from(s.0);
+            a.touch(w);
             if id == NEW_PANE {
                 a.ask_new_pane(w);
             } else if id == CLOSE_PANE {
