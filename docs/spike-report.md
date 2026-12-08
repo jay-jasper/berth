@@ -179,3 +179,15 @@ S1 必修（第 1–4 条已在 S1 计划 5 完成，状态见每条末尾；第
 
 这些完成之前 P0a 不算通过 G2；S1 可以先按上面的冻结接口开工，虚拟机检查若发现必须改接口的问题，按 ADR 处理。
 
+
+## S1 验收（2026-12-08，macOS 手动）
+
+release 构建，`berth pane new` + `berth attach`，全部通过：
+
+1. attach 里正常使用 Claude Code：打字、多行粘贴、Esc、批准权限请求。
+2. 连按两次 `Ctrl+\` 脱离后再 attach：画面恢复，多行粘贴不被提前提交。
+3. attach 期间 `kill -9` daemon：attach 退出并提示连接断开；`berth daemon start` 后再 attach，Claude Code 仍在。
+4. vim 脱离再 attach：画面正确；脱离后用户终端的鼠标上报与备用屏已复原。
+5. 换一个终端（iTerm2 / 系统终端）重复第 1、2 项。
+
+自动化部分见 S1 计划 1–5 的测试与 CI（四个作业全绿）；S1 必修项第 1–4 条的结论见上文「已知问题与 S1 必修」，第 5 条（按键延迟 p99）留给 S1b。
