@@ -94,6 +94,7 @@ fn hook_from_outside_any_pane_is_ignored() {
     let id = new_pane(&mut c, sh(&sleep_cmd(30)));
     let reply = c
         .command(Command::Hook(Hook {
+            wait: false,
             agent: "claude".into(),
             event: "UserPromptSubmit".into(),
             payload: "{}".into(),

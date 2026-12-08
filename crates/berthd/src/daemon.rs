@@ -757,6 +757,14 @@ impl Daemon {
             self.ack(conn, cmd_id, pane);
             return Flow::Continue;
         }
+        if matches!(cmd, Command::AnswerFeed(_) | Command::SetFocus(_)) {
+            // S2b 计划 2 Task 3 接上。
+            self.send(
+                conn,
+                rejected(cmd_id, Reason::Unsupported, "not yet", epoch),
+            );
+            return Flow::Continue;
+        }
         let pane = match &cmd {
             Command::ClosePane(c) => &c.pane,
             Command::SetTitle(c) => &c.pane,
@@ -766,7 +774,9 @@ impl Daemon {
             | Command::Hook(_)
             | Command::MarkSeen(_)
             | Command::MarkRead(_)
-            | Command::Notify(_) => unreachable!(),
+            | Command::Notify(_)
+            | Command::AnswerFeed(_)
+            | Command::SetFocus(_) => unreachable!(),
         };
         let id = match self.find(pane) {
             Ok(id) => id,
@@ -799,7 +809,9 @@ impl Daemon {
             | Command::Hook(_)
             | Command::MarkSeen(_)
             | Command::MarkRead(_)
-            | Command::Notify(_) => unreachable!(),
+            | Command::Notify(_)
+            | Command::AnswerFeed(_)
+            | Command::SetFocus(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
         Flow::Continue

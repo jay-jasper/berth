@@ -178,6 +178,7 @@ fn attention_roundtrip() {
         epoch: 3,
         panes: vec![],
         attention: vec![item(1, false), item(2, true)],
+        feed: vec![],
     };
     assert_eq!(
         round_trip(Frame::Snapshot(snap.clone())),
@@ -207,6 +208,82 @@ fn attention_roundtrip() {
             pane: "p1".into(),
             title: "部署".into(),
             body: "完成".into(),
+        }),
+    ] {
+        let env = CommandEnvelope {
+            cmd_id: 1,
+            base_epoch: 0,
+            command: Some(command),
+        };
+        assert_eq!(round_trip(Frame::Command(env.clone())), Frame::Command(env));
+    }
+}
+
+fn feed_request() -> FeedRequest {
+    FeedRequest {
+        id: 7,
+        pane: "p1".into(),
+        agent: "claude".into(),
+        kind: FeedKind::Question as i32,
+        tool: "AskUserQuestion".into(),
+        summary: "Which?".into(),
+        questions: vec![FeedQuestion {
+            question: "Which?".into(),
+            header: "H".into(),
+            options: vec![FeedOption {
+                label: "A".into(),
+                description: "a".into(),
+            }],
+            multi: true,
+        }],
+        can_always: true,
+        deadline_unix_ms: 9,
+    }
+}
+
+#[test]
+fn feed_roundtrip() {
+    let snap = Snapshot {
+        instance: "i".into(),
+        epoch: 3,
+        feed: vec![feed_request()],
+        ..Default::default()
+    };
+    assert_eq!(
+        round_trip(Frame::Snapshot(snap.clone())),
+        Frame::Snapshot(snap)
+    );
+    let patch = StatePatch {
+        epoch: 4,
+        ops: vec![
+            StateOp {
+                op: Some(state_op::Op::UpsertFeed(feed_request())),
+            },
+            StateOp {
+                op: Some(state_op::Op::RemoveFeed(RemoveFeed { id: 7 })),
+            },
+        ],
+    };
+    assert_eq!(
+        round_trip(Frame::StatePatch(patch.clone())),
+        Frame::StatePatch(patch)
+    );
+    for command in [
+        command_envelope::Command::AnswerFeed(AnswerFeed {
+            id: 7,
+            decision: FeedDecision::AllowAlways as i32,
+            answers: vec![FeedAnswer {
+                question: "Which?".into(),
+                labels: vec!["A".into(), "B".into()],
+            }],
+            message: "m".into(),
+        }),
+        command_envelope::Command::SetFocus(SetFocus { pane: "p1".into() }),
+        command_envelope::Command::Hook(Hook {
+            agent: "claude".into(),
+            event: "PermissionRequest".into(),
+            payload: "{}".into(),
+            wait: true,
         }),
     ] {
         let env = CommandEnvelope {

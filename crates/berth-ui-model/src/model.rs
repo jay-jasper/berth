@@ -635,6 +635,8 @@ impl AppModel {
                     }
                 }
                 Some(state_op::Op::RemoveAttention(r)) => self.inbox.retain(|x| x.id != r.id),
+                // Feed：S2b 计划 2 Task 4 接上。
+                Some(state_op::Op::UpsertFeed(_) | state_op::Op::RemoveFeed(_)) => {}
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
