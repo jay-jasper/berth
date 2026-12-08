@@ -3,6 +3,7 @@
 mod attach;
 mod cli;
 mod commands;
+mod hook;
 mod shim;
 mod tty;
 
@@ -18,6 +19,15 @@ fn main() -> ExitCode {
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
     let paths = Paths::from_env();
+    if let cli::Cmd::Hook {
+        event,
+        agent,
+        payload,
+    } = cli.cmd
+    {
+        hook::run(&paths, event, agent, payload);
+        return ExitCode::SUCCESS;
+    }
     if let cli::Cmd::Attach {
         pane,
         force,
