@@ -33,12 +33,12 @@ berth pane wait    PANE (--state done|idle|blocked|error|exit) [--timeout 30m]
 berth pane resize  PANE COLSxROWS
 berth pane undo-close [ID]                                  # 恢复保留期内关闭的 pane（03 第 4.2 节）
 
-berth hook    EVENT [--wait] [--json]           # 给 agent 的 hook 调用：从 stdin 读事件数据（ADR-0011）；--wait 用于 Feed（16）
+berth hook    EVENT [--wait] [--json]  # S2a 已实现（--agent、PAYLOAD；--wait 在 S2b）           # 给 agent 的 hook 调用：从 stdin 读事件数据（ADR-0011）；--wait 用于 Feed（16）
 berth agent   explain PANE                      # 屏幕规则的命中证据与规则版本（15 第 5 节）
-berth skill   install [--agent A]               # 安装教 agent 使用 berth 的 SKILL.md（15 第 4 节）
+berth skill   install [--agent A]       # S2a 已实现               # 安装教 agent 使用 berth 的 SKILL.md（15 第 4 节）
 
 berth inbox   [--unread] [--follow]             # 收件箱（16）
-berth inbox   read|unread PANE                  # 标为已读 / 未读
+berth inbox   read|unread PANE          # S2a 已实现                  # 标为已读 / 未读
 berth feed    ls | answer ID (--allow|--allow-always|--deny [--reason R]|--answer A...)
 berth notify  --title T [--body B] [PANE]       # 进统一通知管线（16 第 4 节）
 berth meta    set KEY VALUE [--ttl 10m] [--icon I] [--color C] | progress 0-100 | log [--level L] TEXT | clear KEY
