@@ -35,6 +35,14 @@ pub enum Cmd {
         agent: String,
         /// 事件 JSON（Codex 的 notify 这样传）；没有就读 stdin
         payload: Option<String>,
+        /// 等 Feed 的回答（权限、计划、提问；最多 140 秒）
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Feed：列出与回答 agent 的权限、计划、提问请求
+    Feed {
+        #[command(subcommand)]
+        action: FeedCmd,
     },
     /// 给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
     Skill {
@@ -152,5 +160,25 @@ pub enum SkillCmd {
     Install {
         #[arg(long)]
         agent: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum FeedCmd {
+    /// 列出挂起的请求
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 回答：allow（权限、计划批准、提问）、always（总是允许）、deny（拒绝、驳回）
+    Answer {
+        id: u64,
+        decision: String,
+        /// 拒绝 / 驳回时给 agent 的话
+        #[arg(long)]
+        message: Option<String>,
+        /// 提问的回答：'问题=选项[,选项…]'，可重复
+        #[arg(long = "answer")]
+        answers: Vec<String>,
     },
 }

@@ -65,8 +65,18 @@ fn quoted(p: &Path) -> String {
 pub fn claude_settings_json(berth: &Path) -> Value {
     let mut hooks = serde_json::Map::new();
     for (event, matcher) in CLAUDE_HOOKS {
-        let command = format!("{} hook {event} --agent claude", quoted(berth));
-        let mut entry = json!({ "hooks": [{ "type": "command", "command": command }] });
+        // 权限、计划、提问等 Feed 的回答（S2b）：`--wait`，超时 150 秒（Berth 自己 120 秒交还）。
+        let wait = matches!(event, "PermissionRequest" | "PreToolUse");
+        let command = format!(
+            "{} hook {event} --agent claude{}",
+            quoted(berth),
+            if wait { " --wait" } else { "" }
+        );
+        let mut hook = json!({ "type": "command", "command": command });
+        if wait {
+            hook["timeout"] = json!(150);
+        }
+        let mut entry = json!({ "hooks": [hook] });
         if let Some(m) = matcher {
             entry["matcher"] = json!(m);
         }
@@ -356,6 +366,21 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(cmd.ends_with("hook Stop --agent claude"), "{cmd}");
+        let perm = &v["hooks"]["PermissionRequest"][0]["hooks"][0];
+        assert!(
+            perm["command"]
+                .as_str()
+                .unwrap()
+                .ends_with("hook PermissionRequest --agent claude --wait"),
+            "{perm}"
+        );
+        assert_eq!(perm["timeout"], 150);
+        let pre = &v["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert!(
+            pre["command"].as_str().unwrap().ends_with("--wait"),
+            "{pre}"
+        );
+        assert!(v["hooks"]["Stop"][0]["hooks"][0].get("timeout").is_none());
         assert!(v["hooks"]["SessionEnd"].is_array());
         let before = std::fs::metadata(&it.claude_settings)
             .unwrap()

@@ -105,6 +105,15 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         peer_pids: HashMap::new(),
         integration,
         inbox: Default::default(),
+        conn_kinds: HashMap::new(),
+        focus: HashMap::new(),
+        feeds: Default::default(),
+        // 测试用：`BERTH_FEED_TIMEOUT_MS` 缩短 Feed 的超时。
+        feed_timeout: std::env::var("BERTH_FEED_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map(std::time::Duration::from_millis)
+            .unwrap_or(crate::feed::FEED_TIMEOUT),
     };
     // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
     let daemon = tokio::task::spawn_blocking(move || {

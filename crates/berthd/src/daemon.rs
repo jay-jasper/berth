@@ -56,6 +56,10 @@ pub enum ToDaemon {
     HolderStarted {
         id: String,
     },
+    /// Feed 请求到期：交还「无决定」（S2b）。
+    FeedExpire {
+        id: u64,
+    },
     /// 断线后的重连结果。
     Reconnected {
         id: String,
@@ -155,6 +159,12 @@ pub(crate) struct Daemon {
     pub(crate) pending_recs: HashMap<String, PaneRec>,
     /// 连接 → 对端 pid（S2a）。
     pub(crate) peer_pids: HashMap<u64, u32>,
+    /// 每个连接的客户端种类（「有客户端在线」用）与它报告的正在看的 pane（S2b Feed）。
+    pub(crate) conn_kinds: HashMap<u64, ClientKind>,
+    pub(crate) focus: HashMap<u64, String>,
+    /// 挂起的 Feed 请求（S2b）与超时。
+    pub(crate) feeds: crate::feed::Feeds,
+    pub(crate) feed_timeout: Duration,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
 }
@@ -388,6 +398,73 @@ impl Daemon {
         self.commit(change);
         let gone = self.inbox.remove_pane(id);
         self.inbox_commit(gone);
+        let feeds = self.feeds.take_pane(id);
+        self.feed_close(feeds, "withdrawn");
+    }
+
+    /// 有窗口或一直连着的 CLI（`berth inbox --follow`）在线。
+    fn online(&self) -> bool {
+        self.conn_kinds
+            .values()
+            .any(|k| matches!(k, ClientKind::App | ClientKind::Follow))
+    }
+
+    /// 用户正看着这个 pane：某个窗口报告的焦点是它，或它正被 attach。
+    fn watched(&self, pane: &str) -> bool {
+        self.focus.values().any(|p| p == pane)
+            || self.panes.get(pane).is_some_and(|rt| rt.attach.is_some())
+    }
+
+    /// 关掉挂起的请求：挂着的 hook 连接还在就回「无决定」，再收起卡片。
+    fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
+        for p in &pendings {
+            if self.conns.contains_key(&p.conn) {
+                self.ack_with(p.conn, p.cmd_id, String::new(), String::new());
+            }
+        }
+        self.feed_close_quiet(pendings, word);
+    }
+
+    /// 收起卡片并记日志（不回复挂起的连接）。
+    fn feed_close_quiet(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
+        if pendings.is_empty() {
+            return;
+        }
+        for p in &pendings {
+            self.feed_log(&p.request, word);
+        }
+        let ids = pendings.iter().map(|p| p.id).collect();
+        let change = self.state.feed(Vec::new(), ids);
+        self.commit(change);
+    }
+
+    /// `data_dir/feed.log`（0600）：只记摘要。
+    fn feed_log(&self, r: &FeedRequest, word: &str) {
+        use std::io::Write;
+        let kind = match FeedKind::try_from(r.kind).unwrap_or(FeedKind::Unspecified) {
+            FeedKind::Permission => "permission",
+            FeedKind::Plan => "plan",
+            FeedKind::Question => "question",
+            FeedKind::Unspecified => "unknown",
+        };
+        let summary: String = r.summary.chars().take(80).collect();
+        let line = format!(
+            "{} {} {} {kind} {word} {summary}\n",
+            now_unix_ms(),
+            r.pane,
+            r.agent
+        );
+        let path = self.paths.data_dir.join("feed.log");
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Ok(mut f) = opts.open(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
     }
 
     /// 收件箱的变化写进状态补丁。
@@ -440,6 +517,10 @@ impl Daemon {
                 if let Some(pid) = peer_pid {
                     self.peer_pids.insert(conn, pid);
                 }
+                self.conn_kinds.insert(
+                    conn,
+                    ClientKind::try_from(hello.client_kind).unwrap_or(ClientKind::Unknown),
+                );
                 self.on_hello(conn, hello, out)
             }
             ToDaemon::Frame { conn, frame } => return self.on_frame(conn, frame),
@@ -448,6 +529,11 @@ impl Daemon {
                 self.forget_conn(conn);
             }
             ToDaemon::Tick { pane } => self.on_tick(&pane),
+            ToDaemon::FeedExpire { id } => {
+                if let Some(p) = self.feeds.take(id) {
+                    self.feed_close(vec![p], "timeout");
+                }
+            }
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
             ToDaemon::HolderStarted { id } => {
                 if let Some(rec) = self.pending_recs.get(&id).cloned() {
@@ -532,9 +618,10 @@ impl Daemon {
 
     /// hook 事件：按连接的对端 pid 沿父进程链找到 pane；找不到就什么都不做（不是 pane 里的
     /// agent 调的）。返回要写到 hook stdout 的内容。
-    fn on_hook(&mut self, conn: u64, h: &Hook) -> String {
+    /// 返回 None：Feed 请求挂起，回答、超时或撤回时再回复（S2b）。
+    fn on_hook(&mut self, conn: u64, cmd_id: u64, h: &Hook) -> Option<String> {
         let Some(&pid) = self.peer_pids.get(&conn) else {
-            return String::new();
+            return Some(String::new());
         };
         let roots: HashMap<u32, String> = self
             .panes
@@ -544,8 +631,16 @@ impl Daemon {
         let Some(id) = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid).cloned()
         else {
             log::debug!("hook {} from pid {pid}: not in any pane", h.event);
-            return String::new();
+            return Some(String::new());
         };
+        // agent 往下走了（用户在它自己的界面里答了、一轮结束、新的提问）：这个 pane 挂着的卡片收起。
+        if matches!(
+            h.event.as_str(),
+            "PostToolUse" | "Stop" | "StopFailure" | "UserPromptSubmit" | "SessionEnd"
+        ) {
+            let gone = self.feeds.take_pane(&id);
+            self.feed_close(gone, "withdrawn");
+        }
         self.agent_signal(
             &id,
             AgentInput::Hook {
@@ -554,7 +649,34 @@ impl Daemon {
                 payload: h.payload.clone(),
             },
         );
-        crate::agent::hook_output(&h.agent, &h.event, &id)
+        if h.wait && h.agent == "claude" {
+            return self.feed_open(conn, cmd_id, &id, h);
+        }
+        Some(crate::agent::hook_output(&h.agent, &h.event, &id))
+    }
+
+    /// `--wait` 的 hook：能建 Feed 请求就挂起（None），否则立即「无决定」。
+    fn feed_open(&mut self, conn: u64, cmd_id: u64, pane: &str, h: &Hook) -> Option<String> {
+        let parsed = crate::feed::parse(&h.event, &h.payload)?;
+        // 没人在线、或用户正看着这个 pane：让 agent 自己的提示马上出现（规格 5.6）。
+        if !self.online() || self.watched(pane) {
+            return Some(String::new());
+        }
+        let deadline = now_unix_ms() + u64::try_from(self.feed_timeout.as_millis()).unwrap_or(0);
+        let request = self
+            .feeds
+            .open(conn, cmd_id, pane, &h.agent, parsed, deadline);
+        self.feed_log(&request, "open");
+        let id = request.id;
+        let change = self.state.feed(vec![request], Vec::new());
+        self.commit(change);
+        let tx = self.tx.clone();
+        let after = self.feed_timeout;
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let _ = tx.send(ToDaemon::FeedExpire { id });
+        });
+        None
     }
 
     /// 把一个信号交给 pane 的状态仲裁，变了就（按节流）推送，并排它的下一个定时点。
@@ -707,8 +829,50 @@ impl Daemon {
             return Flow::Continue;
         }
         if let Command::Hook(h) = cmd {
-            let output = self.on_hook(conn, &h);
-            self.ack_with(conn, cmd_id, String::new(), output);
+            // 挂起的 Feed 请求在回答、超时或撤回时才回复。
+            if let Some(output) = self.on_hook(conn, cmd_id, &h) {
+                self.ack_with(conn, cmd_id, String::new(), output);
+            }
+            return Flow::Continue;
+        }
+        if let Command::SetFocus(f) = cmd {
+            if f.pane.is_empty() {
+                self.focus.remove(&conn);
+            } else {
+                self.focus.insert(conn, f.pane);
+            }
+            self.ack(conn, cmd_id, String::new());
+            return Flow::Continue;
+        }
+        if let Command::AnswerFeed(a) = cmd {
+            match self.feeds.take(a.id) {
+                Some(p) => {
+                    let decision =
+                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                    let output = crate::feed::output(&p.parsed, decision, &a.answers, &a.message);
+                    let word = match decision {
+                        FeedDecision::Allow => "allow",
+                        FeedDecision::AllowAlways => "always",
+                        _ => "deny",
+                    };
+                    let pane = p.pane.clone();
+                    self.ack_with(p.conn, p.cmd_id, String::new(), output);
+                    self.feed_close_quiet(vec![p], word);
+                    // 回答了就是看过了。
+                    let changes = self.inbox.mark_pane(&pane, true);
+                    self.inbox_commit(changes);
+                    self.ack(conn, cmd_id, pane);
+                }
+                None => self.send(
+                    conn,
+                    rejected(
+                        cmd_id,
+                        Reason::NotFound,
+                        format!("Feed 请求 {} 已经回答过或已撤回", a.id),
+                        epoch,
+                    ),
+                ),
+            }
             return Flow::Continue;
         }
         if let Command::MarkSeen(m) = cmd {
@@ -755,14 +919,6 @@ impl Daemon {
                 turn,
             });
             self.ack(conn, cmd_id, pane);
-            return Flow::Continue;
-        }
-        if matches!(cmd, Command::AnswerFeed(_) | Command::SetFocus(_)) {
-            // S2b 计划 2 Task 3 接上。
-            self.send(
-                conn,
-                rejected(cmd_id, Reason::Unsupported, "not yet", epoch),
-            );
             return Flow::Continue;
         }
         let pane = match &cmd {
@@ -1302,6 +1458,11 @@ impl Daemon {
     fn forget_conn(&mut self, conn: u64) {
         self.end_attach(conn, None);
         self.peer_pids.remove(&conn);
+        self.conn_kinds.remove(&conn);
+        self.focus.remove(&conn);
+        // 挂着的 `berth hook --wait` 断开了（Claude 自己的提示先被回答、超时杀掉）：卡片收起。
+        let gone = self.feeds.take_conn(conn);
+        self.feed_close(gone, "withdrawn");
         for rt in self.panes.values_mut() {
             rt.screen.subs.remove(&conn);
         }

@@ -3,6 +3,7 @@
 mod attach;
 mod cli;
 mod commands;
+mod feed;
 mod hook;
 mod inbox;
 mod shim;
@@ -25,9 +26,10 @@ fn main() -> ExitCode {
         event,
         agent,
         payload,
+        wait,
     } = cli.cmd
     {
-        hook::run(&paths, event, agent, payload);
+        hook::run(&paths, event, agent, payload, wait);
         return ExitCode::SUCCESS;
     }
     if let cli::Cmd::Attach {

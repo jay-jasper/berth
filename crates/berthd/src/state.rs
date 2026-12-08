@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use term_proto::msg::{
-    AttentionItem, PaneState, RemoveAttention, RemovePane, Resume, Snapshot, StateOp, StatePatch,
-    state_op,
+    AttentionItem, FeedRequest, PaneState, RemoveAttention, RemoveFeed, RemovePane, Resume,
+    Snapshot, StateOp, StatePatch, state_op,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +115,8 @@ pub struct State {
     panes: BTreeMap<String, PaneRec>,
     /// 收件箱条目的镜像（S2b；真身在 `inbox::Inbox`，这里供快照与补丁追平）。
     attention: BTreeMap<u64, AttentionItem>,
+    /// 挂起的 Feed 请求的镜像（S2b；真身在 `feed::Feeds`）。
+    feed: BTreeMap<u64, FeedRequest>,
     ring: VecDeque<StatePatch>,
     ring_cap: usize,
 }
@@ -126,6 +128,7 @@ impl State {
             epoch: 0,
             panes: BTreeMap::new(),
             attention: BTreeMap::new(),
+            feed: BTreeMap::new(),
             ring: VecDeque::new(),
             ring_cap: ring_cap.max(1),
         }
@@ -223,13 +226,30 @@ impl State {
         Some(self.commit_ops(ops, Persist::None))
     }
 
+    /// Feed 请求的新增与移除作为一个补丁（都空则 None）。
+    pub fn feed(&mut self, upserts: Vec<FeedRequest>, removes: Vec<u64>) -> Option<Change> {
+        if upserts.is_empty() && removes.is_empty() {
+            return None;
+        }
+        let mut ops = Vec::new();
+        for f in upserts {
+            self.feed.insert(f.id, f.clone());
+            ops.push(state_op::Op::UpsertFeed(f));
+        }
+        for id in removes {
+            self.feed.remove(&id);
+            ops.push(state_op::Op::RemoveFeed(RemoveFeed { id }));
+        }
+        Some(self.commit_ops(ops, Persist::None))
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             instance: self.instance.clone(),
             epoch: self.epoch,
             panes: self.panes.values().map(PaneRec::to_proto).collect(),
             attention: self.attention.values().cloned().collect(),
-            feed: Vec::new(),
+            feed: self.feed.values().cloned().collect(),
         }
     }
 
