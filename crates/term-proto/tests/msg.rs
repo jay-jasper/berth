@@ -156,3 +156,64 @@ fn old_pane_state_has_no_status() {
             .is_none()
     );
 }
+
+fn item(id: u64, read: bool) -> AttentionItem {
+    AttentionItem {
+        id,
+        pane: "p1".into(),
+        kind: AttentionKind::TurnDone as i32,
+        title: "claude-code：完成".into(),
+        body: "ok".into(),
+        origin: AttentionOrigin::Hook as i32,
+        created_unix_ms: 5,
+        read,
+        turn: 2,
+    }
+}
+
+#[test]
+fn attention_roundtrip() {
+    let snap = Snapshot {
+        instance: "i".into(),
+        epoch: 3,
+        panes: vec![],
+        attention: vec![item(1, false), item(2, true)],
+    };
+    assert_eq!(
+        round_trip(Frame::Snapshot(snap.clone())),
+        Frame::Snapshot(snap)
+    );
+    let patch = StatePatch {
+        epoch: 4,
+        ops: vec![
+            StateOp {
+                op: Some(state_op::Op::UpsertAttention(item(3, false))),
+            },
+            StateOp {
+                op: Some(state_op::Op::RemoveAttention(RemoveAttention { id: 1 })),
+            },
+        ],
+    };
+    assert_eq!(
+        round_trip(Frame::StatePatch(patch.clone())),
+        Frame::StatePatch(patch)
+    );
+    for command in [
+        command_envelope::Command::MarkRead(MarkRead {
+            ids: vec![3, 4],
+            unread: true,
+        }),
+        command_envelope::Command::Notify(Notify {
+            pane: "p1".into(),
+            title: "部署".into(),
+            body: "完成".into(),
+        }),
+    ] {
+        let env = CommandEnvelope {
+            cmd_id: 1,
+            base_epoch: 0,
+            command: Some(command),
+        };
+        assert_eq!(round_trip(Frame::Command(env.clone())), Frame::Command(env));
+    }
+}

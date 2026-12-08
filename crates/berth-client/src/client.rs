@@ -239,6 +239,13 @@ pub fn apply_patch(snapshot: &mut Snapshot, patch: StatePatch) {
                 }
             }
             Some(state_op::Op::RemovePane(r)) => snapshot.panes.retain(|x| x.id != r.id),
+            Some(state_op::Op::UpsertAttention(a)) => {
+                match snapshot.attention.iter_mut().find(|x| x.id == a.id) {
+                    Some(slot) => *slot = a,
+                    None => snapshot.attention.push(a),
+                }
+            }
+            Some(state_op::Op::RemoveAttention(r)) => snapshot.attention.retain(|x| x.id != r.id),
             None => {}
         }
     }

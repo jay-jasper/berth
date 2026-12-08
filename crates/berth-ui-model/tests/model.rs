@@ -18,6 +18,7 @@ fn pane(id: &str, out_seq: u64, created: u64) -> PaneState {
 
 fn snap_in(instance: &str, panes: &[(&str, u64)]) -> Snapshot {
     Snapshot {
+        attention: Vec::new(),
         instance: instance.into(),
         epoch: 1,
         panes: panes
