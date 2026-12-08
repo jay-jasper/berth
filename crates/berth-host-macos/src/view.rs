@@ -670,6 +670,19 @@ impl CanvasHost for MacCanvas {
         }
     }
 
+    fn raise(&mut self) {
+        let app = NSApplication::sharedApplication(self.view.mtm());
+        #[allow(deprecated)] // `activate`（macOS 14+）不在支持的最低版本里。
+        app.activateIgnoringOtherApps(true);
+        if let Some(window) = self.view.window() {
+            if window.isMiniaturized() {
+                window.deminiaturize(None);
+            }
+            window.makeKeyAndOrderFront(None);
+            window.makeFirstResponder(Some(&self.view));
+        }
+    }
+
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {
         self.shared.borrow_mut().fallback = Some(cb);
     }

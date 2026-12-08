@@ -1,5 +1,6 @@
 //! macOS 宿主视图：自研 NSView + CAMetalLayer 画布。
 
+#[cfg(any(target_os = "macos", test))]
 mod focus;
 pub mod keymap;
 #[cfg(target_os = "macos")]
