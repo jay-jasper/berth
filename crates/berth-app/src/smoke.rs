@@ -20,6 +20,8 @@ pub fn isolate() {
         std::env::set_var("BERTH_RUN_DIR", dir.join("r"));
         std::env::set_var("BERTH_DATA_DIR", dir.join("d"));
         std::env::remove_var("BERTH_NO_AUTOSTART");
+        // CI 的 Windows 运行机不允许脱离作业对象；冒烟的 daemon 本来就随冒烟结束。
+        std::env::set_var("BERTH_ALLOW_NO_BREAKAWAY", "1");
     }
 }
 
