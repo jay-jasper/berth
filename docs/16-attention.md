@@ -28,6 +28,8 @@ impl PaneStatus {
 
 ## 2. 收件箱
 
+> **S2b 的实际做法**（2026-12-08）：daemon 的 `inbox` 模块，500 条环形，易失；条目经 `StateOp::UpsertAttention / RemoveAttention` 同步，快照带全部条目。来源：状态进入等待 / 完成 / 出错（同一 pane 同一 turn 同一种只记一条）、终端输出的 OSC 9 / 777 / 99（OSC 99 只处理单段；已接 hook 的 agent 的不收；每 pane 10 秒至多一条）、`berth notify`。所有文本剥控制字符、限 256 字符；终端来源的标题显示时加「终端输出：」。pane 回到 working 时它的条目标为已读（不删）；pane 关闭时它的条目一并移除。窗口：侧栏顶部「收件箱 (N)」，点开在侧栏里列出最近 50 条，点一条跳到 pane 并标为已读。
+
 daemon 维护一个有上限的注意力事件列表（默认 500 条，环形，易失）：
 
 ```rust
