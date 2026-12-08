@@ -37,13 +37,89 @@ fn selected(items: &[AttentionItem], unread: bool) -> Vec<&AttentionItem> {
     v
 }
 
+fn kind_text(i: &AttentionItem) -> &'static str {
+    match AttentionKind::try_from(i.kind).unwrap_or(AttentionKind::Unspecified) {
+        AttentionKind::FeedRequest | AttentionKind::Blocked => "等待",
+        AttentionKind::TurnDone => "完成",
+        AttentionKind::Error => "出错",
+        AttentionKind::Notification | AttentionKind::Unspecified => "通知",
+    }
+}
+
+/// 标题：来自终端输出的加「终端输出：」（规格 5.7）。
+pub fn display_title(i: &AttentionItem) -> String {
+    if i.origin == AttentionOrigin::TerminalOutput as i32 {
+        format!("终端输出：{}", i.title)
+    } else {
+        i.title.clone()
+    }
+}
+
+/// 人读的一行：`• 12  p1aaaa  完成  claude-code：完成：正文`。
+pub fn item_line(i: &AttentionItem) -> String {
+    let pane: String = if i.pane.is_empty() {
+        "-".into()
+    } else {
+        i.pane.chars().take(6).collect()
+    };
+    let mut text = display_title(i);
+    if !i.body.is_empty() {
+        if !text.is_empty() {
+            text.push('：');
+        }
+        text.push_str(&i.body);
+    }
+    format!(
+        "{} {}  {pane}  {}  {text}",
+        if i.read { ' ' } else { '•' },
+        i.id,
+        kind_text(i)
+    )
+}
+
 pub fn list(paths: &Paths, unread: bool, json: bool, follow: bool) -> Result<(), Fail> {
-    let c = connect(paths)?;
+    let mut c = connect(paths)?;
     let items = selected(&c.snapshot().attention, unread);
+    let mut printed: u64 = c
+        .snapshot()
+        .attention
+        .iter()
+        .map(|i| i.id)
+        .max()
+        .unwrap_or(0);
     if json {
         let list: Vec<serde_json::Value> = items.iter().map(|i| item_json(i)).collect();
         println!("{}", serde_json::json!({ "items": list }));
+    } else {
+        for i in &items {
+            println!("{}", item_line(i));
+        }
     }
-    let _ = follow;
-    Ok(())
+    if !follow {
+        return Ok(());
+    }
+    // 跟随：每出现一个新 id 打印一行，直到连接断开。
+    loop {
+        let epoch = c.snapshot().epoch;
+        match c.wait(std::time::Duration::from_secs(3600), |s| s.epoch != epoch) {
+            Ok(()) => {}
+            Err(berth_client::client::ClientError::Timeout) => continue,
+            Err(_) => return Ok(()),
+        }
+        let mut fresh: Vec<&AttentionItem> = c
+            .snapshot()
+            .attention
+            .iter()
+            .filter(|i| i.id > printed && (!unread || !i.read))
+            .collect();
+        fresh.sort_by_key(|i| i.id);
+        for i in fresh {
+            printed = printed.max(i.id);
+            if json {
+                println!("{}", item_json(i));
+            } else {
+                println!("{}", item_line(i));
+            }
+        }
+    }
 }

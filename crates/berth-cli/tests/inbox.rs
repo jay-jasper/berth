@@ -173,3 +173,49 @@ fn closing_pane_removes_items() {
         it.iter().all(|i| i["pane"] != id.as_str())
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn inbox_human_output_labels_terminal_origin() {
+    let p = paths("ib7");
+    let _c = Cleanup(p.clone());
+    pane(&p, "printf '\\033]777;notify;T;B\\007'; sleep 30");
+    wait_items(&p, "terminal item", |it| !it.is_empty());
+    let out = ok(berth(&p, &["inbox"]));
+    let line = out
+        .lines()
+        .find(|l| l.contains("终端输出：T：B"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.starts_with('•'), "{line}");
+}
+
+#[test]
+fn inbox_follow_prints_new_items() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    let p = paths("ib8");
+    let _c = Cleanup(p.clone());
+    let id = pane(&p, &sleep_cmd(30));
+    let mut child = Command::new(berth_exe())
+        .args(["inbox", "--follow", "--json"])
+        .envs(envs(&p))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = tx.send(line);
+        }
+    });
+    // 先读到初始列表（空）再发通知
+    let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(first.contains("\"items\""), "{first}");
+    ok(berth(&p, &["notify", "--pane", &id, "later"]));
+    let line = rx.recv_timeout(Duration::from_secs(5));
+    let _ = child.kill();
+    let _ = child.wait();
+    let line = line.expect("no followed item");
+    assert!(line.contains("\"title\":\"later\""), "{line}");
+}
