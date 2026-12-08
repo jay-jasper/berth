@@ -2,6 +2,7 @@
 
 pub mod agent;
 mod daemon;
+pub mod feed;
 pub mod holder_exe;
 pub mod inbox;
 pub mod lock;
