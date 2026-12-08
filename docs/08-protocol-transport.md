@@ -132,6 +132,15 @@ pub enum StateOp {
 
 ### 3.4 ScreenDelta（daemon → 订阅了该 pane 的客户端，屏幕内容）
 
+> **S1b 已实现的子集**（[S1b 规格](superpowers/specs/2026-12-08-s1b-client-skeleton-design.md) 第 5.1–5.3 节，`term-proto` 与 `berthd::screen`）：
+> - 只发 `Rows` 与 `Cursor` 两种操作（oneof 标签 2、3；1、4–7 预留给下面列的其余操作）；`size` 变了就发 `ScreenSnapshot`。
+> - 样式内联：`Run.style`（`ScreenStyle`：前景、背景、粗体、反色）有值时优先于 `style_id`；两者都缺省即默认样式。字典与 `link` 尚未启用，`wrapped`、`trailing_spacer` 恒为 false，光标形状恒为方块。
+> - `Subscribe { pane, unsubscribe }` 订阅 / 退订；重复订阅等于要一份新快照。`seq` 按订阅单调递增、永不回退（重复订阅也不重置）：快照总是接受，增量只在 `seq == 上一帧 + 1` 时应用。
+> - 节流：前沿触发，间隔 16 ms；DEC 2026 期间最多压 150 ms。背压：屏幕帧只在连接队列剩余超过四分之一时发送，否则该连接的订阅一起落后，剩余回到一半以上时各补一份快照。
+> - `PaneActivity { pane, out_seq }`（帧种类 25）：每块新输出 `out_seq` 加 1，按 pane 每 250 ms 至多广播一次给所有客户端；握手的 `Snapshot` 里 `PaneState.out_seq` 带当前值，补丁里的值可能落后，客户端取最大值。
+> - 粘贴：`PaneInput` 的 `Paste(String)`，daemon 按 pane 当前的 bracketed paste 模式包裹。
+> - 尚未实现：`FetchRows` / `Rows`（窗口内翻历史，P2）。
+
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。
 
 ```rust
