@@ -51,3 +51,14 @@ fn synchronized_output_is_tracked() {
     assert!(fed("\x1b[?2026h").synchronized_output);
     assert!(!fed("\x1b[?2026h\x1b[?2026l").synchronized_output);
 }
+
+#[test]
+fn sync_ends_are_counted_even_when_sync_restarts_in_the_same_chunk() {
+    let mut t = Terminal::new(20, 5);
+    t.feed(b"\x1b[?2026hA\x1b[?2026l\x1b[?2026hB", &mut Vec::new());
+    assert!(t.modes().synchronized_output);
+    assert_eq!(t.sync_ends(), 1);
+    // 没在同步时的 `l` 不算一次结束。
+    t.feed(b"\x1b[?2026l\x1b[?2026l", &mut Vec::new());
+    assert_eq!(t.sync_ends(), 2);
+}

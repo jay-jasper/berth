@@ -20,7 +20,7 @@ use crate::pane::{self, PaneEvent, PaneIo, PaneSpawn, PaneTerm, build_env};
 use crate::paths::Paths;
 use crate::screen::{
     ACTIVITY_INTERVAL, FRAME_INTERVAL, FlushAt, SendPolicy, Subscription, Update, flush_at,
-    next_update, send_policy,
+    next_update, send_policy, sync_since_after,
 };
 use crate::state::{CatchUp, Change, FindError, PaneRec, State};
 use crate::store::Store;
@@ -83,6 +83,8 @@ pub(crate) struct ScreenRt {
     last_flush: Option<Instant>,
     /// DEC 2026 同步输出从什么时候开始（没在同步为 None）。
     sync_since: Option<Instant>,
+    /// 上次看到的 `Terminal::sync_ends`。
+    sync_ends_seen: u64,
     last_activity: Option<Instant>,
     activity_pending: bool,
     /// 已经排好的最早一个 `Tick`。
@@ -985,15 +987,12 @@ impl Daemon {
             return;
         };
         rt.screen.out_seq += 1;
-        let syncing = rt
-            .term
-            .as_ref()
-            .is_some_and(|t| t.term.modes().synchronized_output);
-        rt.screen.sync_since = match (syncing, rt.screen.sync_since) {
-            (true, Some(since)) => Some(since),
-            (true, None) => Some(now),
-            (false, _) => None,
-        };
+        let (syncing, ends) = rt.term.as_ref().map_or((false, 0), |t| {
+            (t.term.modes().synchronized_output, t.term.sync_ends())
+        });
+        let ended = ends != rt.screen.sync_ends_seen;
+        rt.screen.sync_ends_seen = ends;
+        rt.screen.sync_since = sync_since_after(rt.screen.sync_since, syncing, ended, now);
         rt.screen.activity_pending = true;
         self.on_tick_at(id, now);
     }

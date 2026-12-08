@@ -42,6 +42,11 @@ impl Terminal {
         self.parser.in_flight()
     }
 
+    /// DEC 2026 同步输出结束的累计次数（S1b：daemon 用它判断同步是否在一块输出里重新开始）。
+    pub fn sync_ends(&self) -> u64 {
+        self.screen.sync_ends
+    }
+
     pub fn cursor(&self) -> (u16, u16) {
         (self.screen.x, self.screen.y)
     }

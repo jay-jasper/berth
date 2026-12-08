@@ -244,6 +244,21 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     Some(update)
 }
 
+/// 一块输出之后同步输出的起点：不在同步为 None；这块里看到过一次同步结束（旧的一帧画完、
+/// 新的一帧又开始）就从 `now` 重新计时，否则沿用原来的起点。
+pub fn sync_since_after(
+    prev: Option<Instant>,
+    syncing: bool,
+    ended: bool,
+    now: Instant,
+) -> Option<Instant> {
+    match (syncing, prev) {
+        (false, _) => None,
+        (true, Some(since)) if !ended => Some(since),
+        (true, _) => Some(now),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlushAt {
     Now,
@@ -402,6 +417,17 @@ mod tests {
             flush_at(now, None, Some(now - Duration::from_millis(200))),
             FlushAt::Now
         );
+    }
+
+    #[test]
+    fn sync_period_restarts_when_an_end_was_seen() {
+        let now = Instant::now();
+        let old = now - Duration::from_millis(500);
+        // 这块输出里旧的同步结束、新的同步开始：从现在重新计时。
+        assert_eq!(sync_since_after(Some(old), true, true, now), Some(now));
+        assert_eq!(sync_since_after(Some(old), true, false, now), Some(old));
+        assert_eq!(sync_since_after(None, true, false, now), Some(now));
+        assert_eq!(sync_since_after(Some(old), false, true, now), None);
     }
 
     #[test]

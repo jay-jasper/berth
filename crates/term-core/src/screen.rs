@@ -37,6 +37,8 @@ pub(crate) struct Screen {
     pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
     pub synchronized_output: bool,
+    /// DEC 2026 结束（从开到关）的次数：一块输出里「结束又开始」也能被看出来。
+    pub sync_ends: u64,
     pub modify_other_keys: u8,
     /// Kitty 键盘标志栈：主屏、备用屏各一个（Kitty 协议规定）。
     kitty_main: Vec<u32>,
@@ -67,6 +69,7 @@ impl Screen {
             mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
             synchronized_output: false,
+            sync_ends: 0,
             modify_other_keys: 0,
             kitty_main: Vec::new(),
             kitty_alt: Vec::new(),
@@ -645,7 +648,12 @@ impl Perform for Screen {
                             }
                         }
                         1004 => self.focus_reporting = on,
-                        2026 => self.synchronized_output = on,
+                        2026 => {
+                            if self.synchronized_output && !on {
+                                self.sync_ends += 1;
+                            }
+                            self.synchronized_output = on;
+                        }
                         _ => {}
                     }
                 }
