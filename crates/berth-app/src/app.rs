@@ -21,8 +21,8 @@ use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShellHost};
 use berth_shell::keys::{Chord, KeyCode, KeyInput, Mods, ShortcutId, ShortcutStyle, ShortcutTable};
 use berth_shell::layout::{Layout, LayoutTree};
 use berth_shell::nsh::{
-    NshShellHost, SidebarAction, post_ui, set_sidebar, set_sidebar_handler, set_status,
-    set_window_closed_handler,
+    NshShellHost, SidebarAction, open_new_pane_popover, post_ui, set_sidebar, set_sidebar_handler,
+    set_status, set_window_closed_handler,
 };
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::model::{AppModel, ConnState, Effect, Event, ScreenFrameIn, WindowId};
@@ -266,11 +266,26 @@ impl App {
         }
     }
 
+    /// 用默认 shell 新建（冒烟用）。
     fn new_pane(self: &Rc<App>, w: WindowId) {
         let argv = default_shell()
             .into_iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
+        self.new_pane_with(w, argv);
+    }
+
+    /// 打开新建弹层（侧栏「+ 新建」、Cmd+T），输入框预填用户的登录 shell。
+    fn ask_new_pane(&self, w: WindowId) {
+        let default = default_shell()
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        open_new_pane_popover(handle(w), default);
+    }
+
+    fn new_pane_with(self: &Rc<App>, w: WindowId, argv: Vec<String>) {
         let cwd = home().to_string_lossy().into_owned();
         self.apply(Event::NewPane {
             window: w,
@@ -290,7 +305,12 @@ impl App {
         match action {
             SidebarAction::Select(pane) => self.apply(Event::Select { window: w, pane }),
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
-            SidebarAction::New => self.new_pane(w),
+            SidebarAction::New => self.ask_new_pane(w),
+            SidebarAction::NewCommand(text) => {
+                if let Some(argv) = crate::command::parse_command(&text) {
+                    self.new_pane_with(w, argv);
+                }
+            }
         }
     }
 
@@ -747,7 +767,7 @@ pub fn setup(shell: &NshShellHost) {
         with_app(|a| {
             let w = a.current.get();
             if id == NEW_PANE {
-                a.new_pane(w);
+                a.ask_new_pane(w);
             } else if id == CLOSE_PANE {
                 a.close_selected(w);
             } else if id == NEW_WINDOW {

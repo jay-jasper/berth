@@ -1,6 +1,7 @@
 //! Berth 窗口的组装（供 main 与测试使用）。
 
 pub mod app;
+pub mod command;
 pub mod conn;
 pub mod fonts;
 pub mod input;

@@ -108,12 +108,51 @@ struct Sidebar {
     footer: String,
 }
 
-/// 侧栏上的点击。
+/// 侧栏上的点击与新建弹层的结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SidebarAction {
     Select(String),
     Close(String),
+    /// 「+ 新建」：调用方打开新建弹层（`open_new_pane_popover`）。
     New,
+    /// 新建弹层里确定的命令（原样，调用方自己切分）。
+    NewCommand(String),
+}
+
+/// 打开着的新建弹层：窗口 → 输入框当前的文字。
+static POPUPS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+/// 弹层打开时的默认命令（只在打开时设一次，之后由用户编辑）。
+static POPUP_DEFAULTS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+
+/// 在窗口 `w` 里打开新建 pane 的弹层（S1b 计划 4）：输入框预填 `default_command`。
+/// 弹层画在 nsh 的 overlay 里，盖住终端画布的一部分（同时验证 nsh 内容能盖在原生画布上方）。
+pub fn open_new_pane_popover(w: WindowHandle, default_command: String) {
+    POPUP_DEFAULTS
+        .lock()
+        .expect("popup lock")
+        .insert(w.0, default_command.clone());
+    POPUPS
+        .lock()
+        .expect("popup lock")
+        .insert(w.0, default_command);
+    wake_engine();
+}
+
+fn close_popup(handle: u32) {
+    POPUPS.lock().expect("popup lock").remove(&handle);
+    wake_engine();
+}
+
+fn submit_popup(handle: u32) {
+    let text = POPUPS.lock().expect("popup lock").get(&handle).cloned();
+    if let Some(text) = text {
+        // 全是空白的命令不关弹层，让用户改（调用方也会拒绝它）。
+        if text.trim().is_empty() {
+            return;
+        }
+        close_popup(handle);
+        sidebar_action(handle, SidebarAction::NewCommand(text));
+    }
 }
 
 /// 在 engine 线程上调用：实现方自己 `post_ui` 回 UI 线程。
@@ -370,6 +409,8 @@ struct View {
     extra: BTreeMap<u32, String>,
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
+    /// 打开着新建弹层的窗口 → 默认命令（输入框的文字不进视图，免得每敲一个字重建输入框）。
+    popups: BTreeMap<u32, String>,
 }
 
 fn current_view() -> View {
@@ -378,6 +419,13 @@ fn current_view() -> View {
         extra: EXTRA_WINDOWS.lock().expect("windows lock").clone(),
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
+        popups: {
+            let open = POPUPS.lock().expect("popup lock");
+            let defaults = POPUP_DEFAULTS.lock().expect("popup lock");
+            open.keys()
+                .map(|k| (*k, defaults.get(k).cloned().unwrap_or_default()))
+                .collect()
+        },
     }
 }
 
@@ -415,7 +463,7 @@ pub fn BerthRoot() -> impl IntoElement {
 }
 
 fn window_body(v: &View, handle: u32) -> AnyElement {
-    render(
+    let body = render(
         handle,
         v.layouts.get(&handle).cloned(),
         if handle == 0 {
@@ -424,7 +472,61 @@ fn window_body(v: &View, handle: u32) -> AnyElement {
             String::new()
         },
         v.sidebars.get(&handle).cloned(),
-    )
+    );
+    match v.popups.get(&handle) {
+        Some(default) => view()
+            .flex_1()
+            .child(body)
+            .child(new_pane_popup(handle, default.clone()))
+            .into_element(),
+        None => body,
+    }
+}
+
+/// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。
+fn new_pane_popup(handle: u32, default: String) -> AnyElement {
+    let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
+    let field = nsh_core::element::input()
+        .default_value(default)
+        .auto_focus(true)
+        .on_change(move |text: &str| {
+            POPUPS
+                .lock()
+                .expect("popup lock")
+                .insert(handle, text.to_owned());
+        })
+        .on_submit(move |_: &str| submit_popup(handle))
+        .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+            if e.key.as_ref() == "Escape" {
+                close_popup(handle);
+            }
+        });
+    let buttons = view()
+        .flex_row()
+        .child(
+            view()
+                .child(text(" 新建 "))
+                .on_press(move |_: &()| submit_popup(handle)),
+        )
+        .child(
+            view()
+                .child(text(" 取消 "))
+                .on_press(move |_: &()| close_popup(handle)),
+        );
+    overlay()
+        .child(
+            view()
+                .absolute()
+                .top(px(40.0))
+                .left(px(left))
+                .w(px(380.0))
+                .flex_col()
+                .bg(rgb(0xffffff))
+                .child(text("新建 pane：命令"))
+                .child(field)
+                .child(buttons),
+        )
+        .into_element()
 }
 
 /// 主窗口之外的窗口：每个一个 nsh `window()`（在元素树里即打开，离开树即关闭）。
