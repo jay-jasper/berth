@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use term_proto::msg::{
-    AttentionItem, FeedRequest, PaneState, RemoveAttention, RemoveFeed, RemovePane, Resume,
-    Snapshot, StateOp, StatePatch, state_op,
+    AttentionItem, FeedRequest, NotifyEvent, PaneState, RemoveAttention, RemoveFeed, RemovePane,
+    Resume, Snapshot, StateOp, StatePatch, state_op,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,6 +224,11 @@ impl State {
             }
         }
         Some(self.commit_ops(ops, Persist::None))
+    }
+
+    /// 「该通知」：一个补丁，不进快照（规格 5.7）。
+    pub fn notify(&mut self, ev: NotifyEvent) -> Change {
+        self.commit_ops(vec![state_op::Op::Notify(ev)], Persist::None)
     }
 
     /// Feed 请求的新增与移除作为一个补丁（都空则 None）。
