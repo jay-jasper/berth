@@ -10,7 +10,8 @@ fn main() -> ExitCode {
     env_logger::init();
     if std::env::args().any(|a| a == "--smoke") {
         smoke::isolate();
-        smoke::start_watchdog(&[SlotId(1)], Duration::from_secs(30));
+        // 主窗口与冒烟开的第二个窗口（S1b 计划 4）。
+        smoke::start_watchdog(&[SlotId(1), SlotId(2)], Duration::from_secs(30));
     }
     berth_shell::nsh::run(
         WindowSpec {

@@ -270,10 +270,23 @@ impl AppModel {
                 fx.push(Effect::RedrawSidebar);
             }
             Event::WindowClosed(window) => {
+                let shown = self.windows.get(&window).and_then(|w| w.selected.clone());
                 self.set_selection(window, None, &mut fx);
                 self.windows.remove(&window);
                 if self.focused == Some(window) {
                     self.focused = None;
+                }
+                // 还在显示同一个 pane 的窗口重新判断尺寸归属（剩一个时它就是唯一的观看者）。
+                if let Some(pane) = shown {
+                    let viewers: Vec<WindowId> = self
+                        .windows
+                        .iter()
+                        .filter(|(_, w)| w.selected.as_deref() == Some(pane.as_str()))
+                        .map(|(id, _)| *id)
+                        .collect();
+                    for w in viewers {
+                        self.resize_if_owner(w, &mut fx);
+                    }
                 }
             }
             Event::WindowFocused(window) => {
@@ -306,11 +319,17 @@ impl AppModel {
                 let Some(win) = self.windows.get(&window) else {
                     return fx;
                 };
+                // 画布还没布局（尺寸 0）时用 80×24，之后选中时会按画布改尺寸。
+                let (cols, rows) = if win.cols == 0 || win.rows == 0 {
+                    (80, 24)
+                } else {
+                    (u32::from(win.cols), u32::from(win.rows))
+                };
                 let cmd = command_envelope::Command::NewPane(NewPane {
                     argv,
                     cwd,
-                    cols: u32::from(win.cols),
-                    rows: u32::from(win.rows),
+                    cols,
+                    rows,
                     env: Vec::new(),
                 });
                 if let Some(cmd_id) = self.command(cmd, &mut fx) {
