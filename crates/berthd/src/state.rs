@@ -74,6 +74,8 @@ impl PaneRec {
             created_unix_ms: self.created_unix_ms,
             holder: self.holder.clone(),
             alive: self.alive,
+            // 运行时的输出计数由 daemon 在发送前填入（S1b 计划 1 Task 3）。
+            out_seq: 0,
         }
     }
 }

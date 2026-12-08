@@ -36,6 +36,8 @@ fn pane_state() -> PaneState {
         created_unix_ms: 1_796_000_000_000,
         holder: s("berthd-p1"),
         alive: true,
+        // S1b 新增；v1 样本保持 0（不编码），黄金字节不变。
+        out_seq: 0,
     }
 }
 
@@ -268,17 +270,133 @@ fn variant(f: &Frame) -> usize {
         Frame::AttachOutput(_) => 15,
         Frame::Detach(_) => 16,
         Frame::Detached(_) => 17,
+        Frame::ScreenSnapshot(_) => 18,
+        Frame::ScreenDelta(_) => 19,
+        Frame::Subscribe(_) => 20,
+        Frame::PaneActivity(_) => 21,
     }
 }
-const VARIANTS: usize = 18;
+const VARIANTS: usize = 22;
 
 /// S1 计划 2 追加的样本（v1 之后的新增）。
 fn after_v1() -> Vec<(&'static str, Frame)> {
     // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
-    vec![(
-        "Command.StopDaemon",
-        command(command_envelope::Command::StopDaemon(StopDaemon {})),
-    )]
+    vec![
+        (
+            "Command.StopDaemon",
+            command(command_envelope::Command::StopDaemon(StopDaemon {})),
+        ),
+        // S1b 计划 1：屏幕同步的最小子集（docs/08 第 3.4 节）。
+        (
+            "ScreenSnapshot",
+            Frame::ScreenSnapshot(ScreenSnapshot {
+                pane: s("p1"),
+                seq: 3,
+                size: Some(GridSize { cols: 80, rows: 24 }),
+                rows: vec![row_patch()],
+                cursor: Some(ScreenCursor {
+                    x: 4,
+                    y: 1,
+                    shape: CursorShape::Bar as i32,
+                    visible: true,
+                }),
+            }),
+        ),
+        (
+            "ScreenDelta",
+            Frame::ScreenDelta(ScreenDelta {
+                pane: s("p1"),
+                seq: 4,
+                size: Some(GridSize { cols: 80, rows: 24 }),
+                ops: vec![
+                    DeltaOp {
+                        op: Some(delta_op::Op::Rows(RowsOp {
+                            rows: vec![row_patch()],
+                        })),
+                    },
+                    DeltaOp {
+                        op: Some(delta_op::Op::Cursor(ScreenCursor {
+                            x: 1,
+                            y: 2,
+                            shape: CursorShape::Underline as i32,
+                            visible: false,
+                        })),
+                    },
+                ],
+            }),
+        ),
+        (
+            "Subscribe",
+            Frame::Subscribe(Subscribe {
+                pane: s("p1"),
+                unsubscribe: false,
+            }),
+        ),
+        (
+            "Subscribe.unsubscribe",
+            Frame::Subscribe(Subscribe {
+                pane: s("p1"),
+                unsubscribe: true,
+            }),
+        ),
+        (
+            "PaneActivity",
+            Frame::PaneActivity(PaneActivity {
+                pane: s("p1"),
+                out_seq: 77,
+            }),
+        ),
+        (
+            "PaneInput.Paste",
+            input(pane_input::Event::Paste(s("pasted"))),
+        ),
+        (
+            "Snapshot.out_seq",
+            Frame::Snapshot(Snapshot {
+                instance: s("inst"),
+                epoch: 5,
+                panes: vec![PaneState {
+                    out_seq: 9,
+                    ..pane_state()
+                }],
+            }),
+        ),
+    ]
+}
+
+fn row_patch() -> RowPatch {
+    RowPatch {
+        y: 1,
+        wrapped: true,
+        runs: vec![
+            Run {
+                x: 0,
+                text: s("ab"),
+                style_id: 0,
+                style: Some(ScreenStyle {
+                    fg: Some(ScreenColor {
+                        v: Some(screen_color::V::Indexed(1)),
+                    }),
+                    bg: Some(ScreenColor {
+                        v: Some(screen_color::V::Rgb(0x10_20_30)),
+                    }),
+                    bold: true,
+                    inverse: true,
+                }),
+                link: 0,
+                clusters: vec![],
+            },
+            Run {
+                x: 2,
+                text: s("中"),
+                style_id: 2,
+                style: None,
+                link: 0,
+                clusters: vec![Cluster { bytes: 3, cells: 2 }],
+            },
+        ],
+        trailing_spacer: true,
+    }
 }
 
 /// 当前协议的全部样本。

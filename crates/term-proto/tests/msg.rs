@@ -67,7 +67,7 @@ fn unknown_command_variant_decodes_to_none() {
 #[test]
 fn reserved_kinds_decode_to_none() {
     let raw = RawFrame {
-        kind: FrameKind::ScreenDelta as u8,
+        kind: FrameKind::FetchRows as u8,
         flags: 0,
         payload: vec![],
     };
@@ -109,5 +109,34 @@ fn every_frame_variant_maps_to_its_kind() {
     assert_eq!(
         Frame::Request(Request::default()).kind(),
         FrameKind::Request
+    );
+}
+
+#[test]
+fn screen_frames_are_data_stream() {
+    use term_proto::frame::FrameKind;
+    for k in [
+        FrameKind::ScreenSnapshot,
+        FrameKind::ScreenDelta,
+        FrameKind::Subscribe,
+        FrameKind::PaneActivity,
+    ] {
+        assert!(k.is_data_stream(), "{k:?}");
+    }
+    assert_eq!(FrameKind::from_u8(25), Some(FrameKind::PaneActivity));
+}
+
+#[test]
+fn old_pane_state_decodes_with_zero_out_seq() {
+    use prost::Message;
+    // S1 的 PaneState 字节（没有 out_seq）：新代码读出 0。
+    let old = term_proto::msg::PaneState {
+        id: "p1".into(),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    assert_eq!(
+        term_proto::msg::PaneState::decode(&*old).unwrap().out_seq,
+        0
     );
 }

@@ -902,6 +902,8 @@ impl Daemon {
         let bytes = match input.event {
             Some(pane_input::Event::Text(t)) => t.into_bytes(),
             Some(pane_input::Event::Raw(b)) => b,
+            // S1b 计划 1 Task 3 接上。
+            Some(pane_input::Event::Paste(_)) => return,
             Some(pane_input::Event::Key(k)) => match to_term_key(&k) {
                 Some(ev) => term.term.encode_key(&ev),
                 None => return,

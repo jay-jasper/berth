@@ -261,6 +261,10 @@ pub struct PaneState {
     pub holder: String,
     #[prost(bool, tag = "11")]
     pub alive: bool,
+    /// 输出计数（S1b）：pane 每有一块新输出加 1。补丁里的值可能落后于 `PaneActivity`，
+    /// 客户端取见过的最大值。
+    #[prost(uint64, tag = "12")]
+    pub out_seq: u64,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -328,7 +332,7 @@ pub struct KeyInput {
 pub struct PaneInput {
     #[prost(string, tag = "1")]
     pub pane: String,
-    #[prost(oneof = "pane_input::Event", tags = "10, 11, 12")]
+    #[prost(oneof = "pane_input::Event", tags = "10, 11, 12, 13")]
     pub event: Option<pane_input::Event>,
 }
 
@@ -342,6 +346,9 @@ pub mod pane_input {
         /// 已编码的原始字节（attach 与 CLI `--raw`）。
         #[prost(bytes, tag = "12")]
         Raw(Vec<u8>),
+        /// 粘贴的文本：daemon 按 pane 当前的 bracketed paste 模式决定是否包裹（S1b）。
+        #[prost(string, tag = "13")]
+        Paste(String),
     }
 }
 
@@ -455,3 +462,174 @@ pub struct Pong {
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Bye {}
+
+// ---- 屏幕同步（docs/08 第 3.4 节；S1b 实现 Rows 与 Cursor 两种操作） ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum CursorShape {
+    Block = 0,
+    Underline = 1,
+    Bar = 2,
+}
+
+/// 颜色；整个字段缺省表示默认色。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ScreenColor {
+    #[prost(oneof = "screen_color::V", tags = "1, 2")]
+    pub v: Option<screen_color::V>,
+}
+
+pub mod screen_color {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum V {
+        #[prost(uint32, tag = "1")]
+        Indexed(u32),
+        /// 0xRRGGBB。
+        #[prost(uint32, tag = "2")]
+        Rgb(u32),
+    }
+}
+
+/// 内联样式（S1b）：`Run.style` 有值时优先于 `Run.style_id`（字典以后再启用）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ScreenStyle {
+    #[prost(message, optional, tag = "1")]
+    pub fg: Option<ScreenColor>,
+    #[prost(message, optional, tag = "2")]
+    pub bg: Option<ScreenColor>,
+    #[prost(bool, tag = "3")]
+    pub bold: bool,
+    #[prost(bool, tag = "4")]
+    pub inverse: bool,
+}
+
+/// 一个字素簇：UTF-8 字节数与占几格（1 或 2）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Cluster {
+    #[prost(uint32, tag = "1")]
+    pub bytes: u32,
+    #[prost(uint32, tag = "2")]
+    pub cells: u32,
+}
+
+/// 行内一段同样式的文本。`clusters` 为空表示 Narrow：每个 char 占 1 格。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Run {
+    #[prost(uint32, tag = "1")]
+    pub x: u32,
+    #[prost(string, tag = "2")]
+    pub text: String,
+    #[prost(uint32, tag = "3")]
+    pub style_id: u32,
+    #[prost(message, optional, tag = "4")]
+    pub style: Option<ScreenStyle>,
+    /// 预留：超链接字典的 id（S1b 不填）。
+    #[prost(uint32, tag = "5")]
+    pub link: u32,
+    #[prost(message, repeated, tag = "6")]
+    pub clusters: Vec<Cluster>,
+}
+
+/// 整行替换：没写到的格是默认样式的空白。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RowPatch {
+    #[prost(uint32, tag = "1")]
+    pub y: u32,
+    #[prost(bool, tag = "2")]
+    pub wrapped: bool,
+    #[prost(message, repeated, tag = "3")]
+    pub runs: Vec<Run>,
+    #[prost(bool, tag = "4")]
+    pub trailing_spacer: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ScreenCursor {
+    #[prost(uint32, tag = "1")]
+    pub x: u32,
+    #[prost(uint32, tag = "2")]
+    pub y: u32,
+    #[prost(enumeration = "CursorShape", tag = "3")]
+    pub shape: i32,
+    #[prost(bool, tag = "4")]
+    pub visible: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct GridSize {
+    #[prost(uint32, tag = "1")]
+    pub cols: u32,
+    #[prost(uint32, tag = "2")]
+    pub rows: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RowsOp {
+    #[prost(message, repeated, tag = "1")]
+    pub rows: Vec<RowPatch>,
+}
+
+/// 增量操作。预留的标签：1 ScrollRegion、4 Mode、5 Title、6 Bell、7 SemanticMarks。
+/// 客户端遇到 `op == None`（不认识的操作）时重新订阅以取得快照。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct DeltaOp {
+    #[prost(oneof = "delta_op::Op", tags = "2, 3")]
+    pub op: Option<delta_op::Op>,
+}
+
+pub mod delta_op {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Op {
+        #[prost(message, tag = "2")]
+        Rows(super::RowsOp),
+        #[prost(message, tag = "3")]
+        Cursor(super::ScreenCursor),
+    }
+}
+
+/// 整屏快照。`seq` 按订阅单调递增；快照总是被接受。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ScreenSnapshot {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub seq: u64,
+    #[prost(message, optional, tag = "3")]
+    pub size: Option<GridSize>,
+    #[prost(message, repeated, tag = "4")]
+    pub rows: Vec<RowPatch>,
+    #[prost(message, optional, tag = "5")]
+    pub cursor: Option<ScreenCursor>,
+}
+
+/// 增量：只在 `seq == 上一帧 + 1` 时应用。标签 4（styles）、5（links）预留给字典。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ScreenDelta {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub seq: u64,
+    #[prost(message, optional, tag = "3")]
+    pub size: Option<GridSize>,
+    #[prost(message, repeated, tag = "6")]
+    pub ops: Vec<DeltaOp>,
+}
+
+/// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Subscribe {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(bool, tag = "2")]
+    pub unsubscribe: bool,
+}
+
+/// pane 有了新输出（按 pane 节流广播给所有客户端，不占 epoch）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PaneActivity {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub out_seq: u64,
+}
