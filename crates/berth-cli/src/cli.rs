@@ -28,6 +28,13 @@ pub enum Cmd {
         #[arg(long, default_value = "^\\")]
         detach_key: String,
     },
+    /// Berth 的 pane 里 agent 包装脚本调用的入口（S2a；不直接使用）
+    #[command(hide = true)]
+    Shim {
+        agent: String,
+        #[arg(last = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// 列出 pane
     Ls {
         #[arg(long)]
