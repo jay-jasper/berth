@@ -9,6 +9,7 @@ pub mod procs;
 pub mod recover;
 pub mod screen;
 pub mod server;
+pub mod shims;
 pub mod state;
 pub mod store;
 

@@ -77,6 +77,20 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     };
     let listener = options.create_tokio()?;
     let (tx, rx) = unbounded_channel();
+    // agent 包装脚本与 shell 集成：每次启动按当前的 berth CLI 位置重新生成（内容相同不重写）。
+    let integration = match crate::shims::locate_cli() {
+        Some(cli) => match crate::shims::install(&paths.data_dir, &cli) {
+            Ok(it) => Some(it),
+            Err(e) => {
+                log::warn!("agent shims: {e}");
+                None
+            }
+        },
+        None => {
+            log::info!("berth CLI not found next to berthd; agent hooks are not injected");
+            None
+        }
+    };
     let daemon = Daemon {
         paths,
         store,
@@ -89,6 +103,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         pending_recs: HashMap::new(),
         slow: std::cell::RefCell::new(Vec::new()),
         peer_pids: HashMap::new(),
+        integration,
     };
     // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
     let daemon = tokio::task::spawn_blocking(move || {
