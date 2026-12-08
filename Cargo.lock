@@ -325,6 +325,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-ui-model"
+version = "0.0.0"
+dependencies = [
+ "term-core",
+ "term-proto",
+]
+
+[[package]]
 name = "berthd"
 version = "0.0.0"
 dependencies = [
