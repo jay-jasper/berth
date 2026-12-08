@@ -96,7 +96,7 @@ fn logo_combinations_and_unknown_keys_are_none() {
 
 #[test]
 fn zero_sized_canvas_does_not_resize_the_terminal() {
-    use berth_app::spike::terminal_size;
+    use berth_app::app::terminal_size;
     assert_eq!(terminal_size((0, 0), (1, 1)), None);
     assert_eq!(terminal_size((0, 600), (1, 37)), None);
     assert_eq!(terminal_size((800, 600), (47, 18)), Some((47, 18)));

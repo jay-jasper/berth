@@ -53,6 +53,62 @@ static TITLE: Mutex<String> = Mutex::new(String::new());
 static CURRENT_LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
+static SIDEBAR: Mutex<Option<Sidebar>> = Mutex::new(None);
+static SIDEBAR_HANDLER: Mutex<Option<SidebarHandler>> = Mutex::new(None);
+
+/// 侧栏的一行（S1b 计划 3）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarRow {
+    pub id: String,
+    pub label: String,
+    /// 「●」或「✕ 3」。
+    pub status: String,
+    pub unread: bool,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Sidebar {
+    rows: Vec<SidebarRow>,
+    footer: String,
+}
+
+/// 侧栏上的点击。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SidebarAction {
+    Select(String),
+    Close(String),
+    New,
+}
+
+/// 在 engine 线程上调用：实现方自己 `post_ui` 回 UI 线程。
+pub type SidebarHandler = std::sync::Arc<dyn Fn(SidebarAction) + Send + Sync>;
+
+/// 任意线程调用：替换侧栏内容并重画。
+pub fn set_sidebar(rows: Vec<SidebarRow>, footer: String) {
+    let next = Some(Sidebar { rows, footer });
+    let mut cur = SIDEBAR.lock().expect("sidebar lock");
+    if *cur == next {
+        return;
+    }
+    *cur = next;
+    drop(cur);
+    wake_engine();
+}
+
+pub fn set_sidebar_handler(h: Box<dyn Fn(SidebarAction) + Send + Sync>) {
+    *SIDEBAR_HANDLER.lock().expect("sidebar handler lock") = Some(std::sync::Arc::from(h));
+}
+
+fn sidebar_action(a: SidebarAction) {
+    let h = SIDEBAR_HANDLER
+        .lock()
+        .expect("sidebar handler lock")
+        .clone();
+    if let Some(h) = h {
+        h(a);
+    }
+}
 
 thread_local! {
     static SHELL: RefCell<Option<Rc<ShellState>>> = const { RefCell::new(None) };
@@ -272,6 +328,7 @@ pub fn BerthRoot() -> impl IntoElement {
     *WAKE.lock().expect("wake lock") = Some(tx);
     let layout = signal(CURRENT_LAYOUT.lock().expect("layout lock").clone());
     let status = signal(STATUS.lock().expect("status lock").clone());
+    let sidebar = signal(SIDEBAR.lock().expect("sidebar lock").clone());
     let _task = spawn(async move {
         while std::future::poll_fn(|cx| Pin::new(&mut rx).poll_next(cx))
             .await
@@ -279,16 +336,56 @@ pub fn BerthRoot() -> impl IntoElement {
         {
             layout.set(CURRENT_LAYOUT.lock().expect("layout lock").clone());
             status.set(STATUS.lock().expect("status lock").clone());
+            sidebar.set(SIDEBAR.lock().expect("sidebar lock").clone());
         }
     });
     let title = TITLE.lock().expect("title lock").clone();
     window()
         .id("main")
         .title(title)
-        .content(move || dynamic(move || render(layout.get(), status.get())))
+        .content(move || dynamic(move || render(layout.get(), status.get(), sidebar.get())))
 }
 
-fn render(layout: Option<Layout>, status: String) -> AnyElement {
+/// 侧栏：标题、可滚动的 pane 列表（点行选中，点「×」关闭）、「+ 新建」、底部连接状态。
+fn sidebar_view(width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElement {
+    let mut col = view()
+        .w(px(width))
+        .flex_col()
+        .bg(rgb(0xeeeeee))
+        .child(text("Berth"));
+    if let Some(sb) = sidebar {
+        let mut list = scroll().flex_1();
+        for row in sb.rows {
+            let (select_id, close_id) = (row.id.clone(), row.id.clone());
+            let unread = if row.unread { " •" } else { "" };
+            let main = view()
+                .flex_1()
+                .flex_row()
+                .child(text(format!("{} {}{unread}", row.status, row.label)))
+                .on_press(move |_: &()| sidebar_action(SidebarAction::Select(select_id.clone())));
+            let close = view()
+                .child(text(" × "))
+                .on_press(move |_: &()| sidebar_action(SidebarAction::Close(close_id.clone())));
+            let mut line = view().flex_row().child(main).child(close);
+            if row.selected {
+                line = line.bg(rgb(0xcfd8e6));
+            }
+            list = list.child(line);
+        }
+        list = list.child(
+            view()
+                .child(text("+ 新建"))
+                .on_press(|_: &()| sidebar_action(SidebarAction::New)),
+        );
+        col = col.child(list).child(text(sb.footer));
+    }
+    if !status.is_empty() {
+        col = col.child(text(status));
+    }
+    col.into_element()
+}
+
+fn render(layout: Option<Layout>, status: String, sidebar: Option<Sidebar>) -> AnyElement {
     let sidebar_pt = crate::nsh_view::sidebar_width(layout.as_ref());
     let body = match layout {
         Some(l) => tree(&l.tree),
@@ -296,13 +393,7 @@ fn render(layout: Option<Layout>, status: String) -> AnyElement {
     };
     let mut row = view().flex_1().flex_row();
     if let Some(w) = sidebar_pt {
-        row = row.child(
-            view()
-                .w(px(w))
-                .bg(rgb(0xeeeeee))
-                .child(text("Berth"))
-                .child(text(status)),
-        );
+        row = row.child(sidebar_view(w, status, sidebar));
     }
     row.child(view().flex_1().child(body)).into_element()
 }
