@@ -23,6 +23,8 @@ pub struct Parsed {
     pub event: String,
     pub kind: FeedKind,
     pub tool: String,
+    /// 原始的工具名（与 `PostToolUse` 比对用）。
+    pub tool_name: String,
     pub summary: String,
     pub questions: Vec<FeedQuestion>,
     pub tool_input: Value,
@@ -111,6 +113,7 @@ pub fn parse(event: &str, payload: &str) -> Option<Parsed> {
         event: event.to_string(),
         kind,
         tool: sanitize(&tool, TEXT_MAX),
+        tool_name: tool.clone(),
         summary: sanitize(&summary, TEXT_MAX),
         questions: qs,
         tool_input: input,
@@ -126,27 +129,55 @@ fn wrap(event: &str, inner: Map<String, Value>) -> String {
 }
 
 /// 提问的回答：只收请求里有的问题与选项；问题文本 → label（多选用 ", " 连接）。
+/// 回答用的是显示出来的（清洗过的）问题与选项；写回 Claude 的要换成 `tool_input` 里的原文。
 fn answer_map(p: &Parsed, answers: &[FeedAnswer]) -> Map<String, Value> {
+    let raw_qs = p.tool_input.get("questions").and_then(Value::as_array);
+    let raw = |i: usize| raw_qs.and_then(|qs| qs.get(i));
     let mut out = BTreeMap::new();
     for a in answers {
-        let Some(q) = p.questions.iter().find(|q| q.question == a.question) else {
+        let Some(i) = p.questions.iter().position(|q| q.question == a.question) else {
             continue;
         };
-        if out.contains_key(&q.question) {
+        let q = &p.questions[i];
+        let Some(question) = raw(i)
+            .and_then(|r| r.get("question"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if out.contains_key(question) {
             continue;
         }
+        let raw_opts = raw(i)
+            .and_then(|r| r.get("options"))
+            .and_then(Value::as_array);
         let labels: Vec<&str> = a
             .labels
             .iter()
-            .filter(|l| q.options.iter().any(|o| &o.label == *l))
-            .map(String::as_str)
+            .filter_map(|l| q.options.iter().position(|o| &o.label == l))
+            .filter_map(|j| {
+                raw_opts
+                    .and_then(|os| os.get(j))
+                    .and_then(|o| o.get("label"))
+                    .and_then(Value::as_str)
+            })
             .take(if q.multi { usize::MAX } else { 1 })
             .collect();
         if !labels.is_empty() {
-            out.insert(q.question.clone(), json!(labels.join(", ")));
+            out.insert(question.to_string(), json!(labels.join(", ")));
         }
     }
     out.into_iter().collect()
+}
+
+impl Parsed {
+    /// 卡片能不能答：提问只有一个单选、有选项的问题时能（审查 I4：答不了就别挡住 agent 自己的界面）。
+    pub fn card_can_answer(&self) -> bool {
+        self.kind != FeedKind::Question
+            || (self.questions.len() == 1
+                && !self.questions[0].multi
+                && !self.questions[0].options.is_empty())
+    }
 }
 
 /// 按回答生成 Claude Code 的 hook 输出（一行 JSON）。
@@ -260,6 +291,26 @@ impl Feeds {
 
     pub fn take(&mut self, id: u64) -> Option<Pending> {
         self.pending.remove(&id)
+    }
+
+    pub fn get(&self, id: u64) -> Option<&Pending> {
+        self.pending.get(&id)
+    }
+
+    /// `PostToolUse` 的载荷对应的那次调用（同一 pane、同一工具、同样的输入）。
+    pub fn take_matching(&mut self, pane: &str, payload: &str) -> Vec<Pending> {
+        let Ok(v) = serde_json::from_str::<Value>(payload) else {
+            return Vec::new();
+        };
+        let (Some(tool), Some(input)) = (
+            v.get("tool_name").and_then(Value::as_str),
+            v.get("tool_input"),
+        ) else {
+            return Vec::new();
+        };
+        self.take_where(|p| {
+            p.pane == pane && p.parsed.tool_name == tool && &p.parsed.tool_input == input
+        })
     }
 
     fn take_where(&mut self, f: impl Fn(&Pending) -> bool) -> Vec<Pending> {
@@ -439,6 +490,50 @@ mod tests {
         // 一个能认的回答都没有：当拒绝
         let o = out(&output(&q, D::Allow, &[ans("Nope?", &["Z"])], ""));
         assert_eq!(o["hookSpecificOutput"]["permissionDecision"], "deny");
+    }
+
+    #[test]
+    fn answers_use_original_question_text() {
+        // 显示用的问题与选项经过清洗；写回 Claude 的必须是原文（审查 I3）。
+        let payload = json!({"tool_name":"AskUserQuestion","tool_input":{"questions":[
+            {"question":"Line1\nLine2?","header":"H","options":[{"label":"A\tB","description":""}],"multiSelect":false}]}})
+        .to_string();
+        let q = parse("PreToolUse", &payload).unwrap();
+        assert_eq!(q.questions[0].question, "Line1 Line2?");
+        assert_eq!(q.questions[0].options[0].label, "A B");
+        let o = out(&output(&q, D::Allow, &[ans("Line1 Line2?", &["A B"])], ""));
+        assert_eq!(
+            o["hookSpecificOutput"]["updatedInput"]["answers"],
+            json!({"Line1\nLine2?": "A\tB"})
+        );
+    }
+
+    #[test]
+    fn take_matching_only_withdraws_the_same_tool_call() {
+        // 并行的工具：一个 PostToolUse 只收起同一次调用的卡片（审查 I5）。
+        let mut f = Feeds::default();
+        let bash = |c: &str| {
+            parse(
+                "PermissionRequest",
+                &json!({"tool_name":"Bash","tool_input":{"command":c}}).to_string(),
+            )
+            .unwrap()
+        };
+        f.open(1, 1, "p1", "claude", bash("ls"), 0);
+        f.open(1, 2, "p1", "claude", bash("rm x"), 0);
+        let post = json!({"tool_name":"Bash","tool_input":{"command":"ls"}}).to_string();
+        let got = f.take_matching("p1", &post);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].parsed.tool_input["command"], "ls");
+        assert!(f.take_matching("p1", "{}").is_empty());
+        assert!(
+            f.take_matching(
+                "p2",
+                &json!({"tool_name":"Bash","tool_input":{"command":"rm x"}}).to_string()
+            )
+            .is_empty()
+        );
+        assert_eq!(f.requests().len(), 1);
     }
 
     #[test]

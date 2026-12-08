@@ -182,8 +182,10 @@ fn answered_in_terminal_withdraws_card() {
     c.1.push(follower(&p));
     let d = tmp("4");
     // 挂起后，同一个 pane 里来了 PostToolUse（用户在 agent 自己的界面里答了）
+    // PostToolUse 带着同一次调用的工具与输入
     let prefix = format!(
-        "(sleep 2; '{}' hook PostToolUse --agent claude < /dev/null) & ",
+        "(sleep 2; printf '%s' '{}' | '{}' hook PostToolUse --agent claude) & ",
+        perm_payload(),
         berth_exe()
     );
     hook_pane(&p, &d, "PermissionRequest", &perm_payload(), &prefix, "");
@@ -266,4 +268,102 @@ fn daemon_gone_means_no_decision() {
     wait_feed(&p, 1);
     ok(berth(&p, &["daemon", "stop"]));
     assert_eq!(wait_done(&d, 10), ("0".into(), String::new()));
+}
+
+#[test]
+fn permission_request_for_plan_tool_returns_at_once() {
+    // PreToolUse 已经处理计划 / 提问工具：它们的 PermissionRequest 立即「无决定」（审查 C1）。
+    let p = paths("fd9");
+    let mut c = Cleanup(p.clone(), vec![]);
+    ok(berth(&p, &["ls"]));
+    c.1.push(follower(&p));
+    let d = tmp("9");
+    let plan = json!({"tool_name":"ExitPlanMode","tool_input":{"plan":"# P"}}).to_string();
+    hook_pane(&p, &d, "PermissionRequest", &plan, "", "");
+    assert_eq!(wait_done(&d, 5), ("0".into(), String::new()));
+    let d = tmp("9b");
+    hook_pane(&p, &d, "PermissionRequest", "not json", "", "");
+    assert_eq!(wait_done(&d, 5), ("0".into(), String::new()));
+}
+
+#[test]
+fn agent_cannot_answer_its_own_request() {
+    // pane 里的进程（被注入的 agent）不能批准自己的请求（审查 I1）。
+    let p = paths("fd10");
+    let mut c = Cleanup(p.clone(), vec![]);
+    ok(berth(&p, &["ls"]));
+    c.1.push(follower(&p));
+    let d = tmp("10");
+    let prefix = format!(
+        "(sleep 2; '{}' feed answer 1 allow; echo \"$?\" > '{}') & ",
+        berth_exe(),
+        d.join("ans").display()
+    );
+    hook_pane(&p, &d, "PermissionRequest", &perm_payload(), &prefix, "");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !d.join("ans").exists() {
+        assert!(Instant::now() < deadline, "self-answer never ran");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let rc = std::fs::read_to_string(d.join("ans")).unwrap();
+    assert_ne!(rc.trim(), "0");
+    assert!(not_done(&d));
+    assert_eq!(feed_ls(&p).len(), 1);
+    ok(berth(&p, &["feed", "answer", "1", "deny"]));
+    assert_eq!(wait_done(&d, 5).0, "0");
+}
+
+#[test]
+fn focusing_the_pane_releases_pending() {
+    // 卡片挂着时用户转去看那个 pane：交还给 agent 自己的界面（审查 I4）。
+    use berth_client::client::Client;
+    use term_proto::msg::command_envelope::Command as Cmd;
+    use term_proto::msg::{ClientKind, SetFocus};
+    let p = paths("fd11");
+    let mut c = Cleanup(p.clone(), vec![]);
+    ok(berth(&p, &["ls"]));
+    c.1.push(follower(&p));
+    let d = tmp("11");
+    let id = hook_pane(&p, &d, "PermissionRequest", &perm_payload(), "", "");
+    wait_feed(&p, 1);
+    let mut app = Client::connect(&p, ClientKind::App).unwrap();
+    app.command(Cmd::SetFocus(SetFocus { pane: id })).unwrap();
+    assert_eq!(wait_done(&d, 5), ("0".into(), String::new()));
+    assert!(feed_ls(&p).is_empty());
+}
+
+#[test]
+fn questions_the_card_cannot_answer_return_at_once() {
+    // 多选 / 多个问题：卡片答不了，直接交还（审查 I4）。
+    let p = paths("fd12");
+    let mut c = Cleanup(p.clone(), vec![]);
+    ok(berth(&p, &["ls"]));
+    c.1.push(follower(&p));
+    let d = tmp("12");
+    let payload = json!({"tool_name":"AskUserQuestion","tool_input":{"questions":[
+        {"question":"Which?","header":"H","options":[{"label":"A","description":""}],"multiSelect":true}]}})
+    .to_string();
+    hook_pane(&p, &d, "PreToolUse", &payload, "", "");
+    assert_eq!(wait_done(&d, 5), ("0".into(), String::new()));
+    assert!(feed_ls(&p).is_empty());
+}
+
+#[test]
+fn post_tool_use_of_another_tool_keeps_card() {
+    // 并行工具里别的调用完成了，不收起这张卡片（审查 I5）。
+    let p = paths("fd13");
+    let mut c = Cleanup(p.clone(), vec![]);
+    ok(berth(&p, &["ls"]));
+    c.1.push(follower(&p));
+    let d = tmp("13");
+    let other = json!({"tool_name":"Read","tool_input":{"file_path":"/x"}}).to_string();
+    let prefix = format!(
+        "(sleep 2; printf '%s' '{other}' | '{}' hook PostToolUse --agent claude) & ",
+        berth_exe()
+    );
+    hook_pane(&p, &d, "PermissionRequest", &perm_payload(), &prefix, "");
+    wait_feed(&p, 1);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(not_done(&d));
+    assert_eq!(feed_ls(&p).len(), 1);
 }
