@@ -25,6 +25,10 @@ pub enum Frame {
     AttachOutput(AttachOutput),
     Detach(Detach),
     Detached(Detached),
+    ScreenSnapshot(ScreenSnapshot),
+    ScreenDelta(ScreenDelta),
+    Subscribe(Subscribe),
+    PaneActivity(PaneActivity),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -52,6 +56,10 @@ impl Frame {
             Frame::AttachOutput(_) => FrameKind::AttachOutput,
             Frame::Detach(_) => FrameKind::Detach,
             Frame::Detached(_) => FrameKind::Detached,
+            Frame::ScreenSnapshot(_) => FrameKind::ScreenSnapshot,
+            Frame::ScreenDelta(_) => FrameKind::ScreenDelta,
+            Frame::Subscribe(_) => FrameKind::Subscribe,
+            Frame::PaneActivity(_) => FrameKind::PaneActivity,
         }
     }
 
@@ -75,6 +83,10 @@ impl Frame {
             Frame::AttachOutput(m) => m.encode_to_vec(),
             Frame::Detach(m) => m.encode_to_vec(),
             Frame::Detached(m) => m.encode_to_vec(),
+            Frame::ScreenSnapshot(m) => m.encode_to_vec(),
+            Frame::ScreenDelta(m) => m.encode_to_vec(),
+            Frame::Subscribe(m) => m.encode_to_vec(),
+            Frame::PaneActivity(m) => m.encode_to_vec(),
         }
     }
 
@@ -107,13 +119,14 @@ impl Frame {
             FrameKind::AttachOutput => Frame::AttachOutput(decode(p)?),
             FrameKind::Detach => Frame::Detach(decode(p)?),
             FrameKind::Detached => Frame::Detached(decode(p)?),
-            FrameKind::ScreenDelta
-            | FrameKind::ScreenSnapshot
-            | FrameKind::FetchRows
+            FrameKind::ScreenSnapshot => Frame::ScreenSnapshot(decode(p)?),
+            FrameKind::ScreenDelta => Frame::ScreenDelta(decode(p)?),
+            FrameKind::Subscribe => Frame::Subscribe(decode(p)?),
+            FrameKind::PaneActivity => Frame::PaneActivity(decode(p)?),
+            FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq
-            | FrameKind::ReverseResp
-            | FrameKind::Subscribe => return Ok(None),
+            | FrameKind::ReverseResp => return Ok(None),
         }))
     }
 }
