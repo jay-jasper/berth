@@ -75,16 +75,41 @@ pub fn claude_settings_json(berth: &Path) -> Value {
     json!({ "hooks": hooks })
 }
 
-fn shim_script(agent: &str, berth: &Path) -> String {
+/// 包装脚本里的标记行（`berth shim` 找真命令时据此跳过任何 Berth 的包装脚本，防止自己调用自己）。
+pub const SHIM_MARKER: &str = "berth-shim";
+
+fn shim_script(agent: &str, berth: &Path, shim_dir: &Path) -> String {
     if cfg!(windows) {
         format!(
-            "@echo off\r\nrem Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\r\n{} shim {agent} -- %*\r\nexit /b %errorlevel%\r\n",
+            "@echo off\r\nrem {SHIM_MARKER}\r\nrem Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\r\nset \"BERTH_SHIM_DIR={}\"\r\n{} shim {agent} -- %*\r\nexit /b %errorlevel%\r\n",
+            shim_dir.display(),
             quoted(berth)
         )
     } else {
+        let b = quoted(berth);
         format!(
-            "#!/bin/sh\n# Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\nexec {} shim {agent} -- \"$@\"\n",
-            quoted(berth)
+            r#"#!/bin/sh
+# {SHIM_MARKER}
+# Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。
+BERTH_SHIM_DIR={dir}
+export BERTH_SHIM_DIR
+if [ -x {b} ]; then
+  exec {b} shim {agent} -- "$@"
+fi
+# berth 不在了（升级、移动）：去掉包装脚本所在的目录，直接执行真命令。
+__berth_p=
+set -f
+IFS=:
+for __berth_d in $PATH; do
+  [ "$__berth_d" = "$BERTH_SHIM_DIR" ] || __berth_p="${{__berth_p:+$__berth_p:}}$__berth_d"
+done
+unset IFS
+set +f
+PATH=$__berth_p
+export PATH
+exec {agent} "$@"
+"#,
+            dir = quoted(shim_dir)
         )
     }
 }
@@ -94,10 +119,11 @@ const ZSHENV: &str = r#"# Berth 的 zsh 集成（S2a）：恢复用户的 ZDOTDI
 if [[ -n "${BERTH_USER_ZDOTDIR+x}" ]]; then
   ZDOTDIR="$BERTH_USER_ZDOTDIR"
 else
-  ZDOTDIR="$HOME"
+  # 用户本来没设：保持未设（zsh 用 $HOME），用户 .zshenv 里的 ${ZDOTDIR:-…} 默认值才会生效。
+  unset ZDOTDIR
 fi
 unset BERTH_USER_ZDOTDIR
-[[ -f "$ZDOTDIR/.zshenv" ]] && builtin source "$ZDOTDIR/.zshenv"
+[[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"
 if [[ -o interactive && -n "$BERTH_SHIM_DIR" ]]; then
   __berth_shim_first() {
     local -a __p
@@ -121,11 +147,15 @@ else
   [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 fi
 __berth_shim_first() {
-  [ -n "$BERTH_SHIM_DIR" ] || return 0
-  local p=":$PATH:"
-  while [[ "$p" == *":$BERTH_SHIM_DIR:"* ]]; do p="${p//:$BERTH_SHIM_DIR:/:}"; done
-  p="${p#:}"; p="${p%:}"
-  PATH="$BERTH_SHIM_DIR${p:+:$p}"
+  # 保留上一条命令的退出码：后面的 PROMPT_COMMAND 与提示符要用 $?。
+  local s=$?
+  if [ -n "$BERTH_SHIM_DIR" ]; then
+    local p=":$PATH:"
+    while [[ "$p" == *":$BERTH_SHIM_DIR:"* ]]; do p="${p//:$BERTH_SHIM_DIR:/:}"; done
+    p="${p#:}"; p="${p%:}"
+    PATH="$BERTH_SHIM_DIR${p:+:$p}"
+  fi
+  return $s
 }
 case ";${PROMPT_COMMAND};" in
   *";__berth_shim_first;"*) ;;
@@ -166,7 +196,7 @@ pub fn install(data_dir: &Path, berth: &Path) -> io::Result<Integration> {
     for agent in AGENTS {
         write_if_changed(
             &it.shim_dir.join(script_name(agent)),
-            shim_script(agent, berth).as_bytes(),
+            shim_script(agent, berth, &it.shim_dir).as_bytes(),
             true,
         )?;
     }
@@ -177,9 +207,32 @@ pub fn install(data_dir: &Path, berth: &Path) -> io::Result<Integration> {
     Ok(it)
 }
 
-fn set(env: &mut Vec<(OsString, OsString)>, key: &str, value: OsString) {
-    env.retain(|(k, _)| k != key);
-    env.push((key.into(), value));
+fn key_is(k: &OsString, name: &str, windows: bool) -> bool {
+    if windows {
+        k.to_string_lossy().eq_ignore_ascii_case(name)
+    } else {
+        k == name
+    }
+}
+
+fn get_var(env: &[(OsString, OsString)], key: &str, windows: bool) -> Option<OsString> {
+    env.iter()
+        .find(|(k, _)| key_is(k, key, windows))
+        .map(|(_, v)| v.clone())
+}
+
+fn remove_var(env: &mut Vec<(OsString, OsString)>, key: &str, windows: bool) {
+    env.retain(|(k, _)| !key_is(k, key, windows));
+}
+
+/// 设置变量；Windows 上键不分大小写，沿用已有键的写法（`Path`）。
+fn set_var(env: &mut Vec<(OsString, OsString)>, key: &str, value: OsString, windows: bool) {
+    let name = env
+        .iter()
+        .find(|(k, _)| key_is(k, key, windows))
+        .map_or_else(|| OsString::from(key), |(k, _)| k.clone());
+    remove_var(env, key, windows);
+    env.push((name, value));
 }
 
 fn file_name(arg0: &OsString) -> String {
@@ -195,28 +248,48 @@ pub fn rewrite(
     env: &mut Vec<(OsString, OsString)>,
     it: &Integration,
 ) -> Vec<OsString> {
-    let sep = if cfg!(windows) { ";" } else { ":" };
-    let old_path = env
-        .iter()
-        .find(|(k, _)| k == "PATH")
-        .map(|(_, v)| v.clone());
-    let mut path = it.shim_dir.clone().into_os_string();
-    if let Some(old) = old_path.filter(|p| !p.is_empty()) {
-        path.push(sep);
-        path.push(old);
+    rewrite_for(argv, env, it, cfg!(windows))
+}
+
+fn rewrite_for(
+    argv: &[OsString],
+    env: &mut Vec<(OsString, OsString)>,
+    it: &Integration,
+    windows: bool,
+) -> Vec<OsString> {
+    // 从别的 Berth pane / agent 会话继承来的状态不往新 pane 传（否则那里的 claude 不再注入）。
+    for k in [
+        "BERTH_AGENT_HOOKED",
+        "BERTH_USER_ZDOTDIR",
+        "BERTH_BASH_LOGIN",
+    ] {
+        remove_var(env, k, windows);
     }
-    set(env, "PATH", path);
-    set(env, "BERTH_SHIM_DIR", it.shim_dir.clone().into_os_string());
-    set(env, "BERTH_CLI", it.berth.clone().into_os_string());
+    let sep = if windows { ';' } else { ':' };
+    let shim = it.shim_dir.to_string_lossy().into_owned();
+    let mut path = shim.clone();
+    if let Some(old) = get_var(env, "PATH", windows) {
+        for part in old.to_string_lossy().split(sep) {
+            if !part.is_empty() && part != shim {
+                path.push(sep);
+                path.push_str(part);
+            }
+        }
+    }
+    set_var(env, "PATH", path.into(), windows);
+    set_var(env, "BERTH_SHIM_DIR", shim.into(), windows);
+    set_var(env, "BERTH_CLI", it.berth.clone().into_os_string(), windows);
     let Some(arg0) = argv.first() else {
         return argv.to_vec();
     };
     match file_name(arg0).as_str() {
         "zsh" => {
-            if let Some((_, z)) = env.iter().find(|(k, _)| k == "ZDOTDIR").cloned() {
-                set(env, "BERTH_USER_ZDOTDIR", z);
+            let zsh_dir = it.zsh_dir.clone().into_os_string();
+            // 继承来的 ZDOTDIR 就是 Berth 的：当作用户没设。
+            if let Some(z) = get_var(env, "ZDOTDIR", windows).filter(|z| *z != zsh_dir) {
+                set_var(env, "BERTH_USER_ZDOTDIR", z, windows);
             }
-            set(env, "ZDOTDIR", it.zsh_dir.clone().into_os_string());
+            set_var(env, "ZDOTDIR", zsh_dir, windows);
             argv.to_vec()
         }
         "bash" => {
@@ -231,7 +304,7 @@ pub fn rewrite(
                 .iter()
                 .any(|a| matches!(a.to_str(), Some("-l" | "--login")))
             {
-                set(env, "BERTH_BASH_LOGIN", "1".into());
+                set_var(env, "BERTH_BASH_LOGIN", "1".into(), windows);
             }
             vec![
                 arg0.clone(),
@@ -295,6 +368,82 @@ mod tests {
             .modified()
             .unwrap();
         assert_eq!(before, after, "unchanged files are not rewritten");
+    }
+
+    #[test]
+    fn windows_path_key_is_case_insensitive() {
+        let d = tmp("winpath");
+        let it = sample(&d);
+        let mut env: Vec<(OsString, OsString)> = vec![("Path".into(), r"C:\Windows".into())];
+        rewrite_for(&["cmd.exe".into()], &mut env, &it, true);
+        let paths: Vec<_> = env
+            .iter()
+            .filter(|(k, _)| k.to_string_lossy().eq_ignore_ascii_case("path"))
+            .collect();
+        assert_eq!(paths.len(), 1, "{env:?}");
+        let v = paths[0].1.to_string_lossy();
+        assert!(v.starts_with(&*it.shim_dir.to_string_lossy()), "{v}");
+        assert!(v.ends_with(r";C:\Windows"), "{v}");
+    }
+
+    #[test]
+    fn script_names_its_shim_dir_and_marker() {
+        let d = tmp("marker");
+        let it = sample(&d);
+        let s = std::fs::read_to_string(it.shim_dir.join(script_name("claude"))).unwrap();
+        assert!(s.contains(SHIM_MARKER), "{s}");
+        assert!(s.contains("BERTH_SHIM_DIR"), "{s}");
+        assert!(s.contains(&*it.shim_dir.to_string_lossy()), "{s}");
+    }
+
+    #[test]
+    fn rewrite_drops_inherited_hook_state() {
+        let d = tmp("leak");
+        let it = sample(&d);
+        let shim = it.shim_dir.to_string_lossy().into_owned();
+        let mut env: Vec<(OsString, OsString)> = vec![
+            ("PATH".into(), format!("{shim}:/usr/bin").into()),
+            ("BERTH_AGENT_HOOKED".into(), "1".into()),
+            ("BERTH_USER_ZDOTDIR".into(), "/x".into()),
+            ("BERTH_BASH_LOGIN".into(), "1".into()),
+            ("ZDOTDIR".into(), it.zsh_dir.clone().into_os_string()),
+        ];
+        rewrite(&["/bin/zsh".into()], &mut env, &it);
+        assert_eq!(
+            get(&env, "PATH").unwrap().to_string_lossy(),
+            format!("{shim}:/usr/bin")
+        );
+        assert_eq!(get(&env, "BERTH_AGENT_HOOKED"), None);
+        assert_eq!(get(&env, "BERTH_BASH_LOGIN"), None);
+        // 继承来的 ZDOTDIR 就是 Berth 的：当作用户没设
+        assert_eq!(get(&env, "BERTH_USER_ZDOTDIR"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn script_falls_back_to_real_command_when_berth_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("gone");
+        let it = install(&d, std::path::Path::new("/nonexistent/berth")).unwrap();
+        let bin = d.join("realbin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let real = bin.join("claude");
+        std::fs::write(&real, "#!/bin/sh\necho REAL \"$@\"\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let o = std::process::Command::new(it.shim_dir.join("claude"))
+            .arg("--version")
+            .env_clear()
+            .env(
+                "PATH",
+                format!("{}:{}:/usr/bin:/bin", it.shim_dir.display(), bin.display()),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&o.stdout).trim(),
+            "REAL --version",
+            "{o:?}"
+        );
     }
 
     fn sample(d: &std::path::Path) -> Integration {

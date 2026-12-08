@@ -33,6 +33,8 @@ pub struct Env {
     pub hooked: bool,
     pub shim_dir: Option<PathBuf>,
     pub berth: PathBuf,
+    /// Codex 的配置文件（`$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`）。
+    pub codex_config: Option<PathBuf>,
 }
 
 impl Env {
@@ -49,6 +51,16 @@ impl Env {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_exe().ok())
                 .unwrap_or_else(|| PathBuf::from("berth")),
+            codex_config: std::env::var_os("CODEX_HOME")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME")
+                        .or_else(|| std::env::var_os("USERPROFILE"))
+                        .filter(|v| !v.is_empty())
+                        .map(|h| PathBuf::from(h).join(".codex"))
+                })
+                .map(|d| d.join("config.toml")),
         }
     }
 
@@ -105,6 +117,34 @@ fn merge(user: &OsStr, berth: &Value) -> Option<Value> {
     Some(merged)
 }
 
+/// 用户已经给 Codex 设了 `notify`（配置文件顶层，或命令行 `-c notify=…`）：不覆盖它。
+fn codex_has_notify(args: &[OsString], config: Option<&Path>) -> bool {
+    let is_notify = |s: &str| {
+        s.trim_start()
+            .strip_prefix("notify")
+            .is_some_and(|r| r.trim_start().starts_with('='))
+    };
+    let mut it = args.iter().map(|a| a.to_string_lossy());
+    while let Some(a) = it.next() {
+        if a == "-c" || a == "--config" {
+            if it.next().is_some_and(|v| is_notify(&v)) {
+                return true;
+            }
+        } else if let Some(v) = a.strip_prefix("--config=").or_else(|| a.strip_prefix("-c"))
+            && is_notify(v)
+        {
+            return true;
+        }
+    }
+    let Some(text) = config.and_then(|c| std::fs::read_to_string(c).ok()) else {
+        return false;
+    };
+    // 只看第一个 [段落] 之前的顶层键。
+    text.lines()
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .any(is_notify)
+}
+
 fn toml_string(p: &Path) -> String {
     let s = p.to_string_lossy();
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -154,6 +194,10 @@ pub fn plan(agent: &str, args: &[OsString], env: &Env) -> Plan {
                 write: None,
             }
         }
+        _ if codex_has_notify(args, env.codex_config.as_deref()) => {
+            // 用户自己的 notify 照常工作；这时 Codex 的状态靠 OSC 9 兜底（规格 5.1）。
+            Plan::Passthrough
+        }
         _ => {
             // Codex：只用 notify（不加 --enable hooks / --dangerously-bypass-hook-trust，规格 5.2）。
             let notify = format!(
@@ -185,7 +229,19 @@ fn is_executable(p: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// 在 `path`（PATH 的值）里找 `name`，跳过 shim 目录。
+/// 是 Berth 生成的包装脚本（含标记行，与 berthd::shims::SHIM_MARKER 一致）。
+fn is_berth_shim(p: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 512];
+    let Ok(n) = std::fs::File::open(p).and_then(|mut f| f.read(&mut head)) else {
+        return false;
+    };
+    String::from_utf8_lossy(&head[..n])
+        .lines()
+        .any(|l| matches!(l.trim(), "# berth-shim" | "rem berth-shim"))
+}
+
+/// 在 `path`（PATH 的值）里找 `name`，跳过 shim 目录与任何 Berth 的包装脚本（防止自己调用自己）。
 pub fn find_real(name: &str, path: &OsStr, shim_dir: Option<&Path>) -> Option<PathBuf> {
     for dir in std::env::split_paths(path) {
         if shim_dir.is_some_and(|s| same_dir(&dir, s)) {
@@ -194,7 +250,7 @@ pub fn find_real(name: &str, path: &OsStr, shim_dir: Option<&Path>) -> Option<Pa
         #[cfg(unix)]
         {
             let p = dir.join(name);
-            if is_executable(&p) {
+            if is_executable(&p) && !is_berth_shim(&p) {
                 return Some(p);
             }
         }
@@ -203,7 +259,7 @@ pub fn find_real(name: &str, path: &OsStr, shim_dir: Option<&Path>) -> Option<Pa
             let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
             for ext in exts.split(';').filter(|e| !e.is_empty()) {
                 let p = dir.join(format!("{name}{}", ext.to_ascii_lowercase()));
-                if p.is_file() {
+                if p.is_file() && !is_berth_shim(&p) {
                     return Some(p);
                 }
             }
