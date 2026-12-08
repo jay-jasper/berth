@@ -61,7 +61,7 @@ Codex 把整批查询一次发出、共等 250 ms，所以应答要快；超时�
 
 ## 4. agent 适配器与 hook 安装
 
-> **S2a 的实际做法**（S2 规格做法 A'，2026-12-08）：daemon 在数据目录生成 `shims/claude`、`shims/codex`（一行脚本，调用 `berth shim <agent> -- "$@"`）、`hooks/claude-settings.json`、`shell/zsh/.zshenv`、`shell/bash/rc`；新建 pane 时 `PATH` 前置 shim 目录，zsh 用 `ZDOTDIR` 先加载用户的 `.zshenv` 再在每次提示符前把 shim 目录挪回最前面，交互式 bash 改成 `--rcfile`（加载用户的 rc 后同样处理），所以用户 rc 里的 `export PATH="$HOME/.local/bin:$PATH"` 不会绕过它。`berth shim` 找真命令（跳过 shim 目录）、给 Claude Code 加 `--settings`（用户自己的 `--settings` 合并进去，用户的 hook 在前）、给 Codex 只加 `-c notify=[…]`（不加 `--enable hooks --dangerously-bypass-hook-trust`）；`BERTH_NO_HOOKS` 关掉、`BERTH_AGENT_HOOKED` 防止嵌套会话重复注入、非会话子命令不注入。hook 都是 `berth hook <事件> --agent <agent>`，失败一律退出 0。不写用户的任何文件（`berth skill install` 由用户执行时除外）。
+> **S2a 的实际做法**（S2 规格做法 A'，2026-12-08）：daemon 在数据目录生成 `shims/claude`、`shims/codex`（一行脚本，调用 `berth shim <agent> -- "$@"`）、`hooks/claude-settings.json`、`shell/zsh/.zshenv`、`shell/bash/rc`；新建 pane 时 `PATH` 前置 shim 目录，zsh 用 `ZDOTDIR` 先加载用户的 `.zshenv` 再在每次提示符前把 shim 目录挪回最前面，交互式 bash 改成 `--rcfile`（加载用户的 rc 后同样处理），所以用户 rc 里的 `export PATH="$HOME/.local/bin:$PATH"` 不会绕过它。`berth shim` 找真命令（跳过 shim 目录）、给 Claude Code 加 `--settings`（用户自己的 `--settings` 合并进去，用户的 hook 在前）、给 Codex 只加 `-c notify=[…]`（不加 `--enable hooks --dangerously-bypass-hook-trust`）；`BERTH_NO_HOOKS` 关掉、`BERTH_AGENT_HOOKED` 防止嵌套会话重复注入、非会话子命令不注入。hook 都是 `berth hook <事件> --agent <agent>`，失败一律退出 0；S2b 起 `PermissionRequest` 与 `PreToolUse` 的加 `--wait`（Feed，hook 条目 `timeout: 150`）。不写用户的任何文件（`berth skill install` 由用户执行时除外）。
 
 每个 agent 对应 daemon 里的一个**适配器**，负责：hook 安装与卸载、事件映射（到状态、回合边界、Feed 请求）、Feed 决定的输出格式、session id 提取与原生 resume argv 生成、屏幕规则文件、版本跟踪。
 
