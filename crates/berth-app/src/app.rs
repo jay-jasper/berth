@@ -107,6 +107,8 @@ pub struct App {
     snapshot: RefCell<Option<Snapshot>>,
     /// 每个打开的窗口的画布状态。
     canvases: RefCell<HashMap<WindowId, CanvasState>>,
+    /// 收件箱面板打开着的窗口（S2b）。
+    inbox_open: RefCell<std::collections::HashSet<WindowId>>,
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
@@ -260,6 +262,13 @@ impl App {
             set_sidebar(
                 handle(*w),
                 sidebar::rows(&model, *w),
+                (
+                    sidebar::inbox_title(&model),
+                    self.inbox_open
+                        .borrow()
+                        .contains(w)
+                        .then(|| sidebar::inbox_rows(&model)),
+                ),
                 sidebar::status_line(&model, *w),
                 sidebar::footer(model.conn()),
             );
@@ -317,6 +326,19 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::PopupClosed => self.focus_canvas(w),
+            SidebarAction::ToggleInbox => {
+                {
+                    let mut open = self.inbox_open.borrow_mut();
+                    if !open.remove(&w) {
+                        open.insert(w);
+                    }
+                }
+                self.update_sidebar();
+            }
+            SidebarAction::OpenItem(id) => {
+                self.apply(Event::OpenInboxItem { window: w, id });
+                self.focus_canvas(w);
+            }
         }
     }
 
@@ -384,6 +406,7 @@ impl App {
     fn window_closed(self: &Rc<App>, w: WindowId) {
         self.shell.unmount_canvas(handle(w), slot(w));
         self.canvases.borrow_mut().remove(&w);
+        self.inbox_open.borrow_mut().remove(&w);
         if self.current.get() == w {
             self.current.set(MAIN);
         }
@@ -780,6 +803,7 @@ pub fn setup(shell: &NshShellHost) {
         generation: Cell::new(0),
         snapshot: RefCell::new(None),
         canvases: RefCell::new(HashMap::new()),
+        inbox_open: RefCell::new(std::collections::HashSet::new()),
         current: Cell::new(MAIN),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
