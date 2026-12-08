@@ -28,6 +28,19 @@ pub enum Cmd {
         #[arg(long, default_value = "^\\")]
         detach_key: String,
     },
+    /// agent 的 hook 调用：上报事件（从 stdin 或最后一个参数读事件 JSON）；总是成功
+    Hook {
+        event: String,
+        #[arg(long)]
+        agent: String,
+        /// 事件 JSON（Codex 的 notify 这样传）；没有就读 stdin
+        payload: Option<String>,
+    },
+    /// 收件箱：标记已读 / 未读
+    Inbox {
+        #[command(subcommand)]
+        action: InboxCmd,
+    },
     /// Berth 的 pane 里 agent 包装脚本调用的入口（S2a；不直接使用）
     #[command(hide = true)]
     Shim {
@@ -103,4 +116,12 @@ pub enum PaneCmd {
     },
     /// 改变 pane 尺寸
     Resize { pane: String, size: String },
+}
+
+#[derive(Subcommand)]
+pub enum InboxCmd {
+    /// 标为已读
+    Read { pane: String },
+    /// 标为未读（回退一轮）
+    Unread { pane: String },
 }

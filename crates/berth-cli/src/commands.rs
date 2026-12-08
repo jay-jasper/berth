@@ -8,9 +8,12 @@ use berth_client::client::{Client, ClientError};
 use berth_client::paths::Paths;
 use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
-use term_proto::msg::{ClientKind, ClosePane, EnvVar, NewPane, Reason, pane_input};
+use term_proto::msg::{
+    AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, PaneStatus,
+    Reason, StatusSource, pane_input,
+};
 
-use crate::cli::{Cmd, DaemonCmd, PaneCmd};
+use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd};
 use crate::tty;
 use berth_client::launch;
 
@@ -251,6 +254,57 @@ fn os_bytes(s: OsString) -> Vec<u8> {
     }
 }
 
+fn state_name(s: &PaneStatus) -> &'static str {
+    match AgentState::try_from(s.state).unwrap_or(AgentState::None) {
+        AgentState::None => "none",
+        AgentState::Idle => "idle",
+        AgentState::Working => "working",
+        AgentState::Done => "done",
+        AgentState::Blocked => "blocked",
+        AgentState::Error => "error",
+    }
+}
+
+fn kind_name(s: &PaneStatus) -> Option<&'static str> {
+    match AgentBlockedKind::try_from(s.kind).unwrap_or(AgentBlockedKind::Unspecified) {
+        AgentBlockedKind::Unspecified => None,
+        AgentBlockedKind::Permission => Some("permission"),
+        AgentBlockedKind::Question => Some("question"),
+        AgentBlockedKind::Auth => Some("auth"),
+    }
+}
+
+/// `berth ls --json` 里每个 pane 的 `status`。
+fn status_json(s: &PaneStatus) -> serde_json::Value {
+    let source = match StatusSource::try_from(s.source).unwrap_or(StatusSource::Unknown) {
+        StatusSource::Unknown => "unknown",
+        StatusSource::Hook => "hook",
+        StatusSource::Osc7501 => "osc7501",
+        StatusSource::Osc9 => "osc9",
+    };
+    serde_json::json!({
+        "state": state_name(s), "kind": kind_name(s), "msg": s.msg, "app": s.app,
+        "source": source, "turn": s.turn, "seen_turn": s.seen_turn,
+        "unread": s.turn > s.seen_turn,
+    })
+}
+
+/// 人读的状态列：`working`、`blocked:permission`、`done •`（未读）。
+fn agent_text(s: &PaneStatus) -> String {
+    if s.state == AgentState::None as i32 {
+        return String::new();
+    }
+    let mut t = state_name(s).to_string();
+    if let Some(k) = kind_name(s) {
+        t.push(':');
+        t.push_str(k);
+    }
+    if s.turn > s.seen_turn {
+        t.push_str(" •");
+    }
+    t
+}
+
 fn status_text(p: &term_proto::msg::PaneState) -> String {
     if p.alive {
         "alive".into()
@@ -275,6 +329,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
                             "id": p.id, "alive": p.alive, "exit_code": p.exit_code,
                             "cols": p.cols, "rows": p.rows, "attached": p.attached,
                             "argv": p.argv, "cwd": p.cwd, "title": p.title,
+                            "status": p.status.as_ref().map(status_json),
                         })
                     })
                     .collect();
@@ -282,9 +337,10 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             } else {
                 for p in panes {
                     println!(
-                        "{}  {}  {}x{}  {}  {}",
+                        "{}  {}  {}  {}x{}  {}  {}",
                         p.id,
                         status_text(p),
+                        p.status.as_ref().map(agent_text).unwrap_or_default(),
                         p.cols,
                         p.rows,
                         if p.attached { "attached" } else { "-" },
@@ -296,7 +352,16 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         }
         Cmd::Pane { action } => pane(action, paths),
         Cmd::Daemon { action } => daemon(action, paths),
-        Cmd::Shim { .. } => unreachable!("handled in main"),
+        Cmd::Shim { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Inbox { action } => {
+            let (pane, unseen) = match action {
+                InboxCmd::Read { pane } => (pane, false),
+                InboxCmd::Unread { pane } => (pane, true),
+            };
+            let mut c = connect(paths)?;
+            reply(c.command(Command::MarkSeen(MarkSeen { pane, unseen }))?)?;
+            Ok(())
+        }
         Cmd::Attach { .. } => unreachable!("handled in main"),
     }
 }
