@@ -15,6 +15,9 @@ berth-session = { path = "../berth-session" }
 env_logger.workspace = true
 log.workspace = true
 term-core = { path = "../term-core" }
+term-proto = { path = "../term-proto" }
+berth-client = { path = "../berth-client" }
+berth-ui-model = { path = "../berth-ui-model" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
@@ -33,3 +36,5 @@ berth-font-fontconfig = { path = "../berth-font-fontconfig" }
 
 [dev-dependencies]
 png.workspace = true
+berthd = { path = "../berthd" }
+tokio.workspace = true
