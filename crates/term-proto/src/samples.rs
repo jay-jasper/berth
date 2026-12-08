@@ -283,6 +283,20 @@ fn variant(f: &Frame) -> usize {
 const VARIANTS: usize = 22;
 
 /// S1 计划 2 追加的样本（v1 之后的新增）。
+fn attention_item() -> AttentionItem {
+    AttentionItem {
+        id: 1,
+        pane: s("p1"),
+        kind: AttentionKind::TurnDone as i32,
+        title: s("t"),
+        body: s("b"),
+        origin: AttentionOrigin::Hook as i32,
+        created_unix_ms: 5,
+        read: true,
+        turn: 2,
+    }
+}
+
 fn after_v1() -> Vec<(&'static str, Frame)> {
     // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
     vec![
@@ -369,6 +383,45 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 unseen: true,
             })),
+        ),
+        // S2b 计划 1：收件箱。
+        (
+            "Command.MarkRead",
+            command(command_envelope::Command::MarkRead(MarkRead {
+                ids: vec![3, 4],
+                unread: true,
+            })),
+        ),
+        (
+            "Command.Notify",
+            command(command_envelope::Command::Notify(Notify {
+                pane: s("p1"),
+                title: s("t"),
+                body: s("b"),
+            })),
+        ),
+        (
+            "Snapshot.attention",
+            Frame::Snapshot(Snapshot {
+                instance: s("i"),
+                epoch: 1,
+                panes: vec![],
+                attention: vec![attention_item()],
+            }),
+        ),
+        (
+            "StatePatch.attention",
+            Frame::StatePatch(StatePatch {
+                epoch: 2,
+                ops: vec![
+                    StateOp {
+                        op: Some(state_op::Op::UpsertAttention(attention_item())),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::RemoveAttention(RemoveAttention { id: 1 })),
+                    },
+                ],
+            }),
         ),
         (
             "CommandReply.Ack.output",
