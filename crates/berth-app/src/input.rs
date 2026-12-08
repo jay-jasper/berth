@@ -150,9 +150,15 @@ mod proto_tests {
             fields(&key(KeyCode::F(5), Mods::default(), None)),
             (NamedKey::F, 0, 5, false, false, false)
         );
+        // macOS 默认 option_as_alt：Option 组合用键位字符；其他平台用输入的文字。
+        let alt_b = if cfg!(target_os = "macos") {
+            'b'
+        } else {
+            '∫'
+        };
         assert_eq!(
             fields(&key(KeyCode::Char('b'), alt, Some("∫"))),
-            (NamedKey::Char, 'b' as u32, 0, false, true, false)
+            (NamedKey::Char, alt_b as u32, 0, false, true, false)
         );
         assert_eq!(
             fields(&key(KeyCode::Tab, shift, None)),
