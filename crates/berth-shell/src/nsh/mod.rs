@@ -31,6 +31,8 @@ use crate::types::{
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
+mod uiqueue;
+#[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(target_os = "windows")]
 mod windows;

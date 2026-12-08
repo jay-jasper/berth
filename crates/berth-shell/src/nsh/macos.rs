@@ -17,7 +17,11 @@ use super::{BerthRoot, SURFACE_COMPONENT};
 use crate::registry::{ContainerId, SlotContainer};
 use crate::types::{NativeView, WindowSpec};
 
+/// 主 run loop 上的高优先级队列（S1b 规格 5.5）：`post_ui` 的主路径。
+static MAIN_QUEUE: std::sync::OnceLock<super::uiqueue::UiQueue> = std::sync::OnceLock::new();
+
 pub(super) fn run(spec: &WindowSpec) -> ExitCode {
+    MAIN_QUEUE.get_or_init(|| super::uiqueue::UiQueue::new(super::uiqueue::RunLoop::main()));
     set_components(register);
     run_app(
         AppSource::Rust(Root::of::<BerthRoot>()),
@@ -30,8 +34,13 @@ pub(super) fn run(spec: &WindowSpec) -> ExitCode {
     )
 }
 
+/// 回主线程：走主 run loop 上的高优先级 source（`run` 之前没有它时退回主派发队列）。
+/// 主派发队列在 run loop 的一轮里排在输入事件之后处理，按键回显的尾部延迟就在这里。
 pub(super) fn post_ui(f: Box<dyn FnOnce() + Send>) {
-    dispatch2::DispatchQueue::main().exec_async(f);
+    match MAIN_QUEUE.get() {
+        Some(q) => q.post(f),
+        None => dispatch2::DispatchQueue::main().exec_async(f),
+    }
 }
 
 fn register(components: &Components) {
