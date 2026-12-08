@@ -176,3 +176,295 @@ fn stale_out_seq_from_patch_does_not_lower_it() {
     assert_eq!(m.panes()[1].out_seq, 7);
     assert!(m.is_unread(1, "p2"));
 }
+
+// ---- Task 4：订阅、屏幕、尺寸、输入、新建关闭、重连 ----
+
+use berth_ui_model::model::ScreenFrameIn;
+use std::time::Duration;
+use term_proto::frame_msg::Frame;
+use term_proto::msg::{
+    GridSize, KeyInput, ScreenDelta, ScreenSnapshot, command_envelope, pane_input,
+};
+
+fn sent(fx: &[Effect]) -> Vec<Frame> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::Send(f) => Some(f.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn subs_where(fx: &[Effect], unsubscribe: bool) -> Vec<String> {
+    sent(fx)
+        .into_iter()
+        .filter_map(|f| match f {
+            Frame::Subscribe(s) if s.unsubscribe == unsubscribe => Some(s.pane),
+            _ => None,
+        })
+        .collect()
+}
+
+fn subs(fx: &[Effect]) -> Vec<String> {
+    subs_where(fx, false)
+}
+
+fn unsubs(fx: &[Effect]) -> Vec<String> {
+    subs_where(fx, true)
+}
+
+fn resizes(fx: &[Effect]) -> Vec<(String, u32, u32)> {
+    sent(fx)
+        .into_iter()
+        .filter_map(|f| match f {
+            Frame::PaneResize(r) => Some((r.pane, r.cols, r.rows)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn inputs(fx: &[Effect]) -> Vec<(String, pane_input::Event)> {
+    sent(fx)
+        .into_iter()
+        .filter_map(|f| match f {
+            Frame::PaneInput(i) => Some((i.pane, i.event?)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn screen_snap(pane: &str, seq: u64) -> Event {
+    Event::Screen(ScreenFrameIn::Snapshot(ScreenSnapshot {
+        pane: pane.into(),
+        seq,
+        size: Some(GridSize { cols: 80, rows: 24 }),
+        ..Default::default()
+    }))
+}
+
+fn screen_delta(pane: &str, seq: u64) -> Event {
+    Event::Screen(ScreenFrameIn::Delta(ScreenDelta {
+        pane: pane.into(),
+        seq,
+        size: Some(GridSize { cols: 80, rows: 24 }),
+        ops: vec![],
+    }))
+}
+
+#[test]
+fn selecting_subscribes_and_resizes_to_the_canvas() {
+    let mut m = connected(&["p1", "p2"]);
+    let fx = m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 100,
+        rows: 30,
+    });
+    assert_eq!(subs(&fx), ["p1"]);
+    assert_eq!(resizes(&fx), [("p1".to_string(), 100, 30)]);
+    let fx = m.handle(Event::Select {
+        window: 1,
+        pane: "p2".into(),
+    });
+    assert_eq!(subs(&fx), ["p2"]);
+    assert_eq!(unsubs(&fx), ["p1"]);
+    assert_eq!(resizes(&fx), [("p2".to_string(), 100, 30)]);
+}
+
+#[test]
+fn subscription_is_refcounted_across_windows() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    let fx = open(&mut m, 2);
+    assert!(subs(&fx).is_empty()); // 已经订阅过
+    let fx = m.handle(Event::WindowClosed(2));
+    assert!(unsubs(&fx).is_empty());
+    let fx = m.handle(Event::WindowClosed(1));
+    assert_eq!(unsubs(&fx), ["p1"]);
+}
+
+#[test]
+fn only_the_focused_window_resizes() {
+    let mut m = connected(&["p1"]);
+    m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 80,
+        rows: 24,
+    });
+    m.handle(Event::WindowOpened {
+        window: 2,
+        cols: 120,
+        rows: 40,
+    }); // 窗口 2 有焦点
+    let fx = m.handle(Event::CanvasResized {
+        window: 1,
+        cols: 90,
+        rows: 20,
+    });
+    assert!(resizes(&fx).is_empty());
+    let fx = m.handle(Event::WindowFocused(1));
+    assert_eq!(resizes(&fx), [("p1".to_string(), 90, 20)]);
+    let fx = m.handle(Event::CanvasResized {
+        window: 1,
+        cols: 91,
+        rows: 21,
+    });
+    assert_eq!(resizes(&fx), [("p1".to_string(), 91, 21)]);
+}
+
+#[test]
+fn screen_frames_reach_the_mirror_and_gaps_resubscribe() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    assert!(m.grid(1).is_none());
+    let fx = m.handle(screen_snap("p1", 0));
+    assert!(m.grid(1).is_some());
+    assert!(fx.contains(&Effect::RedrawCanvas(1)));
+    assert!(subs(&m.handle(screen_delta("p1", 1))).is_empty());
+    let fx = m.handle(screen_delta("p1", 5));
+    assert_eq!(subs(&fx), ["p1"]);
+}
+
+#[test]
+fn removed_pane_is_deselected_and_unsubscribed() {
+    let mut m = connected(&["p1", "p2"]);
+    open(&mut m, 1); // 显示 p1
+    let fx = m.handle(Event::Patch(remove("p1")));
+    assert_eq!(m.selected(1), Some("p2"));
+    assert_eq!(subs(&fx), ["p2"]);
+    assert!(unsubs(&fx).is_empty()); // pane 已不在，不发退订
+}
+
+#[test]
+fn input_goes_to_the_selected_live_pane() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    let key = KeyInput {
+        ch: 'a' as u32,
+        ..Default::default()
+    };
+    let fx = m.handle(Event::Key {
+        window: 1,
+        key: key.clone(),
+    });
+    assert_eq!(
+        inputs(&fx),
+        [("p1".to_string(), pane_input::Event::Key(key))]
+    );
+    let fx = m.handle(Event::Paste {
+        window: 1,
+        text: "multi\nline".into(),
+    });
+    assert_eq!(
+        inputs(&fx),
+        [(
+            "p1".to_string(),
+            pane_input::Event::Paste("multi\nline".into())
+        )]
+    );
+    let mut dead = pane("p1", 0, 1000);
+    dead.alive = false;
+    dead.exit_code = Some(0);
+    m.handle(Event::Patch(StatePatch {
+        epoch: 9,
+        ops: vec![StateOp {
+            op: Some(state_op::Op::UpsertPane(dead)),
+        }],
+    }));
+    let fx = m.handle(Event::Text {
+        window: 1,
+        text: "x".into(),
+    });
+    assert!(inputs(&fx).is_empty());
+}
+
+#[test]
+fn input_while_disconnected_is_dropped() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    m.handle(Event::Disconnected);
+    let fx = m.handle(Event::Text {
+        window: 1,
+        text: "x".into(),
+    });
+    assert!(sent(&fx).is_empty());
+}
+
+#[test]
+fn new_pane_uses_canvas_size_and_ack_selects_it() {
+    let mut m = connected(&["p1"]);
+    m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 100,
+        rows: 30,
+    });
+    let fx = m.handle(Event::NewPane {
+        window: 1,
+        argv: vec!["zsh".into()],
+        cwd: "/tmp".into(),
+    });
+    let (cmd_id, cmd) = sent(&fx)
+        .into_iter()
+        .find_map(|f| match f {
+            Frame::Command(c) => Some((c.cmd_id, c.command?)),
+            _ => None,
+        })
+        .unwrap();
+    let command_envelope::Command::NewPane(np) = cmd else {
+        panic!("expected NewPane");
+    };
+    assert_eq!(
+        (np.cols, np.rows, np.argv),
+        (100, 30, vec!["zsh".to_string()])
+    );
+    m.handle(Event::Patch(upsert("p9")));
+    m.handle(Event::CommandAck {
+        cmd_id,
+        pane: "p9".into(),
+    });
+    assert_eq!(m.selected(1), Some("p9"));
+}
+
+#[test]
+fn close_pane_sends_the_command() {
+    let mut m = connected(&["p1"]);
+    let fx = m.handle(Event::ClosePane("p1".into()));
+    assert!(sent(&fx).iter().any(|f| matches!(f,
+        Frame::Command(c) if matches!(&c.command, Some(command_envelope::Command::ClosePane(p)) if p.pane == "p1"))));
+}
+
+#[test]
+fn disconnect_backs_off_and_caps_at_two_seconds() {
+    let mut m = connected(&["p1"]);
+    let after = |fx: Vec<Effect>| {
+        fx.into_iter()
+            .find_map(|e| match e {
+                Effect::Reconnect { after } => Some(after.as_millis()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(after(m.handle(Event::Disconnected)), 100);
+    let got: Vec<u128> = (0..6)
+        .map(|_| after(m.handle(Event::ReconnectFailed)))
+        .collect();
+    assert_eq!(got, [200, 400, 800, 1600, 2000, 2000]);
+    // 连上之后退避从头开始
+    m.handle(Event::Connected(snap(&[("p1", 0)])));
+    assert_eq!(after(m.handle(Event::Disconnected)), 100);
+    let _ = Duration::ZERO;
+}
+
+#[test]
+fn reconnect_resubscribes_and_drops_stale_mirrors() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    m.handle(screen_snap("p1", 0));
+    m.handle(screen_delta("p1", 1));
+    m.handle(Event::Disconnected);
+    let fx = m.handle(Event::Connected(snap(&[("p1", 0)])));
+    assert_eq!(subs(&fx), ["p1"]);
+    // 新流上的增量（旧镜像会把 seq 2 接上）→ 必须要快照
+    let fx = m.handle(screen_delta("p1", 2));
+    assert_eq!(subs(&fx), ["p1"]);
+    assert!(m.grid(1).is_none());
+}
