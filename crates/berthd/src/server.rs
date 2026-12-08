@@ -88,6 +88,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         next_generation: 0,
         pending_recs: HashMap::new(),
         slow: std::cell::RefCell::new(Vec::new()),
+        peer_pids: HashMap::new(),
     };
     // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
     let daemon = tokio::task::spawn_blocking(move || {
@@ -137,6 +138,15 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
 }
 
 async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
+    // 对端 pid：hook 靠它归属到 pane（S2 规格 5.3）。
+    let peer_pid = {
+        use interprocess::local_socket::traits::StreamCommon as _;
+        stream
+            .peer_creds()
+            .ok()
+            .and_then(|c| c.pid())
+            .and_then(|p| u32::try_from(p).ok())
+    };
     // `&Stream` 同时实现 AsyncRead 与 AsyncWrite：读写两个任务共享同一个连接。
     let stream = std::sync::Arc::new(stream);
     let wr = stream.clone();
@@ -201,6 +211,7 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
                     conn,
                     hello,
                     out: o,
+                    peer_pid,
                 },
                 (Some(_), other) => {
                     log::warn!("conn {conn}: expected Hello, got {:?}", other.kind());

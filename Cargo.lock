@@ -359,6 +359,7 @@ dependencies = [
  "berth-session",
  "env_logger",
  "interprocess",
+ "libc",
  "log",
  "rusqlite",
  "serde_json",
@@ -366,6 +367,7 @@ dependencies = [
  "term-proto",
  "thiserror",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

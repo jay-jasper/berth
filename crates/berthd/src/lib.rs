@@ -5,6 +5,7 @@ mod daemon;
 pub mod holder_exe;
 pub mod lock;
 pub mod pane;
+pub mod procs;
 pub mod recover;
 pub mod screen;
 pub mod server;
