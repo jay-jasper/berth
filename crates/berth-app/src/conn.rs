@@ -137,6 +137,7 @@ mod tests {
                 cmd_id: 4,
                 epoch: 1,
                 pane: "p".into(),
+                output: String::new(),
             })),
         });
         assert_eq!(

@@ -38,6 +38,7 @@ fn pane_state() -> PaneState {
         alive: true,
         // S1b 新增；v1 样本保持 0（不编码），黄金字节不变。
         out_seq: 0,
+        status: None,
     }
 }
 
@@ -133,6 +134,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
                     cmd_id: 7,
                     epoch: 42,
                     pane: s("p2"),
+                    // S2a 新增；v1 样本为空（不编码）。
+                    output: String::new(),
                 })),
             }),
         ),
@@ -349,6 +352,54 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "PaneInput.Paste",
             input(pane_input::Event::Paste(s("pasted"))),
+        ),
+        // S2a 计划 1：agent 状态。
+        (
+            "Command.Hook",
+            command(command_envelope::Command::Hook(Hook {
+                agent: s("claude"),
+                event: s("Stop"),
+                payload: s("{}"),
+            })),
+        ),
+        (
+            "Command.MarkSeen",
+            command(command_envelope::Command::MarkSeen(MarkSeen {
+                pane: s("p1"),
+                unseen: true,
+            })),
+        ),
+        (
+            "CommandReply.Ack.output",
+            Frame::CommandReply(CommandReply {
+                reply: Some(command_reply::Reply::Ack(Ack {
+                    cmd_id: 3,
+                    epoch: 4,
+                    pane: s("p1"),
+                    output: s("context"),
+                })),
+            }),
+        ),
+        (
+            "Snapshot.status",
+            Frame::Snapshot(Snapshot {
+                instance: s("inst"),
+                epoch: 6,
+                panes: vec![PaneState {
+                    status: Some(PaneStatus {
+                        state: AgentState::Blocked as i32,
+                        kind: AgentBlockedKind::Permission as i32,
+                        msg: s("Bash: rm"),
+                        app: s("claude-code"),
+                        source: StatusSource::Hook as i32,
+                        turn: 3,
+                        seen_turn: 2,
+                        updated_unix_ms: 1_796_000_000_000,
+                        progress: 40,
+                    }),
+                    ..pane_state()
+                }],
+            }),
         ),
         (
             "Snapshot.out_seq",

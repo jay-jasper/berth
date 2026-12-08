@@ -176,7 +176,10 @@ pub struct CommandEnvelope {
     #[prost(uint64, tag = "2")]
     pub base_epoch: u64,
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
-    #[prost(oneof = "command_envelope::Command", tags = "10, 11, 12, 13, 14")]
+    #[prost(
+        oneof = "command_envelope::Command",
+        tags = "10, 11, 12, 13, 14, 15, 16"
+    )]
     pub command: Option<command_envelope::Command>,
 }
 
@@ -193,6 +196,12 @@ pub mod command_envelope {
         ClaimSizeOwner(super::ClaimSizeOwner),
         #[prost(message, tag = "14")]
         StopDaemon(super::StopDaemon),
+        /// agent 的 hook 事件（`berth hook`，S2a）。daemon 按连接的对端 pid 归属 pane。
+        #[prost(message, tag = "15")]
+        Hook(super::Hook),
+        /// 用户看过了 / 标为未读（S2a）。
+        #[prost(message, tag = "16")]
+        MarkSeen(super::MarkSeen),
     }
 }
 
@@ -205,6 +214,9 @@ pub struct Ack {
     /// `NewPane` 的新 pane id。
     #[prost(string, tag = "3")]
     pub pane: String,
+    /// `Hook` 要写到 hook 的 stdout 的内容（其余命令为空，S2a）。
+    #[prost(string, tag = "4")]
+    pub output: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -265,6 +277,9 @@ pub struct PaneState {
     /// 客户端取见过的最大值。
     #[prost(uint64, tag = "12")]
     pub out_seq: u64,
+    /// agent 状态（S2a；没有 agent 时为 None）。
+    #[prost(message, optional, tag = "13")]
+    pub status: Option<PaneStatus>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -291,6 +306,8 @@ pub struct StateOp {
 }
 
 pub mod state_op {
+    // PaneState 比 RemovePane 大得多；补丁里装箱只多一次分配，不值得为它改 prost 的 oneof。
+    #[allow(clippy::large_enum_variant)]
     #[derive(Clone, PartialEq, prost::Oneof)]
     pub enum Op {
         #[prost(message, tag = "1")]
@@ -632,4 +649,81 @@ pub struct PaneActivity {
     pub pane: String,
     #[prost(uint64, tag = "2")]
     pub out_seq: u64,
+}
+
+// ---- agent 状态（S2a，ADR-0011、docs/16 第 1 节） ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum AgentState {
+    None = 0,
+    Idle = 1,
+    Working = 2,
+    Done = 3,
+    Blocked = 4,
+    Error = 5,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum AgentBlockedKind {
+    Unspecified = 0,
+    Permission = 1,
+    Question = 2,
+    Auth = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum StatusSource {
+    Unknown = 0,
+    Hook = 1,
+    Osc7501 = 2,
+    Osc9 = 3,
+}
+
+/// 一个 pane 的 agent 状态（易失，不落盘）。未读 = `turn > seen_turn`。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PaneStatus {
+    #[prost(enumeration = "AgentState", tag = "1")]
+    pub state: i32,
+    #[prost(enumeration = "AgentBlockedKind", tag = "2")]
+    pub kind: i32,
+    #[prost(string, tag = "3")]
+    pub msg: String,
+    #[prost(string, tag = "4")]
+    pub app: String,
+    #[prost(enumeration = "StatusSource", tag = "5")]
+    pub source: i32,
+    /// 每离开一次 Working（进入 Done / Blocked / Error）加一。
+    #[prost(uint64, tag = "6")]
+    pub turn: u64,
+    #[prost(uint64, tag = "7")]
+    pub seen_turn: u64,
+    #[prost(uint64, tag = "8")]
+    pub updated_unix_ms: u64,
+    /// 0–100；101 表示没有进度。
+    #[prost(uint32, tag = "9")]
+    pub progress: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Hook {
+    /// "claude"、"codex"。
+    #[prost(string, tag = "1")]
+    pub agent: String,
+    #[prost(string, tag = "2")]
+    pub event: String,
+    /// agent 给 hook 的事件 JSON（原样）。
+    #[prost(string, tag = "3")]
+    pub payload: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct MarkSeen {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// true：标为未读（`seen_turn` 回退一格）。
+    #[prost(bool, tag = "2")]
+    pub unseen: bool,
 }
