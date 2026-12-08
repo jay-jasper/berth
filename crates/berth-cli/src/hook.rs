@@ -13,6 +13,8 @@ use term_proto::msg::{ClientKind, Hook};
 
 /// 整个 hook 调用的时间上限。
 const TOTAL: Duration = Duration::from_secs(2);
+/// `--wait`（Feed）的上限：daemon 120 秒交还，留点余量；Claude 那边的 hook 超时是 150 秒。
+const TOTAL_WAIT: Duration = Duration::from_secs(140);
 /// payload 最多读这么多（与 daemon 一侧的上限一致）。
 const MAX_PAYLOAD: u64 = 4 * 1024 * 1024;
 
@@ -28,7 +30,13 @@ fn read_stdin() -> String {
 }
 
 /// 上报并返回要写到 stdout 的内容；任何失败都返回空串。
-fn report(paths: &Paths, event: String, agent: String, payload: Option<String>) -> String {
+fn report(
+    paths: &Paths,
+    event: String,
+    agent: String,
+    payload: Option<String>,
+    wait: bool,
+) -> String {
     let payload = payload.unwrap_or_else(read_stdin);
     // 没有事件数据（stdin 为空）也是一个事件：当作空对象。
     let payload = if payload.trim().is_empty() {
@@ -41,7 +49,7 @@ fn report(paths: &Paths, event: String, agent: String, payload: Option<String>) 
         return String::new();
     };
     match c.command(Command::Hook(Hook {
-        wait: false,
+        wait,
         agent,
         event,
         payload,
@@ -55,13 +63,13 @@ fn report(paths: &Paths, event: String, agent: String, payload: Option<String>) 
 }
 
 /// 在后台线程里上报，最多等 `TOTAL`；超时就当什么都没发生。
-pub fn run(paths: &Paths, event: String, agent: String, payload: Option<String>) {
+pub fn run(paths: &Paths, event: String, agent: String, payload: Option<String>, wait: bool) {
     let (tx, rx) = channel();
     let paths = paths.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(report(&paths, event, agent, payload));
+        let _ = tx.send(report(&paths, event, agent, payload, wait));
     });
-    if let Ok(out) = rx.recv_timeout(TOTAL)
+    if let Ok(out) = rx.recv_timeout(if wait { TOTAL_WAIT } else { TOTAL })
         && !out.is_empty()
     {
         println!("{out}");

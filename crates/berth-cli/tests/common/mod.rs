@@ -98,10 +98,16 @@ pub struct Daemon {
 }
 
 pub fn start_daemon(name: &str) -> Daemon {
+    start_daemon_with(name, &[])
+}
+
+/// 带额外环境变量启动 daemon（测试用的调节项，如 `BERTH_FEED_TIMEOUT_MS`）。
+pub fn start_daemon_with(name: &str, extra: &[(&str, &str)]) -> Daemon {
     let p = paths(name);
     let child = Command::new(berthd_exe())
         .arg("--foreground")
         .envs(envs(&p))
+        .envs(extra.iter().copied())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);

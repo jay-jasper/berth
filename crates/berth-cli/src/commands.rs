@@ -82,7 +82,7 @@ impl From<ClientError> for Fail {
     }
 }
 
-fn reply(r: term_proto::msg::CommandReply) -> Result<String, Fail> {
+pub fn reply(r: term_proto::msg::CommandReply) -> Result<String, Fail> {
     match r.reply {
         Some(Reply::Ack(a)) => Ok(a.pane),
         Some(Reply::Rejected(x)) => Err(ClientError::Rejected {
@@ -379,6 +379,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             json,
             follow,
         } => crate::inbox::list(paths, unread, json, follow),
+        Cmd::Feed { action } => crate::feed::run(action, paths),
         Cmd::Notify { pane, title, body } => {
             let pane = pane
                 .or_else(|| std::env::var("BERTH_PANE_ID").ok())

@@ -79,6 +79,12 @@ pub fn item_line(i: &AttentionItem) -> String {
 
 pub fn list(paths: &Paths, unread: bool, json: bool, follow: bool) -> Result<(), Fail> {
     let mut c = connect(paths)?;
+    if follow {
+        // 一直连着的 CLI 算「有客户端在线」（Feed 不会立即交还）。
+        drop(c);
+        c = berth_client::client::Client::connect(paths, term_proto::msg::ClientKind::Follow)
+            .map_err(|e| Fail::new(e.to_string()))?;
+    }
     let items = selected(&c.snapshot().attention, unread);
     let mut printed: u64 = c
         .snapshot()
