@@ -335,6 +335,33 @@ impl App {
                 }
                 self.update_sidebar();
             }
+            SidebarAction::AnswerFeed(id, choice) => {
+                use berth_shell::nsh::FeedChoice;
+                use term_proto::msg::FeedDecision;
+                let (decision, answers) = match choice {
+                    FeedChoice::Allow => (FeedDecision::Allow, Vec::new()),
+                    FeedChoice::AllowAlways => (FeedDecision::AllowAlways, Vec::new()),
+                    FeedChoice::Deny => (FeedDecision::Deny, Vec::new()),
+                    FeedChoice::Answer(label) => {
+                        // 卡片只为单个单选问题画选项按钮。
+                        let question = self
+                            .model
+                            .borrow()
+                            .feeds()
+                            .iter()
+                            .find(|f| f.id == id)
+                            .and_then(|f| f.questions.first())
+                            .map(|q| q.question.clone())
+                            .unwrap_or_default();
+                        (FeedDecision::Allow, vec![(question, vec![label])])
+                    }
+                };
+                self.apply(Event::AnswerFeed {
+                    id,
+                    decision,
+                    answers,
+                });
+            }
             SidebarAction::OpenItem(id) => {
                 self.apply(Event::OpenInboxItem { window: w, id });
                 self.focus_canvas(w);

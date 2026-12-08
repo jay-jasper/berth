@@ -1,6 +1,6 @@
 //! 侧栏的内容：从 `AppModel` 算出每一行（S1b 计划 3 Global Constraints）。
 
-use berth_shell::nsh::{InboxRow, Ring, SidebarRow};
+use berth_shell::nsh::{FeedCard, FeedChoice, InboxRow, Ring, SidebarRow};
 use berth_ui_model::model::{AgentView, AppModel, ConnState, PaneView, WindowId};
 use term_proto::msg::{AgentBlockedKind, AgentState, StatusSource};
 
@@ -47,6 +47,65 @@ fn source_text(s: StatusSource) -> &'static str {
         StatusSource::Osc9 => "OSC 9",
         StatusSource::Unknown => "未知",
     }
+}
+
+/// Feed 卡片摘要最多显示的字符数。
+const CARD_MAX: usize = 240;
+
+/// 这个 pane 挂着的 Feed 请求画成卡片（S2b）。
+pub fn feed_cards(model: &AppModel, pane: &str) -> Vec<FeedCard> {
+    use term_proto::msg::FeedKind;
+    model
+        .feeds_for(pane)
+        .into_iter()
+        .map(|r| {
+            let agent = if r.agent == "claude" {
+                "Claude Code"
+            } else {
+                r.agent.as_str()
+            };
+            let kind = FeedKind::try_from(r.kind).unwrap_or(FeedKind::Unspecified);
+            let mut summary = truncate(&r.summary, CARD_MAX);
+            let (what, buttons) = match kind {
+                FeedKind::Plan => (
+                    "计划待批准",
+                    vec![
+                        ("批准".to_string(), FeedChoice::Allow),
+                        ("驳回".to_string(), FeedChoice::Deny),
+                    ],
+                ),
+                FeedKind::Question => {
+                    let simple = r.questions.len() == 1 && !r.questions[0].multi;
+                    if simple {
+                        let mut b: Vec<(String, FeedChoice)> = r.questions[0]
+                            .options
+                            .iter()
+                            .map(|o| (o.label.clone(), FeedChoice::Answer(o.label.clone())))
+                            .collect();
+                        b.push(("拒绝".to_string(), FeedChoice::Deny));
+                        ("提问", b)
+                    } else {
+                        summary.push_str("（多个问题或多选，请在 pane 里回答）");
+                        ("提问", Vec::new())
+                    }
+                }
+                FeedKind::Permission | FeedKind::Unspecified => {
+                    let mut b = vec![("允许".to_string(), FeedChoice::Allow)];
+                    if r.can_always {
+                        b.push(("总是允许".to_string(), FeedChoice::AllowAlways));
+                    }
+                    b.push(("拒绝".to_string(), FeedChoice::Deny));
+                    ("等批准", b)
+                }
+            };
+            FeedCard {
+                id: r.id,
+                title: format!("{agent}：{what}"),
+                summary,
+                buttons,
+            }
+        })
+        .collect()
 }
 
 /// 收件箱面板最多显示的条数。
@@ -122,6 +181,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                     .unwrap_or_default(),
                 unread: model.is_unread(window, &p.id),
                 selected: selected == Some(p.id.as_str()),
+                cards: feed_cards(model, &p.id),
             }
         })
         .collect()
@@ -139,7 +199,7 @@ pub fn footer(conn: ConnState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use berth_shell::nsh::Ring;
+    use berth_shell::nsh::{FeedCard, FeedChoice, Ring};
     use berth_ui_model::model::{AppModel, ConnState, Event};
     use term_proto::msg::{
         AgentBlockedKind, AgentState, PaneActivity, PaneState, PaneStatus, Snapshot, StatusSource,
@@ -393,6 +453,138 @@ mod tests {
         assert_eq!(r[1].title, "t59");
         assert_eq!(r[0].body.chars().count(), MSG_MAX + 1);
         assert!(r[0].unread);
+    }
+
+    fn with_feed(reqs: Vec<term_proto::msg::FeedRequest>) -> AppModel {
+        let mut m = AppModel::new();
+        m.handle(Event::Connected(Snapshot {
+            instance: "i".into(),
+            epoch: 1,
+            panes: vec![pane("p1aaaaaaaa", "/bin/zsh", true, None, 1)],
+            feed: reqs,
+            ..Default::default()
+        }));
+        m
+    }
+
+    fn feed_req(kind: term_proto::msg::FeedKind, can_always: bool) -> term_proto::msg::FeedRequest {
+        term_proto::msg::FeedRequest {
+            id: 9,
+            pane: "p1aaaaaaaa".into(),
+            agent: "claude".into(),
+            kind: kind as i32,
+            tool: "Bash".into(),
+            summary: "Bash: rm -rf build".into(),
+            can_always,
+            ..Default::default()
+        }
+    }
+
+    fn labels(c: &FeedCard) -> Vec<(&str, FeedChoice)> {
+        c.buttons
+            .iter()
+            .map(|(l, ch)| (l.as_str(), ch.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn permission_card_buttons() {
+        use term_proto::msg::FeedKind;
+        let m = with_feed(vec![feed_req(FeedKind::Permission, true)]);
+        let cards = feed_cards(&m, "p1aaaaaaaa");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Claude Code：等批准");
+        assert_eq!(cards[0].summary, "Bash: rm -rf build");
+        assert_eq!(
+            labels(&cards[0]),
+            [
+                ("允许", FeedChoice::Allow),
+                ("总是允许", FeedChoice::AllowAlways),
+                ("拒绝", FeedChoice::Deny)
+            ]
+        );
+        let m = with_feed(vec![feed_req(FeedKind::Permission, false)]);
+        assert_eq!(
+            labels(&feed_cards(&m, "p1aaaaaaaa")[0]),
+            [("允许", FeedChoice::Allow), ("拒绝", FeedChoice::Deny)]
+        );
+        assert!(feed_cards(&m, "other").is_empty());
+    }
+
+    #[test]
+    fn plan_card_buttons() {
+        let m = with_feed(vec![feed_req(term_proto::msg::FeedKind::Plan, false)]);
+        let c = &feed_cards(&m, "p1aaaaaaaa")[0];
+        assert_eq!(c.title, "Claude Code：计划待批准");
+        assert_eq!(
+            labels(c),
+            [("批准", FeedChoice::Allow), ("驳回", FeedChoice::Deny)]
+        );
+    }
+
+    fn question(qs: Vec<(&str, &[&str], bool)>) -> term_proto::msg::FeedRequest {
+        use term_proto::msg::{FeedOption, FeedQuestion};
+        let mut r = feed_req(term_proto::msg::FeedKind::Question, false);
+        r.summary = qs[0].0.into();
+        r.questions = qs
+            .into_iter()
+            .map(|(q, opts, multi)| FeedQuestion {
+                question: q.into(),
+                options: opts
+                    .iter()
+                    .map(|l| FeedOption {
+                        label: (*l).into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                multi,
+                ..Default::default()
+            })
+            .collect();
+        r
+    }
+
+    #[test]
+    fn single_question_card_has_option_buttons() {
+        let m = with_feed(vec![question(vec![("Which?", &["A", "B"], false)])]);
+        let c = &feed_cards(&m, "p1aaaaaaaa")[0];
+        assert_eq!(c.title, "Claude Code：提问");
+        assert_eq!(
+            labels(c),
+            [
+                ("A", FeedChoice::Answer("A".into())),
+                ("B", FeedChoice::Answer("B".into())),
+                ("拒绝", FeedChoice::Deny)
+            ]
+        );
+    }
+
+    #[test]
+    fn multi_question_card_has_no_buttons() {
+        let m = with_feed(vec![question(vec![("Which?", &["A"], true)])]);
+        let c = &feed_cards(&m, "p1aaaaaaaa")[0];
+        assert!(c.buttons.is_empty());
+        assert!(
+            c.summary.ends_with("（多个问题或多选，请在 pane 里回答）"),
+            "{}",
+            c.summary
+        );
+        let m = with_feed(vec![question(vec![
+            ("Q1", &["A"], false),
+            ("Q2", &["B"], false),
+        ])]);
+        assert!(feed_cards(&m, "p1aaaaaaaa")[0].buttons.is_empty());
+    }
+
+    #[test]
+    fn card_summary_truncated() {
+        let mut r = feed_req(term_proto::msg::FeedKind::Plan, false);
+        r.summary = "x".repeat(500);
+        let m = with_feed(vec![r]);
+        assert_eq!(
+            feed_cards(&m, "p1aaaaaaaa")[0].summary.chars().count(),
+            CARD_MAX + 1
+        );
     }
 
     #[test]
