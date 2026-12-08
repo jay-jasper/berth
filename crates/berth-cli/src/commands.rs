@@ -9,8 +9,8 @@ use berth_client::paths::Paths;
 use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{
-    AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, PaneStatus,
-    Reason, StatusSource, pane_input,
+    AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, Notify,
+    PaneStatus, Reason, StatusSource, pane_input,
 };
 
 use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, SkillCmd};
@@ -361,13 +361,34 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             }
             Ok(())
         }
-        Cmd::Inbox { action } => {
+        Cmd::Inbox {
+            action: Some(action),
+            ..
+        } => {
             let (pane, unseen) = match action {
                 InboxCmd::Read { pane } => (pane, false),
                 InboxCmd::Unread { pane } => (pane, true),
             };
             let mut c = connect(paths)?;
             reply(c.command(Command::MarkSeen(MarkSeen { pane, unseen }))?)?;
+            Ok(())
+        }
+        Cmd::Inbox {
+            action: None,
+            unread,
+            json,
+            follow,
+        } => crate::inbox::list(paths, unread, json, follow),
+        Cmd::Notify { pane, title, body } => {
+            let pane = pane
+                .or_else(|| std::env::var("BERTH_PANE_ID").ok())
+                .unwrap_or_default();
+            let mut c = connect(paths)?;
+            reply(c.command(Command::Notify(Notify {
+                pane,
+                title,
+                body: body.unwrap_or_default(),
+            }))?)?;
             Ok(())
         }
         Cmd::Attach { .. } => unreachable!("handled in main"),

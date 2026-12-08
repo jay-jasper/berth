@@ -189,6 +189,11 @@ impl AgentState {
         self.status.clone()
     }
 
+    /// 收到过 hook（这个 agent 的原始 OSC 通知要被抑制，规格 5.5）。
+    pub fn hooked(&self) -> bool {
+        self.seen_hook
+    }
+
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
     }
@@ -244,6 +249,8 @@ impl AgentState {
                 if !v.is_object() {
                     return false;
                 }
+                // 任何合法的 hook 都说明这个 agent 接上了 hook：不再用 OSC 9 兜底，原始 OSC 通知也抑制。
+                self.seen_hook = true;
                 if agent == "claude"
                     && event == "SessionStart"
                     && let Some(id) = v.get("session_id").and_then(Value::as_str)
