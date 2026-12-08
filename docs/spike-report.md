@@ -206,3 +206,4 @@ S2a 计划 1–3 的代码已完成（macOS 本地验证；CI 因 GitHub 账单�
 5. 状态环颜色、行尾消息与底部来源行的显示。
 6. 收件箱：侧栏「收件箱 (N)」入口打开列表，点一条跳到对应 pane 并标为已读；`berth inbox --follow` 能看到新条目。
 7. Feed：Claude Code 请求权限时侧栏出现卡片，点「允许」agent 继续、点「拒绝」agent 收到拒绝；计划卡片「批准」；单选提问点选项；不理它 120 秒后 agent 自己的提示仍可用；正看着那个 pane 时不出卡片、agent 自己的提示立即出现。需在真实 Claude Code 上确认（文档未写明）：hook 无输出时权限提示照常出现；计划「驳回」后 Claude 留在计划模式。
+8. 系统通知：`scripts/bundle-macos.sh` 打包后从 `target/Berth.app` 运行（第一次会问通知权限）；应用在后台时一轮完成、或某个没在看的 pane 等批准，收到系统通知；点通知回到那个 pane；pane 回到「在跑」时通知消失；直接 `cargo run` 的裸二进制不弹。

@@ -94,6 +94,8 @@ pub enum FeedDecision { AllowOnce, AllowAlways, Deny { reason: Option<String> },
 
 ## 4. 统一通知管线
 
+> **S2b 的实际做法**（2026-12-08）：去重、清洗、限速由收件箱完成；规则在 `inbox::notice_for`——等待、出错、Feed 通知，一轮完成只在应用不在前台时通知，普通通知只进收件箱。daemon 发 `StateOp::Notify`（不进快照）；窗口在应用不在前台、或该 pane 不是有焦点窗口正显示的 pane 时弹，产生超过 60 秒的（重连回放）不弹；条目变成已读（回到 working、被看过、被点开）或被移除时撤掉通知；点通知把窗口提到前面并选中该 pane。用 nsh 的通知接口，只在 macOS 上弹，且要从 `Berth.app` 运行（`scripts/bundle-macos.sh [--release] [OUT_DIR]` 打包，bundle id `dev.berth.app`，ad-hoc 签名）；裸二进制运行时 nsh 报告不可用，只进收件箱。Windows / Linux 暂不弹。
+
 ```mermaid
 flowchart LR
   S1["OSC 9 / 777 / 99"] --> N["归一化"]
