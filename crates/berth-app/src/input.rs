@@ -59,3 +59,113 @@ pub fn to_term_key_with(key: &KeyInput, option_as_alt: bool) -> Option<KeyEvent>
         },
     })
 }
+
+/// 外壳的按键 → 协议的按键（daemon 再按 pane 当前的键盘模式编码，见 berthd 的 `to_term_key`）。
+/// 归外壳的组合（带 logo）与不认识的键返回 None。
+pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
+    use term_proto::msg::NamedKey;
+    let ev = to_term_key(key)?;
+    let (named, ch, f) = match ev.key {
+        Key::Char(c) => (NamedKey::Char, u32::from(c), 0),
+        Key::Enter => (NamedKey::Enter, 0, 0),
+        Key::Tab => (NamedKey::Tab, 0, 0),
+        Key::Escape => (NamedKey::Escape, 0, 0),
+        Key::Backspace => (NamedKey::Backspace, 0, 0),
+        Key::Up => (NamedKey::Up, 0, 0),
+        Key::Down => (NamedKey::Down, 0, 0),
+        Key::Left => (NamedKey::Left, 0, 0),
+        Key::Right => (NamedKey::Right, 0, 0),
+        Key::Home => (NamedKey::Home, 0, 0),
+        Key::End => (NamedKey::End, 0, 0),
+        Key::PageUp => (NamedKey::PageUp, 0, 0),
+        Key::PageDown => (NamedKey::PageDown, 0, 0),
+        Key::Insert => (NamedKey::Insert, 0, 0),
+        Key::Delete => (NamedKey::Delete, 0, 0),
+        Key::F(n) => (NamedKey::F, 0, u32::from(n)),
+    };
+    Some(term_proto::msg::KeyInput {
+        key: named as i32,
+        ch,
+        f,
+        shift: ev.mods.shift,
+        alt: ev.mods.alt,
+        ctrl: ev.mods.ctrl,
+    })
+}
+
+#[cfg(test)]
+mod proto_tests {
+    use super::to_proto_key;
+    use berth_shell::keys::{KeyCode, KeyInput, Mods};
+    use term_proto::msg::NamedKey;
+
+    fn key(code: KeyCode, mods: Mods, text: Option<&str>) -> KeyInput {
+        KeyInput {
+            code,
+            mods,
+            text: text.map(str::to_owned),
+            repeat: false,
+        }
+    }
+
+    fn fields(k: &KeyInput) -> (NamedKey, u32, u32, bool, bool, bool) {
+        let p = to_proto_key(k).expect("mapped");
+        (
+            NamedKey::try_from(p.key).unwrap(),
+            p.ch,
+            p.f,
+            p.shift,
+            p.alt,
+            p.ctrl,
+        )
+    }
+
+    #[test]
+    fn proto_key_round_trips_through_the_daemon_mapping() {
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        let alt = Mods {
+            alt: true,
+            ..Mods::default()
+        };
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        assert_eq!(
+            fields(&key(KeyCode::Char('c'), ctrl, None)),
+            (NamedKey::Char, 'c' as u32, 0, false, false, true)
+        );
+        assert_eq!(
+            fields(&key(KeyCode::Enter, Mods::default(), None)).0,
+            NamedKey::Enter
+        );
+        assert_eq!(
+            fields(&key(KeyCode::Up, Mods::default(), None)).0,
+            NamedKey::Up
+        );
+        assert_eq!(
+            fields(&key(KeyCode::F(5), Mods::default(), None)),
+            (NamedKey::F, 0, 5, false, false, false)
+        );
+        assert_eq!(
+            fields(&key(KeyCode::Char('b'), alt, Some("∫"))),
+            (NamedKey::Char, 'b' as u32, 0, false, true, false)
+        );
+        assert_eq!(
+            fields(&key(KeyCode::Tab, shift, None)),
+            (NamedKey::Tab, 0, 0, true, false, false)
+        );
+        assert_eq!(
+            fields(&key(KeyCode::Char('e'), Mods::default(), Some("é"))).1,
+            'é' as u32
+        );
+        let cmd = Mods {
+            logo: true,
+            ..Mods::default()
+        };
+        assert!(to_proto_key(&key(KeyCode::Char('t'), cmd, Some("t"))).is_none());
+    }
+}

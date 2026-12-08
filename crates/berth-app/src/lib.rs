@@ -3,5 +3,6 @@
 pub mod conn;
 pub mod fonts;
 pub mod input;
+pub mod message;
 pub mod smoke;
 pub mod spike;
