@@ -36,6 +36,11 @@ pub enum Cmd {
         /// 事件 JSON（Codex 的 notify 这样传）；没有就读 stdin
         payload: Option<String>,
     },
+    /// 给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
+    Skill {
+        #[command(subcommand)]
+        action: SkillCmd,
+    },
     /// 收件箱：标记已读 / 未读
     Inbox {
         #[command(subcommand)]
@@ -124,4 +129,13 @@ pub enum InboxCmd {
     Read { pane: String },
     /// 标为未读（回退一轮）
     Unread { pane: String },
+}
+
+#[derive(Subcommand)]
+pub enum SkillCmd {
+    /// 安装（默认 claude，以及已配置的 codex）
+    Install {
+        #[arg(long)]
+        agent: Option<String>,
+    },
 }

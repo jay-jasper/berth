@@ -5,6 +5,7 @@ mod cli;
 mod commands;
 mod hook;
 mod shim;
+mod skill;
 mod tty;
 
 use std::process::ExitCode;

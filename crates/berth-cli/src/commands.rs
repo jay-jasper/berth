@@ -13,7 +13,7 @@ use term_proto::msg::{
     Reason, StatusSource, pane_input,
 };
 
-use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd};
+use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, SkillCmd};
 use crate::tty;
 use berth_client::launch;
 
@@ -353,6 +353,14 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         Cmd::Pane { action } => pane(action, paths),
         Cmd::Daemon { action } => daemon(action, paths),
         Cmd::Shim { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Skill {
+            action: SkillCmd::Install { agent },
+        } => {
+            for f in crate::skill::install(agent.as_deref())? {
+                println!("{}", f.display());
+            }
+            Ok(())
+        }
         Cmd::Inbox { action } => {
             let (pane, unseen) = match action {
                 InboxCmd::Read { pane } => (pane, false),
