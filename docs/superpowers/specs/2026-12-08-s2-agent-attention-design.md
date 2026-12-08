@@ -1,6 +1,6 @@
 # S2：agent 集成与注意力 设计
 
-- 状态：草稿（2026-12-08）
+- 状态：已批准（2026-12-08）
 - 依据：[总体规格](2026-12-06-berth-plan-and-p0a-spike-design.md) 第 1 部分 S2 一行；[ADR-0011](../../decisions/ADR-0011-agent-signal-trust.md)、[ADR-0013](../../decisions/ADR-0013-attention-inbox-feed.md)；[docs/15](../../15-agent-signals.md)（含已填好的 agent × 信号矩阵）、[docs/16](../../16-attention.md)、[docs/02](../../02-protocols.md) 第 2 节（OSC 7501）、[docs/10](../../10-agent-cli.md) 第 2.2 节（`berth hook`）
 - 范围：S2 分两段交付：**S2a 状态信号与状态环**，**S2b 收件箱、Feed、系统通知**。S3（Git 与审查）另写规格
 
