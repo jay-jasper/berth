@@ -24,6 +24,41 @@ pub struct RenderCell {
 }
 
 impl RenderCell {
+    /// 由各字段构造（客户端从屏幕增量还原网格用，S1b）。`text` 为空且不是宽字符尾格时当作
+    /// 空格；超过字素簇上限（31 字节）的码点丢弃，与内核里的 cell 一致。
+    pub fn new(
+        text: &str,
+        fg: Color,
+        bg: Color,
+        bold: bool,
+        inverse: bool,
+        width: CellWidth,
+    ) -> RenderCell {
+        let text = if text.is_empty() {
+            if width == CellWidth::WideTail {
+                CellText::EMPTY
+            } else {
+                CellText::SPACE
+            }
+        } else {
+            let mut t = CellText::EMPTY;
+            for c in text.chars() {
+                if !t.push(c) {
+                    break;
+                }
+            }
+            t
+        };
+        RenderCell {
+            text,
+            fg,
+            bg,
+            bold,
+            inverse,
+            width,
+        }
+    }
+
     pub(crate) fn from_cell(cell: &Cell) -> RenderCell {
         RenderCell {
             text: cell.text,
