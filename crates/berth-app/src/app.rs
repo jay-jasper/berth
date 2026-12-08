@@ -303,7 +303,11 @@ impl App {
 
     fn on_sidebar(self: &Rc<App>, w: WindowId, action: SidebarAction) {
         match action {
-            SidebarAction::Select(pane) => self.apply(Event::Select { window: w, pane }),
+            SidebarAction::Select(pane) => {
+                self.apply(Event::Select { window: w, pane });
+                // 键盘回到终端（点侧栏可能让画布失焦）。
+                self.focus_canvas(w);
+            }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::New => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
@@ -515,7 +519,7 @@ impl InputHandler for CanvasInput {
                 a.current.set(w);
                 a.apply(Event::WindowFocused(w));
             } else {
-                // 点侧栏、切到别的应用：不再算「正在看」选中的 pane（S2a 未读）。
+                // 画布失焦（切到别的应用、别的窗口、最小化、弹层拿走键盘）：不再算「正在看」。
                 a.apply(Event::WindowBlurred(w));
             }
         });

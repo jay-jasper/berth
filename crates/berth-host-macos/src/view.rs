@@ -21,8 +21,11 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSAccessibilityTextAreaRole, NSCursor, NSEvent, NSEventModifierFlags, NSTextInputClient,
-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindowDidChangeOcclusionStateNotification,
+    NSAccessibilityTextAreaRole, NSApplication, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidResignActiveNotification, NSCursor, NSEvent, NSEventModifierFlags,
+    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification,
+    NSWindowDidResignKeyNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect,
@@ -30,6 +33,7 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
+use crate::focus::FocusState;
 use crate::keymap::map_key;
 
 /// 窗口还不可见时取帧会被跳过（`Occluded`）；补画的间隔与上限（之后靠遮挡状态通知）。
@@ -58,6 +62,7 @@ pub struct Ivars {
     retry_pending: Cell<bool>,
     retries: Cell<u32>,
     observing: Cell<bool>,
+    focus: Cell<FocusState>,
 }
 
 define_class!(
@@ -103,6 +108,12 @@ define_class!(
             self.redraw();
         }
 
+        /// 窗口成为 / 不再是 key window，应用激活 / 失活：重新合成焦点。
+        #[unsafe(method(berthFocusContext:))]
+        fn focus_context(&self, _note: &NSNotification) {
+            self.refresh_focus(None);
+        }
+
         #[unsafe(method(berthOcclusionChanged:))]
         fn occlusion_changed(&self, _note: &NSNotification) {
             self.ivars().retries.set(0);
@@ -144,7 +155,7 @@ define_class!(
         fn become_first_responder(&self) -> bool {
             let ok: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
             if ok {
-                self.focus_changed(true);
+                self.refresh_focus(Some(true));
             }
             ok
         }
@@ -153,7 +164,7 @@ define_class!(
         fn resign_first_responder(&self) -> bool {
             let ok: bool = unsafe { msg_send![super(self), resignFirstResponder] };
             if ok {
-                self.focus_changed(false);
+                self.refresh_focus(Some(false));
             }
             ok
         }
@@ -287,6 +298,7 @@ impl CanvasView {
             retry_pending: Cell::new(false),
             retries: Cell::new(0),
             observing: Cell::new(false),
+            focus: Cell::new(FocusState::default()),
         });
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         view.setWantsLayer(true);
@@ -359,6 +371,29 @@ impl CanvasView {
                 Some(NSWindowDidChangeOcclusionStateNotification),
                 Some(&window),
             );
+            // 焦点只靠第一响应者不够：切应用、切窗口、最小化时它不会辞职（S2a 计划 3 审查 C1）。
+            for name in [
+                NSWindowDidBecomeKeyNotification,
+                NSWindowDidResignKeyNotification,
+            ] {
+                center.addObserver_selector_name_object(
+                    self,
+                    sel!(berthFocusContext:),
+                    Some(name),
+                    Some(&window),
+                );
+            }
+            for name in [
+                NSApplicationDidBecomeActiveNotification,
+                NSApplicationDidResignActiveNotification,
+            ] {
+                center.addObserver_selector_name_object(
+                    self,
+                    sel!(berthFocusContext:),
+                    Some(name),
+                    None,
+                );
+            }
         }
         self.ivars().observing.set(true);
     }
@@ -370,6 +405,18 @@ impl CanvasView {
         }
         let _: () =
             unsafe { msg_send![class!(NSObject), cancelPreviousPerformRequestsWithTarget: self] };
+    }
+
+    /// 合成「第一响应者 + key window + 应用活动」，变了才通知。
+    fn refresh_focus(&self, responder: Option<bool>) {
+        let key = self.window().is_some_and(|w| w.isKeyWindow());
+        let active = NSApplication::sharedApplication(self.mtm()).isActive();
+        let mut f = self.ivars().focus.get();
+        let changed = f.update(responder, Some(key), Some(active));
+        self.ivars().focus.set(f);
+        if let Some(now) = changed {
+            self.focus_changed(now);
+        }
     }
 
     fn focus_changed(&self, focused: bool) {
