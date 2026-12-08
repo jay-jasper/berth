@@ -50,6 +50,8 @@ pub struct AttentionItem {
 
 ## 3. Feed：在侧栏直接回应 agent
 
+> **S2b 的实际做法**（2026-12-08）：Claude Code 的 `PermissionRequest`（计划 / 提问工具除外）与 `PreToolUse`（`ExitPlanMode`、`AskUserQuestion`）hook 带 `--wait`（hook 条目 `timeout: 150` 秒）。daemon 建请求、不立即回复；回答写回的格式：权限 `hookSpecificOutput.decision.behavior` allow / deny（「总是允许」原样带回 Claude 给的第一个允许类 `permission_suggestions` 作为 `updatedPermissions`，没有时不提供这个按钮）；计划 / 提问 `permissionDecision` allow + `updatedInput`（原样 `tool_input`，提问加 `answers`：问题 → 选项，多选用「, 」连接）或 deny + 理由。「无决定」= 退出码 0、无输出，以下情况立即或随后给出：没有窗口或 `berth inbox --follow` 在线、窗口报告用户正看着这个 pane（`SetFocus`）或它正被 attach、120 秒无人回答、同一 pane 之后来了 `PostToolUse` / `Stop` / `StopFailure` / `UserPromptSubmit` / `SessionEnd`、hook 进程断开、daemon 退出。卡片显示在侧栏 pane 行下方：权限（允许 / 总是允许 / 拒绝）、计划（批准 / 驳回）、单个单选问题（每个选项一个按钮 + 拒绝；多问题或多选只提示到 pane 里回答，`berth feed answer` 可答）。`data_dir/feed.log`（0600）每行记时间、pane、agent、种类、结果与摘要前 80 字。注意：「无决定」对权限请求的效果、计划驳回的效果，Claude Code 文档未写明，需在真实环境确认。
+
 ```mermaid
 sequenceDiagram
   participant A as agent（阻塞式 hook）

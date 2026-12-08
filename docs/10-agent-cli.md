@@ -39,7 +39,7 @@ berth skill   install [--agent A]       # S2a 已实现               # 安装�
 
 berth inbox   [--unread] [--follow] [--json]    # 收件箱（16）；S2b 已实现
 berth inbox   read|unread PANE          # S2a 已实现                  # 标为已读 / 未读
-berth feed    ls | answer ID (--allow|--allow-always|--deny [--reason R]|--answer A...)
+berth feed    ls [--json] | answer ID allow|always|deny [--message M] [--answer 'Q=LABEL'...]  # S2b 已实现
 berth notify  [--pane P] TITLE [BODY]           # 进统一通知管线（16 第 4 节）；S2b 已实现（收件箱）
 berth meta    set KEY VALUE [--ttl 10m] [--icon I] [--color C] | progress 0-100 | log [--level L] TEXT | clear KEY
                                                             # pane 元数据，显示在侧栏；每 pane ≤ 32 个 key
