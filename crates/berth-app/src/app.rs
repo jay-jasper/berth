@@ -248,7 +248,8 @@ impl App {
                         std::thread::sleep(after);
                         post_ui(Box::new(|| with_app(|a| a.connect())));
                     });
-                }
+                }                // 系统通知：S2b 计划 3 Task 3 接上。
+                Effect::Notice { .. } | Effect::Unnotice(_) | Effect::RaiseWindow(_) => {}
             }
         }
         if lost {

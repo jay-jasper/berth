@@ -127,6 +127,8 @@ pub enum Event {
     WindowFocused(WindowId),
     /// 窗口失去焦点（画布失焦、切到别的应用）：它选中的 pane 不再算「正在看」。
     WindowBlurred(WindowId),
+    /// 用户点了系统通知（id 为 `Effect::Notice` 的 id）。
+    NoticePressed(String),
     /// 回答一个 Feed 请求（S2b）。`answers`：问题文本 → 选中的选项。
     AnswerFeed {
         id: u64,
@@ -180,7 +182,20 @@ pub enum Effect {
     Send(Frame),
     RedrawCanvas(WindowId),
     RedrawSidebar,
-    Reconnect { after: Duration },
+    Reconnect {
+        after: Duration,
+    },
+    /// 弹一个系统通知（S2b）。`unix_ms`：daemon 产生它的时间，窗口层丢掉太旧的（重连回放）。
+    Notice {
+        id: String,
+        title: String,
+        body: String,
+        unix_ms: u64,
+    },
+    /// 撤掉弹过的通知。
+    Unnotice(String),
+    /// 把窗口提到前面（点了通知）。
+    RaiseWindow(WindowId),
 }
 
 #[derive(Debug, Default)]
@@ -221,6 +236,8 @@ pub struct AppModel {
     feed: Vec<FeedRequest>,
     /// 上次报告给 daemon 的「正在看的 pane」（None：这个连接还没报过）。
     focus_sent: Option<String>,
+    /// 弹过、还没撤的通知（收件箱条目 id）。
+    noticed: std::collections::BTreeSet<u64>,
 }
 
 impl Default for AppModel {
@@ -249,6 +266,7 @@ impl AppModel {
             inbox_marked: HashMap::new(),
             feed: Vec::new(),
             focus_sent: None,
+            noticed: Default::default(),
         }
     }
 
@@ -424,6 +442,32 @@ impl AppModel {
                 if self.focused == Some(window) {
                     self.focused = None;
                     fx.push(Effect::RedrawSidebar);
+                }
+            }
+            Event::NoticePressed(nid) => {
+                let Some(id) = nid
+                    .strip_prefix("item-")
+                    .and_then(|s| s.parse::<u64>().ok())
+                else {
+                    return fx;
+                };
+                let Some(item) = self.inbox.iter().find(|i| i.id == id).cloned() else {
+                    return fx;
+                };
+                let window = self.focused.or_else(|| self.windows.keys().next().copied());
+                if let Some(w) = window
+                    && self.pane(&item.pane).is_some()
+                {
+                    self.set_selection(w, Some(item.pane.clone()), &mut fx);
+                    self.mark_seen(w, true, true, &mut fx);
+                    fx.push(Effect::RaiseWindow(w));
+                }
+                if !item.read {
+                    let cmd = command_envelope::Command::MarkRead(MarkRead {
+                        ids: vec![id],
+                        unread: false,
+                    });
+                    self.command(cmd, &mut fx);
                 }
             }
             Event::AnswerFeed {
@@ -693,6 +737,10 @@ impl AppModel {
                     }
                 }
                 Some(state_op::Op::UpsertAttention(a)) => {
+                    // 看过了（回到 working、被点开、被标已读）：撤掉弹过的通知（规格 5.7）。
+                    if a.read && self.noticed.remove(&a.id) {
+                        fx.push(Effect::Unnotice(format!("item-{}", a.id)));
+                    }
                     match self.inbox.iter_mut().find(|x| x.id == a.id) {
                         Some(slot) => *slot = a,
                         None => {
@@ -701,7 +749,12 @@ impl AppModel {
                         }
                     }
                 }
-                Some(state_op::Op::RemoveAttention(r)) => self.inbox.retain(|x| x.id != r.id),
+                Some(state_op::Op::RemoveAttention(r)) => {
+                    if self.noticed.remove(&r.id) {
+                        fx.push(Effect::Unnotice(format!("item-{}", r.id)));
+                    }
+                    self.inbox.retain(|x| x.id != r.id);
+                }
                 Some(state_op::Op::UpsertFeed(f)) => {
                     match self.feed.iter_mut().find(|x| x.id == f.id) {
                         Some(slot) => *slot = f,
@@ -712,8 +765,7 @@ impl AppModel {
                     }
                 }
                 Some(state_op::Op::RemoveFeed(r)) => self.feed.retain(|x| x.id != r.id),
-                // 系统通知：S2b 计划 3 Task 2 接上。
-                Some(state_op::Op::Notify(_)) => {}
+                Some(state_op::Op::Notify(n)) => self.on_notify(n, fx),
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
@@ -741,6 +793,28 @@ impl AppModel {
         self.ensure_selections(fx);
         self.after_status_change(fx);
         fx.push(Effect::RedrawSidebar);
+    }
+
+    /// daemon 说该通知：条目还没读、应用不在前台或这个 pane 没人在看时才弹（规格 5.7）。
+    fn on_notify(&mut self, n: term_proto::msg::NotifyEvent, fx: &mut Vec<Effect>) {
+        if !self.inbox.iter().any(|i| i.id == n.item_id && !i.read) {
+            return;
+        }
+        if let Some(w) = self.focused {
+            if n.background_only {
+                return;
+            }
+            if self.windows.get(&w).and_then(|x| x.selected.as_deref()) == Some(n.pane.as_str()) {
+                return;
+            }
+        }
+        self.noticed.insert(n.item_id);
+        fx.push(Effect::Notice {
+            id: format!("item-{}", n.item_id),
+            title: n.title,
+            body: n.body,
+            unix_ms: n.unix_ms,
+        });
     }
 
     /// 状态可能变了：agent pane 的输出计数记成看过（状态清掉后不冒输出未读点）；
