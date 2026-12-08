@@ -592,15 +592,20 @@ impl Daemon {
             return;
         };
         let changed = rt.agent.tick(now, now_unix_ms());
-        let pending = rt.status_pending
-            && rt
-                .status_sent
-                .is_none_or(|last| now >= last + STATUS_INTERVAL);
+        // 被节流压住的更新：到期就推；没到期就重新排定时点（这个 Tick 可能是为别的事排的，
+        // 排在它之后的状态定时点被 schedule_tick 去重掉了）。
+        let pending_due = rt
+            .status_pending
+            .then(|| rt.status_sent.map_or(now, |last| last + STATUS_INTERVAL));
         let deadline = rt.agent.next_deadline();
         if changed {
             self.publish_status(id, true);
-        } else if pending {
-            self.publish_status(id, false);
+        } else if let Some(due) = pending_due {
+            if now >= due {
+                self.publish_status(id, false);
+            } else {
+                self.schedule_tick(id, due);
+            }
         }
         if let Some(at) = deadline {
             self.schedule_tick(id, at);
