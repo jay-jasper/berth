@@ -712,6 +712,8 @@ impl AppModel {
                     }
                 }
                 Some(state_op::Op::RemoveFeed(r)) => self.feed.retain(|x| x.id != r.id),
+                // 系统通知：S2b 计划 3 Task 2 接上。
+                Some(state_op::Op::Notify(_)) => {}
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);

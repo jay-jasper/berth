@@ -145,3 +145,25 @@ fn snapshot_carries_attention_items() {
         berthd::state::CatchUp::Snapshot(_) => panic!("expected patches"),
     }
 }
+
+#[test]
+fn notify_is_a_patch_but_not_in_snapshot() {
+    use term_proto::msg::{NotifyEvent, Resume, state_op};
+    let mut s = State::new("inst".into(), 16);
+    let c = s.notify(NotifyEvent {
+        item_id: 1,
+        pane: "p1".into(),
+        ..Default::default()
+    });
+    assert_eq!(c.patch.epoch, 1);
+    assert!(matches!(c.patch.ops[0].op, Some(state_op::Op::Notify(_))));
+    assert_eq!(s.snapshot().epoch, 1);
+    let resume = Resume {
+        instance: "inst".into(),
+        epoch: 0,
+    };
+    match s.catch_up(Some(&resume)) {
+        berthd::state::CatchUp::Patches(p) => assert_eq!(p.len(), 1),
+        berthd::state::CatchUp::Snapshot(_) => panic!("expected patches"),
+    }
+}

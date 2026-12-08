@@ -219,6 +219,7 @@ StatePatch.2 3 len
 StatePatch.2 4 len
 StatePatch.2 5 len
 StatePatch.2 6 len
+StatePatch.2 7 len
 StatePatch.2.1 1 len
 StatePatch.2.1 10 len
 StatePatch.2.1 11 varint
@@ -257,5 +258,11 @@ StatePatch.2.5.7 4 varint
 StatePatch.2.5.7.3 1 len
 StatePatch.2.5.7.3 2 len
 StatePatch.2.6 1 varint
+StatePatch.2.7 1 varint
+StatePatch.2.7 2 len
+StatePatch.2.7 3 len
+StatePatch.2.7 4 len
+StatePatch.2.7 5 varint
+StatePatch.2.7 6 varint
 Subscribe 1 len
 Subscribe 2 varint

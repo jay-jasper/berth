@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use term_proto::msg::{
-    AgentBlockedKind, AgentState, AttentionItem, AttentionKind, AttentionOrigin, PaneStatus,
-    StatusSource,
+    AgentBlockedKind, AgentState, AttentionItem, AttentionKind, AttentionOrigin, NotifyEvent,
+    PaneStatus, StatusSource,
 };
 
 /// 环形表的容量。
@@ -158,6 +158,31 @@ impl Inbox {
     pub fn items(&self) -> impl Iterator<Item = &AttentionItem> {
         self.items.iter()
     }
+}
+
+/// 通知规则（规格 5.7）：等待、出错、Feed 通知；一轮完成只在应用不在前台时；普通通知只进收件箱。
+pub fn notice_for(item: &AttentionItem) -> Option<NotifyEvent> {
+    let background_only = match AttentionKind::try_from(item.kind).ok()? {
+        AttentionKind::Blocked | AttentionKind::Error | AttentionKind::FeedRequest => false,
+        AttentionKind::TurnDone => true,
+        AttentionKind::Notification | AttentionKind::Unspecified => return None,
+    };
+    let mut title = if item.title.is_empty() {
+        "Berth".to_string()
+    } else {
+        item.title.clone()
+    };
+    if item.origin == AttentionOrigin::TerminalOutput as i32 {
+        title = format!("终端输出：{title}");
+    }
+    Some(NotifyEvent {
+        item_id: item.id,
+        pane: item.pane.clone(),
+        title,
+        body: item.body.clone(),
+        background_only,
+        unix_ms: item.created_unix_ms,
+    })
 }
 
 /// 状态变化带来的收件箱动作。
@@ -345,6 +370,46 @@ mod tests {
         // RLO 之类能把命令显示成另一个样子（审查 I2）。
         let s = sanitize("rm\u{202e}fr-\u{200b} x\u{2066}y\u{2069}\u{feff}", 100);
         assert_eq!(s, "rmfr- xy");
+    }
+
+    #[test]
+    fn notice_rules() {
+        use term_proto::msg::AttentionItem;
+        let it = |kind: K, origin: O| AttentionItem {
+            id: 3,
+            pane: "p1".into(),
+            kind: kind as i32,
+            title: "claude-code：等批准".into(),
+            body: "b".into(),
+            origin: origin as i32,
+            ..Default::default()
+        };
+        let n = notice_for(&it(K::Blocked, O::Hook)).unwrap();
+        assert_eq!(
+            (n.item_id, n.pane.as_str(), n.background_only),
+            (3, "p1", false)
+        );
+        assert_eq!(
+            (n.title.as_str(), n.body.as_str()),
+            ("claude-code：等批准", "b")
+        );
+        assert!(!notice_for(&it(K::Error, O::Hook)).unwrap().background_only);
+        assert!(
+            !notice_for(&it(K::FeedRequest, O::Hook))
+                .unwrap()
+                .background_only
+        );
+        assert!(
+            notice_for(&it(K::TurnDone, O::Hook))
+                .unwrap()
+                .background_only
+        );
+        assert!(notice_for(&it(K::Notification, O::Cli)).is_none());
+        let t = notice_for(&it(K::Blocked, O::TerminalOutput)).unwrap();
+        assert!(t.title.starts_with("终端输出："), "{}", t.title);
+        let mut empty = it(K::Error, O::Hook);
+        empty.title = String::new();
+        assert_eq!(notice_for(&empty).unwrap().title, "Berth");
     }
 
     #[test]

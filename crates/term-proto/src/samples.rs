@@ -408,6 +408,23 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 unseen: true,
             })),
         ),
+        // S2b 计划 3：系统通知。
+        (
+            "StatePatch.notify",
+            Frame::StatePatch(StatePatch {
+                epoch: 3,
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::Notify(NotifyEvent {
+                        item_id: 1,
+                        pane: s("p1"),
+                        title: s("t"),
+                        body: s("b"),
+                        background_only: true,
+                        unix_ms: 5,
+                    })),
+                }],
+            }),
+        ),
         // S2b 计划 2：Feed。
         (
             "Command.AnswerFeed",

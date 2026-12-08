@@ -321,7 +321,7 @@ pub struct RemovePane {
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
-    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6, 7")]
     pub op: Option<state_op::Op>,
 }
 
@@ -344,6 +344,9 @@ pub mod state_op {
         UpsertFeed(super::FeedRequest),
         #[prost(message, tag = "6")]
         RemoveFeed(super::RemoveFeed),
+        /// 该弹系统通知（S2b；不进快照，窗口决定弹不弹）。
+        #[prost(message, tag = "7")]
+        Notify(super::NotifyEvent),
     }
 }
 
@@ -912,6 +915,25 @@ pub struct AnswerFeed {
     /// 拒绝 / 驳回时给 agent 的话（空则用默认文案）。
     #[prost(string, tag = "4")]
     pub message: String,
+}
+
+/// daemon 判定「该通知」的一条（S2b）。文字已清洗；终端来源的标题已加「终端输出：」。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct NotifyEvent {
+    #[prost(uint64, tag = "1")]
+    pub item_id: u64,
+    #[prost(string, tag = "2")]
+    pub pane: String,
+    #[prost(string, tag = "3")]
+    pub title: String,
+    #[prost(string, tag = "4")]
+    pub body: String,
+    /// 只在应用不在前台时弹（一轮完成）。
+    #[prost(bool, tag = "5")]
+    pub background_only: bool,
+    /// 产生时间（窗口丢掉重连时回放的旧通知）。
+    #[prost(uint64, tag = "6")]
+    pub unix_ms: u64,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

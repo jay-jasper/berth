@@ -495,7 +495,19 @@ impl Daemon {
 
     fn inbox_push(&mut self, item: crate::inbox::NewItem) {
         let changes = self.inbox.push(item, Instant::now(), now_unix_ms());
+        // `push` 产生的 Upsert 只有新建的那一条：按规则决定要不要通知（规格 5.7）。
+        let notices: Vec<NotifyEvent> = changes
+            .iter()
+            .filter_map(|c| match c {
+                crate::inbox::Change::Upsert(it) => crate::inbox::notice_for(it),
+                crate::inbox::Change::Remove(_) => None,
+            })
+            .collect();
         self.inbox_commit(changes);
+        for n in notices {
+            let change = self.state.notify(n);
+            self.commit(Some(change));
+        }
     }
 
     /// pane 的命令名（`app` 为空时收件箱标题用）。
