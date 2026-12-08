@@ -3,6 +3,7 @@
 mod attach;
 mod cli;
 mod commands;
+mod shim;
 mod tty;
 
 use std::process::ExitCode;
@@ -12,6 +13,10 @@ use clap::Parser;
 
 fn main() -> ExitCode {
     let cli = cli::Cli::parse();
+    if let cli::Cmd::Shim { agent, args } = cli.cmd {
+        let code = shim::run(&agent, args);
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     let paths = Paths::from_env();
     if let cli::Cmd::Attach {
         pane,
