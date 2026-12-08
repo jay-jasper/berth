@@ -140,3 +140,19 @@ fn old_pane_state_decodes_with_zero_out_seq() {
         0
     );
 }
+
+#[test]
+fn old_pane_state_has_no_status() {
+    use prost::Message;
+    let old = term_proto::msg::PaneState {
+        id: "p".into(),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    assert!(
+        term_proto::msg::PaneState::decode(&*old)
+            .unwrap()
+            .status
+            .is_none()
+    );
+}

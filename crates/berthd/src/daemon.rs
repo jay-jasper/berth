@@ -425,6 +425,7 @@ impl Daemon {
                     cmd_id,
                     epoch: self.state.epoch(),
                     pane,
+                    output: String::new(),
                 })),
             }),
         );
@@ -468,11 +469,19 @@ impl Daemon {
             self.new_pane(conn, cmd_id, np);
             return Flow::Continue;
         }
+        // S2a 计划 1 Task 4 接上；先只确认。
+        if let Command::Hook(_) | Command::MarkSeen(_) = cmd {
+            self.ack(conn, cmd_id, String::new());
+            return Flow::Continue;
+        }
         let pane = match &cmd {
             Command::ClosePane(c) => &c.pane,
             Command::SetTitle(c) => &c.pane,
             Command::ClaimSizeOwner(c) => &c.pane,
-            Command::NewPane(_) | Command::StopDaemon(_) => unreachable!(),
+            Command::NewPane(_)
+            | Command::StopDaemon(_)
+            | Command::Hook(_)
+            | Command::MarkSeen(_) => unreachable!(),
         };
         let id = match self.find(pane) {
             Ok(id) => id,
@@ -500,7 +509,10 @@ impl Daemon {
             }
             Command::SetTitle(c) => self.update(&id, |r| r.title = c.title),
             Command::ClaimSizeOwner(_) => self.update(&id, |r| r.size_owner = Some(conn)),
-            Command::NewPane(_) | Command::StopDaemon(_) => unreachable!(),
+            Command::NewPane(_)
+            | Command::StopDaemon(_)
+            | Command::Hook(_)
+            | Command::MarkSeen(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
         Flow::Continue
