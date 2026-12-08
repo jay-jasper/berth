@@ -14,6 +14,7 @@
 - 由 OSC 7501 引起的桌面通知标明来源 app 和「来自终端输出」，并限速（通知管线见 [16](16-attention.md)）。
 - 多个来源冲突时，按可信度高者为准；状态环 UI 显示当前状态取自哪个来源。hook 在某个状态上静默过久（默认 2 分钟，参考 Orca）时，允许低一级的来源接管。
 - OSC 7501 没有 prompt 与 session id 字段，替代不了 hook（Orca 文档的结论，已确认）。
+- **S2a 的实现**（`berthd/src/agent.rs`）：hook 状态 120 秒内优先，期间 OSC 7501 只更新消息与进度；hook 说在跑而 OSC 7501 离开在跑后 3 秒内没有新 hook，按 OSC 7501（Esc 中断）；超过 120 秒没有 hook，OSC 7501 接管。pane 上从没收到过 hook 与 OSC 7501 时，OSC 9 当作一轮完成（没装 hook 的 Codex）。hook 按连接对端 pid 沿父进程链归属 pane。字段名对照 Warp 的 claude-code-warp 插件：`notification_type`（`idle_prompt` 忽略，`agent_needs_input` 置等待回答）、`Stop` 的 `background_tasks` / `session_crons` 非空不算一轮完成、`StopFailure` 的 `error`。
 
 ## 2. 调研方法（P0，3–5 天，可与渲染 spike 并行）
 

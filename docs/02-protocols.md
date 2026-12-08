@@ -59,6 +59,8 @@ value := [A-Za-z0-9_.,+/=-]*
 
 ### 2.3 Berth 的实现（设计）
 
+> **S2a 已实现**（`term-core/src/status.rs`，S2a 计划 1）：按 2.1–2.2 节解析，每终端一张记录表（256 条，淘汰最久未更新的）；`working` / `blocked` 记录在 OSC 133 A 与 pane 进程退出时丢弃，RIS 清空；pane 的状态取根记录，没有根记录取最近更新的。探测应答固定为 `ESC ] 7501 ; ? : states=idle,working,done,blocked,error,clear : kinds=permission,question,auth ESC \`，由 daemon 的终端写回 pane（attach 期间由用户的终端应答）。OSC 9 作为通知文本上报（第二段是数字的 `9;4;…` 进度忽略）。下面是最初的设计草稿。
+
 ```rust
 pub struct StatusRecord {
     pub id: RecordId,                 // 空路径 = 根
