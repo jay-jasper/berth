@@ -179,7 +179,16 @@ impl AppModel {
         }
     }
 
-    /// 这个窗口显示的 pane 的屏幕；还没有快照时为 None。
+    /// 这个窗口显示的画面属于已经作废的流（断线中、或重连后新快照还没到）：窗口可以调暗它。
+    pub fn is_stale(&self, w: WindowId) -> bool {
+        self.windows
+            .get(&w)
+            .and_then(|w| w.selected.as_deref())
+            .and_then(|id| self.mirrors.get(id))
+            .is_some_and(ScreenMirror::is_stale)
+    }
+
+    /// 这个窗口显示的 pane 的屏幕；从来没收到过快照时为 None。
     pub fn grid(&self, w: WindowId) -> Option<&RenderGrid> {
         let id = self.windows.get(&w)?.selected.as_deref()?;
         self.mirrors.get(id)?.grid()
@@ -362,6 +371,11 @@ impl AppModel {
             ScreenFrameIn::Snapshot(s) => s.pane.clone(),
             ScreenFrameIn::Delta(d) => d.pane.clone(),
         };
+        // 断开期间到的帧属于旧连接（窗口层排队里剩下的）：不能落进镜像。窗口层另外保证
+        // 新连接的 `Connected` 之后不再投递旧连接的帧（计划 3 的连接代次）。
+        if self.conn != ConnState::Connected {
+            return;
+        }
         let Some(mirror) = self.mirrors.get_mut(&pane) else {
             return; // 已经退订
         };
@@ -378,15 +392,21 @@ impl AppModel {
                 }
             }
             Applied::NeedSnapshot => self.subscribe(&pane, fx),
+            Applied::Ignored => {}
         }
     }
 
-    fn subscribe(&self, pane: &str, fx: &mut Vec<Effect>) {
-        if self.conn == ConnState::Connected {
-            fx.push(Effect::Send(Frame::Subscribe(Subscribe {
-                pane: pane.into(),
-                unsubscribe: false,
-            })));
+    /// 连接着时发订阅（daemon 回一份快照），并记下快照已经要过。
+    fn subscribe(&mut self, pane: &str, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        fx.push(Effect::Send(Frame::Subscribe(Subscribe {
+            pane: pane.into(),
+            unsubscribe: false,
+        })));
+        if let Some(m) = self.mirrors.get_mut(pane) {
+            m.mark_requested();
         }
     }
 

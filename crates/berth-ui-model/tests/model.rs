@@ -463,8 +463,45 @@ fn reconnect_resubscribes_and_drops_stale_mirrors() {
     m.handle(Event::Disconnected);
     let fx = m.handle(Event::Connected(snap(&[("p1", 0)])));
     assert_eq!(subs(&fx), ["p1"]);
-    // 新流上的增量（旧镜像会把 seq 2 接上）→ 必须要快照
+    // 新流上的增量（旧镜像会把 seq 2 接上）→ 不接受；订阅已经在路上，不重复要
     let fx = m.handle(screen_delta("p1", 2));
-    assert_eq!(subs(&fx), ["p1"]);
+    assert!(subs(&fx).is_empty());
+    // 等快照期间仍显示上一幅画面，但标为过期
+    assert!(m.grid(1).is_some());
+    assert!(m.is_stale(1));
+    m.handle(screen_snap("p1", 0));
+    assert!(!m.is_stale(1));
+}
+
+#[test]
+fn disconnect_keeps_the_last_picture() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    m.handle(screen_snap("p1", 0));
+    m.handle(Event::Disconnected);
+    assert!(m.grid(1).is_some());
+    assert!(m.is_stale(1));
+}
+
+#[test]
+fn screen_frames_while_disconnected_are_dropped() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    m.handle(Event::Disconnected);
+    // 旧连接里还在排队的帧：不能落进镜像
+    let fx = m.handle(screen_snap("p1", 7));
     assert!(m.grid(1).is_none());
+    assert!(sent(&fx).is_empty());
+}
+
+#[test]
+fn a_burst_of_bad_deltas_resubscribes_once() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    m.handle(screen_snap("p1", 0));
+    let mut n = 0;
+    for seq in 5..15 {
+        n += subs(&m.handle(screen_delta("p1", seq))).len();
+    }
+    assert_eq!(n, 1);
 }
