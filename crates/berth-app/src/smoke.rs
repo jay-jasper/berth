@@ -1,12 +1,38 @@
 //! `--smoke` 看门狗：所有 slot 都至少上屏过一帧就以 0 退出，超时以 1 退出。
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use berth_shell::nsh::post_ui;
 use berth_shell::types::SlotId;
 
 static PRESENTED: AtomicU32 = AtomicU32::new(0);
+/// 冒烟的 pane 已经关掉、daemon 已经要求退出。
+static CLEANED: AtomicBool = AtomicBool::new(false);
+
+/// 冒烟用自己的 daemon：在临时目录下（路径要短：macOS 的 socket 路径上限 104 字节），
+/// 绝不碰用户正在用的 daemon 与 pane。只在启动任何线程之前调用。
+pub fn isolate() {
+    let dir = std::env::temp_dir().join(format!("bs{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // SAFETY: main 里、启动任何线程之前调用，没有并发读环境变量的线程。
+    unsafe {
+        std::env::set_var("BERTH_RUN_DIR", dir.join("r"));
+        std::env::set_var("BERTH_DATA_DIR", dir.join("d"));
+        std::env::remove_var("BERTH_NO_AUTOSTART");
+    }
+}
+
+fn isolated_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("BERTH_RUN_DIR")
+        .map(std::path::PathBuf::from)
+        .and_then(|r| r.parent().map(|p| p.to_path_buf()))
+}
+
+/// UI 线程上的清理做完了（`app::smoke_cleanup` 调用）。
+pub fn cleaned() {
+    CLEANED.store(true, Ordering::Relaxed);
+}
 
 /// slot 的位图（slot 号即位号，必须小于 32）。
 pub fn mask(slots: &[SlotId]) -> u32 {
@@ -28,6 +54,9 @@ pub fn presented(slot: SlotId) {
 /// CI 上观察到偶发的段错误（输出 `smoke ok` 之后退出码 139）。
 fn finish(code: i32) -> ! {
     use std::io::Write;
+    if let Some(dir) = isolated_dir() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     let _ = std::io::stdout().flush();
     #[cfg(unix)]
     // SAFETY: _exit 立即终止进程，不访问任何 Rust 状态。
@@ -40,13 +69,13 @@ fn finish(code: i32) -> ! {
 
 /// 冒烟开的 shell 不留下：在 UI 线程上结束它们再退出；UI 线程卡住时 5 秒后直接退出。
 fn end(code: i32) -> ! {
-    post_ui(Box::new(move || {
-        crate::app::smoke_cleanup();
-        // 给 daemon 时间结束 pane 并退出。
-        std::thread::sleep(Duration::from_millis(1500));
-        finish(code);
-    }));
-    std::thread::sleep(Duration::from_secs(5));
+    post_ui(Box::new(crate::app::smoke_cleanup));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !CLEANED.load(Ordering::Relaxed) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // 给 daemon 时间退出。
+    std::thread::sleep(Duration::from_millis(500));
     finish(code)
 }
 

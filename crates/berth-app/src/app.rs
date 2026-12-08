@@ -225,8 +225,27 @@ impl App {
         }
     }
 
-    /// 冒烟结束：关掉所有 pane、停掉 daemon（冒烟的 daemon 不该留下）。
-    fn smoke_cleanup(&self) {
+    /// 冒烟结束：关掉所有 pane，等它们从列表里消失（daemon 的停止不会结束 pane），
+    /// 再停掉 daemon（冒烟的 daemon 与持有进程不该留下）。
+    fn smoke_cleanup(self: &Rc<App>) {
+        self.send_smoke(true);
+        self.smoke_wait(Instant::now() + std::time::Duration::from_secs(3));
+    }
+
+    fn smoke_wait(self: &Rc<App>, deadline: Instant) {
+        if self.model.borrow().panes().is_empty() || Instant::now() >= deadline {
+            self.send_smoke(false);
+            smoke::cleaned();
+            return;
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            post_ui(Box::new(move || with_app(|a| a.smoke_wait(deadline))));
+        });
+    }
+
+    /// `close`：关掉所有 pane；否则停掉 daemon。
+    fn send_smoke(&self, close: bool) {
         let panes: Vec<String> = self
             .model
             .borrow()
@@ -247,13 +266,16 @@ impl App {
                 command: Some(command),
             }));
         };
-        for pane in panes {
-            send(command_envelope::Command::ClosePane(ClosePane {
-                pane,
-                grace_ms: 0,
-            }));
+        if close {
+            for pane in panes {
+                send(command_envelope::Command::ClosePane(ClosePane {
+                    pane,
+                    grace_ms: 0,
+                }));
+            }
+        } else {
+            send(command_envelope::Command::StopDaemon(StopDaemon {}));
         }
-        send(command_envelope::Command::StopDaemon(StopDaemon {}));
     }
 }
 

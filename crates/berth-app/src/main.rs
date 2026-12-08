@@ -9,6 +9,7 @@ use berth_shell::types::{SlotId, WindowSpec};
 fn main() -> ExitCode {
     env_logger::init();
     if std::env::args().any(|a| a == "--smoke") {
+        smoke::isolate();
         smoke::start_watchdog(&[SlotId(1)], Duration::from_secs(30));
     }
     berth_shell::nsh::run(
