@@ -361,6 +361,7 @@ dependencies = [
  "interprocess",
  "log",
  "rusqlite",
+ "serde_json",
  "term-core",
  "term-proto",
  "thiserror",
