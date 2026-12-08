@@ -89,6 +89,57 @@ fn window_closed(handle: u32) {
 }
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
+
+/// 系统通知（S2b）：任意线程排队，engine 任务里调 nsh 的通知接口。
+enum NoticeOp {
+    Show {
+        id: String,
+        title: String,
+        body: String,
+    },
+    Close(String),
+}
+static NOTICES: Mutex<Vec<NoticeOp>> = Mutex::new(Vec::new());
+/// 用户点了通知：参数是通知的 id。在 engine 线程上调用。
+type NoticeHandler = std::sync::Arc<dyn Fn(String) + Send + Sync>;
+static NOTICE_HANDLER: Mutex<Option<NoticeHandler>> = Mutex::new(None);
+
+/// 任意线程：弹一个系统通知（同 id 的替换旧的）。只在 macOS 上弹（Windows / Linux：S2b 先不弹）；
+/// 没有 bundle id 的进程 nsh 自己不弹。
+pub fn show_notice(id: String, title: String, body: String) {
+    if cfg!(target_os = "macos") {
+        NOTICES
+            .lock()
+            .expect("notice lock")
+            .push(NoticeOp::Show { id, title, body });
+        wake_notices();
+    }
+}
+
+/// 任意线程：撤掉一个弹过的系统通知。
+pub fn close_notice(id: String) {
+    if cfg!(target_os = "macos") {
+        NOTICES
+            .lock()
+            .expect("notice lock")
+            .push(NoticeOp::Close(id));
+        wake_notices();
+    }
+}
+
+pub fn set_notice_handler(h: Box<dyn Fn(String) + Send + Sync>) {
+    *NOTICE_HANDLER.lock().expect("notice handler lock") = Some(std::sync::Arc::from(h));
+}
+
+/// 通知任务的唤醒端（与外壳状态的唤醒分开：等权限的回答时不挡界面更新）。
+static NOTICE_WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
+
+fn wake_notices() {
+    if let Some(tx) = NOTICE_WAKE.lock().expect("notice wake lock").as_ref() {
+        let _ = tx.unbounded_send(());
+    }
+}
+
 static SIDEBAR: Mutex<BTreeMap<u32, Sidebar>> = Mutex::new(BTreeMap::new());
 static SIDEBAR_HANDLER: Mutex<Option<SidebarHandler>> = Mutex::new(None);
 
@@ -534,6 +585,46 @@ pub fn BerthRoot() -> impl IntoElement {
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
+    // 点了系统通知（S2b）：交给外壳的回调。
+    if cfg!(target_os = "macos") {
+        let _presses = spawn(async move {
+            loop {
+                let id = next_notification_press().await;
+                let handler = NOTICE_HANDLER.lock().expect("notice handler lock").clone();
+                if let Some(h) = handler {
+                    h(id);
+                }
+            }
+        });
+    }
+    // 系统通知：自己的任务，第一次显示前等权限的回答（之前排队的先处理掉）。
+    let (ntx, mut nrx) = unbounded::<()>();
+    let _ = ntx.unbounded_send(());
+    *NOTICE_WAKE.lock().expect("notice wake lock") = Some(ntx);
+    let _notices = spawn(async move {
+        let mut asked = false;
+        while std::future::poll_fn(|cx| Pin::new(&mut nrx).poll_next(cx))
+            .await
+            .is_some()
+        {
+            let ops = std::mem::take(&mut *NOTICES.lock().expect("notice lock"));
+            for op in ops {
+                match op {
+                    NoticeOp::Show { id, title, body } => {
+                        if !asked {
+                            asked = true;
+                            request_notification_permission().await;
+                        }
+                        show_notification(nsh_core::notifications::Notification::new(
+                            id, title, body,
+                        ))
+                        .await;
+                    }
+                    NoticeOp::Close(id) => close_notification(id),
+                }
+            }
+        }
+    });
     let _task = spawn(async move {
         while std::future::poll_fn(|cx| Pin::new(&mut rx).poll_next(cx))
             .await

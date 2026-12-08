@@ -6,5 +6,6 @@ pub mod conn;
 pub mod fonts;
 pub mod input;
 pub mod message;
+pub mod notice;
 pub mod sidebar;
 pub mod smoke;

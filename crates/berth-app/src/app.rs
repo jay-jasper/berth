@@ -248,8 +248,23 @@ impl App {
                         std::thread::sleep(after);
                         post_ui(Box::new(|| with_app(|a| a.connect())));
                     });
-                }                // 系统通知：S2b 计划 3 Task 3 接上。
-                Effect::Notice { .. } | Effect::Unnotice(_) | Effect::RaiseWindow(_) => {}
+                }
+                Effect::Notice {
+                    id,
+                    title,
+                    body,
+                    unix_ms,
+                } => {
+                    if crate::notice::fresh(unix_ms, crate::notice::now_ms()) {
+                        berth_shell::nsh::show_notice(id, title, body);
+                    }
+                }
+                Effect::Unnotice(id) => berth_shell::nsh::close_notice(id),
+                Effect::RaiseWindow(w) => {
+                    post_ui(Box::new(move || {
+                        with_app(|a| a.shell.with_canvas(slot(w), |c| c.raise()))
+                    }));
+                }
             }
         }
         if lost {
@@ -866,6 +881,12 @@ pub fn setup(shell: &NshShellHost) {
                 a.new_window();
             }
         });
+    }));
+    // 点了系统通知：回到那个 pane（S2b）。
+    berth_shell::nsh::set_notice_handler(Box::new(|id| {
+        post_ui(Box::new(move || {
+            with_app(|a| a.apply(Event::NoticePressed(id)));
+        }));
     }));
     set_sidebar_handler(Box::new(|h, action| {
         post_ui(Box::new(move || {
