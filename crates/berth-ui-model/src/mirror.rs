@@ -3,6 +3,10 @@
 //! 接受规则（计划 2 Global Constraints）：快照总是接受；增量只在已有快照、`seq` 正好是上一帧
 //! 加 1、尺寸一致、没有不认识的操作时应用，否则返回 `NeedSnapshot`，调用方重新订阅。
 //! 越界的行、格与光标直接忽略（daemon 出错或尺寸竞态时不 panic）。
+//!
+//! 接不上的一帧只要一次快照：要过之后、快照到达之前的失败返回 `Ignored`（积压里的一串增量
+//! 不会变成一串订阅）。断线时 `reset` 只作废流、保留上一幅画面（`is_stale`），窗口可以继续
+//! 显示它直到新快照到来。
 
 use term_core::{CellWidth, Color, RenderCell, RenderGrid};
 use term_proto::msg::{
@@ -15,12 +19,18 @@ pub enum Applied {
     Ok,
     /// 这一帧接不上：重新订阅以取得快照。
     NeedSnapshot,
+    /// 接不上，但快照已经要过了：等它到来。
+    Ignored,
 }
 
 #[derive(Default)]
 pub struct ScreenMirror {
     grid: Option<RenderGrid>,
     seq: u64,
+    /// 当前流的快照已经应用过：增量可以接上。
+    synced: bool,
+    /// 已经要过快照、还没到。
+    requested: bool,
 }
 
 impl ScreenMirror {
@@ -28,15 +38,25 @@ impl ScreenMirror {
         ScreenMirror::default()
     }
 
-    /// 还没有快照（新建或 `reset` 之后）时为 None。
+    /// 最近一幅画面；从来没有收到过快照时为 None。
     pub fn grid(&self) -> Option<&RenderGrid> {
         self.grid.as_ref()
     }
 
-    /// 回到没有快照的状态（断线重连：旧流的 seq 作废）。
+    /// 有画面，但它属于已经作废的流（断线后、新快照到来之前）。
+    pub fn is_stale(&self) -> bool {
+        self.grid.is_some() && !self.synced
+    }
+
+    /// 作废当前流（断线重连：旧流的 seq 不再可信）；画面保留。
     pub fn reset(&mut self) {
-        self.grid = None;
-        self.seq = 0;
+        self.synced = false;
+        self.requested = false;
+    }
+
+    /// 调用方已经发出订阅（要快照）：之后接不上的增量安静地忽略。
+    pub fn mark_requested(&mut self) {
+        self.requested = true;
     }
 
     pub fn apply_snapshot(&mut self, s: &ScreenSnapshot) -> Applied {
@@ -53,19 +73,26 @@ impl ScreenMirror {
         grid.cursor = cursor(&grid, s.cursor.as_ref());
         self.grid = Some(grid);
         self.seq = s.seq;
+        self.synced = true;
+        self.requested = false;
         Applied::Ok
     }
 
     pub fn apply_delta(&mut self, d: &ScreenDelta) -> Applied {
-        let Some(grid) = self.grid.as_mut() else {
+        let fits = self.synced
+            && d.seq == self.seq.wrapping_add(1)
+            && self
+                .grid
+                .as_ref()
+                .is_some_and(|g| dims(d.size.as_ref()) == (g.cols, g.rows))
+            && d.ops.iter().all(|op| op.op.is_some());
+        let Some(grid) = self.grid.as_mut().filter(|_| fits) else {
+            if self.requested {
+                return Applied::Ignored;
+            }
+            self.requested = true;
             return Applied::NeedSnapshot;
         };
-        if d.seq != self.seq.wrapping_add(1)
-            || dims(d.size.as_ref()) != (grid.cols, grid.rows)
-            || d.ops.iter().any(|op| op.op.is_none())
-        {
-            return Applied::NeedSnapshot;
-        }
         for op in &d.ops {
             match &op.op {
                 Some(delta_op::Op::Rows(r)) => {

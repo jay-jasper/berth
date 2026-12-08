@@ -167,3 +167,43 @@ fn out_of_range_rows_and_runs_are_clipped() {
     assert_eq!(g.cell(9, 0).text(), "b");
     assert!(g.cursor.is_none_or(|(x, y)| x < 10 && y < 2));
 }
+
+#[test]
+fn reset_keeps_the_last_grid_but_rejects_deltas_until_a_snapshot() {
+    let (_, updates) = stream(&[b"kept"], 10, 2); // 快照、增量 1
+    let mut m = ScreenMirror::new();
+    apply(&mut m, &updates[0]);
+    apply(&mut m, &updates[1]);
+    m.reset();
+    assert!(
+        m.grid().is_some(),
+        "last picture is kept while reconnecting"
+    );
+    assert!(m.is_stale());
+    // 新流上的增量（seq 2 正好接得上旧 seq）也不接受
+    let next = ScreenDelta {
+        seq: 2,
+        ..delta_like(&updates[1])
+    };
+    assert_ne!(m.apply_delta(&next), Applied::Ok);
+    assert_eq!(apply(&mut m, &updates[0]), Applied::Ok);
+    assert!(!m.is_stale());
+}
+
+#[test]
+fn only_the_first_failure_asks_for_a_snapshot() {
+    let (_, updates) = stream(&[b"a", b"b", b"c"], 10, 2);
+    let mut m = ScreenMirror::new();
+    apply(&mut m, &updates[0]);
+    assert_eq!(apply(&mut m, &updates[2]), Applied::NeedSnapshot); // 跳号
+    assert_eq!(apply(&mut m, &updates[3]), Applied::Ignored); // 已经要过了
+    assert_eq!(apply(&mut m, &updates[0]), Applied::Ok); // 快照到了
+    assert_eq!(apply(&mut m, &updates[3]), Applied::NeedSnapshot); // 新的一次错乱
+}
+
+fn delta_like(u: &Update) -> ScreenDelta {
+    match u {
+        Update::Delta(d) => d.clone(),
+        Update::Snapshot(_) => panic!("expected a delta"),
+    }
+}
