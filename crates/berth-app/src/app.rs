@@ -260,6 +260,7 @@ impl App {
             set_sidebar(
                 handle(*w),
                 sidebar::rows(&model, *w),
+                sidebar::status_line(&model, *w),
                 sidebar::footer(model.conn()),
             );
         }
@@ -513,6 +514,9 @@ impl InputHandler for CanvasInput {
             if focused {
                 a.current.set(w);
                 a.apply(Event::WindowFocused(w));
+            } else {
+                // 点侧栏、切到别的应用：不再算「正在看」选中的 pane（S2a 未读）。
+                a.apply(Event::WindowBlurred(w));
             }
         });
         true

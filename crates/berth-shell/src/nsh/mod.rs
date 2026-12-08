@@ -92,13 +92,40 @@ static WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
 static SIDEBAR: Mutex<BTreeMap<u32, Sidebar>> = Mutex::new(BTreeMap::new());
 static SIDEBAR_HANDLER: Mutex<Option<SidebarHandler>> = Mutex::new(None);
 
-/// 侧栏的一行（S1b 计划 3）。
+/// 状态环（S2a）：决定状态字符的颜色。`Plain` 是没有 agent 状态的 pane。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ring {
+    Plain,
+    Idle,
+    Working,
+    Attention,
+    Done,
+    Error,
+}
+
+impl Ring {
+    /// 空闲 / 在跑不提醒（灰）；等人醒目色；完成色；出错色（S2a 计划 3 Global Constraints）。
+    fn color(self) -> Option<u32> {
+        match self {
+            Ring::Plain => None,
+            Ring::Idle | Ring::Working => Some(0x868e96),
+            Ring::Attention => Some(0xe8590c),
+            Ring::Done => Some(0x2f9e44),
+            Ring::Error => Some(0xe03131),
+        }
+    }
+}
+
+/// 侧栏的一行（S1b 计划 3；S2a 加状态环与消息）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarRow {
     pub id: String,
     pub label: String,
-    /// 「●」或「✕ 3」。
+    /// 普通 pane「●」或「✕ 3」；agent pane 是状态环字符。
     pub status: String,
+    pub ring: Ring,
+    /// agent 的最新消息（已截断），行尾灰色显示。
+    pub msg: String,
     pub unread: bool,
     pub selected: bool,
 }
@@ -106,6 +133,8 @@ pub struct SidebarRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Sidebar {
     rows: Vec<SidebarRow>,
+    /// 选中 pane 的 agent 状态与来源。
+    status_line: Option<String>,
     footer: String,
 }
 
@@ -176,8 +205,17 @@ fn submit_current(handle: u32) {
 pub type SidebarHandler = std::sync::Arc<dyn Fn(WindowHandle, SidebarAction) + Send + Sync>;
 
 /// 任意线程调用：替换侧栏内容并重画。
-pub fn set_sidebar(w: WindowHandle, rows: Vec<SidebarRow>, footer: String) {
-    let next = Sidebar { rows, footer };
+pub fn set_sidebar(
+    w: WindowHandle,
+    rows: Vec<SidebarRow>,
+    status_line: Option<String>,
+    footer: String,
+) {
+    let next = Sidebar {
+        rows,
+        status_line,
+        footer,
+    };
     let mut cur = SIDEBAR.lock().expect("sidebar lock");
     if cur.get(&w.0) == Some(&next) {
         return;
@@ -610,13 +648,21 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
         for row in sb.rows {
             let (select_id, close_id) = (row.id.clone(), row.id.clone());
             let unread = if row.unread { " •" } else { "" };
-            let main = view()
+            let mut glyph = text(row.status.clone());
+            if let Some(c) = row.ring.color() {
+                glyph = glyph.text_color(rgb(c));
+            }
+            let mut main = view()
                 .flex_1()
                 .flex_row()
-                .child(text(format!("{} {}{unread}", row.status, row.label)))
-                .on_press(move |_: &()| {
-                    sidebar_action(handle, SidebarAction::Select(select_id.clone()))
-                });
+                .child(glyph)
+                .child(text(format!(" {}{unread}", row.label)));
+            if !row.msg.is_empty() {
+                main = main.child(text(format!("  {}", row.msg)).text_color(rgb(0x868e96)));
+            }
+            let main = main.on_press(move |_: &()| {
+                sidebar_action(handle, SidebarAction::Select(select_id.clone()))
+            });
             let close = view().child(text(" × ")).on_press(move |_: &()| {
                 sidebar_action(handle, SidebarAction::Close(close_id.clone()))
             });
@@ -631,7 +677,11 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                 .child(text("+ 新建"))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
         );
-        col = col.child(list).child(text(sb.footer));
+        col = col.child(list);
+        if let Some(line) = sb.status_line {
+            col = col.child(text(line));
+        }
+        col = col.child(text(sb.footer));
     }
     if !status.is_empty() {
         col = col.child(text(status));
