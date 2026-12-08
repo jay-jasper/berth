@@ -77,9 +77,27 @@ pub fn message_grid(cols: u16, rows: u16, lines: &[&str]) -> RenderGrid {
     }
 }
 
+/// 把 `text` 居中写进网格的最后一行（整行反色，盖住原来的内容）：断线时提示用户，
+/// 上面的旧画面保持可见。
+pub fn with_notice(grid: &mut RenderGrid, text: &str) {
+    let line = message_grid(grid.cols, 1, &[text]);
+    let cols = usize::from(grid.cols);
+    let base = (usize::from(grid.rows) - 1) * cols;
+    for (i, c) in line.cells.iter().enumerate() {
+        grid.cells[base + i] = RenderCell::new(
+            c.text(),
+            Color::Default,
+            Color::Default,
+            false,
+            true,
+            c.width(),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::message_grid;
+    use super::{message_grid, with_notice};
 
     #[test]
     fn message_is_centered() {
@@ -88,6 +106,27 @@ mod tests {
         assert_eq!(row.trim(), "hi");
         assert_eq!(row.find('h'), Some(9));
         assert!(g.cursor.is_none());
+    }
+
+    #[test]
+    fn notice_replaces_the_bottom_row() {
+        let mut g = message_grid(20, 3, &["", "", ""]);
+        g.cells[0] = term_core::RenderCell::new(
+            "x",
+            term_core::Color::Default,
+            term_core::Color::Default,
+            false,
+            false,
+            term_core::CellWidth::Narrow,
+        );
+        with_notice(&mut g, "gone");
+        let bottom: String = (0..20).map(|x| g.cell(x, 2).text()).collect();
+        assert_eq!(bottom.trim(), "gone");
+        assert_eq!(g.cell(0, 0).text(), "x"); // 其余行不动
+        assert!(
+            g.cell(8, 2).inverse(),
+            "notice is drawn inverted to stand out"
+        );
     }
 
     #[test]
