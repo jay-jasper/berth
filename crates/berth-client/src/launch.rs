@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use berthd::client::Client;
-use berthd::paths::Paths;
+use crate::client::Client;
+use crate::paths::Paths;
 use term_proto::msg::ClientKind;
 
 /// 拉起前日志超过这个大小就改名为 `.1`（只留一份旧日志）。

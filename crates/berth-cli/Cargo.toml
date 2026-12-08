@@ -13,13 +13,14 @@ name = "berth"
 path = "src/main.rs"
 
 [dependencies]
-berthd = { path = "../berthd" }
+berth-client = { path = "../berth-client" }
 term-proto = { path = "../term-proto" }
 term-core = { path = "../term-core" }
 clap.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+berthd = { path = "../berthd" }
 berth-session = { path = "../berth-session" }
 berth-pty = { path = "../berth-pty" }
 serde_json.workspace = true

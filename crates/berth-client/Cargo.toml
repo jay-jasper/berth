@@ -1,0 +1,23 @@
+[package]
+name = "berth-client"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "连接 berthd 的客户端：路径、握手、命令、订阅、拉起 daemon（CLI 与窗口共用；S1b）"
+
+[lints]
+workspace = true
+
+[dependencies]
+term-proto = { path = "../term-proto" }
+berth-pty = { path = "../berth-pty" }
+interprocess.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = ["Win32_System_Console", "Win32_Foundation", "Win32_System_Threading"]

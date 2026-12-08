@@ -2,8 +2,8 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 
-use crate::paths::Paths;
 use crate::server::DaemonError;
+use berth_client::paths::Paths;
 
 pub struct InstanceLock {
     _file: File,

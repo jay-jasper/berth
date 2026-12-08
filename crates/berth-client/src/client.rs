@@ -229,6 +229,24 @@ fn spawn_reader(stream: Arc<Stream>) -> Receiver<Result<Frame, ClientError>> {
 
 impl Client {
     pub fn connect(paths: &Paths, kind: ClientKind) -> Result<Client, ClientError> {
+        Client::handshake(paths, kind, None)
+    }
+
+    /// 带着上次的快照重连（S1b）：同一个 daemon 实例时它只补发错过的补丁，应用到 `base` 上；
+    /// 实例不同（或补丁已经不全）时回一份全量快照，替换 `base`。
+    pub fn connect_resume(
+        paths: &Paths,
+        kind: ClientKind,
+        base: Snapshot,
+    ) -> Result<Client, ClientError> {
+        Client::handshake(paths, kind, Some(base))
+    }
+
+    fn handshake(
+        paths: &Paths,
+        kind: ClientKind,
+        base: Option<Snapshot>,
+    ) -> Result<Client, ClientError> {
         let socket = paths.daemon_socket().map_err(ClientError::Connect)?;
         let stream = Arc::new(connect_stream(&socket).map_err(ClientError::Connect)?);
         write_frame(
@@ -237,30 +255,78 @@ impl Client {
                 proto_major: PROTO_MAJOR,
                 proto_minor: PROTO_MINOR,
                 client_id: new_instance_id(),
-                resume: None,
+                resume: base.as_ref().map(|b| Resume {
+                    instance: b.instance.clone(),
+                    epoch: b.epoch,
+                }),
                 client_kind: kind as i32,
                 platform: platform() as i32,
             }),
         )?;
         let frames = spawn_reader(stream.clone());
         let recv = || frames.recv().unwrap_or(Err(ClientError::Closed));
-        match recv()? {
-            Frame::HelloAck(a) if a.rejected.is_empty() => {}
+        let ack = match recv()? {
+            Frame::HelloAck(a) if a.rejected.is_empty() => a,
             Frame::HelloAck(a) => return Err(ClientError::Refused(a.rejected)),
             other => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
-        }
-        let snapshot = match recv()? {
-            Frame::Snapshot(s) => s,
-            other => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
         };
-        Ok(Client {
+        // 同一实例、且没有比 daemon 新：daemon 补发 (base.epoch, ack.epoch] 的补丁（可能为空），
+        // 也可能因为补丁已经不全改发全量快照。其余情况一定是全量快照。
+        let resumable = base
+            .as_ref()
+            .filter(|b| b.instance == ack.instance && b.epoch <= ack.epoch)
+            .cloned();
+        let snapshot = match resumable {
+            Some(b) => b,
+            None => match recv()? {
+                Frame::Snapshot(s) => s,
+                other => return Err(ClientError::Unexpected(format!("{:?}", other.kind()))),
+            },
+        };
+        let mut client = Client {
             stream,
             frames,
             snapshot,
             next_id: 1,
             handed_off: false,
             screen: VecDeque::new(),
-        })
+        };
+        while client.snapshot.epoch < ack.epoch {
+            client.next()?;
+        }
+        Ok(client)
+    }
+
+    /// 交出连接：快照、可在任意线程写帧的写端、之后的帧（握手后已排队的屏幕帧在最前）。
+    /// 最后一个写端被丢弃时发 `Bye`。
+    pub fn split(mut self) -> (Snapshot, ClientWriter, Receiver<Result<Frame, ClientError>>) {
+        self.handed_off = true;
+        let (tx, rx) = channel();
+        for f in self.screen.drain(..) {
+            let frame = match f {
+                ScreenFrame::Snapshot(s) => Frame::ScreenSnapshot(s),
+                ScreenFrame::Delta(d) => Frame::ScreenDelta(d),
+                ScreenFrame::Activity(a) => Frame::PaneActivity(a),
+            };
+            let _ = tx.send(Ok(frame));
+        }
+        let (frames, snapshot) = (
+            std::mem::replace(&mut self.frames, channel().1),
+            std::mem::take(&mut self.snapshot),
+        );
+        std::thread::spawn(move || {
+            for item in frames {
+                if tx.send(item).is_err() {
+                    return;
+                }
+            }
+        });
+        let writer = ClientWriter {
+            stream: self.stream.clone(),
+            lock: Arc::new(std::sync::Mutex::new(())),
+            _bye: Arc::new(ByeOnDrop(self.stream.clone())),
+        };
+        (snapshot, writer, rx)
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -287,6 +353,7 @@ impl Client {
         let frame = item?;
         match &frame {
             Frame::StatePatch(p) => self.apply(p.clone()),
+            Frame::Snapshot(s) => self.snapshot = s.clone(),
             Frame::ScreenSnapshot(s) => self.screen.push_back(ScreenFrame::Snapshot(s.clone())),
             Frame::ScreenDelta(d) => self.screen.push_back(ScreenFrame::Delta(d.clone())),
             Frame::PaneActivity(a) => self.screen.push_back(ScreenFrame::Activity(a.clone())),
@@ -457,5 +524,30 @@ impl Client {
             }
         }
         Ok(())
+    }
+}
+
+/// `Client::split` 交出的写端：可克隆、可跨线程；一帧在锁内整块写完。
+#[derive(Clone)]
+pub struct ClientWriter {
+    stream: Arc<Stream>,
+    lock: Arc<std::sync::Mutex<()>>,
+    _bye: Arc<ByeOnDrop>,
+}
+
+impl ClientWriter {
+    pub fn send(&self, f: &Frame) -> Result<(), ClientError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        write_frame(&mut &*self.stream, f)?;
+        Ok(())
+    }
+}
+
+/// 最后一个写端被丢弃时告诉 daemon 正常断开。
+struct ByeOnDrop(Arc<Stream>);
+
+impl Drop for ByeOnDrop {
+    fn drop(&mut self) {
+        let _ = write_frame(&mut &*self.0, &Frame::Bye(Bye {}));
     }
 }

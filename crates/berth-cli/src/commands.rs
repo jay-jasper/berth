@@ -4,15 +4,15 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::time::Duration;
 
-use berthd::client::{Client, ClientError};
-use berthd::paths::Paths;
+use berth_client::client::{Client, ClientError};
+use berth_client::paths::Paths;
 use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{ClientKind, ClosePane, EnvVar, NewPane, Reason, pane_input};
 
 use crate::cli::{Cmd, DaemonCmd, PaneCmd};
-use crate::launch;
 use crate::tty;
+use berth_client::launch;
 
 /// 退出码（docs/10 第 4 节的 S1 子集）。
 pub mod exit {

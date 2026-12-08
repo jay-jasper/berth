@@ -20,7 +20,7 @@ fn home() -> PathBuf {
 }
 
 /// FNV-1a 64 位。
-pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
+pub fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         h ^= u64::from(*b);

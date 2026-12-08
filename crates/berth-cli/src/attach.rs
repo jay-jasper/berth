@@ -7,8 +7,8 @@ use std::sync::mpsc::{TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use berthd::client::AttachEvent;
-use berthd::paths::Paths;
+use berth_client::client::AttachEvent;
+use berth_client::paths::Paths;
 use term_core::attach::detach_sequence;
 use term_core::{TermEngine, Terminal};
 use term_proto::msg::DetachReason;

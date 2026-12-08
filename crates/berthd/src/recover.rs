@@ -6,8 +6,8 @@ use berth_pty::client::HolderInfo;
 use berth_pty::protocol::RESUME_OLDEST;
 
 use crate::pane::{PaneEvent, PaneIo};
-use crate::paths::Paths;
 use crate::state::{DurablePane, PaneRec};
+use berth_client::paths::Paths;
 
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 

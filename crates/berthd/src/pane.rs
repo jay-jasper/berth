@@ -16,7 +16,7 @@ use berth_session::gate::ReplyGate;
 use term_core::{TermEngine, TermEvent, Terminal};
 
 use crate::holder_exe;
-use crate::paths::Paths;
+use berth_client::paths::Paths;
 
 #[derive(Debug)]
 pub enum PaneEvent {

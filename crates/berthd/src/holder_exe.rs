@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::paths::fnv1a;
+use berth_client::paths::fnv1a;
 
 fn exe_name() -> &'static str {
     if cfg!(windows) {
