@@ -7,10 +7,10 @@ use std::time::Duration;
 use term_core::RenderGrid;
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    AgentBlockedKind, AgentState, AttentionItem, ClosePane, CommandEnvelope, KeyInput, MarkRead,
-    MarkSeen, NewPane, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, ScreenDelta,
-    ScreenSnapshot, Snapshot, StatePatch, StatusSource, Subscribe, command_envelope, pane_input,
-    state_op,
+    AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClosePane, CommandEnvelope,
+    FeedAnswer, FeedDecision, FeedRequest, KeyInput, MarkRead, MarkSeen, NewPane, PaneActivity,
+    PaneInput, PaneResize, PaneState, PaneStatus, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot,
+    StatePatch, StatusSource, Subscribe, command_envelope, pane_input, state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
@@ -127,6 +127,12 @@ pub enum Event {
     WindowFocused(WindowId),
     /// 窗口失去焦点（画布失焦、切到别的应用）：它选中的 pane 不再算「正在看」。
     WindowBlurred(WindowId),
+    /// 回答一个 Feed 请求（S2b）。`answers`：问题文本 → 选中的选项。
+    AnswerFeed {
+        id: u64,
+        decision: FeedDecision,
+        answers: Vec<(String, Vec<String>)>,
+    },
     /// 在收件箱里点了一条：跳到它的 pane（还在的话）并标为已读（S2b）。
     OpenInboxItem {
         window: WindowId,
@@ -211,6 +217,10 @@ pub struct AppModel {
     inbox: Vec<AttentionItem>,
     /// 为哪个 pane 的收件箱条目（到哪个 id 为止）发过 MarkSeen。
     inbox_marked: HashMap<String, u64>,
+    /// 挂起的 Feed 请求（S2b），id 升序。
+    feed: Vec<FeedRequest>,
+    /// 上次报告给 daemon 的「正在看的 pane」（None：这个连接还没报过）。
+    focus_sent: Option<String>,
 }
 
 impl Default for AppModel {
@@ -237,6 +247,8 @@ impl AppModel {
             cleared: Default::default(),
             inbox: Vec::new(),
             inbox_marked: HashMap::new(),
+            feed: Vec::new(),
+            focus_sent: None,
         }
     }
 
@@ -272,6 +284,15 @@ impl AppModel {
         &self.inbox
     }
 
+    /// 挂起的 Feed 请求，id 升序。
+    pub fn feeds(&self) -> &[FeedRequest] {
+        &self.feed
+    }
+
+    pub fn feeds_for(&self, pane: &str) -> Vec<&FeedRequest> {
+        self.feed.iter().filter(|f| f.pane == pane).collect()
+    }
+
     pub fn inbox_unread(&self) -> usize {
         self.inbox.iter().filter(|i| !i.read).count()
     }
@@ -298,6 +319,34 @@ impl AppModel {
     }
 
     pub fn handle(&mut self, ev: Event) -> Vec<Effect> {
+        let mut fx = self.handle_event(ev);
+        self.report_focus(&mut fx);
+        fx
+    }
+
+    /// 「正在看的 pane」（有焦点的窗口选中的 pane）变了就告诉 daemon：Feed 据此立即交还（S2b）。
+    fn report_focus(&mut self, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            self.focus_sent = None;
+            return;
+        }
+        let watched = self
+            .focused
+            .and_then(|w| self.windows.get(&w))
+            .and_then(|w| w.selected.clone())
+            .unwrap_or_default();
+        if self.focus_sent.as_deref() == Some(watched.as_str()) {
+            return;
+        }
+        let cmd = command_envelope::Command::SetFocus(SetFocus {
+            pane: watched.clone(),
+        });
+        if self.command(cmd, fx).is_some() {
+            self.focus_sent = Some(watched);
+        }
+    }
+
+    fn handle_event(&mut self, ev: Event) -> Vec<Effect> {
         let mut fx = Vec::new();
         match ev {
             Event::Connected(s) => self.on_connected(s, &mut fx),
@@ -376,6 +425,22 @@ impl AppModel {
                     self.focused = None;
                     fx.push(Effect::RedrawSidebar);
                 }
+            }
+            Event::AnswerFeed {
+                id,
+                decision,
+                answers,
+            } => {
+                let cmd = command_envelope::Command::AnswerFeed(AnswerFeed {
+                    id,
+                    decision: decision as i32,
+                    answers: answers
+                        .into_iter()
+                        .map(|(question, labels)| FeedAnswer { question, labels })
+                        .collect(),
+                    message: String::new(),
+                });
+                self.command(cmd, &mut fx);
             }
             Event::OpenInboxItem { window, id } => {
                 let Some(item) = self.inbox.iter().find(|i| i.id == id).cloned() else {
@@ -575,6 +640,8 @@ impl AppModel {
         panes.sort_by_key(|p| p.created);
         self.panes = panes;
         self.inbox = s.attention;
+        self.feed = s.feed;
+        self.feed.sort_by_key(|f| f.id);
         self.inbox_marked.clear();
         self.inbox.sort_by_key(|i| std::cmp::Reverse(i.id));
         // 新快照是准的：之前发过的 MarkSeen 可能随断线丢了。
@@ -635,8 +702,16 @@ impl AppModel {
                     }
                 }
                 Some(state_op::Op::RemoveAttention(r)) => self.inbox.retain(|x| x.id != r.id),
-                // Feed：S2b 计划 2 Task 4 接上。
-                Some(state_op::Op::UpsertFeed(_) | state_op::Op::RemoveFeed(_)) => {}
+                Some(state_op::Op::UpsertFeed(f)) => {
+                    match self.feed.iter_mut().find(|x| x.id == f.id) {
+                        Some(slot) => *slot = f,
+                        None => {
+                            let at = self.feed.partition_point(|x| x.id < f.id);
+                            self.feed.insert(at, f);
+                        }
+                    }
+                }
+                Some(state_op::Op::RemoveFeed(r)) => self.feed.retain(|x| x.id != r.id),
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
