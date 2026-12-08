@@ -41,10 +41,25 @@ pub enum Cmd {
         #[command(subcommand)]
         action: SkillCmd,
     },
-    /// 收件箱：标记已读 / 未读
+    /// 收件箱：列出（新到旧）；子命令标记已读 / 未读
     Inbox {
         #[command(subcommand)]
-        action: InboxCmd,
+        action: Option<InboxCmd>,
+        /// 只列未读
+        #[arg(long)]
+        unread: bool,
+        #[arg(long)]
+        json: bool,
+        /// 列完之后继续打印新到的条目
+        #[arg(long)]
+        follow: bool,
+    },
+    /// 往收件箱加一条通知（--pane 缺省取 $BERTH_PANE_ID）
+    Notify {
+        #[arg(long)]
+        pane: Option<String>,
+        title: String,
+        body: Option<String>,
     },
     /// Berth 的 pane 里 agent 包装脚本调用的入口（S2a；不直接使用）
     #[command(hide = true)]

@@ -1,0 +1,175 @@
+//! 收件箱：daemon 接线、`berth notify`、`berth inbox`（S2b 计划 1 Task 3、4）。
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::*;
+
+struct Cleanup(berth_client::paths::Paths);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        shutdown(&self.0);
+    }
+}
+
+fn berth_exe() -> &'static str {
+    env!("CARGO_BIN_EXE_berth")
+}
+
+fn quote(s: &str) -> String {
+    if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        format!("'{s}'")
+    }
+}
+
+fn pane(p: &berth_client::paths::Paths, script: &str) -> String {
+    let mut args = vec!["pane", "new", "--"];
+    let argv = sh(script);
+    args.extend(argv.iter().map(String::as_str));
+    ok(berth(p, &args)).trim().to_string()
+}
+
+fn items(p: &berth_client::paths::Paths, extra: &[&str]) -> Vec<serde_json::Value> {
+    let mut args = vec!["inbox", "--json"];
+    args.extend_from_slice(extra);
+    let v: serde_json::Value = serde_json::from_str(&ok(berth(p, &args))).unwrap();
+    v["items"].as_array().unwrap().clone()
+}
+
+fn wait_items(
+    p: &berth_client::paths::Paths,
+    what: &str,
+    f: impl Fn(&[serde_json::Value]) -> bool,
+) -> Vec<serde_json::Value> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let it = items(p, &[]);
+        if f(&it) {
+            return it;
+        }
+        assert!(Instant::now() < deadline, "never {what}: {it:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn turn_done_from_hook_lands_in_inbox() {
+    let p = paths("ib1");
+    let _c = Cleanup(p.clone());
+    let null = if cfg!(windows) { "nul" } else { "/dev/null" };
+    let b = quote(berth_exe());
+    let id = pane(
+        &p,
+        &format!(
+            "{b} hook UserPromptSubmit --agent claude < {null} && {b} hook Stop --agent claude < {null} && {}",
+            sleep_cmd(30)
+        ),
+    );
+    let it = wait_items(&p, "done item", |it| it.iter().any(|i| i["kind"] == "done"));
+    let i = it.iter().find(|i| i["kind"] == "done").unwrap();
+    assert_eq!(
+        (i["origin"].as_str(), i["pane"].as_str()),
+        (Some("hook"), Some(id.as_str()))
+    );
+    assert_eq!(i["read"], false);
+}
+
+#[test]
+fn notify_from_cli() {
+    let p = paths("ib2");
+    let _c = Cleanup(p.clone());
+    let id = pane(&p, &sleep_cmd(30));
+    ok(berth(&p, &["notify", "--pane", &id, "部署", "完成"]));
+    let it = items(&p, &[]);
+    assert_eq!(it.len(), 1, "{it:?}");
+    assert_eq!(
+        (
+            it[0]["kind"].as_str(),
+            it[0]["origin"].as_str(),
+            it[0]["title"].as_str(),
+            it[0]["body"].as_str()
+        ),
+        (
+            Some("notification"),
+            Some("cli"),
+            Some("部署"),
+            Some("完成")
+        )
+    );
+    assert_eq!(
+        berth(&p, &["notify", "--pane", "nope", "x"]).status.code(),
+        Some(4)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn osc_notification_from_terminal() {
+    let p = paths("ib3");
+    let _c = Cleanup(p.clone());
+    pane(
+        &p,
+        "printf '\\033]777;notify;T;B\\007'; printf '\\033]777;notify;T2;B2\\007'; sleep 30",
+    );
+    let it = wait_items(&p, "terminal item", |it| !it.is_empty());
+    std::thread::sleep(Duration::from_millis(500));
+    let it2 = items(&p, &[]);
+    assert_eq!(it2.len(), 1, "rate limited: {it2:?}");
+    assert_eq!(
+        (
+            it[0]["origin"].as_str(),
+            it[0]["title"].as_str(),
+            it[0]["body"].as_str()
+        ),
+        (Some("terminal"), Some("T"), Some("B"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hooked_agent_osc_is_suppressed() {
+    let p = paths("ib4");
+    let _c = Cleanup(p.clone());
+    let id = pane(
+        &p,
+        &format!(
+            "{} hook SessionStart --agent claude < /dev/null; printf '\\033]9;hi\\007'; echo MARK; sleep 30",
+            quote(berth_exe())
+        ),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ok(berth(&p, &["pane", "capture", &id])).contains("MARK") {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let it = items(&p, &[]);
+    assert!(!it.iter().any(|i| i["kind"] == "notification"), "{it:?}");
+}
+
+#[test]
+fn inbox_read_marks_items() {
+    let p = paths("ib5");
+    let _c = Cleanup(p.clone());
+    let id = pane(&p, &sleep_cmd(30));
+    ok(berth(&p, &["notify", "--pane", &id, "x"]));
+    assert_eq!(items(&p, &["--unread"]).len(), 1);
+    ok(berth(&p, &["inbox", "read", &id]));
+    assert_eq!(items(&p, &[])[0]["read"], true);
+    assert!(items(&p, &["--unread"]).is_empty());
+}
+
+#[test]
+fn closing_pane_removes_items() {
+    let p = paths("ib6");
+    let _c = Cleanup(p.clone());
+    let id = pane(&p, &sleep_cmd(30));
+    ok(berth(&p, &["notify", "--pane", &id, "x"]));
+    ok(berth(&p, &["pane", "close", &id]));
+    wait_items(&p, "items removed", |it| {
+        it.iter().all(|i| i["pane"] != id.as_str())
+    });
+}

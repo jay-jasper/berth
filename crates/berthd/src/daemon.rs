@@ -144,6 +144,8 @@ pub(crate) struct Daemon {
     pub(crate) holder_src: Result<PathBuf, String>,
     /// agent 包装脚本与 shell 集成（找不到 berth CLI 时为 None：pane 照常启动、不注入）。
     pub(crate) integration: Option<crate::shims::Integration>,
+    /// 收件箱（S2b；易失）。
+    pub(crate) inbox: crate::inbox::Inbox,
     pub(crate) state: State,
     pub(crate) panes: HashMap<String, PaneRt>,
     pub(crate) conns: HashMap<u64, Sender<Frame>>,
@@ -384,6 +386,47 @@ impl Daemon {
         self.panes.remove(id);
         let change = self.state.remove(id);
         self.commit(change);
+        let gone = self.inbox.remove_pane(id);
+        self.inbox_commit(gone);
+    }
+
+    /// 收件箱的变化写进状态补丁。
+    fn inbox_commit(&mut self, changes: Vec<crate::inbox::Change>) {
+        let change = self.state.attention(changes);
+        self.commit(change);
+    }
+
+    fn inbox_push(&mut self, item: crate::inbox::NewItem) {
+        let changes = self.inbox.push(item, Instant::now(), now_unix_ms());
+        self.inbox_commit(changes);
+    }
+
+    /// pane 的命令名（`app` 为空时收件箱标题用）。
+    fn command_name(&self, id: &str) -> String {
+        self.state
+            .pane(id)
+            .and_then(|r| r.argv.first())
+            .map(|a| a.rsplit(['/', '\\']).next().unwrap_or(a).to_string())
+            .unwrap_or_default()
+    }
+
+    /// 终端输出里的通知（OSC 9 / 777 / 99）：已接 hook 的 agent 的不收（规格 5.5）。
+    fn terminal_notification(&mut self, id: &str, title: String, body: String) {
+        let Some(rt) = self.panes.get(id) else {
+            return;
+        };
+        if rt.agent.hooked() {
+            return;
+        }
+        let turn = rt.agent.status().turn;
+        self.inbox_push(crate::inbox::NewItem {
+            pane: id.to_string(),
+            kind: AttentionKind::Notification,
+            title,
+            body,
+            origin: AttentionOrigin::TerminalOutput,
+            turn,
+        });
     }
 
     fn handle(&mut self, msg: ToDaemon) -> Flow {
@@ -561,6 +604,17 @@ impl Daemon {
                 after.seen_turn,
             );
             self.publish_status(id, important);
+            if important {
+                let name = self.command_name(id);
+                let ev = crate::inbox::from_status(id, &name, &before, &after);
+                if let Some(item) = ev.item {
+                    self.inbox_push(item);
+                }
+                if ev.withdraw {
+                    let changes = self.inbox.mark_pane(id, true);
+                    self.inbox_commit(changes);
+                }
+            }
         }
         if let Some(at) = deadline {
             self.schedule_tick(id, at);
@@ -665,18 +719,42 @@ impl Daemon {
                     {
                         self.publish_status(&id, true);
                     }
+                    let changes = self.inbox.mark_pane(&id, !m.unseen);
+                    self.inbox_commit(changes);
                     self.ack(conn, cmd_id, id);
                 }
                 Err((reason, msg)) => self.send(conn, rejected(cmd_id, reason, msg, epoch)),
             }
             return Flow::Continue;
         }
-        if matches!(cmd, Command::MarkRead(_) | Command::Notify(_)) {
-            // S2b 计划 1 Task 3 接上。
-            self.send(
-                conn,
-                rejected(cmd_id, Reason::Unsupported, "not yet", epoch),
-            );
+        if let Command::MarkRead(m) = cmd {
+            let changes = self.inbox.mark(&m.ids, !m.unread);
+            self.inbox_commit(changes);
+            self.ack(conn, cmd_id, String::new());
+            return Flow::Continue;
+        }
+        if let Command::Notify(n) = cmd {
+            let pane = if n.pane.is_empty() {
+                String::new()
+            } else {
+                match self.find(&n.pane) {
+                    Ok(id) => id,
+                    Err((reason, msg)) => {
+                        self.send(conn, rejected(cmd_id, reason, msg, epoch));
+                        return Flow::Continue;
+                    }
+                }
+            };
+            let turn = self.panes.get(&pane).map_or(0, |rt| rt.agent.status().turn);
+            self.inbox_push(crate::inbox::NewItem {
+                pane: pane.clone(),
+                kind: AttentionKind::Notification,
+                title: n.title,
+                body: n.body,
+                origin: AttentionOrigin::Cli,
+                turn,
+            });
+            self.ack(conn, cmd_id, pane);
             return Flow::Continue;
         }
         let pane = match &cmd {
@@ -921,14 +999,14 @@ impl Daemon {
                 }
                 let mut status_changed = false;
                 let mut osc9 = Vec::new();
+                let mut notes = Vec::new();
                 let mut title = None;
                 for e in events {
                     match e {
                         TermEvent::Title(t) => title = Some(t),
                         TermEvent::Status => status_changed = true,
                         TermEvent::Osc9(s) => osc9.push(s),
-                        // 收件箱在 S2b 计划 1 Task 3 接上。
-                        TermEvent::Notify { .. } => {}
+                        TermEvent::Notify { title, body } => notes.push((title, body)),
                         TermEvent::Bell => {}
                     }
                 }
@@ -939,7 +1017,11 @@ impl Daemon {
                     self.agent_signal(id, AgentInput::Osc7501);
                 }
                 for s in osc9 {
+                    self.terminal_notification(id, String::new(), s.clone());
                     self.agent_signal(id, AgentInput::Osc9(s));
+                }
+                for (title, body) in notes {
+                    self.terminal_notification(id, title, body);
                 }
                 self.after_output(id);
             }

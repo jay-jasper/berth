@@ -4,6 +4,7 @@ mod attach;
 mod cli;
 mod commands;
 mod hook;
+mod inbox;
 mod shim;
 mod skill;
 mod tty;

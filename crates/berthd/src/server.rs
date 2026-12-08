@@ -104,6 +104,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         slow: std::cell::RefCell::new(Vec::new()),
         peer_pids: HashMap::new(),
         integration,
+        inbox: Default::default(),
     };
     // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
     let daemon = tokio::task::spawn_blocking(move || {

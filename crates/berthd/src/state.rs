@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use term_proto::msg::{PaneState, RemovePane, Resume, Snapshot, StateOp, StatePatch, state_op};
+use term_proto::msg::{
+    AttentionItem, PaneState, RemoveAttention, RemovePane, Resume, Snapshot, StateOp, StatePatch,
+    state_op,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaneRec {
@@ -110,6 +113,8 @@ pub struct State {
     instance: String,
     epoch: u64,
     panes: BTreeMap<String, PaneRec>,
+    /// 收件箱条目的镜像（S2b；真身在 `inbox::Inbox`，这里供快照与补丁追平）。
+    attention: BTreeMap<u64, AttentionItem>,
     ring: VecDeque<StatePatch>,
     ring_cap: usize,
 }
@@ -120,6 +125,7 @@ impl State {
             instance,
             epoch: 0,
             panes: BTreeMap::new(),
+            attention: BTreeMap::new(),
             ring: VecDeque::new(),
             ring_cap: ring_cap.max(1),
         }
@@ -160,10 +166,14 @@ impl State {
     }
 
     fn commit(&mut self, op: state_op::Op, persist: Persist) -> Change {
+        self.commit_ops(vec![op], persist)
+    }
+
+    fn commit_ops(&mut self, ops: Vec<state_op::Op>, persist: Persist) -> Change {
         self.epoch += 1;
         let patch = StatePatch {
             epoch: self.epoch,
-            ops: vec![StateOp { op: Some(op) }],
+            ops: ops.into_iter().map(|op| StateOp { op: Some(op) }).collect(),
         };
         if self.ring.len() == self.ring_cap {
             self.ring.pop_front();
@@ -192,12 +202,33 @@ impl State {
         ))
     }
 
+    /// 收件箱的一组变化作为一个补丁（空则 None）。
+    pub fn attention(&mut self, changes: Vec<crate::inbox::Change>) -> Option<Change> {
+        if changes.is_empty() {
+            return None;
+        }
+        let mut ops = Vec::with_capacity(changes.len());
+        for c in changes {
+            match c {
+                crate::inbox::Change::Upsert(item) => {
+                    self.attention.insert(item.id, item.clone());
+                    ops.push(state_op::Op::UpsertAttention(item));
+                }
+                crate::inbox::Change::Remove(id) => {
+                    self.attention.remove(&id);
+                    ops.push(state_op::Op::RemoveAttention(RemoveAttention { id }));
+                }
+            }
+        }
+        Some(self.commit_ops(ops, Persist::None))
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             instance: self.instance.clone(),
             epoch: self.epoch,
             panes: self.panes.values().map(PaneRec::to_proto).collect(),
-            attention: Vec::new(),
+            attention: self.attention.values().cloned().collect(),
         }
     }
 

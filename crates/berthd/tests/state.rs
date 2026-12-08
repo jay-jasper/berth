@@ -108,3 +108,40 @@ fn find_by_unique_prefix() {
     assert!(matches!(s.find("zzz"), Err(FindError::NotFound)));
     assert_eq!(s.find("abce2222").ok(), Some("abce2222".to_string()));
 }
+
+#[test]
+fn snapshot_carries_attention_items() {
+    use berthd::inbox::Change as IChange;
+    use term_proto::msg::{AttentionItem, Resume, state_op};
+    let mut s = State::new("inst".into(), 16);
+    let item = |id: u64| AttentionItem {
+        id,
+        pane: "p1".into(),
+        ..Default::default()
+    };
+    assert!(s.attention(Vec::new()).is_none());
+    let c = s
+        .attention(vec![IChange::Upsert(item(2)), IChange::Upsert(item(1))])
+        .unwrap();
+    assert_eq!((c.patch.epoch, c.patch.ops.len()), (1, 2));
+    assert!(matches!(
+        c.patch.ops[0].op,
+        Some(state_op::Op::UpsertAttention(_))
+    ));
+    let ids: Vec<u64> = s.snapshot().attention.iter().map(|a| a.id).collect();
+    assert_eq!(ids, [1, 2]);
+    let c = s.attention(vec![IChange::Remove(2)]).unwrap();
+    assert!(matches!(
+        c.patch.ops[0].op,
+        Some(state_op::Op::RemoveAttention(_))
+    ));
+    assert_eq!(s.snapshot().attention.len(), 1);
+    let resume = Resume {
+        instance: "inst".into(),
+        epoch: 0,
+    };
+    match s.catch_up(Some(&resume)) {
+        berthd::state::CatchUp::Patches(p) => assert_eq!(p.len(), 2),
+        berthd::state::CatchUp::Snapshot(_) => panic!("expected patches"),
+    }
+}
