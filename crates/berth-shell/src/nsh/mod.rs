@@ -8,6 +8,7 @@
 //! 画布不随 nsh 元素销毁。
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -52,10 +53,42 @@ pub type ShortcutHandler = Box<dyn FnMut(ShortcutId)>;
 
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
 static TITLE: Mutex<String> = Mutex::new(String::new());
-static CURRENT_LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
+/// 每个窗口的布局（S1b：多窗口）。主窗口是 `WindowHandle(0)`。
+static LAYOUTS: Mutex<BTreeMap<u32, Layout>> = Mutex::new(BTreeMap::new());
+/// 主窗口之外打开着的窗口：handle → 标题。
+static EXTRA_WINDOWS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+static NEXT_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+static WINDOW_CLOSED_HANDLER: Mutex<Option<WindowClosedHandler>> = Mutex::new(None);
+
+/// 用户关掉了一个（主窗口之外的）窗口；在 engine 线程上调用。
+pub type WindowClosedHandler = std::sync::Arc<dyn Fn(WindowHandle) + Send + Sync>;
+
+pub fn set_window_closed_handler(h: Box<dyn Fn(WindowHandle) + Send + Sync>) {
+    *WINDOW_CLOSED_HANDLER.lock().expect("window handler lock") = Some(std::sync::Arc::from(h));
+}
+
+fn window_closed(handle: u32) {
+    let removed = EXTRA_WINDOWS
+        .lock()
+        .expect("windows lock")
+        .remove(&handle)
+        .is_some();
+    LAYOUTS.lock().expect("layout lock").remove(&handle);
+    SIDEBAR.lock().expect("sidebar lock").remove(&handle);
+    if removed {
+        let h = WINDOW_CLOSED_HANDLER
+            .lock()
+            .expect("window handler lock")
+            .clone();
+        if let Some(h) = h {
+            h(WindowHandle(handle));
+        }
+        wake_engine();
+    }
+}
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
-static SIDEBAR: Mutex<Option<Sidebar>> = Mutex::new(None);
+static SIDEBAR: Mutex<BTreeMap<u32, Sidebar>> = Mutex::new(BTreeMap::new());
 static SIDEBAR_HANDLER: Mutex<Option<SidebarHandler>> = Mutex::new(None);
 
 /// 侧栏的一行（S1b 计划 3）。
@@ -84,31 +117,31 @@ pub enum SidebarAction {
 }
 
 /// 在 engine 线程上调用：实现方自己 `post_ui` 回 UI 线程。
-pub type SidebarHandler = std::sync::Arc<dyn Fn(SidebarAction) + Send + Sync>;
+pub type SidebarHandler = std::sync::Arc<dyn Fn(WindowHandle, SidebarAction) + Send + Sync>;
 
 /// 任意线程调用：替换侧栏内容并重画。
-pub fn set_sidebar(rows: Vec<SidebarRow>, footer: String) {
-    let next = Some(Sidebar { rows, footer });
+pub fn set_sidebar(w: WindowHandle, rows: Vec<SidebarRow>, footer: String) {
+    let next = Sidebar { rows, footer };
     let mut cur = SIDEBAR.lock().expect("sidebar lock");
-    if *cur == next {
+    if cur.get(&w.0) == Some(&next) {
         return;
     }
-    *cur = next;
+    cur.insert(w.0, next);
     drop(cur);
     wake_engine();
 }
 
-pub fn set_sidebar_handler(h: Box<dyn Fn(SidebarAction) + Send + Sync>) {
+pub fn set_sidebar_handler(h: Box<dyn Fn(WindowHandle, SidebarAction) + Send + Sync>) {
     *SIDEBAR_HANDLER.lock().expect("sidebar handler lock") = Some(std::sync::Arc::from(h));
 }
 
-fn sidebar_action(a: SidebarAction) {
+fn sidebar_action(w: u32, a: SidebarAction) {
     let h = SIDEBAR_HANDLER
         .lock()
         .expect("sidebar handler lock")
         .clone();
     if let Some(h) = h {
-        h(a);
+        h(WindowHandle(w), a);
     }
 }
 
@@ -242,23 +275,31 @@ impl NshShellHost {
 
 impl ShellHost for NshShellHost {
     fn open_window(&self, spec: WindowSpec) -> WindowHandle {
-        log::warn!(
-            "open_window({:?}): P0a has only the main window",
-            spec.title
-        );
-        self.main_window()
+        let n = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        EXTRA_WINDOWS
+            .lock()
+            .expect("windows lock")
+            .insert(n, spec.title);
+        wake_engine();
+        WindowHandle(n)
     }
 
     fn close_window(&self, w: WindowHandle) {
-        log::warn!("close_window({w:?}) not implemented in P0a");
+        EXTRA_WINDOWS.lock().expect("windows lock").remove(&w.0);
+        LAYOUTS.lock().expect("layout lock").remove(&w.0);
+        SIDEBAR.lock().expect("sidebar lock").remove(&w.0);
+        wake_engine();
     }
 
-    fn apply_layout(&self, _w: WindowHandle, layout: &Layout) {
+    fn apply_layout(&self, w: WindowHandle, layout: &Layout) {
         if let Err(e) = layout.tree.validate() {
             log::error!("layout rejected: {e}");
             return;
         }
-        *CURRENT_LAYOUT.lock().expect("layout lock") = Some(layout.clone());
+        LAYOUTS
+            .lock()
+            .expect("layout lock")
+            .insert(w.0, layout.clone());
         wake_engine();
     }
 
@@ -322,34 +363,97 @@ impl ShellHost for NshShellHost {
 
 // --- engine 线程：根组件 -------------------------------------------------------
 
-/// 根组件：声明主窗口（nsh 的宿主窗口不会自己显示），内容按当前布局渲染。
+/// 外壳的全部可见状态（engine 线程上的快照）。
+#[derive(Clone, PartialEq)]
+struct View {
+    layouts: BTreeMap<u32, Layout>,
+    extra: BTreeMap<u32, String>,
+    status: String,
+    sidebars: BTreeMap<u32, Sidebar>,
+}
+
+fn current_view() -> View {
+    View {
+        layouts: LAYOUTS.lock().expect("layout lock").clone(),
+        extra: EXTRA_WINDOWS.lock().expect("windows lock").clone(),
+        status: STATUS.lock().expect("status lock").clone(),
+        sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
+    }
+}
+
+/// 根组件：声明主窗口（nsh 的宿主窗口不会自己显示）与其他打开着的窗口（S1b 多窗口），
+/// 内容按各自的布局与侧栏渲染。
 #[component]
 pub fn BerthRoot() -> impl IntoElement {
     let (tx, mut rx) = unbounded::<()>();
     // 先登记唤醒端，再读全局状态：之后的任何修改都会唤醒下面的任务。
     *WAKE.lock().expect("wake lock") = Some(tx);
-    let layout = signal(CURRENT_LAYOUT.lock().expect("layout lock").clone());
-    let status = signal(STATUS.lock().expect("status lock").clone());
-    let sidebar = signal(SIDEBAR.lock().expect("sidebar lock").clone());
+    let state = signal(current_view());
+    // 窗口集合单独一个信号：只有开关窗口时才重建 `window()` 元素（内容随 `state` 更新）。
+    let windows = signal(state.get().extra.clone());
     let _task = spawn(async move {
         while std::future::poll_fn(|cx| Pin::new(&mut rx).poll_next(cx))
             .await
             .is_some()
         {
-            layout.set(CURRENT_LAYOUT.lock().expect("layout lock").clone());
-            status.set(STATUS.lock().expect("status lock").clone());
-            sidebar.set(SIDEBAR.lock().expect("sidebar lock").clone());
+            let next = current_view();
+            if windows.get() != next.extra {
+                windows.set(next.extra.clone());
+            }
+            if state.get() != next {
+                state.set(next);
+            }
         }
     });
     let title = TITLE.lock().expect("title lock").clone();
-    window()
-        .id("main")
-        .title(title)
-        .content(move || dynamic(move || render(layout.get(), status.get(), sidebar.get())))
+    window().id("main").title(title).content(move || {
+        vec![
+            dynamic(move || window_body(&state.get(), 0)),
+            dynamic(move || extra_windows(&windows.get(), state)),
+        ]
+    })
+}
+
+fn window_body(v: &View, handle: u32) -> AnyElement {
+    render(
+        handle,
+        v.layouts.get(&handle).cloned(),
+        if handle == 0 {
+            v.status.clone()
+        } else {
+            String::new()
+        },
+        v.sidebars.get(&handle).cloned(),
+    )
+}
+
+/// 主窗口之外的窗口：每个一个 nsh `window()`（在元素树里即打开，离开树即关闭）。
+/// nsh 只在窗口打开时构造一次内容，所以内容是一个随 `state` 变化的 `dynamic`。
+fn extra_windows(extra: &BTreeMap<u32, String>, state: Signal<View>) -> AnyElement {
+    let mut holder = view();
+    for (handle, title) in extra {
+        let handle = *handle;
+        holder = holder.child(
+            window()
+                .id(format!("w{handle}"))
+                .title(title.clone())
+                .on_open_change(move |e| {
+                    if !e.open {
+                        window_closed(handle);
+                    }
+                })
+                .content(move || {
+                    // 新窗口放到最前面并取得焦点（否则可能开在当前窗口后面，被整个盖住）。
+                    nsh_core::element::desktop::current_window().focus();
+                    vec![dynamic(move || window_body(&state.get(), handle))]
+                }),
+        );
+    }
+    holder.into_element()
 }
 
 /// 侧栏：标题、可滚动的 pane 列表（点行选中，点「×」关闭）、「+ 新建」、底部连接状态。
-fn sidebar_view(width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElement {
+fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElement {
     let mut col = view()
         .w(px(width))
         .flex_col()
@@ -364,10 +468,12 @@ fn sidebar_view(width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElem
                 .flex_1()
                 .flex_row()
                 .child(text(format!("{} {}{unread}", row.status, row.label)))
-                .on_press(move |_: &()| sidebar_action(SidebarAction::Select(select_id.clone())));
-            let close = view()
-                .child(text(" × "))
-                .on_press(move |_: &()| sidebar_action(SidebarAction::Close(close_id.clone())));
+                .on_press(move |_: &()| {
+                    sidebar_action(handle, SidebarAction::Select(select_id.clone()))
+                });
+            let close = view().child(text(" × ")).on_press(move |_: &()| {
+                sidebar_action(handle, SidebarAction::Close(close_id.clone()))
+            });
             let mut line = view().flex_row().child(main).child(close);
             if row.selected {
                 line = line.bg(rgb(0xcfd8e6));
@@ -377,7 +483,7 @@ fn sidebar_view(width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElem
         list = list.child(
             view()
                 .child(text("+ 新建"))
-                .on_press(|_: &()| sidebar_action(SidebarAction::New)),
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
         );
         col = col.child(list).child(text(sb.footer));
     }
@@ -387,7 +493,12 @@ fn sidebar_view(width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElem
     col.into_element()
 }
 
-fn render(layout: Option<Layout>, status: String, sidebar: Option<Sidebar>) -> AnyElement {
+fn render(
+    handle: u32,
+    layout: Option<Layout>,
+    status: String,
+    sidebar: Option<Sidebar>,
+) -> AnyElement {
     let sidebar_pt = crate::nsh_view::sidebar_width(layout.as_ref());
     let body = match layout {
         Some(l) => tree(&l.tree),
@@ -395,7 +506,7 @@ fn render(layout: Option<Layout>, status: String, sidebar: Option<Sidebar>) -> A
     };
     let mut row = view().flex_1().flex_row();
     if let Some(w) = sidebar_pt {
-        row = row.child(sidebar_view(w, status, sidebar));
+        row = row.child(sidebar_view(handle, w, status, sidebar));
     }
     row.child(view().flex_1().child(body)).into_element()
 }

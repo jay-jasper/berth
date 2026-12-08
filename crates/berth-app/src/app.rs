@@ -4,6 +4,7 @@
 //! `post_ui` 送回来，按连接代次过滤后交给模型；模型吐出的效果在这里落地。
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -21,8 +22,9 @@ use berth_shell::keys::{Chord, KeyCode, KeyInput, Mods, ShortcutId, ShortcutStyl
 use berth_shell::layout::{Layout, LayoutTree};
 use berth_shell::nsh::{
     NshShellHost, SidebarAction, post_ui, set_sidebar, set_sidebar_handler, set_status,
+    set_window_closed_handler,
 };
-use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId};
+use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::model::{AppModel, ConnState, Effect, Event, ScreenFrameIn, WindowId};
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
@@ -35,11 +37,23 @@ use crate::message::{message_grid, with_notice};
 use crate::sidebar;
 use crate::smoke;
 
-/// S1b 计划 3 每个窗口一个画布；多窗口在计划 4。
-const WIN: WindowId = 1;
-const SLOT: SlotId = SlotId(1);
+/// 主窗口的 id。窗口 id = 外壳的 `WindowHandle` + 1，画布 slot 号 = 窗口 id。
+const MAIN: WindowId = 1;
 const NEW_PANE: ShortcutId = ShortcutId(1);
 const CLOSE_PANE: ShortcutId = ShortcutId(2);
+const NEW_WINDOW: ShortcutId = ShortcutId(3);
+
+fn slot(w: WindowId) -> SlotId {
+    SlotId(u32::try_from(w).unwrap_or(u32::MAX))
+}
+
+fn handle(w: WindowId) -> WindowHandle {
+    WindowHandle(u32::try_from(w.saturating_sub(1)).unwrap_or(u32::MAX))
+}
+
+fn window_of(h: WindowHandle) -> WindowId {
+    u64::from(h.0) + 1
+}
 /// 每攒这么多个按键到上屏的样本打印一行。
 const LATENCY_EVERY: usize = 50;
 /// 过期画面（断线中）的前景色：暗灰。
@@ -65,6 +79,23 @@ struct CanvasState {
     ime_sent: Option<(RectPx, String)>,
 }
 
+impl CanvasState {
+    fn new() -> CanvasState {
+        CanvasState {
+            focused: false,
+            preedit: None,
+            last_skip: None,
+            grid_size: None,
+            latency: KeyToPresent::new(),
+            stats: LatencyStats::new(1000),
+            since_report: 0,
+            stage: None,
+            stages: std::array::from_fn(|_| LatencyStats::new(1000)),
+            ime_sent: None,
+        }
+    }
+}
+
 pub struct App {
     shell: NshShellHost,
     paths: Paths,
@@ -74,7 +105,12 @@ pub struct App {
     generation: Cell<u64>,
     /// daemon 状态的完整镜像（重连时作为 resume 的基础）。
     snapshot: RefCell<Option<Snapshot>>,
-    canvas: RefCell<CanvasState>,
+    /// 每个打开的窗口的画布状态。
+    canvases: RefCell<HashMap<WindowId, CanvasState>>,
+    /// 最近获得焦点的窗口：快捷键作用在它上面。
+    current: Cell<WindowId>,
+    gpu: Rc<GpuContext>,
+    renderer: Rc<RefCell<Renderer>>,
     smoke: bool,
     smoke_created: Cell<bool>,
     /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
@@ -125,8 +161,12 @@ impl App {
                 *self.snapshot.borrow_mut() = Some(snapshot.clone());
                 let empty = snapshot.panes.is_empty();
                 self.apply(Event::Connected(snapshot));
-                if self.smoke && empty && !self.smoke_created.replace(true) {
-                    self.new_pane();
+                if self.smoke && !self.smoke_created.replace(true) {
+                    if empty {
+                        self.new_pane(MAIN);
+                    }
+                    // 冒烟也开第二个窗口：两个窗口都画出 pane 才算通过（多窗口在三平台 CI 上验证）。
+                    self.new_window();
                 }
             }
             ConnMsg::Event(ev) => {
@@ -173,13 +213,16 @@ impl App {
             ScreenFrameIn::Snapshot(s) => &s.pane,
             ScreenFrameIn::Delta(d) => &d.pane,
         };
-        if self.model.borrow().selected(WIN) != Some(pane.as_str()) {
-            return;
-        }
-        let mut c = self.canvas.borrow_mut();
-        c.latency.output_arrived();
-        if let Some((_, got @ None)) = c.stage.as_mut() {
-            *got = Some(Instant::now());
+        let model = self.model.borrow();
+        let mut canvases = self.canvases.borrow_mut();
+        for (w, c) in canvases.iter_mut() {
+            if model.selected(*w) != Some(pane.as_str()) {
+                continue;
+            }
+            c.latency.output_arrived();
+            if let Some((_, got @ None)) = c.stage.as_mut() {
+                *got = Some(Instant::now());
+            }
         }
     }
 
@@ -194,8 +237,8 @@ impl App {
                     lost |= !sent && self.link.borrow().is_some();
                 }
                 // 画布可能正被借用（输入回调、画帧回调里调到这里）：下一轮再要一帧。
-                Effect::RedrawCanvas(_) => {
-                    post_ui(Box::new(|| with_app(|a| a.shell.redraw(SLOT))));
+                Effect::RedrawCanvas(w) => {
+                    post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(w)))));
                 }
                 Effect::RedrawSidebar => self.update_sidebar(),
                 Effect::Reconnect { .. } if self.shutting_down.get() => {}
@@ -214,35 +257,90 @@ impl App {
 
     fn update_sidebar(&self) {
         let model = self.model.borrow();
-        set_sidebar(sidebar::rows(&model, WIN), sidebar::footer(model.conn()));
+        for w in self.canvases.borrow().keys() {
+            set_sidebar(
+                handle(*w),
+                sidebar::rows(&model, *w),
+                sidebar::footer(model.conn()),
+            );
+        }
     }
 
-    fn new_pane(self: &Rc<App>) {
+    fn new_pane(self: &Rc<App>, w: WindowId) {
         let argv = default_shell()
             .into_iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         let cwd = home().to_string_lossy().into_owned();
         self.apply(Event::NewPane {
-            window: WIN,
+            window: w,
             argv,
             cwd,
         });
     }
 
-    fn close_selected(self: &Rc<App>) {
-        let selected = self.model.borrow().selected(WIN).map(str::to_owned);
+    fn close_selected(self: &Rc<App>, w: WindowId) {
+        let selected = self.model.borrow().selected(w).map(str::to_owned);
         if let Some(id) = selected {
             self.apply(Event::ClosePane(id));
         }
     }
 
-    fn on_sidebar(self: &Rc<App>, action: SidebarAction) {
+    fn on_sidebar(self: &Rc<App>, w: WindowId, action: SidebarAction) {
         match action {
-            SidebarAction::Select(pane) => self.apply(Event::Select { window: WIN, pane }),
+            SidebarAction::Select(pane) => self.apply(Event::Select { window: w, pane }),
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
-            SidebarAction::New => self.new_pane(),
+            SidebarAction::New => self.new_pane(w),
         }
+    }
+
+    /// 为窗口 `w`（外壳里的 `h`）建画布、挂上、布局，并告诉模型。
+    fn open_canvas(self: &Rc<App>, w: WindowId, h: WindowHandle) {
+        let mut canvas = match new_canvas(self.gpu.clone()) {
+            Ok(c) => c,
+            Err(e) => return fail("canvas", &e),
+        };
+        canvas.set_input_handler(Box::new(CanvasInput { w }));
+        let (g, r) = (self.gpu.clone(), self.renderer.clone());
+        canvas
+            .frame_sink()
+            .request_redraw_callback(Box::new(move |sink, _timing| draw(w, &g, &r, sink)));
+        self.canvases.borrow_mut().insert(w, CanvasState::new());
+        self.shell.mount_canvas(h, slot(w), canvas);
+        self.shell.apply_layout(
+            h,
+            &Layout {
+                sidebar_pt: Some(220.0),
+                tree: LayoutTree::Leaf(slot(w)),
+            },
+        );
+        self.current.set(w);
+        // 画布尺寸要等第一次画帧才知道（0 表示还不知道，模型不会发 0 尺寸）。
+        self.apply(Event::WindowOpened {
+            window: w,
+            cols: 0,
+            rows: 0,
+        });
+        self.update_sidebar();
+    }
+
+    /// Cmd+N：开一个新窗口（侧栏 + 画布，独立选择 pane）。
+    fn new_window(self: &Rc<App>) {
+        let h = self.shell.open_window(WindowSpec {
+            title: "Berth".into(),
+            size_pt: (1000, 700),
+        });
+        self.open_canvas(window_of(h), h);
+    }
+
+    /// 用户关掉了窗口 `w`：卸下画布，告诉模型（它退订不再有人看的 pane）。
+    fn window_closed(self: &Rc<App>, w: WindowId) {
+        self.shell.unmount_canvas(handle(w), slot(w));
+        self.canvases.borrow_mut().remove(&w);
+        if self.current.get() == w {
+            self.current.set(MAIN);
+        }
+        self.apply(Event::WindowClosed(w));
     }
 
     /// 冒烟结束：关掉所有 pane，等它们从列表里消失（daemon 的停止不会结束 pane），
@@ -305,12 +403,17 @@ pub fn smoke_cleanup() {
     with_app(|a| a.smoke_cleanup());
 }
 
-struct CanvasInput;
+struct CanvasInput {
+    w: WindowId,
+}
 
 impl CanvasInput {
-    fn pressed() {
+    fn pressed(w: WindowId) {
         with_app(|a| {
-            let mut c = a.canvas.borrow_mut();
+            let mut canvases = a.canvases.borrow_mut();
+            let Some(c) = canvases.get_mut(&w) else {
+                return;
+            };
             let now = Instant::now();
             c.latency.pressed(now);
             if c.stage
@@ -327,38 +430,41 @@ impl InputHandler for CanvasInput {
         let Some(k) = to_proto_key(key) else {
             return false;
         };
-        CanvasInput::pressed();
-        with_app(|a| {
-            a.apply(Event::Key {
-                window: WIN,
-                key: k,
-            })
-        });
+        let w = self.w;
+        CanvasInput::pressed(w);
+        with_app(|a| a.apply(Event::Key { window: w, key: k }));
         false
     }
 
     fn text(&mut self, text: &str) -> bool {
-        CanvasInput::pressed();
+        let w = self.w;
+        CanvasInput::pressed(w);
         let text = text.to_owned();
-        with_app(|a| a.apply(Event::Text { window: WIN, text }));
+        with_app(|a| a.apply(Event::Text { window: w, text }));
         false
     }
 
     fn preedit(&mut self, p: Option<Preedit>) -> bool {
+        let w = self.w;
         let mut changed = false;
         with_app(|a| {
-            let mut c = a.canvas.borrow_mut();
-            changed = c.preedit != p;
-            c.preedit = p;
+            if let Some(c) = a.canvases.borrow_mut().get_mut(&w) {
+                changed = c.preedit != p;
+                c.preedit = p;
+            }
         });
         changed
     }
 
     fn focus(&mut self, focused: bool) -> bool {
+        let w = self.w;
         with_app(|a| {
-            a.canvas.borrow_mut().focused = focused;
+            if let Some(c) = a.canvases.borrow_mut().get_mut(&w) {
+                c.focused = focused;
+            }
             if focused {
-                a.apply(Event::WindowFocused(WIN));
+                a.current.set(w);
+                a.apply(Event::WindowFocused(w));
             }
         });
         true
@@ -393,11 +499,11 @@ fn new_pane_hint() -> &'static str {
 }
 
 /// 这一帧要画的网格，以及它是否来自 pane 的镜像（冒烟用）。
-fn frame_grid(app: &App, cols: u16, rows: u16) -> (RenderGrid, bool) {
+fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool) {
     let model = app.model.borrow();
-    if let Some(g) = model.grid(WIN) {
+    if let Some(g) = model.grid(w) {
         let mut g = g.clone();
-        let stale = model.is_stale(WIN);
+        let stale = model.is_stale(w);
         if stale {
             dim(&mut g);
         }
@@ -418,12 +524,13 @@ fn frame_grid(app: &App, cols: u16, rows: u16) -> (RenderGrid, bool) {
     (grid, false)
 }
 
-fn draw(gpu: &GpuContext, renderer: &RefCell<Renderer>, sink: &mut dyn FrameSink) {
-    with_app(|app| draw_app(app, gpu, renderer, sink));
+fn draw(w: WindowId, gpu: &GpuContext, renderer: &RefCell<Renderer>, sink: &mut dyn FrameSink) {
+    with_app(|app| draw_app(app, w, gpu, renderer, sink));
 }
 
 fn draw_app(
     app: &Rc<App>,
+    w: WindowId,
     gpu: &GpuContext,
     renderer: &RefCell<Renderer>,
     sink: &mut dyn FrameSink,
@@ -435,11 +542,14 @@ fn draw_app(
     }
     let grid_size = renderer.grid_size(size);
     if let Some((cols, rows)) = terminal_size(size, grid_size) {
-        let changed = app.canvas.borrow().grid_size != Some((cols, rows));
+        let changed = app
+            .canvases
+            .borrow_mut()
+            .get_mut(&w)
+            .is_some_and(|c| c.grid_size.replace((cols, rows)) != Some((cols, rows)));
         if changed {
-            app.canvas.borrow_mut().grid_size = Some((cols, rows));
             app.apply(Event::CanvasResized {
-                window: WIN,
+                window: w,
                 cols,
                 rows,
             });
@@ -449,8 +559,9 @@ fn draw_app(
     let frame = match sink.acquire(size, scale) {
         Ok(frame) => frame,
         Err(FrameError::Skipped(reason)) => {
-            let mut c = app.canvas.borrow_mut();
-            if c.last_skip != Some(reason) {
+            if let Some(c) = app.canvases.borrow_mut().get_mut(&w)
+                && c.last_skip != Some(reason)
+            {
                 println!("berth: skip {reason:?}");
                 c.last_skip = Some(reason);
             }
@@ -462,9 +573,11 @@ fn draw_app(
         }
     };
     let acquired = Instant::now();
-    let (mut grid, from_pane) = frame_grid(app, grid_size.0, grid_size.1);
-    let mut c = app.canvas.borrow_mut();
-    let c = &mut *c;
+    let (mut grid, from_pane) = frame_grid(app, w, grid_size.0, grid_size.1);
+    let mut canvases = app.canvases.borrow_mut();
+    let Some(c) = canvases.get_mut(&w) else {
+        return;
+    };
     let cursor = grid.cursor;
     if !c.focused {
         grid.cursor = None;
@@ -482,7 +595,7 @@ fn draw_app(
     sink.present(frame);
     c.last_skip = None;
     if from_pane && app.smoke {
-        smoke::presented(SLOT);
+        smoke::presented(slot(w));
     }
     if let Some(sample) = c.latency.presented(Instant::now()) {
         if let Some((key, Some(got))) = c.stage.take() {
@@ -528,7 +641,7 @@ fn draw_app(
             // 画帧时注册表可能正被借用：下一轮再交给画布。
             post_ui(Box::new(move || {
                 with_app(|a| {
-                    a.shell.with_canvas(SLOT, |canvas| {
+                    a.shell.with_canvas(slot(w), |canvas| {
                         canvas.set_ime_cursor_rect(ime.0);
                         canvas.set_accessible_text(AccessibleSnapshot { line: ime.1 });
                     });
@@ -607,18 +720,10 @@ pub fn setup(shell: &NshShellHost) {
         link: RefCell::new(None),
         generation: Cell::new(0),
         snapshot: RefCell::new(None),
-        canvas: RefCell::new(CanvasState {
-            focused: false,
-            preedit: None,
-            last_skip: None,
-            grid_size: None,
-            latency: KeyToPresent::new(),
-            stats: LatencyStats::new(1000),
-            since_report: 0,
-            stage: None,
-            stages: std::array::from_fn(|_| LatencyStats::new(1000)),
-            ime_sent: None,
-        }),
+        canvases: RefCell::new(HashMap::new()),
+        current: Cell::new(MAIN),
+        gpu: gpu.clone(),
+        renderer: renderer.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
         shutting_down: Cell::new(false),
@@ -626,50 +731,41 @@ pub fn setup(shell: &NshShellHost) {
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
-    let w = shell.main_window();
-    let mut canvas = match new_canvas(gpu.clone()) {
-        Ok(c) => c,
-        Err(e) => return fail("canvas", &e),
-    };
-    canvas.set_input_handler(Box::new(CanvasInput));
-    let (g, r) = (gpu.clone(), renderer.clone());
-    canvas
-        .frame_sink()
-        .request_redraw_callback(Box::new(move |sink, _timing| draw(&g, &r, sink)));
-    shell.mount_canvas(w, SLOT, canvas);
-
     let mut table = ShortcutTable::new(ShortcutStyle::current());
-    for (c, shift, id) in [('t', false, NEW_PANE), ('w', true, CLOSE_PANE)] {
+    for (c, shift, id) in [
+        ('t', false, NEW_PANE),
+        ('w', true, CLOSE_PANE),
+        ('n', false, NEW_WINDOW),
+    ] {
         if let Err(e) = table.insert(chord(c, shift), id) {
             eprintln!("berth: shortcut {c}: {e}");
         }
     }
     shell.register_shortcuts(&table);
+    // 快捷键作用在最近获得焦点的窗口上。
     shell.set_shortcut_handler(Box::new(|id| {
         with_app(|a| {
+            let w = a.current.get();
             if id == NEW_PANE {
-                a.new_pane();
+                a.new_pane(w);
             } else if id == CLOSE_PANE {
-                a.close_selected();
+                a.close_selected(w);
+            } else if id == NEW_WINDOW {
+                a.new_window();
             }
         });
     }));
-    set_sidebar_handler(Box::new(|action| {
-        post_ui(Box::new(move || with_app(|a| a.on_sidebar(action))));
+    set_sidebar_handler(Box::new(|h, action| {
+        post_ui(Box::new(move || {
+            with_app(|a| a.on_sidebar(window_of(h), action));
+        }));
+    }));
+    set_window_closed_handler(Box::new(|h| {
+        post_ui(Box::new(move || {
+            with_app(|a| a.window_closed(window_of(h)))
+        }));
     }));
 
-    shell.apply_layout(
-        w,
-        &Layout {
-            sidebar_pt: Some(220.0),
-            tree: LayoutTree::Leaf(SLOT),
-        },
-    );
-    app.apply(Event::WindowOpened {
-        window: WIN,
-        cols: 80,
-        rows: 24,
-    });
-    app.update_sidebar();
+    app.open_canvas(MAIN, shell.main_window());
     app.connect();
 }

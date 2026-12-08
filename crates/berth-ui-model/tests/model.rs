@@ -505,3 +505,49 @@ fn a_burst_of_bad_deltas_resubscribes_once() {
     }
     assert_eq!(n, 1);
 }
+
+// ---- 计划 4：多窗口的尺寸归属、0 尺寸 ----
+
+#[test]
+fn closing_a_window_hands_size_to_the_remaining_viewer() {
+    let mut m = connected(&["p1"]);
+    m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 100,
+        rows: 30,
+    });
+    m.handle(Event::WindowOpened {
+        window: 2,
+        cols: 120,
+        rows: 40,
+    }); // 窗口 2 有焦点，两个都显示 p1
+    let fx = m.handle(Event::WindowClosed(2));
+    assert_eq!(resizes(&fx), [("p1".to_string(), 100, 30)]);
+}
+
+#[test]
+fn zero_canvas_size_is_never_sent() {
+    let mut m = connected(&["p1"]);
+    let fx = m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 0,
+        rows: 0,
+    });
+    assert!(resizes(&fx).is_empty());
+    let fx = m.handle(Event::NewPane {
+        window: 1,
+        argv: vec!["zsh".into()],
+        cwd: "/tmp".into(),
+    });
+    let np = sent(&fx)
+        .into_iter()
+        .find_map(|f| match f {
+            Frame::Command(c) => match c.command? {
+                command_envelope::Command::NewPane(np) => Some(np),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((np.cols, np.rows), (80, 24));
+}
