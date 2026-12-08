@@ -14,11 +14,11 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::daemon::{Daemon, ToDaemon};
 use crate::holder_exe;
-use crate::ids::new_instance_id;
 use crate::lock::InstanceLock;
-use crate::paths::Paths;
 use crate::state::State;
 use crate::store::{Store, StoreError};
+use berth_client::ids::new_instance_id;
+use berth_client::paths::Paths;
 
 pub struct ServeOptions {
     /// 补丁环形缓冲的容量（ADR-0008：默认 4096）。

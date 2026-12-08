@@ -183,6 +183,7 @@ dependencies = [
 name = "berth-cli"
 version = "0.0.0"
 dependencies = [
+ "berth-client",
  "berth-pty",
  "berth-session",
  "berthd",
@@ -192,6 +193,18 @@ dependencies = [
  "serde_json",
  "term-core",
  "term-proto",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "berth-client"
+version = "0.0.0"
+dependencies = [
+ "berth-pty",
+ "interprocess",
+ "rustix",
+ "term-proto",
+ "thiserror",
  "windows-sys 0.61.2",
 ]
 
@@ -336,6 +349,7 @@ dependencies = [
 name = "berthd"
 version = "0.0.0"
 dependencies = [
+ "berth-client",
  "berth-pty",
  "berth-session",
  "env_logger",

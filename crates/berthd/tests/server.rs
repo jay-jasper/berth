@@ -255,3 +255,55 @@ fn holder_takeover_is_recovered() {
     }
     d.finish();
 }
+
+#[test]
+fn resume_replays_missed_patches() {
+    let d = start_in_process("res1");
+    let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let base = a.snapshot().clone();
+    let id = new_pane(&mut a, sh(&sleep_cmd(30)));
+    let b = Client::connect_resume(&d.paths, ClientKind::Cli, base).unwrap();
+    assert!(b.snapshot().panes.iter().any(|p| p.id == id));
+    d.finish();
+}
+
+#[test]
+fn resume_with_unknown_instance_gets_snapshot() {
+    let d = start_in_process("res2");
+    let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut a, sh(&sleep_cmd(30)));
+    let stale = term_proto::msg::Snapshot {
+        instance: "gone".into(),
+        epoch: 99,
+        panes: vec![],
+    };
+    let b = Client::connect_resume(&d.paths, ClientKind::Cli, stale).unwrap();
+    assert_eq!(b.snapshot().instance, a.snapshot().instance);
+    assert!(b.snapshot().panes.iter().any(|p| p.id == id));
+    d.finish();
+}
+
+#[test]
+fn split_client_reads_and_writes() {
+    use term_proto::frame_msg::Frame;
+    let d = start_in_process("res3");
+    let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut a, sh(&sleep_cmd(30)));
+    let (snap, writer, frames) = Client::connect(&d.paths, ClientKind::Cli).unwrap().split();
+    assert!(snap.panes.iter().any(|p| p.id == id));
+    writer
+        .send(&Frame::Subscribe(term_proto::msg::Subscribe {
+            pane: id.clone(),
+            unsubscribe: false,
+        }))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let f = frames.recv_timeout(left).unwrap().unwrap();
+        if matches!(f, Frame::ScreenSnapshot(ref s) if s.pane == id) {
+            break;
+        }
+    }
+    d.finish();
+}

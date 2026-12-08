@@ -16,6 +16,7 @@ path = "src/main.rs"
 term-proto = { path = "../term-proto" }
 term-core = { path = "../term-core" }
 berth-pty = { path = "../berth-pty" }
+berth-client = { path = "../berth-client" }
 berth-session = { path = "../berth-session" }
 tokio.workspace = true
 interprocess.workspace = true

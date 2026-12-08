@@ -3,12 +3,11 @@
 mod attach;
 mod cli;
 mod commands;
-mod launch;
 mod tty;
 
 use std::process::ExitCode;
 
-use berthd::paths::Paths;
+use berth_client::paths::Paths;
 use clap::Parser;
 
 fn main() -> ExitCode {

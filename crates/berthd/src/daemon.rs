@@ -15,15 +15,15 @@ use term_proto::msg::*;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender};
 
-use crate::ids::new_pane_id;
 use crate::pane::{self, PaneEvent, PaneIo, PaneSpawn, PaneTerm, build_env};
-use crate::paths::Paths;
 use crate::screen::{
     ACTIVITY_INTERVAL, FRAME_INTERVAL, FlushAt, SendPolicy, Subscription, Update, flush_at,
     next_update, send_policy, sync_since_after,
 };
 use crate::state::{CatchUp, Change, FindError, PaneRec, State};
 use crate::store::Store;
+use berth_client::ids::new_pane_id;
+use berth_client::paths::Paths;
 
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
