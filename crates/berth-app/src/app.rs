@@ -132,6 +132,9 @@ impl App {
             ConnMsg::Lost => self.lost(),
             ConnMsg::Failed(e) => {
                 log::warn!("connect: {e}");
+                if self.smoke {
+                    eprintln!("berth: connect failed: {e}");
+                }
                 let first = self.model.borrow().conn() == ConnState::Connecting;
                 self.apply(if first {
                     Event::Disconnected
