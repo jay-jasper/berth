@@ -1,0 +1,365 @@
+//! agent 的包装脚本、hook 配置与 shell 集成（S2 规格 4.1 做法 A'、5.2）：daemon 在数据目录生成，
+//! 新建 pane 时改写环境与 zsh / bash 的启动参数。不写用户的任何文件。
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+/// 生成好的文件。
+#[derive(Clone, Debug)]
+pub struct Integration {
+    pub shim_dir: PathBuf,
+    pub claude_settings: PathBuf,
+    pub zsh_dir: PathBuf,
+    pub bash_rc: PathBuf,
+    pub berth: PathBuf,
+}
+
+const AGENTS: [&str; 2] = ["claude", "codex"];
+
+/// Claude Code 的 hook：事件 → matcher（None 表示所有）。
+const CLAUDE_HOOKS: [(&str, Option<&str>); 9] = [
+    ("SessionStart", None),
+    ("SessionEnd", None),
+    ("UserPromptSubmit", None),
+    ("PostToolUse", None),
+    ("Stop", None),
+    ("StopFailure", None),
+    ("PermissionRequest", None),
+    ("PreToolUse", Some("ExitPlanMode|AskUserQuestion")),
+    ("Notification", Some("idle_prompt|agent_needs_input")),
+];
+
+/// 包装脚本的文件名（Windows 是 `.cmd`）。
+pub fn script_name(agent: &str) -> String {
+    if cfg!(windows) {
+        format!("{agent}.cmd")
+    } else {
+        agent.to_string()
+    }
+}
+
+/// `berth` 可执行文件：`BERTH_CLI_EXE`，否则与 berthd 同目录。
+pub fn locate_cli() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("BERTH_CLI_EXE").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let name = if cfg!(windows) { "berth.exe" } else { "berth" };
+    let p = exe.parent()?.join(name);
+    p.is_file().then_some(p)
+}
+
+/// 把路径放进 shell 命令里：Unix 用单引号（内部的单引号转义），Windows 用双引号。
+fn quoted(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if cfg!(windows) {
+        format!("\"{s}\"")
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+pub fn claude_settings_json(berth: &Path) -> Value {
+    let mut hooks = serde_json::Map::new();
+    for (event, matcher) in CLAUDE_HOOKS {
+        let command = format!("{} hook {event} --agent claude", quoted(berth));
+        let mut entry = json!({ "hooks": [{ "type": "command", "command": command }] });
+        if let Some(m) = matcher {
+            entry["matcher"] = json!(m);
+        }
+        hooks.insert(event.to_string(), json!([entry]));
+    }
+    json!({ "hooks": hooks })
+}
+
+fn shim_script(agent: &str, berth: &Path) -> String {
+    if cfg!(windows) {
+        format!(
+            "@echo off\r\nrem Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\r\n{} shim {agent} -- %*\r\nexit /b %errorlevel%\r\n",
+            quoted(berth)
+        )
+    } else {
+        format!(
+            "#!/bin/sh\n# Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\nexec {} shim {agent} -- \"$@\"\n",
+            quoted(berth)
+        )
+    }
+}
+
+const ZSHENV: &str = r#"# Berth 的 zsh 集成（S2a）：恢复用户的 ZDOTDIR、加载用户的 .zshenv；之后 zsh 照常读用户的文件。
+# 交互式时在每次提示符前把 Berth 的 shim 目录挪回 PATH 最前面（用户的 rc 可能把真命令排到前面）。
+if [[ -n "${BERTH_USER_ZDOTDIR+x}" ]]; then
+  ZDOTDIR="$BERTH_USER_ZDOTDIR"
+else
+  ZDOTDIR="$HOME"
+fi
+unset BERTH_USER_ZDOTDIR
+[[ -f "$ZDOTDIR/.zshenv" ]] && builtin source "$ZDOTDIR/.zshenv"
+if [[ -o interactive && -n "$BERTH_SHIM_DIR" ]]; then
+  __berth_shim_first() {
+    local -a __p
+    __p=("${(@s/:/)PATH}")
+    __p=("${(@)__p:#$BERTH_SHIM_DIR}")
+    PATH="$BERTH_SHIM_DIR${__p:+:${(j/:/)__p}}"
+  }
+  autoload -Uz add-zsh-hook && add-zsh-hook precmd __berth_shim_first
+fi
+"#;
+
+const BASH_RC: &str = r#"# Berth 的 bash 集成（S2a）：按 bash 的规则加载用户的配置，再把 Berth 的 shim 目录挪回 PATH 最前面。
+if [ -n "$BERTH_BASH_LOGIN" ]; then
+  unset BERTH_BASH_LOGIN
+  [ -f /etc/profile ] && . /etc/profile
+  for __berth_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+    if [ -f "$__berth_f" ]; then . "$__berth_f"; break; fi
+  done
+  unset __berth_f
+else
+  [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+fi
+__berth_shim_first() {
+  [ -n "$BERTH_SHIM_DIR" ] || return 0
+  local p=":$PATH:"
+  while [[ "$p" == *":$BERTH_SHIM_DIR:"* ]]; do p="${p//:$BERTH_SHIM_DIR:/:}"; done
+  p="${p#:}"; p="${p%:}"
+  PATH="$BERTH_SHIM_DIR${p:+:$p}"
+}
+case ";${PROMPT_COMMAND};" in
+  *";__berth_shim_first;"*) ;;
+  *) PROMPT_COMMAND="__berth_shim_first${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+esac
+__berth_shim_first
+"#;
+
+/// 内容不同才写（不改动已有文件的时间）。
+fn write_if_changed(path: &Path, content: &[u8], executable: bool) -> io::Result<()> {
+    if std::fs::read(path).is_ok_and(|old| old == content) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&tmp, content)?;
+    #[cfg(unix)]
+    if executable {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
+    std::fs::rename(&tmp, path)
+}
+
+/// 在 `data_dir` 下生成全部文件。
+pub fn install(data_dir: &Path, berth: &Path) -> io::Result<Integration> {
+    let it = Integration {
+        shim_dir: data_dir.join("shims"),
+        claude_settings: data_dir.join("hooks").join("claude-settings.json"),
+        zsh_dir: data_dir.join("shell").join("zsh"),
+        bash_rc: data_dir.join("shell").join("bash").join("rc"),
+        berth: berth.to_path_buf(),
+    };
+    for agent in AGENTS {
+        write_if_changed(
+            &it.shim_dir.join(script_name(agent)),
+            shim_script(agent, berth).as_bytes(),
+            true,
+        )?;
+    }
+    let settings = serde_json::to_vec_pretty(&claude_settings_json(berth))?;
+    write_if_changed(&it.claude_settings, &settings, false)?;
+    write_if_changed(&it.zsh_dir.join(".zshenv"), ZSHENV.as_bytes(), false)?;
+    write_if_changed(&it.bash_rc, BASH_RC.as_bytes(), false)?;
+    Ok(it)
+}
+
+fn set(env: &mut Vec<(OsString, OsString)>, key: &str, value: OsString) {
+    env.retain(|(k, _)| k != key);
+    env.push((key.into(), value));
+}
+
+fn file_name(arg0: &OsString) -> String {
+    let s = arg0.to_string_lossy();
+    let base = s.rsplit(['/', '\\']).next().unwrap_or(&s);
+    base.trim_start_matches('-').to_string()
+}
+
+/// 新建 pane 时：`PATH` 前置 shim 目录，设 `BERTH_SHIM_DIR` / `BERTH_CLI`；zsh 设 `ZDOTDIR`，
+/// 交互式 bash 改成 `--rcfile`。返回（可能改过的）argv。
+pub fn rewrite(
+    argv: &[OsString],
+    env: &mut Vec<(OsString, OsString)>,
+    it: &Integration,
+) -> Vec<OsString> {
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let old_path = env
+        .iter()
+        .find(|(k, _)| k == "PATH")
+        .map(|(_, v)| v.clone());
+    let mut path = it.shim_dir.clone().into_os_string();
+    if let Some(old) = old_path.filter(|p| !p.is_empty()) {
+        path.push(sep);
+        path.push(old);
+    }
+    set(env, "PATH", path);
+    set(env, "BERTH_SHIM_DIR", it.shim_dir.clone().into_os_string());
+    set(env, "BERTH_CLI", it.berth.clone().into_os_string());
+    let Some(arg0) = argv.first() else {
+        return argv.to_vec();
+    };
+    match file_name(arg0).as_str() {
+        "zsh" => {
+            if let Some((_, z)) = env.iter().find(|(k, _)| k == "ZDOTDIR").cloned() {
+                set(env, "BERTH_USER_ZDOTDIR", z);
+            }
+            set(env, "ZDOTDIR", it.zsh_dir.clone().into_os_string());
+            argv.to_vec()
+        }
+        "bash" => {
+            let flags = &argv[1..];
+            let interactive = flags
+                .iter()
+                .all(|a| matches!(a.to_str(), Some("-l" | "--login" | "-i")));
+            if !interactive {
+                return argv.to_vec();
+            }
+            if flags
+                .iter()
+                .any(|a| matches!(a.to_str(), Some("-l" | "--login")))
+            {
+                set(env, "BERTH_BASH_LOGIN", "1".into());
+            }
+            vec![
+                arg0.clone(),
+                "--rcfile".into(),
+                it.bash_rc.clone().into_os_string(),
+                "-i".into(),
+            ]
+        }
+        _ => argv.to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bshim{}{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn get<'a>(env: &'a [(OsString, OsString)], k: &str) -> Option<&'a OsString> {
+        env.iter().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
+
+    #[test]
+    fn install_writes_scripts_and_settings() {
+        let d = tmp("inst");
+        let berth = PathBuf::from("/opt/berth/bin/berth");
+        let it = install(&d, &berth).unwrap();
+        let claude = std::fs::read_to_string(it.shim_dir.join(script_name("claude"))).unwrap();
+        assert!(claude.contains("shim claude --"), "{claude}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(it.shim_dir.join("codex"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&it.claude_settings).unwrap()).unwrap();
+        let cmd = v["hooks"]["Stop"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(cmd.ends_with("hook Stop --agent claude"), "{cmd}");
+        assert!(v["hooks"]["SessionEnd"].is_array());
+        let before = std::fs::metadata(&it.claude_settings)
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        install(&d, &berth).unwrap();
+        let after = std::fs::metadata(&it.claude_settings)
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(before, after, "unchanged files are not rewritten");
+    }
+
+    fn sample(d: &std::path::Path) -> Integration {
+        install(d, std::path::Path::new("/opt/berth/bin/berth")).unwrap()
+    }
+
+    #[test]
+    fn rewrite_prepends_shims_and_sets_zdotdir_for_zsh() {
+        let d = tmp("zsh");
+        let it = sample(&d);
+        let mut env: Vec<(OsString, OsString)> = vec![
+            ("PATH".into(), "/usr/bin".into()),
+            ("ZDOTDIR".into(), "/u/z".into()),
+        ];
+        let argv = rewrite(&["/bin/zsh".into()], &mut env, &it);
+        assert_eq!(argv, vec![OsString::from("/bin/zsh")]);
+        let path = get(&env, "PATH").unwrap().to_string_lossy().into_owned();
+        assert!(path.starts_with(&*it.shim_dir.to_string_lossy()), "{path}");
+        assert!(path.ends_with("/usr/bin"));
+        assert_eq!(
+            get(&env, "ZDOTDIR"),
+            Some(&it.zsh_dir.clone().into_os_string())
+        );
+        assert_eq!(
+            get(&env, "BERTH_USER_ZDOTDIR"),
+            Some(&OsString::from("/u/z"))
+        );
+        assert_eq!(
+            get(&env, "BERTH_SHIM_DIR"),
+            Some(&it.shim_dir.clone().into_os_string())
+        );
+    }
+
+    #[test]
+    fn rewrite_uses_rcfile_for_interactive_bash_only() {
+        let d = tmp("bash");
+        let it = sample(&d);
+        let rc = it.bash_rc.clone().into_os_string();
+        let mut env = vec![("PATH".into(), "/usr/bin".into())];
+        assert_eq!(
+            rewrite(&["/bin/bash".into()], &mut env, &it),
+            vec![
+                "/bin/bash".into(),
+                "--rcfile".into(),
+                rc.clone(),
+                "-i".into()
+            ]
+        );
+        let mut env = vec![("PATH".into(), "/usr/bin".into())];
+        assert_eq!(
+            rewrite(&["/bin/bash".into(), "-l".into()], &mut env, &it),
+            vec!["/bin/bash".into(), "--rcfile".into(), rc, "-i".into()]
+        );
+        assert_eq!(get(&env, "BERTH_BASH_LOGIN"), Some(&OsString::from("1")));
+        let mut env = vec![("PATH".into(), "/usr/bin".into())];
+        let cmd: Vec<OsString> = vec!["/bin/bash".into(), "-c".into(), "echo hi".into()];
+        assert_eq!(rewrite(&cmd, &mut env, &it), cmd);
+        let mut env = vec![("PATH".into(), "/usr/bin".into())];
+        let fish: Vec<OsString> = vec!["/usr/bin/fish".into()];
+        assert_eq!(rewrite(&fish, &mut env, &it), fish);
+        assert!(
+            get(&env, "PATH")
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&*it.shim_dir.to_string_lossy())
+        );
+    }
+}

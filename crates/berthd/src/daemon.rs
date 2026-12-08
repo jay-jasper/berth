@@ -142,6 +142,8 @@ pub(crate) struct Daemon {
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
+    /// agent 包装脚本与 shell 集成（找不到 berth CLI 时为 None：pane 照常启动、不注入）。
+    pub(crate) integration: Option<crate::shims::Integration>,
     pub(crate) state: State,
     pub(crate) panes: HashMap<String, PaneRt>,
     pub(crate) conns: HashMap<u64, Sender<Frame>>,
@@ -732,13 +734,18 @@ impl Daemon {
         let cwd = if np.cwd.is_empty() { home() } else { np.cwd };
         let cols = u16::try_from(np.cols).ok().filter(|&c| c > 0).unwrap_or(80);
         let rows = u16::try_from(np.rows).ok().filter(|&r| r > 0).unwrap_or(24);
-        let env = build_env(
+        let mut env = build_env(
             np.env
                 .into_iter()
                 .map(|e| (bytes_to_os(e.key), bytes_to_os(e.value)))
                 .collect(),
             &id,
         );
+        // agent 包装脚本与 shell 集成（S2a）：记录里保留用户给的 argv，实际启动用改写后的。
+        let spawn_argv = match &self.integration {
+            Some(it) => crate::shims::rewrite(&argv_os, &mut env, it),
+            None => argv_os.clone(),
+        };
         // 占位：连接就绪前到达的事件先缓冲（读线程可能比 Spawned 消息先送达）。
         self.panes.insert(
             id.clone(),
@@ -786,7 +793,7 @@ impl Daemon {
                 &id,
                 &holder_src,
                 PaneSpawn {
-                    argv: argv_os,
+                    argv: spawn_argv,
                     cwd: PathBuf::from(cwd),
                     env,
                     cols,
