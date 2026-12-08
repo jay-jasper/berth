@@ -130,9 +130,21 @@ pub struct SidebarRow {
     pub selected: bool,
 }
 
+/// 收件箱面板的一行（S2b）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxRow {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub unread: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Sidebar {
     rows: Vec<SidebarRow>,
+    /// 收件箱入口的文字（「收件箱 (3)」）与打开时的条目。
+    inbox_title: String,
+    inbox: Option<Vec<InboxRow>>,
     /// 选中 pane 的 agent 状态与来源。
     status_line: Option<String>,
     footer: String,
@@ -149,6 +161,10 @@ pub enum SidebarAction {
     NewCommand(String),
     /// 新建弹层被取消（Escape、「取消」）：调用方把键盘焦点还给终端画布。
     PopupClosed,
+    /// 点了「收件箱」入口：打开 / 收起面板。
+    ToggleInbox,
+    /// 点了收件箱里的一条。
+    OpenItem(u64),
 }
 
 /// 打开着的新建弹层：窗口 → 输入框当前的文字。
@@ -208,11 +224,14 @@ pub type SidebarHandler = std::sync::Arc<dyn Fn(WindowHandle, SidebarAction) + S
 pub fn set_sidebar(
     w: WindowHandle,
     rows: Vec<SidebarRow>,
+    inbox: (String, Option<Vec<InboxRow>>),
     status_line: Option<String>,
     footer: String,
 ) {
     let next = Sidebar {
         rows,
+        inbox_title: inbox.0,
+        inbox: inbox.1,
         status_line,
         footer,
     };
@@ -644,7 +663,32 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
         .bg(rgb(0xeeeeee))
         .child(text("Berth"));
     if let Some(sb) = sidebar {
+        col = col.child(
+            view()
+                .child(text(sb.inbox_title))
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::ToggleInbox)),
+        );
         let mut list = scroll().flex_1();
+        if let Some(items) = sb.inbox {
+            if items.is_empty() {
+                list = list.child(text("  （空）").text_color(rgb(0x868e96)));
+            }
+            for item in items {
+                let id = item.id;
+                let mark = if item.unread { "• " } else { "  " };
+                let mut line = view()
+                    .flex_col()
+                    .child(text(format!("{mark}{}", item.title)));
+                if !item.body.is_empty() {
+                    line = line.child(text(format!("  {}", item.body)).text_color(rgb(0x868e96)));
+                }
+                list =
+                    list.child(line.on_press(move |_: &()| {
+                        sidebar_action(handle, SidebarAction::OpenItem(id))
+                    }));
+            }
+            list = list.child(text("──────").text_color(rgb(0xadb5bd)));
+        }
         for row in sb.rows {
             let (select_id, close_id) = (row.id.clone(), row.id.clone());
             let unread = if row.unread { " •" } else { "" };

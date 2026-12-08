@@ -1,6 +1,6 @@
 //! 侧栏的内容：从 `AppModel` 算出每一行（S1b 计划 3 Global Constraints）。
 
-use berth_shell::nsh::{Ring, SidebarRow};
+use berth_shell::nsh::{InboxRow, Ring, SidebarRow};
 use berth_ui_model::model::{AgentView, AppModel, ConnState, PaneView, WindowId};
 use term_proto::msg::{AgentBlockedKind, AgentState, StatusSource};
 
@@ -47,6 +47,36 @@ fn source_text(s: StatusSource) -> &'static str {
         StatusSource::Osc9 => "OSC 9",
         StatusSource::Unknown => "未知",
     }
+}
+
+/// 收件箱面板最多显示的条数。
+const INBOX_MAX: usize = 50;
+
+/// 收件箱入口：「收件箱 (未读数)」，没有未读时「收件箱」。
+pub fn inbox_title(model: &AppModel) -> String {
+    match model.inbox_unread() {
+        0 => "收件箱".to_string(),
+        n => format!("收件箱 ({n})"),
+    }
+}
+
+/// 收件箱面板的条目：新到旧，最多 `INBOX_MAX` 条；来自终端输出的标题加「终端输出：」（规格 5.7）。
+pub fn inbox_rows(model: &AppModel) -> Vec<InboxRow> {
+    model
+        .inbox()
+        .iter()
+        .take(INBOX_MAX)
+        .map(|i| InboxRow {
+            id: i.id,
+            title: if i.origin == term_proto::msg::AttentionOrigin::TerminalOutput as i32 {
+                format!("终端输出：{}", i.title)
+            } else {
+                i.title.clone()
+            },
+            body: truncate(&i.body, MSG_MAX),
+            unread: !i.read,
+        })
+        .collect()
 }
 
 /// 选中 pane 的 agent 状态与来源，如「claude-code：等批准（来源：hook）」。
@@ -306,6 +336,59 @@ mod tests {
             pane: "p3cccccccc".into(),
         });
         assert_eq!(status_line(&m, 1), None);
+    }
+
+    fn with_items(items: Vec<term_proto::msg::AttentionItem>) -> AppModel {
+        let mut m = AppModel::new();
+        m.handle(Event::Connected(Snapshot {
+            instance: "i".into(),
+            epoch: 1,
+            panes: vec![],
+            attention: items,
+        }));
+        m
+    }
+
+    #[test]
+    fn inbox_title_counts_unread() {
+        use term_proto::msg::AttentionItem;
+        assert_eq!(inbox_title(&with_items(vec![])), "收件箱");
+        let m = with_items(
+            (1..=3)
+                .map(|id| AttentionItem {
+                    id,
+                    read: id == 1,
+                    ..Default::default()
+                })
+                .collect(),
+        );
+        assert_eq!(inbox_title(&m), "收件箱 (2)");
+    }
+
+    #[test]
+    fn inbox_rows_label_terminal_origin_and_cap() {
+        use term_proto::msg::{AttentionItem, AttentionOrigin};
+        let m = with_items(
+            (1..=60)
+                .map(|id| AttentionItem {
+                    id,
+                    title: format!("t{id}"),
+                    body: "b".repeat(40),
+                    origin: if id == 60 {
+                        AttentionOrigin::TerminalOutput as i32
+                    } else {
+                        AttentionOrigin::Hook as i32
+                    },
+                    ..Default::default()
+                })
+                .collect(),
+        );
+        let r = inbox_rows(&m);
+        assert_eq!(r.len(), 50);
+        assert_eq!((r[0].id, r[0].title.as_str()), (60, "终端输出：t60"));
+        assert_eq!(r[1].title, "t59");
+        assert_eq!(r[0].body.chars().count(), MSG_MAX + 1);
+        assert!(r[0].unread);
     }
 
     #[test]

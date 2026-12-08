@@ -7,9 +7,10 @@ use std::time::Duration;
 use term_core::RenderGrid;
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    AgentBlockedKind, AgentState, ClosePane, CommandEnvelope, KeyInput, MarkSeen, NewPane,
-    PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, ScreenDelta, ScreenSnapshot,
-    Snapshot, StatePatch, StatusSource, Subscribe, command_envelope, pane_input, state_op,
+    AgentBlockedKind, AgentState, AttentionItem, ClosePane, CommandEnvelope, KeyInput, MarkRead,
+    MarkSeen, NewPane, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, ScreenDelta,
+    ScreenSnapshot, Snapshot, StatePatch, StatusSource, Subscribe, command_envelope, pane_input,
+    state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
@@ -126,6 +127,11 @@ pub enum Event {
     WindowFocused(WindowId),
     /// 窗口失去焦点（画布失焦、切到别的应用）：它选中的 pane 不再算「正在看」。
     WindowBlurred(WindowId),
+    /// 在收件箱里点了一条：跳到它的 pane（还在的话）并标为已读（S2b）。
+    OpenInboxItem {
+        window: WindowId,
+        id: u64,
+    },
     Select {
         window: WindowId,
         pane: String,
@@ -201,6 +207,8 @@ pub struct AppModel {
     marked: HashMap<String, (u64, bool)>,
     /// 状态刚被清掉的 pane：它的下一次输出计数仍记成看过（daemon 先发补丁、后发计数）。
     cleared: std::collections::HashSet<String>,
+    /// 收件箱（S2b），新到旧。
+    inbox: Vec<AttentionItem>,
 }
 
 impl Default for AppModel {
@@ -225,6 +233,7 @@ impl AppModel {
             awaiting: Vec::new(),
             marked: HashMap::new(),
             cleared: Default::default(),
+            inbox: Vec::new(),
         }
     }
 
@@ -253,6 +262,15 @@ impl AppModel {
 
     pub fn selected(&self, w: WindowId) -> Option<&str> {
         self.windows.get(&w)?.selected.as_deref()
+    }
+
+    /// 收件箱，新到旧。
+    pub fn inbox(&self) -> &[AttentionItem] {
+        &self.inbox
+    }
+
+    pub fn inbox_unread(&self) -> usize {
+        self.inbox.iter().filter(|i| !i.read).count()
     }
 
     pub fn is_unread(&self, w: WindowId, pane: &str) -> bool {
@@ -354,6 +372,22 @@ impl AppModel {
                 if self.focused == Some(window) {
                     self.focused = None;
                     fx.push(Effect::RedrawSidebar);
+                }
+            }
+            Event::OpenInboxItem { window, id } => {
+                let Some(item) = self.inbox.iter().find(|i| i.id == id).cloned() else {
+                    return fx;
+                };
+                if self.windows.contains_key(&window) && self.pane(&item.pane).is_some() {
+                    self.set_selection(window, Some(item.pane.clone()), &mut fx);
+                    self.mark_seen(window, true, true, &mut fx);
+                }
+                if !item.read {
+                    let cmd = command_envelope::Command::MarkRead(MarkRead {
+                        ids: vec![id],
+                        unread: false,
+                    });
+                    self.command(cmd, &mut fx);
                 }
             }
             Event::Select { window, pane } => {
@@ -537,6 +571,8 @@ impl AppModel {
         }
         panes.sort_by_key(|p| p.created);
         self.panes = panes;
+        self.inbox = s.attention;
+        self.inbox.sort_by_key(|i| std::cmp::Reverse(i.id));
         // 新快照是准的：之前发过的 MarkSeen 可能随断线丢了。
         self.marked.clear();
         self.instance = Some(s.instance);
@@ -585,8 +621,16 @@ impl AppModel {
                         None => self.panes.push(view),
                     }
                 }
-                // 收件箱：S2b 计划 1 Task 5 接上。
-                Some(state_op::Op::UpsertAttention(_) | state_op::Op::RemoveAttention(_)) => {}
+                Some(state_op::Op::UpsertAttention(a)) => {
+                    match self.inbox.iter_mut().find(|x| x.id == a.id) {
+                        Some(slot) => *slot = a,
+                        None => {
+                            let at = self.inbox.partition_point(|x| x.id > a.id);
+                            self.inbox.insert(at, a);
+                        }
+                    }
+                }
+                Some(state_op::Op::RemoveAttention(r)) => self.inbox.retain(|x| x.id != r.id),
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
