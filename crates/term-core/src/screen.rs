@@ -36,6 +36,7 @@ pub(crate) struct Screen {
     pub mouse: MouseTracking,
     pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
+    pub synchronized_output: bool,
     pub modify_other_keys: u8,
     /// Kitty 键盘标志栈：主屏、备用屏各一个（Kitty 协议规定）。
     kitty_main: Vec<u32>,
@@ -65,6 +66,7 @@ impl Screen {
             mouse: MouseTracking::Off,
             mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
+            synchronized_output: false,
             modify_other_keys: 0,
             kitty_main: Vec::new(),
             kitty_alt: Vec::new(),
@@ -643,6 +645,7 @@ impl Perform for Screen {
                             }
                         }
                         1004 => self.focus_reporting = on,
+                        2026 => self.synchronized_output = on,
                         _ => {}
                     }
                 }

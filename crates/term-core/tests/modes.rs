@@ -45,3 +45,9 @@ fn modify_other_keys_is_not_sgr() {
     let g = t.snapshot();
     assert!(!g.cell(0, 0).bold() && !g.cell(0, 0).inverse());
 }
+
+#[test]
+fn synchronized_output_is_tracked() {
+    assert!(fed("\x1b[?2026h").synchronized_output);
+    assert!(!fed("\x1b[?2026h\x1b[?2026l").synchronized_output);
+}

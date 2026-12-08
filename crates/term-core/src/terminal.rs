@@ -123,6 +123,7 @@ impl TermEngine for Terminal {
             mouse: s.mouse,
             mouse_encoding: s.mouse_encoding,
             focus_reporting: s.focus_reporting,
+            synchronized_output: s.synchronized_output,
             kitty_flags: s.kitty_flags(),
             modify_other_keys: s.modify_other_keys,
         }
