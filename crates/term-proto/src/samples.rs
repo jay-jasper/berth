@@ -408,6 +408,119 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 unseen: true,
             })),
         ),
+        // S3a：回合与 diff。
+        (
+            "Request.Diff",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Diff(DiffRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    base: Some(diff_request::Base::Turn(2)),
+                    stat_only: true,
+                })),
+            }),
+        ),
+        (
+            "Request.Diff.since",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Diff(DiffRequest {
+                    base: Some(diff_request::Base::SinceTurn(2)),
+                    ..Default::default()
+                })),
+            }),
+        ),
+        (
+            "Request.Diff.latest",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Diff(DiffRequest {
+                    base: Some(diff_request::Base::LatestTurn(true)),
+                    ..Default::default()
+                })),
+            }),
+        ),
+        (
+            "Request.Diff.uncommitted",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Diff(DiffRequest {
+                    base: Some(diff_request::Base::Uncommitted(true)),
+                    ..Default::default()
+                })),
+            }),
+        ),
+        (
+            "Request.Diff.reference",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Diff(DiffRequest {
+                    base: Some(diff_request::Base::Reference(s("main"))),
+                    ..Default::default()
+                })),
+            }),
+        ),
+        (
+            "Request.Turns",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Turns(TurnsRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                })),
+            }),
+        ),
+        (
+            "Response.Diff",
+            Frame::Response(Response {
+                req_id: 1,
+                resp: Some(response::Resp::Diff(DiffReply {
+                    base_label: s("b"),
+                    head_label: s("h"),
+                    files: vec![DiffFile {
+                        path: s("n"),
+                        old_path: s("o"),
+                        status: DiffFileStatus::Renamed as i32,
+                        insertions: 2,
+                        deletions: 1,
+                        binary: true,
+                    }],
+                    patch: s("p"),
+                    truncated: true,
+                    uncaptured: vec![UncapturedFile {
+                        path: s(".env"),
+                        reason: s("secret"),
+                        size: 9,
+                    }],
+                    low_precision: true,
+                    overlaps: true,
+                    stale: true,
+                    interrupted: true,
+                    turn: 4,
+                })),
+            }),
+        ),
+        (
+            "Response.Turns",
+            Frame::Response(Response {
+                req_id: 1,
+                resp: Some(response::Resp::Turns(TurnsReply {
+                    turns: vec![TurnInfo {
+                        n: 1,
+                        agent: s("claude"),
+                        root: s("/r"),
+                        started_ms: 1,
+                        ended_ms: 2,
+                        open: true,
+                        low_precision: true,
+                        interrupted: true,
+                        overlaps: true,
+                        files_changed: 3,
+                    }],
+                })),
+            }),
+        ),
         // S2b 计划 3：系统通知。
         (
             "StatePatch.notify",

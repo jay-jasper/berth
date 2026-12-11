@@ -294,3 +294,82 @@ fn feed_roundtrip() {
         assert_eq!(round_trip(Frame::Command(env.clone())), Frame::Command(env));
     }
 }
+
+#[test]
+fn diff_request_roundtrip() {
+    use diff_request::Base;
+    let bases = [
+        Base::Turn(3),
+        Base::SinceTurn(2),
+        Base::LatestTurn(true),
+        Base::Uncommitted(true),
+        Base::Reference("main".into()),
+    ];
+    for base in bases {
+        let f = Frame::Request(Request {
+            req_id: 9,
+            req: Some(request::Req::Diff(DiffRequest {
+                pane: "p1".into(),
+                dir: "/r".into(),
+                base: Some(base),
+                stat_only: true,
+            })),
+        });
+        assert_eq!(round_trip(f.clone()), f);
+    }
+    let f = Frame::Request(Request {
+        req_id: 10,
+        req: Some(request::Req::Turns(TurnsRequest {
+            pane: "p1".into(),
+            dir: "/r".into(),
+        })),
+    });
+    assert_eq!(round_trip(f.clone()), f);
+    let reply = DiffReply {
+        base_label: "b".into(),
+        head_label: "h".into(),
+        files: vec![DiffFile {
+            path: "new.txt".into(),
+            old_path: "old.txt".into(),
+            status: DiffFileStatus::Renamed as i32,
+            insertions: 2,
+            deletions: 1,
+            binary: true,
+        }],
+        patch: "diff".into(),
+        truncated: true,
+        uncaptured: vec![UncapturedFile {
+            path: ".env".into(),
+            reason: "secret".into(),
+            size: 9,
+        }],
+        low_precision: true,
+        overlaps: true,
+        stale: true,
+        interrupted: true,
+        turn: 4,
+    };
+    for resp in [
+        response::Resp::Diff(reply),
+        response::Resp::Turns(TurnsReply {
+            turns: vec![TurnInfo {
+                n: 1,
+                agent: "claude".into(),
+                root: "/r".into(),
+                started_ms: 1,
+                ended_ms: 2,
+                open: true,
+                low_precision: true,
+                interrupted: true,
+                overlaps: true,
+                files_changed: 3,
+            }],
+        }),
+    ] {
+        let f = Frame::Response(Response {
+            req_id: 9,
+            resp: Some(resp),
+        });
+        assert_eq!(round_trip(f.clone()), f);
+    }
+}
