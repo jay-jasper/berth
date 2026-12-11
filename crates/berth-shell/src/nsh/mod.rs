@@ -1092,7 +1092,7 @@ fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
 /// 展开的批注输入框：文字存在 `REVIEW_INPUTS` 里，页面重建时找回。
 fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
     let initial = input_text(handle, &key).unwrap_or(seed);
-    let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key);
+    let (k1, k2, k3, k4, k5) = (key.clone(), key.clone(), key.clone(), key.clone(), key);
     let field = nsh_core::element::input()
         .default_value(initial.clone())
         .auto_focus(true)
@@ -1117,7 +1117,10 @@ fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
         .bg(rgb(0xfff9db))
         .child(view().flex_1().child(field))
         .child(save)
-        .child(review_button(handle, "取消", ReviewAction::Cancel))
+        .child(view().child(text(" [取消] ")).on_press(move |_: &()| {
+            set_input_text(handle, &k5, None);
+            review_action(handle, ReviewAction::Cancel);
+        }))
         .into_element()
 }
 
