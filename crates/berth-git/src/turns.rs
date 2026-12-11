@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::cmd::{GitError, line, run};
 use crate::shadow::Shadow;
-use crate::snapshot::{Reason, Uncaptured};
+use crate::snapshot::{Lock, Reason, Uncaptured};
 
 /// 每个 pane 保留的回合数。
 pub const KEEP_TURNS: usize = 50;
@@ -156,7 +156,9 @@ impl Shadow {
     /// 开始一轮：拍基准快照。
     pub fn begin_turn(&self, meta: &TurnMeta) -> Result<Turn, GitError> {
         Shadow::turn_ref(meta, "base")?;
-        let (tree, uncaptured) = self.stage()?;
+        // 全程持锁：对象写进去到被 ref 钉住之间不能让 gc 插进来（审查 C1）。
+        let _lock = Lock::take(&self.dir)?;
+        let (tree, uncaptured) = self.stage_locked()?;
         let base = self.record(meta, "base", &tree, &uncaptured)?;
         Ok(Turn {
             meta: meta.clone(),
@@ -169,6 +171,7 @@ impl Shadow {
     /// 开始一轮，基准用已有的一张快照（上一轮的结束快照）：同一个 tree 的新 commit。
     pub fn begin_turn_at(&self, meta: &TurnMeta, commit: &str) -> Result<Turn, GitError> {
         Shadow::turn_ref(meta, "base")?;
+        let _lock = Lock::take(&self.dir)?;
         let (tree, uncaptured) = self.snapshot_of(commit)?;
         let base = self.record(meta, "base", &tree, &uncaptured)?;
         Ok(Turn {
@@ -204,12 +207,16 @@ impl Shadow {
 
     /// 结束一轮：拍结束快照。
     pub fn end_turn(&self, meta: &TurnMeta) -> Result<Turn, GitError> {
-        let (tree, uncaptured) = self.stage()?;
+        Shadow::turn_ref(meta, "head")?;
+        let _lock = Lock::take(&self.dir)?;
+        let (tree, uncaptured) = self.stage_locked()?;
         self.finish(meta, &tree, uncaptured)
     }
 
     /// 结束一轮，结束快照用已有的一张（被下一轮的开始收尾）。
     pub fn end_turn_at(&self, meta: &TurnMeta, commit: &str) -> Result<Turn, GitError> {
+        Shadow::turn_ref(meta, "head")?;
+        let _lock = Lock::take(&self.dir)?;
         let (tree, uncaptured) = self.snapshot_of(commit)?;
         self.finish(meta, &tree, uncaptured)
     }
@@ -301,7 +308,23 @@ impl Shadow {
     }
 
     /// 清理影子仓库里不再被引用的对象（只动影子仓库）。
+    /// 持锁进行（不和快照并发）；先把每个工作区的专用 index 钉成一个 ref——`git gc` 只保护
+    /// 当前 index 引用的对象，别的 worktree 的 index 里的对象会被删掉（审查 C1）。
     pub fn gc(&self) -> Result<(), GitError> {
+        let _lock = Lock::take(&self.dir)?;
+        for entry in std::fs::read_dir(&self.dir)?.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(key) = name.strip_prefix("index-").filter(|k| !k.contains('.')) else {
+                continue;
+            };
+            let mut c = self.shadow();
+            c.env("GIT_INDEX_FILE", crate::cmd::plain(&entry.path()))
+                .arg("write-tree");
+            // 这个 index 已经缺对象（用户那边 gc 过）：钉不了就算了，下次快照会重建它。
+            if let Ok(out) = run(c) {
+                self.set_ref(&format!("refs/berth/index/{key}"), &line(out))?;
+            }
+        }
         let mut c = self.shadow();
         c.args(["gc", "--prune=now", "--quiet"]);
         run(c).map(drop)

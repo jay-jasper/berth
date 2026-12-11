@@ -146,6 +146,8 @@ impl Shadow {
             .arg("-c")
             .arg(format!("core.hooksPath={}", self.no_hooks().display()))
             .args(["-c", "core.fsmonitor=false", "-c", "gc.auto=0"])
+            // 全局的 safecrlf=true 会让 add 在 CRLF 文件上直接失败（审查 I3）。
+            .args(["-c", "core.safecrlf=false"])
             .arg("-c")
             .arg(format!(
                 "core.excludesFile={}",
