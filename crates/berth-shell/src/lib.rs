@@ -8,4 +8,5 @@ pub mod layout;
 pub mod nsh;
 pub mod nsh_view;
 pub mod registry;
+pub mod review_page;
 pub mod types;

@@ -24,6 +24,10 @@ use crate::host::{CanvasHost, ShellHost};
 use crate::keys::{KeyRoute, ShortcutId, ShortcutStyle, ShortcutTable, route_key};
 use crate::layout::{Axis, Layout, LayoutTree};
 use crate::registry::{ContainerId, SlotRegistry};
+use crate::review_page::{
+    BodyRow, FileRow, Header as ReviewHeader, Page as ReviewPage, ReviewAction, ReviewBase,
+    SendButton, Tone, line_text,
+};
 use crate::types::{
     MenuSpec, Notification, PaneId, PanelSpec, PopupHandle, PopupSpec, SlotId, WindowHandle,
     WindowSpec,
@@ -73,7 +77,8 @@ fn window_closed(handle: u32) {
         .lock()
         .expect("windows lock")
         .remove(&handle)
-        .is_some();
+        .is_some()
+        | forget_review(handle);
     LAYOUTS.lock().expect("layout lock").remove(&handle);
     SIDEBAR.lock().expect("sidebar lock").remove(&handle);
     if removed {
@@ -87,6 +92,100 @@ fn window_closed(handle: u32) {
         wake_engine();
     }
 }
+// --- 审查窗口（S3b）：没有画布、没有布局；内容由它自己的信号驱动 -------------------------
+
+/// 打开着的审查窗口：handle → 标题。
+static REVIEW_WINDOWS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+static REVIEW_PAGES: Mutex<BTreeMap<u32, ReviewPage>> = Mutex::new(BTreeMap::new());
+/// 输入框里的文字：handle → (输入框 key → 文字)。页面重建时据此找回，不随重建丢失。
+static REVIEW_INPUTS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
+/// 「提到前面」的次数：每次加一，窗口看到变化就把自己聚焦。
+static REVIEW_RAISE: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
+static REVIEW_HANDLER: Mutex<Option<ReviewHandler>> = Mutex::new(None);
+
+/// 审查窗口里的点击与输入；在 engine 线程上调用（实现方自己 `post_ui` 回 UI 线程）。
+pub type ReviewHandler = std::sync::Arc<dyn Fn(WindowHandle, ReviewAction) + Send + Sync>;
+
+pub fn set_review_handler(h: Box<dyn Fn(WindowHandle, ReviewAction) + Send + Sync>) {
+    *REVIEW_HANDLER.lock().expect("review handler lock") = Some(std::sync::Arc::from(h));
+}
+
+fn review_action(handle: u32, a: ReviewAction) {
+    let h = REVIEW_HANDLER.lock().expect("review handler lock").clone();
+    if let Some(h) = h {
+        h(WindowHandle(handle), a);
+    }
+}
+
+/// 任意线程：开一个审查窗口（与普通窗口共用编号）。
+pub fn open_review_window(title: String) -> WindowHandle {
+    let n = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    REVIEW_WINDOWS.lock().expect("review lock").insert(n, title);
+    wake_engine();
+    WindowHandle(n)
+}
+
+/// 任意线程：关掉一个审查窗口（不调用关闭回调）。
+pub fn close_review_window(w: WindowHandle) {
+    forget_review(w.0);
+    wake_engine();
+}
+
+/// 任意线程：把审查窗口提到前面。
+pub fn raise_review_window(w: WindowHandle) {
+    *REVIEW_RAISE
+        .lock()
+        .expect("review lock")
+        .entry(w.0)
+        .or_insert(0) += 1;
+    wake_engine();
+}
+
+/// 任意线程：替换审查窗口的内容（没变就什么也不做）。
+pub fn set_review(w: WindowHandle, page: ReviewPage) {
+    let mut pages = REVIEW_PAGES.lock().expect("review lock");
+    if pages.get(&w.0) == Some(&page) {
+        return;
+    }
+    pages.insert(w.0, page);
+    drop(pages);
+    wake_engine();
+}
+
+/// 去掉一个审查窗口的全部状态；它原来开着时返回 true。
+fn forget_review(handle: u32) -> bool {
+    let was = REVIEW_WINDOWS
+        .lock()
+        .expect("review lock")
+        .remove(&handle)
+        .is_some();
+    REVIEW_PAGES.lock().expect("review lock").remove(&handle);
+    REVIEW_INPUTS.lock().expect("review lock").remove(&handle);
+    REVIEW_RAISE.lock().expect("review lock").remove(&handle);
+    was
+}
+
+fn input_text(handle: u32, key: &str) -> Option<String> {
+    REVIEW_INPUTS
+        .lock()
+        .expect("review lock")
+        .get(&handle)
+        .and_then(|m| m.get(key).cloned())
+}
+
+fn set_input_text(handle: u32, key: &str, text: Option<String>) {
+    let mut all = REVIEW_INPUTS.lock().expect("review lock");
+    let m = all.entry(handle).or_default();
+    match text {
+        Some(t) => {
+            m.insert(key.to_owned(), t);
+        }
+        None => {
+            m.remove(key);
+        }
+    }
+}
+
 static STATUS: Mutex<String> = Mutex::new(String::new());
 static WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
 
@@ -227,6 +326,8 @@ struct Sidebar {
 pub enum SidebarAction {
     Select(String),
     Close(String),
+    /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
+    Review(String),
     /// 「+ 新建」：调用方打开新建弹层（`open_new_pane_popover`）。
     New,
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
@@ -559,6 +660,37 @@ struct View {
     sidebars: BTreeMap<u32, Sidebar>,
 }
 
+/// 审查窗口的三部分各自一个信号：输入框所在的正文只在正文变化时重建。
+type Headers = BTreeMap<u32, ReviewHeader>;
+type FileLists = BTreeMap<u32, Vec<FileRow>>;
+type Bodies = BTreeMap<u32, Vec<BodyRow>>;
+
+fn review_parts() -> (Headers, FileLists, Bodies) {
+    let pages = REVIEW_PAGES.lock().expect("review lock");
+    let mut h = BTreeMap::new();
+    let mut f = BTreeMap::new();
+    let mut b = BTreeMap::new();
+    for (k, p) in pages.iter() {
+        h.insert(*k, p.header.clone());
+        f.insert(*k, p.files.clone());
+        b.insert(*k, p.body.clone());
+    }
+    (h, f, b)
+}
+
+fn review_list() -> Vec<(u32, String)> {
+    REVIEW_WINDOWS
+        .lock()
+        .expect("review lock")
+        .iter()
+        .map(|(h, t)| (*h, t.clone()))
+        .collect()
+}
+
+fn review_raises() -> BTreeMap<u32, u64> {
+    REVIEW_RAISE.lock().expect("review lock").clone()
+}
+
 /// 打开着新建弹层的窗口 → 打开时的默认命令。单独一个信号：只在弹层开关时重建弹层，
 /// 侧栏或状态变化不会把用户正在编辑的输入框重建回默认值。
 fn current_popups() -> BTreeMap<u32, String> {
@@ -585,6 +717,12 @@ pub fn BerthRoot() -> impl IntoElement {
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
+    let reviews = signal(review_list());
+    let (h0, f0, b0) = review_parts();
+    let headers = signal(h0);
+    let file_lists = signal(f0);
+    let bodies = signal(b0);
+    let raises = signal(review_raises());
     // 点了系统通知（S2b）：交给外壳的回调。
     if cfg!(target_os = "macos") {
         let _presses = spawn(async move {
@@ -639,6 +777,24 @@ pub fn BerthRoot() -> impl IntoElement {
             if popups.get() != p {
                 popups.set(p);
             }
+            let r = review_list();
+            if reviews.get() != r {
+                reviews.set(r);
+            }
+            let (h, f, b) = review_parts();
+            if headers.get() != h {
+                headers.set(h);
+            }
+            if file_lists.get() != f {
+                file_lists.set(f);
+            }
+            if bodies.get() != b {
+                bodies.set(b);
+            }
+            let rs = review_raises();
+            if raises.get() != rs {
+                raises.set(rs);
+            }
             if state.get() != next {
                 state.set(next);
             }
@@ -665,6 +821,23 @@ pub fn BerthRoot() -> impl IntoElement {
                     move |w, _| {
                         let (handle, title) = w.get();
                         extra_window(handle, title, state, popups)
+                    },
+                ),
+                each(
+                    reviews,
+                    |(handle, _): &(u32, String)| *handle,
+                    move |w, _| {
+                        let (handle, title) = w.get();
+                        review_window(
+                            handle,
+                            title,
+                            ReviewSignals {
+                                headers,
+                                file_lists,
+                                bodies,
+                                raises,
+                            },
+                        )
                     },
                 ),
             ]
@@ -769,6 +942,300 @@ fn extra_window(
         .into_element()
 }
 
+#[derive(Clone, Copy)]
+struct ReviewSignals {
+    headers: Signal<Headers>,
+    file_lists: Signal<FileLists>,
+    bodies: Signal<Bodies>,
+    raises: Signal<BTreeMap<u32, u64>>,
+}
+
+const GRAY: u32 = 0x868e96;
+
+/// 审查窗口里的一个文字按钮。
+fn review_button(handle: u32, label: &str, action: ReviewAction) -> AnyElement {
+    view()
+        .child(text(format!(" [{label}] ")))
+        .on_press(move |_: &()| review_action(handle, action.clone()))
+        .into_element()
+}
+
+/// 审查窗口（S3b）：头部、左栏文件列表、右栏 diff。
+fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
+    window()
+        .id(format!("r{handle}"))
+        .title(title)
+        .on_open_change(move |e| {
+            if !e.open {
+                window_closed(handle);
+            }
+        })
+        .content(move || {
+            nsh_core::element::desktop::current_window().focus();
+            // 「提到前面」：计数变了才聚焦（别的窗口的计数变化不影响这个窗口）。
+            let seen = Rc::new(Cell::new(s.raises.get().get(&handle).copied().unwrap_or(0)));
+            vec![
+                dynamic(move || {
+                    let n = s.raises.get().get(&handle).copied().unwrap_or(0);
+                    if n != seen.get() {
+                        seen.set(n);
+                        nsh_core::element::desktop::current_window().focus();
+                    }
+                    view().into_element()
+                }),
+                view()
+                    .flex_1()
+                    .flex_col()
+                    .child(dynamic(move || {
+                        review_header(handle, s.headers.get().get(&handle).cloned())
+                    }))
+                    .child(
+                        view()
+                            .flex_1()
+                            .flex_row()
+                            .child(scroll().w(px(280.0)).bg(rgb(0xf1f3f5)).child(dynamic(
+                                move || {
+                                    review_files(
+                                        handle,
+                                        s.file_lists
+                                            .get()
+                                            .get(&handle)
+                                            .cloned()
+                                            .unwrap_or_default(),
+                                    )
+                                },
+                            )))
+                            .child(scroll().flex_1().child(dynamic(move || {
+                                review_body(
+                                    handle,
+                                    s.bodies.get().get(&handle).cloned().unwrap_or_default(),
+                                )
+                            }))),
+                    )
+                    .into_element(),
+            ]
+        })
+        .into_element()
+}
+
+fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
+    let Some(h) = header else {
+        return text("加载中…").into_element();
+    };
+    let mut row = view().flex_row().child(text(format!("基准：{}  ", h.base)));
+    if h.can_prev {
+        row = row.child(review_button(handle, "‹ 上一轮", ReviewAction::PrevTurn));
+    }
+    if h.can_next {
+        row = row.child(review_button(handle, "下一轮 ›", ReviewAction::NextTurn));
+    }
+    row = row
+        .child(review_button(
+            handle,
+            "本轮",
+            ReviewAction::SetBase(ReviewBase::Latest),
+        ))
+        .child(review_button(
+            handle,
+            "未提交",
+            ReviewAction::SetBase(ReviewBase::Uncommitted),
+        ))
+        .child(review_button(
+            handle,
+            &format!("相对 {}", h.branch),
+            ReviewAction::SetBase(ReviewBase::Branch),
+        ))
+        .child(review_button(handle, "刷新", ReviewAction::Refresh));
+    row = match h.send {
+        SendButton::Send(k) => row.child(review_button(
+            handle,
+            &format!("发送给 agent ({k})"),
+            ReviewAction::Send,
+        )),
+        SendButton::Pending => row
+            .child(text(" 等 agent 空闲后发送… "))
+            .child(review_button(handle, "取消", ReviewAction::CancelSend)),
+        SendButton::Nothing => row,
+    };
+    if h.can_undo {
+        row = row.child(review_button(handle, "撤销回滚", ReviewAction::Undo));
+    }
+    let mut col = view().flex_col().bg(rgb(0xeeeeee)).child(row);
+    for n in h.notes {
+        col = col.child(text(n).text_color(rgb(GRAY)));
+    }
+    col.into_element()
+}
+
+fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
+    let mut col = view().flex_col();
+    if files.is_empty() {
+        col = col.child(text("（没有改动）").text_color(rgb(GRAY)));
+    }
+    for f in files {
+        if f.uncaptured {
+            col = col.child(text(f.label).text_color(rgb(0xadb5bd)));
+            continue;
+        }
+        let path = f.path.clone();
+        let mut line = view()
+            .child(text(f.label))
+            .on_press(move |_: &()| review_action(handle, ReviewAction::SelectFile(path.clone())));
+        if f.selected {
+            line = line.bg(rgb(0xcfd8e6));
+        }
+        col = col.child(line);
+    }
+    col.into_element()
+}
+
+/// 展开的批注输入框：文字存在 `REVIEW_INPUTS` 里，页面重建时找回。
+fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
+    let initial = input_text(handle, &key).unwrap_or(seed);
+    let (k1, k2, k3, k4) = (key.clone(), key.clone(), key.clone(), key);
+    let field = nsh_core::element::input()
+        .default_value(initial.clone())
+        .auto_focus(true)
+        .on_change(move |t: &str| set_input_text(handle, &k1, Some(t.to_owned())))
+        .on_submit(move |t: &str| {
+            set_input_text(handle, &k2, None);
+            review_action(handle, ReviewAction::Save(t.to_owned()));
+        })
+        .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+            if e.key.as_ref() == "Escape" {
+                set_input_text(handle, &k3, None);
+                review_action(handle, ReviewAction::Cancel);
+            }
+        });
+    let save = view().child(text(" [保存] ")).on_press(move |_: &()| {
+        let t = input_text(handle, &k4).unwrap_or_else(|| initial.clone());
+        set_input_text(handle, &k4, None);
+        review_action(handle, ReviewAction::Save(t));
+    });
+    view()
+        .flex_row()
+        .bg(rgb(0xfff9db))
+        .child(view().flex_1().child(field))
+        .child(save)
+        .child(review_button(handle, "取消", ReviewAction::Cancel))
+        .into_element()
+}
+
+fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
+    let mut col = view().flex_col();
+    // 正文都是同一个文件的：从文件标题取路径。
+    let mut path = String::new();
+    for row in rows {
+        let el: AnyElement = match row {
+            BodyRow::FileTitle { path: p } => {
+                path = p.clone();
+                view()
+                    .flex_row()
+                    .bg(rgb(0xe9ecef))
+                    .child(view().flex_1().child(text(p.clone())))
+                    .child(review_button(
+                        handle,
+                        "批注整个文件",
+                        ReviewAction::AnnotateFile(p),
+                    ))
+                    .into_element()
+            }
+            BodyRow::HunkTitle {
+                index,
+                header,
+                reverted,
+            } => {
+                let mut r = view()
+                    .flex_row()
+                    .bg(rgb(0xddf4ff))
+                    .child(view().flex_1().child(text(header).font_family("monospace")));
+                r = if reverted {
+                    r.child(text(" 已回滚 ").text_color(rgb(GRAY)))
+                } else {
+                    r.child(review_button(
+                        handle,
+                        "回滚",
+                        ReviewAction::Revert {
+                            path: path.clone(),
+                            hunk: index,
+                        },
+                    ))
+                };
+                r.into_element()
+            }
+            BodyRow::Line {
+                old,
+                new,
+                sign,
+                text: t,
+                tone,
+                new_line,
+                ..
+            } => {
+                let mut r =
+                    view().child(text(line_text(&old, &new, sign, &t)).font_family("monospace"));
+                r = match tone {
+                    Tone::Add => r.bg(rgb(0xe6ffec)),
+                    Tone::Del => r.bg(rgb(0xffebe9)),
+                    Tone::Ctx | Tone::Meta => r,
+                };
+                if let Some(n) = new_line {
+                    let p = path.clone();
+                    r = r.on_press(move |_: &()| {
+                        review_action(
+                            handle,
+                            ReviewAction::ClickLine {
+                                path: p.clone(),
+                                new_line: n,
+                            },
+                        )
+                    });
+                }
+                r.into_element()
+            }
+            BodyRow::Input { key, seed } => review_input(handle, key, seed),
+            BodyRow::Card {
+                id,
+                place,
+                text: t,
+                state,
+                resolved,
+            } => {
+                let toggle = if resolved {
+                    review_button(handle, "重新打开", ReviewAction::Resolve(id, false))
+                } else {
+                    review_button(handle, "已解决", ReviewAction::Resolve(id, true))
+                };
+                view()
+                    .flex_col()
+                    .bg(rgb(0xfff4e6))
+                    .child(text(format!("💬 {place} · {state}")).text_color(rgb(GRAY)))
+                    .child(text(t))
+                    .child(
+                        view()
+                            .flex_row()
+                            .child(review_button(
+                                handle,
+                                "编辑",
+                                ReviewAction::EditAnnotation(id),
+                            ))
+                            .child(review_button(handle, "删除", ReviewAction::Remove(id)))
+                            .child(toggle),
+                    )
+                    .into_element()
+            }
+            BodyRow::Others => text("其他批注（行已不在当前 diff 里）").into_element(),
+            BodyRow::Snippet(s) => text(s)
+                .font_family("monospace")
+                .text_color(rgb(GRAY))
+                .into_element(),
+            BodyRow::Note(s) => text(s).text_color(rgb(GRAY)).into_element(),
+        };
+        col = col.child(el);
+    }
+    col.into_element()
+}
+
 /// 侧栏：标题、可滚动的 pane 列表（点行选中，点「×」关闭）、「+ 新建」、底部连接状态。
 fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElement {
     let mut col = view()
@@ -804,7 +1271,7 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
             list = list.child(text("──────").text_color(rgb(0xadb5bd)));
         }
         for row in sb.rows {
-            let (select_id, close_id) = (row.id.clone(), row.id.clone());
+            let (select_id, close_id, review_id) = (row.id.clone(), row.id.clone(), row.id.clone());
             let unread = if row.unread { " •" } else { "" };
             let mut glyph = text(row.status.clone());
             if let Some(c) = row.ring.color() {
@@ -824,7 +1291,10 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
             let close = view().child(text(" × ")).on_press(move |_: &()| {
                 sidebar_action(handle, SidebarAction::Close(close_id.clone()))
             });
-            let mut line = view().flex_row().child(main).child(close);
+            let review = view().child(text(" 审 ")).on_press(move |_: &()| {
+                sidebar_action(handle, SidebarAction::Review(review_id.clone()))
+            });
+            let mut line = view().flex_row().child(main).child(review).child(close);
             if row.selected {
                 line = line.bg(rgb(0xcfd8e6));
             }
