@@ -64,6 +64,8 @@ diff 数据来自 daemon 的 `DiffSet`（[04](04-git-engine.md) 第 3.4 节）�
 
 ### 3.1 批注与回传 agent
 
+> **S3b 的实际做法**（2026-12-11，[规格](superpowers/specs/2026-12-11-s3b-review-design.md)）：diff 正文先用 nsh 的文字行画（单文件 2000 行上限），不做自研画布、并排、语法高亮；数据与批注逻辑与画法无关，之后可换。批注按工作区存在 daemon 的 `data_dir/review/<repo-id>-<tree-key>.json`（0600），代码片段取自批注针对的那一端（已结束回合取结束快照）。发送只给检测到 agent、且程序开了括号粘贴的 pane：agent 等批准 / 等回答时拒绝；在跑时排队（投递时才组装内容，10 分钟、pane 退出或取消时作废）；空闲 / 完成 / 出错时立即以括号粘贴写入、另一次写入回车。回滚按块（只限普通文本文件的新增 / 修改 / 删除），agent 在跑时拒绝，`git apply -R --check` 不过就不动文件；最近一次回滚可撤销（回滚后文件没再变过才行）。回滚与撤销的事实并入下一批回传。命令行：`berth review annotate | ls | edit | rm | resolve | send [--cancel] | revert | undo`。
+
 参考 Orca Annotate AI Diff 与 Warp Interactive Code Review（已确认），不引入代码。
 
 ```rust
