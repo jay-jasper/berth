@@ -2,9 +2,11 @@
 //! 拍快照、记录回合、算 diff。全部经 `git` 命令行；用户仓库只读。API 同步阻塞，调用方放进阻塞线程池。
 
 mod cmd;
+mod diff;
 mod shadow;
 mod snapshot;
 
 pub use cmd::{Git, GitError, MIN_VERSION};
+pub use diff::{Diff, EMPTY_TREE, FileDiff, FileStatus, MAX_PATCH};
 pub use shadow::{Shadow, Worktree, locate};
 pub use snapshot::{MAX_FILE, Reason, SECRET_PATTERNS, Snapshot, Uncaptured};
