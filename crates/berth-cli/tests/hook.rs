@@ -22,7 +22,13 @@ fn berth_exe() -> &'static str {
 
 fn quote(s: &str) -> String {
     if cfg!(windows) {
-        format!("\"{s}\"")
+        // 脚本经 daemon 传给 cmd.exe：嵌在参数里的引号会被转义成 cmd 不认的 `\"`。
+        // 路径里没有空格时不需要引号。
+        if s.contains(' ') {
+            format!("\"{s}\"")
+        } else {
+            s.to_string()
+        }
     } else {
         format!("'{s}'")
     }
@@ -54,7 +60,11 @@ fn wait_state(p: &berth_client::paths::Paths, id: &str, state: &str) -> serde_js
         if s["state"] == state {
             return s;
         }
-        assert!(Instant::now() < deadline, "never {state}: {s}");
+        assert!(
+            Instant::now() < deadline,
+            "never {state}: {s}\nscreen:\n{}",
+            stdout(&berth(p, &["pane", "capture", id]))
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
