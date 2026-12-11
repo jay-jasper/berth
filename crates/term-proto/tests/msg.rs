@@ -464,6 +464,7 @@ fn review_roundtrip() {
         pending_send: true,
         message: "m".into(),
         root: "/r".into(),
+        default_branch: "main".into(),
     };
     let f = Frame::Response(Response {
         req_id: 1,
