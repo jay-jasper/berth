@@ -218,6 +218,28 @@ impl Shadow {
 
     /// 拍一张快照；`message` 原样作为 commit message。
     pub fn snapshot(&self, message: &str) -> Result<Snapshot, GitError> {
+        let (tree, uncaptured) = self.stage()?;
+        let commit = self.commit_tree(&tree, message)?;
+        Ok(Snapshot {
+            commit,
+            tree,
+            uncaptured,
+        })
+    }
+
+    /// 给一个 tree 建一个没有 parent 的 commit。
+    pub(crate) fn commit_tree(&self, tree: &str, message: &str) -> Result<String, GitError> {
+        let mut c = self.shadow();
+        c.env("GIT_AUTHOR_NAME", "Berth")
+            .env("GIT_AUTHOR_EMAIL", "berth@localhost")
+            .env("GIT_COMMITTER_NAME", "Berth")
+            .env("GIT_COMMITTER_EMAIL", "berth@localhost")
+            .args(["commit-tree", tree, "-m", message]);
+        Ok(line(run(c)?))
+    }
+
+    /// 把工作区当前的捕获集写成一个 tree；返回 tree 与没捕获的路径。
+    pub(crate) fn stage(&self) -> Result<(String, Vec<Uncaptured>), GitError> {
         let _lock = Lock::take(&self.dir)?;
         // 1. 排除文件：用户的规则（base）与再加上密钥模式的（full，默认使用）。
         let base_text = self.user_excludes();
@@ -293,17 +315,10 @@ impl Shadow {
             c.args(["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"]);
             run_stdin(c, &pathspecs(":(literal)", force.into_iter()))?;
         }
-        // 9. tree 与 commit。
+        // 9. tree。
         let mut c = self.shadow();
         c.arg("write-tree");
         let tree = line(run(c)?);
-        let mut c = self.shadow();
-        c.env("GIT_AUTHOR_NAME", "Berth")
-            .env("GIT_AUTHOR_EMAIL", "berth@localhost")
-            .env("GIT_COMMITTER_NAME", "Berth")
-            .env("GIT_COMMITTER_EMAIL", "berth@localhost")
-            .args(["commit-tree", &tree, "-m", message]);
-        let commit = line(run(c)?);
 
         let mut uncaptured = Vec::new();
         let mut note = |set: &BTreeSet<RawPath>, reason: Reason| {
@@ -323,11 +338,7 @@ impl Shadow {
         note(&secrets, Reason::Secret);
         note(&large, Reason::TooLarge);
         uncaptured.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(Snapshot {
-            commit,
-            tree,
-            uncaptured,
-        })
+        Ok((tree, uncaptured))
     }
 
     /// 一个 tree（或 commit）里的所有文件路径。

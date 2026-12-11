@@ -21,6 +21,7 @@ baseline 保存在 Berth 自己的**影子 bare 仓库**里，`objects/info/alte
 - 额外的磁盘占用（影子仓库里的未提交修改与未跟踪文件）。
 - 经 alternates 引用的、用户库里可达的对象，若用户改写历史并 gc 可能消失：算 diff 时检查对象存在并明确提示失效；是否把所有被引用 blob 复制进影子仓库待 spike 评估（[04](../04-git-engine.md) 第 3.1 节）。
 - 读路径用 gix，写路径用 git CLI（gitoxide 没有 apply/stash/rebase，已确认）。
+- S3a 的修订（2026-12-11）：读路径也先用 git CLI（负责人选定），ref 的形态是 `refs/berth/turns/<pane>/<n>/base|head`；实测慢了再换 gix。
 
 ## 考虑过的备选
 
