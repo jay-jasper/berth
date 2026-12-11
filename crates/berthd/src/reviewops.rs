@@ -36,6 +36,8 @@ pub enum ReviewOp {
         base: Base,
         path: String,
         hunk: HunkRef,
+        /// 第几块（从 1 开始）；0 表示按 `hunk` 的四个数找。
+        hunk_index: u32,
         check_only: bool,
     },
     Undo,
@@ -121,6 +123,30 @@ fn pick_lines(text: &str, from: u32, to: u32) -> String {
         .take((to.saturating_sub(from) + 1) as usize)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// 请求里的路径必须是工作区里的相对路径（审查 I1）：不能是空、绝对路径或含 `..`。
+fn check_rel(path: &str) -> Result<(), TurnsError> {
+    use std::path::Component;
+    let p = Path::new(path);
+    let ok = !path.is_empty()
+        && p.components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if ok {
+        Ok(())
+    } else {
+        Err(TurnsError::NotFound(format!("路径不在工作区里：{path}")))
+    }
+}
+
+/// 读工作区里的文件，但不跟着符号链接跑到工作区外面去。
+fn read_inside(root: &Path, path: &str) -> Option<String> {
+    let full = root.join(path).canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    if !full.starts_with(&root) {
+        return None;
+    }
+    std::fs::read_to_string(full).ok()
 }
 
 fn io_err(e: std::io::Error) -> TurnsError {
@@ -220,6 +246,7 @@ impl Engine {
                 text,
                 base,
             } => {
+                check_rel(&path)?;
                 let (from_to, label) = match self.endpoints(&s, pane, &base) {
                     Ok((_, head, frozen, label)) => (Some((head, frozen)), label),
                     Err(_) => (None, String::new()),
@@ -230,7 +257,7 @@ impl Engine {
                         .ok()
                         .flatten()
                         .map(|b| String::from_utf8_lossy(&b).into_owned()),
-                    _ => std::fs::read_to_string(root.join(&path)).ok(),
+                    _ => read_inside(&root, &path),
                 }
                 .unwrap_or_default();
                 let snippet = match scope {
@@ -284,8 +311,10 @@ impl Engine {
                 base,
                 path,
                 hunk,
+                hunk_index,
                 check_only,
             } => {
+                check_rel(&path)?;
                 if agent_working {
                     return Err(TurnsError::Conflict(
                         "agent 还在跑，等这一轮结束再回滚".into(),
@@ -297,19 +326,35 @@ impl Engine {
                 if fp.kind == PatchKind::Other {
                     return Err(TurnsError::Conflict("这类改动不能按块回滚".into()));
                 }
-                let index = fp
-                    .hunks
-                    .iter()
-                    .position(|h| {
-                        (h.old_start, h.old_lines, h.new_start, h.new_lines)
-                            == (
-                                hunk.old_start,
-                                hunk.old_lines,
-                                hunk.new_start,
-                                hunk.new_lines,
-                            )
-                    })
-                    .ok_or_else(|| TurnsError::Conflict("这一块已经变了，刷新后再试".into()))?;
+                let index = if hunk_index > 0 {
+                    let i = hunk_index as usize - 1;
+                    if i >= fp.hunks.len() {
+                        return Err(TurnsError::NotFound(format!(
+                            "{path} 没有第 {hunk_index} 块"
+                        )));
+                    }
+                    i
+                } else {
+                    fp.hunks
+                        .iter()
+                        .position(|h| {
+                            (h.old_start, h.old_lines, h.new_start, h.new_lines)
+                                == (
+                                    hunk.old_start,
+                                    hunk.old_lines,
+                                    hunk.new_start,
+                                    hunk.new_lines,
+                                )
+                        })
+                        .ok_or_else(|| TurnsError::Conflict("这一块已经变了，刷新后再试".into()))?
+                };
+                let chosen = &fp.hunks[index];
+                let hunk = HunkRef {
+                    old_start: chosen.old_start,
+                    old_lines: chosen.old_lines,
+                    new_start: chosen.new_start,
+                    new_lines: chosen.new_lines,
+                };
                 let patch = single_hunk_patch(&fp, index).expect("index is valid");
                 if s.apply_to_worktree(&patch, true, true).is_err() {
                     return Err(TurnsError::Conflict(
@@ -321,10 +366,18 @@ impl Engine {
                     message = "可以干净地回滚".into();
                 } else {
                     let undo = s.snapshot("undo")?;
-                    s.pin_undo(&undo.commit)?;
+                    // 快照收不下这个文件（太大、密钥类、嵌套仓库）就没法撤销：不回滚（审查 C3）。
+                    let exists = std::fs::symlink_metadata(root.join(&path)).is_ok();
+                    if exists && s.read_file(&undo.commit, &path)?.is_none() {
+                        return Err(TurnsError::Conflict(
+                            "这个文件没有被快照收录（太大、密钥类或嵌套仓库），不能回滚".into(),
+                        ));
+                    }
                     s.apply_to_worktree(&patch, true, false).map_err(|_| {
                         TurnsError::Conflict("这一块和工作区里的内容对不上了".into())
                     })?;
+                    // 应用成功之后才换掉撤销用的快照。
+                    s.pin_undo(&undo.commit)?;
                     let after_hash = s.worktree_hash(&path)?;
                     let store = self.store_for(&s);
                     store.record_revert(RevertRecord {
@@ -338,6 +391,7 @@ impl Engine {
                         after_hash,
                         reported: false,
                         undone: false,
+                        undo_commit: undo.commit.clone(),
                     });
                     store.save().map_err(io_err)?;
                     message = "已回滚".into();
@@ -349,14 +403,19 @@ impl Engine {
                         "agent 还在跑，等这一轮结束再撤销".into(),
                     ));
                 }
-                let undo = s.undo_commit();
                 let store = self.store_for(&s);
                 let rec = store
                     .latest_revert_mut()
                     .ok_or_else(|| TurnsError::NotFound("没有可以撤销的回滚".into()))?
                     .clone();
-                let Some(undo) = undo else {
-                    return Err(TurnsError::NotFound("没有可以撤销的回滚".into()));
+                // 用这条记录自己的快照；旧记录没有就用这个工作区钉住的那一张（审查 C2）。
+                let undo = if rec.undo_commit.is_empty() {
+                    s.undo_commit()
+                } else {
+                    Some(rec.undo_commit.clone())
+                };
+                let Some(undo) = undo.filter(|c| s.is_complete(c).unwrap_or(false)) else {
+                    return Err(TurnsError::NotFound("撤销用的快照不在了".into()));
                 };
                 if s.worktree_hash(&rec.path)? != rec.after_hash {
                     return Err(TurnsError::Conflict(

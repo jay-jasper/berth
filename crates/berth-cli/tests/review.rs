@@ -95,6 +95,24 @@ fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
     }
 }
 
+/// 一个像真 agent 一样占着前台的假 agent（perl 程序，不是 shell）：按顺序执行 `steps`。
+fn perl_agent(name: &str, steps: &[&str]) -> String {
+    let file = tmp(&format!("{name}-agent")).join("agent.pl");
+    let mut src = format!(
+        "$| = 1;\nsub hk {{ system(\"'{}' hook $_[0] --agent claude </dev/null\"); }}\n",
+        berth_exe()
+    );
+    for s in steps {
+        src.push_str(s);
+        src.push('\n');
+    }
+    std::fs::write(&file, src).unwrap();
+    format!("exec perl '{}'", file.display())
+}
+
+const BRACKETED: &str = r#"print "\e[?2004h";"#;
+const CAT_TO_FILE: &str = r#"open(STDOUT, '>', 'received.txt'); exec('cat');"#;
+
 fn ls(p: &Paths, id: &str) -> Value {
     serde_json::from_str(&ok(berth(p, &["review", "ls", "--json", "--pane", id]))).unwrap()
 }
@@ -102,7 +120,8 @@ fn ls(p: &Paths, id: &str) -> Value {
 /// 假 agent：开括号粘贴、一轮结束（状态 done），然后把收到的输入写进 received.txt。
 fn fake_agent(before_stop: &str) -> String {
     format!(
-        "printf '\\033[?2004h'; {}; {before_stop}{}; cat > received.txt",
+        // exec：让「假 agent」自己成为前台进程（真 agent 也是被 shell 放到前台的）。
+        "printf '\\033[?2004h'; {}; {before_stop}{}; exec cat > received.txt",
         hook("UserPromptSubmit"),
         hook("Stop")
     )
@@ -185,8 +204,11 @@ fn send_is_refused_without_bracketed_paste() {
     let p = paths("rv3");
     let _c = Cleanup(p.clone());
     let root = repo("3");
-    let script = format!("{}; {}; sleep 30", hook("UserPromptSubmit"), hook("Stop"));
-    let id = pane_in(&p, &root, &script);
+    let agent = perl_agent(
+        "3",
+        &[r#"hk("UserPromptSubmit");"#, r#"hk("Stop");"#, "sleep 30;"],
+    );
+    let id = pane_in(&p, &root, &agent);
     wait_for("done state", 15, || status(&p, &id)["state"] == "done");
     ok(berth(
         &p,
@@ -216,11 +238,17 @@ fn queued_send_waits_for_idle() {
     let p = paths("rv4");
     let _c = Cleanup(p.clone());
     let root = repo("4");
-    let id = pane_in(
-        &p,
-        &root,
-        &fake_agent("while [ ! -f go ]; do sleep 0.2; done; "),
+    let agent = perl_agent(
+        "4",
+        &[
+            BRACKETED,
+            r#"hk("UserPromptSubmit");"#,
+            r#"select(undef, undef, undef, 0.2) until -e "go";"#,
+            r#"hk("Stop");"#,
+            CAT_TO_FILE,
+        ],
     );
+    let id = pane_in(&p, &root, &agent);
     wait_for("working state", 15, || {
         status(&p, &id)["state"] == "working"
     });
@@ -258,11 +286,8 @@ fn queued_send_is_dropped_when_pane_exits() {
     let p = paths("rv5");
     let _c = Cleanup(p.clone());
     let root = repo("5");
-    let script = format!(
-        "printf '\\033[?2004h'; {}; sleep 3",
-        hook("UserPromptSubmit")
-    );
-    let id = pane_in(&p, &root, &script);
+    let agent = perl_agent("5", &[BRACKETED, r#"hk("UserPromptSubmit");"#, "sleep 3;"]);
+    let id = pane_in(&p, &root, &agent);
     wait_for("working state", 15, || {
         status(&p, &id)["state"] == "working"
     });
@@ -313,11 +338,8 @@ fn cancel_send() {
     let p = paths("rv6");
     let _c = Cleanup(p.clone());
     let root = repo("6");
-    let script = format!(
-        "printf '\\033[?2004h'; {}; sleep 30",
-        hook("UserPromptSubmit")
-    );
-    let id = pane_in(&p, &root, &script);
+    let agent = perl_agent("6", &[BRACKETED, r#"hk("UserPromptSubmit");"#, "sleep 30;"]);
+    let id = pane_in(&p, &root, &agent);
     wait_for("working state", 15, || {
         status(&p, &id)["state"] == "working"
     });
@@ -426,5 +448,129 @@ fn annotate_ls_rm_resolve() {
             .status
             .code(),
         Some(2)
+    );
+}
+
+fn zsh() -> Option<String> {
+    let o = Command::new("/bin/sh")
+        .args(["-c", "command -v zsh"])
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (o.status.success() && !s.is_empty()).then_some(s)
+}
+
+#[test]
+fn send_refused_after_agent_session_ended() {
+    // 审查 C1：agent 退出（SessionEnd）后 pane 回到 shell，批注不能被当成命令执行。
+    let Some(zsh) = zsh() else { return };
+    let p = paths("rv9");
+    let _c = Cleanup(p.clone());
+    let root = repo("9");
+    std::fs::write(root.join("README.md"), "touch PWNED\n").unwrap();
+    let script = format!(
+        "{}; {}; exec {zsh} -f -i",
+        hook("UserPromptSubmit"),
+        hook("SessionEnd")
+    );
+    let id = pane_in(&p, &root, &script);
+    wait_for("idle state", 15, || status(&p, &id)["state"] == "idle");
+    std::thread::sleep(Duration::from_millis(800));
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "x",
+            "--uncommitted",
+        ],
+    ));
+    let o = berth(&p, &["review", "send", "--pane", &id]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!root.join("PWNED").exists());
+}
+
+#[test]
+fn send_refused_when_shell_is_foreground() {
+    // 审查 C1：agent 崩了没发 SessionEnd（状态停在完成），前台是 shell 时同样拒绝。
+    let Some(zsh) = zsh() else { return };
+    let p = paths("rv10");
+    let _c = Cleanup(p.clone());
+    let root = repo("10");
+    std::fs::write(root.join("README.md"), "touch PWNED\n").unwrap();
+    let script = format!(
+        "printf '\\033[?2004h'; {}; {}; exec {zsh} -f -i",
+        hook("UserPromptSubmit"),
+        hook("Stop")
+    );
+    let id = pane_in(&p, &root, &script);
+    wait_for("done state", 15, || status(&p, &id)["state"] == "done");
+    std::thread::sleep(Duration::from_millis(800));
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "x",
+            "--uncommitted",
+        ],
+    ));
+    let o = berth(&p, &["review", "send", "--pane", &id]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("shell"),
+        "{o:?}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!root.join("PWNED").exists());
+}
+
+#[test]
+fn revert_by_index_handles_odd_names() {
+    // 审查 I3：中文与带空格的文件名。
+    let p = paths("rv11");
+    let _c = Cleanup(p.clone());
+    let root = repo("11");
+    std::fs::write(root.join("中 文.txt"), "a\nb\nc\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "cjk"]);
+    let script = format!(
+        "{}; printf 'a\\nB\\nc\\n' > '中 文.txt'; {}; sleep 30",
+        hook("UserPromptSubmit"),
+        hook("Stop")
+    );
+    let id = pane_in(&p, &root, &script);
+    wait_for("done state", 15, || status(&p, &id)["state"] == "done");
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "revert",
+            "--pane",
+            &id,
+            "--file",
+            "中 文.txt",
+            "--hunk",
+            "1",
+        ],
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("中 文.txt")).unwrap(),
+        "a\nb\nc\n"
     );
 }

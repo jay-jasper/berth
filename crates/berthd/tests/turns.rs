@@ -578,6 +578,7 @@ fn revert(path: &str, h: term_proto::msg::HunkRef, check: bool) -> ReviewOp {
         base: Base::LatestTurn,
         path: path.into(),
         hunk: h,
+        hunk_index: 0,
         check_only: check,
     }
 }
@@ -720,4 +721,104 @@ fn compose_and_mark_sent() {
         (a.state, a.sent_ms),
         (term_proto::msg::AnnotationState::Sent as i32, 77)
     );
+}
+
+#[test]
+fn undo_is_per_worktree() {
+    // 审查 C2：同一仓库的两个 worktree 不能互相撤销对方的回滚。
+    let w1 = repo("v7");
+    let w2 = tmp("v7b").join("w2");
+    git(
+        &w1,
+        &["worktree", "add", "-q", w2.to_str().unwrap(), "-b", "b2"],
+    );
+    let mut e = engine();
+    let h1 = one_change(&mut e, &w1);
+    // w2：另一个 pane、另一个文件
+    write(&w2, "README.md", "hello\n");
+    e.begin("p2", "claude", &w2, 3).unwrap();
+    write(&w2, "README.md", "W2 CONTENT\n");
+    e.end("p2", &w2, 4, false).unwrap();
+    let d = e.diff(Some("p2"), &w2, &Base::LatestTurn, false).unwrap();
+    let fp = berth_git::parse_file_patch(&d.patch).unwrap();
+    let h2 = term_proto::msg::HunkRef {
+        old_start: fp.hunks[0].old_start,
+        old_lines: fp.hunks[0].old_lines,
+        new_start: fp.hunks[0].new_start,
+        new_lines: fp.hunks[0].new_lines,
+    };
+    review(&mut e, &w1, revert("g.txt", h1, false), false).unwrap();
+    e.review(
+        Some("p2"),
+        &w2,
+        false,
+        revert("README.md", h2, false),
+        false,
+        1,
+    )
+    .unwrap();
+    review(&mut e, &w1, ReviewOp::Undo, false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(w1.join("g.txt")).unwrap(),
+        "one\nTWO\nthree\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(w2.join("README.md")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[test]
+fn revert_refused_for_files_the_snapshot_cannot_hold() {
+    // 审查 C3：文件长过上限之后回滚再撤销会把它删掉——这种文件直接拒绝回滚。
+    let root = repo("v8");
+    let mut e = engine();
+    let h = one_change(&mut e, &root);
+    let big = format!("one\nTWO\nthree\n{}", "x".repeat(1024 * 1024 + 10));
+    write(&root, "g.txt", &big);
+    let r = review(&mut e, &root, revert("g.txt", h, false), false);
+    assert!(matches!(r, Err(TurnsError::Conflict(_))), "{r:?}");
+    assert_eq!(std::fs::read_to_string(root.join("g.txt")).unwrap(), big);
+}
+
+#[test]
+fn paths_outside_the_worktree_are_refused() {
+    // 审查 I1。
+    let root = repo("v9");
+    let outside = tmp("v9-out");
+    write(&outside, "secret.txt", "OUTSIDE\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.join("secret.txt"), root.join("link.txt")).unwrap();
+    let mut e = engine();
+    let bad = vec![
+        outside.join("secret.txt").display().to_string(),
+        "../v9-out/secret.txt".to_string(),
+        "".to_string(),
+    ];
+    for path in bad {
+        let r = review(
+            &mut e,
+            &root,
+            annotate(&path, 1, "x", Base::Uncommitted),
+            false,
+        );
+        assert!(r.is_err(), "{path:?} accepted");
+    }
+    #[cfg(unix)]
+    {
+        let out = review(
+            &mut e,
+            &root,
+            annotate("link.txt", 1, "x", Base::Uncommitted),
+            false,
+        );
+        if let Ok(o) = out {
+            assert!(
+                !o.reply
+                    .annotations
+                    .iter()
+                    .any(|a| a.snippet.contains("OUTSIDE"))
+            );
+        }
+    }
 }

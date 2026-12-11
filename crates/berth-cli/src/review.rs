@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use berth_client::paths::Paths;
 use term_proto::msg::{
-    AnnotationState, DiffRequest, HunkRef, LineRange, ReviewAnnotate, ReviewCancelSend, ReviewEdit,
+    AnnotationState, DiffRequest, LineRange, ReviewAnnotate, ReviewCancelSend, ReviewEdit,
     ReviewList, ReviewRemove, ReviewReply, ReviewRequest, ReviewResolve, ReviewRevert, ReviewScope,
     ReviewSend, ReviewUndo, diff_request, request, response, review_request::Op, review_scope,
 };
 
 use crate::cli::ReviewCmd;
-use crate::commands::{Fail, connect, exit};
+use crate::commands::{Fail, connect};
 
 /// 回滚要现拍快照、算 diff：给够时间。
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -156,17 +156,6 @@ fn parse_range(s: &str) -> Result<(u32, u32), Fail> {
     Ok((a, b))
 }
 
-/// 统一 diff 里这个文件的那一段。
-fn file_section<'a>(patch: &'a str, path: &str) -> Option<&'a str> {
-    let header = format!("diff --git a/{path} b/{path}\n");
-    let start = patch.find(&header)?;
-    let rest = &patch[start..];
-    let end = rest[1..]
-        .find("\ndiff --git ")
-        .map_or(rest.len(), |i| i + 2);
-    Some(&rest[..end])
-}
-
 pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
     match cmd {
         ReviewCmd::Annotate {
@@ -298,7 +287,7 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
                 return Err(Fail::usage("--hunk 从 1 开始"));
             }
             let (pane, dir) = target(pane, dir)?;
-            let mut req = base_of(
+            let req = base_of(
                 &BaseArgs {
                     turn,
                     uncommitted,
@@ -306,36 +295,13 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
                 },
                 !pane.is_empty(),
             )?;
-            // 先按同一个基准拿到这个文件的补丁，找出第 K 块的四个数。
-            req.pane = pane.clone();
-            req.dir = dir.clone();
-            let mut c = connect(paths)?;
-            let response::Resp::Diff(d) = c.request(request::Req::Diff(req.clone()), TIMEOUT)?
-            else {
-                return Err(Fail::new("意外的响应"));
-            };
-            let not_found = |msg: String| Fail {
-                code: exit::NOT_FOUND,
-                msg,
-            };
-            let section = file_section(&d.patch, &file)
-                .ok_or_else(|| not_found(format!("{file} 在这个基准下没有改动")))?;
-            let fp = berth_git::parse_file_patch(section)
-                .ok_or_else(|| not_found(format!("{file} 在这个基准下没有改动")))?;
-            let h = fp
-                .hunks
-                .get(hunk as usize - 1)
-                .ok_or_else(|| not_found(format!("{file} 没有第 {hunk} 块")))?;
+            // 第 K 块由 daemon 按它自己算的这个文件的 diff 找（文件名怎么写都不用在这里解析）。
             let op = Op::Revert(ReviewRevert {
                 base: Some(req),
                 path: file,
-                hunk: Some(HunkRef {
-                    old_start: h.old_start,
-                    old_lines: h.old_lines,
-                    new_start: h.new_start,
-                    new_lines: h.new_lines,
-                }),
+                hunk: None,
                 check_only: check,
+                hunk_index: hunk,
             });
             println!("{}", call(paths, pane, dir, op)?.message);
         }

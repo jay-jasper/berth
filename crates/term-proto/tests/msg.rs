@@ -414,6 +414,7 @@ fn review_roundtrip() {
             path: "a.rs".into(),
             hunk: Some(hunk),
             check_only: true,
+            hunk_index: 1,
         }),
         Op::Undo(ReviewUndo {}),
     ];
