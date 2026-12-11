@@ -10,6 +10,7 @@ pub mod lock;
 pub mod pane;
 pub mod procs;
 pub mod recover;
+pub mod review;
 pub mod screen;
 pub mod server;
 pub mod shims;
