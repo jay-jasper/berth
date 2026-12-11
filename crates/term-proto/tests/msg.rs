@@ -373,3 +373,109 @@ fn diff_request_roundtrip() {
         assert_eq!(round_trip(f.clone()), f);
     }
 }
+
+#[test]
+fn review_roundtrip() {
+    use review_request::Op;
+    use review_scope::Kind;
+    let base = DiffRequest {
+        base: Some(diff_request::Base::Turn(2)),
+        ..Default::default()
+    };
+    let hunk = HunkRef {
+        old_start: 1,
+        old_lines: 2,
+        new_start: 3,
+        new_lines: 4,
+    };
+    let ops = [
+        Op::List(ReviewList {}),
+        Op::Annotate(ReviewAnnotate {
+            path: "a.rs".into(),
+            scope: Some(ReviewScope {
+                kind: Some(Kind::Lines(LineRange { start: 2, end: 5 })),
+            }),
+            text: "t".into(),
+            base: Some(base.clone()),
+        }),
+        Op::Edit(ReviewEdit {
+            id: 3,
+            text: "x".into(),
+        }),
+        Op::Remove(ReviewRemove { id: 3 }),
+        Op::Resolve(ReviewResolve {
+            id: 3,
+            resolved: true,
+        }),
+        Op::Send(ReviewSend { no_submit: true }),
+        Op::CancelSend(ReviewCancelSend {}),
+        Op::Revert(ReviewRevert {
+            base: Some(base),
+            path: "a.rs".into(),
+            hunk: Some(hunk),
+            check_only: true,
+        }),
+        Op::Undo(ReviewUndo {}),
+    ];
+    for op in ops {
+        let f = Frame::Request(Request {
+            req_id: 1,
+            req: Some(request::Req::Review(ReviewRequest {
+                pane: "p1".into(),
+                dir: "/r".into(),
+                op: Some(op),
+            })),
+        });
+        assert_eq!(round_trip(f.clone()), f);
+    }
+    let reply = ReviewReply {
+        annotations: vec![
+            ReviewAnnotation {
+                id: 1,
+                path: "a.rs".into(),
+                scope: Some(ReviewScope {
+                    kind: Some(Kind::Line(4)),
+                }),
+                text: "t".into(),
+                snippet: "s".into(),
+                base_label: "b".into(),
+                state: AnnotationState::Sent as i32,
+                sent_ms: 9,
+                created_ms: 8,
+                pane: "p1".into(),
+            },
+            ReviewAnnotation {
+                scope: Some(ReviewScope {
+                    kind: Some(Kind::File(true)),
+                }),
+                state: AnnotationState::Resolved as i32,
+                ..Default::default()
+            },
+        ],
+        reverts: vec![ReviewRevertRecord {
+            id: 2,
+            path: "b.rs".into(),
+            hunk: Some(hunk),
+            at_ms: 5,
+            reported: true,
+            undone: true,
+        }],
+        pending_send: true,
+        message: "m".into(),
+        root: "/r".into(),
+    };
+    let f = Frame::Response(Response {
+        req_id: 1,
+        resp: Some(response::Resp::Review(reply)),
+    });
+    assert_eq!(round_trip(f.clone()), f);
+    let p = Frame::StatePatch(StatePatch {
+        epoch: 3,
+        ops: vec![StateOp {
+            op: Some(state_op::Op::ReviewChanged(ReviewChanged {
+                root: "/r".into(),
+            })),
+        }],
+    });
+    assert_eq!(round_trip(p.clone()), p);
+}
