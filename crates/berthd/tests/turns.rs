@@ -392,3 +392,91 @@ fn retention_prunes_old_turns() {
     assert_eq!(turns.len(), 50);
     assert_eq!((turns[0].n, turns[49].n), (3, 52));
 }
+
+#[test]
+fn uncommitted_and_explicit_dir_ignore_the_pane_root() {
+    // 审查 I1：pane 记住的工作区不能盖过「当前目录 / --dir」。
+    let a = repo("r1a");
+    let b = repo("r1b");
+    let mut e = engine();
+    e.begin("p1", "claude", &a, 1).unwrap();
+    write(&a, "only_in_a.txt", "a\n");
+    e.end("p1", &a, 2, false).unwrap();
+    write(&b, "only_in_b.txt", "b\n");
+    assert_eq!(
+        paths(&e.diff(Some("p1"), &b, &Base::Uncommitted, true).unwrap()),
+        ["only_in_b.txt"]
+    );
+    assert_eq!(
+        paths(
+            &e.diff(Some("p1"), &b, &Base::Ref("main".into()), true)
+                .unwrap()
+        ),
+        ["only_in_b.txt"]
+    );
+    // 回合类：默认用记住的工作区；显式给目录时按目录（那里没有这个 pane 的回合）
+    assert_eq!(
+        e.diff(Some("p1"), &b, &Base::LatestTurn, true)
+            .unwrap()
+            .turn,
+        1
+    );
+    assert!(matches!(
+        e.diff_in(Some("p1"), &b, &Base::LatestTurn, true),
+        Err(TurnsError::NoSuchTurn)
+    ));
+    assert!(e.turns_in("p1", &b).unwrap().is_empty());
+    assert_eq!(e.turns_in("p1", &a).unwrap().len(), 1);
+}
+
+#[test]
+fn switching_repos_closes_the_old_turn() {
+    // 审查 I2：回合开着时 agent 换了仓库，旧的那一轮不能永远开着。
+    let a = repo("r2a");
+    let b = repo("r2b");
+    let mut e = engine();
+    e.begin("p1", "claude", &a, 10).unwrap();
+    write(&a, "x.txt", "x\n");
+    e.begin("p1", "claude", &b, 20).unwrap();
+    let in_a = e.turns_in("p1", &a).unwrap();
+    assert_eq!(in_a.len(), 1);
+    assert!(!in_a[0].open && in_a[0].interrupted, "{in_a:?}");
+    assert_eq!(in_a[0].ended_ms, 20);
+    // 之后别的 pane 在 A 里的回合不会被标成重叠
+    e.begin("p2", "claude", &a, 100).unwrap();
+    e.end("p2", &a, 110, false).unwrap();
+    assert!(!e.turns_in("p2", &a).unwrap()[0].overlaps);
+}
+
+#[test]
+fn files_changed_is_recorded_at_end() {
+    // 审查 I4：结束时把改动文件数记进回合，列回合时不用逐轮再算。
+    let root = repo("r4");
+    let mut e = engine();
+    e.begin("p1", "claude", &root, 1).unwrap();
+    write(&root, "a.txt", "a\n");
+    write(&root, "b.txt", "b\n");
+    let t = e.end("p1", &root, 2, false).unwrap().unwrap();
+    assert_eq!(t.meta.files_changed, Some(2));
+    assert_eq!(e.turns("p1", &root).unwrap()[0].files_changed, 2);
+    // 结束后记进去的改动数不改变回合的内容
+    assert_eq!(
+        paths(&e.diff(Some("p1"), &root, &Base::LatestTurn, true).unwrap()),
+        ["a.txt", "b.txt"]
+    );
+}
+
+#[test]
+fn relative_or_empty_dir_is_not_a_repo() {
+    // 审查 I5：不能按 daemon 自己的当前目录去解析。
+    let mut e = engine();
+    for dir in ["", "rel/dir", "."] {
+        assert!(
+            matches!(
+                e.diff(None, Path::new(dir), &Base::Uncommitted, true),
+                Err(TurnsError::NotARepo)
+            ),
+            "{dir:?}"
+        );
+    }
+}

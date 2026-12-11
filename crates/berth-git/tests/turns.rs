@@ -14,6 +14,7 @@ fn meta(pane: &str, n: u64, root: &std::path::Path, started: u64, ended: Option<
         ended_ms: ended,
         low_precision: false,
         interrupted: false,
+        files_changed: None,
     }
 }
 

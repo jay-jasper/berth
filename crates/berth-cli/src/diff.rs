@@ -36,6 +36,13 @@ fn here() -> Result<String, Fail> {
         .map_err(|e| Fail::new(format!("当前目录：{e}")))
 }
 
+/// `--dir` 按命令行的当前目录变成绝对路径（daemon 的当前目录是另一回事）。
+fn absolute(dir: &str) -> Result<String, Fail> {
+    std::path::absolute(dir)
+        .map(|d| d.display().to_string())
+        .map_err(|e| Fail::usage(format!("--dir {dir}: {e}")))
+}
+
 fn status_name(f: &DiffFile) -> &'static str {
     match DiffFileStatus::try_from(f.status).unwrap_or(DiffFileStatus::Unspecified) {
         DiffFileStatus::Added => "added",
@@ -151,11 +158,12 @@ pub fn diff(a: DiffArgs, paths: &Paths) -> Result<(), Fail> {
             "要指定 --pane（或在 Berth 的 pane 里运行）；看未提交的改动用 --uncommitted",
         ));
     }
-    // 没有 pane：在当前目录的仓库里算。
-    let dir = match (&a.dir, &pane) {
-        (Some(d), _) => d.clone(),
-        (None, Some(_)) => String::new(),
-        (None, None) => here()?,
+    // 未提交 / 相对分支：看的是当前目录（或 --dir）的仓库，哪怕是在一个 pane 里运行。
+    // 回合类：没给 --dir 时由 daemon 按 pane 记住的工作区找。
+    let dir = match &a.dir {
+        Some(d) => absolute(d)?,
+        None if turn_based => String::new(),
+        None => here()?,
     };
     let what = match &base {
         diff_request::Base::Uncommitted(_) => "未提交的改动".to_string(),
@@ -223,7 +231,10 @@ pub fn turns(
     let resp = c.request(
         request::Req::Turns(TurnsRequest {
             pane,
-            dir: dir.unwrap_or_default(),
+            dir: match dir {
+                Some(d) => absolute(&d)?,
+                None => String::new(),
+            },
         }),
         TIMEOUT,
     )?;
