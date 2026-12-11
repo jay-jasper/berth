@@ -196,7 +196,7 @@ release 构建，`berth pane new` + `berth attach`，全部通过：
 
 S1b 计划 1–4 的代码已完成，三平台 CI（含两个窗口的冒烟）全绿。手动验收（S1b 规格第 6 节八项，含按键延迟复测）由负责人决定推后（2026-12-08）。待验证的重点：多窗口的开关与快捷键目标、新建弹层的层级与焦点、断线提示、按键延迟 p99（`post_ui` 改走高优先级 run loop source 之后）。nsh 弹层层级与副窗口挂终端两项（docs/06 第 9 节、docs/12 第 2 节）的结论也等这次验收。
 
-## S2 验收（待做）
+## S2 / S3a 验收（待做）
 
 S2a 计划 1–3 的代码已完成（macOS 本地验证；CI 因 GitHub 账单问题未运行）。手动验收与 S1b 验收合并做，重点：
 1. Berth 的 zsh pane 里直接敲 `claude` 跑一轮：状态环在跑 → 完成；切走再回来未读点消失（S2 规格第 8 节第 1 项）。
@@ -207,3 +207,6 @@ S2a 计划 1–3 的代码已完成（macOS 本地验证；CI 因 GitHub 账单�
 6. 收件箱：侧栏「收件箱 (N)」入口打开列表，点一条跳到对应 pane 并标为已读；`berth inbox --follow` 能看到新条目。
 7. Feed：Claude Code 请求权限时侧栏出现卡片，点「允许」agent 继续、点「拒绝」agent 收到拒绝；计划卡片「批准」；单选提问点选项；不理它 120 秒后 agent 自己的提示仍可用；正看着那个 pane 时不出卡片、agent 自己的提示立即出现。需在真实 Claude Code 上确认（文档未写明）：hook 无输出时权限提示照常出现；计划「驳回」后 Claude 留在计划模式。
 8. 系统通知：`scripts/bundle-macos.sh` 打包后从 `target/Berth.app` 运行（第一次会问通知权限）；应用在后台时一轮完成、或某个没在看的 pane 等批准，收到系统通知；点通知回到那个 pane；pane 回到「在跑」时通知消失；直接 `cargo run` 的裸二进制不弹。
+9. 本轮改动（S3a）：在 Berth 的 pane 里让 Claude Code 改几个文件，`berth diff` 显示这一轮的改动；再跑一轮只显示新的一轮；`berth turns` 列出两轮。
+10. 两轮之间自己手改一个文件：它不出现在下一轮的 `berth diff` 里（`berth diff --since-turn 1` 里有）。
+11. 仓库里放一个 `.env` 并让 agent 改它：`berth diff` 第一行标「未捕获 1 个文件」，diff 里没有它的内容；`~/Library/Application Support/…/shadow/` 下的影子仓库里搜不到那段内容。

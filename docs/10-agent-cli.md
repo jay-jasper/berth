@@ -51,7 +51,8 @@ berth worktree rm   W [--force] [--delete-branch] [--skip-archive]
 berth ports   [--worktree W] [--all]            # 端口扫描结果与归属（03 第 5.4 节）
 berth open    URL|PATH                          # 作为 $BROWSER：远端 localhost 先转发再在客户端打开
 
-berth diff    [--turn latest|ID | --since-turn ID | --uncommitted | --base REF] [--worktree W] [--stat]
+berth diff    [--pane P] [--dir D] [--turn N | --since-turn N | --uncommitted | --base REF] [--stat] [--json]  # S3a 已实现（--worktree 在 S3c）
+berth turns   [--pane P] [--dir D] [--json]      # S3a 已实现：一个 pane 的回合列表
 berth review  annotate --file F (--lines A-B | --line N | --whole-file) --text T
 berth review  send [--no-submit]                            # 批量回传未 Resolved 的批注（09 第 3.1 节）
 berth review  resolve ANNOTATION
