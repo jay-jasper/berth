@@ -64,6 +64,11 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// 审查：批注、发给 agent、按块回滚（S3b）
+    Review {
+        #[command(subcommand)]
+        action: ReviewCmd,
+    },
     /// 列出一个 pane 的回合
     Turns {
         #[arg(long)]
@@ -214,5 +219,108 @@ pub enum FeedCmd {
         /// 提问的回答：'问题=选项[,选项…]'，可重复
         #[arg(long = "answer")]
         answers: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ReviewCmd {
+    /// 加一条批注（草稿）
+    Annotate {
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        line: Option<u32>,
+        /// 起-止，如 3-7
+        #[arg(long)]
+        lines: Option<String>,
+        #[arg(long)]
+        whole_file: bool,
+        #[arg(long)]
+        text: String,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+        /// 批注针对的基准（决定代码片段从哪里取；默认最近一轮，没有 pane 时是未提交）
+        #[arg(long)]
+        turn: Option<u64>,
+        #[arg(long)]
+        uncommitted: bool,
+        #[arg(long)]
+        base: Option<String>,
+    },
+    /// 列出批注与回滚记录
+    Ls {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    /// 改一条批注的正文（回到草稿）
+    Edit {
+        id: u64,
+        #[arg(long)]
+        text: String,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    /// 删除一条批注
+    Rm {
+        id: u64,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    /// 标为已解决（--undo 取消）
+    Resolve {
+        id: u64,
+        #[arg(long)]
+        undo: bool,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    /// 把草稿与未解决的批注一次发给 pane 里的 agent（--cancel 取消排队中的发送）
+    Send {
+        /// 只粘贴，不回车
+        #[arg(long)]
+        no_submit: bool,
+        #[arg(long)]
+        cancel: bool,
+        #[arg(long)]
+        pane: Option<String>,
+    },
+    /// 回滚一个改动块（第 K 块，从 1 开始）
+    Revert {
+        #[arg(long)]
+        file: String,
+        #[arg(long)]
+        hunk: u32,
+        /// 只检查能不能干净地回滚
+        #[arg(long)]
+        check: bool,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+        #[arg(long)]
+        turn: Option<u64>,
+        #[arg(long)]
+        uncommitted: bool,
+        #[arg(long)]
+        base: Option<String>,
+    },
+    /// 撤销最近一次回滚
+    Undo {
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
     },
 }

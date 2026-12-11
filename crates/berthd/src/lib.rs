@@ -11,6 +11,7 @@ pub mod pane;
 pub mod procs;
 pub mod recover;
 pub mod review;
+mod reviewops;
 pub mod screen;
 pub mod server;
 pub mod shims;

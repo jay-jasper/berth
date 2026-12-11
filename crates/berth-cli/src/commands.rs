@@ -403,6 +403,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             paths,
         ),
         Cmd::Turns { pane, dir, json } => crate::diff::turns(pane, dir, json, paths),
+        Cmd::Review { action } => crate::review::run(action, paths),
         Cmd::Notify { pane, title, body } => {
             let pane = pane
                 .or_else(|| std::env::var("BERTH_PANE_ID").ok())

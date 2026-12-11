@@ -480,3 +480,244 @@ fn relative_or_empty_dir_is_not_a_repo() {
         );
     }
 }
+
+// ---- S3b 计划 1 Task 4：审查操作 ----
+
+use berthd::turns::{ReviewOp, ReviewOutcome};
+
+fn review(
+    e: &mut Engine,
+    root: &Path,
+    op: ReviewOp,
+    working: bool,
+) -> Result<ReviewOutcome, TurnsError> {
+    e.review(Some("p1"), root, false, op, working, 1)
+}
+
+fn annotate(path: &str, line: u32, text: &str, base: Base) -> ReviewOp {
+    ReviewOp::Annotate {
+        path: path.into(),
+        scope: berthd::review::Scope::Line(line),
+        text: text.into(),
+        base,
+    }
+}
+
+#[test]
+fn annotate_takes_snippet_from_the_right_side() {
+    let root = repo("v1");
+    write(&root, "f.txt", "a\nb\nc\n");
+    commit_all(&root, "f");
+    let mut e = engine();
+    e.begin("p1", "claude", &root, 1).unwrap();
+    write(&root, "f.txt", "a\nAGENT\nc\n");
+    e.end("p1", &root, 2, false).unwrap();
+    // 回合之后用户又改了那一行
+    write(&root, "f.txt", "a\nUSER\nc\n");
+    let out = review(
+        &mut e,
+        &root,
+        annotate("f.txt", 2, "看这里", Base::LatestTurn),
+        false,
+    )
+    .unwrap();
+    assert!(out.changed);
+    let a = &out.reply.annotations[0];
+    assert_eq!((a.snippet.as_str(), a.text.as_str()), ("AGENT", "看这里"));
+    assert_eq!(a.base_label, "第 1 轮");
+    // 未提交的基准取工作区
+    let out = review(
+        &mut e,
+        &root,
+        annotate("f.txt", 2, "这行", Base::Uncommitted),
+        false,
+    )
+    .unwrap();
+    assert_eq!(out.reply.annotations[1].snippet, "USER");
+    // 列出来还在；换个引擎（daemon 重启）也还在
+    assert_eq!(
+        review(&mut e, &root, ReviewOp::List, false)
+            .unwrap()
+            .reply
+            .annotations
+            .len(),
+        2
+    );
+    let data = e.data_dir().to_path_buf();
+    let mut e2 = engine_at(&data);
+    assert_eq!(
+        e2.review(None, &root, true, ReviewOp::List, false, 1)
+            .unwrap()
+            .reply
+            .annotations
+            .len(),
+        2
+    );
+}
+
+/// 一轮：把三行文件的第 2 行改掉。返回这一轮的改动块。
+fn one_change(e: &mut Engine, root: &Path) -> term_proto::msg::HunkRef {
+    write(root, "g.txt", "one\ntwo\nthree\n");
+    commit_all(root, "g");
+    e.begin("p1", "claude", root, 1).unwrap();
+    write(root, "g.txt", "one\nTWO\nthree\n");
+    e.end("p1", root, 2, false).unwrap();
+    let d = e.diff(Some("p1"), root, &Base::LatestTurn, false).unwrap();
+    let fp = berth_git::parse_file_patch(&d.patch).unwrap();
+    let h = &fp.hunks[0];
+    term_proto::msg::HunkRef {
+        old_start: h.old_start,
+        old_lines: h.old_lines,
+        new_start: h.new_start,
+        new_lines: h.new_lines,
+    }
+}
+
+fn revert(path: &str, h: term_proto::msg::HunkRef, check: bool) -> ReviewOp {
+    ReviewOp::Revert {
+        base: Base::LatestTurn,
+        path: path.into(),
+        hunk: h,
+        check_only: check,
+    }
+}
+
+#[test]
+fn revert_then_undo() {
+    let root = repo("v2");
+    let mut e = engine();
+    let h = one_change(&mut e, &root);
+    let out = review(&mut e, &root, revert("g.txt", h, true), false).unwrap();
+    assert!(!out.changed);
+    assert_eq!(
+        std::fs::read_to_string(root.join("g.txt")).unwrap(),
+        "one\nTWO\nthree\n"
+    );
+    let out = review(&mut e, &root, revert("g.txt", h, false), false).unwrap();
+    assert!(out.changed);
+    assert_eq!(
+        std::fs::read_to_string(root.join("g.txt")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
+    assert_eq!(out.reply.reverts.len(), 1);
+    let out = review(&mut e, &root, ReviewOp::Undo, false).unwrap();
+    assert!(out.changed);
+    assert_eq!(
+        std::fs::read_to_string(root.join("g.txt")).unwrap(),
+        "one\nTWO\nthree\n"
+    );
+    // 没有报告过的回滚撤销后整条消失；再撤销没有东西了
+    assert!(out.reply.reverts.is_empty());
+    assert!(matches!(
+        review(&mut e, &root, ReviewOp::Undo, false),
+        Err(TurnsError::NotFound(_))
+    ));
+}
+
+#[test]
+fn revert_refused_while_agent_working() {
+    let root = repo("v3");
+    let mut e = engine();
+    let h = one_change(&mut e, &root);
+    assert!(matches!(
+        review(&mut e, &root, revert("g.txt", h, false), true),
+        Err(TurnsError::Conflict(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("g.txt")).unwrap(),
+        "one\nTWO\nthree\n"
+    );
+}
+
+#[test]
+fn revert_conflicts_and_odd_kinds() {
+    let root = repo("v4");
+    let mut e = engine();
+    let h = one_change(&mut e, &root);
+    // 那几行又被改过
+    write(&root, "g.txt", "one\nUSER\nthree\n");
+    assert!(matches!(
+        review(&mut e, &root, revert("g.txt", h, false), false),
+        Err(TurnsError::Conflict(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("g.txt")).unwrap(),
+        "one\nUSER\nthree\n"
+    );
+    // 不存在的块
+    let bogus = term_proto::msg::HunkRef {
+        old_start: 9,
+        old_lines: 1,
+        new_start: 9,
+        new_lines: 1,
+    };
+    assert!(review(&mut e, &root, revert("g.txt", bogus, false), false).is_err());
+    // 二进制
+    e.begin("p1", "claude", &root, 3).unwrap();
+    std::fs::write(root.join("b.bin"), [0u8, 1, 2]).unwrap();
+    e.end("p1", &root, 4, false).unwrap();
+    let any = term_proto::msg::HunkRef {
+        old_start: 0,
+        old_lines: 0,
+        new_start: 0,
+        new_lines: 0,
+    };
+    assert!(matches!(
+        review(&mut e, &root, revert("b.bin", any, false), false),
+        Err(TurnsError::Conflict(_))
+    ));
+}
+
+#[test]
+fn undo_refused_after_file_changed() {
+    let root = repo("v5");
+    let mut e = engine();
+    let h = one_change(&mut e, &root);
+    review(&mut e, &root, revert("g.txt", h, false), false).unwrap();
+    write(&root, "g.txt", "one\nlater\nthree\n");
+    assert!(matches!(
+        review(&mut e, &root, ReviewOp::Undo, false),
+        Err(TurnsError::Conflict(_))
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("g.txt")).unwrap(),
+        "one\nlater\nthree\n"
+    );
+}
+
+#[test]
+fn compose_and_mark_sent() {
+    let root = repo("v6");
+    let mut e = engine();
+    assert!(
+        review(&mut e, &root, ReviewOp::Compose, false)
+            .unwrap()
+            .batch
+            .is_none()
+    );
+    review(
+        &mut e,
+        &root,
+        annotate("README.md", 1, "改", Base::Uncommitted),
+        false,
+    )
+    .unwrap();
+    let batch = review(&mut e, &root, ReviewOp::Compose, false)
+        .unwrap()
+        .batch
+        .unwrap();
+    assert!(batch.text.contains("User comment: \"改\""));
+    let out = review(
+        &mut e,
+        &root,
+        ReviewOp::MarkSent { batch, at_ms: 77 },
+        false,
+    )
+    .unwrap();
+    assert!(out.changed);
+    let a = &out.reply.annotations[0];
+    assert_eq!(
+        (a.state, a.sent_ms),
+        (term_proto::msg::AnnotationState::Sent as i32, 77)
+    );
+}

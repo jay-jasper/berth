@@ -76,6 +76,21 @@ pub enum ToDaemon {
     },
     /// 定期维护影子仓库。
     GitMaintain,
+    /// git 线程做完了一个审查操作（S3b）。
+    ReviewDone {
+        conn: Option<u64>,
+        req_id: u64,
+        pane: Option<String>,
+        dir: PathBuf,
+        explicit_dir: bool,
+        result: Result<crate::turns::ReviewOutcome, Rejected>,
+        intent: crate::gitwork::ReviewIntent,
+    },
+    /// 排队的发送到期（S3b）。
+    SendExpire {
+        pane: String,
+        seq: u64,
+    },
     /// 断线后的重连结果。
     Reconnected {
         id: String,
@@ -95,6 +110,18 @@ pub enum ToDaemon {
     },
 }
 
+/// 排队等 agent 空闲的发送（S3b 规格 5.4）。
+pub(crate) struct PendingSend {
+    pub(crate) dir: PathBuf,
+    pub(crate) explicit_dir: bool,
+    pub(crate) no_submit: bool,
+    /// 区分同一个 pane 先后排的两次（到期只取消自己那一次）。
+    pub(crate) seq: u64,
+}
+
+/// 排队的发送最多等这么久。
+const SEND_QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// 交给 `agent_signal` 的信号（拥有的数据，避免借用 pane 的终端）。
 pub(crate) enum AgentInput {
     Osc7501,
@@ -110,7 +137,7 @@ pub(crate) enum AgentInput {
 /// 只有消息或进度变化时，状态补丁每 pane 至多这么久一次。
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -186,6 +213,9 @@ pub(crate) struct Daemon {
     /// 等回合快照的 hook：token → (连接, 命令 id, 要写回的输出, pane, 是不是一轮的开始)。
     pub(crate) hook_waits: HashMap<u64, (u64, u64, String, String, bool)>,
     pub(crate) next_wait: u64,
+    /// 排队等 agent 空闲的发送（S3b）：pane → 排队信息。只在内存里。
+    pub(crate) pending_sends: HashMap<String, PendingSend>,
+    pub(crate) next_send_seq: u64,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
 }
@@ -424,6 +454,7 @@ impl Daemon {
         self.git_job(crate::gitwork::GitJob::Forget {
             pane: id.to_string(),
         });
+        self.pending_sends.remove(id);
     }
 
     /// 回答方在发出请求的 pane 里，或在一个正接着 agent 的 pane 里：拒绝（理由）。
@@ -599,6 +630,20 @@ impl Daemon {
                     resp: Some(resp),
                 }),
             ),
+            ToDaemon::ReviewDone {
+                conn,
+                req_id,
+                pane,
+                dir,
+                explicit_dir,
+                result,
+                intent,
+            } => self.review_done(conn, req_id, pane, dir, explicit_dir, result, intent),
+            ToDaemon::SendExpire { pane, seq } => {
+                if self.pending_sends.get(&pane).is_some_and(|p| p.seq == seq) {
+                    self.pending_sends.remove(&pane);
+                }
+            }
             ToDaemon::GitMaintain => {
                 let alive: Vec<String> = self.panes.keys().cloned().collect();
                 self.git_job(crate::gitwork::GitJob::Maintain {
@@ -915,6 +960,7 @@ impl Daemon {
             );
             self.publish_status(id, important);
             if important {
+                self.maybe_deliver(id);
                 let name = self.command_name(id);
                 let ev = crate::inbox::from_status(id, &name, &before, &after);
                 if let Some(item) = ev.item {
@@ -966,6 +1012,7 @@ impl Daemon {
         let deadline = rt.agent.next_deadline();
         if changed {
             self.publish_status(id, true);
+            self.maybe_deliver(id);
         } else if let Some(due) = pending_due {
             if now >= due {
                 self.publish_status(id, false);
@@ -1410,6 +1457,8 @@ impl Daemon {
                     term.term.drop_transient_status();
                 }
                 self.agent_signal(id, AgentInput::Exited);
+                // 排队的发送不会再有机会投递了（S3b）。
+                self.pending_sends.remove(id);
                 // 开着的回合按当时的工作区收尾（S3a）。
                 self.git_job(crate::gitwork::GitJob::End {
                     pane: id.to_string(),
@@ -1686,8 +1735,11 @@ impl Daemon {
                     epoch: self.state.epoch(),
                 }),
             },
-            // S3b 计划 1 Task 4 接上。
-            Some(request::Req::Review(_)) | None => response::Resp::Error(Rejected {
+            Some(request::Req::Review(r)) => match self.on_review(conn, req.req_id, r) {
+                Some(err) => err,
+                None => return,
+            },
+            None => response::Resp::Error(Rejected {
                 cmd_id: req.req_id,
                 reason: Reason::Unsupported as i32,
                 message: "unknown request".into(),
@@ -1701,6 +1753,335 @@ impl Daemon {
                 resp: Some(resp),
             }),
         );
+    }
+
+    fn reject(&self, req_id: u64, reason: Reason, message: impl Into<String>) -> response::Resp {
+        response::Resp::Error(Rejected {
+            cmd_id: req_id,
+            reason: reason as i32,
+            message: message.into(),
+            epoch: self.state.epoch(),
+        })
+    }
+
+    fn agent_state(&self, pane: &str) -> AgentState {
+        self.panes
+            .get(pane)
+            .map(|rt| rt.agent.status().state)
+            .and_then(|s| AgentState::try_from(s).ok())
+            .unwrap_or(AgentState::None)
+    }
+
+    /// 审查请求（S3b）。返回 None：已经排给 git 线程（结果到了再回复）；Some：立即回复的错误。
+    fn on_review(&mut self, conn: u64, req_id: u64, r: ReviewRequest) -> Option<response::Resp> {
+        use crate::gitwork::{GitJob, ReviewIntent};
+        use crate::turns::ReviewOp;
+        use review_request::Op;
+        let (pane, dir) = match self.git_target(&r.pane, &r.dir) {
+            Ok(t) => t,
+            Err((reason, msg)) => return Some(self.reject(req_id, reason, msg)),
+        };
+        let explicit_dir = !r.dir.is_empty();
+        let base_of = |d: Option<DiffRequest>| -> crate::turns::Base {
+            use crate::turns::Base;
+            use diff_request::Base as B;
+            match d.and_then(|d| d.base) {
+                Some(B::Turn(n)) => Base::Turn(n),
+                Some(B::SinceTurn(n)) => Base::SinceTurn(n),
+                Some(B::Uncommitted(_)) => Base::Uncommitted,
+                Some(B::Reference(x)) => Base::Ref(x),
+                Some(B::LatestTurn(_)) | None => Base::LatestTurn,
+            }
+        };
+        let op = match r.op {
+            Some(Op::Send(s)) => {
+                let Some(pane) = pane else {
+                    return Some(self.reject(req_id, Reason::Invalid, "要指定 --pane"));
+                };
+                return self.start_send(conn, req_id, pane, dir, explicit_dir, s.no_submit);
+            }
+            Some(Op::CancelSend(_)) => {
+                let Some(pane) = pane else {
+                    return Some(self.reject(req_id, Reason::Invalid, "要指定 --pane"));
+                };
+                let message = if self.pending_sends.remove(&pane).is_some() {
+                    "已取消"
+                } else {
+                    "没有排队中的发送"
+                };
+                self.git_job(GitJob::Review {
+                    conn: Some(conn),
+                    req_id,
+                    pane: Some(pane),
+                    dir,
+                    explicit_dir,
+                    op: ReviewOp::List,
+                    agent_working: false,
+                    intent: ReviewIntent::Reply {
+                        message: Some(message.into()),
+                    },
+                });
+                return None;
+            }
+            Some(Op::List(_)) | None => ReviewOp::List,
+            Some(Op::Annotate(a)) => {
+                use review_scope::Kind;
+                let scope = match a.scope.and_then(|s| s.kind) {
+                    Some(Kind::Line(n)) => crate::review::Scope::Line(n),
+                    Some(Kind::Lines(l)) => crate::review::Scope::Lines(l.start, l.end),
+                    Some(Kind::File(_)) | None => crate::review::Scope::File,
+                };
+                ReviewOp::Annotate {
+                    path: a.path,
+                    scope,
+                    text: a.text,
+                    base: base_of(a.base),
+                }
+            }
+            Some(Op::Edit(e)) => ReviewOp::Edit {
+                id: e.id,
+                text: e.text,
+            },
+            Some(Op::Remove(x)) => ReviewOp::Remove { id: x.id },
+            Some(Op::Resolve(x)) => ReviewOp::Resolve {
+                id: x.id,
+                resolved: x.resolved,
+            },
+            Some(Op::Revert(x)) => ReviewOp::Revert {
+                base: base_of(x.base),
+                path: x.path,
+                hunk: x.hunk.unwrap_or_default(),
+                check_only: x.check_only,
+            },
+            Some(Op::Undo(_)) => ReviewOp::Undo,
+        };
+        let agent_working = pane
+            .as_deref()
+            .is_some_and(|p| self.agent_state(p) == AgentState::Working);
+        self.git_job(GitJob::Review {
+            conn: Some(conn),
+            req_id,
+            pane,
+            dir,
+            explicit_dir,
+            op,
+            agent_working,
+            intent: ReviewIntent::Reply { message: None },
+        });
+        None
+    }
+
+    /// 能不能现在把多行文字安全地交给这个 pane（规格 5.4）：Err 是给用户看的原因。
+    fn deliverable(&self, pane: &str) -> Result<AgentState, String> {
+        let alive = self.state.pane(pane).is_some_and(|r| r.alive);
+        let rt = self.panes.get(pane).filter(|_| alive);
+        let Some(rt) = rt else {
+            return Err("pane 已经不在了".into());
+        };
+        let state = self.agent_state(pane);
+        if state == AgentState::None {
+            return Err("这个 pane 里没有检测到 agent".into());
+        }
+        let bracketed = rt
+            .term
+            .as_ref()
+            .is_some_and(|t| term_core::TermEngine::modes(&t.term).bracketed_paste);
+        if !bracketed {
+            return Err("这个程序没有开启括号粘贴，没法安全地粘贴多行文字".into());
+        }
+        if state == AgentState::Blocked {
+            return Err("agent 正在等你回答，先处理它".into());
+        }
+        Ok(state)
+    }
+
+    fn start_send(
+        &mut self,
+        conn: u64,
+        req_id: u64,
+        pane: String,
+        dir: PathBuf,
+        explicit_dir: bool,
+        no_submit: bool,
+    ) -> Option<response::Resp> {
+        use crate::gitwork::{GitJob, ReviewIntent};
+        use crate::turns::ReviewOp;
+        let state = match self.deliverable(&pane) {
+            Ok(s) => s,
+            Err(why) => return Some(self.reject(req_id, Reason::Busy, why)),
+        };
+        if state == AgentState::Working {
+            // 排队：等 agent 空闲再投递（投递时才组装内容）。
+            let seq = self.next_send_seq;
+            self.next_send_seq += 1;
+            self.pending_sends.insert(
+                pane.clone(),
+                PendingSend {
+                    dir: dir.clone(),
+                    explicit_dir,
+                    no_submit,
+                    seq,
+                },
+            );
+            let tx = self.tx.clone();
+            let p = pane.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(SEND_QUEUE_TIMEOUT).await;
+                let _ = tx.send(ToDaemon::SendExpire { pane: p, seq });
+            });
+            self.git_job(GitJob::Review {
+                conn: Some(conn),
+                req_id,
+                pane: Some(pane),
+                dir,
+                explicit_dir,
+                op: ReviewOp::List,
+                agent_working: true,
+                intent: ReviewIntent::Reply {
+                    message: Some("已排队，等 agent 空闲后发送".into()),
+                },
+            });
+            return None;
+        }
+        self.git_job(GitJob::Review {
+            conn: Some(conn),
+            req_id,
+            pane: Some(pane.clone()),
+            dir,
+            explicit_dir,
+            op: ReviewOp::Compose,
+            agent_working: false,
+            intent: ReviewIntent::Deliver { pane, no_submit },
+        });
+        None
+    }
+
+    /// agent 的状态变了：有排队的发送、而它现在空闲 / 完成 / 出错，就投递。
+    fn maybe_deliver(&mut self, pane: &str) {
+        use crate::gitwork::{GitJob, ReviewIntent};
+        use crate::turns::ReviewOp;
+        if !self.pending_sends.contains_key(pane) {
+            return;
+        }
+        if !matches!(
+            self.agent_state(pane),
+            AgentState::Idle | AgentState::Done | AgentState::Error
+        ) {
+            return;
+        }
+        let Some(p) = self.pending_sends.remove(pane) else {
+            return;
+        };
+        self.git_job(GitJob::Review {
+            conn: None,
+            req_id: 0,
+            pane: Some(pane.to_string()),
+            dir: p.dir,
+            explicit_dir: p.explicit_dir,
+            op: ReviewOp::Compose,
+            agent_working: false,
+            intent: ReviewIntent::Deliver {
+                pane: pane.to_string(),
+                no_submit: p.no_submit,
+            },
+        });
+    }
+
+    /// 以括号粘贴写进 pane，再另起一次写入发回车。
+    fn write_paste(&self, pane: &str, text: &str, submit: bool) -> bool {
+        let Some(rt) = self.panes.get(pane) else {
+            return false;
+        };
+        let (Some(io), Some(term)) = (&rt.io, &rt.term) else {
+            return false;
+        };
+        io.write(term.term.encode_paste(text));
+        if submit {
+            io.write(b"\r".to_vec());
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn review_done(
+        &mut self,
+        conn: Option<u64>,
+        req_id: u64,
+        pane: Option<String>,
+        dir: PathBuf,
+        explicit_dir: bool,
+        result: Result<crate::turns::ReviewOutcome, Rejected>,
+        intent: crate::gitwork::ReviewIntent,
+    ) {
+        use crate::gitwork::{GitJob, ReviewIntent};
+        use crate::turns::ReviewOp;
+        let reply = |d: &Self, resp: response::Resp| {
+            if let Some(c) = conn {
+                d.send(
+                    c,
+                    Frame::Response(Response {
+                        req_id,
+                        resp: Some(resp),
+                    }),
+                );
+            }
+        };
+        let mut outcome = match result {
+            Ok(o) => o,
+            Err(mut e) => {
+                e.epoch = self.state.epoch();
+                reply(self, response::Resp::Error(e));
+                return;
+            }
+        };
+        if outcome.changed {
+            let change = self.state.review_changed(&outcome.reply.root);
+            self.commit(Some(change));
+        }
+        match intent {
+            ReviewIntent::Reply { message } => {
+                if let Some(m) = message {
+                    outcome.reply.message = m;
+                }
+                outcome.reply.pending_send = pane
+                    .as_deref()
+                    .is_some_and(|p| self.pending_sends.contains_key(p));
+                reply(self, response::Resp::Review(outcome.reply));
+            }
+            ReviewIntent::Deliver {
+                pane: target,
+                no_submit,
+            } => {
+                let Some(batch) = outcome.batch else {
+                    reply(self, self.reject(req_id, Reason::Busy, "没有要发送的批注"));
+                    return;
+                };
+                // 组装期间状态可能变了：再检查一次。
+                if let Err(why) = self.deliverable(&target) {
+                    reply(self, self.reject(req_id, Reason::Busy, why));
+                    return;
+                }
+                if !self.write_paste(&target, &batch.text, !no_submit) {
+                    reply(self, self.reject(req_id, Reason::Busy, "pane 已经不在了"));
+                    return;
+                }
+                self.git_job(GitJob::Review {
+                    conn,
+                    req_id,
+                    pane: Some(target),
+                    dir,
+                    explicit_dir,
+                    op: ReviewOp::MarkSent {
+                        batch,
+                        at_ms: now_unix_ms(),
+                    },
+                    agent_working: false,
+                    intent: ReviewIntent::Reply {
+                        message: Some("已发送".into()),
+                    },
+                });
+            }
+        }
     }
 
     /// diff / turns 请求指的是哪个 pane、哪个目录。pane 还在：目录默认是它当前所在的目录；

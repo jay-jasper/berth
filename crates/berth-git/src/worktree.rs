@@ -60,6 +60,13 @@ impl Shadow {
         run(c).map(drop)
     }
 
+    /// 撤销用过之后删掉（它只对应最近那一次回滚）。
+    pub fn drop_undo(&self) -> Result<(), GitError> {
+        let mut c = self.shadow();
+        c.args(["update-ref", "-d", UNDO_REF]);
+        run(c).map(drop)
+    }
+
     pub fn undo_commit(&self) -> Option<String> {
         let mut c = self.shadow();
         c.args(["rev-parse", "--verify", "-q", UNDO_REF]);
