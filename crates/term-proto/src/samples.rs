@@ -605,6 +605,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     pending_send: true,
                     message: s("m"),
                     root: s("/r"),
+                    default_branch: s("main"),
                 })),
             }),
         ),

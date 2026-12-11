@@ -113,6 +113,7 @@ fn reply_of(store: &Store, root: &Path, message: String) -> ReviewReply {
         pending_send: false,
         message,
         root: root.display().to_string(),
+        default_branch: String::new(),
     }
 }
 
@@ -235,6 +236,7 @@ impl Engine {
         let mut batch = None;
         let mut changed = true;
         let message: String;
+        let listing = matches!(op, ReviewOp::List);
         match op {
             ReviewOp::List => {
                 changed = false;
@@ -437,9 +439,16 @@ impl Engine {
                 message = "已撤销".into();
             }
         }
+        let default_branch = if listing {
+            s.default_branch()
+        } else {
+            String::new()
+        };
         let store = self.store_for(&s);
+        let mut reply = reply_of(store, &root, message);
+        reply.default_branch = default_branch;
         Ok(ReviewOutcome {
-            reply: reply_of(store, &root, message),
+            reply,
             batch,
             changed,
         })

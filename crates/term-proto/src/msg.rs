@@ -827,6 +827,9 @@ pub struct ReviewReply {
     /// 工作区根。
     #[prost(string, tag = "5")]
     pub root: String,
+    /// 仓库的默认分支（只在 List 的回复里填；审查窗口的「相对 <分支>」用）。
+    #[prost(string, tag = "6")]
+    pub default_branch: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

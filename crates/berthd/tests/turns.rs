@@ -822,3 +822,20 @@ fn paths_outside_the_worktree_are_refused() {
         }
     }
 }
+
+#[test]
+fn review_list_carries_default_branch() {
+    let root = repo("v10");
+    git(&root, &["branch", "-M", "main"]);
+    let mut e = engine();
+    let r = review(&mut e, &root, ReviewOp::List, false).unwrap();
+    assert_eq!(r.reply.default_branch, "main");
+    let r = review(
+        &mut e,
+        &root,
+        annotate("README.md", 1, "x", Base::Uncommitted),
+        false,
+    )
+    .unwrap();
+    assert_eq!(r.reply.default_branch, "", "only List fills it");
+}
