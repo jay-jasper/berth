@@ -253,8 +253,8 @@ pub fn apply_patch(snapshot: &mut Snapshot, patch: StatePatch) {
                 }
             }
             Some(state_op::Op::RemoveFeed(r)) => snapshot.feed.retain(|x| x.id != r.id),
-            // 通知不是状态（S2b）。
-            Some(state_op::Op::Notify(_)) => {}
+            // 通知与审查的变化不是状态（S2b、S3b）。
+            Some(state_op::Op::Notify(_) | state_op::Op::ReviewChanged(_)) => {}
             None => {}
         }
     }

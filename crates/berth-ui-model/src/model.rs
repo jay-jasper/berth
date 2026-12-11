@@ -767,6 +767,8 @@ impl AppModel {
                 }
                 Some(state_op::Op::RemoveFeed(r)) => self.feed.retain(|x| x.id != r.id),
                 Some(state_op::Op::Notify(n)) => self.on_notify(n, fx),
+                // 审查窗口：S3b 计划 2 接上。
+                Some(state_op::Op::ReviewChanged(_)) => {}
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);

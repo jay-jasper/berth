@@ -336,11 +336,7 @@ pub fn compose(store: &Store) -> Option<Batch> {
         blocks.push(b);
     }
     for r in &reverts {
-        let where_ = span(
-            &r.path,
-            r.new_start,
-            r.new_lines.max(if r.new_lines == 0 { 0 } else { 1 }),
-        );
+        let where_ = span(&r.path, r.new_start, r.new_lines);
         blocks.push(if r.undone {
             format!("用户撤销了对 {where_} 的回滚")
         } else {

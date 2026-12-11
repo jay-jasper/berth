@@ -321,7 +321,7 @@ pub struct RemovePane {
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
-    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
     pub op: Option<state_op::Op>,
 }
 
@@ -347,6 +347,9 @@ pub mod state_op {
         /// 该弹系统通知（S2b；不进快照，窗口决定弹不弹）。
         #[prost(message, tag = "7")]
         Notify(super::NotifyEvent),
+        /// 某个工作区的批注 / 回滚变了（S3b；不进快照，打开着的审查窗口据此重新拉取）。
+        #[prost(message, tag = "8")]
+        ReviewChanged(super::ReviewChanged),
     }
 }
 
@@ -427,7 +430,7 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10, 11, 12")]
+    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13")]
     pub req: Option<request::Req>,
 }
 
@@ -442,6 +445,9 @@ pub mod request {
         /// 一个 pane 的回合列表（S3a）。
         #[prost(message, tag = "12")]
         Turns(super::TurnsRequest),
+        /// 批注、回传、回滚（S3b）。
+        #[prost(message, tag = "13")]
+        Review(super::ReviewRequest),
     }
 }
 
@@ -449,7 +455,7 @@ pub mod request {
 pub struct Response {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13")]
+    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14")]
     pub resp: Option<response::Resp>,
 }
 
@@ -464,6 +470,8 @@ pub mod response {
         Diff(super::DiffReply),
         #[prost(message, tag = "13")]
         Turns(super::TurnsReply),
+        #[prost(message, tag = "14")]
+        Review(super::ReviewReply),
     }
 }
 
@@ -609,6 +617,219 @@ pub struct TurnInfo {
 pub struct TurnsReply {
     #[prost(message, repeated, tag = "1")]
     pub turns: Vec<TurnInfo>,
+}
+
+// ---- 审查（S3b 规格 5.3） ----
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct LineRange {
+    #[prost(uint32, tag = "1")]
+    pub start: u32,
+    #[prost(uint32, tag = "2")]
+    pub end: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewScope {
+    #[prost(oneof = "review_scope::Kind", tags = "1, 2, 3")]
+    pub kind: Option<review_scope::Kind>,
+}
+
+pub mod review_scope {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Kind {
+        /// 新文件的一行。
+        #[prost(uint32, tag = "1")]
+        Line(u32),
+        #[prost(message, tag = "2")]
+        Lines(super::LineRange),
+        /// 整个文件。
+        #[prost(bool, tag = "3")]
+        File(bool),
+    }
+}
+
+/// 一个改动块的四个数（`@@ -a,b +c,d @@`）。
+#[derive(Clone, Copy, PartialEq, prost::Message)]
+pub struct HunkRef {
+    #[prost(uint32, tag = "1")]
+    pub old_start: u32,
+    #[prost(uint32, tag = "2")]
+    pub old_lines: u32,
+    #[prost(uint32, tag = "3")]
+    pub new_start: u32,
+    #[prost(uint32, tag = "4")]
+    pub new_lines: u32,
+}
+
+/// 工作区的定法与 `DiffRequest` 相同：给了 `dir` 用它，否则 pane 记住的工作区。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub dir: String,
+    #[prost(oneof = "review_request::Op", tags = "3, 4, 5, 6, 7, 8, 9, 10, 11")]
+    pub op: Option<review_request::Op>,
+}
+
+pub mod review_request {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Op {
+        #[prost(message, tag = "3")]
+        List(super::ReviewList),
+        #[prost(message, tag = "4")]
+        Annotate(super::ReviewAnnotate),
+        #[prost(message, tag = "5")]
+        Edit(super::ReviewEdit),
+        #[prost(message, tag = "6")]
+        Remove(super::ReviewRemove),
+        #[prost(message, tag = "7")]
+        Resolve(super::ReviewResolve),
+        #[prost(message, tag = "8")]
+        Send(super::ReviewSend),
+        #[prost(message, tag = "9")]
+        CancelSend(super::ReviewCancelSend),
+        #[prost(message, tag = "10")]
+        Revert(super::ReviewRevert),
+        #[prost(message, tag = "11")]
+        Undo(super::ReviewUndo),
+    }
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewList {}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewAnnotate {
+    #[prost(string, tag = "1")]
+    pub path: String,
+    #[prost(message, optional, tag = "2")]
+    pub scope: Option<ReviewScope>,
+    #[prost(string, tag = "3")]
+    pub text: String,
+    /// 批注针对的基准（只用它的基准字段）：决定代码片段从哪一端取。
+    #[prost(message, optional, tag = "4")]
+    pub base: Option<DiffRequest>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewEdit {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewRemove {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewResolve {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(bool, tag = "2")]
+    pub resolved: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewSend {
+    /// 只粘贴，不回车。
+    #[prost(bool, tag = "1")]
+    pub no_submit: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewCancelSend {}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewRevert {
+    #[prost(message, optional, tag = "1")]
+    pub base: Option<DiffRequest>,
+    #[prost(string, tag = "2")]
+    pub path: String,
+    #[prost(message, optional, tag = "3")]
+    pub hunk: Option<HunkRef>,
+    #[prost(bool, tag = "4")]
+    pub check_only: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewUndo {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum AnnotationState {
+    Draft = 0,
+    Sent = 1,
+    Resolved = 2,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewAnnotation {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub path: String,
+    #[prost(message, optional, tag = "3")]
+    pub scope: Option<ReviewScope>,
+    #[prost(string, tag = "4")]
+    pub text: String,
+    #[prost(string, tag = "5")]
+    pub snippet: String,
+    #[prost(string, tag = "6")]
+    pub base_label: String,
+    #[prost(enumeration = "AnnotationState", tag = "7")]
+    pub state: i32,
+    #[prost(uint64, tag = "8")]
+    pub sent_ms: u64,
+    #[prost(uint64, tag = "9")]
+    pub created_ms: u64,
+    #[prost(string, tag = "10")]
+    pub pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewRevertRecord {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub path: String,
+    #[prost(message, optional, tag = "3")]
+    pub hunk: Option<HunkRef>,
+    #[prost(uint64, tag = "4")]
+    pub at_ms: u64,
+    #[prost(bool, tag = "5")]
+    pub reported: bool,
+    #[prost(bool, tag = "6")]
+    pub undone: bool,
+}
+
+/// 每次都带回这个工作区的全部批注与回滚记录。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewReply {
+    #[prost(message, repeated, tag = "1")]
+    pub annotations: Vec<ReviewAnnotation>,
+    #[prost(message, repeated, tag = "2")]
+    pub reverts: Vec<ReviewRevertRecord>,
+    /// 这个 pane 有排队中的发送。
+    #[prost(bool, tag = "3")]
+    pub pending_send: bool,
+    /// 这次操作的结果（「已发送」「已排队……」）。
+    #[prost(string, tag = "4")]
+    pub message: String,
+    /// 工作区根。
+    #[prost(string, tag = "5")]
+    pub root: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewChanged {
+    #[prost(string, tag = "1")]
+    pub root: String,
 }
 
 // ---- attach（S1 规格第 5.5 节） ----

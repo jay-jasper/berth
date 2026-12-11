@@ -1686,7 +1686,8 @@ impl Daemon {
                     epoch: self.state.epoch(),
                 }),
             },
-            None => response::Resp::Error(Rejected {
+            // S3b 计划 1 Task 4 接上。
+            Some(request::Req::Review(_)) | None => response::Resp::Error(Rejected {
                 cmd_id: req.req_id,
                 reason: Reason::Unsupported as i32,
                 message: "unknown request".into(),

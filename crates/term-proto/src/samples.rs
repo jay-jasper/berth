@@ -408,6 +408,214 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 unseen: true,
             })),
         ),
+        // S3b：审查。
+        (
+            "Request.Review.List",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::List(ReviewList {})),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Annotate",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Annotate(ReviewAnnotate {
+                        path: s("a.rs"),
+                        scope: Some(ReviewScope {
+                            kind: Some(review_scope::Kind::Lines(LineRange { start: 2, end: 5 })),
+                        }),
+                        text: s("t"),
+                        base: Some(DiffRequest {
+                            base: Some(diff_request::Base::Turn(2)),
+                            ..Default::default()
+                        }),
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Annotate.line",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Annotate(ReviewAnnotate {
+                        scope: Some(ReviewScope {
+                            kind: Some(review_scope::Kind::Line(3)),
+                        }),
+                        ..Default::default()
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Annotate.file",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Annotate(ReviewAnnotate {
+                        scope: Some(ReviewScope {
+                            kind: Some(review_scope::Kind::File(true)),
+                        }),
+                        ..Default::default()
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Edit",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Edit(ReviewEdit {
+                        id: 3,
+                        text: s("x"),
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Remove",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Remove(ReviewRemove { id: 3 })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Resolve",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Resolve(ReviewResolve {
+                        id: 3,
+                        resolved: true,
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Send",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Send(ReviewSend { no_submit: true })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.CancelSend",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::CancelSend(ReviewCancelSend {})),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Revert",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Revert(ReviewRevert {
+                        base: Some(DiffRequest {
+                            base: Some(diff_request::Base::Uncommitted(true)),
+                            ..Default::default()
+                        }),
+                        path: s("a.rs"),
+                        hunk: Some(HunkRef {
+                            old_start: 1,
+                            old_lines: 2,
+                            new_start: 3,
+                            new_lines: 4,
+                        }),
+                        check_only: true,
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.Review.Undo",
+            Frame::Request(Request {
+                req_id: 1,
+                req: Some(request::Req::Review(ReviewRequest {
+                    pane: s("p1"),
+                    dir: s("/r"),
+                    op: Some(review_request::Op::Undo(ReviewUndo {})),
+                })),
+            }),
+        ),
+        (
+            "Response.Review",
+            Frame::Response(Response {
+                req_id: 1,
+                resp: Some(response::Resp::Review(ReviewReply {
+                    annotations: vec![ReviewAnnotation {
+                        id: 1,
+                        path: s("a.rs"),
+                        scope: Some(ReviewScope {
+                            kind: Some(review_scope::Kind::Line(4)),
+                        }),
+                        text: s("t"),
+                        snippet: s("c"),
+                        base_label: s("b"),
+                        state: AnnotationState::Sent as i32,
+                        sent_ms: 9,
+                        created_ms: 8,
+                        pane: s("p1"),
+                    }],
+                    reverts: vec![ReviewRevertRecord {
+                        id: 2,
+                        path: s("b.rs"),
+                        hunk: Some(HunkRef {
+                            old_start: 1,
+                            old_lines: 2,
+                            new_start: 3,
+                            new_lines: 4,
+                        }),
+                        at_ms: 5,
+                        reported: true,
+                        undone: true,
+                    }],
+                    pending_send: true,
+                    message: s("m"),
+                    root: s("/r"),
+                })),
+            }),
+        ),
+        (
+            "StatePatch.review_changed",
+            Frame::StatePatch(StatePatch {
+                epoch: 4,
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::ReviewChanged(ReviewChanged { root: s("/r") })),
+                }],
+            }),
+        ),
         // S3a：回合与 diff。
         (
             "Request.Diff",
