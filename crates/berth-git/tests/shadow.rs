@@ -52,7 +52,7 @@ fn locate_handles_odd_paths() {
     std::fs::create_dir_all(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     let wt = locate(&g, &root).unwrap();
-    assert_eq!(wt.root, root.canonicalize().unwrap());
+    assert_eq!(wt.root, plain(&root.canonicalize().unwrap()));
 }
 
 #[test]

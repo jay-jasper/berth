@@ -34,11 +34,12 @@ pub fn locate(git: &Git, dir: &Path) -> Result<Worktree, GitError> {
     let (Some(top), Some(common)) = (lines.next(), lines.next()) else {
         return Err(GitError::NotARepo);
     };
-    let root = Path::new(top).canonicalize()?;
+    // 规范路径，但不带 Windows 的 verbatim 前缀（git 不认，显示出来也难看）。
+    let root = plain(&Path::new(top).canonicalize()?);
     // common dir 可能是相对 `dir` 的路径。
-    let common_dir = dir.join(common).canonicalize()?;
-    let repo_id = hash16(git, plain(&common_dir).as_os_str())?;
-    let tree_key = hash16(git, plain(&root).as_os_str())?;
+    let common_dir = plain(&dir.join(common).canonicalize()?);
+    let repo_id = hash16(git, common_dir.as_os_str())?;
+    let tree_key = hash16(git, root.as_os_str())?;
     Ok(Worktree {
         root,
         common_dir,
