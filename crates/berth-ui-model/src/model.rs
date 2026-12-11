@@ -686,6 +686,7 @@ impl AppModel {
         self.inbox = s.attention;
         self.feed = s.feed;
         self.feed.sort_by_key(|f| f.id);
+        self.reconcile_notices(same_instance, fx);
         self.inbox_marked.clear();
         self.inbox.sort_by_key(|i| std::cmp::Reverse(i.id));
         // 新快照是准的：之前发过的 MarkSeen 可能随断线丢了。
@@ -795,9 +796,66 @@ impl AppModel {
         fx.push(Effect::RedrawSidebar);
     }
 
+    /// 重连后按新快照对账（重连追平时补丁被折进快照，`Notify` 与已读变化都看不到）：
+    /// 弹过的通知里，条目已读、没了、或 daemon 换了实例（条目 id 从头编）的撤掉；
+    /// 断线期间新出现的未读条目按同样的规则补弹（太旧的由窗口层丢掉）。
+    fn reconcile_notices(&mut self, same_instance: bool, fx: &mut Vec<Effect>) {
+        let inbox = &self.inbox;
+        let gone: Vec<u64> = self
+            .noticed
+            .iter()
+            .copied()
+            .filter(|id| !same_instance || !inbox.iter().any(|i| i.id == *id && !i.read))
+            .collect();
+        for id in gone {
+            self.noticed.remove(&id);
+            fx.push(Effect::Unnotice(format!("item-{id}")));
+        }
+        let missed: Vec<term_proto::msg::NotifyEvent> = self
+            .inbox
+            .iter()
+            .rev()
+            .filter(|i| !i.read)
+            .filter_map(|i| {
+                use term_proto::msg::{AttentionKind, AttentionOrigin};
+                let background_only = match AttentionKind::try_from(i.kind).ok()? {
+                    AttentionKind::Blocked | AttentionKind::Error | AttentionKind::FeedRequest => {
+                        false
+                    }
+                    AttentionKind::TurnDone => true,
+                    AttentionKind::Notification | AttentionKind::Unspecified => return None,
+                };
+                // 与 daemon 的 `inbox::notice_for` 同一套标题规则。
+                let mut title = if i.title.is_empty() {
+                    "Berth".to_string()
+                } else {
+                    i.title.clone()
+                };
+                if i.origin == AttentionOrigin::TerminalOutput as i32 {
+                    title = format!("终端输出：{title}");
+                }
+                Some(term_proto::msg::NotifyEvent {
+                    item_id: i.id,
+                    pane: i.pane.clone(),
+                    title,
+                    body: i.body.clone(),
+                    background_only,
+                    unix_ms: i.created_unix_ms,
+                })
+            })
+            .collect();
+        for n in missed {
+            self.on_notify(n, fx);
+        }
+    }
+
     /// daemon 说该通知：条目还没读、应用不在前台或这个 pane 没人在看时才弹（规格 5.7）。
     fn on_notify(&mut self, n: term_proto::msg::NotifyEvent, fx: &mut Vec<Effect>) {
         if !self.inbox.iter().any(|i| i.id == n.item_id && !i.read) {
+            return;
+        }
+        // 已经弹着的不再弹一次（回放、重连后的补弹）。
+        if self.noticed.contains(&n.item_id) {
             return;
         }
         if let Some(w) = self.focused {
