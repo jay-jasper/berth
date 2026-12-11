@@ -180,11 +180,7 @@ fn peer_pid(stream: Stream) -> std::io::Result<(Stream, Option<u32>)> {
     #[cfg(windows)]
     {
         use interprocess::local_socket::traits::StreamCommon as _;
-        let pid = stream
-            .peer_creds()
-            .ok()
-            .and_then(|c| c.pid())
-            .and_then(|p| u32::try_from(p).ok());
+        let pid = stream.peer_creds().ok().and_then(|c| c.pid());
         Ok((stream, pid))
     }
 }
