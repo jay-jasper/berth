@@ -42,8 +42,8 @@ fn follower(p: &Paths) -> Child {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    // 等它连上
-    std::thread::sleep(Duration::from_millis(500));
+    // 等它连上（CI 负载高时 500 毫秒不够：没有在线客户端时 daemon 不出卡片）
+    std::thread::sleep(Duration::from_secs(2));
     c
 }
 
@@ -183,14 +183,18 @@ fn answered_in_terminal_withdraws_card() {
     let d = tmp("4");
     // 挂起后，同一个 pane 里来了 PostToolUse（用户在 agent 自己的界面里答了）
     // PostToolUse 带着同一次调用的工具与输入
+    // 测试看到卡片之后（建了 go 文件）才发，不靠固定的等待时间。
+    let go = d.join("go");
     let prefix = format!(
-        "(sleep 2; printf '%s' '{}' | '{}' hook PostToolUse --agent claude) & ",
+        "(while [ ! -f '{}' ]; do sleep 0.1; done; printf '%s' '{}' | '{}' hook PostToolUse --agent claude) & ",
+        go.display(),
         perm_payload(),
         berth_exe()
     );
     hook_pane(&p, &d, "PermissionRequest", &perm_payload(), &prefix, "");
     let f = wait_feed(&p, 1);
     let id = f[0]["id"].to_string();
+    std::fs::write(&go, "").unwrap();
     assert_eq!(wait_done(&d, 10), ("0".into(), String::new()));
     assert!(feed_ls(&p).is_empty());
     assert_eq!(
