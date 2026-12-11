@@ -21,6 +21,7 @@ talks to the Berth daemon on this machine.
 - `berth pane capture <id>`: read the current screen of a pane.
 - `berth pane close <id>`: stop a pane.
 - `berth inbox read <id>`: mark a pane's latest turn as seen.
+- `berth diff`: what changed in the working tree during your latest turn (`--uncommitted`, `--base <ref>`, `--stat`, `--json`).
 
 Your own pane id is in `$BERTH_PANE_ID`. Prefer `--json` output when you parse results.
 ";

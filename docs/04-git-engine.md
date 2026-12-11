@@ -115,6 +115,8 @@ pnpm 的硬链接和绝对路径拷过去后可能失效（待验证），克隆
 
 ### 3.3 turn 的边界与 baseline 的取法（设计）
 
+> **S3a 的实际做法**（2026-12-11）：回合边界只认 hook——Claude Code `UserPromptSubmit` 开始，`Stop` / `StopFailure` 结束，`SessionEnd` 与 pane 退出把开着的回合收尾；上一轮没等到结束又来了开始（按 Esc 打断）时，用新一轮的基准快照同时收尾上一轮并标「被打断」。快照在 hook 调用内由 daemon 的 git 线程拍，最多让 hook 等 1 秒，基准没赶上的那一轮标「精度低」。Codex 只有完成信号：每次完成算一轮结束，基准是上一轮的结束快照（这个 pane 第一次完成时只记一张快照、不产生 diff），一律标「精度低」。**没有做静止快照**。工作区根依次取 hook 载荷的 `cwd`、pane 根进程的当前目录、pane 创建时的 cwd；回合开始后 agent `cd` 走也仍记在原来的工作区。回合的编号与开闭状态每次都从影子仓库的 ref 读出，daemon 重启不丢。
+
 回合边界默认只认 hook（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）；OSC 7501 的 `working`/`done` 边沿默认不触发捕获，用户可按 app 开启；没有 hook 时以用户在 agent pane 里按回车的时刻兜底，UI 标注「精度低」。各 agent 的 hook 见 [15](15-agent-signals.md)。
 
 baseline 的取法分两种情况，目的是避免「回合开始信号到达时 agent 已经动手」的竞态：
