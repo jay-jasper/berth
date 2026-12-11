@@ -243,6 +243,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-git"
+version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "berth-host-linux"
 version = "0.0.0"
 dependencies = [

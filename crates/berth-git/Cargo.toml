@@ -1,0 +1,13 @@
+[package]
+name = "berth-git"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "影子仓库、工作区快照、diff 与回合记录（S3a）：全部经 git 命令行，用户的 .git 零改动"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
