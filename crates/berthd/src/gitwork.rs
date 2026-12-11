@@ -8,7 +8,7 @@ use term_proto::msg::{Reason, Rejected, TurnsReply, response};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::daemon::ToDaemon;
-use crate::turns::{Base, Engine, TurnsError};
+use crate::turns::{Base, Engine, ReviewOp, TurnsError};
 
 pub(crate) enum GitJob {
     /// 一轮开始。`token`：有 hook 在等这次快照的话，完成后通知。
@@ -60,6 +60,26 @@ pub(crate) enum GitJob {
         alive: Vec<String>,
         now_ms: u64,
     },
+    /// 审查操作（S3b）。`conn` 为 None：没有人在等回复（排队的发送到期投递）。
+    Review {
+        conn: Option<u64>,
+        req_id: u64,
+        pane: Option<String>,
+        dir: PathBuf,
+        explicit_dir: bool,
+        op: ReviewOp,
+        agent_working: bool,
+        intent: ReviewIntent,
+    },
+}
+
+/// 审查操作的结果拿去做什么。
+#[derive(Clone, Debug)]
+pub(crate) enum ReviewIntent {
+    /// 回复请求方（`message` 覆盖回复里的文字）。
+    Reply { message: Option<String> },
+    /// 组装好的一批要投递给这个 pane。
+    Deliver { pane: String, no_submit: bool },
 }
 
 /// 一个任务完成（或崩了）之后要通知谁。
@@ -85,6 +105,14 @@ impl GitJob {
                     req_id: *req_id,
                 }
             }
+            GitJob::Review {
+                conn: Some(conn),
+                req_id,
+                ..
+            } => ReplyTo::Request {
+                conn: *conn,
+                req_id: *req_id,
+            },
             _ => ReplyTo::Nobody,
         }
     }
@@ -123,7 +151,8 @@ fn guarded(reply: &ReplyTo, tx: &UnboundedSender<ToDaemon>, f: impl FnOnce()) {
 fn rejected(req_id: u64, e: &TurnsError) -> response::Resp {
     let reason = match e {
         TurnsError::Unavailable(_) => Reason::Unsupported,
-        TurnsError::NotARepo | TurnsError::NoSuchTurn => Reason::NotFound,
+        TurnsError::NotARepo | TurnsError::NoSuchTurn | TurnsError::NotFound(_) => Reason::NotFound,
+        TurnsError::Conflict(_) => Reason::Busy,
         TurnsError::NeedPane => Reason::Invalid,
         TurnsError::Git(_) => Reason::Internal,
     };
@@ -231,6 +260,39 @@ fn run(engine: &mut Engine, job: GitJob, tx: &UnboundedSender<ToDaemon>) {
             let _ = tx.send(ToDaemon::GitReply { conn, req_id, resp });
         }
         GitJob::Forget { pane } => engine.forget_pane(&pane),
+        GitJob::Review {
+            conn,
+            req_id,
+            pane,
+            dir,
+            explicit_dir,
+            op,
+            agent_working,
+            intent,
+        } => {
+            let result = engine
+                .review(
+                    pane.as_deref(),
+                    &dir,
+                    explicit_dir,
+                    op,
+                    agent_working,
+                    crate::daemon::now_unix_ms(),
+                )
+                .map_err(|e| match rejected(req_id, &e) {
+                    response::Resp::Error(r) => r,
+                    _ => unreachable!("rejected() always builds an error"),
+                });
+            let _ = tx.send(ToDaemon::ReviewDone {
+                conn,
+                req_id,
+                pane,
+                dir,
+                explicit_dir,
+                result,
+                intent,
+            });
+        }
         GitJob::Maintain { alive, now_ms } => engine.maintain(&alive, now_ms),
     }
 }

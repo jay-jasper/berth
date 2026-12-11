@@ -11,6 +11,8 @@ use berth_git::{
 };
 use term_proto::msg::{DiffFile, DiffFileStatus, DiffReply, TurnInfo, UncapturedFile};
 
+pub use crate::reviewops::{ReviewOp, ReviewOutcome};
+
 /// 回合边界的 hook 最多等快照这么久（之后先回复，这一轮标精度低）。
 pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(1);
 /// 影子仓库的清理间隔。
@@ -27,6 +29,10 @@ pub enum TurnsError {
     /// 回合类的请求要指定 pane。
     NeedPane,
     Git(String),
+    /// 会冲突 / 现在不能做（退出码 3）。
+    Conflict(String),
+    /// 找不到（批注、文件、改动块；退出码 4）。
+    NotFound(String),
 }
 
 impl std::fmt::Display for TurnsError {
@@ -36,7 +42,9 @@ impl std::fmt::Display for TurnsError {
             TurnsError::NotARepo => write!(f, "不在 git 仓库里"),
             TurnsError::NoSuchTurn => write!(f, "没有这一轮的记录"),
             TurnsError::NeedPane => write!(f, "要指定 --pane"),
-            TurnsError::Git(msg) => write!(f, "{msg}"),
+            TurnsError::Git(msg) | TurnsError::Conflict(msg) | TurnsError::NotFound(msg) => {
+                write!(f, "{msg}")
+            }
         }
     }
 }
@@ -75,6 +83,8 @@ pub struct Engine {
     late: HashSet<String>,
     /// 本次运行打开过的影子仓库（按工作区根）。不重复打开：打开会重写 alternates。
     opened: HashMap<PathBuf, Opened>,
+    /// 各工作区的批注与回滚记录（S3b），按工作区根缓存。
+    pub(crate) stores: HashMap<PathBuf, crate::review::Store>,
 }
 
 fn uncaptured_files(list: &[Uncaptured]) -> Vec<UncapturedFile> {
@@ -110,6 +120,7 @@ impl Engine {
             roots: HashMap::new(),
             late: HashSet::new(),
             opened: HashMap::new(),
+            stores: HashMap::new(),
         }
     }
 
@@ -120,11 +131,16 @@ impl Engine {
             roots: HashMap::new(),
             late: HashSet::new(),
             opened: HashMap::new(),
+            stores: HashMap::new(),
         }
     }
 
     /// `dir` 所在工作区的影子仓库。
-    fn shadow(&mut self, dir: &Path) -> Result<Shadow, TurnsError> {
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub(crate) fn shadow(&mut self, dir: &Path) -> Result<Shadow, TurnsError> {
         let git = self.git.clone().map_err(TurnsError::Unavailable)?;
         // 相对路径或空路径会按 daemon 自己的当前目录解析：不接受（审查 I5）。
         if !dir.is_absolute() {
@@ -146,7 +162,7 @@ impl Engine {
     }
 
     /// pane 的回合所在的影子仓库：记住的工作区根优先，否则按 `dir`。
-    fn shadow_of(&mut self, pane: &str, dir: &Path) -> Result<Shadow, TurnsError> {
+    pub(crate) fn shadow_of(&mut self, pane: &str, dir: &Path) -> Result<Shadow, TurnsError> {
         match self.roots.get(pane).cloned() {
             Some(root) => self.shadow(&root),
             None => self.shadow(dir),

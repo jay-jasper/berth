@@ -124,6 +124,8 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         git,
         hook_waits: HashMap::new(),
         next_wait: 1,
+        pending_sends: HashMap::new(),
+        next_send_seq: 1,
         // 测试用：`BERTH_FEED_TIMEOUT_MS` 缩短 Feed 的超时。
         feed_timeout: std::env::var("BERTH_FEED_TIMEOUT_MS")
             .ok()

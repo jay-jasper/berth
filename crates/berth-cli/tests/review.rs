@@ -1,0 +1,430 @@
+//! 批注回传与按块回滚，`berth review`（S3b 计划 1 Task 4）。pane 里用 sh 脚本，只在 Unix 上测。
+#![cfg(unix)]
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use berth_client::paths::Paths;
+use common::*;
+use serde_json::Value;
+
+struct Cleanup(Paths);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        shutdown(&self.0);
+    }
+}
+
+fn berth_exe() -> &'static str {
+    env!("CARGO_BIN_EXE_berth")
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("brvw{}{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d.canonicalize().unwrap()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let o = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+fn repo(name: &str) -> PathBuf {
+    let root = tmp(name);
+    git(&root, &["init", "-q", "-b", "main"]);
+    for (k, v) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+    ] {
+        git(&root, &["config", k, v]);
+    }
+    std::fs::write(root.join("README.md"), "hello\n").unwrap();
+    std::fs::write(root.join("f.txt"), "one\ntwo\nthree\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    root
+}
+
+fn pane_in(p: &Paths, cwd: &Path, script: &str) -> String {
+    let o = Command::new(berth_exe())
+        .args(["pane", "new", "--cwd"])
+        .arg(cwd)
+        .args(["--", "/bin/sh", "-c", script])
+        .envs(envs(p))
+        .output()
+        .unwrap();
+    ok(o).trim().to_string()
+}
+
+fn hook(event: &str) -> String {
+    format!("'{}' hook {event} --agent claude </dev/null", berth_exe())
+}
+
+fn status(p: &Paths, id: &str) -> Value {
+    let v: Value = serde_json::from_str(&ok(berth(p, &["ls", "--json"]))).unwrap();
+    v["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .map(|x| x["status"].clone())
+        .unwrap_or(Value::Null)
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while !f() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+fn ls(p: &Paths, id: &str) -> Value {
+    serde_json::from_str(&ok(berth(p, &["review", "ls", "--json", "--pane", id]))).unwrap()
+}
+
+/// 假 agent：开括号粘贴、一轮结束（状态 done），然后把收到的输入写进 received.txt。
+fn fake_agent(before_stop: &str) -> String {
+    format!(
+        "printf '\\033[?2004h'; {}; {before_stop}{}; cat > received.txt",
+        hook("UserPromptSubmit"),
+        hook("Stop")
+    )
+}
+
+#[test]
+fn send_reaches_the_agent() {
+    let p = paths("rv1");
+    let _c = Cleanup(p.clone());
+    let root = repo("1");
+    let id = pane_in(&p, &root, &fake_agent(""));
+    wait_for("done state", 15, || status(&p, &id)["state"] == "done");
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "改掉\"hello\"",
+        ],
+    ));
+    let v = ls(&p, &id);
+    assert_eq!(v["annotations"][0]["state"], "draft");
+    assert_eq!(v["annotations"][0]["snippet"], "hello");
+    let out = ok(berth(&p, &["review", "send", "--pane", &id]));
+    assert!(out.contains("已发送"), "{out}");
+    let received = root.join("received.txt");
+    wait_for("delivery", 10, || {
+        std::fs::read_to_string(&received).is_ok_and(|t| t.contains("\x1b[201~"))
+    });
+    let text = std::fs::read_to_string(&received).unwrap();
+    assert!(text.contains("\x1b[200~"), "{text:?}");
+    assert!(
+        text.contains("User comment: \"改掉\\\"hello\\\"\""),
+        "{text:?}"
+    );
+    assert!(
+        text.contains("\x1b[201~\n"),
+        "submitted with Enter: {text:?}"
+    );
+    assert_eq!(ls(&p, &id)["annotations"][0]["state"], "sent");
+}
+
+#[test]
+fn send_is_refused_without_an_agent() {
+    let p = paths("rv2");
+    let _c = Cleanup(p.clone());
+    let root = repo("2");
+    let id = pane_in(&p, &root, "sleep 30");
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--whole-file",
+            "--text",
+            "x",
+        ],
+    ));
+    let o = berth(&p, &["review", "send", "--pane", &id]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("没有检测到 agent"),
+        "{o:?}"
+    );
+}
+
+#[test]
+fn send_is_refused_without_bracketed_paste() {
+    let p = paths("rv3");
+    let _c = Cleanup(p.clone());
+    let root = repo("3");
+    let script = format!("{}; {}; sleep 30", hook("UserPromptSubmit"), hook("Stop"));
+    let id = pane_in(&p, &root, &script);
+    wait_for("done state", 15, || status(&p, &id)["state"] == "done");
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "x",
+        ],
+    ));
+    let o = berth(&p, &["review", "send", "--pane", &id]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("括号粘贴"),
+        "{o:?}"
+    );
+}
+
+#[test]
+fn queued_send_waits_for_idle() {
+    let p = paths("rv4");
+    let _c = Cleanup(p.clone());
+    let root = repo("4");
+    let id = pane_in(
+        &p,
+        &root,
+        &fake_agent("while [ ! -f go ]; do sleep 0.2; done; "),
+    );
+    wait_for("working state", 15, || {
+        status(&p, &id)["state"] == "working"
+    });
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "等你",
+        ],
+    ));
+    let out = ok(berth(&p, &["review", "send", "--pane", &id]));
+    assert!(out.contains("已排队"), "{out}");
+    assert_eq!(ls(&p, &id)["pending_send"], true);
+    std::fs::write(root.join("go"), "").unwrap();
+    let received = root.join("received.txt");
+    wait_for("queued delivery", 15, || {
+        std::fs::read_to_string(&received).is_ok_and(|t| t.contains("等你"))
+    });
+    wait_for("marked sent", 10, || {
+        ls(&p, &id)["annotations"][0]["state"] == "sent"
+    });
+    assert_eq!(ls(&p, &id)["pending_send"], false);
+}
+
+#[test]
+fn queued_send_is_dropped_when_pane_exits() {
+    let p = paths("rv5");
+    let _c = Cleanup(p.clone());
+    let root = repo("5");
+    let script = format!(
+        "printf '\\033[?2004h'; {}; sleep 3",
+        hook("UserPromptSubmit")
+    );
+    let id = pane_in(&p, &root, &script);
+    wait_for("working state", 15, || {
+        status(&p, &id)["state"] == "working"
+    });
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "x",
+        ],
+    ));
+    assert!(ok(berth(&p, &["review", "send", "--pane", &id])).contains("已排队"));
+    // pane 退出：排队取消，批注仍是草稿
+    wait_for("pane exit", 15, || {
+        let v: Value = serde_json::from_str(&ok(berth(&p, &["ls", "--json"]))).unwrap();
+        v["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["id"] == id && x["alive"] == false)
+    });
+    let v: Value = serde_json::from_str(&ok(berth(
+        &p,
+        &[
+            "review",
+            "ls",
+            "--json",
+            "--pane",
+            &id,
+            "--dir",
+            root.to_str().unwrap(),
+        ],
+    )))
+    .unwrap();
+    assert_eq!(v["annotations"][0]["state"], "draft");
+    assert_eq!(v["pending_send"], false);
+}
+
+#[test]
+fn cancel_send() {
+    let p = paths("rv6");
+    let _c = Cleanup(p.clone());
+    let root = repo("6");
+    let script = format!(
+        "printf '\\033[?2004h'; {}; sleep 30",
+        hook("UserPromptSubmit")
+    );
+    let id = pane_in(&p, &root, &script);
+    wait_for("working state", 15, || {
+        status(&p, &id)["state"] == "working"
+    });
+    ok(berth(
+        &p,
+        &[
+            "review",
+            "annotate",
+            "--pane",
+            &id,
+            "--file",
+            "README.md",
+            "--line",
+            "1",
+            "--text",
+            "x",
+        ],
+    ));
+    ok(berth(&p, &["review", "send", "--pane", &id]));
+    assert!(ok(berth(&p, &["review", "send", "--pane", &id, "--cancel"])).contains("已取消"));
+    assert_eq!(ls(&p, &id)["pending_send"], false);
+}
+
+#[test]
+fn revert_and_undo_end_to_end() {
+    let p = paths("rv7");
+    let _c = Cleanup(p.clone());
+    let root = repo("7");
+    let script = format!(
+        "{}; printf 'one\\nTWO\\nthree\\n' > f.txt; {}; sleep 30",
+        hook("UserPromptSubmit"),
+        hook("Stop")
+    );
+    let id = pane_in(&p, &root, &script);
+    wait_for("done state", 15, || status(&p, &id)["state"] == "done");
+    let f = root.join("f.txt");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\nTWO\nthree\n");
+    let o = berth(
+        &p,
+        &[
+            "review", "revert", "--pane", &id, "--file", "f.txt", "--hunk", "1", "--check",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(0), "{o:?}");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\nTWO\nthree\n");
+    ok(berth(
+        &p,
+        &[
+            "review", "revert", "--pane", &id, "--file", "f.txt", "--hunk", "1",
+        ],
+    ));
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\ntwo\nthree\n");
+    assert_eq!(ls(&p, &id)["reverts"].as_array().unwrap().len(), 1);
+    ok(berth(&p, &["review", "undo", "--pane", &id]));
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\nTWO\nthree\n");
+    // 手改那一行之后再回滚：冲突、文件不变
+    std::fs::write(&f, "one\nUSER\nthree\n").unwrap();
+    let o = berth(
+        &p,
+        &[
+            "review", "revert", "--pane", &id, "--file", "f.txt", "--hunk", "1",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\nUSER\nthree\n");
+    // 没有这一块
+    let o = berth(
+        &p,
+        &[
+            "review", "revert", "--pane", &id, "--file", "f.txt", "--hunk", "9",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(4), "{o:?}");
+}
+
+#[test]
+fn annotate_ls_rm_resolve() {
+    let p = paths("rv8");
+    let _c = Cleanup(p.clone());
+    let root = repo("8");
+    let run = |args: &[&str]| {
+        Command::new(berth_exe())
+            .args(args)
+            .current_dir(&root)
+            .envs(envs(&p))
+            .env_remove("BERTH_PANE_ID")
+            .output()
+            .unwrap()
+    };
+    ok(run(&[
+        "review", "annotate", "--file", "f.txt", "--lines", "1-2", "--text", "两行",
+    ]));
+    let out = ok(run(&["review", "ls"]));
+    assert!(
+        out.contains("#1") && out.contains("f.txt:1-2") && out.contains("两行"),
+        "{out}"
+    );
+    ok(run(&["review", "resolve", "1"]));
+    let v: Value = serde_json::from_str(&ok(run(&["review", "ls", "--json"]))).unwrap();
+    assert_eq!(v["annotations"][0]["state"], "resolved");
+    ok(run(&["review", "resolve", "1", "--undo"]));
+    ok(run(&["review", "rm", "1"]));
+    assert_eq!(run(&["review", "rm", "1"]).status.code(), Some(4));
+    assert_eq!(
+        run(&["review", "annotate", "--file", "f.txt", "--text", "x"])
+            .status
+            .code(),
+        Some(2)
+    );
+}

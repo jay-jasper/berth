@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use term_proto::msg::{
     AttentionItem, FeedRequest, NotifyEvent, PaneState, RemoveAttention, RemoveFeed, RemovePane,
-    Resume, Snapshot, StateOp, StatePatch, state_op,
+    Resume, ReviewChanged, Snapshot, StateOp, StatePatch, state_op,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,6 +224,16 @@ impl State {
             }
         }
         Some(self.commit_ops(ops, Persist::None))
+    }
+
+    /// 某个工作区的批注 / 回滚变了（S3b）：一个补丁，不进快照。
+    pub fn review_changed(&mut self, root: &str) -> Change {
+        self.commit_ops(
+            vec![state_op::Op::ReviewChanged(ReviewChanged {
+                root: root.to_string(),
+            })],
+            Persist::None,
+        )
     }
 
     /// 「该通知」：一个补丁，不进快照（规格 5.7）。
