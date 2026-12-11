@@ -380,6 +380,29 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             follow,
         } => crate::inbox::list(paths, unread, json, follow),
         Cmd::Feed { action } => crate::feed::run(action, paths),
+        Cmd::Diff {
+            pane,
+            dir,
+            turn,
+            since_turn,
+            uncommitted,
+            base,
+            stat,
+            json,
+        } => crate::diff::diff(
+            crate::diff::DiffArgs {
+                pane,
+                dir,
+                turn,
+                since_turn,
+                uncommitted,
+                base,
+                stat,
+                json,
+            },
+            paths,
+        ),
+        Cmd::Turns { pane, dir, json } => crate::diff::turns(pane, dir, json, paths),
         Cmd::Notify { pane, title, body } => {
             let pane = pane
                 .or_else(|| std::env::var("BERTH_PANE_ID").ok())

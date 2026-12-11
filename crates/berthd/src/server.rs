@@ -77,6 +77,19 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     };
     let listener = options.create_tokio()?;
     let (tx, rx) = unbounded_channel();
+    // git 工作线程（S3a）与它的定期维护。
+    let git = crate::gitwork::spawn(paths.data_dir.clone(), tx.clone());
+    {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                if tx.send(crate::daemon::ToDaemon::GitMaintain).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     // agent 包装脚本与 shell 集成：每次启动按当前的 berth CLI 位置重新生成（内容相同不重写）。
     let integration = match crate::shims::locate_cli() {
         Some(cli) => match crate::shims::install(&paths.data_dir, &cli) {
@@ -108,6 +121,9 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         conn_kinds: HashMap::new(),
         focus: HashMap::new(),
         feeds: Default::default(),
+        git,
+        hook_waits: HashMap::new(),
+        next_wait: 1,
         // 测试用：`BERTH_FEED_TIMEOUT_MS` 缩短 Feed 的超时。
         feed_timeout: std::env::var("BERTH_FEED_TIMEOUT_MS")
             .ok()

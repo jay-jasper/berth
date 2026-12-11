@@ -66,6 +66,43 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
 
 /// 本地 socket 对端进程的 pid。macOS 上 interprocess 的 `peer_creds` 不给 pid（xucred 里没有），
 /// 用 `LOCAL_PEERPID`；Linux 用 `SO_PEERCRED`。
+/// 进程的当前目录（取不到为 None）。回合的工作区根用它（S3a 规格 5.4）。
+#[cfg(target_os = "linux")]
+pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: 缓冲区大小如实传入；只读进程信息。
+    let n = unsafe {
+        libc::proc_pidinfo(
+            libc::pid_t::try_from(pid).ok()?,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if n != size {
+        return None;
+    }
+    // SAFETY: 调用成功，结构已填好。
+    let info = unsafe { info.assume_init() };
+    // SAFETY: vip_path 是以 NUL 结尾的 C 字符串缓冲区（MAXPATHLEN 字节）。
+    let path = unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast()) };
+    let bytes = path.to_bytes();
+    (!bytes.is_empty()).then(|| std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn cwd_of(_pid: u32) -> Option<std::path::PathBuf> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 pub fn peer_pid_fd(fd: std::os::fd::BorrowedFd<'_>) -> Option<u32> {
     use std::os::fd::AsRawFd;
@@ -138,6 +175,17 @@ mod tests {
             parent_pid(std::process::id()),
             Some(std::os::unix::process::parent_id())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cwd_of_self() {
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(
+            cwd_of(std::process::id()).unwrap().canonicalize().unwrap(),
+            here
+        );
+        assert_eq!(cwd_of(u32::MAX - 7), None);
     }
 
     #[cfg(windows)]

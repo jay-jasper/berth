@@ -3,6 +3,7 @@
 mod attach;
 mod cli;
 mod commands;
+mod diff;
 mod feed;
 mod hook;
 mod inbox;
