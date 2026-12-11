@@ -21,11 +21,13 @@ use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShellHost};
 use berth_shell::keys::{Chord, KeyCode, KeyInput, Mods, ShortcutId, ShortcutStyle, ShortcutTable};
 use berth_shell::layout::{Layout, LayoutTree};
 use berth_shell::nsh::{
-    NshShellHost, SidebarAction, open_new_pane_popover, post_ui, set_sidebar, set_sidebar_handler,
+    NshShellHost, SidebarAction, close_review_window, open_new_pane_popover, open_review_window,
+    post_ui, raise_review_window, set_review, set_review_handler, set_sidebar, set_sidebar_handler,
     set_status, set_window_closed_handler,
 };
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::model::{AppModel, ConnState, Effect, Event, ScreenFrameIn, WindowId};
+use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{ClosePane, CommandEnvelope, Snapshot, StopDaemon, command_envelope};
@@ -109,6 +111,10 @@ pub struct App {
     canvases: RefCell<HashMap<WindowId, CanvasState>>,
     /// 收件箱面板打开着的窗口（S2b）。
     inbox_open: RefCell<std::collections::HashSet<WindowId>>,
+    /// 打开着的审查窗口（S3b）：外壳的 handle → 模型。
+    reviews: RefCell<HashMap<u32, ReviewModel>>,
+    /// 冒烟：审查窗口收到过回复。
+    smoke_review_seen: Cell<bool>,
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
@@ -162,12 +168,16 @@ impl App {
                 *self.snapshot.borrow_mut() = Some(snapshot.clone());
                 let empty = snapshot.panes.is_empty();
                 self.apply(Event::Connected(snapshot));
+                // 断线期间的 ReviewChanged 收不到：重连后每个审查窗口重新拉取。
+                self.review_all(|| ReviewInput::Reconnected);
                 if self.smoke && !self.smoke_created.replace(true) {
                     if empty {
                         self.new_pane(MAIN);
                     }
                     // 冒烟也开第二个窗口：两个窗口都画出 pane 才算通过（多窗口在三平台 CI 上验证）。
                     self.new_window();
+                    // 再为第一个 pane 开一个审查窗口（没有画布的窗口在三平台上能开、能拿到数据）。
+                    self.smoke_review(Instant::now() + std::time::Duration::from_secs(5));
                 }
             }
             ConnMsg::Event(ev) => {
@@ -178,6 +188,14 @@ impl App {
                 }
                 if let Event::Screen(frame) = &ev {
                     self.screen_arrived(frame);
+                }
+                if let Event::Patch(p) = &ev {
+                    for op in &p.ops {
+                        if let Some(term_proto::msg::state_op::Op::ReviewChanged(c)) = &op.op {
+                            let root = c.root.clone();
+                            self.review_all(move || ReviewInput::Changed { root: root.clone() });
+                        }
+                    }
                 }
                 self.apply(ev);
             }
@@ -334,8 +352,7 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
-            // 审查窗口在下一个提交接上。
-            SidebarAction::Review(_) => {}
+            SidebarAction::Review(pane) => self.open_review(pane),
             SidebarAction::New => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
@@ -385,6 +402,88 @@ impl App {
                 self.focus_canvas(w);
             }
         }
+    }
+
+    /// 打开 `pane` 的审查窗口；已经开着就提到前面。
+    fn open_review(self: &Rc<App>, pane: String) {
+        let existing = self
+            .reviews
+            .borrow()
+            .iter()
+            .find(|(_, m)| m.pane() == pane)
+            .map(|(h, _)| *h);
+        if let Some(h) = existing {
+            raise_review_window(WindowHandle(h));
+            return;
+        }
+        let name = self
+            .model
+            .borrow()
+            .panes()
+            .iter()
+            .find(|p| p.id == pane)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let h = open_review_window(crate::review::title(&pane, &name));
+        self.reviews
+            .borrow_mut()
+            .insert(h.0, ReviewModel::new(pane));
+        self.review_input(h.0, ReviewInput::Open);
+    }
+
+    /// 把一个输入交给审查窗口 `h` 的模型，落地它的输出（窗口已关就什么也不做）。
+    fn review_input(self: &Rc<App>, h: u32, input: ReviewInput) {
+        let is_reply = matches!(input, ReviewInput::Reply { .. });
+        let outputs = {
+            let mut reviews = self.reviews.borrow_mut();
+            let Some(m) = reviews.get_mut(&h) else {
+                return;
+            };
+            m.handle(input)
+        };
+        if is_reply && self.smoke && !self.smoke_review_seen.replace(true) {
+            println!("berth: smoke review reply");
+        }
+        let mut render = false;
+        for o in outputs {
+            match o {
+                ReviewOutput::Request { req_id, req } => {
+                    crate::review::spawn_request(self.paths.clone(), req, move |result| {
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.review_input(h, ReviewInput::Reply { req_id, result }));
+                        }));
+                    });
+                }
+                ReviewOutput::Render => render = true,
+            }
+        }
+        if render && let Some(m) = self.reviews.borrow().get(&h) {
+            set_review(WindowHandle(h), crate::review::to_page(&m.page()));
+        }
+    }
+
+    /// 每个审查窗口都收到一个输入。
+    fn review_all(self: &Rc<App>, input: impl Fn() -> ReviewInput) {
+        let handles: Vec<u32> = self.reviews.borrow().keys().copied().collect();
+        for h in handles {
+            self.review_input(h, input());
+        }
+    }
+
+    /// 冒烟：等到有 pane 就为第一个开审查窗口（最多等到 `deadline`）。
+    fn smoke_review(self: &Rc<App>, deadline: Instant) {
+        let first = self.model.borrow().panes().first().map(|p| p.id.clone());
+        if let Some(pane) = first {
+            self.open_review(pane);
+            return;
+        }
+        if Instant::now() >= deadline {
+            return;
+        }
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            post_ui(Box::new(move || with_app(|a| a.smoke_review(deadline))));
+        });
     }
 
     /// 弹层关掉后把键盘焦点还给这个窗口的终端画布（下一轮：外壳可能正借着注册表）。
@@ -462,6 +561,10 @@ impl App {
     /// 再停掉 daemon（冒烟的 daemon 与持有进程不该留下）。
     fn smoke_cleanup(self: &Rc<App>) {
         self.shutting_down.set(true);
+        let reviews: Vec<u32> = self.reviews.borrow_mut().drain().map(|(h, _)| h).collect();
+        for h in reviews {
+            close_review_window(WindowHandle(h));
+        }
         self.send_smoke(true);
         self.smoke_wait(Instant::now() + std::time::Duration::from_secs(3));
     }
@@ -849,6 +952,8 @@ pub fn setup(shell: &NshShellHost) {
         snapshot: RefCell::new(None),
         canvases: RefCell::new(HashMap::new()),
         inbox_open: RefCell::new(std::collections::HashSet::new()),
+        reviews: RefCell::new(HashMap::new()),
+        smoke_review_seen: Cell::new(false),
         current: Cell::new(MAIN),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
@@ -897,7 +1002,17 @@ pub fn setup(shell: &NshShellHost) {
     }));
     set_window_closed_handler(Box::new(|h| {
         post_ui(Box::new(move || {
-            with_app(|a| a.window_closed(window_of(h)))
+            with_app(|a| {
+                // 审查窗口：丢掉它的模型（批注在 daemon 里）；否则是带画布的窗口。
+                if a.reviews.borrow_mut().remove(&h.0).is_none() {
+                    a.window_closed(window_of(h));
+                }
+            })
+        }));
+    }));
+    set_review_handler(Box::new(|h, action| {
+        post_ui(Box::new(move || {
+            with_app(|a| a.review_input(h.0, crate::review::to_input(action)));
         }));
     }));
 
