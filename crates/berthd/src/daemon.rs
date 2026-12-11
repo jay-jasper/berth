@@ -733,8 +733,10 @@ impl Daemon {
     }
 
     fn git_job(&self, job: crate::gitwork::GitJob) {
-        // 线程没了（不该发生）就当回合功能不可用。
-        let _ = self.git.send(job);
+        // 线程没了（不该发生）：等这个任务的人马上得到答复，不干等（审查 I3）。
+        if let Err(e) = self.git.send(job) {
+            crate::gitwork::answer_failure(&e.0.reply_to(), &self.tx, "git 线程不在了");
+        }
     }
 
     /// pane 里 agent 所在的目录：hook 载荷里的 `cwd`，否则根进程的当前目录，否则创建时的 cwd。
@@ -1648,6 +1650,7 @@ impl Daemon {
                             dir,
                             base,
                             stat_only: d.stat_only,
+                            explicit_dir: !d.dir.is_empty(),
                         });
                         return;
                     }
@@ -1666,6 +1669,7 @@ impl Daemon {
                         req_id: req.req_id,
                         pane,
                         dir,
+                        explicit_dir: !t.dir.is_empty(),
                     });
                     return;
                 }

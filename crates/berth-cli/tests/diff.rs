@@ -239,3 +239,33 @@ fn daemon_restart_keeps_turns() {
     assert_eq!(t.len(), 1, "{t:?}");
     assert_eq!(t[0]["open"], false);
 }
+
+#[test]
+fn uncommitted_inside_a_pane_uses_the_current_directory() {
+    // 审查 I1：pane 里有 BERTH_PANE_ID，但 --uncommitted 看的是当前目录的仓库。
+    let p = paths("df6");
+    let _c = Cleanup(p.clone());
+    let a = repo("6a");
+    let b = repo("6b");
+    let id = pane_in(&p, &a, &one_turn_script(""));
+    wait_closed_turn(&p, &id, 15);
+    std::fs::write(b.join("in-b.txt"), "b\n").unwrap();
+    let o = Command::new(berth_exe())
+        .args(["diff", "--uncommitted", "--stat"])
+        .current_dir(&b)
+        .envs(envs(&p))
+        .env("BERTH_PANE_ID", &id)
+        .output()
+        .unwrap();
+    let out = ok(o);
+    assert!(out.contains("in-b.txt") && !out.contains("f.txt"), "{out}");
+    // 相对的 --dir 按命令行的当前目录解析
+    let o = Command::new(berth_exe())
+        .args(["diff", "--uncommitted", "--stat", "--dir", "."])
+        .current_dir(&b)
+        .envs(envs(&p))
+        .env_remove("BERTH_PANE_ID")
+        .output()
+        .unwrap();
+    assert!(ok(o).contains("in-b.txt"));
+}

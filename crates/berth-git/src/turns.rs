@@ -28,6 +28,9 @@ pub struct TurnMeta {
     pub low_precision: bool,
     /// 没等到结束信号，被下一轮的开始收尾。
     pub interrupted: bool,
+    /// 这一轮改动的文件数（结束时记下；旧记录没有）。
+    #[serde(default)]
+    pub files_changed: Option<u32>,
 }
 
 /// 一个回合：基准快照与（结束后的）结束快照。

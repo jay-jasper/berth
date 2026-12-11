@@ -43,12 +43,15 @@ pub(crate) enum GitJob {
         dir: PathBuf,
         base: Base,
         stat_only: bool,
+        /// `dir` 是用户明确给的（`--dir`）：回合也在那里找，不用 pane 记住的工作区。
+        explicit_dir: bool,
     },
     Turns {
         conn: u64,
         req_id: u64,
         pane: String,
         dir: PathBuf,
+        explicit_dir: bool,
     },
     Forget {
         pane: String,
@@ -57,6 +60,64 @@ pub(crate) enum GitJob {
         alive: Vec<String>,
         now_ms: u64,
     },
+}
+
+/// 一个任务完成（或崩了）之后要通知谁。
+pub(crate) enum ReplyTo {
+    /// 等这次快照的 hook。
+    Hook(u64),
+    Request {
+        conn: u64,
+        req_id: u64,
+    },
+    Nobody,
+}
+
+impl GitJob {
+    pub(crate) fn reply_to(&self) -> ReplyTo {
+        match self {
+            GitJob::Begin { token: Some(t), .. } | GitJob::End { token: Some(t), .. } => {
+                ReplyTo::Hook(*t)
+            }
+            GitJob::Diff { conn, req_id, .. } | GitJob::Turns { conn, req_id, .. } => {
+                ReplyTo::Request {
+                    conn: *conn,
+                    req_id: *req_id,
+                }
+            }
+            _ => ReplyTo::Nobody,
+        }
+    }
+}
+
+/// 任务没能给出答复时（崩了、线程没了）替它答：hook 放行，请求回一个错误。
+pub(crate) fn answer_failure(reply: &ReplyTo, tx: &UnboundedSender<ToDaemon>, why: &str) {
+    match reply {
+        ReplyTo::Hook(token) => {
+            let _ = tx.send(ToDaemon::GitDone { token: *token });
+        }
+        ReplyTo::Request { conn, req_id } => {
+            let _ = tx.send(ToDaemon::GitReply {
+                conn: *conn,
+                req_id: *req_id,
+                resp: response::Resp::Error(Rejected {
+                    cmd_id: *req_id,
+                    reason: Reason::Internal as i32,
+                    message: why.to_string(),
+                    epoch: 0,
+                }),
+            });
+        }
+        ReplyTo::Nobody => {}
+    }
+}
+
+/// 跑一个任务；它崩了就替它答复，线程继续（审查 I3）。
+fn guarded(reply: &ReplyTo, tx: &UnboundedSender<ToDaemon>, f: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err() {
+        log::error!("git job panicked");
+        answer_failure(reply, tx, "git 任务出错了");
+    }
 }
 
 fn rejected(req_id: u64, e: &TurnsError) -> response::Resp {
@@ -83,7 +144,8 @@ pub(crate) fn spawn(data_dir: PathBuf, tx: UnboundedSender<ToDaemon>) -> Sender<
             // 在这个线程上找 git（可能要起一个进程）。
             let mut engine = Engine::new(data_dir);
             for job in rx {
-                run(&mut engine, job, &tx);
+                let reply = job.reply_to();
+                guarded(&reply, &tx, || run(&mut engine, job, &tx));
             }
         })
         .expect("spawn git thread");
@@ -137,8 +199,14 @@ fn run(engine: &mut Engine, job: GitJob, tx: &UnboundedSender<ToDaemon>) {
             dir,
             base,
             stat_only,
+            explicit_dir,
         } => {
-            let resp = match engine.diff(pane.as_deref(), &dir, &base, stat_only) {
+            let result = if explicit_dir {
+                engine.diff_in(pane.as_deref(), &dir, &base, stat_only)
+            } else {
+                engine.diff(pane.as_deref(), &dir, &base, stat_only)
+            };
+            let resp = match result {
                 Ok(reply) => response::Resp::Diff(reply),
                 Err(e) => rejected(req_id, &e),
             };
@@ -149,8 +217,14 @@ fn run(engine: &mut Engine, job: GitJob, tx: &UnboundedSender<ToDaemon>) {
             req_id,
             pane,
             dir,
+            explicit_dir,
         } => {
-            let resp = match engine.turns(&pane, &dir) {
+            let result = if explicit_dir {
+                engine.turns_in(&pane, &dir)
+            } else {
+                engine.turns(&pane, &dir)
+            };
+            let resp = match result {
                 Ok(turns) => response::Resp::Turns(TurnsReply { turns }),
                 Err(e) => rejected(req_id, &e),
             };
@@ -158,5 +232,39 @@ fn run(engine: &mut Engine, job: GitJob, tx: &UnboundedSender<ToDaemon>) {
         }
         GitJob::Forget { pane } => engine.forget_pane(&pane),
         GitJob::Maintain { alive, now_ms } => engine.maintain(&alive, now_ms),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn a_panicking_job_still_answers() {
+        // 审查 I3：任务崩了也要给等着的人一个答复，线程继续干活。
+        let (tx, mut rx) = unbounded_channel();
+        guarded(&ReplyTo::Request { conn: 7, req_id: 9 }, &tx, || {
+            panic!("boom")
+        });
+        match rx.try_recv().unwrap() {
+            ToDaemon::GitReply { conn, req_id, resp } => {
+                assert_eq!((conn, req_id), (7, 9));
+                assert!(
+                    matches!(resp, response::Resp::Error(r) if r.reason == Reason::Internal as i32)
+                );
+            }
+            _ => panic!("expected a reply"),
+        }
+        guarded(&ReplyTo::Hook(3), &tx, || panic!("boom"));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            ToDaemon::GitDone { token: 3 }
+        ));
+        guarded(&ReplyTo::Nobody, &tx, || panic!("boom"));
+        assert!(rx.try_recv().is_err());
+        // 正常的任务不多发东西
+        guarded(&ReplyTo::Hook(4), &tx, || {});
+        assert!(rx.try_recv().is_err());
     }
 }

@@ -126,6 +126,10 @@ impl Engine {
     /// `dir` 所在工作区的影子仓库。
     fn shadow(&mut self, dir: &Path) -> Result<Shadow, TurnsError> {
         let git = self.git.clone().map_err(TurnsError::Unavailable)?;
+        // 相对路径或空路径会按 daemon 自己的当前目录解析：不接受（审查 I5）。
+        if !dir.is_absolute() {
+            return Err(TurnsError::NotARepo);
+        }
         let wt = locate(&git, dir)?;
         if let Some(o) = self.opened.get(&wt.root) {
             return Ok(o.shadow.clone());
@@ -163,6 +167,21 @@ impl Engine {
         now_ms: u64,
     ) -> Result<Turn, TurnsError> {
         let s = self.shadow(dir)?;
+        // 回合开着时 agent 换了仓库：先把旧仓库里开着的那一轮收尾，否则它永远开着（审查 I2）。
+        if let Some(old) = self.roots.get(pane).cloned()
+            && old != s.worktree().root
+            && let Ok(prev) = self.shadow(&old)
+            && let Ok(list) = prev.turns(Some(pane))
+            && let Some(open) = list.iter().rev().find(|t| t.head.is_none())
+        {
+            let mut m = open.meta.clone();
+            m.ended_ms = Some(now_ms);
+            m.interrupted = true;
+            m.low_precision |= self.late.remove(pane);
+            if let Ok(done) = prev.end_turn(&m) {
+                let _ = Engine::seal(&prev, m, done);
+            }
+        }
         self.remember(pane, &s);
         let turns = s.turns(Some(pane))?;
         let next = turns.iter().map(|t| t.meta.n).max().unwrap_or(0) + 1;
@@ -175,6 +194,7 @@ impl Engine {
             ended_ms: None,
             low_precision: false,
             interrupted: false,
+            files_changed: None,
         };
         let new = s.begin_turn(&meta)?;
         let was_late = self.late.remove(pane);
@@ -183,7 +203,8 @@ impl Engine {
             m.ended_ms = Some(now_ms);
             m.interrupted = true;
             m.low_precision |= was_late;
-            s.end_turn_at(&m, &new.base)?;
+            let done = s.end_turn_at(&m, &new.base)?;
+            Engine::seal(&s, m, done)?;
         }
         Ok(new)
     }
@@ -205,8 +226,19 @@ impl Engine {
         m.ended_ms = Some(now_ms);
         m.low_precision |= late | self.late.remove(pane);
         let done = s.end_turn(&m)?;
+        let done = Engine::seal(&s, m, done)?;
         s.prune(pane, KEEP_TURNS)?;
         Ok(Some(done))
+    }
+
+    /// 把这一轮改动的文件数记进它的结束快照（同一个 tree 的新 commit）：列回合时不用逐轮再算。
+    fn seal(s: &Shadow, mut meta: TurnMeta, done: Turn) -> Result<Turn, TurnsError> {
+        let Some(head) = done.head.clone() else {
+            return Ok(done);
+        };
+        let d = s.diff(&done.base, &head, &Engine::exclude(&done.uncaptured), true)?;
+        meta.files_changed = Some(u32::try_from(d.files.len()).unwrap_or(u32::MAX));
+        Ok(s.end_turn_at(&meta, &head)?)
     }
 
     /// 只有「完成」信号的 agent（Codex）：这次完成算一轮结束，基准是上一轮的结束快照。
@@ -230,6 +262,7 @@ impl Engine {
             ended_ms: Some(now_ms),
             low_precision: true,
             interrupted: false,
+            files_changed: None,
         };
         let prev = turns.iter().rev().find_map(|t| {
             t.head
@@ -245,6 +278,7 @@ impl Engine {
         meta.started_ms = prev_end;
         s.begin_turn_at(&meta, &prev_head)?;
         let done = s.end_turn(&meta)?;
+        let done = Engine::seal(&s, meta, done)?;
         s.prune(pane, KEEP_TURNS)?;
         Ok(Some(done))
     }
@@ -263,17 +297,29 @@ impl Engine {
         list.iter().map(|u| u.path.clone()).collect()
     }
 
-    /// 一个 pane 的回合（不含第 0 轮）。
+    /// 一个 pane 的回合（不含第 0 轮），在它记住的工作区里找（没记住才按 `dir`）。
     pub fn turns(&mut self, pane: &str, dir: &Path) -> Result<Vec<TurnInfo>, TurnsError> {
         let s = self.shadow_of(pane, dir)?;
+        Engine::list(&s, pane)
+    }
+
+    /// 同上，但明确在 `dir` 的仓库里找（`--dir`）。
+    pub fn turns_in(&mut self, pane: &str, dir: &Path) -> Result<Vec<TurnInfo>, TurnsError> {
+        let s = self.shadow(dir)?;
+        Engine::list(&s, pane)
+    }
+
+    fn list(s: &Shadow, pane: &str) -> Result<Vec<TurnInfo>, TurnsError> {
         let all = s.turns(None)?;
         let mut out = Vec::new();
         for t in all.iter().filter(|t| t.meta.pane == pane && t.meta.n > 0) {
-            let files_changed = match &t.head {
-                Some(head) => s
+            // 结束时记下的数；旧记录没有才现算。
+            let files_changed = match (t.meta.files_changed, &t.head) {
+                (Some(n), _) => n,
+                (None, Some(head)) => s
                     .diff(&t.base, head, &Engine::exclude(&t.uncaptured), true)
                     .map_or(0, |d| u32::try_from(d.files.len()).unwrap_or(u32::MAX)),
-                None => 0,
+                (None, None) => 0,
             };
             out.push(TurnInfo {
                 n: t.meta.n,
@@ -292,6 +338,7 @@ impl Engine {
     }
 
     /// 按基准算 diff（规格 5.5）。`pane` 为 None 时只支持未提交与相对分支。
+    /// 回合类的基准在 pane 记住的工作区里找；未提交 / 相对分支总是看 `dir` 的仓库。
     pub fn diff(
         &mut self,
         pane: Option<&str>,
@@ -299,9 +346,33 @@ impl Engine {
         base: &Base,
         stat_only: bool,
     ) -> Result<DiffReply, TurnsError> {
+        self.diff_impl(pane, dir, base, stat_only, false)
+    }
+
+    /// 同上，但回合类的基准也明确在 `dir` 的仓库里找（`--dir`）。
+    pub fn diff_in(
+        &mut self,
+        pane: Option<&str>,
+        dir: &Path,
+        base: &Base,
+        stat_only: bool,
+    ) -> Result<DiffReply, TurnsError> {
+        self.diff_impl(pane, dir, base, stat_only, true)
+    }
+
+    fn diff_impl(
+        &mut self,
+        pane: Option<&str>,
+        dir: &Path,
+        base: &Base,
+        stat_only: bool,
+        explicit_dir: bool,
+    ) -> Result<DiffReply, TurnsError> {
+        let turn_based = !matches!(base, Base::Uncommitted | Base::Ref(_));
         let s = match pane {
-            Some(p) => self.shadow_of(p, dir)?,
-            None => self.shadow(dir)?,
+            Some(p) if turn_based && !explicit_dir => self.shadow_of(p, dir)?,
+            None if turn_based => return Err(TurnsError::NeedPane),
+            _ => self.shadow(dir)?,
         };
         let mut reply = DiffReply::default();
         // (基准, 结束, 两端没捕获的路径, 要检查完整性的 commit)
