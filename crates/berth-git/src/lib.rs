@@ -3,12 +3,15 @@
 
 mod cmd;
 mod diff;
+mod hunk;
 mod shadow;
 mod snapshot;
 mod turns;
+mod worktree;
 
 pub use cmd::{Git, GitError, MIN_VERSION};
 pub use diff::{Diff, EMPTY_TREE, FileDiff, FileStatus, MAX_PATCH};
+pub use hunk::{FilePatch, Hunk, PatchKind, parse_file_patch, single_hunk_patch};
 pub use shadow::{Shadow, Worktree, locate};
 pub use snapshot::{MAX_FILE, Reason, SECRET_PATTERNS, Snapshot, Uncaptured};
 pub use turns::{KEEP_TURNS, Turn, TurnMeta, overlapping};
