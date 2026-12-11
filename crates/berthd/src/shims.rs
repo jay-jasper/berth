@@ -433,7 +433,8 @@ mod tests {
             ("BERTH_BASH_LOGIN".into(), "1".into()),
             ("ZDOTDIR".into(), it.zsh_dir.clone().into_os_string()),
         ];
-        rewrite(&["/bin/zsh".into()], &mut env, &it);
+        // 按 Unix 的规则（分隔符 `:`）测，任何平台上都一样。
+        rewrite_for(&["/bin/zsh".into()], &mut env, &it, false);
         assert_eq!(
             get(&env, "PATH").unwrap().to_string_lossy(),
             format!("{shim}:/usr/bin")
