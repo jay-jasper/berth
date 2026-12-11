@@ -1,4 +1,6 @@
 //! 收件箱：daemon 接线、`berth notify`、`berth inbox`（S2b 计划 1 Task 3、4）。
+// 大部分用例只在 Unix 上跑（pane 里是 sh 脚本）：其他平台上辅助函数没人用。
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 mod common;
 
 use std::time::{Duration, Instant};
