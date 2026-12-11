@@ -39,6 +39,40 @@ pub enum Cmd {
         #[arg(long)]
         wait: bool,
     },
+    /// 看改动：默认是最近一轮期间工作区的变化（S3a）
+    Diff {
+        #[arg(long)]
+        pane: Option<String>,
+        /// 在这个目录的仓库里找（pane 已关闭、或不经 pane 时）
+        #[arg(long)]
+        dir: Option<String>,
+        /// 第 N 轮
+        #[arg(long)]
+        turn: Option<u64>,
+        /// 从第 N 轮开始到现在
+        #[arg(long)]
+        since_turn: Option<u64>,
+        /// 仓库 HEAD 对比当前工作区
+        #[arg(long)]
+        uncommitted: bool,
+        /// 与这个分支 / 提交的 merge-base 对比当前工作区
+        #[arg(long)]
+        base: Option<String>,
+        /// 只列文件与增删行数
+        #[arg(long)]
+        stat: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 列出一个 pane 的回合
+    Turns {
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Feed：列出与回答 agent 的权限、计划、提问请求
     Feed {
         #[command(subcommand)]

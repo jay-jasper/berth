@@ -313,7 +313,7 @@ impl Engine {
                     let mine = || all.iter().filter(|t| t.meta.pane == pane && t.meta.n > 0);
                     let turn = match base {
                         Base::Turn(n) | Base::SinceTurn(n) => mine().find(|t| t.meta.n == *n),
-                        _ => mine().last(),
+                        _ => mine().next_back(),
                     }
                     .ok_or(TurnsError::NoSuchTurn)?;
                     reply.turn = turn.meta.n;

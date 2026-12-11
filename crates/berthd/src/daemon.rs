@@ -60,6 +60,22 @@ pub enum ToDaemon {
     FeedExpire {
         id: u64,
     },
+    /// 回合边界的快照拍完了（S3a）：回复等着的 hook。
+    GitDone {
+        token: u64,
+    },
+    /// 等快照的时间到了：先回复 hook。
+    GitWait {
+        token: u64,
+    },
+    /// git 线程算好的 diff / 回合列表。
+    GitReply {
+        conn: u64,
+        req_id: u64,
+        resp: response::Resp,
+    },
+    /// 定期维护影子仓库。
+    GitMaintain,
     /// 断线后的重连结果。
     Reconnected {
         id: String,
@@ -165,6 +181,11 @@ pub(crate) struct Daemon {
     /// 挂起的 Feed 请求（S2b）与超时。
     pub(crate) feeds: crate::feed::Feeds,
     pub(crate) feed_timeout: Duration,
+    /// git 工作线程（S3a）。
+    pub(crate) git: std::sync::mpsc::Sender<crate::gitwork::GitJob>,
+    /// 等回合快照的 hook：token → (连接, 命令 id, 要写回的输出, pane, 是不是一轮的开始)。
+    pub(crate) hook_waits: HashMap<u64, (u64, u64, String, String, bool)>,
+    pub(crate) next_wait: u64,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
 }
@@ -400,6 +421,9 @@ impl Daemon {
         self.inbox_commit(gone);
         let feeds = self.feeds.take_pane(id);
         self.feed_close(feeds, "withdrawn");
+        self.git_job(crate::gitwork::GitJob::Forget {
+            pane: id.to_string(),
+        });
     }
 
     /// 回答方在发出请求的 pane 里，或在一个正接着 agent 的 pane 里：拒绝（理由）。
@@ -566,6 +590,22 @@ impl Daemon {
                     self.feed_close(vec![p], "timeout");
                 }
             }
+            ToDaemon::GitDone { token } => self.hook_release(token, false),
+            ToDaemon::GitWait { token } => self.hook_release(token, true),
+            ToDaemon::GitReply { conn, req_id, resp } => self.send(
+                conn,
+                Frame::Response(Response {
+                    req_id,
+                    resp: Some(resp),
+                }),
+            ),
+            ToDaemon::GitMaintain => {
+                let alive: Vec<String> = self.panes.keys().cloned().collect();
+                self.git_job(crate::gitwork::GitJob::Maintain {
+                    alive,
+                    now_ms: now_unix_ms(),
+                });
+            }
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
             ToDaemon::HolderStarted { id } => {
                 if let Some(rec) = self.pending_recs.get(&id).cloned() {
@@ -688,7 +728,113 @@ impl Daemon {
         if h.wait && h.agent == "claude" {
             return self.feed_open(conn, cmd_id, &id, h);
         }
-        Some(crate::agent::hook_output(&h.agent, &h.event, &id))
+        let output = crate::agent::hook_output(&h.agent, &h.event, &id);
+        self.turn_boundary(conn, cmd_id, &id, h, output)
+    }
+
+    fn git_job(&self, job: crate::gitwork::GitJob) {
+        // 线程没了（不该发生）就当回合功能不可用。
+        let _ = self.git.send(job);
+    }
+
+    /// pane 里 agent 所在的目录：hook 载荷里的 `cwd`，否则根进程的当前目录，否则创建时的 cwd。
+    fn pane_dir(&self, id: &str, payload: Option<&str>) -> PathBuf {
+        payload
+            .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
+            .and_then(|v| v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from))
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                self.panes
+                    .get(id)
+                    .and_then(|rt| rt.root_pid)
+                    .and_then(crate::procs::cwd_of)
+            })
+            .or_else(|| self.state.pane(id).map(|r| PathBuf::from(&r.cwd)))
+            .unwrap_or_default()
+    }
+
+    /// 回合边界（S3a 规格 5.4）：一轮开始 / 结束时让 git 线程拍快照。开始与结束的 hook 等快照拍完
+    /// 再回复（最多 `SNAPSHOT_WAIT`）：返回 None；其他事件立即回复。
+    fn turn_boundary(
+        &mut self,
+        conn: u64,
+        cmd_id: u64,
+        id: &str,
+        h: &Hook,
+        output: String,
+    ) -> Option<String> {
+        use crate::gitwork::GitJob;
+        let begin = match (h.agent.as_str(), h.event.as_str()) {
+            ("claude", "UserPromptSubmit") => true,
+            ("claude", "Stop" | "StopFailure") => false,
+            ("claude", "SessionEnd") => {
+                self.git_job(GitJob::End {
+                    pane: id.to_string(),
+                    dir: self.pane_dir(id, Some(&h.payload)),
+                    now_ms: now_unix_ms(),
+                    token: None,
+                });
+                return Some(output);
+            }
+            ("codex", "notify") => {
+                let done = serde_json::from_str::<serde_json::Value>(&h.payload)
+                    .ok()
+                    .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_owned))
+                    .is_some_and(|t| t == "agent-turn-complete");
+                if done {
+                    self.git_job(GitJob::Complete {
+                        pane: id.to_string(),
+                        agent: h.agent.clone(),
+                        dir: self.pane_dir(id, Some(&h.payload)),
+                        now_ms: now_unix_ms(),
+                    });
+                }
+                return Some(output);
+            }
+            _ => return Some(output),
+        };
+        let token = self.next_wait;
+        self.next_wait += 1;
+        self.hook_waits
+            .insert(token, (conn, cmd_id, output, id.to_string(), begin));
+        let dir = self.pane_dir(id, Some(&h.payload));
+        let (pane, now_ms) = (id.to_string(), now_unix_ms());
+        self.git_job(if begin {
+            GitJob::Begin {
+                pane,
+                agent: h.agent.clone(),
+                dir,
+                now_ms,
+                token: Some(token),
+            }
+        } else {
+            GitJob::End {
+                pane,
+                dir,
+                now_ms,
+                token: Some(token),
+            }
+        });
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(crate::turns::SNAPSHOT_WAIT).await;
+            let _ = tx.send(ToDaemon::GitWait { token });
+        });
+        None
+    }
+
+    /// 回复一个等快照的 hook（快照拍完，或等的时间到了：先到者）。
+    fn hook_release(&mut self, token: u64, timed_out: bool) {
+        let Some((conn, cmd_id, output, pane, begin)) = self.hook_waits.remove(&token) else {
+            return;
+        };
+        // 基准没赶上：agent 已经继续了，这一轮标精度低。
+        if timed_out && begin {
+            self.git_job(crate::gitwork::GitJob::MarkLate { pane });
+        }
+        if self.conns.contains_key(&conn) {
+            self.ack_with(conn, cmd_id, String::new(), output);
+        }
     }
 
     /// `--wait` 的 hook：能建 Feed 请求就挂起（None），否则立即「无决定」。
@@ -1262,6 +1408,13 @@ impl Daemon {
                     term.term.drop_transient_status();
                 }
                 self.agent_signal(id, AgentInput::Exited);
+                // 开着的回合按当时的工作区收尾（S3a）。
+                self.git_job(crate::gitwork::GitJob::End {
+                    pane: id.to_string(),
+                    dir: self.pane_dir(id, None),
+                    now_ms: now_unix_ms(),
+                    token: None,
+                });
                 let Some(rt) = self.panes.get_mut(id) else {
                     return;
                 };
@@ -1476,15 +1629,65 @@ impl Daemon {
                     epoch: self.state.epoch(),
                 }),
             },
-            // S3a 计划 2 Task 3 接上。
-            Some(request::Req::Diff(_) | request::Req::Turns(_)) | None => {
-                response::Resp::Error(Rejected {
-                    cmd_id: req.req_id,
-                    reason: Reason::Unsupported as i32,
-                    message: "unknown request".into(),
-                    epoch: self.state.epoch(),
-                })
+            Some(request::Req::Diff(d)) => {
+                use crate::turns::Base;
+                use diff_request::Base as B;
+                let base = match d.base {
+                    Some(B::Turn(n)) => Base::Turn(n),
+                    Some(B::SinceTurn(n)) => Base::SinceTurn(n),
+                    Some(B::Uncommitted(_)) => Base::Uncommitted,
+                    Some(B::Reference(r)) => Base::Ref(r),
+                    Some(B::LatestTurn(_)) | None => Base::LatestTurn,
+                };
+                match self.git_target(&d.pane, &d.dir) {
+                    Ok((pane, dir)) => {
+                        self.git_job(crate::gitwork::GitJob::Diff {
+                            conn,
+                            req_id: req.req_id,
+                            pane,
+                            dir,
+                            base,
+                            stat_only: d.stat_only,
+                        });
+                        return;
+                    }
+                    Err((reason, message)) => response::Resp::Error(Rejected {
+                        cmd_id: req.req_id,
+                        reason: reason as i32,
+                        message,
+                        epoch: self.state.epoch(),
+                    }),
+                }
             }
+            Some(request::Req::Turns(t)) => match self.git_target(&t.pane, &t.dir) {
+                Ok((Some(pane), dir)) => {
+                    self.git_job(crate::gitwork::GitJob::Turns {
+                        conn,
+                        req_id: req.req_id,
+                        pane,
+                        dir,
+                    });
+                    return;
+                }
+                Ok((None, _)) => response::Resp::Error(Rejected {
+                    cmd_id: req.req_id,
+                    reason: Reason::Invalid as i32,
+                    message: "要指定 --pane".into(),
+                    epoch: self.state.epoch(),
+                }),
+                Err((reason, message)) => response::Resp::Error(Rejected {
+                    cmd_id: req.req_id,
+                    reason: reason as i32,
+                    message,
+                    epoch: self.state.epoch(),
+                }),
+            },
+            None => response::Resp::Error(Rejected {
+                cmd_id: req.req_id,
+                reason: Reason::Unsupported as i32,
+                message: "unknown request".into(),
+                epoch: self.state.epoch(),
+            }),
         };
         self.send(
             conn,
@@ -1493,6 +1696,33 @@ impl Daemon {
                 resp: Some(resp),
             }),
         );
+    }
+
+    /// diff / turns 请求指的是哪个 pane、哪个目录。pane 还在：目录默认是它当前所在的目录；
+    /// pane 已经不在但给了目录：按原样用（看一个已关闭的 pane 留下的回合）。
+    fn git_target(
+        &self,
+        pane: &str,
+        dir: &str,
+    ) -> Result<(Option<String>, PathBuf), (Reason, String)> {
+        if pane.is_empty() {
+            if dir.is_empty() {
+                return Err((Reason::Invalid, "要指定 --pane".into()));
+            }
+            return Ok((None, PathBuf::from(dir)));
+        }
+        match self.find(pane) {
+            Ok(id) => {
+                let d = if dir.is_empty() {
+                    self.pane_dir(&id, None)
+                } else {
+                    PathBuf::from(dir)
+                };
+                Ok((Some(id), d))
+            }
+            Err(_) if !dir.is_empty() => Ok((Some(pane.to_string()), PathBuf::from(dir))),
+            Err(e) => Err(e),
+        }
     }
 
     fn on_input(&mut self, input: PaneInput) {
