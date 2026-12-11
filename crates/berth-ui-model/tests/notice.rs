@@ -172,3 +172,74 @@ fn press_for_missing_pane_is_ignored() {
     // 不认识的 id
     assert!(m.handle(Event::NoticePressed("nonsense".into())).is_empty());
 }
+
+fn reconnect(m: &mut AppModel, instance: &str, items: Vec<AttentionItem>) -> Vec<Effect> {
+    m.handle(Event::Disconnected);
+    m.handle(Event::Connected(Snapshot {
+        instance: instance.into(),
+        epoch: 9,
+        panes: vec![pane("p1", 1), pane("p2", 2)],
+        attention: items,
+        ..Default::default()
+    }))
+}
+
+#[test]
+fn reconnect_withdraws_notices_read_meanwhile() {
+    // 审查 I1：断线期间条目被读掉 / 没了，重连后撤掉弹过的通知。
+    let mut m = setup(vec![
+        item(6, "p2", false),
+        item(7, "p2", false),
+        item(8, "p2", false),
+    ]);
+    m.handle(patch(
+        2,
+        vec![
+            notify(6, "p2", false),
+            notify(7, "p2", false),
+            notify(8, "p2", false),
+        ],
+    ));
+    let fx = reconnect(&mut m, "i", vec![item(6, "p2", true), item(8, "p2", false)]);
+    assert_eq!(unnotices(&fx), ["item-6", "item-7"]);
+    assert!(notices(&fx).is_empty(), "item 8 is already showing");
+}
+
+#[test]
+fn new_daemon_instance_withdraws_all_notices() {
+    // daemon 重启后条目 id 从头编：旧通知全部撤掉，不和新条目对错号。
+    let mut m = setup(vec![item(6, "p2", false)]);
+    m.handle(patch(2, vec![notify(6, "p2", false)]));
+    let fx = reconnect(&mut m, "j", vec![item(6, "p1", true)]);
+    assert_eq!(unnotices(&fx), ["item-6"]);
+}
+
+#[test]
+fn reconnect_notifies_items_missed_meanwhile() {
+    // 审查 I2：重连追平时 Notify 补丁被折进快照，错过的条目由快照补弹。
+    use term_proto::msg::{AttentionKind, AttentionOrigin};
+    let mut m = setup(vec![]);
+    let mut blocked = item(9, "p2", false);
+    blocked.kind = AttentionKind::Blocked as i32;
+    blocked.title = "claude-code：等批准".into();
+    blocked.origin = AttentionOrigin::TerminalOutput as i32;
+    blocked.created_unix_ms = 1234;
+    let mut plain = item(10, "p2", false);
+    plain.kind = AttentionKind::Notification as i32;
+    let mut done = item(11, "p2", false);
+    done.kind = AttentionKind::TurnDone as i32;
+    let fx = reconnect(&mut m, "i", vec![blocked, plain, done]);
+    // 窗口有焦点：等批准的弹；完成的（只在后台弹）与普通通知不弹
+    assert_eq!(notices(&fx), ["item-9"]);
+    let Some(Effect::Notice { title, unix_ms, .. }) =
+        fx.iter().find(|e| matches!(e, Effect::Notice { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (title.as_str(), *unix_ms),
+        ("终端输出：claude-code：等批准", 1234)
+    );
+    // 再来一次同样的快照或回放：不重复弹
+    assert!(notices(&m.handle(patch(10, vec![notify(9, "p2", false)]))).is_empty());
+}
