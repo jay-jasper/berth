@@ -141,13 +141,39 @@ fn osc_notification_from_terminal() {
 fn hooked_agent_osc_is_suppressed() {
     let p = paths("ib4");
     let _c = Cleanup(p.clone());
+    // 等 daemon 应用了 hook（状态变成「在跑」）之后才发 OSC：hook 命令最多等 2 秒，
+    // CI 负载高时可能先返回，OSC 就会赶在 hook 前面（不是这里要测的东西）。
+    // 在一个不是仓库的临时目录里跑，开回合时不去快照任何仓库。
+    let dir = std::env::temp_dir().join(format!("berth-ib4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let go = dir.join("go");
     let id = pane(
         &p,
         &format!(
-            "{} hook SessionStart --agent claude < /dev/null; printf '\\033]9;hi\\007'; echo MARK; sleep 30",
+            "cd {}; {} hook UserPromptSubmit --agent claude < /dev/null; while [ ! -f go ]; do sleep 0.1; done; printf '\\033]9;hi\\007'; echo MARK; sleep 30",
+            quote(dir.to_str().unwrap()),
             quote(berth_exe())
         ),
     );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let all: serde_json::Value =
+            serde_json::from_str(&ok(berth(&p, &["ls", "--json"]))).unwrap();
+        let v = all["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id.as_str())
+            .map(|x| x["status"].clone())
+            .unwrap_or_default();
+        if v["state"] == "working" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "agent not working: {v}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::fs::write(&go, "").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !ok(berth(&p, &["pane", "capture", &id])).contains("MARK") {
         assert!(Instant::now() < deadline);
@@ -156,6 +182,7 @@ fn hooked_agent_osc_is_suppressed() {
     std::thread::sleep(Duration::from_millis(300));
     let it = items(&p, &[]);
     assert!(!it.iter().any(|i| i["kind"] == "notification"), "{it:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
