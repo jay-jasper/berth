@@ -4,10 +4,10 @@
 use std::collections::HashSet;
 
 use term_proto::msg::{
-    AnnotationState, DiffFileStatus, DiffReply, DiffRequest, ReviewAnnotate, ReviewAnnotation,
-    ReviewCancelSend, ReviewEdit, ReviewList, ReviewRemove, ReviewReply, ReviewRequest,
-    ReviewResolve, ReviewRevert, ReviewRevertRecord, ReviewScope, ReviewSend, ReviewUndo,
-    diff_request, request, response, review_request, review_scope,
+    AnnotationState, DiffFileStatus, DiffReply, DiffRequest, HunkRef, ReviewAnnotate,
+    ReviewAnnotation, ReviewCancelSend, ReviewEdit, ReviewList, ReviewRemove, ReviewReply,
+    ReviewRequest, ReviewResolve, ReviewRevert, ReviewRevertRecord, ReviewScope, ReviewSend,
+    ReviewUndo, diff_request, request, response, review_request, review_scope,
 };
 
 use crate::diffview::{self, FileView, LineKind};
@@ -299,6 +299,18 @@ impl ReviewModel {
         }
     }
 
+    /// 动作（批注、回滚）用的基准：看的是「本轮」时固定成屏幕上的那一轮，
+    /// 之后 agent 又跑完一轮也不会作用到新的一轮上（审查 I2）。
+    fn action_base(&self) -> DiffRequest {
+        let mut r = self.diff_request();
+        if self.base == BaseChoice::Latest
+            && let Some(d) = self.diff.as_ref().filter(|d| d.turn > 0)
+        {
+            r.base = Some(diff_request::Base::Turn(d.turn));
+        }
+        r
+    }
+
     fn id(&mut self) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -390,6 +402,14 @@ impl ReviewModel {
     }
 
     fn apply_review(&mut self, r: ReviewReply) {
+        // 排队的回复（daemon 没碰批注存储）不带工作区根与批注列表：只更新排队状态与消息（审查 I1）。
+        if r.root.is_empty() {
+            self.pending = r.pending_send;
+            if !r.message.is_empty() {
+                self.notice = r.message;
+            }
+            return;
+        }
         self.annotations = r.annotations;
         self.reverts = r.reverts;
         self.pending = r.pending_send;
@@ -413,6 +433,7 @@ impl ReviewModel {
         let mut out = Vec::new();
         match input {
             Input::Open | Input::Reconnected | Input::Refresh => {
+                self.notice.clear();
                 self.fetch_diff(&mut out);
                 self.fetch_list(&mut out);
             }
@@ -525,7 +546,7 @@ impl ReviewModel {
                         path: e.path,
                         scope: Some(ReviewScope { kind: Some(kind) }),
                         text,
-                        base: Some(self.diff_request()),
+                        base: Some(self.action_base()),
                     });
                     self.action(op, false, &mut out);
                 }
@@ -551,12 +572,25 @@ impl ReviewModel {
                 self.action(op, false, &mut out);
             }
             Input::Revert { path, hunk } => {
+                // 带上屏幕上这一块的四个数（不按序号）：daemon 那边的 diff 变了就拒绝，
+                // 不会撤掉别的块（审查 I2）。
+                let Some(h) = self
+                    .view(&path)
+                    .and_then(|v| v.hunks.get(hunk.wrapping_sub(1)))
+                else {
+                    return out;
+                };
                 let op = review_request::Op::Revert(ReviewRevert {
-                    base: Some(self.diff_request()),
+                    base: Some(self.action_base()),
+                    hunk: Some(HunkRef {
+                        old_start: h.old_start,
+                        old_lines: h.old_lines,
+                        new_start: h.new_start,
+                        new_lines: h.new_lines,
+                    }),
                     path,
-                    hunk: None,
                     check_only: false,
-                    hunk_index: u32::try_from(hunk).unwrap_or(0),
+                    hunk_index: 0,
                 });
                 self.action(op, true, &mut out);
             }
@@ -629,6 +663,8 @@ impl ReviewModel {
         }
         if !self.notice.is_empty() {
             notes.push(self.notice.clone());
+        } else if self.diff.is_none() {
+            notes.push("加载中…".into());
         }
         Header {
             base,
@@ -823,7 +859,7 @@ impl ReviewModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use term_proto::msg::{DiffFile, HunkRef, LineRange, UncapturedFile};
+    use term_proto::msg::{DiffFile, LineRange, UncapturedFile};
 
     const PATCH: &str = "\
 diff --git a/a.txt b/a.txt
@@ -1063,6 +1099,7 @@ diff --git a/b.txt b/b.txt
                     review_scope::Kind::Line(2400),
                     AnnotationState::Draft,
                 )],
+                root: "/r".into(),
                 ..Default::default()
             })),
         });
@@ -1264,10 +1301,21 @@ diff --git a/b.txt b/b.txt
         }));
         match review_op(&r[0].1) {
             review_request::Op::Revert(v) => {
-                assert_eq!((v.path.as_str(), v.hunk_index, v.hunk), ("a.txt", 1, None));
+                assert_eq!(v.path, "a.txt");
+                assert_eq!(v.hunk_index, 0);
+                assert_eq!(
+                    v.hunk,
+                    Some(HunkRef {
+                        old_start: 1,
+                        old_lines: 3,
+                        new_start: 1,
+                        new_lines: 3
+                    })
+                );
+                // 看的是「本轮 第 3 轮」：固定成第 3 轮
                 assert_eq!(
                     v.base.as_ref().unwrap().base,
-                    Some(diff_request::Base::LatestTurn(true))
+                    Some(diff_request::Base::Turn(3))
                 );
             }
             other => panic!("{other:?}"),
@@ -1287,6 +1335,7 @@ diff --git a/b.txt b/b.txt
                     ..Default::default()
                 }],
                 message: "已回滚".into(),
+                root: "/r".into(),
                 ..Default::default()
             })),
         });
@@ -1377,5 +1426,53 @@ diff --git a/b.txt b/b.txt
         assert_eq!(last.label, ".env — 密钥类");
         m.handle(Input::SelectFile("b.txt".into()));
         assert!(m.page().body.contains(&BodyRow::Note("二进制文件".into())));
+    }
+
+    #[test]
+    fn queued_send_keeps_the_cards() {
+        let mut m = opened(vec![ann(
+            1,
+            "a.txt",
+            review_scope::Kind::Line(2),
+            AnnotationState::Draft,
+        )]);
+        let r = reqs(&m.handle(Input::Send));
+        // 排队的回复没有 root、没有批注
+        m.handle(Input::Reply {
+            req_id: r[0].0,
+            result: Ok(response::Resp::Review(ReviewReply {
+                pending_send: true,
+                message: "已排队，等 agent 空闲后发送".into(),
+                ..Default::default()
+            })),
+        });
+        let page = m.page();
+        assert_eq!(page.header.send, SendButton::Pending);
+        assert!(
+            page.body
+                .iter()
+                .any(|r| matches!(r, BodyRow::Card { id: 1, .. }))
+        );
+    }
+
+    #[test]
+    fn refresh_clears_an_old_error_and_loading_is_shown() {
+        let mut m = ReviewModel::new("p".into());
+        m.handle(Input::Open);
+        assert!(m.page().header.notes.contains(&"加载中…".to_string()));
+        let r = reqs(&m.handle(Input::Refresh));
+        m.handle(Input::Reply {
+            req_id: r[0].0,
+            result: Err("连不上 daemon：x".into()),
+        });
+        assert_eq!(m.page().header.notes.last().unwrap(), "连不上 daemon：x");
+        m.handle(Input::Reconnected);
+        assert!(
+            !m.page()
+                .header
+                .notes
+                .iter()
+                .any(|n| n.starts_with("连不上"))
+        );
     }
 }
