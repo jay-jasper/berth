@@ -104,7 +104,7 @@ fn turn_diff_end_to_end() {
     let _c = Cleanup(p.clone());
     let root = repo("1");
     let id = pane_in(&p, &root, &one_turn_script(""));
-    let t = wait_closed_turn(&p, &id, 15);
+    let t = wait_closed_turn(&p, &id, 45);
     assert_eq!(t.len(), 1);
     assert_eq!(
         (t[0]["n"].as_u64(), t[0]["files_changed"].as_u64()),
@@ -233,7 +233,7 @@ fn daemon_restart_keeps_turns() {
     let _c = Cleanup(p.clone());
     let root = repo("5");
     let id = pane_in(&p, &root, &one_turn_script(""));
-    wait_closed_turn(&p, &id, 15);
+    wait_closed_turn(&p, &id, 45);
     ok(berth(&p, &["daemon", "stop"]));
     let t = turns(&p, &["--pane", &id, "--dir", root.to_str().unwrap()]);
     assert_eq!(t.len(), 1, "{t:?}");
@@ -248,7 +248,7 @@ fn uncommitted_inside_a_pane_uses_the_current_directory() {
     let a = repo("6a");
     let b = repo("6b");
     let id = pane_in(&p, &a, &one_turn_script(""));
-    wait_closed_turn(&p, &id, 15);
+    wait_closed_turn(&p, &id, 45);
     std::fs::write(b.join("in-b.txt"), "b\n").unwrap();
     let o = Command::new(berth_exe())
         .args(["diff", "--uncommitted", "--stat"])

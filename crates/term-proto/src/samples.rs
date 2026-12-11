@@ -554,6 +554,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                             new_lines: 4,
                         }),
                         check_only: true,
+                        hunk_index: 2,
                     })),
                 })),
             }),

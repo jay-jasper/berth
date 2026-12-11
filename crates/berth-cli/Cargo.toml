@@ -13,7 +13,6 @@ name = "berth"
 path = "src/main.rs"
 
 [dependencies]
-berth-git = { path = "../berth-git" }
 berth-client = { path = "../berth-client" }
 term-proto = { path = "../term-proto" }
 term-core = { path = "../term-core" }

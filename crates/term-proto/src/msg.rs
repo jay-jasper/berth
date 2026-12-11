@@ -755,6 +755,9 @@ pub struct ReviewRevert {
     pub hunk: Option<HunkRef>,
     #[prost(bool, tag = "4")]
     pub check_only: bool,
+    /// 第几块（从 1 开始，daemon 按它自己算的这个文件的 diff 找）；0 表示按 `hunk` 找。
+    #[prost(uint32, tag = "5")]
+    pub hunk_index: u32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

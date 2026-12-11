@@ -66,6 +66,56 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
 
 /// 本地 socket 对端进程的 pid。macOS 上 interprocess 的 `peer_creds` 不给 pid（xucred 里没有），
 /// 用 `LOCAL_PEERPID`；Linux 用 `SO_PEERCRED`。
+/// 进程所在终端的前台进程组的组长的名字（取不到为 None）。
+/// 用来判断 pane 的前台是不是 shell（S3b 审查 C1）。
+#[cfg(target_os = "linux")]
+pub fn foreground_name(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    // state ppid pgrp session tty_nr tpgid
+    let tpgid: i64 = rest.split_whitespace().nth(5)?.parse().ok()?;
+    if tpgid <= 0 {
+        return None;
+    }
+    let comm = std::fs::read_to_string(format!("/proc/{tpgid}/comm")).ok()?;
+    Some(comm.trim().to_string())
+}
+
+#[cfg(target_os = "macos")]
+pub fn foreground_name(pid: u32) -> Option<String> {
+    fn info(pid: i32) -> Option<libc::proc_bsdinfo> {
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: 缓冲区大小如实传入；只读进程信息。
+        let n = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        // SAFETY: 调用成功时整个结构已填好。
+        (n == size).then(|| unsafe { info.assume_init() })
+    }
+    let me = info(i32::try_from(pid).ok()?)?;
+    let tpgid = i32::try_from(me.e_tpgid).ok().filter(|p| *p > 0)?;
+    let leader = info(tpgid)?;
+    let name: Vec<u8> = leader
+        .pbi_comm
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    Some(String::from_utf8_lossy(&name).into_owned())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn foreground_name(_pid: u32) -> Option<String> {
+    None
+}
+
 /// 进程的当前目录（取不到为 None）。回合的工作区根用它（S3a 规格 5.4）。
 #[cfg(target_os = "linux")]
 pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {

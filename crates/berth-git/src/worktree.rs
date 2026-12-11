@@ -4,8 +4,6 @@
 use crate::cmd::{GitError, line, run, run_stdin};
 use crate::shadow::Shadow;
 
-const UNDO_REF: &str = "refs/berth/undo/latest";
-
 impl Shadow {
     /// 只看一个路径的 diff（不做改名检测）。
     pub fn file_diff(&self, base: &str, head: &str, path: &str) -> Result<crate::Diff, GitError> {
@@ -53,23 +51,28 @@ impl Shadow {
         run_stdin(c, patch.as_bytes()).map(drop)
     }
 
-    /// 钉住撤销用的快照（只留最近一次）。
+    /// 撤销用的快照按工作区分开钉（同一仓库的多个 worktree 共用影子仓库，审查 C2）。
+    fn undo_ref(&self) -> String {
+        format!("refs/berth/undo/{}", self.wt.tree_key)
+    }
+
+    /// 钉住撤销用的快照（每个工作区只留最近一次）。
     pub fn pin_undo(&self, commit: &str) -> Result<(), GitError> {
         let mut c = self.shadow();
-        c.args(["update-ref", UNDO_REF, commit]);
+        c.args(["update-ref", &self.undo_ref(), commit]);
         run(c).map(drop)
     }
 
     /// 撤销用过之后删掉（它只对应最近那一次回滚）。
     pub fn drop_undo(&self) -> Result<(), GitError> {
         let mut c = self.shadow();
-        c.args(["update-ref", "-d", UNDO_REF]);
+        c.args(["update-ref", "-d", &self.undo_ref()]);
         run(c).map(drop)
     }
 
     pub fn undo_commit(&self) -> Option<String> {
         let mut c = self.shadow();
-        c.args(["rev-parse", "--verify", "-q", UNDO_REF]);
+        c.args(["rev-parse", "--verify", "-q", &self.undo_ref()]);
         run(c).ok().map(line).filter(|s| !s.is_empty())
     }
 
@@ -96,6 +99,7 @@ impl Shadow {
         Ok(Some(out))
     }
 
+    #[cfg(unix)]
     fn mode_in(&self, treeish: &str, path: &str) -> Option<String> {
         let mut c = self.shadow();
         c.args(["ls-tree", treeish, "--"])

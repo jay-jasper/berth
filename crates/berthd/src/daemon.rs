@@ -119,6 +119,30 @@ pub(crate) struct PendingSend {
     pub(crate) seq: u64,
 }
 
+/// 常见的交互式 shell：前台是它们时不往 pane 里粘多行文字。
+fn is_shell(name: &str) -> bool {
+    let n = name.trim_start_matches('-');
+    let n = n.rsplit(['/', '\\']).next().unwrap_or(n);
+    let n = n.strip_suffix(".exe").unwrap_or(n);
+    matches!(
+        n,
+        "sh" | "bash"
+            | "zsh"
+            | "fish"
+            | "dash"
+            | "ksh"
+            | "mksh"
+            | "tcsh"
+            | "csh"
+            | "nu"
+            | "pwsh"
+            | "powershell"
+            | "cmd"
+            | "elvish"
+            | "xonsh"
+    )
+}
+
 /// 排队的发送最多等这么久。
 const SEND_QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -215,6 +239,8 @@ pub(crate) struct Daemon {
     pub(crate) next_wait: u64,
     /// 排队等 agent 空闲的发送（S3b）：pane → 排队信息。只在内存里。
     pub(crate) pending_sends: HashMap<String, PendingSend>,
+    /// agent 会话已经结束的 pane（S3b 审查 C1）。
+    pub(crate) sessions_ended: std::collections::HashSet<String>,
     pub(crate) next_send_seq: u64,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
@@ -811,10 +837,16 @@ impl Daemon {
         output: String,
     ) -> Option<String> {
         use crate::gitwork::GitJob;
+        if h.event != "SessionEnd" {
+            self.sessions_ended.remove(id);
+        }
         let begin = match (h.agent.as_str(), h.event.as_str()) {
             ("claude", "UserPromptSubmit") => true,
             ("claude", "Stop" | "StopFailure") => false,
             ("claude", "SessionEnd") => {
+                // 会话结束：之后不往这个 pane 发批注，排队的作废（审查 C1）。
+                self.sessions_ended.insert(id.to_string());
+                self.pending_sends.remove(id);
                 self.git_job(GitJob::End {
                     pane: id.to_string(),
                     dir: self.pane_dir(id, Some(&h.payload)),
@@ -1851,6 +1883,7 @@ impl Daemon {
                 base: base_of(x.base),
                 path: x.path,
                 hunk: x.hunk.unwrap_or_default(),
+                hunk_index: x.hunk_index,
                 check_only: x.check_only,
             },
             Some(Op::Undo(_)) => ReviewOp::Undo,
@@ -1879,8 +1912,17 @@ impl Daemon {
             return Err("pane 已经不在了".into());
         };
         let state = self.agent_state(pane);
-        if state == AgentState::None {
+        // agent 的会话已经结束（SessionEnd 之后还没开始新的）：pane 里多半回到了 shell（审查 C1）。
+        if state == AgentState::None || self.sessions_ended.contains(pane) {
             return Err("这个 pane 里没有检测到 agent".into());
+        }
+        // 前台是 shell（agent 崩了没发 SessionEnd、或已经退出）：粘进去会被当成命令执行。
+        if let Some(name) = rt.root_pid.and_then(crate::procs::foreground_name)
+            && is_shell(&name)
+        {
+            return Err(format!(
+                "pane 的前台是 shell（{name}），不是 agent：不发送，免得被当成命令执行"
+            ));
         }
         let bracketed = rt
             .term
@@ -1911,37 +1953,7 @@ impl Daemon {
             Err(why) => return Some(self.reject(req_id, Reason::Busy, why)),
         };
         if state == AgentState::Working {
-            // 排队：等 agent 空闲再投递（投递时才组装内容）。
-            let seq = self.next_send_seq;
-            self.next_send_seq += 1;
-            self.pending_sends.insert(
-                pane.clone(),
-                PendingSend {
-                    dir: dir.clone(),
-                    explicit_dir,
-                    no_submit,
-                    seq,
-                },
-            );
-            let tx = self.tx.clone();
-            let p = pane.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(SEND_QUEUE_TIMEOUT).await;
-                let _ = tx.send(ToDaemon::SendExpire { pane: p, seq });
-            });
-            self.git_job(GitJob::Review {
-                conn: Some(conn),
-                req_id,
-                pane: Some(pane),
-                dir,
-                explicit_dir,
-                op: ReviewOp::List,
-                agent_working: true,
-                intent: ReviewIntent::Reply {
-                    message: Some("已排队，等 agent 空闲后发送".into()),
-                },
-            });
-            return None;
+            return Some(self.queue_send(pane, dir, explicit_dir, no_submit));
         }
         self.git_job(GitJob::Review {
             conn: Some(conn),
@@ -1954,6 +1966,37 @@ impl Daemon {
             intent: ReviewIntent::Deliver { pane, no_submit },
         });
         None
+    }
+
+    /// 排队：等 agent 空闲再投递（投递时才组装内容）。返回给请求方的回复。
+    fn queue_send(
+        &mut self,
+        pane: String,
+        dir: PathBuf,
+        explicit_dir: bool,
+        no_submit: bool,
+    ) -> response::Resp {
+        let seq = self.next_send_seq;
+        self.next_send_seq += 1;
+        self.pending_sends.insert(
+            pane.clone(),
+            PendingSend {
+                dir,
+                explicit_dir,
+                no_submit,
+                seq,
+            },
+        );
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(SEND_QUEUE_TIMEOUT).await;
+            let _ = tx.send(ToDaemon::SendExpire { pane, seq });
+        });
+        response::Resp::Review(ReviewReply {
+            pending_send: true,
+            message: "已排队，等 agent 空闲后发送".into(),
+            ..Default::default()
+        })
     }
 
     /// agent 的状态变了：有排队的发送、而它现在空闲 / 完成 / 出错，就投递。
@@ -2057,9 +2100,18 @@ impl Daemon {
                     return;
                 };
                 // 组装期间状态可能变了：再检查一次。
-                if let Err(why) = self.deliverable(&target) {
-                    reply(self, self.reject(req_id, Reason::Busy, why));
-                    return;
+                match self.deliverable(&target) {
+                    Err(why) => {
+                        reply(self, self.reject(req_id, Reason::Busy, why));
+                        return;
+                    }
+                    // agent 又开始跑了：重新排队，不往一个正在跑的 agent 里粘（审查 I2）。
+                    Ok(AgentState::Working) => {
+                        let resp = self.queue_send(target, dir, explicit_dir, no_submit);
+                        reply(self, resp);
+                        return;
+                    }
+                    Ok(_) => {}
                 }
                 if !self.write_paste(&target, &batch.text, !no_submit) {
                     reply(self, self.reject(req_id, Reason::Busy, "pane 已经不在了"));

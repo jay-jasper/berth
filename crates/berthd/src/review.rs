@@ -57,6 +57,9 @@ pub struct RevertRecord {
     pub reported: bool,
     /// 撤销过。
     pub undone: bool,
+    /// 回滚之前拍的快照（撤销从它恢复；每条记录自己的，审查 C2）。
+    #[serde(default)]
+    pub undo_commit: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -396,6 +399,7 @@ mod tests {
             after_hash: String::new(),
             reported: false,
             undone: false,
+            undo_commit: String::new(),
         }
     }
 
