@@ -6,6 +6,8 @@
 2. **「游离 tree 写进 `.git/objects`、过期后被 `git gc` 自动回收，零侵入」是错的**：`gc.pruneExpire` 默认 `2.weeks.ago`，没被引用的对象两周后会被删，baseline 就悬空；用户手动 `git gc --prune=now` 会立刻删掉；把整个工作区写成 blob 还会把未跟踪的 `.env`、大文件写进用户的 `.git/objects`（已确认）。→ **baseline 用 ref 钉住，并存在影子仓库里。**
 3. **「CoW 秒级拷贝 node_modules」要分平台讲**：见第 4 节。
 
+> **S3a 的实际做法**（2026-12-11，[规格](superpowers/specs/2026-12-11-s3a-last-turn-diff-design.md)）：先**全部用 git 命令行**（crate `berth-git`），实测慢了再把读路径换成 gix，对外数据格式不变。快照 = 对影子仓库用专用 index 做 `git add -A` + `write-tree` + `commit-tree`（`GIT_DIR` 指向影子仓库、`GIT_WORK_TREE` 指向用户的工作区，所以用户仓库的本地配置不被读取，只导入 `core.autocrlf` / `core.eol`）。捕获集的三条实现规则：用户强制跟踪的被忽略文件要显式 `add -f`；密钥类、超过 1 MiB 的文件与嵌套仓库不捕获，且一旦不捕获就从专用 index 移除；不捕获的路径在 diff 两端都排除，只列在 `uncaptured` 里。`repo-id` 是对仓库 common dir 路径执行 `git hash-object` 的前 16 位。回合的 ref 是 `refs/berth/turns/<pane>/<n>/base|head`，元数据在 commit message 的一行 JSON 里。没有做静止快照与文件监听。
+
 ## 1. 分工：gix 读，git CLI 写
 
 | 操作 | 实现 | 说明 |

@@ -5,8 +5,10 @@ mod cmd;
 mod diff;
 mod shadow;
 mod snapshot;
+mod turns;
 
 pub use cmd::{Git, GitError, MIN_VERSION};
 pub use diff::{Diff, EMPTY_TREE, FileDiff, FileStatus, MAX_PATCH};
 pub use shadow::{Shadow, Worktree, locate};
 pub use snapshot::{MAX_FILE, Reason, SECRET_PATTERNS, Snapshot, Uncaptured};
+pub use turns::{KEEP_TURNS, Turn, TurnMeta, overlapping};
