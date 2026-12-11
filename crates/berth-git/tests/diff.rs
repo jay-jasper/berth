@@ -198,11 +198,7 @@ fn user_diff_config_does_not_change_format() {
     std::fs::write(&cfg, "[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n").unwrap();
     let g = g
         .with_env("GIT_CONFIG_NOSYSTEM", "1")
-        // Windows 上 canonicalize 给的 verbatim 前缀（`\\?\`）git 不认。
-        .with_env(
-            "GIT_CONFIG_GLOBAL",
-            cfg.to_string_lossy().trim_start_matches(r"\\?\"),
-        );
+        .with_env("GIT_CONFIG_GLOBAL", &cfg);
     let wt = berth_git::locate(&g, &root).unwrap();
     let s = berth_git::Shadow::open(&g, &tmp("d10-data"), &wt).unwrap();
     let a = s.snapshot("a").unwrap();

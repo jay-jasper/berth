@@ -18,7 +18,16 @@ pub fn tmp(name: &str) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d.canonicalize().unwrap()
+    plain(&d.canonicalize().unwrap())
+}
+
+/// Windows 上 canonicalize 给的 verbatim 前缀（`\\?\`）git 不认：去掉。
+pub fn plain(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => p.to_path_buf(),
+    }
 }
 
 /// 在 `dir` 里跑 git（隔离掉用户的全局与系统配置），失败就 panic；返回 stdout。
