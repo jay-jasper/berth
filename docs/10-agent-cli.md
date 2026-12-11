@@ -53,10 +53,12 @@ berth open    URL|PATH                          # 作为 $BROWSER：远端 local
 
 berth diff    [--pane P] [--dir D] [--turn N | --since-turn N | --uncommitted | --base REF] [--stat] [--json]  # S3a 已实现（--worktree 在 S3c）
 berth turns   [--pane P] [--dir D] [--json]      # S3a 已实现：一个 pane 的回合列表
-berth review  annotate --file F (--lines A-B | --line N | --whole-file) --text T
-berth review  send [--no-submit]                            # 批量回传未 Resolved 的批注（09 第 3.1 节）
-berth review  resolve ANNOTATION
-berth review  revert  --hunk H [--check]                    # 回滚 hunk（--check 只验证）
+berth review  annotate --file F (--lines A-B | --line N | --whole-file) --text T [--pane P] [--dir D] [--turn N|--uncommitted|--base REF]  # S3b 已实现
+berth review  ls [--json] | edit ID --text T | rm ID                                  # S3b 已实现
+berth review  send [--no-submit] [--cancel] [--pane P]      # 批量回传未 Resolved 的批注（09 第 3.1 节）；S3b 已实现
+berth review  resolve ID [--undo]                           # S3b 已实现
+berth review  revert --file F --hunk K [--check]             # 回滚第 K 块（--check 只验证）；S3b 已实现
+berth review  undo                                           # 撤销最近一次回滚；S3b 已实现
 berth review  attach  (--command-block ID | --check NAME | --hook-failure | --conflicts)  # 把失败交给 agent（09 第 3.2 节）
 
 berth layout  export [--window W] | apply FILE|NAME          # 声明式布局（ADR-0016）
