@@ -1,4 +1,6 @@
 //! pane 的 agent 状态（S2a 计划 1 Task 4）：OSC 7501、探测应答、hook 归属、已读、退出、补丁节流。
+// 大部分用例只在 Unix 上跑（pane 里是 sh 脚本）：其他平台上辅助函数没人用。
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 mod common;
 
 use std::time::Duration;

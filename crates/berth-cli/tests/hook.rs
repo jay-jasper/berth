@@ -1,4 +1,6 @@
 //! `berth hook`、`berth inbox read|unread`、`berth ls` 的状态（S2a 计划 2 Task 3）。
+// 大部分用例只在 Unix 上跑（pane 里是 sh 脚本）：其他平台上辅助函数没人用。
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 mod common;
 
 use std::process::Command;
