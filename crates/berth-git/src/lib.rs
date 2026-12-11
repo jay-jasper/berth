@@ -3,6 +3,8 @@
 
 mod cmd;
 mod shadow;
+mod snapshot;
 
 pub use cmd::{Git, GitError, MIN_VERSION};
 pub use shadow::{Shadow, Worktree, locate};
+pub use snapshot::{MAX_FILE, Reason, SECRET_PATTERNS, Snapshot, Uncaptured};

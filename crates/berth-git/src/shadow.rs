@@ -119,22 +119,23 @@ impl Shadow {
         &self.wt
     }
 
+    pub(crate) fn git_env_has(&self, key: &str) -> bool {
+        self.git.has_env(key)
+    }
+
     pub(crate) fn no_hooks(&self) -> PathBuf {
         plain(&self.dir.join("no-hooks"))
     }
 
-    #[allow(dead_code)] // Task 2 起使用
     pub(crate) fn index_file(&self) -> PathBuf {
         plain(&self.dir.join(format!("index-{}", self.wt.tree_key)))
     }
 
-    #[allow(dead_code)]
     pub(crate) fn excludes_file(&self) -> PathBuf {
         plain(&self.dir.join(format!("excludes-{}", self.wt.tree_key)))
     }
 
     /// 对影子仓库的一次调用：专用 index、工作区是用户的目录、不读用户仓库的本地配置。
-    #[allow(dead_code)]
     pub(crate) fn shadow(&self) -> Command {
         let mut c = self.git.command();
         c.current_dir(&self.wt.root)
