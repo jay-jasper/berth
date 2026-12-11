@@ -232,3 +232,69 @@ fn gc_keeps_referenced_snapshots() {
     assert!(s.is_complete(&left[0].base).unwrap());
     assert_eq!(paths(&s, &left[0]), ["f3.txt"]);
 }
+
+#[test]
+fn gc_does_not_break_other_worktrees() {
+    // 审查 C1：gc 只保护当前工作区的 index；别的 worktree 的专用 index 引用的对象不能被删。
+    let root = repo("t11");
+    let other = tmp("t11-other").join("w2");
+    git(
+        &root,
+        &["worktree", "add", "-q", other.to_str().unwrap(), "-b", "b2"],
+    );
+    let g = isolated();
+    let data = tmp("t11-data");
+    let a = berth_git::Shadow::open(&g, &data, &berth_git::locate(&g, &root).unwrap()).unwrap();
+    let b = berth_git::Shadow::open(&g, &data, &berth_git::locate(&g, &other).unwrap()).unwrap();
+    write(&other, "new.txt", "only in b's index\n");
+    b.begin_turn(&meta("pb", 1, &other, 1, None)).unwrap();
+    b.drop_pane("pb").unwrap();
+    a.gc().unwrap();
+    // b 没改任何文件：它的下一张快照必须还能拍。
+    let snap = b.snapshot("m").unwrap();
+    assert!(
+        b.tree_files(&snap.tree)
+            .unwrap()
+            .contains(&"new.txt".to_string())
+    );
+}
+
+#[test]
+fn gc_and_snapshots_can_run_concurrently() {
+    let root = repo("t12");
+    let s = shadow(&root);
+    let (s1, root1) = (s.clone(), root.clone());
+    let snapper = std::thread::spawn(move || {
+        for i in 0..12 {
+            write(&root1, &format!("c{i}.txt"), "x\n");
+            let m = meta("p1", i + 1, &root1, i, None);
+            s1.begin_turn(&m).unwrap();
+            s1.end_turn(&m).unwrap();
+        }
+    });
+    for _ in 0..12 {
+        s.gc().unwrap();
+    }
+    snapper.join().unwrap();
+    for t in s.turns(Some("p1")).unwrap() {
+        assert!(s.is_complete(&t.base).unwrap());
+        assert!(s.is_complete(t.head.as_ref().unwrap()).unwrap());
+    }
+}
+
+#[test]
+fn many_uncaptured_paths_fit_in_the_message() {
+    // 审查 I4：commit message 不走命令行参数。
+    let root = repo("t13");
+    for i in 0..600 {
+        write(
+            &root,
+            &format!("certs/a-rather-long-certificate-file-name-{i:04}.pem"),
+            "x\n",
+        );
+    }
+    let s = shadow(&root);
+    let t = s.begin_turn(&meta("p1", 1, &root, 1, None)).unwrap();
+    assert_eq!(t.uncaptured.len(), 600);
+    assert_eq!(s.turns(Some("p1")).unwrap()[0].uncaptured.len(), 600);
+}

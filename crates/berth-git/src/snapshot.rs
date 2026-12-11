@@ -83,16 +83,19 @@ fn to_path(raw: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(raw).into_owned())
 }
 
-/// 路径的文件名匹配 `SECRET_PATTERNS`（那些模式都是只看文件名的前缀 / 后缀 / 全名）。
+/// 路径的任何一段（目录名或文件名）匹配 `SECRET_PATTERNS`，不分大小写。
+/// 在这里判定而不靠 git 的忽略规则：工作区 `.gitignore` 里的 `!` 规则会压过排除文件（审查 C2）。
 fn is_secret(raw: &[u8]) -> bool {
-    let name = raw.rsplit(|b| *b == b'/').next().unwrap_or(raw);
-    SECRET_PATTERNS.iter().any(|pat| {
-        let pat = pat.as_bytes();
-        match (pat.first(), pat.last()) {
-            (Some(b'*'), _) => name.ends_with(&pat[1..]),
-            (_, Some(b'*')) => name.starts_with(&pat[..pat.len() - 1]),
-            _ => name == pat,
-        }
+    raw.split(|b| *b == b'/').any(|seg| {
+        let name = seg.to_ascii_lowercase();
+        SECRET_PATTERNS.iter().any(|pat| {
+            let pat = pat.as_bytes();
+            match (pat.first(), pat.last()) {
+                (Some(b'*'), _) => name.ends_with(&pat[1..]),
+                (_, Some(b'*')) => name.starts_with(&pat[..pat.len() - 1]),
+                _ => name == pat,
+            }
+        })
     })
 }
 
@@ -108,10 +111,10 @@ fn pathspecs<'a>(prefix: &str, paths: impl Iterator<Item = &'a RawPath>) -> Vec<
 }
 
 /// 同一个影子仓库的快照串行（专用 index 与对象库都不能并发写）。
-struct Lock(PathBuf);
+pub(crate) struct Lock(PathBuf);
 
 impl Lock {
-    fn take(dir: &Path) -> Result<Lock, GitError> {
+    pub(crate) fn take(dir: &Path) -> Result<Lock, GitError> {
         let path = dir.join("snapshot.lock");
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
@@ -218,7 +221,8 @@ impl Shadow {
 
     /// 拍一张快照；`message` 原样作为 commit message。
     pub fn snapshot(&self, message: &str) -> Result<Snapshot, GitError> {
-        let (tree, uncaptured) = self.stage()?;
+        let _lock = Lock::take(&self.dir)?;
+        let (tree, uncaptured) = self.stage_locked()?;
         let commit = self.commit_tree(&tree, message)?;
         Ok(Snapshot {
             commit,
@@ -227,55 +231,75 @@ impl Shadow {
         })
     }
 
-    /// 给一个 tree 建一个没有 parent 的 commit。
+    /// 给一个 tree 建一个没有 parent 的 commit。message 走 stdin（Windows 的命令行有长度上限）。
     pub(crate) fn commit_tree(&self, tree: &str, message: &str) -> Result<String, GitError> {
         let mut c = self.shadow();
         c.env("GIT_AUTHOR_NAME", "Berth")
             .env("GIT_AUTHOR_EMAIL", "berth@localhost")
             .env("GIT_COMMITTER_NAME", "Berth")
             .env("GIT_COMMITTER_EMAIL", "berth@localhost")
-            .args(["commit-tree", tree, "-m", message]);
-        Ok(line(run(c)?))
+            .args(["commit-tree", tree, "-F", "-"]);
+        Ok(line(run_stdin(c, message.as_bytes())?))
     }
 
-    /// 把工作区当前的捕获集写成一个 tree；返回 tree 与没捕获的路径。
-    pub(crate) fn stage(&self) -> Result<(String, Vec<Uncaptured>), GitError> {
-        let _lock = Lock::take(&self.dir)?;
-        // 1. 排除文件：用户的规则（base）与再加上密钥模式的（full，默认使用）。
+    /// 把工作区当前的捕获集写成一个 tree；返回 tree 与没捕获的路径。调用方必须持有 `Lock`。
+    /// 专用 index 引用的对象丢了（用户的 gc 删掉了经 alternates 引用的对象）时，丢掉 index 重来一次。
+    pub(crate) fn stage_locked(&self) -> Result<(String, Vec<Uncaptured>), GitError> {
+        // 持锁之后还在的 index 锁一定是上次崩溃留下的：只有持锁者才写专用 index。
+        let _ = std::fs::remove_file(format!("{}.lock", self.index_file().display()));
+        match self.stage_once() {
+            Err(GitError::Failed { .. }) => {
+                let _ = std::fs::remove_file(self.index_file());
+                self.stage_once()
+            }
+            other => other,
+        }
+    }
+
+    fn stage_once(&self) -> Result<(String, Vec<Uncaptured>), GitError> {
+        // 1. 排除文件：用户的规则（base）与再加上密钥模式的（默认使用，多一道防线）。
         let base_text = self.user_excludes();
         let secrets_text: String = SECRET_PATTERNS.iter().map(|p| format!("{p}\n")).collect();
         let base_file = plain(&self.dir.join(format!("excludes-base-{}", self.wt.tree_key)));
-        let secrets_file = plain(&self.dir.join("secret-patterns"));
         write_if_changed(&base_file, &base_text)?;
-        write_if_changed(&secrets_file, &secrets_text)?;
         write_if_changed(&self.excludes_file(), &format!("{base_text}{secrets_text}"))?;
 
-        // 2. 未跟踪（相对专用 index）且未被忽略的：以 `/` 结尾的是嵌套仓库（git 不进入）。
-        let with_secrets = self.ls(Some(&base_file), &["-o", "--exclude-standard"])?;
-        let without_secrets: BTreeSet<RawPath> = self
-            .ls(None, &["-o", "--exclude-standard"])?
-            .into_iter()
-            .collect();
+        // 2. 未跟踪（相对专用 index）且没被用户的规则忽略的：以 `/` 结尾的是嵌套仓库（git 不进入）。
         let mut nested: BTreeSet<RawPath> = BTreeSet::new();
         let mut untracked: Vec<RawPath> = Vec::new();
-        let mut secrets: BTreeSet<RawPath> = BTreeSet::new();
-        for p in with_secrets {
+        for p in self.ls(Some(&base_file), &["-o", "--exclude-standard"])? {
             if p.last() == Some(&b'/') {
                 nested.insert(p[..p.len() - 1].to_vec());
-            } else if without_secrets.contains(&p) {
-                untracked.push(p);
             } else {
-                secrets.insert(p);
+                untracked.push(p);
             }
         }
         // 3. 用户已跟踪但被忽略的（`git add -f` 进去的）：要强制加，否则会被报成删除。
+        //    其中的 gitlink（子模块）当嵌套仓库；已经不在工作区里的不加。
         let mut c = self.user();
-        c.args(["ls-files", "-z", "-c", "-i", "--exclude-standard"]);
-        let forced: Vec<RawPath> = split_z(&run(c)?).collect();
-        // 4. 已经在专用 index 里、或要强制加的路径里匹配密钥模式的。
-        let secret_arg = format!("--exclude-from={}", secrets_file.display());
-        secrets.extend(self.ls(None, &["-c", "-i", &secret_arg])?);
-        secrets.extend(forced.iter().filter(|p| is_secret(p)).cloned());
+        c.args(["ls-files", "-z", "-s", "-c", "-i", "--exclude-standard"]);
+        let mut forced: Vec<RawPath> = Vec::new();
+        for rec in split_z(&run(c)?) {
+            // `<mode> <sha> <stage>\t<path>`
+            let Some(tab) = rec.iter().position(|b| *b == b'\t') else {
+                continue;
+            };
+            let path = rec[tab + 1..].to_vec();
+            if rec.starts_with(b"160000") {
+                nested.insert(path);
+            } else if std::fs::symlink_metadata(self.wt.root.join(to_path(&path))).is_ok() {
+                forced.push(path);
+            }
+        }
+        // 4. 密钥：在所有候选路径（未跟踪的、强制的、专用 index 里已有的）上自己判定。
+        let cached = self.ls(None, &["-c"])?;
+        let secrets: BTreeSet<RawPath> = untracked
+            .iter()
+            .chain(&forced)
+            .chain(&cached)
+            .filter(|p| is_secret(p))
+            .cloned()
+            .collect();
         // 5. 超大：新出现的、改过的、要强制加的文件里超过上限的。
         let modified = self.ls(None, &["-m"])?;
         let mut large: BTreeSet<RawPath> = BTreeSet::new();
@@ -300,11 +324,23 @@ impl Shadow {
             ]);
             run_stdin(c, &pathspecs(":(literal)", skip.iter().copied()))?;
         }
-        // 7. 其余的全部加进专用 index（新增、修改、删除）。
-        // 密钥文件不用点名排除（排除文件已经挡住，点名被忽略的路径 git 反而报错）；
-        // 嵌套仓库与超大文件没被任何规则忽略，要显式排除。
+        // 7. 其余的全部加进专用 index（新增、修改、删除）。不捕获的路径要点名排除——
+        //    但点名一个被忽略的路径 git 会报错，所以只点名没被忽略的（被忽略的 add -A 本来就不碰）。
+        let ignored: BTreeSet<RawPath> = if skip.is_empty() {
+            BTreeSet::new()
+        } else {
+            let mut c = self.shadow();
+            c.args(["check-ignore", "-z", "--stdin", "--no-index"]);
+            // 一个都没被忽略时退出码是 1。
+            run_stdin(c, &pathspecs("", skip.iter().copied()))
+                .map(|out| split_z(&out).collect())
+                .unwrap_or_default()
+        };
         let mut spec = b".\0".to_vec();
-        spec.extend(pathspecs(":(exclude,literal)", nested.iter().chain(&large)));
+        spec.extend(pathspecs(
+            ":(exclude,literal)",
+            skip.iter().copied().filter(|p| !ignored.contains(*p)),
+        ));
         let mut c = self.shadow();
         c.args(["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"]);
         run_stdin(c, &spec)?;

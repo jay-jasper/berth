@@ -333,3 +333,101 @@ fn concurrent_snapshots_do_not_corrupt() {
     let last = s.snapshot("m").unwrap();
     assert_eq!(files(&s, &last).len(), 12);
 }
+
+#[test]
+fn negated_ignore_rules_do_not_leak_secrets() {
+    // 审查 C2：`.gitignore` 里的 `!` 规则压过全局排除文件，不能让密钥因此进快照。
+    let root = repo("r1");
+    write(&root, ".gitignore", ".env*\n!.env.development\n");
+    write(&root, ".env.development", "NEGATED_SECRET=1\n");
+    write(&root, "certs/.gitignore", "!*.pem\n");
+    write(&root, "certs/server.pem", "NEGATED_PEM\n");
+    write(&root, ".ENV", "UPPER_SECRET=1\n");
+    // 目录名匹配密钥模式：里面的文件也不捕获。
+    write(&root, "keys/id_rsa.d/config", "DIR_SECRET=1\n");
+    let s = shadow(&root);
+    let snap = s.snapshot("m").unwrap();
+    assert_eq!(
+        files(&s, &snap),
+        [".gitignore", "README.md", "certs/.gitignore"]
+    );
+    for needle in [
+        "NEGATED_SECRET",
+        "NEGATED_PEM",
+        "UPPER_SECRET",
+        "DIR_SECRET",
+    ] {
+        assert!(!objects_contain(s.dir(), needle), "{needle} leaked");
+    }
+    let got = reasons(&snap);
+    for p in [
+        ".env.development",
+        "certs/server.pem",
+        "keys/id_rsa.d/config",
+    ] {
+        assert!(
+            got.contains(&(p.to_string(), Reason::Secret)),
+            "{p} not reported: {got:?}"
+        );
+    }
+    // 第二张仍然不带它们（它们不能留在专用 index 里）
+    let again = s.snapshot("m").unwrap();
+    assert_eq!(again.tree, snap.tree);
+}
+
+#[test]
+fn deleted_force_tracked_file_does_not_break_snapshots() {
+    // 审查 I1。
+    let root = repo("r2");
+    write(&root, ".gitignore", "build/\n");
+    write(&root, "build/keep.txt", "k\n");
+    git(&root, &["add", "-f", "build/keep.txt", ".gitignore"]);
+    git(&root, &["commit", "-q", "-m", "forced"]);
+    let s = shadow(&root);
+    assert!(files(&s, &s.snapshot("m").unwrap()).contains(&"build/keep.txt".to_string()));
+    std::fs::remove_file(root.join("build/keep.txt")).unwrap();
+    let snap = s.snapshot("m").unwrap();
+    assert_eq!(files(&s, &snap), [".gitignore", "README.md"]);
+}
+
+#[test]
+fn stale_index_lock_is_cleared() {
+    // 审查 I2：上一次快照中途崩溃留下 git 的 index 锁。
+    let root = repo("r3");
+    let s = shadow(&root);
+    s.snapshot("m").unwrap();
+    let lock = std::fs::read_dir(s.dir())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| {
+            let n = p.file_name().unwrap().to_string_lossy().into_owned();
+            n.starts_with("index-") && !n.ends_with(".lock")
+        })
+        .unwrap();
+    std::fs::write(format!("{}.lock", lock.display()), "").unwrap();
+    write(&root, "after.txt", "a\n");
+    let snap = s.snapshot("m").unwrap();
+    assert!(files(&s, &snap).contains(&"after.txt".to_string()));
+}
+
+#[test]
+fn global_safecrlf_does_not_break_snapshots() {
+    // 审查 I3。
+    let g = berth_git::Git::probe().unwrap();
+    if g.version() < (2, 32) {
+        return;
+    }
+    let root = repo("r4");
+    let cfg = tmp("r4-cfg").join("gitconfig");
+    std::fs::write(&cfg, "[core]\n\tautocrlf = input\n\tsafecrlf = true\n").unwrap();
+    let g = g
+        .with_env("GIT_CONFIG_NOSYSTEM", "1")
+        .with_env("GIT_CONFIG_GLOBAL", &cfg);
+    git(&root, &["config", "--unset", "core.autocrlf"]);
+    std::fs::write(root.join("crlf.txt"), "a\r\nb\r\n").unwrap();
+    let wt = berth_git::locate(&g, &root).unwrap();
+    let s = berth_git::Shadow::open(&g, &tmp("r4-data"), &wt).unwrap();
+    let snap = s.snapshot("m").unwrap();
+    assert!(files(&s, &snap).contains(&"crlf.txt".to_string()));
+}
