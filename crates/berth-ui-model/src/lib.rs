@@ -1,4 +1,5 @@
 //! Berth 窗口的界面状态模型（S1b 规格 4.2、5.4）：事件进、效果出，不碰 IO、不依赖平台。
 
+pub mod diffview;
 pub mod mirror;
 pub mod model;
