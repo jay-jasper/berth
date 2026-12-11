@@ -416,26 +416,46 @@ impl Client {
         }
     }
 
-    pub fn capture(&mut self, pane: &str, lines: u32) -> Result<String, ClientError> {
+    /// 发一个请求并等它的响应（最多 `timeout`）；`Error` 响应转成 `Rejected`。
+    pub fn request(
+        &mut self,
+        req: request::Req,
+        timeout: Duration,
+    ) -> Result<response::Resp, ClientError> {
         let req_id = self.next_id;
         self.next_id += 1;
         self.send(&Frame::Request(Request {
             req_id,
-            req: Some(request::Req::Capture(Capture {
-                pane: pane.into(),
-                lines,
-            })),
+            req: Some(req),
         }))?;
+        let deadline = Instant::now() + timeout;
         loop {
-            if let Frame::Response(r) = self.next()?
+            let left = deadline.saturating_duration_since(Instant::now());
+            let item = match self.frames.recv_timeout(left) {
+                Ok(item) => item,
+                Err(RecvTimeoutError::Timeout) => return Err(ClientError::Timeout),
+                Err(RecvTimeoutError::Disconnected) => return Err(ClientError::Closed),
+            };
+            if let Frame::Response(r) = self.accept(item)?
                 && r.req_id == req_id
             {
                 return match r.resp {
-                    Some(response::Resp::CaptureText(t)) => Ok(t),
                     Some(response::Resp::Error(e)) => Err(rejected(e)),
+                    Some(resp) => Ok(resp),
                     None => Err(ClientError::Unexpected("empty response".into())),
                 };
             }
+        }
+    }
+
+    pub fn capture(&mut self, pane: &str, lines: u32) -> Result<String, ClientError> {
+        let req = request::Req::Capture(Capture {
+            pane: pane.into(),
+            lines,
+        });
+        match self.request(req, Duration::from_secs(30))? {
+            response::Resp::CaptureText(t) => Ok(t),
+            other => Err(ClientError::Unexpected(format!("{other:?}"))),
         }
     }
 

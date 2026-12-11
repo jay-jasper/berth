@@ -1476,12 +1476,15 @@ impl Daemon {
                     epoch: self.state.epoch(),
                 }),
             },
-            None => response::Resp::Error(Rejected {
-                cmd_id: req.req_id,
-                reason: Reason::Unsupported as i32,
-                message: "unknown request".into(),
-                epoch: self.state.epoch(),
-            }),
+            // S3a 计划 2 Task 3 接上。
+            Some(request::Req::Diff(_) | request::Req::Turns(_)) | None => {
+                response::Resp::Error(Rejected {
+                    cmd_id: req.req_id,
+                    reason: Reason::Unsupported as i32,
+                    message: "unknown request".into(),
+                    epoch: self.state.epoch(),
+                })
+            }
         };
         self.send(
             conn,

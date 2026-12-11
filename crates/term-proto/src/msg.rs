@@ -427,7 +427,7 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10")]
+    #[prost(oneof = "request::Req", tags = "10, 11, 12")]
     pub req: Option<request::Req>,
 }
 
@@ -436,6 +436,12 @@ pub mod request {
     pub enum Req {
         #[prost(message, tag = "10")]
         Capture(super::Capture),
+        /// 本轮 / 未提交 / 相对分支的改动（S3a）。
+        #[prost(message, tag = "11")]
+        Diff(super::DiffRequest),
+        /// 一个 pane 的回合列表（S3a）。
+        #[prost(message, tag = "12")]
+        Turns(super::TurnsRequest),
     }
 }
 
@@ -443,7 +449,7 @@ pub mod request {
 pub struct Response {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "response::Resp", tags = "10, 11")]
+    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13")]
     pub resp: Option<response::Resp>,
 }
 
@@ -454,7 +460,155 @@ pub mod response {
         CaptureText(String),
         #[prost(message, tag = "11")]
         Error(super::Rejected),
+        #[prost(message, tag = "12")]
+        Diff(super::DiffReply),
+        #[prost(message, tag = "13")]
+        Turns(super::TurnsReply),
     }
+}
+
+// ---- 回合与 diff（S3a 规格 5.5） ----
+
+/// `pane` 与 `dir` 至少给一个：回合类的基准需要 pane；`dir` 指定在哪个目录的仓库里找。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct DiffRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub dir: String,
+    #[prost(oneof = "diff_request::Base", tags = "3, 4, 5, 6, 7")]
+    pub base: Option<diff_request::Base>,
+    /// 只要文件列表与增删行数，不要 patch。
+    #[prost(bool, tag = "8")]
+    pub stat_only: bool,
+}
+
+pub mod diff_request {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Base {
+        /// 第 n 轮。
+        #[prost(uint64, tag = "3")]
+        Turn(u64),
+        /// 从第 n 轮开始到现在。
+        #[prost(uint64, tag = "4")]
+        SinceTurn(u64),
+        #[prost(bool, tag = "5")]
+        LatestTurn(bool),
+        /// 仓库 HEAD 对比当前工作区。
+        #[prost(bool, tag = "6")]
+        Uncommitted(bool),
+        /// 与这个分支 / 提交的 merge-base 对比当前工作区。
+        #[prost(string, tag = "7")]
+        Reference(String),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum DiffFileStatus {
+    Unspecified = 0,
+    Added = 1,
+    Modified = 2,
+    Deleted = 3,
+    Renamed = 4,
+    TypeChanged = 5,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct DiffFile {
+    #[prost(string, tag = "1")]
+    pub path: String,
+    /// 改名前的路径（没改名为空）。
+    #[prost(string, tag = "2")]
+    pub old_path: String,
+    #[prost(enumeration = "DiffFileStatus", tag = "3")]
+    pub status: i32,
+    #[prost(uint32, tag = "4")]
+    pub insertions: u32,
+    #[prost(uint32, tag = "5")]
+    pub deletions: u32,
+    #[prost(bool, tag = "6")]
+    pub binary: bool,
+}
+
+/// 没进快照的路径：不在 diff 里，只列出来。`reason`：`secret`、`too_large`、`nested_repo`。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct UncapturedFile {
+    #[prost(string, tag = "1")]
+    pub path: String,
+    #[prost(string, tag = "2")]
+    pub reason: String,
+    #[prost(uint64, tag = "3")]
+    pub size: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct DiffReply {
+    #[prost(string, tag = "1")]
+    pub base_label: String,
+    #[prost(string, tag = "2")]
+    pub head_label: String,
+    #[prost(message, repeated, tag = "3")]
+    pub files: Vec<DiffFile>,
+    /// 统一 diff 文本。
+    #[prost(string, tag = "4")]
+    pub patch: String,
+    #[prost(bool, tag = "5")]
+    pub truncated: bool,
+    #[prost(message, repeated, tag = "6")]
+    pub uncaptured: Vec<UncapturedFile>,
+    #[prost(bool, tag = "7")]
+    pub low_precision: bool,
+    /// 与另一个 pane 的回合时间重叠：结果包含其他 agent 的修改。
+    #[prost(bool, tag = "8")]
+    pub overlaps: bool,
+    /// 基准的对象已经不在了：不给 files / patch。
+    #[prost(bool, tag = "9")]
+    pub stale: bool,
+    #[prost(bool, tag = "10")]
+    pub interrupted: bool,
+    /// 回合类请求：是第几轮（否则 0）。
+    #[prost(uint64, tag = "11")]
+    pub turn: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TurnsRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub dir: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TurnInfo {
+    #[prost(uint64, tag = "1")]
+    pub n: u64,
+    #[prost(string, tag = "2")]
+    pub agent: String,
+    #[prost(string, tag = "3")]
+    pub root: String,
+    #[prost(uint64, tag = "4")]
+    pub started_ms: u64,
+    /// 还开着时为 0。
+    #[prost(uint64, tag = "5")]
+    pub ended_ms: u64,
+    #[prost(bool, tag = "6")]
+    pub open: bool,
+    #[prost(bool, tag = "7")]
+    pub low_precision: bool,
+    #[prost(bool, tag = "8")]
+    pub interrupted: bool,
+    #[prost(bool, tag = "9")]
+    pub overlaps: bool,
+    #[prost(uint32, tag = "10")]
+    pub files_changed: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TurnsReply {
+    #[prost(message, repeated, tag = "1")]
+    pub turns: Vec<TurnInfo>,
 }
 
 // ---- attach（S1 规格第 5.5 节） ----
