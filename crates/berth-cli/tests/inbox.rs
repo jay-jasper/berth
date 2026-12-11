@@ -21,7 +21,13 @@ fn berth_exe() -> &'static str {
 
 fn quote(s: &str) -> String {
     if cfg!(windows) {
-        format!("\"{s}\"")
+        // 脚本经 daemon 传给 cmd.exe：嵌在参数里的引号会被转义成 cmd 不认的 `\"`。
+        // 路径里没有空格时不需要引号。
+        if s.contains(' ') {
+            format!("\"{s}\"")
+        } else {
+            s.to_string()
+        }
     } else {
         format!("'{s}'")
     }
