@@ -96,6 +96,10 @@ impl Git {
         self
     }
 
+    pub(crate) fn has_env(&self, key: &str) -> bool {
+        self.env.iter().any(|(k, _)| k == key)
+    }
+
     /// 一个干净环境的 git 调用：清掉继承来的 `GIT_*`（配置位置的几个除外），不提示、不抢锁。
     pub(crate) fn command(&self) -> Command {
         let mut c = Command::new(&self.exe);

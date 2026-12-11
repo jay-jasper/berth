@@ -61,6 +61,8 @@ pub fn repo(name: &str) -> PathBuf {
     let root = tmp(name);
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "core.autocrlf", "false"]);
+    git(&root, &["config", "user.name", "t"]);
+    git(&root, &["config", "user.email", "t@t"]);
     // git 在提交后会在后台跑自动维护，往 .git 里放临时锁文件：关掉，免得干扰「.git 没被动过」的对比。
     git(&root, &["config", "maintenance.auto", "false"]);
     git(&root, &["config", "gc.auto", "0"]);
@@ -89,4 +91,36 @@ pub fn fingerprint(dir: &Path) -> BTreeMap<String, u64> {
     let mut out = BTreeMap::new();
     walk(dir, dir, &mut out);
     out
+}
+
+/// 不读用户全局与系统配置的 git（测试结果不随机器的配置变）。
+pub fn isolated() -> berth_git::Git {
+    berth_git::Git::probe()
+        .unwrap()
+        .with_env("GIT_CONFIG_NOSYSTEM", "1")
+        .with_env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+}
+
+/// 给 `root` 开影子仓库（数据目录是另一个临时目录）。
+pub fn shadow(root: &Path) -> berth_git::Shadow {
+    let g = isolated();
+    let wt = berth_git::locate(&g, root).unwrap();
+    berth_git::Shadow::open(&g, &tmp("data"), &wt).unwrap()
+}
+
+/// 影子仓库能读到的所有对象（含 alternates）的内容里有没有 `needle`。
+pub fn objects_contain(shadow_dir: &Path, needle: &str) -> bool {
+    let o = Command::new("git")
+        .arg("--git-dir")
+        .arg(shadow_dir)
+        .args(["cat-file", "--batch-all-objects", "--batch"])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    o.stdout
+        .windows(needle.len())
+        .any(|w| w == needle.as_bytes())
 }
