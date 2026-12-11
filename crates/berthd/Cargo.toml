@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 term-proto = { path = "../term-proto" }
+berth-git = { path = "../berth-git" }
 term-core = { path = "../term-core" }
 berth-pty = { path = "../berth-pty" }
 berth-client = { path = "../berth-client" }

@@ -14,6 +14,7 @@ pub mod server;
 pub mod shims;
 pub mod state;
 pub mod store;
+pub mod turns;
 
 // 客户端代码在 berth-client（S1b 计划 3）；旧路径保留。
 pub use berth_client::{client, ids, paths};
