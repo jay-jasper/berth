@@ -334,6 +334,8 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
+            // 审查窗口在下一个提交接上。
+            SidebarAction::Review(_) => {}
             SidebarAction::New => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
