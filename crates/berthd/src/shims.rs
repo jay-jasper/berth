@@ -426,18 +426,19 @@ mod tests {
         let d = tmp("leak");
         let it = sample(&d);
         let shim = it.shim_dir.to_string_lossy().into_owned();
+        // 用当前平台的分隔符（Windows 的路径自己带 `:`）。
+        let sep = if cfg!(windows) { ';' } else { ':' };
         let mut env: Vec<(OsString, OsString)> = vec![
-            ("PATH".into(), format!("{shim}:/usr/bin").into()),
+            ("PATH".into(), format!("{shim}{sep}/usr/bin").into()),
             ("BERTH_AGENT_HOOKED".into(), "1".into()),
             ("BERTH_USER_ZDOTDIR".into(), "/x".into()),
             ("BERTH_BASH_LOGIN".into(), "1".into()),
             ("ZDOTDIR".into(), it.zsh_dir.clone().into_os_string()),
         ];
-        // 按 Unix 的规则（分隔符 `:`）测，任何平台上都一样。
-        rewrite_for(&["/bin/zsh".into()], &mut env, &it, false);
+        rewrite(&["/bin/zsh".into()], &mut env, &it);
         assert_eq!(
             get(&env, "PATH").unwrap().to_string_lossy(),
-            format!("{shim}:/usr/bin")
+            format!("{shim}{sep}/usr/bin")
         );
         assert_eq!(get(&env, "BERTH_AGENT_HOOKED"), None);
         assert_eq!(get(&env, "BERTH_BASH_LOGIN"), None);
