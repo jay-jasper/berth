@@ -28,6 +28,7 @@ use berth_shell::nsh::{
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::model::{AppModel, ConnState, Effect, Event, ScreenFrameIn, WindowId};
 use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
+use berth_ui_model::wtui::Input as WtInput;
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{ClosePane, CommandEnvelope, Snapshot, StopDaemon, command_envelope};
@@ -111,6 +112,10 @@ pub struct App {
     canvases: RefCell<HashMap<WindowId, CanvasState>>,
     /// 收件箱面板打开着的窗口（S2b）。
     inbox_open: RefCell<std::collections::HashSet<WindowId>>,
+    /// 每个窗口的 worktree 弹层与请求（S3c）。
+    wtui: RefCell<HashMap<WindowId, berth_ui_model::wtui::WtUi>>,
+    /// 冒烟：仓库出现在侧栏的树里了。
+    smoke_tree_seen: Cell<bool>,
     /// 打开着的审查窗口（S3b）：外壳的 handle → 模型。
     reviews: RefCell<HashMap<u32, ReviewModel>>,
     /// 冒烟：审查窗口收到过回复。
@@ -170,6 +175,11 @@ impl App {
                 self.apply(Event::Connected(snapshot));
                 // 断线期间的 ReviewChanged 收不到：重连后每个审查窗口重新拉取。
                 self.review_all(|| ReviewInput::Reconnected);
+                // worktree 弹层里在途的请求不会有回复了。
+                let windows: Vec<WindowId> = self.wtui.borrow().keys().copied().collect();
+                for w in windows {
+                    self.wt_input(w, berth_ui_model::wtui::Input::Reconnected);
+                }
                 if self.smoke && !self.smoke_created.replace(true) {
                     if empty {
                         self.new_pane(MAIN);
@@ -178,6 +188,8 @@ impl App {
                     self.new_window();
                     // 再为第一个 pane 开一个审查窗口（没有画布的窗口在三平台上能开、能拿到数据）。
                     self.smoke_review(Instant::now() + std::time::Duration::from_secs(5));
+                    // 加一个仓库：侧栏的树与 worktree 的请求通道（S3c）。
+                    self.smoke_repo();
                 }
             }
             ConnMsg::Event(ev) => {
@@ -293,9 +305,11 @@ impl App {
     fn update_sidebar(&self) {
         let model = self.model.borrow();
         for w in self.canvases.borrow().keys() {
+            let wtui = self.wtui.borrow();
+            let ui = wtui.get(w);
             set_sidebar(
                 handle(*w),
-                sidebar::rows(&model, *w),
+                sidebar::entries(&model, *w),
                 (
                     sidebar::inbox_title(&model),
                     self.inbox_open
@@ -305,7 +319,45 @@ impl App {
                 ),
                 sidebar::status_line(&model, *w),
                 sidebar::footer(model.conn()),
+                ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
+            // worktree 的弹层（S3c）。
+            berth_shell::nsh::set_form(
+                handle(*w),
+                ui.and_then(|u| crate::worktree::form_of(u, model.worktrees())),
+            );
+        }
+        if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
+            println!("berth: smoke worktree tree");
+        }
+    }
+
+    /// 把一个输入交给窗口 `w` 的 worktree 弹层模型，落地它的输出。
+    fn wt_input(self: &Rc<App>, w: WindowId, input: berth_ui_model::wtui::Input) {
+        use berth_ui_model::wtui::{Input, Output};
+        let outputs = {
+            let model = self.model.borrow();
+            let mut wtui = self.wtui.borrow_mut();
+            let Some(ui) = wtui.get_mut(&w) else {
+                return;
+            };
+            ui.handle(input, model.worktrees())
+        };
+        let mut render = false;
+        for o in outputs {
+            match o {
+                Output::Request { req_id, req } => {
+                    crate::worktree::spawn_request(self.paths.clone(), req, move |result| {
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.wt_input(w, Input::Reply { req_id, result }));
+                        }));
+                    });
+                }
+                Output::Render => render = true,
+            }
+        }
+        if render {
+            self.update_sidebar();
         }
     }
 
@@ -398,6 +450,41 @@ impl App {
                     answers,
                 });
             }
+            SidebarAction::AddRepo => self.wt_input(w, WtInput::OpenAddRepo),
+            SidebarAction::ForgetRepo(root) => self.wt_input(w, WtInput::ForgetRepo { root }),
+            SidebarAction::NewWorktree(repo) => self.wt_input(w, WtInput::OpenNew { repo }),
+            SidebarAction::WorktreeStatus(id) => self.wt_input(w, WtInput::OpenStatus { id }),
+            SidebarAction::WorktreeRemove(id) => self.wt_input(w, WtInput::OpenRemove { id }),
+            SidebarAction::WorktreeRetry(id) => self.wt_input(w, WtInput::Retry { id }),
+            SidebarAction::Approve(id) => self.wt_input(w, WtInput::Approve { id }),
+            SidebarAction::Skip(id) => self.wt_input(w, WtInput::Skip { id }),
+            SidebarAction::WorktreePane(id) => {
+                // 在这个 worktree 里开一个默认 shell（cwd 由 daemon 按 worktree 定）。
+                let argv = default_shell()
+                    .into_iter()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect();
+                self.apply(Event::NewPane {
+                    window: w,
+                    argv,
+                    cwd: String::new(),
+                    worktree: id,
+                });
+                self.focus_canvas(w);
+            }
+            SidebarAction::Form(submit) => {
+                let input = {
+                    let wtui = self.wtui.borrow();
+                    crate::worktree::input_of(&submit, wtui.get(&w).and_then(|u| u.popup()))
+                };
+                let closing = matches!(input, Some(WtInput::Close));
+                if let Some(input) = input {
+                    self.wt_input(w, input);
+                }
+                if closing {
+                    self.focus_canvas(w);
+                }
+            }
             SidebarAction::OpenItem(id) => {
                 self.apply(Event::OpenInboxItem { window: w, id });
                 self.focus_canvas(w);
@@ -471,6 +558,28 @@ impl App {
         }
     }
 
+    /// 冒烟：在冒烟自己的临时目录里建一个空仓库，经「添加仓库」弹层加进来（没有 git 就跳过）。
+    fn smoke_repo(self: &Rc<App>) {
+        let dir = self.paths.data_dir.with_file_name("smoke-repo");
+        let made = std::fs::create_dir_all(&dir).is_ok()
+            && std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(&dir)
+                .stdin(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        if !made {
+            return;
+        }
+        self.wt_input(MAIN, WtInput::OpenAddRepo);
+        self.wt_input(
+            MAIN,
+            WtInput::SubmitAddRepo {
+                path: dir.to_string_lossy().into_owned(),
+            },
+        );
+    }
+
     /// 冒烟：等到有 pane 就为第一个开审查窗口（最多等到 `deadline`）。
     fn smoke_review(self: &Rc<App>, deadline: Instant) {
         let first = self.model.borrow().panes().first().map(|p| p.id.clone());
@@ -520,6 +629,9 @@ impl App {
             .frame_sink()
             .request_redraw_callback(Box::new(move |sink, _timing| draw(w, &g, &r, sink)));
         self.canvases.borrow_mut().insert(w, CanvasState::new());
+        self.wtui
+            .borrow_mut()
+            .insert(w, berth_ui_model::wtui::WtUi::new());
         self.shell.mount_canvas(h, slot(w), canvas);
         self.shell.apply_layout(
             h,
@@ -552,6 +664,7 @@ impl App {
         self.shell.unmount_canvas(handle(w), slot(w));
         self.canvases.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
+        self.wtui.borrow_mut().remove(&w);
         if self.current.get() == w {
             self.current.set(MAIN);
         }
@@ -955,6 +1068,8 @@ pub fn setup(shell: &NshShellHost) {
         inbox_open: RefCell::new(std::collections::HashSet::new()),
         reviews: RefCell::new(HashMap::new()),
         smoke_review_seen: Cell::new(false),
+        wtui: RefCell::new(HashMap::new()),
+        smoke_tree_seen: Cell::new(false),
         current: Cell::new(MAIN),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
