@@ -3,13 +3,65 @@
 
 use std::fmt::Write as _;
 
+use crate::charset::{Charset, Charsets};
 use crate::engine::{CursorShape, Modes, MouseEncoding, MouseTracking, TermEngine};
 use crate::grid::{Attrs, CellWidth, Grid, Pen};
+use crate::screen::SavedCursor;
 use crate::terminal::Terminal;
 
 /// 把画笔设成 `pen` 的 SGR：先复位，再列出不在默认值上的属性（`sgr::params_of`）。
 fn sgr(pen: Pen) -> String {
-    format!("\x1b[{}m", crate::sgr::params_of(&pen))
+    let params = crate::sgr::params_of(&pen, crate::sgr::Dialect::Repaint);
+    format!("\x1b[{params}m")
+}
+
+/// 把四个字符集槽与锁定的槽设成给定的样子（都是默认值时什么也不写）。
+fn charsets(out: &mut String, (slots, active): ([Charset; 4], u8)) {
+    for (slot, intro) in slots.iter().zip(["\x1b(", "\x1b)", "\x1b*", "\x1b+"]) {
+        if *slot == Charset::DecSpecial {
+            out.push_str(intro);
+            out.push('0');
+        }
+    }
+    out.push_str(match active {
+        1 => "\x0e",
+        2 => "\x1bn",
+        3 => "\x1bo",
+        _ => "",
+    });
+}
+
+/// 把终端摆成一份保存的光标当时的样子——字符集、原点模式、位置、画笔、保护——
+/// 好让紧接着的 `ESC 7`（或 `?1049h`）把它原样存下来。之后用 `unpose` 收拾。
+/// 前提：滚动区域已经设好（原点模式下的定位相对它），上边距是 `top`。
+fn pose(out: &mut String, saved: &SavedCursor, top: u16) {
+    charsets(out, saved.charsets.state());
+    if saved.origin {
+        out.push_str("\x1b[?6h");
+    }
+    let row = if saved.origin {
+        saved.y.saturating_sub(top)
+    } else {
+        saved.y
+    };
+    cup(out, saved.x, row);
+    out.push_str(&sgr(saved.pen));
+    if saved.pen.attrs.has(Attrs::PROTECTED) {
+        protect(out, true);
+    }
+}
+
+fn unpose(out: &mut String, saved: &SavedCursor) {
+    if saved.pen.attrs.has(Attrs::PROTECTED) {
+        protect(out, false);
+    }
+    if saved.origin {
+        out.push_str("\x1b[?6l");
+    }
+    if saved.charsets != Charsets::DEFAULT {
+        out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f");
+    }
+    out.push_str("\x1b[0m");
 }
 
 /// 保护属性（DECSCA）：不是 SGR 的一部分，单独开关。SPA 的保护区也恢复成 DECSCA 的
@@ -79,29 +131,38 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if kitty_main != 0 {
         let _ = write!(out, "\x1b[>{kitty_main}u");
     }
+    // 制表位与滚动区域是两个屏共用的，先设好（下面摆放保存的光标要用到上边距）。
+    // 重画用的都是绝对定位，不受它们影响。
+    // 只改屏幕上与默认不同的那几列（设一个，或清掉那一个）。不用 `CSI 3 g`：它会把屏幕宽度之外的
+    // 制表位也清掉，那些列我们够不着、恢复不了——用户的终端以后变宽时就没有制表位了。
+    for (x, stop) in s.tabs.changed() {
+        cup(&mut out, x, 0);
+        out.push_str(if stop { "\x1bH" } else { "\x1b[g" });
+    }
+    let (top, bottom) = s.scroll_region();
+    if top != 0 || bottom != rows - 1 {
+        let _ = write!(out, "\x1b[{};{}r", top + 1, bottom + 1);
+    }
+    // DECSC 保存的光标，主屏、备用屏各一份。进度条之类的程序靠它在原处刷新；
+    // 在备用屏时，主屏的那份还是 `?1049l` 要回到的位置。
+    let (main_saved, alt_saved) = s.saved_cursors();
     if s.alt {
-        // `?1049h` 会保存当前光标与画笔：先摆成主屏当时的样子，离开备用屏后才对得上。
-        if let Some((x, y, pen)) = s.alt_saved_state() {
-            cup(&mut out, x, y);
-            out.push_str(&sgr(pen));
-        }
-        out.push_str("\x1b[?1049h\x1b[0m\x1b[H\x1b[2J");
+        // `?1049h` 自己会保存光标（存进主屏的那一份）：先摆成那份的样子再进去。
+        pose(&mut out, &main_saved, top);
+        out.push_str("\x1b[?1049h");
+        unpose(&mut out, &main_saved);
+        out.push_str("\x1b[H\x1b[2J");
         paint(&mut out, &s.grid);
         if kitty_alt != 0 {
             let _ = write!(out, "\x1b[>{kitty_alt}u");
         }
     }
-    // 制表位（两个屏共用）：程序自己设过才恢复。
-    if !s.tabs.is_default() {
-        out.push_str("\x1b[3g");
-        for x in s.tabs.columns() {
-            cup(&mut out, x, 0);
-            out.push_str("\x1bH");
-        }
-    }
-    let (top, bottom) = s.scroll_region();
-    if top != 0 || bottom != rows - 1 {
-        let _ = write!(out, "\x1b[{};{}r", top + 1, bottom + 1);
+    // 当前屏的那一份。（不在备用屏时，备用屏的那份不恢复：进备用屏的程序几乎都会重新保存。）
+    let current = if s.alt { alt_saved } else { main_saved };
+    if current != SavedCursor::HOME {
+        pose(&mut out, &current, top);
+        out.push_str("\x1b7");
+        unpose(&mut out, &current);
     }
     let m = t.modes();
     if m.app_cursor {
@@ -144,19 +205,6 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     }
     if m.newline {
         out.push_str("\x1b[20h");
-    }
-    // DECSC（`ESC 7`）保存的位置：进度条之类的程序靠它在原处刷新。
-    let (sx, sy, spen) = s.saved_cursor();
-    if (sx, sy, spen) != (0, 0, Pen::DEFAULT) {
-        cup(&mut out, sx, sy);
-        out.push_str(&sgr(spen));
-        if spen.attrs.has(Attrs::PROTECTED) {
-            protect(&mut out, true);
-        }
-        out.push_str("\x1b7");
-        if spen.attrs.has(Attrs::PROTECTED) {
-            protect(&mut out, false);
-        }
     }
     // 原点模式改变光标定位的含义（相对滚动区域）：上面的定位都是绝对的，放在它们之后；
     // 置位会把光标移到原点，所以放在最后的光标定位之前，那一次定位按相对坐标写。
@@ -205,19 +253,7 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         protect(&mut out, true);
     }
     // 字符集放在最后：上面重画用的都是 Unicode 字符本身，但 ASCII 的字在画线字符集下会变样。
-    let (slots, active) = s.charsets();
-    for (slot, intro) in slots.iter().zip(["\x1b(", "\x1b)", "\x1b*", "\x1b+"]) {
-        if *slot == crate::charset::Charset::DecSpecial {
-            out.push_str(intro);
-            out.push('0');
-        }
-    }
-    out.push_str(match active {
-        1 => "\x0e",
-        2 => "\x1bn",
-        3 => "\x1bo",
-        _ => "",
-    });
+    charsets(&mut out, s.charsets());
     let mut bytes = out.into_bytes();
     bytes.extend_from_slice(t.pending_bytes());
     bytes
@@ -238,10 +274,16 @@ pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
     out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?5l\x1b[?12l\x1b[0 q");
     out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q");
     if m.custom_tabs {
-        // 制表位回到每 8 列（光标会被挪动；下面的 `CSI r` 本来也要把它移回原点）。
-        out.push_str("\x1b[3g");
-        for x in (0..cols).step_by(8) {
-            let _ = write!(out, "\x1b[{}G\x1bH", x + 1);
+        // 制表位回到每 8 列：屏幕上逐列设一个或清掉那一个（宽度之外的没动过，见 attach）。
+        // 光标会被挪动；下面的 `CSI r` 本来也要把它移回原点。
+        for x in 0..cols {
+            let stop = crate::tabs::TabStops::is_default_stop(x);
+            let _ = write!(
+                out,
+                "\x1b[{}G{}",
+                x + 1,
+                if stop { "\x1bH" } else { "\x1b[g" }
+            );
         }
     }
     out.push_str("\x1b[>4m\x1b[?25h\x1b[r\x1b[0m");

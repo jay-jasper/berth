@@ -1,4 +1,22 @@
-//! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
+//! 屏幕语义：实现 Perform——C0、ESC、CSI、SGR、OSC。行为以 xterm 为准。
+//!
+//! # 「待换行」状态
+//!
+//! 写满最后一列之后光标停在最后一列，`wrap_pending` 置位，下一个字才折行。哪些操作取消它（xterm 的
+//! `ResetWrap`）：
+//!
+//! | 操作 | 待换行 |
+//! |---|---|
+//! | 光标移动：CUP / HVP / CHA / HPA / VPA、CUU / CUD / CUF / CUB、CNL / CPL、HPR / VPR、CR、BS、CBT | 取消 |
+//! | 换行类：LF / VT / FF、IND、NEL、RI | 取消（列不变，不多折一行） |
+//! | 擦除：ED、EL、ECH、DECSED、DECSEL | 取消 |
+//! | 字符编辑：ICH、DCH；行编辑 IL、DL（光标回行首） | 取消 |
+//! | DECSTBM、DECOM 的切换、DECALN（都把光标移到原点） | 取消 |
+//! | 关闭自动换行（`?7l`） | 取消 |
+//! | DECRC / SCORC | 恢复成保存时的状态（仍在最后一列、开着自动换行时才有效） |
+//! | HT / CHT：已经在最后一列时光标不动 | **保留** |
+//! | SGR、模式切换（除上面列的）、OSC、查询 | **保留** |
+//! | 改尺寸 | 按新的宽度重新看（见 `resize`） |
 
 use crate::charset::Charsets;
 use crate::engine::{CursorShape, MouseEncoding, MouseTracking, TermEvent};
@@ -13,15 +31,15 @@ const KITTY_STACK_MAX: usize = 16;
 /// 未被取走的应答最多缓冲这么多字节；放不下的应答整条丢弃。
 const MAX_REPLY_BYTES: usize = 4096;
 
-#[derive(Clone, Copy)]
-struct SavedCursor {
-    x: u16,
-    y: u16,
-    pen: Pen,
-    wrap_pending: bool,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SavedCursor {
+    pub x: u16,
+    pub y: u16,
+    pub pen: Pen,
+    pub wrap_pending: bool,
     /// 原点模式也在保存的范围里（DECSC）；自动换行不在（xterm）。
-    origin: bool,
-    charsets: Charsets,
+    pub origin: bool,
+    pub charsets: Charsets,
 }
 
 /// 最近一次打开的是哪一种保护：它决定哪一类擦除会跳过带保护属性的格子（xterm）。
@@ -36,7 +54,7 @@ enum Protection {
 
 impl SavedCursor {
     /// 没保存过时 DECRC 恢复成的样子：左上角、默认画笔。
-    const HOME: SavedCursor = SavedCursor {
+    pub(crate) const HOME: SavedCursor = SavedCursor {
         x: 0,
         y: 0,
         pen: Pen::DEFAULT,
@@ -53,8 +71,6 @@ pub(crate) struct Screen {
     other: Grid,
     /// 当前在备用屏。
     pub alt: bool,
-    /// `?1049h` 时保存的主屏光标。
-    alt_saved: Option<SavedCursor>,
     pub x: u16,
     pub y: u16,
     pub cursor_visible: bool,
@@ -100,6 +116,8 @@ pub(crate) struct Screen {
     last_char: Option<char>,
     /// XTSAVE 记下的 DEC 模式值：(编号, 当时是否置位)。
     pub(crate) saved_modes: Vec<(u16, bool)>,
+    /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
+    pub(crate) saved_mouse: Option<MouseTracking>,
     /// 制表位：主屏、备用屏共用。
     pub(crate) tabs: TabStops,
     charsets: Charsets,
@@ -114,7 +132,6 @@ impl Screen {
             grid: Grid::new(cols, rows),
             other: Grid::new(cols, rows),
             alt: false,
-            alt_saved: None,
             x: 0,
             y: 0,
             cursor_visible: true,
@@ -146,6 +163,7 @@ impl Screen {
             other_saved: SavedCursor::HOME,
             last_char: None,
             saved_modes: Vec::new(),
+            saved_mouse: None,
             tabs: TabStops::new(cols),
             charsets: Charsets::DEFAULT,
             protection: Protection::Off,
@@ -254,16 +272,15 @@ impl Screen {
             let n = self.y - rows + 1;
             self.grid.scroll_up(0, old_rows - 1, n, Pen::DEFAULT);
             self.y -= n;
+            // 保存的光标指着的那一行也上去了（让出去的行里的，夹在屏幕顶）。
+            self.saved.y = self.saved.y.saturating_sub(n);
         }
-        // 在备用屏时，另存的主屏也按同样的规则保持（保存的）光标行可见。
-        if self.alt
-            && let Some(saved) = self.alt_saved.as_mut()
-            && saved.y >= rows
-        {
-            let n = saved.y - rows + 1;
+        // 在备用屏时，后面的主屏按同样的规则保住它的光标行——那就是它保存的光标（`?1049h` 存的）。
+        if self.alt && self.other_saved.y >= rows {
+            let n = self.other_saved.y - rows + 1;
             let bottom = self.other.rows() - 1;
             self.other.scroll_up(0, bottom, n, Pen::DEFAULT);
-            saved.y -= n;
+            self.other_saved.y -= n;
         }
         self.grid.resize(cols, rows);
         self.other.resize(cols, rows);
@@ -378,6 +395,8 @@ impl Screen {
         self.autowrap = true;
         self.app_cursor = false;
         self.app_keypad = false;
+        self.cursor_shape = CursorShape::Block;
+        self.cursor_blink = false;
         self.scroll_top = 0;
         self.scroll_bottom = self.rows() - 1;
         self.pen = Pen::DEFAULT;
@@ -404,6 +423,8 @@ impl Screen {
             self.grid.erase(y, x0, x1, self.pen);
         }
         self.mark(y);
+        // 擦除取消「待换行」（见文件头的表）。
+        self.wrap_pending = false;
     }
 
     /// 把画笔的保护属性打开或关上（DECSCA、SPA / EPA）。
@@ -420,7 +441,10 @@ impl Screen {
         for _ in 0..n.min(self.cols()) {
             x = self.tabs.next(x);
         }
-        self.move_to(x, self.y);
+        // 已经在最后一列：光标不动，「待换行」也留着（xterm）。
+        if x != self.x {
+            self.move_to(x, self.y);
+        }
     }
 
     /// CBT：往左跳 n 个制表位。
@@ -457,24 +481,24 @@ impl Screen {
         }
     }
 
-    /// 切到备用屏（已在备用屏时什么也不做）。`?47`：不清屏；`?1047`：清屏；`?1049`：保存光标并清屏。
+    /// 切到备用屏。`?47`：不清屏；`?1047`：清屏；`?1049`：先保存光标（就是 DECSC，存在主屏的那个位置上——
+    /// xterm 里 `?1049` 没有另外一份）再清屏。已经在备用屏时不再切换，但保存光标与清屏照做。
     pub(crate) fn enter_alt(&mut self, clear: bool, save_cursor: bool) {
-        if self.alt {
-            return;
-        }
         if save_cursor {
-            self.alt_saved = Some(self.cursor_state());
+            self.save_cursor();
         }
-        std::mem::swap(&mut self.grid, &mut self.other);
-        std::mem::swap(&mut self.saved, &mut self.other_saved);
-        self.alt = true;
+        if !self.alt {
+            std::mem::swap(&mut self.grid, &mut self.other);
+            std::mem::swap(&mut self.saved, &mut self.other_saved);
+            self.alt = true;
+        }
         if clear {
             self.grid = Grid::new(self.cols(), self.rows());
         }
         self.mark_all();
     }
 
-    /// 回到主屏（已在主屏时什么也不做）。`?1047`：先清备用屏；`?1049`：恢复光标。
+    /// 回到主屏（已在主屏时什么也不做）。`?1047`：先清备用屏；`?1049`：回去之后恢复光标（DECRC）。
     pub(crate) fn leave_alt(&mut self, clear: bool, restore_cursor: bool) {
         if !self.alt {
             return;
@@ -485,8 +509,8 @@ impl Screen {
         std::mem::swap(&mut self.grid, &mut self.other);
         std::mem::swap(&mut self.saved, &mut self.other_saved);
         self.alt = false;
-        if restore_cursor && let Some(saved) = self.alt_saved.take() {
-            self.restore_cursor(saved);
+        if restore_cursor {
+            self.restore_saved_cursor();
         }
         self.mark_all();
     }
@@ -514,11 +538,6 @@ impl Screen {
         if self.alt { &self.other } else { &self.grid }
     }
 
-    /// `?1049h` 保存的主屏光标与画笔。
-    pub fn alt_saved_state(&self) -> Option<(u16, u16, Pen)> {
-        self.alt_saved.map(|s| (s.x, s.y, s.pen))
-    }
-
     /// 主屏、备用屏 Kitty 标志栈的栈顶。
     pub fn kitty_tops(&self) -> (u32, u32) {
         (
@@ -527,9 +546,13 @@ impl Screen {
         )
     }
 
-    /// DECSC（`ESC 7`）保存的光标与画笔。
-    pub fn saved_cursor(&self) -> (u16, u16, Pen) {
-        (self.saved.x, self.saved.y, self.saved.pen)
+    /// DECSC 保存的光标：(主屏的, 备用屏的)。在备用屏时，主屏的那份同时是 `?1049l` 要回到的位置。
+    pub fn saved_cursors(&self) -> (SavedCursor, SavedCursor) {
+        if self.alt {
+            (self.other_saved, self.saved)
+        } else {
+            (self.saved, self.other_saved)
+        }
     }
 
     /// 四个字符集槽里是什么、锁定在哪个槽。
@@ -619,7 +642,7 @@ impl Screen {
         let (ys, xs) = self.rect(rect);
         let grid = &self.grid;
         let pens = ys.flat_map(|y| xs.clone().map(move |x| &grid.cell(x, y).pen));
-        let params = crate::sgr::params_of(&crate::sgr::common(pens));
+        let params = crate::sgr::params_of(&crate::sgr::common(pens), crate::sgr::Dialect::Report);
         self.reply(format!("\x1b[{params}m").as_bytes());
     }
 
@@ -871,10 +894,12 @@ impl Perform for Screen {
             (None, b'@') => {
                 self.grid.insert_blanks(x, y, arg(0, 1), self.pen);
                 self.mark(y);
+                self.wrap_pending = false;
             }
             (None, b'P') => {
                 self.grid.delete_chars(x, y, arg(0, 1), self.pen);
                 self.mark(y);
+                self.wrap_pending = false;
             }
             (None, b'L') => self.insert_lines(arg(0, 1)),
             (None, b'M') => self.delete_lines(arg(0, 1)),

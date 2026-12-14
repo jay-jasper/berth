@@ -69,21 +69,18 @@ fn tab_stops_survive_what_they_should() {
     assert_eq!(col(&term(40, 2, "\x1b[3g\x1bc\t")), 9);
     // 主屏、备用屏共用一套（xterm）。
     assert_eq!(col(&term(40, 2, "\x1b[3g\x1b[?1049h\t")), 40);
-    // 变宽：新出现的列按每 8 列补默认的制表位；原来的不变。
+    // 制表位不随宽度变：没动过的话，变宽之后新露出来的列上仍是每 8 列一个。
+    let mut t = term(20, 2, "");
+    t.resize(40, 2);
+    t.feed(b"\x1b[1;20H\t", &mut Vec::new());
+    assert_eq!(col(&t), 25);
+    // 全清（TBC 3）清的是整套，包括屏幕之外的：变宽之后也没有（xterm）。
     let mut t = term(20, 2, "\x1b[3g\x1b[1;5H\x1bH");
     t.resize(40, 2);
     t.feed(b"\r\t", &mut Vec::new());
     assert_eq!(col(&t), 5);
     t.feed(b"\t", &mut Vec::new());
-    assert_eq!(col(&t), 25);
-    t.feed(b"\t", &mut Vec::new());
-    assert_eq!(col(&t), 33);
-    // 变窄再变宽：窄的时候被切掉的那几列回来时也是默认的。
-    let mut t = term(40, 2, "\x1b[3g");
-    t.resize(10, 2);
-    t.resize(40, 2);
-    t.feed(b"\r\t", &mut Vec::new());
-    assert_eq!(col(&t), 17);
+    assert_eq!(col(&t), 40);
 }
 
 #[test]

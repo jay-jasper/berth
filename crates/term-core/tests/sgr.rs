@@ -230,3 +230,16 @@ fn attributes_survive_editing_and_erasing_keeps_only_the_background() {
         (Underline::None, Color::Default)
     );
 }
+
+#[test]
+fn a_colour_group_cut_off_by_the_parameter_limit_is_dropped() {
+    // 参数个数到了上限，最后一组冒号参数被截断：不能把剩下的半截当成另一种写法来解释。
+    let mut seq = String::from("\x1b[1");
+    for _ in 0..26 {
+        seq.push_str(";3");
+    }
+    seq.push_str(";38:2::1:2:3m");
+    let c = cell(&seq);
+    assert!(c.bold() && c.italic());
+    assert_eq!(c.fg(), Color::Default);
+}

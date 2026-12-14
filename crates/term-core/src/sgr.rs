@@ -68,10 +68,20 @@ pub(crate) fn apply(pen: &mut Pen, params: &Params) {
         reset(pen);
         return;
     }
-    let mut groups = params.groups();
-    while let Some(group) = groups.next() {
+    // 参数个数到了解析器的上限时，最后一组可能是被截断的半截（`38:2::r:g:b` 只剩前几个）：
+    // 半截的冒号组不能拿来解释，丢掉它。
+    let truncated = if params.overflowed() {
+        params.groups().count().checked_sub(1)
+    } else {
+        None
+    };
+    let mut groups = params.groups().enumerate();
+    while let Some((index, group)) = groups.next() {
         let p = group[0];
         if group.len() > 1 {
+            if Some(index) == truncated {
+                break;
+            }
             // 冒号写法：整组一起解释；不认识的组整组忽略。
             match p {
                 4 => pen.attrs.underline = underline_style(group[1]),
@@ -118,7 +128,7 @@ pub(crate) fn apply(pen: &mut Pen, params: &Params) {
             100..=107 => pen.bg = Color::Indexed((p - 100 + 8) as u8),
             // 分号写法：38 / 48 / 58 吃掉后面属于自己的参数。
             38 | 48 | 58 => {
-                if let Some(color) = semicolon_color(&mut groups) {
+                if let Some(color) = semicolon_color(&mut groups.by_ref().map(|(_, g)| g)) {
                     set_color(pen, p, color);
                 }
             }
@@ -127,8 +137,19 @@ pub(crate) fn apply(pen: &mut Pen, params: &Params) {
     }
 }
 
+/// 把画笔写成参数时用哪一种写法。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dialect {
+    /// XTREPORTSGR 的应答：xterm 的写法（256 色与真彩用冒号，双下划线是 `21`）。
+    Report,
+    /// attach 的重画：发给用户自己的终端，用最通行的写法——256 色与真彩用分号
+    ///（不认冒号的终端还有不少）；双下划线写成 `4:2`（`21` 在一些终端里是「取消粗体」）。
+    /// 下划线的样式与颜色只有冒号写法。
+    Repaint,
+}
+
 /// 一种颜色写成 SGR 参数。`base` 是 30（前景）、40（背景）；下划线颜色没有 16 色的短写法，用 `None`。
-fn color_param(out: &mut String, color: Color, base: Option<u16>, extended: u16) {
+fn color_param(out: &mut String, color: Color, base: Option<u16>, extended: u16, colons: bool) {
     match (color, base) {
         (Color::Default, _) => {}
         (Color::Indexed(n), Some(base)) if n < 8 => {
@@ -137,19 +158,26 @@ fn color_param(out: &mut String, color: Color, base: Option<u16>, extended: u16)
         (Color::Indexed(n), Some(base)) if n < 16 => {
             let _ = write!(out, ";{}", base + 60 + u16::from(n) - 8);
         }
-        (Color::Indexed(n), _) => {
+        (Color::Indexed(n), _) if colons => {
             let _ = write!(out, ";{extended}:5:{n}");
         }
-        // 真彩带着空的色彩空间位（ITU T.416 的写法；xterm 的应答也是这样）。
-        (Color::Rgb(r, g, b), _) => {
+        (Color::Indexed(n), _) => {
+            let _ = write!(out, ";{extended};5;{n}");
+        }
+        // 冒号写法的真彩带着空的色彩空间位（ITU T.416；xterm 的应答也是这样）。
+        (Color::Rgb(r, g, b), _) if colons => {
             let _ = write!(out, ";{extended}:2::{r}:{g}:{b}");
+        }
+        (Color::Rgb(r, g, b), _) => {
+            let _ = write!(out, ";{extended};2;{r};{g};{b}");
         }
     }
 }
 
 /// 一支画笔写成 SGR 的参数串：以 `0` 开头（先复位），后面只列不在默认值上的。
-/// XTREPORTSGR 的应答与 attach 的重画都用它，所以这里写出来的每一种写法 `apply` 都认得。
-pub(crate) fn params_of(pen: &Pen) -> String {
+/// 两种写法（见 `Dialect`）写出来的 `apply` 都认得。
+pub(crate) fn params_of(pen: &Pen, dialect: Dialect) -> String {
+    let report = dialect == Dialect::Report;
     let mut out = String::from("0");
     let a = pen.attrs;
     for (flag, code) in [(Attrs::BOLD, 1), (Attrs::FAINT, 2), (Attrs::ITALIC, 3)] {
@@ -158,8 +186,10 @@ pub(crate) fn params_of(pen: &Pen) -> String {
         }
     }
     match a.underline {
-        Underline::None | Underline::Double => {}
+        Underline::None => {}
         Underline::Single => out.push_str(";4"),
+        Underline::Double if report => {}
+        Underline::Double => out.push_str(";4:2"),
         Underline::Curly => out.push_str(";4:3"),
         Underline::Dotted => out.push_str(";4:4"),
         Underline::Dashed => out.push_str(";4:5"),
@@ -174,15 +204,16 @@ pub(crate) fn params_of(pen: &Pen) -> String {
             let _ = write!(out, ";{code}");
         }
     }
-    if a.underline == Underline::Double {
+    if report && a.underline == Underline::Double {
         out.push_str(";21");
     }
     if a.has(Attrs::OVERLINE) {
         out.push_str(";53");
     }
-    color_param(&mut out, pen.fg, Some(30), 38);
-    color_param(&mut out, pen.bg, Some(40), 48);
-    color_param(&mut out, pen.underline_color, None, 58);
+    color_param(&mut out, pen.fg, Some(30), 38, report);
+    color_param(&mut out, pen.bg, Some(40), 48, report);
+    // 下划线颜色没有分号写法的通行形式：两种写法里都用冒号。
+    color_param(&mut out, pen.underline_color, None, 58, true);
     out
 }
 
@@ -251,16 +282,26 @@ mod tests {
             "0;38:2::10:20:30;48:2::0:0:0",
         ] {
             let pen = pen_of(params);
-            assert_eq!(params_of(&pen), params);
-            assert_eq!(pen_of(&params_of(&pen)), pen);
+            assert_eq!(params_of(&pen, Dialect::Report), params);
+            assert_eq!(pen_of(&params_of(&pen, Dialect::Report)), pen);
+            // 重画用的那种写法读回来也是同一支画笔。
+            assert_eq!(pen_of(&params_of(&pen, Dialect::Repaint)), pen);
         }
+        let pen = pen_of("1;21;38:5:200;48:2::1:2:3;58:5:9");
+        assert_eq!(
+            params_of(&pen, Dialect::Repaint),
+            "0;1;4:2;38;5;200;48;2;1;2;3;58:5:9"
+        );
     }
 
     #[test]
     fn common_attributes() {
         let (a, b) = (pen_of("1;3;31;4"), pen_of("1;31;21"));
-        assert_eq!(params_of(&common([a, b].iter())), "0;1;31");
-        assert_eq!(params_of(&common([a].iter())), "0;1;3;4;31");
-        assert_eq!(params_of(&common(std::iter::empty())), "0");
+        assert_eq!(params_of(&common([a, b].iter()), Dialect::Report), "0;1;31");
+        assert_eq!(
+            params_of(&common([a].iter()), Dialect::Report),
+            "0;1;3;4;31"
+        );
+        assert_eq!(params_of(&common(std::iter::empty()), Dialect::Report), "0");
     }
 }
