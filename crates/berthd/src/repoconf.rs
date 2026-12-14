@@ -14,7 +14,7 @@ pub struct Tab {
     pub command: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RepoConf {
     pub setup: Vec<String>,
     pub archive: Vec<String>,
@@ -27,21 +27,6 @@ pub struct RepoConf {
     pub capture: berth_git::Capture,
     /// 给用户看的问题（解析错误、未知的键、超限）。
     pub warnings: Vec<String>,
-}
-
-impl Default for RepoConf {
-    fn default() -> Self {
-        RepoConf {
-            setup: Vec::new(),
-            archive: Vec::new(),
-            shared_dirs: Vec::new(),
-            agent_start_immediately: false,
-            tabs: Vec::new(),
-            clone_dirs: Vec::new(),
-            capture: berth_git::Capture::default(),
-            warnings: Vec::new(),
-        }
-    }
 }
 
 /// 一条仓库命令（规格 5.6）：种类 `setup` / `archive` / `tab:<title>`。
