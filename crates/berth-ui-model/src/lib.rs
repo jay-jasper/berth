@@ -5,3 +5,4 @@ pub mod mirror;
 pub mod model;
 pub mod review;
 pub mod wtree;
+pub mod wtui;
