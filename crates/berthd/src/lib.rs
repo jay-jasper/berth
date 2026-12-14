@@ -1,6 +1,7 @@
 //! berthd：Berth 的 daemon（S1）。单写者状态机 + 每 pane 一个持有进程（ADR-0008、0009）。
 
 pub mod agent;
+pub mod approvals;
 mod daemon;
 pub mod feed;
 mod gitwork;
@@ -10,6 +11,7 @@ pub mod lock;
 pub mod pane;
 pub mod procs;
 pub mod recover;
+pub mod repoconf;
 pub mod review;
 mod reviewops;
 pub mod screen;
