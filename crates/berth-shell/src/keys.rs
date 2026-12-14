@@ -72,6 +72,42 @@ pub struct MouseInput {
     pub mods: Mods,
 }
 
+/// 按下已经交给输入处理器（或输入法）的键：只有它们的松开才送。快捷键吃掉的按下、输入法组合中的
+/// 按下（比如提交组合的回车）没有交出去，它们的松开不能单独出现在程序面前。
+#[derive(Debug, Default)]
+pub struct PressedKeys(Vec<KeyCode>);
+
+impl PressedKeys {
+    /// 同时记着的键数上限（键盘按不了这么多；防止松开丢了之后越积越多）。
+    const MAX: usize = 32;
+
+    pub fn press(&mut self, code: KeyCode) {
+        if self.0.contains(&code) {
+            return;
+        }
+        if self.0.len() >= Self::MAX {
+            self.0.remove(0);
+        }
+        self.0.push(code);
+    }
+
+    /// 这个键的按下交出去过吗？问过就忘掉它。
+    pub fn release(&mut self, code: KeyCode) -> bool {
+        match self.0.iter().position(|c| *c == code) {
+            Some(i) => {
+                self.0.swap_remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 失去焦点：之后的松开到不了这里，记着的都作废。
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 /// 滚轮的累加器：平台给的位移（像素、行、120 分之一格……）攒够一个单位才算一格。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WheelAcc(f64);

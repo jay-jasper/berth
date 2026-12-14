@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use term_core::{CellStyle, CellWidth, Color, CursorShape, RenderCell, RenderGrid, Underline};
 use term_proto::msg::{
-    self, GridSize, LinkDef, RowPatch, ScreenColor, ScreenCursor, ScreenDelta, ScreenSnapshot,
-    ScreenStyle, delta_op, screen_color,
+    self, GridSize, LinkDef, RowPatch, ScreenColor, ScreenColors, ScreenCursor, ScreenDelta,
+    ScreenSnapshot, ScreenStyle, delta_op, screen_color,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub struct ScreenMirror {
     cursor_blink: bool,
     reverse_video: bool,
     mouse: u32,
+    key_release: bool,
+    /// 程序改过的颜色（盖在主题上面）。
+    colors: ScreenColors,
     /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
     links: HashMap<u16, (String, String)>,
 }
@@ -65,6 +68,16 @@ impl ScreenMirror {
     /// 程序要哪些鼠标事件：0 不要、1 按下与松开、2 再加按着键的移动、3 所有移动。
     pub fn mouse(&self) -> u32 {
         self.mouse
+    }
+
+    /// 程序要不要按键的松开事件。旧的 daemon 不会设它：对它们不发松开（会被当成又按了一次）。
+    pub fn key_release(&self) -> bool {
+        self.key_release
+    }
+
+    /// 程序改过的颜色；都没改过时各项是空的。
+    pub fn colors(&self) -> &ScreenColors {
+        &self.colors
     }
 
     /// 单元格的链接编号（`RenderCell::link`）对应的地址；0 与不认识的编号没有。
@@ -106,6 +119,8 @@ impl ScreenMirror {
         self.note_cursor(s.cursor.as_ref());
         self.reverse_video = s.reverse_video;
         self.mouse = s.mouse;
+        self.key_release = s.key_release;
+        self.colors = s.colors.clone().unwrap_or_default();
         self.grid = Some(grid);
         self.seq = s.seq;
         self.synced = true;
@@ -131,6 +146,10 @@ impl ScreenMirror {
         self.learn_links(&d.links);
         self.reverse_video = d.reverse_video;
         self.mouse = d.mouse;
+        self.key_release = d.key_release;
+        if let Some(colors) = &d.colors {
+            self.colors = colors.clone();
+        }
         for op in &d.ops {
             if let Some(delta_op::Op::Cursor(c)) = &op.op {
                 self.note_cursor(Some(c));

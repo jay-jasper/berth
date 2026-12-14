@@ -1183,6 +1183,46 @@ pub struct ScreenSnapshot {
     /// 窗口据此决定发不发 `MouseInput`（daemon 收到时仍按 pane 当时的模式再判一次）。
     #[prost(uint32, tag = "8")]
     pub mouse: u32,
+    /// 程序要不要按键的松开事件（Kitty 键盘协议的「上报事件类型」）。S4a 新增。
+    /// 窗口只在它为真时发松开：不认识按键事件类型的旧 daemon 不会设它，也就收不到会被当成按下的松开。
+    #[prost(bool, tag = "9")]
+    pub key_release: bool,
+    /// 程序改过的颜色（OSC 4 / 10–12）；缺省 = 没改过。S4a 新增。
+    #[prost(message, optional, tag = "10")]
+    pub colors: Option<ScreenColors>,
+}
+
+/// 程序改过的颜色：盖在窗口的主题上面。颜色是 `0xRRGGBB`。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ScreenColors {
+    #[prost(uint32, optional, tag = "1")]
+    pub fg: Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub bg: Option<u32>,
+    #[prost(uint32, optional, tag = "3")]
+    pub cursor: Option<u32>,
+    #[prost(message, repeated, tag = "4")]
+    pub palette: Vec<PaletteColor>,
+}
+
+/// 调色板的一项（`index` 0–255）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PaletteColor {
+    #[prost(uint32, tag = "1")]
+    pub index: u32,
+    #[prost(uint32, tag = "2")]
+    pub rgb: u32,
+}
+
+/// 订阅的一方画默认前景、背景、光标用的颜色（`0xRRGGBB`）：程序查询颜色时答的就是它们。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ThemeColors {
+    #[prost(uint32, tag = "1")]
+    pub fg: u32,
+    #[prost(uint32, tag = "2")]
+    pub bg: u32,
+    #[prost(uint32, tag = "3")]
+    pub cursor: u32,
 }
 
 /// 增量：只在 `seq == 上一帧 + 1` 时应用。标签 4（styles）、5（links）预留给字典。
@@ -1205,6 +1245,13 @@ pub struct ScreenDelta {
     /// 程序要哪些鼠标事件，现在的值（含义同 `ScreenSnapshot.mouse`；每一帧都带）。S4a 新增。
     #[prost(uint32, tag = "8")]
     pub mouse: u32,
+    /// 程序要不要按键的松开事件（Kitty 键盘协议的「上报事件类型」）。S4a 新增；每一帧都带。
+    /// 窗口只在它为真时发松开：不认识按键事件类型的旧 daemon 不会设它，也就收不到会被当成按下的松开。
+    #[prost(bool, tag = "9")]
+    pub key_release: bool,
+    /// 程序改过的颜色变了：新的一整份（可能是空的 = 都还原了）；缺省 = 没变。S4a 新增。
+    #[prost(message, optional, tag = "10")]
+    pub colors: Option<ScreenColors>,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。
@@ -1214,6 +1261,9 @@ pub struct Subscribe {
     pub pane: String,
     #[prost(bool, tag = "2")]
     pub unsubscribe: bool,
+    /// 订阅的一方的主题色（S4a 新增）；缺省 = 没说，daemon 用上一次知道的（都没有时是内置的黑底浅字）。
+    #[prost(message, optional, tag = "3")]
+    pub theme: Option<ThemeColors>,
 }
 
 /// pane 有了新输出（按 pane 节流广播给所有客户端，不占 epoch）。

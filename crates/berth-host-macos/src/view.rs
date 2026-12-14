@@ -14,7 +14,7 @@ use berth_render::sink::{FrameSink, SharedSink};
 use berth_render::surface::SurfaceSink;
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
 use berth_shell::keys::{
-    ImeRoute, KeyInput, MouseButton, MouseInput, MouseKind, WheelAcc, ime_route,
+    ImeRoute, KeyInput, MouseButton, MouseInput, MouseKind, PressedKeys, WheelAcc, ime_route,
 };
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use objc2::rc::Retained;
@@ -56,6 +56,8 @@ struct CanvasShared {
     inserted: bool,
     /// 无障碍：当前行文本。
     accessible: String,
+    /// 按下交出去了的键（只有它们的松开才送）。
+    pressed: PressedKeys,
 }
 
 pub struct Ivars {
@@ -257,7 +259,9 @@ define_class!(
             if self.ivars().shared.borrow().marked.is_some() {
                 return;
             }
-            if let Some(mut key) = Self::key_of(event) {
+            if let Some(mut key) = Self::key_of(event)
+                && self.ivars().shared.borrow_mut().pressed.release(key.code)
+            {
                 key.release = true;
                 self.deliver_key(&key);
             }
@@ -492,6 +496,9 @@ impl CanvasView {
     }
 
     fn focus_changed(&self, focused: bool) {
+        if !focused {
+            self.ivars().shared.borrow_mut().pressed.clear();
+        }
         let handler = self.ivars().shared.borrow_mut().handler.take();
         let Some(mut handler) = handler else {
             return;
@@ -546,6 +553,10 @@ impl CanvasView {
                     return;
                 }
             }
+        }
+        // 这次按下会交出去（直接编码，或经输入法变成文字）：它的松开也送。组合中的按下归输入法。
+        if !composing {
+            self.ivars().shared.borrow_mut().pressed.press(key.code);
         }
         match ime_route(&key, composing, true) {
             ImeRoute::Raw => self.deliver_key(&key),

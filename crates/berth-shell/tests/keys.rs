@@ -290,3 +290,25 @@ fn wheel_accumulates_fractions_and_resets_on_reversal() {
     assert_eq!(w.steps(f64::NAN, 1.0), 0);
     assert_eq!(w.steps(5.0, 0.0), 0);
 }
+
+#[test]
+fn only_forwarded_presses_have_their_release_forwarded() {
+    use berth_shell::keys::PressedKeys;
+    let mut p = PressedKeys::default();
+    // 没见过按下的松开（快捷键吃掉的、输入法吃掉的）：不送。
+    assert!(!p.release(KeyCode::Enter));
+    p.press(KeyCode::Char('a'));
+    p.press(KeyCode::Char('a')); // 长按的重复
+    assert!(p.release(KeyCode::Char('a')));
+    assert!(!p.release(KeyCode::Char('a')));
+    // 失焦之后：之前按着的都作废。
+    p.press(KeyCode::Up);
+    p.clear();
+    assert!(!p.release(KeyCode::Up));
+    // 记的数量有上限。
+    for n in 0..100u32 {
+        p.press(KeyCode::Other(n));
+    }
+    assert!(!p.release(KeyCode::Other(0)));
+    assert!(p.release(KeyCode::Other(99)));
+}

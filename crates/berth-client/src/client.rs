@@ -533,6 +533,7 @@ impl Client {
         self.send(&Frame::Subscribe(Subscribe {
             pane: pane.into(),
             unsubscribe: false,
+            ..Default::default()
         }))
     }
 
@@ -540,6 +541,7 @@ impl Client {
         self.send(&Frame::Subscribe(Subscribe {
             pane: pane.into(),
             unsubscribe: true,
+            ..Default::default()
         }))
     }
 

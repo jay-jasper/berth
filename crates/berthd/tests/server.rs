@@ -301,6 +301,7 @@ fn split_client_reads_and_writes() {
         .send(&Frame::Subscribe(term_proto::msg::Subscribe {
             pane: id.clone(),
             unsubscribe: false,
+            ..Default::default()
         }))
         .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -312,4 +313,41 @@ fn split_client_reads_and_writes() {
         }
     }
     d.finish();
+}
+
+/// 终审 I2：订阅的一方说了它的主题色之后，程序查询背景色（OSC 11）得到的是用户实际看到的那个。
+#[cfg(unix)]
+#[test]
+fn subscriber_theme_answers_color_queries() {
+    let d = start_in_process("theme");
+    let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    // 程序等到一个字节的输入再问背景色，把应答原样显示出来。
+    let id = new_pane(
+        &mut a,
+        sh(
+            "stty -icanon -echo min 1; echo ready; head -c 1 >/dev/null; printf '\\033]11;?\\033\\\\'; cat -v",
+        ),
+    );
+    wait_capture(&mut a, &id, "ready");
+    let (_snap, writer, _frames) = Client::connect(&d.paths, ClientKind::Cli).unwrap().split();
+    // 订阅与输入走同一条连接：daemon 按顺序处理，查询一定在主题之后。
+    writer
+        .send(&Frame::Subscribe(Subscribe {
+            pane: id.clone(),
+            unsubscribe: false,
+            theme: Some(ThemeColors {
+                fg: 0xD8_D8_D8,
+                bg: 0x1E_2E_3E,
+                cursor: 0xE0_A0_30,
+            }),
+        }))
+        .unwrap();
+    writer
+        .send(&Frame::PaneInput(PaneInput {
+            pane: id.clone(),
+            event: Some(pane_input::Event::Text("x".into())),
+        }))
+        .unwrap();
+    let text = wait_capture(&mut a, &id, "rgb:");
+    assert!(text.contains("^[]11;rgb:1e1e/2e2e/3e3e^[\\"), "{text}");
 }

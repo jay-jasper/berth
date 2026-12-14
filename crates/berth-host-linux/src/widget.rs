@@ -12,7 +12,7 @@ use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::readback::ReadbackSink;
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
-use berth_shell::keys::{Mods, MouseButton, MouseInput, MouseKind, WheelAcc};
+use berth_shell::keys::{Mods, MouseButton, MouseInput, MouseKind, PressedKeys, WheelAcc};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use gtk::glib::object::ObjectType;
 use gtk::glib::translate::IntoGlib;
@@ -33,6 +33,10 @@ struct CanvasShared {
     pointer: (f64, f64),
     /// 滚轮攒着的零头：(竖直, 水平)。
     wheel: (WheelAcc, WheelAcc),
+    /// 按下交出去了的键（只有它们的松开才送）。
+    pressed: PressedKeys,
+    /// 按着的鼠标键（按下送出去了、松开还没送）：点击手势中途被取消时，由移动事件替它补上松开。
+    held: Option<MouseButton>,
 }
 
 /// 回读耗时统计：每 60 帧打印一次（docs/06 第 9 节第 4 题）。
@@ -208,6 +212,9 @@ fn focus_changed(widget: &CanvasWidget, focused: bool) {
     let Some(st) = state_of(widget) else {
         return;
     };
+    if !focused {
+        st.shared.borrow_mut().pressed.clear();
+    }
     let handler = st.shared.borrow_mut().handler.take();
     let Some(mut handler) = handler else {
         return;
@@ -280,6 +287,8 @@ fn key_pressed(
             return glib::Propagation::Stop;
         }
     }
+    // 这次按下交出去了：它的松开也送。
+    st.shared.borrow_mut().pressed.press(key.code);
     with_handler(widget, |h| h.key(&key));
     glib::Propagation::Stop
 }
@@ -299,6 +308,9 @@ fn key_released(widget: &CanvasWidget, keyval: gdk::Key, base: gdk::Key, state: 
     let Some(mut key) = map_keyval(base.into_glib(), mods(state), text) else {
         return;
     };
+    if !st.shared.borrow_mut().pressed.release(key.code) {
+        return;
+    }
     key.release = true;
     with_handler(widget, |h| h.key(&key));
 }
@@ -400,6 +412,11 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
         let Some(w) = weak.upgrade() else { return };
         w.grab_focus();
         if let Some(button) = button_of(gesture.current_button()) {
+            if let Some(st) = state_of(&w) {
+                let mut shared = st.shared.borrow_mut();
+                shared.held = Some(button);
+                shared.pointer = (x, y);
+            }
             let state = gesture.current_event_state();
             deliver_mouse(&w, MouseKind::Press, Some(button), (x, y), state);
         }
@@ -407,7 +424,19 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     let weak = widget.downgrade();
     click.connect_released(move |gesture, _n, x, y| {
         let Some(w) = weak.upgrade() else { return };
-        if let Some(button) = button_of(gesture.current_button()) {
+        let Some(button) = button_of(gesture.current_button()) else {
+            return;
+        };
+        // 已经由移动事件补过松开的（手势中途被取消过），不再送一次。
+        let known = state_of(&w).is_some_and(|st| {
+            let mut shared = st.shared.borrow_mut();
+            let known = shared.held == Some(button);
+            if known {
+                shared.held = None;
+            }
+            known
+        });
+        if known {
             let state = gesture.current_event_state();
             deliver_mouse(&w, MouseKind::Release, Some(button), (x, y), state);
         }
@@ -418,11 +447,29 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     let weak = widget.downgrade();
     let shared_motion = shared.clone();
     motion.connect_motion(move |ctrl, x, y| {
-        shared_motion.borrow_mut().pointer = (x, y);
+        let state = ctrl.current_event_state();
+        let now = held_button(state);
+        // 我们以为还按着、其实已经没有键按着了：点击手势没给松开（拖得太远、被别的手势抢走），补上。
+        let lost = {
+            let mut shared = shared_motion.borrow_mut();
+            shared.pointer = (x, y);
+            if now.is_none() {
+                shared.held.take()
+            } else {
+                None
+            }
+        };
         if let Some(w) = weak.upgrade() {
-            let state = ctrl.current_event_state();
-            deliver_mouse(&w, MouseKind::Move, held_button(state), (x, y), state);
+            if let Some(button) = lost {
+                deliver_mouse(&w, MouseKind::Release, Some(button), (x, y), state);
+            }
+            deliver_mouse(&w, MouseKind::Move, now, (x, y), state);
         }
+    });
+    // 鼠标进来时就记下位置：滚轮事件自己不带位置，可能比第一次移动先到。
+    let shared_enter = shared.clone();
+    motion.connect_enter(move |_, x, y| {
+        shared_enter.borrow_mut().pointer = (x, y);
     });
     widget.add_controller(motion);
 

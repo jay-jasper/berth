@@ -668,3 +668,87 @@ fn cell_size_travels_with_the_resize() {
     });
     assert_eq!(cells(&fx), [(9, 18)]);
 }
+
+// ---- 终审的修正 ----
+
+#[test]
+fn key_release_is_sent_only_when_the_program_asked() {
+    // 旧的 daemon 不认识事件类型，会把松开当成又按了一次；它也不会在屏幕帧里设 key_release。
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    let key = |kind| Event::Key {
+        window: 1,
+        key: KeyInput {
+            ch: 'a' as u32,
+            kind,
+            ..Default::default()
+        },
+    };
+    let snap = |key_release| {
+        Event::Screen(ScreenFrameIn::Snapshot(ScreenSnapshot {
+            pane: "p1".into(),
+            seq: 0,
+            size: Some(GridSize { cols: 80, rows: 24 }),
+            key_release,
+            ..Default::default()
+        }))
+    };
+    // 还没有屏幕帧、或帧里没说要：按下与重复照发，松开不发。
+    assert_eq!(inputs(&m.handle(key(0))).len(), 1);
+    assert_eq!(inputs(&m.handle(key(2))).len(), 0);
+    m.handle(snap(false));
+    assert_eq!(inputs(&m.handle(key(1))).len(), 1);
+    assert_eq!(inputs(&m.handle(key(2))).len(), 0);
+    m.handle(snap(true));
+    assert_eq!(inputs(&m.handle(key(2))).len(), 1);
+}
+
+#[test]
+fn subscriptions_carry_the_theme() {
+    let themes = |fx: &[Effect]| -> Vec<Option<(u32, u32, u32)>> {
+        sent(fx)
+            .into_iter()
+            .filter_map(|f| match f {
+                Frame::Subscribe(s) if !s.unsubscribe => {
+                    Some(s.theme.map(|t| (t.fg, t.bg, t.cursor)))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut m = connected(&["p1", "p2"]);
+    assert_eq!(themes(&open(&mut m, 1)), [None]);
+    m.set_theme(1, 2, 3);
+    let fx = m.handle(Event::Select {
+        window: 1,
+        pane: "p2".into(),
+    });
+    assert_eq!(themes(&fx), [Some((1, 2, 3))]);
+}
+
+#[test]
+fn reconnecting_does_not_repeat_focus_in() {
+    let focus = |fx: &[Effect]| -> Vec<(String, bool)> {
+        inputs(fx)
+            .into_iter()
+            .filter_map(|(pane, ev)| match ev {
+                pane_input::Event::Focus(f) => Some((pane, f)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut m = connected(&["p1", "p2"]);
+    assert_eq!(focus(&open(&mut m, 1)), [("p1".into(), true)]);
+    // 断线、同一个 daemon 重连：程序眼里焦点没变过，不再发一次得焦。
+    m.handle(Event::Disconnected);
+    let fx = m.handle(Event::Connected(snap(&[("p1", 0), ("p2", 0)])));
+    assert!(focus(&fx).is_empty(), "{:?}", focus(&fx));
+    // 断线期间换了 pane：重连后补上旧的失焦与新的得焦。
+    m.handle(Event::Disconnected);
+    m.handle(Event::Select {
+        window: 1,
+        pane: "p2".into(),
+    });
+    let fx = m.handle(Event::Connected(snap(&[("p1", 0), ("p2", 0)])));
+    assert_eq!(focus(&fx), [("p1".into(), false), ("p2".into(), true)]);
+}

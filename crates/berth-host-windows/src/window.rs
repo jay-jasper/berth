@@ -13,7 +13,9 @@ use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_render::surface::SurfaceSink;
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
-use berth_shell::keys::{ImeRoute, Mods, MouseButton, MouseInput, MouseKind, WheelAcc, ime_route};
+use berth_shell::keys::{
+    ImeRoute, Mods, MouseButton, MouseInput, MouseKind, PressedKeys, WheelAcc, ime_route,
+};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -32,12 +34,12 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
     GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-    RegisterClassExW, SetWindowLongPtrW, WM_CHAR, WM_DEADCHAR, WM_DPICHANGED_AFTERPARENT,
-    WM_ERASEBKGND, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
-    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
-    WS_POPUP,
+    RegisterClassExW, SetWindowLongPtrW, WM_CAPTURECHANGED, WM_CHAR, WM_DEADCHAR,
+    WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND, WM_IME_CHAR, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
+    WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
 };
 
 use crate::keymap::map_vk;
@@ -60,6 +62,11 @@ struct CanvasShared {
     high_surrogate: Option<u16>,
     /// 滚轮攒着的零头：(竖直, 水平)。
     wheel: (WheelAcc, WheelAcc),
+    /// 按下交出去了的键（只有它们的松开才送）。
+    pressed: PressedKeys,
+    /// 按着的鼠标键（按下送出去了、松开还没送）与鼠标最近的位置：捕获被别人拿走时替它们补上松开。
+    held: Vec<MouseButton>,
+    pointer: (i32, i32),
 }
 
 struct WindowState {
@@ -176,6 +183,9 @@ fn redraw(hwnd: HWND, st: &WindowState) {
 }
 
 fn focus_changed(hwnd: HWND, st: &WindowState, focused: bool) {
+    if !focused {
+        st.shared.borrow_mut().pressed.clear();
+    }
     let handler = st.shared.borrow_mut().handler.take();
     let Some(mut handler) = handler else {
         return;
@@ -219,6 +229,10 @@ fn handle_key(hwnd: HWND, st: &WindowState, vk: u16, lparam: LPARAM) {
             }
         }
     }
+    // 这次按下会交出去（直接编码，或随后的 WM_CHAR）：它的松开也送。组合中的按下归输入法。
+    if !composing {
+        st.shared.borrow_mut().pressed.press(key.code);
+    }
     // 产生文字的普通按键交给随后的 WM_CHAR（输入法在那之前已有机会处理）；其余直接编码，
     // 并取走紧随的字符消息，免得再按文字送一次。
     // Windows 的 Alt 总是 Alt（AltGr 报成 Ctrl+Alt，走直接编码）：Alt 组合不当打字。
@@ -239,6 +253,9 @@ fn handle_key_up(hwnd: HWND, st: &WindowState, vk: u16) {
     let Some(mut key) = map_vk(vk, mods(), None) else {
         return;
     };
+    if !st.shared.borrow_mut().pressed.release(key.code) {
+        return;
+    }
     key.release = true;
     if with_handler(st, |h| h.key(&key)) {
         redraw(hwnd, st);
@@ -462,24 +479,56 @@ unsafe extern "system" fn window_proc(
                 WM_MBUTTONDOWN => MouseButton::Middle,
                 _ => MouseButton::Right,
             };
+            {
+                let mut shared = st.shared.borrow_mut();
+                shared.held.retain(|b| *b != button);
+                shared.held.push(button);
+                shared.pointer = point_of(lparam);
+            }
             deliver_mouse(hwnd, st, MouseKind::Press, Some(button), point_of(lparam));
             0
         }
         WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
-            // 还有别的键按着时不放（`wparam` 是松开之后仍按着的键）。
-            if held_button(wparam).is_none() {
-                // SAFETY: 放掉本线程的鼠标捕获。
-                unsafe { ReleaseCapture() };
-            }
             let button = match msg {
                 WM_LBUTTONUP => MouseButton::Left,
                 WM_MBUTTONUP => MouseButton::Middle,
                 _ => MouseButton::Right,
             };
-            deliver_mouse(hwnd, st, MouseKind::Release, Some(button), point_of(lparam));
+            // 先从「按着的」里去掉：下面放掉捕获会立刻收到 WM_CAPTURECHANGED，不能再补一次松开。
+            let known = {
+                let mut shared = st.shared.borrow_mut();
+                let before = shared.held.len();
+                shared.held.retain(|b| *b != button);
+                shared.pointer = point_of(lparam);
+                shared.held.len() != before
+            };
+            // 还有别的键按着时不放（`wparam` 是松开之后仍按着的键）。
+            if held_button(wparam).is_none() {
+                // SAFETY: 放掉本线程的鼠标捕获。
+                unsafe { ReleaseCapture() };
+            }
+            // 捕获被拿走时已经替它补过松开的，不再送一次。
+            if known {
+                deliver_mouse(hwnd, st, MouseKind::Release, Some(button), point_of(lparam));
+            }
+            0
+        }
+        // 捕获被别人拿走（Alt+Tab、弹出的窗口）：之后的松开收不到了，现在替按着的键补上，
+        // 否则程序以为键一直按着。
+        WM_CAPTURECHANGED => {
+            if lparam as HWND != hwnd {
+                let (held, at) = {
+                    let mut shared = st.shared.borrow_mut();
+                    (std::mem::take(&mut shared.held), shared.pointer)
+                };
+                for button in held {
+                    deliver_mouse(hwnd, st, MouseKind::Release, Some(button), at);
+                }
+            }
             0
         }
         WM_MOUSEMOVE => {
+            st.shared.borrow_mut().pointer = point_of(lparam);
             deliver_mouse(
                 hwnd,
                 st,

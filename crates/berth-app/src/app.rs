@@ -13,6 +13,7 @@ use berth_client::client::apply_patch;
 use berth_client::paths::Paths;
 use berth_render::batch::{Decor, PreeditOverlay};
 use berth_render::gpu::{GpuContext, GpuError, GpuOptions};
+use berth_render::palette::Theme;
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::{FrameError, FrameSink, SkipReason};
 use berth_session::latency::{ECHO_WINDOW, KeyToPresent, LatencyStats};
@@ -37,7 +38,7 @@ use term_proto::msg::{ClosePane, CommandEnvelope, Snapshot, StopDaemon, command_
 
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
-use crate::input::{to_proto_key, to_proto_mouse};
+use crate::input::{mouse_is_local, to_proto_key, to_proto_mouse};
 use crate::message::{message_grid, with_notice};
 use crate::sidebar;
 use crate::smoke;
@@ -78,6 +79,8 @@ struct CanvasState {
     cell: (u32, u32),
     /// 上一次发出去的鼠标移动：(列, 行, 按着的键)。没换格子的移动不重发。
     last_move: Option<(u32, u32, u32)>,
+    /// 现在按着的那次鼠标按下归窗口自己（按下时按着 Shift）：它的拖动与松开也不发给程序。
+    mouse_local: bool,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -97,6 +100,7 @@ impl CanvasState {
             grid_size: None,
             cell: (0, 0),
             last_move: None,
+            mouse_local: false,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -792,6 +796,9 @@ impl InputHandler for CanvasInput {
                 let Some(c) = canvases.get_mut(&w) else {
                     return;
                 };
+                if mouse_is_local(&mut c.mouse_local, ev) {
+                    return;
+                }
                 let Some(m) = c
                     .grid_size
                     .and_then(|grid| to_proto_mouse(ev, c.cell, grid))
@@ -989,18 +996,23 @@ fn draw_app(
         }),
         _ => None,
     };
-    // 光标的形状与整屏反显跟着 pane；闪烁先画成常亮。
-    let decor = if from_pane {
-        app.model
-            .borrow()
-            .mirror(w)
-            .map_or(Decor::default(), |m| Decor {
-                cursor: m.cursor_style().0,
-                reverse_video: m.reverse_video(),
-            })
-    } else {
-        Decor::default()
+    // 光标的形状、整屏反显、程序改过的颜色跟着 pane；闪烁先画成常亮。
+    let base = Theme::default();
+    let (decor, theme) = match app.model.borrow().mirror(w).filter(|_| from_pane) {
+        Some(m) => {
+            let colors = m.colors();
+            let palette = colors.palette.iter().map(|p| (p.index, p.rgb));
+            (
+                Decor {
+                    cursor: m.cursor_style().0,
+                    reverse_video: m.reverse_video(),
+                },
+                base.overridden(colors.fg, colors.bg, colors.cursor, palette),
+            )
+        }
+        None => (Decor::default(), base),
     };
+    renderer.set_theme(&theme);
     let cmd = renderer.render_decor(&grid, overlay.as_ref(), decor, &frame);
     gpu.queue.submit([cmd]);
     sink.present(frame);
@@ -1130,7 +1142,14 @@ pub fn setup(shell: &NshShellHost) {
     let app = Rc::new(App {
         shell: shell.clone(),
         paths,
-        model: RefCell::new(AppModel::new()),
+        model: RefCell::new({
+            // 窗口画默认色用的主题：订阅时告诉 daemon，程序查询颜色时答的就是用户看到的。
+            let theme = Theme::default();
+            let rgb = |c: [u8; 4]| u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
+            let mut model = AppModel::new();
+            model.set_theme(rgb(theme.fg), rgb(theme.bg), rgb(theme.cursor));
+            model
+        }),
         link: RefCell::new(None),
         generation: Cell::new(0),
         snapshot: RefCell::new(None),

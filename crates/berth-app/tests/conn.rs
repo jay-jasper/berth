@@ -125,6 +125,7 @@ fn connect_delivers_snapshot_then_screen_events() {
         .send(&Frame::Subscribe(Subscribe {
             pane: id.clone(),
             unsubscribe: false,
+            ..Default::default()
         }))
         .unwrap();
     loop {

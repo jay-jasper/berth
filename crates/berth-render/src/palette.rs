@@ -10,6 +10,8 @@ pub struct Theme {
     pub bg: Rgba8,
     pub cursor: Rgba8,
     pub ansi: [Rgba8; 16],
+    /// 16–255 号里被改过的（程序用 OSC 4 设的）；没列的按 xterm 的 256 色公式算。
+    pub extra: Vec<(u8, Rgba8)>,
 }
 
 const fn rgb(v: u32) -> Rgba8 {
@@ -40,7 +42,38 @@ impl Default for Theme {
                 rgb(0x00ffff),
                 rgb(0xffffff),
             ],
+            extra: Vec::new(),
         }
+    }
+}
+
+impl Theme {
+    /// 这个主题盖上程序改过的颜色（`0xRRGGBB`）：前景、背景、光标，以及调色板的若干项
+    /// （编号超过 255 的不理）。
+    pub fn overridden(
+        &self,
+        fg: Option<u32>,
+        bg: Option<u32>,
+        cursor: Option<u32>,
+        palette: impl IntoIterator<Item = (u32, u32)>,
+    ) -> Theme {
+        let mut theme = self.clone();
+        theme.fg = fg.map_or(theme.fg, rgb);
+        theme.bg = bg.map_or(theme.bg, rgb);
+        theme.cursor = cursor.map_or(theme.cursor, rgb);
+        for (index, color) in palette {
+            let Ok(index) = u8::try_from(index) else {
+                continue;
+            };
+            match theme.ansi.get_mut(usize::from(index)) {
+                Some(slot) => *slot = rgb(color),
+                None => {
+                    theme.extra.retain(|(n, _)| *n != index);
+                    theme.extra.push((index, rgb(color)));
+                }
+            }
+        }
+        theme
     }
 }
 
@@ -55,15 +88,18 @@ pub fn resolve(theme: &Theme, color: Color, fg: bool) -> Rgba8 {
             }
         }
         Color::Indexed(n @ 0..=15) => theme.ansi[n as usize],
-        Color::Indexed(n @ 16..=231) => {
-            let i = n - 16;
-            let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
-            [level(i / 36), level((i / 6) % 6), level(i % 6), 255]
-        }
-        Color::Indexed(n) => {
-            let v = 8 + 10 * (n - 232);
-            [v, v, v, 255]
-        }
+        Color::Indexed(n) => match theme.extra.iter().find(|(i, _)| *i == n) {
+            Some((_, color)) => *color,
+            None if n <= 231 => {
+                let i = n - 16;
+                let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
+                [level(i / 36), level((i / 6) % 6), level(i % 6), 255]
+            }
+            None => {
+                let v = 8 + 10 * (n - 232);
+                [v, v, v, 255]
+            }
+        },
         Color::Rgb(r, g, b) => [r, g, b, 255],
     }
 }
