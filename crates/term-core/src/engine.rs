@@ -4,10 +4,18 @@
 use crate::grid::{Attrs, Cell, CellText, CellWidth, Color, Underline};
 use crate::keys::KeyEvent;
 
+/// 以后还会加事件，别的 crate 匹配时要留兜底分支。
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TermEvent {
-    /// OSC 0 / 2 设置的标题，控制字符已剥掉。
+    /// OSC 0 / 2 设置的标题（或标题栈弹出来的），控制字符已剥掉。
     Title(String),
+    /// OSC 7：程序所在的目录。`host` 可能是空的；是不是本机由收事件的一方判断。
+    /// `path` 是绝对路径，已做百分号解码，没有控制字符与 `..`。
+    Cwd {
+        host: String,
+        path: String,
+    },
     Bell,
     /// OSC 7501 记录表变了（一次 `feed` 至多一个；新状态用 `Terminal::status` 读）。
     Status,

@@ -122,6 +122,9 @@ pub(crate) struct Screen {
     pub(crate) mouse_cell: Option<(u16, u16)>,
     /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
     pub(crate) saved_mouse: Option<MouseTracking>,
+    /// 窗口标题（OSC 0 / 2 设的），以及 XTWINOPS 22 / 23 的标题栈。不是屏幕的状态：全复位不清标题。
+    pub(crate) title: String,
+    pub(crate) title_stack: Vec<String>,
     /// 一个单元格有多少像素（宽, 高），宿主告诉的；(0, 0) = 不知道。不是程序的状态，全复位不清。
     pub(crate) cell_px: (u16, u16),
     /// 制表位：主屏、备用屏共用。
@@ -172,6 +175,8 @@ impl Screen {
             saved_modes: Vec::new(),
             saved_mouse: None,
             mouse_cell: None,
+            title: String::new(),
+            title_stack: Vec::new(),
             cell_px: (0, 0),
             tabs: TabStops::new(cols),
             charsets: Charsets::DEFAULT,
@@ -591,6 +596,7 @@ impl Screen {
             replies,
             events,
             cell_px: self.cell_px,
+            title: std::mem::take(&mut self.title),
             ..Screen::new(cols, rows)
         };
         if had_status {
@@ -673,11 +679,13 @@ impl Screen {
     }
 
     /// 待取走的事件里至多一个 Bell、一个 Title（后到的标题替换先到的）。
-    fn push_event(&mut self, ev: TermEvent) {
+    pub(crate) fn push_event(&mut self, ev: TermEvent) {
         match ev {
             TermEvent::Bell if self.events.contains(&TermEvent::Bell) => return,
             TermEvent::Bell => {}
             TermEvent::Title(_) => self.events.retain(|e| !matches!(e, TermEvent::Title(_))),
+            // 目录也只留最后一个。
+            TermEvent::Cwd { .. } => self.events.retain(|e| !matches!(e, TermEvent::Cwd { .. })),
             TermEvent::Status if self.events.contains(&TermEvent::Status) => return,
             TermEvent::Status | TermEvent::Osc9(_) | TermEvent::Notify { .. } => {}
         }
@@ -966,7 +974,7 @@ impl Perform for Screen {
             }
             (None, b'n') => self.report_status(raw(0)),
             (Some(b'?'), b'n') => self.report_dec_status(raw(0), raw(1)),
-            (None, b't') => self.report_window(raw(0)),
+            (None, b't') => self.report_window(raw(0), raw(1)),
             (None, b'c') if raw(0) == 0 => self.report_primary_attributes(),
             (Some(b'>'), b'c') if raw(0) == 0 => self.report_secondary_attributes(),
             (Some(b'='), b'c') if raw(0) == 0 => self.report_tertiary_attributes(),
@@ -1051,77 +1059,6 @@ impl Perform for Screen {
     fn apc_dispatch(&mut self, _: &[u8]) {}
 
     fn osc_dispatch(&mut self, data: &[u8]) {
-        let s = String::from_utf8_lossy(data);
-        let Some((code, rest)) = s.split_once(';') else {
-            return;
-        };
-        match code {
-            "0" | "2" => {
-                // 标题来自不可信输出：控制字符（C0、DEL、C1）一律剥掉。
-                let title = rest.chars().filter(|c| !c.is_control()).collect();
-                self.push_event(TermEvent::Title(title));
-            }
-            "7501" => match crate::status::parse_report(rest) {
-                Some(crate::status::Report::Probe) => self.reply(crate::status::PROBE_REPLY),
-                Some(report) => {
-                    if self.status.apply(report) {
-                        self.push_event(TermEvent::Status);
-                    }
-                }
-                None => {}
-            },
-            // OSC 133 ; A：新提示符，丢弃 working / blocked 记录。
-            "133" if rest.starts_with('A') => {
-                if self.status.drop_transient() {
-                    self.push_event(TermEvent::Status);
-                }
-            }
-            "9" => {
-                // `9;4;…`（ConEmu 进度）这类第二段是数字的不是通知。
-                let first = rest.split(';').next().unwrap_or("");
-                if !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit()) {
-                    return;
-                }
-                let text: String = rest.chars().filter(|c| !c.is_control()).collect();
-                self.push_event(TermEvent::Osc9(text));
-            }
-            // OSC 777 ; notify ; 标题 ; 正文（rxvt / Warp）。
-            "777" => {
-                let mut parts = rest.splitn(3, ';');
-                if parts.next() != Some("notify") {
-                    return;
-                }
-                let clean = |s: Option<&str>| -> String {
-                    s.unwrap_or("")
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .collect()
-                };
-                let title = clean(parts.next());
-                let body = clean(parts.next());
-                self.push_event(TermEvent::Notify { title, body });
-            }
-            // OSC 99 ; 元数据 ; 内容（kitty）。只处理单段：`d=0` 表示还有后续，忽略。
-            "99" => {
-                let Some((meta, payload)) = rest.split_once(';') else {
-                    return;
-                };
-                let keys: Vec<(&str, &str)> = meta
-                    .split(':')
-                    .filter_map(|kv| kv.split_once('='))
-                    .collect();
-                if keys.iter().any(|(k, v)| *k == "d" && *v == "0") {
-                    return;
-                }
-                let text: String = payload.chars().filter(|c| !c.is_control()).collect();
-                let (title, body) = if keys.iter().any(|(k, v)| *k == "p" && *v == "title") {
-                    (text, String::new())
-                } else {
-                    (String::new(), text)
-                };
-                self.push_event(TermEvent::Notify { title, body });
-            }
-            _ => {}
-        }
+        self.osc(data);
     }
 }
