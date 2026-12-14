@@ -1,15 +1,33 @@
 use std::process::ExitCode;
 
-const USAGE: &str = "usage:\n  berth-rec record --app NAME [--app-version V] [--out FILE] -- COMMAND [ARGS]...\n  berth-rec scan FILE";
+const USAGE: &str = "usage:\n  berth-rec record --app NAME [--app-version V] [--out FILE] -- COMMAND [ARGS]...\n  berth-rec scan FILE\n  berth-rec replay FILE";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("scan") if args.len() == 2 => scan_file(&args[1]),
+        Some("replay") if args.len() == 2 => replay_file(&args[1]),
         Some("record") => record(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// 把录制回放进 term-core，打印每个检查点的文本快照。
+fn replay_file(path: &str) -> ExitCode {
+    let read = std::fs::File::open(path)
+        .and_then(|file| berth_rec::read_all(std::io::BufReader::new(file)));
+    match read {
+        Ok((head, records)) => {
+            let snaps = berth_rec::replay::replay(berth_rec::replay::size_of(&head), &records);
+            print!("{}", berth_rec::snapshot::to_text(&snaps));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("berth-rec: {path}: {e}");
+            ExitCode::FAILURE
         }
     }
 }

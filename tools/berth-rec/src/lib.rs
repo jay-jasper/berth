@@ -6,6 +6,9 @@ use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 use std::time::Instant;
 
+pub mod replay;
+pub mod snapshot;
+
 pub const DIR_OUTPUT: u8 = 0;
 pub const DIR_INPUT: u8 = 1;
 pub const DIR_RESIZE: u8 = 2;

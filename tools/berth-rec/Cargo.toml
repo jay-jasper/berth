@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 serde_json = { workspace = true }
+term-core = { path = "../../crates/term-core" }
 
 [target.'cfg(unix)'.dependencies]
 berth-pty = { workspace = true }
