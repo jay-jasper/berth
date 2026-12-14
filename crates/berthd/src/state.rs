@@ -83,6 +83,8 @@ impl PaneRec {
             // 运行时的输出计数由 daemon 在发送前填入（S1b 计划 1 Task 3）。
             out_seq: 0,
             status: self.status.clone(),
+            // S3c 计划 1 Task 5 接上。
+            worktree: String::new(),
         }
     }
 }
@@ -265,6 +267,9 @@ impl State {
             panes: self.panes.values().map(PaneRec::to_proto).collect(),
             attention: self.attention.values().cloned().collect(),
             feed: self.feed.values().cloned().collect(),
+            // S3c 计划 1 Task 5 接上。
+            repos: Vec::new(),
+            worktrees: Vec::new(),
         }
     }
 

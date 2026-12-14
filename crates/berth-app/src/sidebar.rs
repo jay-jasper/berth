@@ -241,6 +241,8 @@ mod tests {
     fn sidebar_rows_follow_model_order() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            repos: Vec::new(),
+            worktrees: Vec::new(),
             feed: Vec::new(),
             attention: Vec::new(),
             instance: "i".into(),
@@ -277,6 +279,8 @@ mod tests {
     fn sidebar_label_is_short() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            repos: Vec::new(),
+            worktrees: Vec::new(),
             feed: Vec::new(),
             attention: Vec::new(),
             instance: "i".into(),
@@ -315,6 +319,8 @@ mod tests {
     fn model(panes: Vec<PaneState>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            repos: Vec::new(),
+            worktrees: Vec::new(),
             feed: Vec::new(),
             attention: Vec::new(),
             instance: "i".into(),
@@ -423,6 +429,8 @@ mod tests {
     fn with_items(items: Vec<term_proto::msg::AttentionItem>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            repos: Vec::new(),
+            worktrees: Vec::new(),
             feed: Vec::new(),
             instance: "i".into(),
             epoch: 1,

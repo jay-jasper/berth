@@ -141,6 +141,12 @@ pub struct NewPane {
     pub rows: u32,
     #[prost(message, repeated, tag = "5")]
     pub env: Vec<EnvVar>,
+    /// 在这个 worktree 里开（S3c）：给了就以它的路径为 cwd，并归属它。
+    #[prost(string, tag = "6")]
+    pub worktree: String,
+    /// pane 的标题（S3c：「准备」pane、默认 pane 的名字）。空 = 用命令名。
+    #[prost(string, tag = "7")]
+    pub title: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -294,6 +300,9 @@ pub struct PaneState {
     /// agent 状态（S2a；没有 agent 时为 None）。
     #[prost(message, optional, tag = "13")]
     pub status: Option<PaneStatus>,
+    /// 所属 worktree 的 id（S3c；新建时按 cwd 定，之后不变）。空 = 不属于已知的 worktree。
+    #[prost(string, tag = "14")]
+    pub worktree: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -310,6 +319,11 @@ pub struct Snapshot {
     /// 挂起的 Feed 请求（S2b），按 id 升序。
     #[prost(message, repeated, tag = "5")]
     pub feed: Vec<FeedRequest>,
+    /// 已知的仓库与它们的 worktree（S3c）。
+    #[prost(message, repeated, tag = "6")]
+    pub repos: Vec<RepoState>,
+    #[prost(message, repeated, tag = "7")]
+    pub worktrees: Vec<WorktreeState>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -321,7 +335,7 @@ pub struct RemovePane {
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
-    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
+    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
     pub op: Option<state_op::Op>,
 }
 
@@ -350,6 +364,16 @@ pub mod state_op {
         /// 某个工作区的批注 / 回滚变了（S3b；不进快照，打开着的审查窗口据此重新拉取）。
         #[prost(message, tag = "8")]
         ReviewChanged(super::ReviewChanged),
+        /// 仓库新增或变化（S3c）。
+        #[prost(message, tag = "9")]
+        UpsertRepo(super::RepoState),
+        #[prost(message, tag = "10")]
+        RemoveRepo(super::RemoveRepo),
+        /// worktree 新增或变化（S3c；含新建 / 删除的进度）。
+        #[prost(message, tag = "11")]
+        UpsertWorktree(super::WorktreeState),
+        #[prost(message, tag = "12")]
+        RemoveWorktree(super::RemoveWorktree),
     }
 }
 
@@ -430,7 +454,7 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13")]
+    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14")]
     pub req: Option<request::Req>,
 }
 
@@ -448,6 +472,9 @@ pub mod request {
         /// 批注、回传、回滚（S3b）。
         #[prost(message, tag = "13")]
         Review(super::ReviewRequest),
+        /// 仓库与 worktree（S3c）。
+        #[prost(message, tag = "14")]
+        Worktree(super::WorktreeRequest),
     }
 }
 
@@ -455,7 +482,7 @@ pub mod request {
 pub struct Response {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14")]
+    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14, 15")]
     pub resp: Option<response::Resp>,
 }
 
@@ -472,6 +499,8 @@ pub mod response {
         Turns(super::TurnsReply),
         #[prost(message, tag = "14")]
         Review(super::ReviewReply),
+        #[prost(message, tag = "15")]
+        Worktree(super::WorktreeReply),
     }
 }
 
@@ -1330,4 +1359,216 @@ pub struct MarkSeen {
     /// true：标为未读（`seen_turn` 回退一格）。
     #[prost(bool, tag = "2")]
     pub unseen: bool,
+}
+
+// ---- 仓库与 worktree（S3c 规格 5.2） ----
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RepoState {
+    /// 主 checkout 的根。
+    #[prost(string, tag = "1")]
+    pub root: String,
+    /// 仓库 id（S3a 的 repo-id）。
+    #[prost(string, tag = "2")]
+    pub id: String,
+    /// `berth.toml` 的问题（解析错误、未知的键）。
+    #[prost(string, repeated, tag = "3")]
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoveRepo {
+    #[prost(string, tag = "1")]
+    pub root: String,
+}
+
+/// 一条仓库命令（`berth.toml` 里的，S3c 规格 5.6）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RepoCommand {
+    /// `setup` / `archive` / `tab:<标题>`
+    #[prost(string, tag = "1")]
+    pub kind: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+    #[prost(string, tag = "3")]
+    pub hash: String,
+}
+
+/// 新建 / 删除的进度。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeProgress {
+    /// 正在做的那一步（给人看的）。
+    #[prost(string, tag = "1")]
+    pub step: String,
+    #[prost(uint32, tag = "2")]
+    pub done: u32,
+    #[prost(uint32, tag = "3")]
+    pub total: u32,
+    /// 失败的原因；空 = 还在进行。
+    #[prost(string, tag = "4")]
+    pub error: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeState {
+    /// `<repo-id>:<tree-key>`
+    #[prost(string, tag = "1")]
+    pub id: String,
+    /// 所属仓库的主 checkout 根。
+    #[prost(string, tag = "2")]
+    pub repo: String,
+    #[prost(string, tag = "3")]
+    pub path: String,
+    /// 分支名；分离头指针为空。
+    #[prost(string, tag = "4")]
+    pub branch: String,
+    #[prost(string, tag = "5")]
+    pub head: String,
+    /// 主 checkout。
+    #[prost(bool, tag = "6")]
+    pub main: bool,
+    /// `todo` / `in-progress` / `in-review` / `completed`
+    #[prost(string, tag = "7")]
+    pub status: String,
+    #[prost(string, tag = "8")]
+    pub comment: String,
+    /// 由 Berth 新建的。
+    #[prost(bool, tag = "9")]
+    pub by_berth: bool,
+    #[prost(message, optional, tag = "10")]
+    pub progress: Option<WorktreeProgress>,
+    /// 等用户批准的仓库命令。
+    #[prost(message, repeated, tag = "11")]
+    pub pending: Vec<RepoCommand>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoveWorktree {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeList {
+    /// 只列这个仓库的（主 checkout 根或其下任意目录）；空 = 全部。
+    #[prost(string, tag = "1")]
+    pub repo: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeNew {
+    /// 仓库里的任意目录。
+    #[prost(string, tag = "1")]
+    pub repo: String,
+    #[prost(string, tag = "2")]
+    pub branch: String,
+    /// 起点；空 = 仓库默认分支。
+    #[prost(string, tag = "3")]
+    pub base: String,
+    /// 不运行 `setup`。
+    #[prost(bool, tag = "4")]
+    pub no_setup: bool,
+}
+
+/// 从失败的那一步继续（也用于批准之后运行等着的命令）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeRetry {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeRemove {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(bool, tag = "2")]
+    pub force: bool,
+    #[prost(bool, tag = "3")]
+    pub delete_branch: bool,
+    #[prost(bool, tag = "4")]
+    pub force_delete_branch: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeSet {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(string, optional, tag = "2")]
+    pub status: Option<String>,
+    #[prost(string, optional, tag = "3")]
+    pub comment: Option<String>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeApprove {
+    /// 仓库里的任意目录。
+    #[prost(string, tag = "1")]
+    pub repo: String,
+    /// 只列出等批准的命令，不批准。
+    #[prost(bool, tag = "2")]
+    pub list: bool,
+    /// 撤销这个仓库的全部批准。
+    #[prost(bool, tag = "3")]
+    pub revoke: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RepoAdd {
+    #[prost(string, tag = "1")]
+    pub path: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RepoForget {
+    #[prost(string, tag = "1")]
+    pub root: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeRequest {
+    #[prost(oneof = "worktree_request::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
+    pub op: Option<worktree_request::Op>,
+}
+
+pub mod worktree_request {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Op {
+        #[prost(message, tag = "1")]
+        List(super::WorktreeList),
+        #[prost(message, tag = "2")]
+        New(super::WorktreeNew),
+        #[prost(message, tag = "3")]
+        Retry(super::WorktreeRetry),
+        #[prost(message, tag = "4")]
+        Remove(super::WorktreeRemove),
+        #[prost(message, tag = "5")]
+        Set(super::WorktreeSet),
+        #[prost(message, tag = "6")]
+        Approve(super::WorktreeApprove),
+        #[prost(message, tag = "7")]
+        RepoAdd(super::RepoAdd),
+        #[prost(message, tag = "8")]
+        RepoForget(super::RepoForget),
+    }
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeReply {
+    #[prost(string, tag = "1")]
+    pub message: String,
+    /// 新建 / 设置后的 worktree（装箱：别让每个 `Frame` 都变大）。
+    #[prost(message, optional, boxed, tag = "2")]
+    pub worktree: Option<Box<WorktreeState>>,
+    /// List 的结果。
+    #[prost(message, repeated, tag = "3")]
+    pub worktrees: Vec<WorktreeState>,
+    /// 删除被拒时的未提交文件（前 20 个）。
+    #[prost(string, repeated, tag = "4")]
+    pub dirty: Vec<String>,
+    /// 等批准的（Approve list）或刚批准的命令。
+    #[prost(message, repeated, tag = "5")]
+    pub commands: Vec<RepoCommand>,
+    /// archive 的输出（前 4 KB）。
+    #[prost(string, tag = "6")]
+    pub output: String,
 }

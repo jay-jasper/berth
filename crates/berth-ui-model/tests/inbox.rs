@@ -30,6 +30,8 @@ fn item(id: u64, pane: &str, read: bool) -> AttentionItem {
 fn setup(attention: Vec<AttentionItem>) -> AppModel {
     let mut m = AppModel::new();
     m.handle(Event::Connected(Snapshot {
+        repos: Vec::new(),
+        worktrees: Vec::new(),
         feed: Vec::new(),
         instance: "i".into(),
         epoch: 1,

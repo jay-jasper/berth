@@ -39,6 +39,8 @@ fn pane_state() -> PaneState {
         // S1b 新增；v1 样本保持 0（不编码），黄金字节不变。
         out_seq: 0,
         status: None,
+        // S3c 新增；v1 样本为空。
+        worktree: String::new(),
     }
 }
 
@@ -104,6 +106,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
                     key: b(b"LANG"),
                     value: b(b"C.UTF-8"),
                 }],
+                worktree: String::new(),
+                title: String::new(),
             })),
         ),
         (
@@ -166,6 +170,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot",
             Frame::Snapshot(Snapshot {
+                repos: Vec::new(),
+                worktrees: Vec::new(),
                 feed: Vec::new(),
                 attention: Vec::new(),
                 instance: s("inst"),
@@ -282,6 +288,50 @@ fn variant(f: &Frame) -> usize {
     }
 }
 const VARIANTS: usize = 22;
+
+fn repo_command() -> RepoCommand {
+    RepoCommand {
+        kind: s("setup"),
+        text: s("make"),
+        hash: s("ab"),
+    }
+}
+
+fn repo_state() -> RepoState {
+    RepoState {
+        root: s("/r"),
+        id: s("r1"),
+        warnings: vec![s("w")],
+    }
+}
+
+fn worktree_state() -> WorktreeState {
+    WorktreeState {
+        id: s("r1:t1"),
+        repo: s("/r"),
+        path: s("/r.worktrees/x"),
+        branch: s("x"),
+        head: s("abc"),
+        main: true,
+        status: s("todo"),
+        comment: s("c"),
+        by_berth: true,
+        progress: Some(WorktreeProgress {
+            step: s("复制"),
+            done: 1,
+            total: 2,
+            error: s("e"),
+        }),
+        pending: vec![repo_command()],
+    }
+}
+
+fn worktree_req(op: worktree_request::Op) -> Frame {
+    Frame::Request(Request {
+        req_id: 1,
+        req: Some(request::Req::Worktree(WorktreeRequest { op: Some(op) })),
+    })
+}
 
 /// S1 计划 2 追加的样本（v1 之后的新增）。
 fn attention_item() -> AttentionItem {
@@ -407,6 +457,121 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 unseen: true,
             })),
+        ),
+        // S3c：仓库与 worktree。
+        (
+            "Snapshot.worktrees",
+            Frame::Snapshot(Snapshot {
+                instance: s("i"),
+                epoch: 1,
+                panes: vec![PaneState {
+                    worktree: s("r1:t1"),
+                    ..pane_state()
+                }],
+                attention: vec![],
+                feed: vec![],
+                repos: vec![repo_state()],
+                worktrees: vec![worktree_state()],
+            }),
+        ),
+        (
+            "StatePatch.worktrees",
+            Frame::StatePatch(StatePatch {
+                epoch: 5,
+                ops: vec![
+                    StateOp {
+                        op: Some(state_op::Op::UpsertRepo(repo_state())),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::RemoveRepo(RemoveRepo { root: s("/r") })),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::UpsertWorktree(worktree_state())),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::RemoveWorktree(RemoveWorktree {
+                            id: s("r1:t1"),
+                        })),
+                    },
+                ],
+            }),
+        ),
+        (
+            "Command.NewPane.worktree",
+            command(command_envelope::Command::NewPane(NewPane {
+                argv: vec![s("sh")],
+                worktree: s("r1:t1"),
+                title: s("准备"),
+                ..Default::default()
+            })),
+        ),
+        (
+            "Request.Worktree.List",
+            worktree_req(worktree_request::Op::List(WorktreeList { repo: s("/r") })),
+        ),
+        (
+            "Request.Worktree.New",
+            worktree_req(worktree_request::Op::New(WorktreeNew {
+                repo: s("/r"),
+                branch: s("feat/x"),
+                base: s("main"),
+                no_setup: true,
+            })),
+        ),
+        (
+            "Request.Worktree.Retry",
+            worktree_req(worktree_request::Op::Retry(WorktreeRetry {
+                id: s("r1:t1"),
+            })),
+        ),
+        (
+            "Request.Worktree.Remove",
+            worktree_req(worktree_request::Op::Remove(WorktreeRemove {
+                id: s("r1:t1"),
+                force: true,
+                delete_branch: true,
+                force_delete_branch: true,
+            })),
+        ),
+        (
+            "Request.Worktree.Set",
+            worktree_req(worktree_request::Op::Set(WorktreeSet {
+                id: s("r1:t1"),
+                status: Some(s("in-review")),
+                comment: Some(s("c")),
+            })),
+        ),
+        (
+            "Request.Worktree.Approve",
+            worktree_req(worktree_request::Op::Approve(WorktreeApprove {
+                repo: s("/r"),
+                list: true,
+                revoke: true,
+            })),
+        ),
+        (
+            "Request.Worktree.RepoAdd",
+            worktree_req(worktree_request::Op::RepoAdd(RepoAdd { path: s("/r") })),
+        ),
+        (
+            "Request.Worktree.RepoForget",
+            worktree_req(worktree_request::Op::RepoForget(RepoForget {
+                root: s("/r"),
+            })),
+        ),
+        (
+            "Response.Worktree",
+            Frame::Response(Response {
+                req_id: 1,
+                resp: Some(response::Resp::Worktree(WorktreeReply {
+                    message: s("m"),
+                    worktree: Some(Box::new(worktree_state())),
+                    worktrees: vec![worktree_state()],
+                    dirty: vec![s("a.txt")],
+                    commands: vec![repo_command()],
+                    output: s("o"),
+                })),
+            }),
         ),
         // S3b：审查。
         (
@@ -779,6 +944,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.feed",
             Frame::Snapshot(Snapshot {
+                repos: Vec::new(),
+                worktrees: Vec::new(),
                 instance: s("i"),
                 epoch: 1,
                 panes: vec![],
@@ -819,6 +986,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.attention",
             Frame::Snapshot(Snapshot {
+                repos: Vec::new(),
+                worktrees: Vec::new(),
                 feed: Vec::new(),
                 instance: s("i"),
                 epoch: 1,
@@ -854,6 +1023,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.status",
             Frame::Snapshot(Snapshot {
+                repos: Vec::new(),
+                worktrees: Vec::new(),
                 feed: Vec::new(),
                 attention: Vec::new(),
                 instance: s("inst"),
@@ -877,6 +1048,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.out_seq",
             Frame::Snapshot(Snapshot {
+                repos: Vec::new(),
+                worktrees: Vec::new(),
                 feed: Vec::new(),
                 attention: Vec::new(),
                 instance: s("inst"),

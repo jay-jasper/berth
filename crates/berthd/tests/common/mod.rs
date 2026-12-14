@@ -111,6 +111,8 @@ pub fn start_in_process(name: &str) -> InProcess {
 pub fn new_pane(c: &mut Client, argv: Vec<String>) -> String {
     let reply = c
         .command(Command::NewPane(NewPane {
+            title: String::new(),
+            worktree: String::new(),
             argv,
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             cols: 80,
