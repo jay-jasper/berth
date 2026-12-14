@@ -20,6 +20,7 @@ use nsh_base::{h_resizable, resizable_panel, v_resizable};
 use nsh_core::element::desktop::window;
 use nsh_core::prelude::*;
 
+use crate::form::{CANCEL, Form, Item as FormItem, Submit};
 use crate::host::{CanvasHost, ShellHost};
 use crate::keys::{KeyRoute, ShortcutId, ShortcutStyle, ShortcutTable, route_key};
 use crate::layout::{Axis, Layout, LayoutTree};
@@ -81,6 +82,7 @@ fn window_closed(handle: u32) {
         | forget_review(handle);
     LAYOUTS.lock().expect("layout lock").remove(&handle);
     SIDEBAR.lock().expect("sidebar lock").remove(&handle);
+    forget_form(handle);
     if removed {
         let h = WINDOW_CLOSED_HANDLER
             .lock()
@@ -310,9 +312,45 @@ pub struct InboxRow {
     pub unread: bool,
 }
 
+/// 侧栏的 worktree 行（S3c）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorktreeLine {
+    pub id: String,
+    /// 「feat/x · 待审查 — 备注」
+    pub title: String,
+    /// 主 checkout（没有「删除」）。
+    pub main: bool,
+    /// 新建 / 目录的状况：(文字, 是不是错误)。
+    pub progress: Option<(String, bool)>,
+    pub notes: Vec<String>,
+    /// 等批准的仓库命令：`[种类] 命令全文`。非空时挂审批卡片。
+    pub pending: Vec<String>,
+    pub can_retry: bool,
+}
+
+/// 侧栏自上而下的条目（S3c：仓库 → worktree → pane）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SidebarEntry {
+    Repo {
+        root: String,
+        name: String,
+        warnings: Vec<String>,
+    },
+    Worktree(WorktreeLine),
+    /// pane 行；`indent`：在某个 worktree 或「其他」下面。
+    Pane {
+        row: SidebarRow,
+        indent: bool,
+    },
+    /// 「其他」组的标题。
+    Others,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Sidebar {
-    rows: Vec<SidebarRow>,
+    entries: Vec<SidebarEntry>,
+    /// worktree 操作的失败提示（红色，在底部）。
+    notices: Vec<String>,
     /// 收件箱入口的文字（「收件箱 (3)」）与打开时的条目。
     inbox_title: String,
     inbox: Option<Vec<InboxRow>>,
@@ -340,6 +378,22 @@ pub enum SidebarAction {
     OpenItem(u64),
     /// 点了 Feed 卡片上的按钮。
     AnswerFeed(u64, FeedChoice),
+    /// 「添加仓库…」
+    AddRepo,
+    /// 仓库标题上的「移除」（主 checkout 根）。
+    ForgetRepo(String),
+    /// 仓库标题上的「+ worktree」。
+    NewWorktree(String),
+    /// worktree 行上的「+ pane」「状态」「删除」「重试」。
+    WorktreePane(String),
+    WorktreeStatus(String),
+    WorktreeRemove(String),
+    WorktreeRetry(String),
+    /// 审批卡片上的「批准并运行」「不运行」。
+    Approve(String),
+    Skip(String),
+    /// 表单弹层的按钮（或回车、Esc）。
+    Form(Submit),
 }
 
 /// 打开着的新建弹层：窗口 → 输入框当前的文字。
@@ -392,19 +446,105 @@ fn submit_current(handle: u32) {
     }
 }
 
+/// 打开着的表单弹层（S3c）：窗口 → 表单。
+static FORMS: Mutex<BTreeMap<u32, Form>> = Mutex::new(BTreeMap::new());
+/// 表单里输入框的文字：窗口 → (key → 文字)。不进信号：打字不重建表单。
+static FORM_TEXTS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
+/// 表单里开关与选项的值：窗口 → (key → 值)。进信号：点了要重画高亮。
+static FORM_PICKS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
+
+/// 任意线程：在窗口 `w` 里显示（或换掉、关掉）表单弹层。换了一个表单（`id` 不同）时清掉上一个里输入的东西。
+pub fn set_form(w: WindowHandle, form: Option<Form>) {
+    let mut forms = FORMS.lock().expect("form lock");
+    if forms.get(&w.0) == form.as_ref() {
+        return;
+    }
+    let same = match (&form, forms.get(&w.0)) {
+        (Some(a), Some(b)) => a.id == b.id,
+        _ => false,
+    };
+    if !same {
+        FORM_TEXTS.lock().expect("form lock").remove(&w.0);
+        FORM_PICKS.lock().expect("form lock").remove(&w.0);
+    }
+    match form {
+        Some(f) => {
+            forms.insert(w.0, f);
+        }
+        None => {
+            forms.remove(&w.0);
+        }
+    }
+    drop(forms);
+    wake_engine();
+}
+
+fn forget_form(handle: u32) {
+    FORMS.lock().expect("form lock").remove(&handle);
+    FORM_TEXTS.lock().expect("form lock").remove(&handle);
+    FORM_PICKS.lock().expect("form lock").remove(&handle);
+}
+
+/// 表单的按钮被按下：把各项的当前值随动作交出去。
+fn form_submit(handle: u32, action: &str) {
+    let Some(form) = FORMS.lock().expect("form lock").get(&handle).cloned() else {
+        return;
+    };
+    let mut edited = FORM_TEXTS
+        .lock()
+        .expect("form lock")
+        .get(&handle)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(picks) = FORM_PICKS.lock().expect("form lock").get(&handle) {
+        edited.extend(picks.clone());
+    }
+    sidebar_action(
+        handle,
+        SidebarAction::Form(Submit {
+            action: action.to_string(),
+            values: form.values(&edited),
+        }),
+    );
+}
+
+fn form_pick(handle: u32, key: &str, value: String) {
+    FORM_PICKS
+        .lock()
+        .expect("form lock")
+        .entry(handle)
+        .or_default()
+        .insert(key.to_string(), value);
+    wake_engine();
+}
+
+type Forms = BTreeMap<u32, (Form, BTreeMap<String, String>)>;
+
+fn current_forms() -> Forms {
+    let picks = FORM_PICKS.lock().expect("form lock");
+    FORMS
+        .lock()
+        .expect("form lock")
+        .iter()
+        .map(|(h, f)| (*h, (f.clone(), picks.get(h).cloned().unwrap_or_default())))
+        .collect()
+}
+
 /// 在 engine 线程上调用：实现方自己 `post_ui` 回 UI 线程。
 pub type SidebarHandler = std::sync::Arc<dyn Fn(WindowHandle, SidebarAction) + Send + Sync>;
 
 /// 任意线程调用：替换侧栏内容并重画。
 pub fn set_sidebar(
     w: WindowHandle,
-    rows: Vec<SidebarRow>,
+    entries: Vec<SidebarEntry>,
     inbox: (String, Option<Vec<InboxRow>>),
     status_line: Option<String>,
     footer: String,
+    notices: Vec<String>,
 ) {
     let next = Sidebar {
-        rows,
+        entries,
+        notices,
         inbox_title: inbox.0,
         inbox: inbox.1,
         status_line,
@@ -717,6 +857,7 @@ pub fn BerthRoot() -> impl IntoElement {
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
+    let forms = signal(current_forms());
     let reviews = signal(review_list());
     let (h0, f0, b0) = review_parts();
     let headers = signal(h0);
@@ -777,6 +918,10 @@ pub fn BerthRoot() -> impl IntoElement {
             if popups.get() != p {
                 popups.set(p);
             }
+            let fm = current_forms();
+            if forms.get() != fm {
+                forms.set(fm);
+            }
             let r = review_list();
             if reviews.get() != r {
                 reviews.set(r);
@@ -815,12 +960,13 @@ pub fn BerthRoot() -> impl IntoElement {
             vec![
                 dynamic(move || window_body(&state.get(), 0)),
                 dynamic(move || popup_for(&popups.get(), 0)),
+                dynamic(move || form_for(&forms.get(), 0)),
                 each(
                     windows,
                     |(handle, _): &(u32, String)| *handle,
                     move |w, _| {
                         let (handle, title) = w.get();
-                        extra_window(handle, title, state, popups)
+                        extra_window(handle, title, state, popups, forms)
                     },
                 ),
                 each(
@@ -853,6 +999,117 @@ fn popup_for(popups: &BTreeMap<u32, String>, handle: u32) -> AnyElement {
         Some(default) => new_pane_popup(handle, default.clone()),
         None => view().into_element(),
     }
+}
+
+fn form_for(forms: &Forms, handle: u32) -> AnyElement {
+    match forms.get(&handle) {
+        Some((form, picks)) => form_popup(handle, form.clone(), picks.clone()),
+        None => view().into_element(),
+    }
+}
+
+/// 表单弹层：和新建 pane 的弹层同一个位置。输入框的文字存在 `FORM_TEXTS` 里，表单重画时找回。
+fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyElement {
+    let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
+    let submit = form.submit.clone();
+    let mut col = view()
+        .absolute()
+        .top(px(40.0))
+        .left(px(left))
+        .w(px(460.0))
+        .flex_col()
+        .bg(rgb(0xffffff))
+        .child(text(form.title.clone()));
+    let mut first_input = true;
+    for item in form.items {
+        col =
+            match item {
+                FormItem::Text(s) => col.child(text(s)),
+                FormItem::Muted(s) => col.child(text(s).text_color(rgb(GRAY))),
+                FormItem::Danger(s) => col.child(text(s).text_color(rgb(0xe03131))),
+                FormItem::Input {
+                    key,
+                    label,
+                    initial,
+                } => {
+                    let stored = FORM_TEXTS
+                        .lock()
+                        .expect("form lock")
+                        .get(&handle)
+                        .and_then(|m| m.get(&key).cloned());
+                    let (k1, submit) = (key.clone(), submit.clone());
+                    let field = nsh_core::element::input()
+                        .default_value(stored.unwrap_or(initial))
+                        .auto_focus(std::mem::take(&mut first_input))
+                        .on_change(move |t: &str| {
+                            FORM_TEXTS
+                                .lock()
+                                .expect("form lock")
+                                .entry(handle)
+                                .or_default()
+                                .insert(k1.clone(), t.to_owned());
+                        })
+                        .on_submit(move |_: &str| {
+                            if !submit.is_empty() {
+                                form_submit(handle, &submit);
+                            }
+                        })
+                        .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+                            if e.key.as_ref() == "Escape" {
+                                form_submit(handle, CANCEL);
+                            }
+                        });
+                    col.child(text(label).text_color(rgb(GRAY))).child(field)
+                }
+                FormItem::Toggle { key, label, on } => {
+                    let on = picks.get(&key).map_or(on, |v| v == "1");
+                    let mark = if on { "[x]" } else { "[ ]" };
+                    col.child(view().child(text(format!("{mark} {label}"))).on_press(
+                        move |_: &()| {
+                            form_pick(handle, &key, if on { "0" } else { "1" }.to_string());
+                        },
+                    ))
+                }
+                FormItem::Choice {
+                    key,
+                    options,
+                    selected,
+                } => {
+                    let current = picks.get(&key).cloned().unwrap_or(selected);
+                    let mut row = view().flex_row();
+                    for (value, label) in options {
+                        let key = key.clone();
+                        let mut b = view().child(text(format!(" {label} ")));
+                        if value == current {
+                            b = b.bg(rgb(0xcfd8e6));
+                        }
+                        row = row.child(b.on_press(move |_: &()| {
+                            form_pick(handle, &key, value.clone());
+                        }));
+                    }
+                    col.child(row)
+                }
+            };
+    }
+    if let Some((status, is_error)) = form.status {
+        col = col.child(text(status).text_color(rgb(if is_error { 0xe03131 } else { GRAY })));
+    }
+    let mut buttons = view().flex_row();
+    for b in form.buttons {
+        let mut label = text(format!(" [{}] ", b.label));
+        if !b.enabled {
+            label = label.text_color(rgb(0xadb5bd));
+        } else if b.danger {
+            label = label.text_color(rgb(0xe03131));
+        }
+        let mut el = view().child(label);
+        if b.enabled {
+            let action = b.action.clone();
+            el = el.on_press(move |_: &()| form_submit(handle, &action));
+        }
+        buttons = buttons.child(el);
+    }
+    overlay().child(col.child(buttons)).into_element()
 }
 
 fn window_body(v: &View, handle: u32) -> AnyElement {
@@ -922,6 +1179,7 @@ fn extra_window(
     title: String,
     state: Signal<View>,
     popups: Signal<BTreeMap<u32, String>>,
+    forms: Signal<Forms>,
 ) -> AnyElement {
     window()
         .id(format!("w{handle}"))
@@ -937,6 +1195,7 @@ fn extra_window(
             vec![
                 dynamic(move || window_body(&state.get(), handle)),
                 dynamic(move || popup_for(&popups.get(), handle)),
+                dynamic(move || form_for(&forms.get(), handle)),
             ]
         })
         .into_element()
@@ -1273,59 +1532,52 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
             }
             list = list.child(text("──────").text_color(rgb(0xadb5bd)));
         }
-        for row in sb.rows {
-            let (select_id, close_id, review_id) = (row.id.clone(), row.id.clone(), row.id.clone());
-            let unread = if row.unread { " •" } else { "" };
-            let mut glyph = text(row.status.clone());
-            if let Some(c) = row.ring.color() {
-                glyph = glyph.text_color(rgb(c));
-            }
-            let mut main = view()
-                .flex_1()
-                .flex_row()
-                .child(glyph)
-                .child(text(format!(" {}{unread}", row.label)));
-            if !row.msg.is_empty() {
-                main = main.child(text(format!("  {}", row.msg)).text_color(rgb(0x868e96)));
-            }
-            let main = main.on_press(move |_: &()| {
-                sidebar_action(handle, SidebarAction::Select(select_id.clone()))
-            });
-            let close = view().child(text(" × ")).on_press(move |_: &()| {
-                sidebar_action(handle, SidebarAction::Close(close_id.clone()))
-            });
-            let review = view().child(text(" 审 ")).on_press(move |_: &()| {
-                sidebar_action(handle, SidebarAction::Review(review_id.clone()))
-            });
-            let mut line = view().flex_row().child(main).child(review).child(close);
-            if row.selected {
-                line = line.bg(rgb(0xcfd8e6));
-            }
-            list = list.child(line);
-            for card in row.cards {
-                let id = card.id;
-                let c = view()
-                    .flex_col()
-                    .bg(rgb(0xfff4e6))
-                    .child(text(card.title).text_color(rgb(0xe8590c)))
-                    .child(text(card.summary));
-                let mut buttons = view().flex_row();
-                for (label, choice) in card.buttons {
-                    buttons = buttons.child(view().child(text(format!(" [{label}] "))).on_press(
-                        move |_: &()| {
-                            sidebar_action(handle, SidebarAction::AnswerFeed(id, choice.clone()))
-                        },
-                    ));
+        for entry in sb.entries {
+            list = match entry {
+                SidebarEntry::Repo {
+                    root,
+                    name,
+                    warnings,
+                } => {
+                    let (new_root, forget_root) = (root.clone(), root);
+                    let mut head = view()
+                        .flex_row()
+                        .bg(rgb(0xdee2e6))
+                        .child(view().flex_1().child(text(format!("▾ {name}"))))
+                        .child(view().child(text(" + worktree ")).on_press(move |_: &()| {
+                            sidebar_action(handle, SidebarAction::NewWorktree(new_root.clone()))
+                        }))
+                        .child(view().child(text(" 移除 ")).on_press(move |_: &()| {
+                            sidebar_action(handle, SidebarAction::ForgetRepo(forget_root.clone()))
+                        }));
+                    if !warnings.is_empty() {
+                        head = head.child(text(" !").text_color(rgb(0xe8590c)));
+                    }
+                    let mut l = list.child(head);
+                    for w in warnings {
+                        l = l.child(text(format!("  ! {w}")).text_color(rgb(0xe8590c)));
+                    }
+                    l
                 }
-                list = list.child(c.child(buttons));
-            }
+                SidebarEntry::Worktree(w) => worktree_lines(handle, list, w),
+                SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent),
+                SidebarEntry::Others => list.child(view().bg(rgb(0xdee2e6)).child(text("▾ 其他"))),
+            };
         }
         list = list.child(
             view()
                 .child(text("+ 新建"))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
         );
+        list = list.child(
+            view()
+                .child(text("添加仓库…"))
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::AddRepo)),
+        );
         col = col.child(list);
+        for n in sb.notices {
+            col = col.child(text(n).text_color(rgb(0xe03131)));
+        }
         if let Some(line) = sb.status_line {
             col = col.child(text(line));
         }
@@ -1335,6 +1587,131 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
         col = col.child(text(status));
     }
     col.into_element()
+}
+
+/// 侧栏里的小按钮。
+fn side_button(handle: u32, label: &str, action: SidebarAction) -> AnyElement {
+    view()
+        .child(text(format!(" {label} ")))
+        .on_press(move |_: &()| sidebar_action(handle, action.clone()))
+        .into_element()
+}
+
+type List = nsh_core::element::Scroll;
+
+/// worktree 行：标题与操作、进度 / 错误、提示、审批卡片（S3c）。
+fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
+    let mut head = view()
+        .flex_row()
+        .bg(rgb(0xe9ecef))
+        .child(view().flex_1().child(text(format!(" {}", w.title))))
+        .child(side_button(
+            handle,
+            "+ pane",
+            SidebarAction::WorktreePane(w.id.clone()),
+        ))
+        .child(side_button(
+            handle,
+            "状态",
+            SidebarAction::WorktreeStatus(w.id.clone()),
+        ));
+    if !w.main {
+        head = head.child(side_button(
+            handle,
+            "删除",
+            SidebarAction::WorktreeRemove(w.id.clone()),
+        ));
+    }
+    list = list.child(head);
+    if let Some((line, is_error)) = w.progress {
+        let mut row = view().flex_row().child(view().flex_1().child(
+            text(format!("   {line}")).text_color(rgb(if is_error { 0xe03131 } else { GRAY })),
+        ));
+        if w.can_retry {
+            row = row.child(side_button(
+                handle,
+                "重试",
+                SidebarAction::WorktreeRetry(w.id.clone()),
+            ));
+        }
+        list = list.child(row);
+    }
+    for n in w.notes {
+        list = list.child(text(format!("   ! {n}")).text_color(rgb(GRAY)));
+    }
+    if !w.pending.is_empty() {
+        let mut card = view()
+            .flex_col()
+            .bg(rgb(0xfff4e6))
+            .child(text("仓库要运行这些命令").text_color(rgb(0xe8590c)));
+        for c in w.pending {
+            card = card.child(text(c).font_family("monospace"));
+        }
+        card = card.child(
+            view()
+                .flex_row()
+                .child(side_button(
+                    handle,
+                    "[批准并运行]",
+                    SidebarAction::Approve(w.id.clone()),
+                ))
+                .child(side_button(
+                    handle,
+                    "[不运行]",
+                    SidebarAction::Skip(w.id.clone()),
+                )),
+        );
+        list = list.child(card);
+    }
+    list
+}
+
+/// pane 行与它的 Feed 卡片。
+fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> List {
+    let pad = if indent { "  " } else { "" };
+    let (select_id, close_id, review_id) = (row.id.clone(), row.id.clone(), row.id.clone());
+    let unread = if row.unread { " •" } else { "" };
+    let mut glyph = text(format!("{pad}{}", row.status));
+    if let Some(c) = row.ring.color() {
+        glyph = glyph.text_color(rgb(c));
+    }
+    let mut main = view()
+        .flex_1()
+        .flex_row()
+        .child(glyph)
+        .child(text(format!(" {}{unread}", row.label)));
+    if !row.msg.is_empty() {
+        main = main.child(text(format!("  {}", row.msg)).text_color(rgb(0x868e96)));
+    }
+    let main = main
+        .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Select(select_id.clone())));
+    let review = view()
+        .child(text(" 审 "))
+        .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Review(review_id.clone())));
+    let close = view()
+        .child(text(" × "))
+        .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Close(close_id.clone())));
+    let mut line = view().flex_row().child(main).child(review).child(close);
+    if row.selected {
+        line = line.bg(rgb(0xcfd8e6));
+    }
+    list = list.child(line);
+    for card in row.cards {
+        let id = card.id;
+        let c = view()
+            .flex_col()
+            .bg(rgb(0xfff4e6))
+            .child(text(card.title).text_color(rgb(0xe8590c)))
+            .child(text(card.summary));
+        let mut buttons = view().flex_row();
+        for (label, choice) in card.buttons {
+            buttons = buttons.child(view().child(text(format!(" [{label}] "))).on_press(
+                move |_: &()| sidebar_action(handle, SidebarAction::AnswerFeed(id, choice.clone())),
+            ));
+        }
+        list = list.child(c.child(buttons));
+    }
+    list
 }
 
 fn render(

@@ -1,7 +1,10 @@
 //! 侧栏的内容：从 `AppModel` 算出每一行（S1b 计划 3 Global Constraints）。
 
-use berth_shell::nsh::{FeedCard, FeedChoice, InboxRow, Ring, SidebarRow};
+use berth_shell::nsh::{
+    FeedCard, FeedChoice, InboxRow, Ring, SidebarEntry, SidebarRow, WorktreeLine,
+};
 use berth_ui_model::model::{AgentView, AppModel, ConnState, PaneView, WindowId};
+use berth_ui_model::wtree::{self, Node};
 use term_proto::msg::{AgentBlockedKind, AgentState, StatusSource};
 
 /// 命令名最多显示的字符数（超过截断加「…」）。
@@ -206,6 +209,49 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
         .collect()
 }
 
+/// 侧栏自上而下的条目（S3c）：仓库 → worktree → pane，没有仓库时就是一列 pane。
+pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
+    let rows = rows(model, window);
+    let grouped = !model.repos().is_empty();
+    wtree::tree(model.repos(), model.worktrees(), model.panes())
+        .into_iter()
+        .filter_map(|n| match n {
+            Node::Repo {
+                root,
+                name,
+                warnings,
+            } => Some(SidebarEntry::Repo {
+                root,
+                name,
+                warnings,
+            }),
+            Node::Worktree(w) => Some(SidebarEntry::Worktree(WorktreeLine {
+                id: w.id,
+                title: w.title,
+                main: w.main,
+                progress: w.progress,
+                notes: w.notes,
+                pending: w
+                    .pending
+                    .iter()
+                    .map(|c| format!("[{}] {}", c.kind, c.text))
+                    .collect(),
+                can_retry: w.can_retry,
+            })),
+            Node::Pane { id } => {
+                rows.iter()
+                    .find(|r| r.id == id)
+                    .cloned()
+                    .map(|row| SidebarEntry::Pane {
+                        row,
+                        indent: grouped,
+                    })
+            }
+            Node::Others => Some(SidebarEntry::Others),
+        })
+        .collect()
+}
+
 pub fn footer(conn: ConnState) -> String {
     match conn {
         ConnState::Connected => "已连接",
@@ -273,6 +319,66 @@ mod tests {
             ("p2bbbb vim", "✕ 3")
         );
         assert!(!r[1].selected && r[1].unread);
+    }
+
+    #[test]
+    fn entries_group_panes_under_worktrees() {
+        use berth_shell::nsh::SidebarEntry;
+        use term_proto::msg::{RepoCommand, RepoState, WorktreeState};
+        let mut in_wt = pane("p1", "zsh", true, None, 1);
+        in_wt.worktree = "w1".into();
+        let stray = pane("p2", "zsh", true, None, 2);
+        let mut m = AppModel::new();
+        m.handle(Event::WindowOpened {
+            window: 1,
+            cols: 80,
+            rows: 24,
+        });
+        // 没有仓库：一列 pane，不缩进
+        m.handle(Event::Connected(Snapshot {
+            instance: "i".into(),
+            panes: vec![in_wt.clone(), stray.clone()],
+            ..Default::default()
+        }));
+        let flat = entries(&m, 1);
+        assert_eq!(flat.len(), 2);
+        assert!(matches!(&flat[0], SidebarEntry::Pane { indent: false, .. }));
+        // 有仓库：仓库 → worktree → pane，其余进「其他」
+        m.handle(Event::Connected(Snapshot {
+            instance: "i".into(),
+            panes: vec![in_wt, stray],
+            repos: vec![RepoState {
+                root: "/src/berth".into(),
+                id: "r".into(),
+                warnings: vec![],
+            }],
+            worktrees: vec![WorktreeState {
+                id: "w1".into(),
+                repo: "/src/berth".into(),
+                branch: "feat".into(),
+                status: "todo".into(),
+                pending: vec![RepoCommand {
+                    kind: "setup".into(),
+                    text: "make".into(),
+                    hash: "h".into(),
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        let e = entries(&m, 1);
+        assert!(matches!(&e[0], SidebarEntry::Repo { name, .. } if name == "berth"));
+        match &e[1] {
+            SidebarEntry::Worktree(w) => {
+                assert_eq!(w.title, "feat · 待办");
+                assert_eq!(w.pending, ["[setup] make"]);
+                assert!(!w.main);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(&e[2], SidebarEntry::Pane { row, indent: true } if row.id == "p1"));
+        assert_eq!(e[3], SidebarEntry::Others);
+        assert!(matches!(&e[4], SidebarEntry::Pane { row, .. } if row.id == "p2"));
     }
 
     #[test]

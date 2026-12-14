@@ -1,0 +1,193 @@
+//! 表单弹层的描述（S3c：添加仓库、新建 worktree、工作区状态、删除确认）：与平台无关的纯数据。
+//! 应用层给出一个 [`Form`]，外壳照着画；按钮按下时外壳把各输入项的当前值随动作一起交回（[`Submit`]）。
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    Text(String),
+    /// 灰色的说明。
+    Muted(String),
+    /// 红色的警告。
+    Danger(String),
+    /// 单行输入框。
+    Input {
+        key: String,
+        label: String,
+        initial: String,
+    },
+    /// 开关。
+    Toggle {
+        key: String,
+        label: String,
+        on: bool,
+    },
+    /// 几选一：(值, 文字)。
+    Choice {
+        key: String,
+        options: Vec<(String, String)>,
+        selected: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub label: String,
+    /// 交回给应用层的动作名。
+    pub action: String,
+    /// 红色（会丢东西的操作）。
+    pub danger: bool,
+    pub enabled: bool,
+}
+
+impl Button {
+    pub fn new(label: &str, action: &str) -> Button {
+        Button {
+            label: label.into(),
+            action: action.into(),
+            danger: false,
+            enabled: true,
+        }
+    }
+
+    pub fn danger(mut self) -> Button {
+        self.danger = true;
+        self
+    }
+
+    pub fn enabled(mut self, on: bool) -> Button {
+        self.enabled = on;
+        self
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Form {
+    /// 表单的身份（换了一个表单时，外壳清掉上一个表单里输入的东西）。
+    pub id: String,
+    pub title: String,
+    pub items: Vec<Item>,
+    /// 底部的一句话：(文字, 是不是错误)。
+    pub status: Option<(String, bool)>,
+    pub buttons: Vec<Button>,
+    /// 输入框里按回车时的动作（空 = 不处理）。
+    pub submit: String,
+}
+
+/// 取消（Esc、「取消」按钮）的动作名。
+pub const CANCEL: &str = "cancel";
+
+/// 一次按钮按下：动作名与各输入项的当前值。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Submit {
+    pub action: String,
+    pub values: BTreeMap<String, String>,
+}
+
+impl Submit {
+    pub fn text(&self, key: &str) -> String {
+        self.values.get(key).cloned().unwrap_or_default()
+    }
+
+    /// 开关的值（`"1"` 为开）。
+    pub fn on(&self, key: &str) -> bool {
+        self.values.get(key).is_some_and(|v| v == "1")
+    }
+}
+
+impl Form {
+    /// 各输入项的初值：输入框的初始文字、开关（`"1"` / `"0"`）、选中的选项。
+    pub fn defaults(&self) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for item in &self.items {
+            match item {
+                Item::Input { key, initial, .. } => {
+                    out.insert(key.clone(), initial.clone());
+                }
+                Item::Toggle { key, on, .. } => {
+                    out.insert(key.clone(), if *on { "1" } else { "0" }.to_string());
+                }
+                Item::Choice { key, selected, .. } => {
+                    out.insert(key.clone(), selected.clone());
+                }
+                Item::Text(_) | Item::Muted(_) | Item::Danger(_) => {}
+            }
+        }
+        out
+    }
+
+    /// 用户改过的值盖在初值上。只留这个表单里有的项。
+    pub fn values(&self, edited: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let mut out = self.defaults();
+        for (k, v) in out.iter_mut() {
+            if let Some(e) = edited.get(k) {
+                *v = e.clone();
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form() -> Form {
+        Form {
+            id: "new".into(),
+            title: "新建".into(),
+            items: vec![
+                Item::Text("说明".into()),
+                Item::Input {
+                    key: "branch".into(),
+                    label: "分支名".into(),
+                    initial: String::new(),
+                },
+                Item::Toggle {
+                    key: "setup".into(),
+                    label: "运行 setup".into(),
+                    on: true,
+                },
+                Item::Choice {
+                    key: "status".into(),
+                    options: vec![("todo".into(), "待办".into())],
+                    selected: "todo".into(),
+                },
+            ],
+            status: None,
+            buttons: vec![Button::new("新建", "submit"), Button::new("取消", CANCEL)],
+            submit: "submit".into(),
+        }
+    }
+
+    #[test]
+    fn defaults_and_edits() {
+        let f = form();
+        let d = f.defaults();
+        assert_eq!(d.len(), 3);
+        assert_eq!(d["setup"], "1");
+        assert_eq!(d["status"], "todo");
+        let mut edited = BTreeMap::new();
+        edited.insert("branch".to_string(), "feat/x".to_string());
+        edited.insert("setup".to_string(), "0".to_string());
+        // 别的表单留下的项不带进来
+        edited.insert("path".to_string(), "/old".to_string());
+        let s = Submit {
+            action: "submit".into(),
+            values: f.values(&edited),
+        };
+        assert_eq!(s.text("branch"), "feat/x");
+        assert!(!s.on("setup"));
+        assert_eq!(s.text("status"), "todo");
+        assert!(!s.values.contains_key("path"));
+        assert_eq!(s.text("missing"), "");
+    }
+
+    #[test]
+    fn buttons() {
+        let b = Button::new("强制删除", "remove:force")
+            .danger()
+            .enabled(false);
+        assert!(b.danger && !b.enabled);
+    }
+}

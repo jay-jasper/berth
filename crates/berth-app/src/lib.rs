@@ -10,3 +10,4 @@ pub mod notice;
 pub mod review;
 pub mod sidebar;
 pub mod smoke;
+pub mod worktree;
