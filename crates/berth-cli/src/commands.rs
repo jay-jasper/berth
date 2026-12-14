@@ -318,9 +318,18 @@ fn status_text(p: &term_proto::msg::PaneState) -> String {
 
 pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
     match cmd {
-        Cmd::Ls { json } => {
+        Cmd::Ls { json, worktree } => {
+            let only = match worktree {
+                Some(w) => Some(crate::worktree::find(paths, &w)?.id),
+                None => None,
+            };
             let c = connect(paths)?;
-            let panes = &c.snapshot().panes;
+            let panes: Vec<&term_proto::msg::PaneState> = c
+                .snapshot()
+                .panes
+                .iter()
+                .filter(|p| only.as_ref().is_none_or(|id| &p.worktree == id))
+                .collect();
             if json {
                 let list: Vec<serde_json::Value> = panes
                     .iter()
@@ -329,6 +338,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
                             "id": p.id, "alive": p.alive, "exit_code": p.exit_code,
                             "cols": p.cols, "rows": p.rows, "attached": p.attached,
                             "argv": p.argv, "cwd": p.cwd, "title": p.title,
+                            "worktree": p.worktree,
                             "status": p.status.as_ref().map(status_json),
                         })
                     })
@@ -389,19 +399,34 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             base,
             stat,
             json,
-        } => crate::diff::diff(
-            crate::diff::DiffArgs {
-                pane,
-                dir,
-                turn,
-                since_turn,
-                uncommitted,
-                base,
-                stat,
-                json,
-            },
-            paths,
-        ),
+            worktree,
+        } => {
+            // --worktree：看那个目录的仓库；没说看什么就看未提交的改动。
+            let (dir, uncommitted) = match worktree {
+                Some(w) => {
+                    let wt = crate::worktree::find(paths, &w)?;
+                    let unspecified =
+                        turn.is_none() && since_turn.is_none() && base.is_none() && pane.is_none();
+                    (Some(wt.path), uncommitted || unspecified)
+                }
+                None => (dir, uncommitted),
+            };
+            crate::diff::diff(
+                crate::diff::DiffArgs {
+                    pane,
+                    dir,
+                    turn,
+                    since_turn,
+                    uncommitted,
+                    base,
+                    stat,
+                    json,
+                },
+                paths,
+            )
+        }
+        Cmd::Worktree { action } => crate::worktree::run(action, paths),
+        Cmd::Repo { action } => crate::worktree::repo(action, paths),
         Cmd::Turns { pane, dir, json } => crate::diff::turns(pane, dir, json, paths),
         Cmd::Review { action } => crate::review::run(action, paths),
         Cmd::Notify { pane, title, body } => {
@@ -423,7 +448,12 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
 fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
     let mut c = connect(paths)?;
     match action {
-        PaneCmd::New { cwd, size, cmd } => {
+        PaneCmd::New {
+            cwd,
+            worktree,
+            size,
+            cmd,
+        } => {
             let (cols, rows) = match size {
                 Some(s) => parse_size(&s)?,
                 None => tty::size().unwrap_or((80, 24)),
@@ -438,15 +468,28 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                     value: os_bytes(v),
                 })
                 .collect();
-            let id = reply(c.command(Command::NewPane(NewPane {
-                title: String::new(),
-                worktree: String::new(),
-                argv: cmd,
-                cwd: cwd.to_string_lossy().into_owned(),
-                cols: u32::from(cols),
-                rows: u32::from(rows),
-                env,
-            }))?)?;
+            let id = reply(
+                c.command(Command::NewPane(NewPane {
+                    title: String::new(),
+                    // daemon 按 id / 路径 / 分支名找，并以它的路径为 cwd。
+                    worktree: worktree
+                        .map(|w| {
+                            if std::path::Path::new(&w).exists() {
+                                std::path::absolute(&w)
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or(w)
+                            } else {
+                                w
+                            }
+                        })
+                        .unwrap_or_default(),
+                    argv: cmd,
+                    cwd: cwd.to_string_lossy().into_owned(),
+                    cols: u32::from(cols),
+                    rows: u32::from(rows),
+                    env,
+                }))?,
+            )?;
             println!("{id}");
         }
         PaneCmd::Close { pane, grace } => {
