@@ -223,9 +223,61 @@ fn attach_replays_the_mode_and_detach_turns_it_off() {
     assert!(b.modes().grapheme_clusters);
     b.feed(&detach_sequence(&a.modes(), 10), &mut Vec::new());
     assert!(!b.modes().grapheme_clusters);
-    // 没开时不提它。
+    // 没开时明说关掉（外层终端的默认值不一定是关）。
     let plain = String::from_utf8(attach_sequence(&term(10, 2, "x"))).unwrap();
-    assert!(!plain.contains("2027h"));
+    assert!(!plain.contains("2027h") && plain.contains("\x1b[?2027l"));
+}
+
+/// 每行的文字（去掉行尾空白）。
+fn lines(t: &Terminal) -> Vec<String> {
+    (0..t.size().1)
+        .map(|y| t.row_text(y).trim_end().to_string())
+        .collect()
+}
+
+#[test]
+fn attach_sets_the_mode_before_repainting() {
+    // 终审 I-A1：模式开着的 pane，行尾附近有一个 ZWJ 序列。重画必须在外层终端已经按簇算之后进行，
+    // 否则序列按码点摊开、折行、把屏幕顶上去。
+    let a = term(10, 3, &format!("{ON}TOP\x1b[3;9H👨\u{200d}👩\u{200d}👧"));
+    let seq = attach_sequence(&a);
+    let mut b = Terminal::new(10, 3);
+    b.feed(&seq, &mut Vec::new());
+    assert_eq!(lines(&b), lines(&a));
+    assert_eq!(cells(&b, 2), cells(&a, 2));
+    assert_eq!(b.cursor(), a.cursor());
+    // 外层终端不认这个模式（这里把那一条从序列里拿掉来模拟）：行尾会画乱，但不许滚屏——第一行还在。
+    let text = String::from_utf8(seq).unwrap().replace("\x1b[?2027h", "");
+    let mut c = Terminal::new(10, 3);
+    c.feed(text.as_bytes(), &mut Vec::new());
+    assert_eq!(lines(&c)[0], "TOP");
+    // pane 里模式关着、外层终端默认开着（有的终端如此）：attach 明说关掉。
+    let off = term(10, 3, "x");
+    let mut d = Terminal::new(10, 3);
+    d.feed(ON.as_bytes(), &mut Vec::new());
+    d.feed(&attach_sequence(&off), &mut Vec::new());
+    assert!(!d.modes().grapheme_clusters);
+    // 重画期间关掉的自动换行，画完恢复成 pane 的状态。
+    assert!(!b.modes().autowrap_off);
+    let nowrap = term(10, 3, "\x1b[?7lx");
+    let mut e = Terminal::new(10, 3);
+    e.feed(&attach_sequence(&nowrap), &mut Vec::new());
+    assert!(e.modes().autowrap_off);
+}
+
+#[test]
+fn rep_does_not_build_clusters() {
+    // 终审：重复出来的字各是各的，后面的码点也不并进最后一个。
+    let t = term(12, 1, &format!("{ON}🇨\x1b[2b"));
+    assert_eq!(cells(&t, 0).len(), 3);
+    assert!(
+        cells(&t, 0)
+            .iter()
+            .all(|(_, text, w)| text == "🇨" && *w == 1)
+    );
+    let t = term(12, 1, &format!("{ON}☀\x1b[1b\u{fe0f}"));
+    let row = cells(&t, 0);
+    assert_eq!((row[0].2, row[1].2), (1, 1));
 }
 
 /// 每一行：宽字符的头后面一定是尾，尾前面一定是头；光标在屏幕里。

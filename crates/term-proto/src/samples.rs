@@ -1163,6 +1163,7 @@ fn screen_colors() -> ScreenColors {
             index: 200,
             rgb: 0xAA_BB_CC,
         }],
+        cleared: vec![7, 256],
     }
 }
 

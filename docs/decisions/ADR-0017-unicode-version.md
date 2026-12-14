@@ -15,11 +15,14 @@
 1. **表从 UCD 生成，版本锁定在 Unicode 18.0.0**（动工时 unicode.org 上已正式发布的最新版）。生成器是
    `tools/gen-unicode`；取哪些文件、从哪里取、每个文件的 SHA-256 写在 `tools/gen-unicode/fetch.sh` 里；
    生成的表入库（`crates/term-core/src/unicode/tables.rs`），CI 核对「入库的表 = 生成器对锁定版本的输出」。
-2. **默认按 wcwidth 兼容的规则**：每个码点各算各的。
-   - 不占格：一般类别 Mn、Me、Cf，行 / 段分隔符，谚文的中声与终声（字素断点属性 V、T）。
-     例外：软连字符 U+00AD 占一格；字素断点属性为 Prepend 的 Cf（阿拉伯数字符号等）占一格。
+2. **默认按 wcwidth 兼容的规则**：每个码点各算各的，规则照 glibc 的 `wcwidth`
+   （`localedata/unicode-gen/utf8_gen.py`）——程序多半拿它算宽度。
+   - 不占格：一般类别 Mn、Me；Default_Ignorable_Code_Point（ZWJ、变体选择符、双向控制符、标签、谚文填充符……）；
+     谚文的中声与终声。例外：软连字符 U+00AD 占一格；谚文初声填充符 U+115F 占两格。
    - 占两格：East Asian Width 为 W 或 F。
-   - 其余一格；模糊宽度（A）按窄。
+   - 其余一格，包括不属于 Default_Ignorable 的格式字符（阿拉伯数字符号、行间注释符）与行 / 段分隔符。
+   - 与 glibc 的两处出入，都是有意的：模糊宽度（A）一律按窄，glibc 把带圈数字 U+3248–324F 按宽；
+     glibc 还按双向类别 NSM 判零宽，这里只按一般类别（两者几乎重合）。
 3. **程序打开模式 2027 之后才按字素簇算**（一个扩展字素簇占一个位置，规则见 contour 的 terminal-unicode-core）。
    打开这个模式就是程序在说「我也按簇算」，这时两边才有可能一致。
 

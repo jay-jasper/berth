@@ -504,9 +504,31 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
             preedit_changed(&w, None);
         }
     });
+    let keys = gtk::EventControllerKey::new();
+    keys.set_im_context(Some(&im));
     let weak = widget.downgrade();
+    let keys_weak = keys.downgrade();
     im.connect_commit(move |_, text| {
         if let Some(w) = weak.upgrade() {
+            // 输入法吃掉的按下不会走到 `key_pressed`（普通的字母键也是这样变成文字的），只能在这里记：
+            // 这次提交是正在处理的那个按键直接打出来的字（没经过组合）时，它的按下算交出去了，
+            // 松开也要送——开了 Kitty「上报事件类型」的程序等着它。组合提交用的那个键不记。
+            if let Some(st) = state_of(&w) {
+                // 借用各自在一条语句里结束：不跨着别的调用拿着 RefCell。
+                let composing = st.shared.borrow().composing;
+                let pressed = keys_weak
+                    .upgrade()
+                    .and_then(|k| k.current_event())
+                    .filter(|e| !composing && e.event_type() == gdk::EventType::KeyPress)
+                    .and_then(|e| e.downcast::<gdk::KeyEvent>().ok())
+                    .and_then(|key| {
+                        let base = base_keyval(&w, key.keyval(), key.keycode(), key.layout());
+                        map_keyval(base.into_glib(), Mods::default(), None)
+                    });
+                if let Some(input) = pressed {
+                    st.shared.borrow_mut().pressed.press(input.code);
+                }
+            }
             with_handler(&w, |h| h.text(text));
         }
     });
@@ -530,8 +552,6 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     });
     widget.add_controller(focus);
 
-    let keys = gtk::EventControllerKey::new();
-    keys.set_im_context(Some(&im));
     let weak = widget.downgrade();
     keys.connect_key_pressed(move |ctrl, keyval, keycode, state| match weak.upgrade() {
         Some(w) => {

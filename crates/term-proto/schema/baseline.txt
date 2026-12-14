@@ -340,6 +340,7 @@ ScreenDelta.10 1 varint
 ScreenDelta.10 2 varint
 ScreenDelta.10 3 varint
 ScreenDelta.10 4 len
+ScreenDelta.10 5 len
 ScreenDelta.10.4 1 varint
 ScreenDelta.10.4 2 varint
 ScreenDelta.3 1 varint
@@ -395,6 +396,7 @@ ScreenSnapshot.10 1 varint
 ScreenSnapshot.10 2 varint
 ScreenSnapshot.10 3 varint
 ScreenSnapshot.10 4 len
+ScreenSnapshot.10 5 len
 ScreenSnapshot.10.4 1 varint
 ScreenSnapshot.10.4 2 varint
 ScreenSnapshot.3 1 varint

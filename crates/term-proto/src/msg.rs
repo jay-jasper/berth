@@ -1203,10 +1203,13 @@ pub struct ScreenColors {
     pub cursor: Option<u32>,
     #[prost(message, repeated, tag = "4")]
     pub palette: Vec<PaletteColor>,
+    /// 只在增量里用：这一帧还原成主题色的项。0–255 是调色板的编号，256 前景、257 背景、258 光标。
+    #[prost(uint32, repeated, tag = "5")]
+    pub cleared: Vec<u32>,
 }
 
 /// 调色板的一项（`index` 0–255）。
-#[derive(Clone, PartialEq, prost::Message)]
+#[derive(Clone, Copy, PartialEq, prost::Message)]
 pub struct PaletteColor {
     #[prost(uint32, tag = "1")]
     pub index: u32,
@@ -1249,7 +1252,8 @@ pub struct ScreenDelta {
     /// 窗口只在它为真时发松开：不认识按键事件类型的旧 daemon 不会设它，也就收不到会被当成按下的松开。
     #[prost(bool, tag = "9")]
     pub key_release: bool,
-    /// 程序改过的颜色变了：新的一整份（可能是空的 = 都还原了）；缺省 = 没变。S4a 新增。
+    /// 程序改过的颜色变了：只带变了的项（新设的在 `fg` / `bg` / `cursor` / `palette` 里，
+    /// 还原了的在 `cleared` 里）；缺省 = 没变。快照里的那一份是完整的。S4a 新增。
     #[prost(message, optional, tag = "10")]
     pub colors: Option<ScreenColors>,
 }

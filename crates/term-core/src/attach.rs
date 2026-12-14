@@ -147,6 +147,16 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     let (cols, rows) = t.size();
     let (kitty_main, kitty_alt) = s.kitty_tops();
     let mut out = String::from("\x1b[0m\x1b[r\x1b[H\x1b[2J");
+    // 重画之前先把「一个簇占几格」对齐成 pane 里的算法（开或关都明说：外层终端的默认值不一定是关）。
+    // 不然 pane 里占一格的 ZWJ 序列在外层会按码点摊开，画到下一格、下一行去。
+    out.push_str(if s.graphemes {
+        "\x1b[?2027h"
+    } else {
+        "\x1b[?2027l"
+    });
+    // 重画期间关掉自动换行：外层终端对某个字的宽度有不同看法时（不认 2027、Unicode 版本不同），
+    // 多出来的只会压在行尾，不会折到下一行、把屏幕顶上去。画完再打开，下面按 pane 的状态设。
+    out.push_str("\x1b[?7l");
     paint(&mut out, s.main_grid(), &s.links);
     if kitty_main != 0 {
         let _ = write!(out, "\x1b[>{kitty_main}u");
@@ -177,6 +187,7 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
             let _ = write!(out, "\x1b[>{kitty_alt}u");
         }
     }
+    out.push_str("\x1b[?7h");
     // 当前屏的那一份。（不在备用屏时，备用屏的那份不恢复：进备用屏的程序几乎都会重新保存。）
     let current = if s.alt { alt_saved } else { main_saved };
     if current != SavedCursor::HOME {
@@ -190,10 +201,6 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     }
     if m.bracketed_paste {
         out.push_str("\x1b[?2004h");
-    }
-    // 按字素簇算宽度：外层终端不认这个模式时宽度可能对不上（已知限制；它会忽略这一条）。
-    if m.grapheme_clusters {
-        out.push_str("\x1b[?2027h");
     }
     match m.mouse {
         MouseTracking::Off => {}
@@ -257,6 +264,17 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     } else {
         None
     };
+    // 这一格是由几个各自占格的码点拼成的簇（只有模式 2027 下才有）：不重写。外层终端要是不认
+    // 2027，重写时第二个码点就会折行、在最后一行上把屏幕顶上去。代价是外层终端里少了「待换行」
+    // 这个状态（下一个字压在最后一列上而不是折行），比滚乱一屏轻得多。
+    let rewrite = rewrite.filter(|(_, cell)| {
+        cell.text
+            .as_str()
+            .chars()
+            .filter(|c| !crate::width::is_zero_width(*c))
+            .count()
+            <= 1
+    });
     match rewrite {
         Some((cx, cell)) => {
             place(&mut out, cx, y);
