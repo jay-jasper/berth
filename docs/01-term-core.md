@@ -310,6 +310,22 @@ flowchart TD
 - emoji 变体选择符（VS15/VS16）、ZWJ 序列、区域指示符、组合字符都在字素簇规则内处理；单独处理 VS16 把窄 emoji 变宽的情形（待 spike 对照主流终端）。
 - 模糊宽度（East Asian Ambiguous）：设置项，默认窄。
 
+**落地（S4a 计划 5，`src/unicode/`，[ADR-0017](decisions/ADR-0017-unicode-version.md)）**：
+
+- 版本锁定在 Unicode 18.0.0。`tools/gen-unicode` 从 UCD 生成 `unicode/tables.rs`（宽、零宽、字素断点属性、
+  Extended_Pictographic、Indic_Conjunct_Break、变体序列的基字符，都是有序的区间表）；CI 的 conformance 任务按
+  校验和取 UCD 并核对「入库的表 = 生成器的输出」。生成器不在仓库的 `term-core/tools/` 下而在顶层 `tools/`，和别的工具放一起。
+- 默认（模式 2027 关）：`unicode/width.rs` 的 `char_width`，每个码点各算各的——零宽的并进前一格，
+  East Asian Width 为 W / F 的占两格，其余一格。0x300 以下不查表。
+- 字素簇断点：`unicode/grapheme.rs`，一次喂一个码点的状态机（UAX #29 的 GB3–GB13，GB9c 用 Unicode 18 的写法），
+  UCD 的 GraphemeBreakTest 全过。
+- 模式 2027（`CSI ? 2027 h`，规则按 terminal-unicode-core）：不断开的码点并进刚写下的那一格，光标不动；
+  簇该变宽时（VS16 接在能按 emoji 呈现的基字符后面、并进来的码点自己是宽的、区域指示符凑成一对）把那一格改成宽的，
+  在最后一列放不下就整个搬到下一行。VS15 不改宽度。簇只在紧接着写字时延续，任何控制字符、转义序列都让它作废。
+  软复位与全复位关掉这个模式。
+- 已知缺口：渲染器只画簇的第一个码点（组合符号、ZWJ 序列画不对——文字塑形在 S5）；模糊宽度没有设置项（恒为窄）；
+  一格里的簇最多 31 字节，更长的序列后面的码点丢弃；`berth attach` 到不认 2027 的外层终端时两边的宽度会对不上。
+
 ## 7. 模式表
 
 SM / RM / DECSET / DECRST 由 `modes.rs` 的一张静态表驱动，DECRQM（`CSI Ps $ p`、`CSI ? Ps $ p`）的应答也出自它
