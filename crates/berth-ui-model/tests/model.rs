@@ -402,6 +402,7 @@ fn new_pane_uses_canvas_size_and_ack_selects_it() {
         rows: 30,
     });
     let fx = m.handle(Event::NewPane {
+        worktree: String::new(),
         window: 1,
         argv: vec!["zsh".into()],
         cwd: "/tmp".into(),
@@ -539,6 +540,7 @@ fn zero_canvas_size_is_never_sent() {
     });
     assert!(resizes(&fx).is_empty());
     let fx = m.handle(Event::NewPane {
+        worktree: String::new(),
         window: 1,
         argv: vec!["zsh".into()],
         cwd: "/tmp".into(),

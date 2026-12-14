@@ -9,8 +9,9 @@ use term_proto::frame_msg::Frame;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClosePane, CommandEnvelope,
     FeedAnswer, FeedDecision, FeedRequest, KeyInput, MarkRead, MarkSeen, NewPane, PaneActivity,
-    PaneInput, PaneResize, PaneState, PaneStatus, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot,
-    StatePatch, StatusSource, Subscribe, command_envelope, pane_input, state_op,
+    PaneInput, PaneResize, PaneState, PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus,
+    Snapshot, StatePatch, StatusSource, Subscribe, WorktreeState, command_envelope, pane_input,
+    state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
@@ -86,6 +87,8 @@ pub struct PaneView {
     pub rows: u16,
     /// agent 状态；有它时未读按 turn 算（S2a），否则按输出计数（S1b）。
     pub status: Option<AgentView>,
+    /// 所属 worktree 的 id（S3c；空 = 不属于已知的 worktree）。
+    pub worktree: String,
     created: u64,
 }
 
@@ -106,6 +109,7 @@ impl PaneView {
             cols: u16::try_from(p.cols).unwrap_or(u16::MAX),
             rows: u16::try_from(p.rows).unwrap_or(u16::MAX),
             status: p.status.as_ref().and_then(AgentView::from_status),
+            worktree: p.worktree.clone(),
             created: p.created_unix_ms,
         }
     }
@@ -167,6 +171,8 @@ pub enum Event {
         window: WindowId,
         argv: Vec<String>,
         cwd: String,
+        /// 在这个 worktree 里开（S3c；非空时 daemon 以它的路径为 cwd）。
+        worktree: String,
     },
     ClosePane(String),
     /// daemon 对某个命令的确认（`CommandReply::Ack`）。
@@ -238,6 +244,9 @@ pub struct AppModel {
     focus_sent: Option<String>,
     /// 弹过、还没撤的通知（收件箱条目 id）。
     noticed: std::collections::BTreeSet<u64>,
+    /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
+    repos: Vec<RepoState>,
+    worktrees: Vec<WorktreeState>,
 }
 
 impl Default for AppModel {
@@ -267,7 +276,17 @@ impl AppModel {
             feed: Vec::new(),
             focus_sent: None,
             noticed: Default::default(),
+            repos: Vec::new(),
+            worktrees: Vec::new(),
         }
+    }
+
+    pub fn repos(&self) -> &[RepoState] {
+        &self.repos
+    }
+
+    pub fn worktrees(&self) -> &[WorktreeState] {
+        &self.worktrees
     }
 
     /// 这个窗口显示的画面属于已经作废的流（断线中、或重连后新快照还没到）：窗口可以调暗它。
@@ -524,7 +543,12 @@ impl AppModel {
             Event::Paste { window, text } => {
                 self.input(window, pane_input::Event::Paste(text), &mut fx)
             }
-            Event::NewPane { window, argv, cwd } => {
+            Event::NewPane {
+                window,
+                argv,
+                cwd,
+                worktree,
+            } => {
                 let Some(win) = self.windows.get(&window) else {
                     return fx;
                 };
@@ -536,7 +560,7 @@ impl AppModel {
                 };
                 let cmd = command_envelope::Command::NewPane(NewPane {
                     title: String::new(),
-                    worktree: String::new(),
+                    worktree,
                     argv,
                     cwd,
                     cols,
@@ -686,6 +710,8 @@ impl AppModel {
         panes.sort_by_key(|p| p.created);
         self.panes = panes;
         self.inbox = s.attention;
+        self.repos = s.repos;
+        self.worktrees = s.worktrees;
         self.feed = s.feed;
         self.feed.sort_by_key(|f| f.id);
         self.reconcile_notices(same_instance, fx);
@@ -771,13 +797,23 @@ impl AppModel {
                 Some(state_op::Op::Notify(n)) => self.on_notify(n, fx),
                 // 审查窗口由应用层转给它的模型（S3b）。
                 Some(state_op::Op::ReviewChanged(_)) => {}
-                // 仓库与 worktree：S3c 计划 2 接上侧栏分组。
-                Some(
-                    state_op::Op::UpsertRepo(_)
-                    | state_op::Op::RemoveRepo(_)
-                    | state_op::Op::UpsertWorktree(_)
-                    | state_op::Op::RemoveWorktree(_),
-                ) => {}
+                // 仓库与 worktree（S3c）：侧栏按它们分组。
+                Some(state_op::Op::UpsertRepo(r)) => {
+                    match self.repos.iter_mut().find(|x| x.root == r.root) {
+                        Some(slot) => *slot = r,
+                        None => self.repos.push(r),
+                    }
+                }
+                Some(state_op::Op::RemoveRepo(r)) => self.repos.retain(|x| x.root != r.root),
+                Some(state_op::Op::UpsertWorktree(w)) => {
+                    match self.worktrees.iter_mut().find(|x| x.id == w.id) {
+                        Some(slot) => *slot = w,
+                        None => self.worktrees.push(w),
+                    }
+                }
+                Some(state_op::Op::RemoveWorktree(r)) => {
+                    self.worktrees.retain(|x| x.id != r.id);
+                }
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
