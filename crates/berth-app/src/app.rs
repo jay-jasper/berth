@@ -331,6 +331,7 @@ impl App {
     fn new_pane_with(self: &Rc<App>, w: WindowId, argv: Vec<String>) {
         let cwd = home().to_string_lossy().into_owned();
         self.apply(Event::NewPane {
+            worktree: String::new(),
             window: w,
             argv,
             cwd,
