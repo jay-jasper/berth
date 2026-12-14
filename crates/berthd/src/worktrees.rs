@@ -204,11 +204,10 @@ pub fn resolve<'a>(
     if let Some(w) = wts.clone().find(|w| w.id == key) {
         return Ok(w);
     }
-    let as_path = canon(Path::new(key));
-    if Path::new(key).is_absolute()
-        && let Some(w) = wts.clone().find(|w| canon(Path::new(&w.path)) == as_path)
-    {
-        return Ok(w);
+    // 绝对路径：它落在哪个 worktree 里（在子目录里说 `.` 也算）。
+    if Path::new(key).is_absolute() {
+        return owner_of(Path::new(key), wts)
+            .ok_or_else(|| not_found(format!("这个目录不在已知的 worktree 里：{key}")));
     }
     let by_branch: Vec<&WorktreeState> = wts
         .filter(|w| w.branch == key && repo.is_none_or(|r| w.repo == r))
@@ -1284,6 +1283,14 @@ mod tests {
         ];
         assert_eq!(resolve("b", None, all.iter()).unwrap().id, "b");
         assert_eq!(resolve("/r.worktrees/x", None, all.iter()).unwrap().id, "b");
+        assert_eq!(
+            resolve("/r.worktrees/x/src", None, all.iter()).unwrap().id,
+            "b"
+        );
+        assert_eq!(
+            resolve("/nowhere", None, all.iter()).unwrap_err().0,
+            Reason::NotFound
+        );
         assert_eq!(resolve("main", None, all.iter()).unwrap().id, "a");
         // 两个仓库都有叫 x 的：要限定仓库
         assert_eq!(

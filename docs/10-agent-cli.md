@@ -44,14 +44,17 @@ berth notify  [--pane P] TITLE [BODY]           # 进统一通知管线（16 第
 berth meta    set KEY VALUE [--ttl 10m] [--icon I] [--color C] | progress 0-100 | log [--level L] TEXT | clear KEY
                                                             # pane 元数据，显示在侧栏；每 pane ≤ 32 个 key
 
-berth worktree new  --repo R --branch B [--base REF | --from-pr N | --from-sha S] [--issue URL] [--setup]
-berth worktree ls
-berth worktree set  W [--status todo|in-progress|in-review|completed] [--comment C]
-berth worktree rm   W [--force] [--delete-branch] [--skip-archive]
+berth worktree new  --branch B [--repo R] [--base REF] [--no-setup] [--wait]   # S3c 已实现（--from-pr / --from-sha / --issue 在 P3）
+berth worktree retry W [--wait]                              # 从停下的那一步继续（失败后、批准后）；S3c 已实现
+berth worktree ls   [--repo R] [--json]                      # S3c 已实现
+berth worktree set  W [--status todo|in-progress|in-review|completed] [--comment C]   # S3c 已实现；pane 里只能设自己所在的
+berth worktree rm   W [--force] [--delete-branch | --force-delete-branch]   # S3c 已实现；--force 也跳过失败或未批准的 archive
+berth worktree approve [--repo R] [--list | --revoke]        # 批准 berth.toml 里的命令（agent 不能批准）；S3c 已实现
+berth repo    add PATH | rm PATH | ls [--json]              # Berth 记住的仓库；S3c 已实现
 berth ports   [--worktree W] [--all]            # 端口扫描结果与归属（03 第 5.4 节）
 berth open    URL|PATH                          # 作为 $BROWSER：远端 localhost 先转发再在客户端打开
 
-berth diff    [--pane P] [--dir D] [--turn N | --since-turn N | --uncommitted | --base REF] [--stat] [--json]  # S3a 已实现（--worktree 在 S3c）
+berth diff    [--pane P] [--dir D] [--turn N | --since-turn N | --uncommitted | --base REF] [--stat] [--json]  # S3a 已实现；--worktree W（S3c，默认看它未提交的改动）
 berth turns   [--pane P] [--dir D] [--json]      # S3a 已实现：一个 pane 的回合列表
 berth review  annotate --file F (--lines A-B | --line N | --whole-file) --text T [--pane P] [--dir D] [--turn N|--uncommitted|--base REF]  # S3b 已实现
 berth review  ls [--json] | edit ID --text T | rm ID                                  # S3b 已实现

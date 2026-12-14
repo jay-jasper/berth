@@ -35,6 +35,8 @@ pub trait GitWrite {
 
 ## 2. worktree 生命周期（设计，参考 Orca 的做法，见 [14](14-references.md)）
 
+> **S3c 的实际做法**（2026-12-14，[规格](superpowers/specs/2026-12-14-s3c-worktree-design.md)）：worktree 清单以 `git worktree list` 为准，Berth 只在 daemon 的 SQLite 里存元数据（状态、备注、是否由 Berth 新建、新建进行到哪一步）；仓库是用户添加的、或任何 pane 的 cwd 所在的。新 worktree 默认放在主 checkout 旁边的 `<仓库>.worktrees/<分支>`。新建在后台分步进行（`git worktree add` → 复制 `.worktreeinclude` 里被忽略的文件 → 链接 `shared_dirs` → 审批 → 在「准备」pane 里跑 `setup` → 默认 pane），失败停在那一步，`berth worktree retry` 继续；daemon 重启后没做完的标「被打断」。删除先跑 `archive`（要已批准；失败阻止删除），有未提交改动或未跟踪文件时拒绝，关掉这个 worktree 的 pane 再 `git worktree remove`，分支默认保留。只读主 checkout 的 `berth.toml`，批准与删除前都重新读一次；仓库命令的批准记录在 `data_dir/approvals.json`，绑定命令文本的哈希，pane 里的程序不能批准。`.worktreeinclude` 先用普通复制（CoW 在 P3），`clone_dirs` 认得但不执行。`[capture]` 可以追加密钥模式、调整单文件上限。
+
 ```mermaid
 stateDiagram-v2
   [*] --> Creating: berth worktree new
