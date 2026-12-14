@@ -213,6 +213,24 @@ pub fn head_short(git: &Git, worktree: &Path) -> Result<String, GitError> {
     run(c).map(line)
 }
 
+/// 仓库的默认分支：`origin/HEAD` 指的那个，否则本地的 `main` / `master`，都没有就 `main`。
+pub fn default_branch(git: &Git, repo: &Path) -> String {
+    let mut c = in_repo(git, repo);
+    c.args(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
+    if let Ok(out) = run(c) {
+        let s = line(out);
+        if let Some(b) = s.strip_prefix("origin/").filter(|b| !b.is_empty()) {
+            return b.to_string();
+        }
+    }
+    for b in ["main", "master"] {
+        if branch_exists(git, repo, b).unwrap_or(false) {
+            return b.to_string();
+        }
+    }
+    "main".to_string()
+}
+
 /// 新 worktree 的默认路径：`<主 checkout 父目录>/<仓库目录名>.worktrees/<分支名里 / 换成 ->`。
 pub fn default_worktree_path(main: &Path, branch: &str) -> PathBuf {
     let name = main

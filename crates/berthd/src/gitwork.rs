@@ -60,6 +60,8 @@ pub(crate) enum GitJob {
         alive: Vec<String>,
         now_ms: u64,
     },
+    /// 在 git 线程上跑一段代码（S3c：worktree 的多步流程），它返回的续体回到状态线程执行。
+    Call(Box<dyn FnOnce(&mut Engine) -> crate::daemon::Cont + Send>),
     /// 审查操作（S3b）。`conn` 为 None：没有人在等回复（排队的发送到期投递）。
     Review {
         conn: Option<u64>,
@@ -183,6 +185,10 @@ pub(crate) fn spawn(data_dir: PathBuf, tx: UnboundedSender<ToDaemon>) -> Sender<
 
 fn run(engine: &mut Engine, job: GitJob, tx: &UnboundedSender<ToDaemon>) {
     match job {
+        GitJob::Call(f) => {
+            let cont = f(engine);
+            let _ = tx.send(ToDaemon::Continue(cont));
+        }
         GitJob::Begin {
             pane,
             agent,

@@ -127,6 +127,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         pending_sends: HashMap::new(),
         sessions_ended: Default::default(),
         next_send_seq: 1,
+        wt: Default::default(),
         // 测试用：`BERTH_FEED_TIMEOUT_MS` 缩短 Feed 的超时。
         feed_timeout: std::env::var("BERTH_FEED_TIMEOUT_MS")
             .ok()
@@ -138,6 +139,8 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     let daemon = tokio::task::spawn_blocking(move || {
         let mut daemon = daemon;
         daemon.restore(records);
+        // 仓库与 worktree（S3c）：读元数据，扫描记住的仓库。
+        daemon.wt_init();
         daemon
     })
     .await

@@ -32,7 +32,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const CONN_QUEUE: usize = 4096;
 const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// 回到状态线程执行的续体（git 线程上的一步做完之后）。
+pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
+
 pub enum ToDaemon {
+    /// git 线程上的一段代码跑完了：在状态线程上接着做（S3c）。
+    Continue(Cont),
     Connect {
         conn: u64,
         hello: Hello,
@@ -242,6 +247,8 @@ pub(crate) struct Daemon {
     /// agent 会话已经结束的 pane（S3b 审查 C1）。
     pub(crate) sessions_ended: std::collections::HashSet<String>,
     pub(crate) next_send_seq: u64,
+    /// 仓库与 worktree（S3c）。
+    pub(crate) wt: crate::worktrees::Worktrees,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
 }
@@ -418,7 +425,7 @@ impl Daemon {
         }
     }
 
-    fn send(&self, conn: u64, f: Frame) {
+    pub(crate) fn send(&self, conn: u64, f: Frame) {
         if let Some(out) = self.conns.get(&conn)
             && let Err(TrySendError::Full(_)) = out.try_send(f)
         {
@@ -466,6 +473,25 @@ impl Daemon {
             f(&mut rec);
             let change = self.state.upsert(rec);
             self.commit(change);
+        }
+    }
+
+    /// pane 的归属变了（S3c）。
+    pub(crate) fn update_pane_worktree(&mut self, id: &str, worktree: String) {
+        self.update(id, |r| r.worktree = worktree);
+    }
+
+    /// 关掉一个 pane：活着就结束它的进程树（`grace` 之后强杀），否则直接移除记录。
+    pub(crate) fn close_pane_now(&mut self, id: &str, grace: Duration) {
+        let alive = self.state.pane(id).is_some_and(|r| r.alive);
+        match self.panes.get_mut(id) {
+            Some(rt) if alive && rt.io.is_some() => {
+                rt.closing = true;
+                if let Some(io) = &rt.io {
+                    io.kill(grace);
+                }
+            }
+            _ => self.remove(id),
         }
     }
 
@@ -647,6 +673,7 @@ impl Daemon {
                     self.feed_close(vec![p], "timeout");
                 }
             }
+            ToDaemon::Continue(f) => f(self),
             ToDaemon::GitDone { token } => self.hook_release(token, false),
             ToDaemon::GitWait { token } => self.hook_release(token, true),
             ToDaemon::GitReply { conn, req_id, resp } => self.send(
@@ -803,7 +830,7 @@ impl Daemon {
         self.turn_boundary(conn, cmd_id, &id, h, output)
     }
 
-    fn git_job(&self, job: crate::gitwork::GitJob) {
+    pub(crate) fn git_job(&self, job: crate::gitwork::GitJob) {
         // 线程没了（不该发生）：等这个任务的人马上得到答复，不干等（审查 I3）。
         if let Err(e) = self.git.send(job) {
             crate::gitwork::answer_failure(&e.0.reply_to(), &self.tx, "git 线程不在了");
@@ -1105,7 +1132,7 @@ impl Daemon {
             return Flow::Stop;
         }
         if let Command::NewPane(np) = cmd {
-            self.new_pane(conn, cmd_id, np);
+            let _ = self.new_pane(conn, cmd_id, np);
             return Flow::Continue;
         }
         if let Command::Hook(h) = cmd {
@@ -1124,6 +1151,8 @@ impl Daemon {
                 self.feed_close(gone, "withdrawn");
                 self.focus.insert(conn, f.pane);
             }
+            // 窗口回到前面：顺便看看仓库的 worktree 有没有在外面变过（S3c，节流）。
+            self.scan_on_focus();
             self.ack(conn, cmd_id, String::new());
             return Flow::Continue;
         }
@@ -1235,16 +1264,7 @@ impl Daemon {
                     0 => DEFAULT_GRACE,
                     ms => Duration::from_millis(u64::from(ms)),
                 };
-                let alive = self.state.pane(&id).is_some_and(|r| r.alive);
-                match self.panes.get_mut(&id) {
-                    Some(rt) if alive && rt.io.is_some() => {
-                        rt.closing = true;
-                        if let Some(io) = &rt.io {
-                            io.kill(grace);
-                        }
-                    }
-                    _ => self.remove(&id),
-                }
+                self.close_pane_now(&id, grace);
             }
             Command::SetTitle(c) => self.update(&id, |r| r.title = c.title),
             Command::ClaimSizeOwner(_) => self.update(&id, |r| r.size_owner = Some(conn)),
@@ -1261,15 +1281,30 @@ impl Daemon {
         Flow::Continue
     }
 
-    fn new_pane(&mut self, conn: u64, cmd_id: u64, np: NewPane) {
+    /// 新建一个 pane；返回它的 id（起不来为 None，已经回复过请求方）。
+    pub(crate) fn new_pane(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) -> Option<String> {
         let holder_src = match &self.holder_src {
             Ok(p) => p.clone(),
             Err(e) => {
                 let f = rejected(cmd_id, Reason::SpawnFailed, e.clone(), self.state.epoch());
                 self.send(conn, f);
-                return;
+                return None;
             }
         };
+        // 指定了 worktree（S3c）：在它的目录里开。
+        let mut worktree = String::new();
+        if !np.worktree.is_empty() {
+            match self.resolve_worktree(&np.worktree) {
+                Ok(w) => {
+                    np.cwd = w.path.clone();
+                    worktree = w.id;
+                }
+                Err((reason, msg)) => {
+                    self.send(conn, rejected(cmd_id, reason, msg, self.state.epoch()));
+                    return None;
+                }
+            }
+        }
         let id = new_pane_id();
         let generation = self.generation();
         let argv_os: Vec<OsString> = if np.argv.is_empty() {
@@ -1322,13 +1357,23 @@ impl Daemon {
             created_unix_ms: now_ms(),
             cols,
             rows,
-            title: String::new(),
+            title: np.title.clone(),
             exit_code: None,
             alive: true,
             attached: false,
             status: None,
             size_owner: None,
+            worktree: if worktree.is_empty() {
+                self.worktree_of_dir(&cwd)
+            } else {
+                worktree
+            },
         };
+        // cwd 在一个还不认识的仓库里：把它加进来（S3c 规格 5.1），pane 的归属随后补上。
+        if rec.worktree.is_empty() && std::path::Path::new(&cwd).is_absolute() {
+            self.scan_repo(PathBuf::from(&cwd), None);
+        }
+        let new_id = id.clone();
         self.pending_recs.insert(id.clone(), rec);
         let paths = self.paths.clone();
         let tx = self.tx.clone();
@@ -1359,6 +1404,7 @@ impl Daemon {
                 result,
             });
         });
+        Some(new_id)
     }
 
     fn on_spawned(
@@ -1373,6 +1419,8 @@ impl Daemon {
         let (info, io) = match result {
             Ok(ok) => ok,
             Err(e) => {
+                // 是 worktree 的「准备」pane 的话：setup 没跑成（S3c）。
+                self.wt_pane_exited(id, -1);
                 if self.state.pane(id).is_some() {
                     // 持有进程起来了但连不上：保留记录（标为已退出），用户能看到并关闭它。
                     log::warn!("pane {id}: holder started but connect failed: {e}");
@@ -1489,6 +1537,8 @@ impl Daemon {
                     term.term.drop_transient_status();
                 }
                 self.agent_signal(id, AgentInput::Exited);
+                // 「准备」pane 结束：worktree 的新建接着往下走（S3c）。
+                self.wt_pane_exited(id, code);
                 // 排队的发送不会再有机会投递了（S3b）。
                 self.pending_sends.remove(id);
                 // 开着的回合按当时的工作区收尾（S3a）。
@@ -1771,13 +1821,10 @@ impl Daemon {
                 Some(err) => err,
                 None => return,
             },
-            // S3c 计划 1 Task 5 接上。
-            Some(request::Req::Worktree(_)) => response::Resp::Error(Rejected {
-                cmd_id: req.req_id,
-                reason: Reason::Unsupported as i32,
-                message: "还不支持".into(),
-                epoch: self.state.epoch(),
-            }),
+            Some(request::Req::Worktree(w)) => {
+                self.on_worktree(conn, req.req_id, w);
+                return;
+            }
             None => response::Resp::Error(Rejected {
                 cmd_id: req.req_id,
                 reason: Reason::Unsupported as i32,
