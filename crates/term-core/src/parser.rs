@@ -5,6 +5,8 @@
 pub const MAX_PARAMS: usize = 32;
 pub const MAX_INTERMEDIATES: usize = 2;
 pub const MAX_OSC: usize = 4096;
+/// OSC 52（剪贴板）单独的上限：100 KiB 的内容写成 base64，再加上前面的 `52;c;`。
+pub const MAX_OSC_CLIPBOARD: usize = 137 * 1024;
 /// DCS 的数据（不含头与 ST）。S4a 里的 DCS（DECRQSS、XTGETTCAP）都很短。
 pub const MAX_DCS: usize = 4096;
 /// APC 的数据。S4c 的终端图片会放宽它。
@@ -530,6 +532,8 @@ impl Parser {
             return;
         }
         let limit = match self.state {
+            // 剪贴板的内容比别的 OSC 长得多（一屏代码）。看前三个字节就知道是不是它。
+            State::OscString if self.string.starts_with(b"52;") => MAX_OSC_CLIPBOARD,
             State::OscString => MAX_OSC,
             State::DcsPassthrough => MAX_DCS,
             State::ApcString => MAX_APC,

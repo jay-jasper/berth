@@ -240,3 +240,34 @@ fn the_saved_cursor_slot_is_restored_in_full() {
     );
     same_after(&mut a, "\x1b8A\x1b[?1049l\x1b[6;6H\x1b8B");
 }
+
+#[test]
+fn hyperlinks_round_trip() {
+    let mut a = Terminal::new(30, 4);
+    feed(
+        &mut a,
+        "plain \x1b]8;id=doc;https://example.com/a?b=1&c=2\x1b\\li\x1b[1mnk\x1b[0m\x1b]8;;\x1b\\ \x1b]8;;http://two/\x1b\\x\r\nnext line",
+    );
+    let mut b = replay(&a);
+    assert_same(&a, &b);
+    let uri = |t: &Terminal, x: u16, y: u16| {
+        let id = t.snapshot().cell(x, y).link();
+        t.link(id).map(|l| (l.id.to_string(), l.uri.to_string()))
+    };
+    for (x, y) in [(0, 0), (6, 0), (9, 0), (10, 0), (11, 0), (0, 1)] {
+        assert_eq!(uri(&a, x, y), uri(&b, x, y), "({x},{y})");
+    }
+    assert_eq!(
+        uri(&b, 6, 0).unwrap(),
+        (
+            "doc".to_string(),
+            "https://example.com/a?b=1&c=2".to_string()
+        )
+    );
+    // 开着的链接也带过去：接着写的字两边都属于它。
+    for t in [&mut a, &mut b] {
+        feed(t, "!");
+    }
+    assert_eq!(uri(&a, 9, 1), uri(&b, 9, 1));
+    assert!(uri(&b, 9, 1).is_some());
+}

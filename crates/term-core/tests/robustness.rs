@@ -2,7 +2,7 @@
 //! 断言不 panic、没有落单的宽字符半边、变化的行都被报告为脏行。
 //! 夜间的 cargo-fuzz 在 S4（docs/11 第 1 节）。
 
-use term_core::{CellWidth, RenderGrid, TermEngine, Terminal};
+use term_core::{CellWidth, RenderGrid, TermEngine, TermEvent, Terminal};
 
 struct Rng(u64);
 
@@ -58,6 +58,12 @@ const FRAGMENTS: &[&[u8]] = &[
     b"\x1b[?25l",
     b"\x1b[?25h",
     b"\x1b[6n",
+    b"\x1b]8;;http://a/\x1b\\",
+    b"\x1b]8;id=1;http://b/\x07",
+    b"\x1b]8;;\x07",
+    b"\x1b]4;1;?\x07",
+    b"\x1b]133;D;1\x07",
+    b"\x1b]52;c;aGk=\x07",
     "中".as_bytes(),
     "文字".as_bytes(),
     "😀".as_bytes(),
@@ -117,6 +123,12 @@ fn check(t: &mut Terminal, prev: &mut RenderGrid, step: usize) {
                 CellWidth::WideTail => x > 0 && cells[x - 1].width() == CellWidth::WideHead,
             };
             assert!(ok, "step {step}: orphan wide half at ({x},{y})");
+            // 格子里的链接编号要么是 0，要么在表里查得到。
+            assert!(
+                cell.link() == 0 || t.link(cell.link()).is_some(),
+                "step {step}: dangling link {} at ({x},{y})",
+                cell.link()
+            );
         }
     }
 
@@ -169,7 +181,27 @@ fn random_input_keeps_invariants() {
             events.clear();
             t.feed(&chunk[..cut], &mut events);
             t.feed(&chunk[cut..], &mut events);
-            assert!(events.len() <= 4, "step {step}: {} events", events.len());
+            // 铃声、标题、状态、目录是「一次 feed 只留最后一个」的：这里 feed 了两次，各至多两个。
+            // 标记、通知、剪贴板逐条给，数量随输入增长——但不会比输入的字节还多。
+            let count = |f: fn(&TermEvent) -> bool| events.iter().filter(|e| f(e)).count();
+            assert!(count(|e| matches!(e, TermEvent::Bell)) <= 2, "step {step}");
+            assert!(
+                count(|e| matches!(e, TermEvent::Title(_))) <= 2,
+                "step {step}"
+            );
+            assert!(
+                count(|e| matches!(e, TermEvent::Status)) <= 2,
+                "step {step}"
+            );
+            assert!(
+                count(|e| matches!(e, TermEvent::Cwd { .. })) <= 2,
+                "step {step}"
+            );
+            assert!(
+                events.len() <= chunk.len(),
+                "step {step}: {} events",
+                events.len()
+            );
             fed += chunk.len();
         }
         assert!(t.take_replies().len() <= 4096, "step {step}");

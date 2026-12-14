@@ -3,7 +3,7 @@
 //! 内容都来自不可信的输出：进事件之前剥掉控制字符；畸形的整条丢弃；长度由解析器的上限管着
 //!（超限的不会到这里）。没有一种 OSC 会把内容原样送回程序的输入。
 
-use crate::engine::TermEvent;
+use crate::engine::{ClipboardSelection, MarkKind, TermEvent};
 use crate::palette::{Dynamic, format_color, parse_color};
 use crate::screen::Screen;
 
@@ -42,6 +42,58 @@ fn percent_decode(text: &str) -> Option<String> {
     }
     let decoded = String::from_utf8(out).ok()?;
     (!decoded.chars().any(char::is_control)).then_some(decoded)
+}
+
+/// 剪贴板内容解码之后的上限。
+const MAX_CLIPBOARD: usize = 100 * 1024;
+
+/// base64（标准字母表；末尾的 `=` 可有可无）。有别的字符、长度不对：`None`。
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let digits = text.trim_end_matches('=');
+    if text.len() - digits.len() > 2 || digits.len() % 4 == 1 {
+        return None;
+    }
+    let value = |b: u8| -> Option<u32> {
+        Some(u32::from(match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        }))
+    };
+    let mut out = Vec::with_capacity(digits.len() / 4 * 3 + 2);
+    for chunk in digits.as_bytes().chunks(4) {
+        let mut n = 0u32;
+        for &b in chunk {
+            n = n << 6 | value(b)?;
+        }
+        // 不足四个字符的一组：补齐位数，只取完整的字节。
+        n <<= 6 * (4 - chunk.len());
+        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(&bytes[..chunk.len() - 1]);
+    }
+    Some(out)
+}
+
+/// OSC 52 的内容 `选哪个 ; base64` → (写哪一个, 解码后的字节)。读请求（`?`）、解不出来的、太长的：`None`。
+fn parse_clipboard(text: &str) -> Option<(ClipboardSelection, Vec<u8>)> {
+    let (which, encoded) = text.split_once(';')?;
+    if encoded == "?" {
+        return None;
+    }
+    // 几个字母里按第一个认识的来：c 剪贴板、p 主选区；别的（s、0–7……）我们没有，当剪贴板。
+    let selection = which
+        .chars()
+        .find_map(|c| match c {
+            'c' => Some(ClipboardSelection::Clipboard),
+            'p' => Some(ClipboardSelection::Primary),
+            _ => None,
+        })
+        .unwrap_or(ClipboardSelection::Clipboard);
+    let data = base64(encoded)?;
+    (data.len() <= MAX_CLIPBOARD).then_some((selection, data))
 }
 
 /// OSC 7 的内容 `file://主机/路径` → (主机, 路径)。主机可以空着；路径是绝对的、解码过的，
@@ -199,11 +251,37 @@ impl Screen {
                 }
                 None => {}
             },
-            // OSC 133 ; A：新提示符，丢弃 working / blocked 记录。
-            "133" if rest.starts_with('A') => {
-                if self.status.drop_transient() {
+            // 超链接。
+            "8" => {
+                if let Some((id, uri)) = crate::links::parse(rest) {
+                    self.set_link(id, uri);
+                }
+            }
+            // 剪贴板：只有写。读请求（`?`）不答——剪贴板的内容不凭程序的一句话交出去。
+            "52" => {
+                if let Some((selection, data)) = parse_clipboard(rest) {
+                    self.push_event(TermEvent::Clipboard { selection, data });
+                }
+            }
+            // shell 集成的标记：`133 ; A|B|C|D [; 退出码] [; 键=值 …]`。
+            "133" => {
+                let mut parts = rest.split(';');
+                let kind = match parts.next() {
+                    Some("A") => MarkKind::PromptStart,
+                    Some("B") => MarkKind::CommandStart,
+                    Some("C") => MarkKind::OutputStart,
+                    Some("D") => MarkKind::CommandEnd,
+                    _ => return,
+                };
+                // 新提示符：丢弃 working / blocked 的状态记录（上一条命令已经结束了）。
+                if kind == MarkKind::PromptStart && self.status.drop_transient() {
                     self.push_event(TermEvent::Status);
                 }
+                let exit = match kind {
+                    MarkKind::CommandEnd => parts.next().and_then(|p| p.parse::<i32>().ok()),
+                    _ => None,
+                };
+                self.push_event(TermEvent::Mark { kind, exit });
             }
             "9" => {
                 // `9;4;…`（ConEmu 进度）这类第二段是数字的不是通知。

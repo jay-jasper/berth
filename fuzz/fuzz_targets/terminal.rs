@@ -32,6 +32,10 @@ fn check(t: &mut Terminal, prev: &mut RenderGrid) {
                 CellWidth::WideTail => x > 0 && cells[x - 1].width() == CellWidth::WideHead,
             };
             assert!(ok, "orphan wide half at ({x},{y})");
+            assert!(
+                cell.link() == 0 || t.link(cell.link()).is_some(),
+                "dangling link at ({x},{y})"
+            );
         }
     }
     let dirty = t.take_delta().map(|d| d.dirty_rows).unwrap_or_default();
