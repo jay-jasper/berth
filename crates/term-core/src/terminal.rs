@@ -153,6 +153,7 @@ impl TermEngine for Terminal {
             app_keypad: s.app_keypad,
             reverse_video: s.reverse_video,
             cursor_blink: s.cursor_blink,
+            custom_tabs: !s.tabs.is_default(),
         }
     }
 

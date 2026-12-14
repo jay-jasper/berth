@@ -21,6 +21,8 @@ pub enum Color {
 pub(crate) struct Attrs {
     pub bold: bool,
     pub inverse: bool,
+    /// 保护属性（DECSCA / SPA）：某些擦除会跳过带它的格子。不是图形属性，SGR 0 不清它。
+    pub protected: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +39,7 @@ impl Pen {
         attrs: Attrs {
             bold: false,
             inverse: false,
+            protected: false,
         },
     };
 }
@@ -267,6 +270,25 @@ impl Grid {
         self.split_wide(x1 - 1, y);
         for x in x0..x1 {
             *self.cell_mut(x, y) = Cell::erased(pen);
+        }
+    }
+
+    /// 和 `erase` 一样，但带保护属性的格子不动。
+    pub fn erase_unprotected(&mut self, y: u16, x0: u16, x1: u16, pen: Pen) {
+        let x1 = x1.min(self.cols);
+        let mut x = x0;
+        while x < x1 {
+            // 连着的一段没保护的格子一起擦（宽字符在段的两头被切开时由 `erase` 修好）。
+            if self.cell(x, y).pen.attrs.protected {
+                x += 1;
+                continue;
+            }
+            let mut end = x + 1;
+            while end < x1 && !self.cell(end, y).pen.attrs.protected {
+                end += 1;
+            }
+            self.erase(y, x, end, pen);
+            x = end;
         }
     }
 

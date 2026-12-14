@@ -1,5 +1,6 @@
 //! Berth 终端内核：输入字节，输出网格状态与事件；不做 IO，不依赖任何 crate（docs/01）。
 
+mod charset;
 pub mod engine;
 mod grid;
 pub mod keys;
@@ -7,6 +8,7 @@ mod modes;
 pub mod parser;
 mod screen;
 pub mod status;
+mod tabs;
 pub mod terminal;
 pub mod width;
 

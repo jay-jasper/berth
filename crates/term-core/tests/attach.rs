@@ -72,7 +72,7 @@ fn detach_restores_defaults() {
         "\x1b[?1049h\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[>1u\x1b[>4;1m\x1b[?25l\x1b[?1h",
     );
     let mut b = replay(&a);
-    b.feed(&detach_sequence(&a.modes()), &mut Vec::new());
+    b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
     assert_eq!(b.modes(), Modes::default());
 }
 
@@ -99,7 +99,7 @@ fn detach_restores_the_screen_wide_modes_too() {
         "\x1b[4h\x1b[20h\x1b[?6h\x1b[?7l\x1b=\x1b[?5h\x1b[?12h",
     );
     let mut b = replay(&a);
-    b.feed(&detach_sequence(&a.modes()), &mut Vec::new());
+    b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
     assert_eq!(b.modes(), Modes::default());
 }
 
@@ -120,4 +120,42 @@ fn origin_mode_round_trips() {
     feed(&mut a, "Z");
     feed(&mut b, "Z");
     assert_same(&a, &b);
+}
+
+#[test]
+fn tab_stops_charsets_and_protection_round_trip() {
+    // 自己设的制表位、G0 指定成画线字符、画笔带保护属性、屏幕上有带保护的字。
+    let mut a = Terminal::new(30, 4);
+    feed(
+        &mut a,
+        "\x1b[3g\x1b[1;6H\x1bH\x1b[1;21H\x1bH\r\x1b[1\"qkeep\x1b[0\"q gone\r\n\x1b(0\x1b[1\"q",
+    );
+    assert!(a.modes().custom_tabs);
+    let mut b = replay(&a);
+    assert_same(&a, &b);
+    // 状态看不见，用行为比：接着写画线字符、按制表符、做选择性擦除，两边应该一样。
+    for t in [&mut a, &mut b] {
+        feed(t, "q\tq\tq\x1b[1;1H\x1b[?2K\x1b[2;1H\x1b[?2K");
+    }
+    assert_same(&a, &b);
+    assert_eq!(a.row_text(0).trim_end(), "keep");
+    assert_eq!(a.row_text(1).trim_end(), "─    ─              ─");
+}
+
+#[test]
+fn detach_puts_tab_stops_and_charsets_back() {
+    let mut a = Terminal::new(30, 4);
+    feed(&mut a, "\x1b[3g\x1b[1;6H\x1bH\x1b)0\x0e\x1b[1\"q\x1b[2;3H");
+    let mut b = replay(&a);
+    b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
+    assert_eq!(b.modes(), Modes::default());
+    // 制表位回到每 8 列，字符集回到 ASCII，保护关了（写下的字能被选择性擦除）。
+    feed(&mut b, "\x1b[2;1Hq\tq\tq\x1b[3;1Hgone\x1b[3;1H\x1b[?K");
+    assert_eq!(b.row_text(1).trim_end(), "q       q       q");
+    assert_eq!(b.row_text(2).trim_end(), "");
+    // 而且没有多出来的制表位：变宽之后还是每 8 列。
+    b.resize(60, 4);
+    feed(&mut b, "\x1b[4;1H\t\t\t\t\tx");
+    assert_eq!(b.cursor().0, 41);
+    assert!(!b.modes().custom_tabs);
 }

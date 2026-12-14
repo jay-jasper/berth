@@ -40,6 +40,12 @@ fn sgr(pen: Pen) -> String {
     s
 }
 
+/// 保护属性（DECSCA）：不是 SGR 的一部分，单独开关。SPA 的保护区也恢复成 DECSCA 的
+///（两种保护只在「哪一类擦除跳过它」上不同，attach 不区分）。
+fn protect(out: &mut String, on: bool) {
+    out.push_str(if on { "\x1b[1\"q" } else { "\x1b[0\"q" });
+}
+
 fn cup(out: &mut String, x: u16, y: u16) {
     let _ = write!(out, "\x1b[{};{}H", y + 1, x + 1);
 }
@@ -64,6 +70,9 @@ fn paint(out: &mut String, grid: &Grid) {
             }
             if cell.pen != cur {
                 out.push_str(&sgr(cell.pen));
+                if cell.pen.attrs.protected != cur.attrs.protected {
+                    protect(out, cell.pen.attrs.protected);
+                }
                 cur = cell.pen;
             }
             let text = cell.text.as_str();
@@ -80,6 +89,9 @@ fn paint(out: &mut String, grid: &Grid) {
         }
     }
     out.push_str("\x1b[0m");
+    if cur.attrs.protected {
+        protect(out, false);
+    }
 }
 
 /// 生成 attach 画面。前提：目标终端的尺寸等于 `t.size()`（调用方先把 pane 改成 attach 端的
@@ -104,6 +116,14 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         paint(&mut out, &s.grid);
         if kitty_alt != 0 {
             let _ = write!(out, "\x1b[>{kitty_alt}u");
+        }
+    }
+    // 制表位（两个屏共用）：程序自己设过才恢复。
+    if !s.tabs.is_default() {
+        out.push_str("\x1b[3g");
+        for x in s.tabs.columns() {
+            cup(&mut out, x, 0);
+            out.push_str("\x1bH");
         }
     }
     let (top, bottom) = s.scroll_region();
@@ -151,7 +171,13 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if (sx, sy, spen) != (0, 0, Pen::DEFAULT) {
         cup(&mut out, sx, sy);
         out.push_str(&sgr(spen));
+        if spen.attrs.protected {
+            protect(&mut out, true);
+        }
         out.push_str("\x1b7");
+        if spen.attrs.protected {
+            protect(&mut out, false);
+        }
     }
     // 原点模式改变光标定位的含义（相对滚动区域）：上面的定位都是绝对的，放在它们之后；
     // 置位会把光标移到原点，所以放在最后的光标定位之前，那一次定位按相对坐标写。
@@ -196,14 +222,32 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         out.push_str("\x1b[?25l");
     }
     out.push_str(&sgr(s.pen()));
+    if s.pen().attrs.protected {
+        protect(&mut out, true);
+    }
+    // 字符集放在最后：上面重画用的都是 Unicode 字符本身，但 ASCII 的字在画线字符集下会变样。
+    let (slots, active) = s.charsets();
+    for (slot, intro) in slots.iter().zip(["\x1b(", "\x1b)", "\x1b*", "\x1b+"]) {
+        if *slot == crate::charset::Charset::DecSpecial {
+            out.push_str(intro);
+            out.push('0');
+        }
+    }
+    out.push_str(match active {
+        1 => "\x0e",
+        2 => "\x1bn",
+        3 => "\x1bo",
+        _ => "",
+    });
     let mut bytes = out.into_bytes();
     bytes.extend_from_slice(t.pending_bytes());
     bytes
 }
 
-/// 脱离序列。Kitty 键盘标志：attach 可能在主屏、备用屏各压过一层，透传期间程序还可能压更多，
+/// 脱离序列。`cols` 是终端的宽度（恢复默认的制表位要用）。
+/// Kitty 键盘标志：attach 可能在主屏、备用屏各压过一层，透传期间程序还可能压更多，
 /// 所以两个屏的栈都弹空（前台程序运行时 shell 的栈本应为空）。
-pub fn detach_sequence(m: &Modes) -> Vec<u8> {
+pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
     let mut out = String::new();
     if m.alt_screen {
         out.push_str("\x1b[<16u\x1b[?1049l");
@@ -213,6 +257,14 @@ pub fn detach_sequence(m: &Modes) -> Vec<u8> {
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
     out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?5l\x1b[?12l");
+    out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q");
+    if m.custom_tabs {
+        // 制表位回到每 8 列（光标会被挪动；下面的 `CSI r` 本来也要把它移回原点）。
+        out.push_str("\x1b[3g");
+        for x in (0..cols).step_by(8) {
+            let _ = write!(out, "\x1b[{}G\x1bH", x + 1);
+        }
+    }
     out.push_str("\x1b[>4m\x1b[?25h\x1b[r\x1b[0m");
     out.into_bytes()
 }

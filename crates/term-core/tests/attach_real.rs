@@ -30,7 +30,7 @@ fn kitty_layers_do_not_leak_after_detach() {
         let mut a = Terminal::new(10, 3);
         feed(&mut a, pane);
         let mut b = replay(&a);
-        b.feed(&detach_sequence(&a.modes()), &mut Vec::new());
+        b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
         assert_eq!(b.modes().kitty_flags, 0, "{pane:?}: main stack");
         feed(&mut b, "\x1b[?1049h");
         assert_eq!(b.modes().kitty_flags, 0, "{pane:?}: alt stack");

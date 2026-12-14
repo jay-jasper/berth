@@ -175,6 +175,8 @@ pub struct Modes {
     pub reverse_video: bool,
     /// 光标闪烁（`?12`）。
     pub cursor_blink: bool,
+    /// 制表位不是默认的每 8 列（程序自己设过）。
+    pub custom_tabs: bool,
 }
 
 pub trait TermEngine: Send {
