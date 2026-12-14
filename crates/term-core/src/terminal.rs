@@ -1,5 +1,5 @@
 use crate::engine::{Modes, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent};
-use crate::keys::{KeyEvent, LegacyModes, encode_legacy_with, encode_paste};
+use crate::keys::{KeyEvent, LegacyModes, encode_kitty, encode_legacy_with, encode_paste};
 use crate::parser::Parser;
 use crate::screen::Screen;
 
@@ -165,6 +165,11 @@ impl TermEngine for Terminal {
 
     fn encode_key(&self, ev: &KeyEvent) -> Vec<u8> {
         let s = &self.screen;
+        // 当前屏开了 Kitty 键盘协议（标志非零）就按协议编码；否则是 xterm 的老办法。
+        let flags = s.kitty_flags();
+        if flags != 0 {
+            return encode_kitty(ev, flags);
+        }
         encode_legacy_with(
             ev,
             &LegacyModes {

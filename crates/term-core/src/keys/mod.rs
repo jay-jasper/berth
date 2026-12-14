@@ -1,8 +1,10 @@
 //! 键盘事件与编码。编码只在 daemon 里调用（P0a 是客户端进程内的 term-core），依据 term-core 的权威
 //! 模式状态（docs/08 第 3.2 节）：legacy（xterm 的表）在 `legacy`，Kitty 键盘协议在 `kitty`。
 
+pub mod kitty;
 mod legacy;
 
+pub use kitty::encode_kitty;
 pub use legacy::{LegacyModes, encode_legacy, encode_legacy_with};
 
 /// 一个键。以后还会加（媒体键等），别的 crate 匹配时要留兜底分支。
