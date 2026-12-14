@@ -53,7 +53,10 @@ fn negation_and_star() {
     let files: Vec<String> = plan.files.iter().map(|p| p.display().to_string()).collect();
     assert!(files.contains(&".env".to_string()));
     assert!(files.contains(&"dev.local".to_string()));
-    assert!(!files.contains(&"not-included.txt".to_string()), "{files:?}");
+    assert!(
+        !files.contains(&"not-included.txt".to_string()),
+        "{files:?}"
+    );
     // 目录整个被 `*` 匹配时，里面的文件不能再被否定模式找回（gitignore 的规则）
     assert!(files.contains(&"build/out.bin".to_string()), "{files:?}");
     assert!(
