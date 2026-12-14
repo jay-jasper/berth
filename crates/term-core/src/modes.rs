@@ -244,8 +244,8 @@ static MODES: &[ModeDef] = &[
             },
         ),
     ),
-    // 字素簇宽度：S4a 计划 5 之前按码点算宽度，是关的。
-    dec(2027, OFF),
+    // 按字素簇算宽度（terminal-unicode-core）。开关动的时候正在拼的簇作废（分派入口统一做）。
+    dec(2027, Kind::Flag(|s| s.graphemes, |s, on| s.graphemes = on)),
     // win32-input-mode：ConPTY 会请求；我们不用这种编码。
     dec(9001, OFF),
 ];

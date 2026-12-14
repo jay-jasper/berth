@@ -334,6 +334,8 @@ pub struct Modes {
     pub cursor_shape: CursorShape,
     /// 制表位不是默认的每 8 列（程序自己设过）。
     pub custom_tabs: bool,
+    /// 模式 2027：按字素簇算宽度。
+    pub grapheme_clusters: bool,
 }
 
 pub trait TermEngine: Send {

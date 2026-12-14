@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use super::tables::{WIDE, ZERO_WIDTH};
 
 /// `cp` 落在这张有序区间表里吗？
-pub(super) fn in_table(table: &[(u32, u32)], cp: u32) -> bool {
+pub(crate) fn in_table(table: &[(u32, u32)], cp: u32) -> bool {
     table
         .binary_search_by(|&(first, last)| {
             if cp < first {

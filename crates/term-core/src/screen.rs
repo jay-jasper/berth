@@ -23,6 +23,9 @@ use crate::engine::{CursorShape, MouseEncoding, MouseTracking, TermEvent};
 use crate::grid::{Attrs, CellWidth, Grid, Pen};
 use crate::parser::{Params, Perform};
 use crate::tabs::TabStops;
+use crate::unicode::grapheme::{self, GraphemeState};
+use crate::unicode::tables::EMOJI_VS_BASE;
+use crate::unicode::width::in_table;
 use crate::width::{is_wide, is_zero_width};
 
 /// Kitty 键盘标志栈的深度上限；超出时丢弃最老的一层。
@@ -76,6 +79,10 @@ pub(crate) struct Screen {
     pub cursor_visible: bool,
     pub app_cursor: bool,
     pub bracketed_paste: bool,
+    /// 模式 2027：按字素簇算宽度（两个屏共用：它是终端的属性）。
+    pub graphemes: bool,
+    /// 模式 2027 下刚写下的那个簇。只在「紧接着写字」时有效：任何别的操作都让它作废。
+    cluster: Option<ClusterAt>,
     pub mouse: MouseTracking,
     pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
@@ -152,6 +159,8 @@ impl Screen {
             cursor_visible: true,
             app_cursor: false,
             bracketed_paste: false,
+            graphemes: false,
+            cluster: None,
             mouse: MouseTracking::Off,
             mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
@@ -294,6 +303,7 @@ impl Screen {
     /// 改尺寸：不重排。变窄截断、变宽补空；主屏变矮时保住光标所在的行（顶上的行让出来），
     /// 备用屏只夹紧光标（全屏程序会自己重画）；滚动区域回到整屏。尺寸没变时什么都不动。
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.cluster = None;
         let (old_cols, old_rows) = (self.cols(), self.rows());
         if (cols, rows) == (old_cols, old_rows) {
             return;
@@ -416,6 +426,8 @@ impl Screen {
     /// 软复位（DECSTR，`CSI ! p`）：模式、边距、画笔、保存的光标回到默认；屏幕上的字和光标的位置不动。
     /// 鼠标、括号粘贴、焦点、备用屏、键盘协议不归它管（xterm）。自动换行回到默认（开）；LNM 不动。
     fn soft_reset(&mut self) {
+        // terminal-unicode-core：软复位与全复位都关掉按字素簇算宽度。
+        self.graphemes = false;
         self.cursor_visible = true;
         self.insert = false;
         self.origin = false;
@@ -807,18 +819,125 @@ impl Screen {
         }
     }
 
-    /// 在光标处写下一个字（已经过了字符集）：折行、插入模式、宽字符都在这里。
+    /// 在光标处写下一个字（已经过了字符集）。
+    ///
+    /// 默认（模式 2027 关）按码点：零宽码点并入前一格、光标不动；其余每个码点各占自己的宽度
+    /// （ZWJ 之后的 emoji 也另占格子：与程序用 wcwidth 算出来的一致，ADR-0017）。
+    /// 模式 2027 开着时按字素簇：不断开的码点并进刚写下的那一格，必要时把它从窄改成宽。
     fn write_char(&mut self, c: char) {
-        // P0a 的字素簇规则（不是完整的 UAX #29）：零宽码点并入前一个 cell，光标不动。
-        // ZWJ 之后的码点仍按自己的宽度另占 cell（wcwidth 兼容，docs/01 第 6 节）。
+        if self.graphemes {
+            let before = self.cluster.map_or(GraphemeState::default(), |cl| cl.state);
+            let (boundary, state) = grapheme::step(before, c);
+            if let Some(cl) = self.cluster.filter(|_| !boundary) {
+                self.extend_cluster(cl, c, state);
+                return;
+            }
+            // 一个新的簇。零宽的码点开不了头（落单的组合符号、簇作废之后才到的 ZWJ）：
+            // 按默认规则并进光标前面那一格。
+            if is_zero_width(c) {
+                self.cluster = None;
+                self.attach(c);
+                return;
+            }
+            let wide = is_wide(c);
+            self.cluster = self.place(c, wide).map(|(x, y)| ClusterAt {
+                x,
+                y,
+                state,
+                base: c,
+                wide,
+            });
+            return;
+        }
         if is_zero_width(c) {
             self.attach(c);
             return;
         }
-        let wide = is_wide(c);
+        self.place(c, is_wide(c));
+    }
+
+    /// 把一个不断开的码点并进刚写下的簇；簇因此该变宽时把那一格改成宽的。
+    ///
+    /// 变宽的三种情形：VS16 接在能按 emoji 呈现的基字符后面；并进来的码点自己是宽的（肤色修饰符
+    /// 接在按文本呈现的 emoji 后面、Prepend 后面跟一个汉字）；第二个区域指示符凑成一面旗。
+    /// VS15 不改宽度（terminal-unicode-core）。
+    fn extend_cluster(&mut self, mut cl: ClusterAt, c: char, state: GraphemeState) {
+        if self.grid.append(cl.x, cl.y, c) {
+            self.mark(cl.y);
+        }
+        cl.state = state;
+        let regional = |c: char| ('\u{1F1E6}'..='\u{1F1FF}').contains(&c);
+        let widens = (c == '\u{FE0F}' && in_table(EMOJI_VS_BASE, cl.base as u32))
+            || is_wide(c)
+            || (regional(c) && regional(cl.base));
+        if !cl.wide && widens {
+            cl = self.widen_cluster(cl);
+        }
+        self.cluster = Some(cl);
+    }
+
+    /// 把簇所在的窄格改成宽的。这时光标一定紧跟在它后面（簇只在紧接着写字时有效）。
+    fn widen_cluster(&mut self, mut cl: ClusterAt) -> ClusterAt {
+        let cols = self.cols();
+        let (x, y) = (cl.x, cl.y);
+        if x + 1 < cols {
+            // 多占右边一格：插入模式下把后面的内容推开，否则盖掉（和直接写一个宽字符一样）。
+            if self.insert {
+                self.grid.insert_blanks(x + 1, y, 1, self.pen);
+            }
+            self.grid.widen(x, y);
+            self.mark(y);
+            if x + 2 >= cols {
+                self.x = cols - 1;
+                self.wrap_pending = self.autowrap;
+            } else {
+                self.x = x + 2;
+            }
+            cl.wide = true;
+        } else if self.autowrap && cols >= 2 {
+            // 在最后一列、放不下：整个簇搬到下一行行首（和写一个放不下的宽字符一样）。
+            let cell = *self.grid.cell(x, y);
+            self.grid.erase(y, x, x + 1, self.pen);
+            self.mark(y);
+            self.grid.row_meta_mut(y).wrapped = true;
+            self.wrap_pending = false;
+            self.x = 0;
+            self.linefeed();
+            let y = self.y;
+            let mut chars = cell.text.as_str().chars();
+            if let Some(base) = chars.next() {
+                if self.insert {
+                    self.grid.insert_blanks(0, y, 2, self.pen);
+                }
+                self.grid.put(0, y, base, cell.pen, true);
+                for extra in chars {
+                    self.grid.append(0, y, extra);
+                }
+            }
+            self.mark(y);
+            if cols == 2 {
+                self.x = 1;
+                self.wrap_pending = true;
+            } else {
+                self.x = 2;
+            }
+            cl = ClusterAt {
+                x: 0,
+                y,
+                wide: true,
+                ..cl
+            };
+        }
+        // 没开自动换行、或只有一列：放不下就保持窄（规范说这种情形未定义）。
+        cl
+    }
+
+    /// 把一个占 1 格或 2 格的字放在光标处并前进：折行、插入模式、宽字符都在这里。
+    /// 返回它落在哪一格；放不下（一列宽的屏幕上的宽字符）时什么都不做。
+    fn place(&mut self, c: char, wide: bool) -> Option<(u16, u16)> {
         let cols = self.cols();
         if wide && cols < 2 {
-            return;
+            return None;
         }
         if self.wrap_pending {
             // 这一行写满了、接着折到下一行：记下来（它和下一行本是一行）。
@@ -854,7 +973,18 @@ impl Screen {
         } else {
             self.x = x + advance;
         }
+        Some((x, y))
     }
+}
+
+/// 模式 2027 下刚写下的字素簇：落在哪一格、断点状态机走到哪、基字符是什么、现在是不是宽的。
+#[derive(Clone, Copy, Debug)]
+struct ClusterAt {
+    x: u16,
+    y: u16,
+    state: GraphemeState,
+    base: char,
+    wide: bool,
 }
 
 /// 主屏的行数要变成 `rows` 时，行在屏幕与滚动历史之间的进出。返回内容上下移动了几行
@@ -904,6 +1034,7 @@ impl Perform for Screen {
     }
 
     fn execute(&mut self, byte: u8) {
+        self.cluster = None;
         match byte {
             0x07 => self.push_event(TermEvent::Bell),
             0x08 => {
@@ -936,6 +1067,7 @@ impl Perform for Screen {
         intermediates: &[u8],
         action: u8,
     ) {
+        self.cluster = None;
         let arg = |i: usize, default: u16| params.main(i).filter(|&v| v != 0).unwrap_or(default);
         let raw = |i: usize| params.main(i).unwrap_or(0);
         if !intermediates.is_empty() {
@@ -1102,6 +1234,7 @@ impl Perform for Screen {
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
+        self.cluster = None;
         if !intermediates.is_empty() {
             match (intermediates, byte) {
                 (b"#", b'8') => self.alignment_pattern(),
@@ -1154,6 +1287,7 @@ impl Perform for Screen {
         action: u8,
         data: &[u8],
     ) {
+        self.cluster = None;
         self.dcs_request(params, private, intermediates, action, data);
     }
 
@@ -1161,6 +1295,7 @@ impl Perform for Screen {
     fn apc_dispatch(&mut self, _: &[u8]) {}
 
     fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
+        self.cluster = None;
         self.osc(data, bell);
     }
 }

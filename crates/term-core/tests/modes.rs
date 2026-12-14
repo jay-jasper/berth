@@ -154,8 +154,8 @@ fn modes_that_never_change_say_so() {
     // SRM 置位 = 终端不做本地回显：我们一直如此。
     assert_eq!(state(&mut t, false, 12), 3);
     // DEC：3（80 / 132 列切换：尺寸由窗口定）、4（平滑滚动）、69（左右边距，不做）、
-    // 2027（字素簇，计划 5 之前是关的）、9001（win32-input-mode）永久复位；8（按键重复，系统管）永久置位。
-    for n in [3, 4, 69, 2027, 9001] {
+    // 9001（win32-input-mode）等永久复位；8（按键重复，系统管）永久置位。
+    for n in [3, 4, 69, 9001] {
         assert_eq!(state(&mut t, true, n), 4, "DEC {n}");
         switch(&mut t, true, n, true);
         assert_eq!(state(&mut t, true, n), 4, "DEC {n} after trying to set it");
