@@ -91,6 +91,8 @@ pub(crate) struct Pen {
     /// 下划线的颜色（SGR 58）；默认 = 跟前景色。
     pub underline_color: Color,
     pub attrs: Attrs,
+    /// 属于哪个超链接（OSC 8）：`links` 表里的编号，0 = 没有。不是图形属性，SGR 0 不清它。
+    pub link: u16,
 }
 
 impl Pen {
@@ -99,6 +101,7 @@ impl Pen {
         bg: Color::Default,
         underline_color: Color::Default,
         attrs: Attrs::NONE,
+        link: 0,
     };
 }
 

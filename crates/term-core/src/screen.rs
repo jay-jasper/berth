@@ -122,6 +122,8 @@ pub(crate) struct Screen {
     pub(crate) mouse_cell: Option<(u16, u16)>,
     /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
     pub(crate) saved_mouse: Option<MouseTracking>,
+    /// 超链接表（OSC 8）：两个屏共用。
+    pub(crate) links: crate::links::LinkTable,
     /// 颜色表（OSC 4 / 10–12 改的，以及宿主给的默认色）。
     pub(crate) palette: crate::palette::Palette,
     /// 窗口标题（OSC 0 / 2 设的），以及 XTWINOPS 22 / 23 的标题栈。不是屏幕的状态：全复位不清标题。
@@ -177,6 +179,7 @@ impl Screen {
             saved_modes: Vec::new(),
             saved_mouse: None,
             mouse_cell: None,
+            links: crate::links::LinkTable::default(),
             palette: crate::palette::Palette::default(),
             title: String::new(),
             title_stack: Vec::new(),
@@ -444,6 +447,33 @@ impl Screen {
         self.wrap_pending = false;
     }
 
+    /// OSC 8：打开一个超链接（之后写的字都属于它），地址是空的就是关闭。
+    /// 表满时扫一遍屏幕回收没人用的；还是没地方就不记（文字照常写，只是不带链接）。
+    pub(crate) fn set_link(&mut self, id: &str, uri: &str) {
+        if uri.is_empty() {
+            self.pen.link = 0;
+            return;
+        }
+        if let Some(n) = self.links.lookup(id, uri) {
+            self.pen.link = n;
+            return;
+        }
+        if self.links.wants_sweep() {
+            let mut used = vec![false; crate::links::MAX_LINKS + 1];
+            let mut mark = |pen: &Pen| used[usize::from(pen.link)] = true;
+            for grid in [&self.grid, &self.other] {
+                for y in 0..grid.rows() {
+                    grid.row(y).iter().for_each(|cell| mark(&cell.pen));
+                }
+            }
+            mark(&self.pen);
+            mark(&self.saved.pen);
+            mark(&self.other_saved.pen);
+            self.links.retain(&used);
+        }
+        self.pen.link = self.links.insert(id, uri);
+    }
+
     /// 把画笔的保护属性打开或关上（DECSCA、SPA / EPA）。
     fn protect(&mut self, kind: Protection, on: bool) {
         self.pen.attrs.set(Attrs::PROTECTED, on);
@@ -696,7 +726,11 @@ impl Screen {
             // 目录也只留最后一个。
             TermEvent::Cwd { .. } => self.events.retain(|e| !matches!(e, TermEvent::Cwd { .. })),
             TermEvent::Status if self.events.contains(&TermEvent::Status) => return,
-            TermEvent::Status | TermEvent::Osc9(_) | TermEvent::Notify { .. } => {}
+            TermEvent::Status
+            | TermEvent::Osc9(_)
+            | TermEvent::Notify { .. }
+            | TermEvent::Clipboard { .. }
+            | TermEvent::Mark { .. } => {}
         }
         self.events.push(ev);
     }

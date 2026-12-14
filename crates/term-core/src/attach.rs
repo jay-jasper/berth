@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use crate::charset::{Charset, Charsets};
 use crate::engine::{CursorShape, Modes, MouseEncoding, MouseTracking, TermEngine};
 use crate::grid::{Attrs, CellWidth, Grid, Pen};
+use crate::links::LinkTable;
 use crate::screen::SavedCursor;
 use crate::terminal::Terminal;
 
@@ -77,7 +78,20 @@ fn cup(out: &mut String, x: u16, y: u16) {
 /// 逐行画出网格：同属性连续格合并成一次 SGR；宽字符尾格跳过；行尾默认属性的空白不写。
 /// 非 ASCII 的字素簇之后用 CHA 把列重新对齐：真实终端对某些字符（⚠️ 之类）的宽度判断
 /// 可能与 term-core 不同，不对齐的话这一行后面全部错位。
-fn paint(out: &mut String, grid: &Grid) {
+/// 打开编号为 `link` 的超链接（0 = 关闭）。
+fn hyperlink(out: &mut String, links: &LinkTable, link: u16) {
+    match links.get(link) {
+        Some(l) if l.id.is_empty() => {
+            let _ = write!(out, "\x1b]8;;{}\x1b\\", l.uri);
+        }
+        Some(l) => {
+            let _ = write!(out, "\x1b]8;id={};{}\x1b\\", l.id, l.uri);
+        }
+        None => out.push_str("\x1b]8;;\x1b\\"),
+    }
+}
+
+fn paint(out: &mut String, grid: &Grid, links: &LinkTable) {
     let mut cur = Pen::DEFAULT;
     for y in 0..grid.rows() {
         let row = grid.row(y);
@@ -94,6 +108,9 @@ fn paint(out: &mut String, grid: &Grid) {
             }
             if cell.pen != cur {
                 out.push_str(&sgr(cell.pen));
+                if cell.pen.link != cur.link {
+                    hyperlink(out, links, cell.pen.link);
+                }
                 let protected = cell.pen.attrs.has(Attrs::PROTECTED);
                 if protected != cur.attrs.has(Attrs::PROTECTED) {
                     protect(out, protected);
@@ -117,6 +134,9 @@ fn paint(out: &mut String, grid: &Grid) {
     if cur.attrs.has(Attrs::PROTECTED) {
         protect(out, false);
     }
+    if cur.link != 0 {
+        hyperlink(out, links, 0);
+    }
 }
 
 /// 生成 attach 画面。前提：目标终端的尺寸等于 `t.size()`（调用方先把 pane 改成 attach 端的
@@ -127,7 +147,7 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     let (cols, rows) = t.size();
     let (kitty_main, kitty_alt) = s.kitty_tops();
     let mut out = String::from("\x1b[0m\x1b[r\x1b[H\x1b[2J");
-    paint(&mut out, s.main_grid());
+    paint(&mut out, s.main_grid(), &s.links);
     if kitty_main != 0 {
         let _ = write!(out, "\x1b[>{kitty_main}u");
     }
@@ -152,7 +172,7 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         out.push_str("\x1b[?1049h");
         unpose(&mut out, &main_saved);
         out.push_str("\x1b[H\x1b[2J");
-        paint(&mut out, &s.grid);
+        paint(&mut out, &s.grid, &s.links);
         if kitty_alt != 0 {
             let _ = write!(out, "\x1b[>{kitty_alt}u");
         }
@@ -255,6 +275,10 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if s.pen().attrs.has(Attrs::PROTECTED) {
         protect(&mut out, true);
     }
+    // 开着的超链接：接着写的字属于它。
+    if s.pen().link != 0 {
+        hyperlink(&mut out, &s.links, s.pen().link);
+    }
     // 字符集放在最后：上面重画用的都是 Unicode 字符本身，但 ASCII 的字在画线字符集下会变样。
     charsets(&mut out, s.charsets());
     let mut bytes = out.into_bytes();
@@ -275,7 +299,7 @@ pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
     out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?67l\x1b[?5l\x1b[?12l\x1b[0 q");
-    out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q");
+    out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q\x1b]8;;\x1b\\");
     if m.custom_tabs {
         // 制表位回到每 8 列：屏幕上逐列设一个或清掉那一个（宽度之外的没动过，见 attach）。
         // 光标会被挪动；下面的 `CSI r` 本来也要把它移回原点。

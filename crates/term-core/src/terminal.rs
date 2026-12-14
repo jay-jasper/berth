@@ -62,6 +62,11 @@ impl Terminal {
         self.screen.status.drop_transient()
     }
 
+    /// 超链接表里现在有多少条。
+    pub fn link_count(&self) -> usize {
+        self.screen.links.len()
+    }
+
     pub fn cursor(&self) -> (u16, u16) {
         (self.screen.x, self.screen.y)
     }
@@ -98,6 +103,10 @@ impl TermEngine for Terminal {
 
     fn colors(&self) -> &crate::palette::Palette {
         &self.screen.palette
+    }
+
+    fn link(&self, id: u16) -> Option<crate::links::Link<'_>> {
+        self.screen.links.get(id)
     }
 
     fn size(&self) -> (u16, u16) {

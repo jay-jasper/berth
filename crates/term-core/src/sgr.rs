@@ -43,11 +43,12 @@ fn set_color(pen: &mut Pen, selector: u16, color: Color) {
     }
 }
 
-/// SGR 0：图形属性全部复位。保护属性不是图形属性，留着。
+/// SGR 0：图形属性全部复位。保护属性与超链接不是图形属性，留着。
 fn reset(pen: &mut Pen) {
-    let protected = pen.attrs.has(Attrs::PROTECTED);
+    let (protected, link) = (pen.attrs.has(Attrs::PROTECTED), pen.link);
     *pen = Pen::DEFAULT;
     pen.attrs.set(Attrs::PROTECTED, protected);
+    pen.link = link;
 }
 
 /// `4:x` 的下划线样式（Kitty 的扩展，现在各家都认）；不认识的样式号当普通下划线。
@@ -237,8 +238,9 @@ pub(crate) fn common<'a>(pens: impl Iterator<Item = &'a Pen>) -> Pen {
         }
     }
     let mut pen = all.unwrap_or(Pen::DEFAULT);
-    // 保护属性不是图形属性，不报。
+    // 保护属性与超链接不是图形属性，不报。
     pen.attrs.set(Attrs::PROTECTED, false);
+    pen.link = 0;
     pen
 }
 

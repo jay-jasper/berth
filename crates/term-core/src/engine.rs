@@ -10,6 +10,16 @@ use crate::keys::KeyEvent;
 pub enum TermEvent {
     /// OSC 0 / 2 设置的标题（或标题栈弹出来的），控制字符已剥掉。
     Title(String),
+    /// OSC 52：程序要往剪贴板里写东西（已经解了 base64；可能不是文本）。写不写由收事件的一方按策略定。
+    Clipboard {
+        selection: ClipboardSelection,
+        data: Vec<u8>,
+    },
+    /// OSC 133：shell 集成标出的提示符、命令、输出的边界；命令结束时可能带退出码。
+    Mark {
+        kind: MarkKind,
+        exit: Option<i32>,
+    },
     /// OSC 7：程序所在的目录。`host` 可能是空的；是不是本机由收事件的一方判断。
     /// `path` 是绝对路径，已做百分号解码，没有控制字符与 `..`。
     Cwd {
@@ -37,6 +47,7 @@ pub struct RenderCell {
     bg: Color,
     underline_color: Color,
     attrs: Attrs,
+    link: u16,
     width: CellWidth,
 }
 
@@ -75,6 +86,7 @@ impl RenderCell {
             bg,
             underline_color: Color::Default,
             attrs,
+            link: 0,
             width,
         }
     }
@@ -87,6 +99,7 @@ impl RenderCell {
             underline_color: cell.pen.underline_color,
             // 保护属性不画出来：两格只差它时渲染上是同一格。
             attrs: cell.pen.attrs.visible(),
+            link: cell.pen.link,
             width: cell.width,
         }
     }
@@ -149,6 +162,11 @@ impl RenderCell {
         self.underline_color
     }
 
+    /// 属于哪个超链接：`TermEngine::link` 用的编号，0 = 没有。
+    pub fn link(&self) -> u16 {
+        self.link
+    }
+
     pub fn width(&self) -> CellWidth {
         self.width
     }
@@ -172,6 +190,26 @@ impl RenderGrid {
 pub struct ScreenDelta {
     pub dirty_rows: Vec<u16>,
     pub cursor: Option<(u16, u16)>,
+}
+
+/// OSC 52 写哪一个：系统剪贴板，还是 X11 的「主选区」（鼠标选中即复制的那个）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardSelection {
+    Clipboard,
+    Primary,
+}
+
+/// OSC 133 的四种标记。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkKind {
+    /// A：提示符开始。
+    PromptStart,
+    /// B：提示符结束、命令开始（用户输入的部分）。
+    CommandStart,
+    /// C：命令的输出开始。
+    OutputStart,
+    /// D：命令结束。
+    CommandEnd,
 }
 
 /// 光标的形状（DECSCUSR）。闪不闪在 `Modes::cursor_blink`。
@@ -255,6 +293,8 @@ pub trait TermEngine: Send {
     fn set_default_colors(&mut self, fg: (u8, u8, u8), bg: (u8, u8, u8), cursor: (u8, u8, u8));
     /// 程序改过的颜色（OSC 4 / 10–12）：渲染时盖在主题上面。
     fn colors(&self) -> &crate::palette::Palette;
+    /// 单元格里的链接编号（`RenderCell::link`）对应的超链接；0 与不存在的编号没有。
+    fn link(&self, id: u16) -> Option<crate::links::Link<'_>>;
     /// 当前的 (cols, rows)。
     fn size(&self) -> (u16, u16);
     /// P0a：可见区域全量。

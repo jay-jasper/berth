@@ -4,6 +4,7 @@ mod charset;
 pub mod engine;
 mod grid;
 pub mod keys;
+pub mod links;
 mod modes;
 pub mod mouse;
 mod osc;
@@ -18,8 +19,8 @@ pub mod terminal;
 pub mod width;
 
 pub use engine::{
-    CursorShape, Modes, MouseEncoding, MouseTracking, RenderCell, RenderGrid, ScreenDelta,
-    TermEngine, TermEvent,
+    ClipboardSelection, CursorShape, MarkKind, Modes, MouseEncoding, MouseTracking, RenderCell,
+    RenderGrid, ScreenDelta, TermEngine, TermEvent,
 };
 pub use grid::{CellWidth, Color, Underline};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};

@@ -59,7 +59,13 @@ impl Perform for Log {
     }
 
     fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
-        assert!(data.len() <= MAX_OSC);
+        // 剪贴板（OSC 52）有自己更高的上限。
+        let limit = if data.starts_with(b"52;") {
+            term_core::parser::MAX_OSC_CLIPBOARD
+        } else {
+            MAX_OSC
+        };
+        assert!(data.len() <= limit);
         self.0.push(Act::Osc(data.to_vec(), bell));
     }
 

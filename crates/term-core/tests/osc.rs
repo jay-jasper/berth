@@ -379,3 +379,116 @@ fn changing_colours_repaints() {
     assert_eq!(t.colors().indexed(2), None);
     assert_eq!(t.colors().background(), None);
 }
+
+// ---- 剪贴板写入（OSC 52）----
+
+use term_core::{ClipboardSelection, MarkKind};
+
+fn clip(selection: ClipboardSelection, data: &[u8]) -> TermEvent {
+    TermEvent::Clipboard {
+        selection,
+        data: data.to_vec(),
+    }
+}
+
+#[test]
+fn clipboard_writes_are_decoded() {
+    use ClipboardSelection::{Clipboard, Primary};
+    // `OSC 52 ; 选哪个 ; base64 ST`。
+    assert_eq!(fresh("\x1b]52;c;aGVsbG8=\x07"), [clip(Clipboard, b"hello")]);
+    assert_eq!(fresh("\x1b]52;p;aGk=\x1b\\"), [clip(Primary, b"hi")]);
+    // 不写、写了几个：按第一个认识的；都不认识就当剪贴板（xterm 的默认是 s0，我们没有那些）。
+    assert_eq!(fresh("\x1b]52;;aGk=\x07"), [clip(Clipboard, b"hi")]);
+    assert_eq!(fresh("\x1b]52;pc;aGk=\x07"), [clip(Primary, b"hi")]);
+    assert_eq!(fresh("\x1b]52;s0;aGk=\x07"), [clip(Clipboard, b"hi")]);
+    // 没有填充、内容不是文本、空（清空剪贴板）都可以。
+    assert_eq!(fresh("\x1b]52;c;aGk\x07"), [clip(Clipboard, b"hi")]);
+    assert_eq!(fresh("\x1b]52;c;AP8A\x07"), [clip(Clipboard, &[0, 255, 0])]);
+    assert_eq!(fresh("\x1b]52;c;\x07"), [clip(Clipboard, b"")]);
+}
+
+#[test]
+fn clipboard_reads_and_garbage_are_dropped() {
+    // 读请求（`?`）：不答，也不产生事件——剪贴板的内容不凭程序的一句话交出去。
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(events(&mut t, "\x1b]52;c;?\x07"), []);
+    assert_eq!(t.take_replies(), b"");
+    // 不是 base64、缺了分号。
+    for bad in [
+        "\x1b]52;c;!!!!\x07",
+        "\x1b]52;c;aGk=aGk=\x07",
+        "\x1b]52;c\x07",
+        "\x1b]52\x07",
+        "\x1b]52;c;a\x07",
+    ] {
+        assert_eq!(fresh(bad), [], "{bad:?}");
+    }
+}
+
+#[test]
+fn clipboard_writes_may_be_large_but_not_unbounded() {
+    // OSC 52 的上限比别的 OSC 高（100 KiB 的内容）：一屏代码复制得下。
+    let data = vec![b'x'; 60_000];
+    let encoded: String = {
+        const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        data.chunks(3)
+            .flat_map(|c| {
+                let n = u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
+                [18, 12, 6, 0].map(|s| T[(n >> s & 63) as usize] as char)
+            })
+            .collect()
+    };
+    assert_eq!(
+        fresh(&format!("\x1b]52;c;{encoded}\x07")),
+        [clip(ClipboardSelection::Clipboard, &data)]
+    );
+    // 超过上限的整条丢弃；之后的输出照常处理。
+    let huge = "QUJD".repeat(40_000);
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(events(&mut t, &format!("\x1b]52;c;{huge}\x07ok")), []);
+    assert_eq!(t.row_text(0).trim_end(), "ok");
+    // 别的 OSC 的上限没变：一个很长的标题还是整条丢弃。
+    assert_eq!(fresh(&format!("\x1b]2;{}\x07", "t".repeat(5000))), []);
+}
+
+// ---- 命令标记（OSC 133）：shell 集成用它标出提示符、命令、输出 ----
+
+#[test]
+fn shell_integration_marks() {
+    let mark = |kind, exit| TermEvent::Mark { kind, exit };
+    assert_eq!(fresh("\x1b]133;A\x07"), [mark(MarkKind::PromptStart, None)]);
+    assert_eq!(
+        fresh("\x1b]133;B\x07"),
+        [mark(MarkKind::CommandStart, None)]
+    );
+    assert_eq!(fresh("\x1b]133;C\x07"), [mark(MarkKind::OutputStart, None)]);
+    assert_eq!(fresh("\x1b]133;D\x07"), [mark(MarkKind::CommandEnd, None)]);
+    assert_eq!(
+        fresh("\x1b]133;D;0\x07"),
+        [mark(MarkKind::CommandEnd, Some(0))]
+    );
+    assert_eq!(
+        fresh("\x1b]133;D;127\x07"),
+        [mark(MarkKind::CommandEnd, Some(127))]
+    );
+    // 后面的键值参数（`aid=`、`cl=`……）忽略；退出码不是数字就当没有。
+    assert_eq!(
+        fresh("\x1b]133;A;aid=1;cl=m\x07"),
+        [mark(MarkKind::PromptStart, None)]
+    );
+    assert_eq!(
+        fresh("\x1b]133;D;err=x\x07"),
+        [mark(MarkKind::CommandEnd, None)]
+    );
+    assert_eq!(
+        fresh("\x1b]133;D;-1\x07"),
+        [mark(MarkKind::CommandEnd, Some(-1))]
+    );
+    // 不认识的字母、空的：不是标记。
+    assert_eq!(fresh("\x1b]133;Z\x07\x1b]133;\x07\x1b]133\x07"), []);
+    // 一条命令的四个标记按顺序都留着（不互相覆盖）。
+    assert_eq!(
+        fresh("\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07").len(),
+        4
+    );
+}
