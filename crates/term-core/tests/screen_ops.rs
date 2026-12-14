@@ -411,3 +411,49 @@ fn pending_wrap_is_cancelled_by_cursor_movement_and_erasing() {
     // 保存的光标带着这个状态：恢复之后接着写仍然折行。
     assert_eq!(screen(3, 3, "abc\x1b7\x1b[H\x1b8X"), ["abc", "X", ""]);
 }
+
+// xterm：擦除与字符编辑都取消「待换行」（util.c 里 ClearRight / ClearInLine / InsertChar / DeleteChar 都复位它）。
+// shell 的行编辑在整行正好写满之后接 `CSI K` 很常见——不取消的话下一个字会跑到下一行。
+#[test]
+fn pending_wrap_is_cancelled_by_erasing_and_character_editing() {
+    assert_eq!(screen(3, 2, "abc\x1b[KX"), ["abX", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[1KX"), ["  X", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[2KX"), ["  X", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[JX"), ["abX", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[1JX"), ["  X", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[XX"), ["abX", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[PX"), ["abX", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[@X"), ["abX", ""]);
+    // 选择性擦除同理。
+    assert_eq!(screen(3, 2, "abc\x1b[?KX"), ["abX", ""]);
+    assert_eq!(screen(3, 2, "abc\x1b[?JX"), ["abX", ""]);
+    // 制表符在最后一列不动光标，也不取消待换行（xterm 的 TabToNextStop 只改列）。
+    assert_eq!(screen(3, 2, "abc\tX"), ["abc", "X"]);
+    // 插入 / 删除行把光标移到行首，自然也取消了。
+    assert_eq!(screen(3, 2, "abc\x1b[LX"), ["X", "abc"]);
+}
+
+// xterm：`?1049h` 保存光标用的就是 DECSC 的那个位置（主屏的），不是另外一份。
+#[test]
+fn mode_1049_shares_the_saved_cursor_slot_with_decsc() {
+    // 先 DECSC 在 (3,3)，再在 (5,5) 进备用屏：回来之后 DECRC 回到的是进备用屏时的位置。
+    let t = term(
+        10,
+        10,
+        "\x1b[3;3H\x1b7\x1b[5;5H\x1b[?1049h\x1b[1;1H\x1b[?1049l\x1b[9;9H\x1b8",
+    );
+    assert_eq!(at(&t), (5, 5));
+    // 已经在备用屏（经 `?47`）时再 `?1049h`：照样保存光标、清屏。
+    let t = term(10, 4, "\x1b[?47hjunk\x1b[2;3H\x1b[?1049h");
+    assert_eq!(lines(&t), ["", "", "", ""]);
+    let t = term(10, 4, "\x1b[?47h\x1b[2;3H\x1b[?1049h\x1b[4;4H\x1b8");
+    assert_eq!(at(&t), (3, 2));
+}
+
+// xterm 的软复位也把光标样式复位（ReallyReset 调 InitCursorShape）。
+#[test]
+fn soft_reset_puts_the_cursor_style_back() {
+    let m = term(10, 4, "\x1b[5 q\x1b[!p").modes();
+    assert_eq!(m.cursor_shape, term_core::CursorShape::Block);
+    assert!(!m.cursor_blink);
+}

@@ -256,6 +256,11 @@ impl Screen {
 
     /// XTSAVE（`CSI ? Pm s`）：记下一个 DEC 模式现在的值。只有可以切换的模式有值可记。
     pub(crate) fn save_mode(&mut self, number: u16) {
+        // 三个鼠标级别是一个值的三种取值：存、取都按整个级别来，不然恢复的结果跟顺序有关。
+        if matches!(number, 1000 | 1002 | 1003) {
+            self.saved_mouse = Some(self.mouse);
+            return;
+        }
         let Some(Kind::Flag(get, _)) = find(true, number).map(|m| &m.kind) else {
             return;
         };
@@ -269,6 +274,12 @@ impl Screen {
 
     /// XTRESTORE（`CSI ? Pm r`）：恢复成上次记下的值；没记过就不动。
     pub(crate) fn restore_mode(&mut self, number: u16) {
+        if matches!(number, 1000 | 1002 | 1003) {
+            if let Some(level) = self.saved_mouse {
+                self.mouse = level;
+            }
+            return;
+        }
         if let Some(&(_, value)) = self.saved_modes.iter().find(|(n, _)| *n == number) {
             self.set_mode(true, number, value);
         }

@@ -182,3 +182,61 @@ fn every_attribute_and_the_cursor_style_round_trip() {
     b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
     assert_eq!(b.modes(), Modes::default());
 }
+
+// attach 的重画是发给用户自己的终端的：256 色与真彩用分号写法（最通行）；下划线样式与下划线颜色
+// 只有冒号写法；双下划线写成 `4:2`（`21` 在一些终端里是「取消粗体」）。
+#[test]
+fn repaint_uses_the_most_widely_understood_colour_syntax() {
+    let mut a = Terminal::new(20, 2);
+    feed(&mut a, "\x1b[1;21;38:5:200;48:2::1:2:3;58:5:9mx");
+    let bytes = String::from_utf8(attach_sequence(&a)).unwrap();
+    assert!(bytes.contains(";38;5;200;48;2;1;2;3"), "{bytes:?}");
+    assert!(
+        bytes.contains(";4:2") && bytes.contains(";58:5:9"),
+        "{bytes:?}"
+    );
+    assert!(
+        !bytes.contains(";21") && !bytes.contains("38:5") && !bytes.contains("48:2"),
+        "{bytes:?}"
+    );
+    assert_same(&a, &replay(&a));
+}
+
+/// attach 之后两边喂同样的字节，结果应该一样。
+fn same_after(a: &mut Terminal, more: &str) {
+    let mut b = replay(a);
+    assert_same(a, &b);
+    feed(a, more);
+    feed(&mut b, more);
+    assert_same(a, &b);
+}
+
+#[test]
+fn the_saved_cursor_slot_is_restored_in_full() {
+    // 在备用屏时，主屏保存的光标也要在：回主屏、恢复光标，落在同一处。
+    let mut a = Terminal::new(10, 6);
+    feed(&mut a, "\x1b[3;3H\x1b7\x1b[?47h\x1b[1;1H");
+    same_after(&mut a, "\x1b[?47l\x1b8Z");
+    let mut a = Terminal::new(10, 6);
+    feed(&mut a, "\x1b[3;3H\x1b[?1049h\x1b[1;1Halt");
+    same_after(&mut a, "\x1b[?1049lZ\x1b[6;6H\x1b8Y");
+    // 保存时开着原点模式。
+    let mut a = Terminal::new(10, 6);
+    feed(&mut a, "\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b7\x1b[?6l\x1b[5;5H");
+    same_after(&mut a, "\x1b8Z\x1b[1;1HQ");
+    // 保存时 G0 是画线字符集。
+    let mut a = Terminal::new(10, 6);
+    feed(&mut a, "\x1b(0\x1b7\x1b(B\x1b[5;5H");
+    same_after(&mut a, "\x1b8q");
+    // 保存的位置在左上角、画笔默认，但字符集不是默认的：不能当成「没保存过」。
+    let mut a = Terminal::new(10, 6);
+    feed(&mut a, "\x1b)0\x0e\x1b7\x0f\x1b[5;5H");
+    same_after(&mut a, "\x1b8q");
+    // 备用屏自己的保存位置。
+    let mut a = Terminal::new(10, 6);
+    feed(
+        &mut a,
+        "\x1b[2;2H\x1b7\x1b[?1049h\x1b[4;4H\x1b[1m\x1b7\x1b[0m\x1b[1;1H",
+    );
+    same_after(&mut a, "\x1b8A\x1b[?1049l\x1b[6;6H\x1b8B");
+}

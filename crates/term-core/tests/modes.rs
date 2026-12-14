@@ -323,3 +323,22 @@ fn saving_modes_does_not_touch_the_scroll_region_or_the_cursor() {
     assert_eq!(ask(&mut t, "\x1b[?7l\x1b[?7s\x1bc\x1b[?7r"), "");
     assert_eq!(state(&mut t, true, 7), 1);
 }
+
+// xterm 对三个鼠标级别只存一个值：保存、恢复其中任何一个，动的都是整个级别。
+#[test]
+fn saving_a_mouse_mode_saves_the_tracking_level() {
+    assert_eq!(
+        fed("\x1b[?1002h\x1b[?1000s\x1b[?1000h\x1b[?1000r").mouse,
+        MouseTracking::Button
+    );
+    assert_eq!(
+        fed("\x1b[?1002h\x1b[?1002;1000s\x1b[?1003h\x1b[?1002;1000r").mouse,
+        MouseTracking::Button
+    );
+    assert_eq!(
+        fed("\x1b[?1000s\x1b[?1003h\x1b[?1003r").mouse,
+        MouseTracking::Off
+    );
+    // 没保存过：恢复不动。
+    assert_eq!(fed("\x1b[?1003h\x1b[?1000r").mouse, MouseTracking::Any);
+}

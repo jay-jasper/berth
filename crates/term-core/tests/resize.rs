@@ -151,3 +151,30 @@ fn repeated_resizes_settle() {
     feed(&mut t, "e");
     assert_eq!(lines(&t), ["abcd", "e"]);
 }
+
+#[test]
+fn program_tab_stops_survive_a_narrow_moment() {
+    // 窗口拖窄再拖回来，程序设的制表位还在（xterm 的制表位不随宽度截断）。
+    let mut t = term(20, 2, "\x1b[3g\x1b[1;4H\x1bH\x1b[1;15H\x1bH");
+    t.resize(2, 2);
+    t.resize(20, 2);
+    feed(&mut t, "\r\t\x1b[6n");
+    assert_eq!(t.take_replies(), b"\x1b[1;4R");
+    feed(&mut t, "\t\x1b[6n");
+    assert_eq!(t.take_replies(), b"\x1b[1;15R");
+}
+
+#[test]
+fn the_saved_cursor_moves_up_with_the_rows_that_make_room() {
+    // 光标在第 3 行时保存，写到第 5 行，然后变矮到 2 行：让出 3 行，保存的位置也跟着上去（夹在屏幕顶）。
+    let mut t = term(5, 5, "1\r\n2\r\n3\x1b7\r\n4\r\n5");
+    t.resize(5, 2);
+    assert_eq!(lines(&t), ["4", "5"]);
+    feed(&mut t, "\x1b8X");
+    assert_eq!(lines(&t), ["4X", "5"]);
+    // 让出的行不多时，保存的位置仍然指着原来那一行。
+    let mut t = term(5, 5, "1\r\n2\r\n3\x1b7\r\n4\r\n5");
+    t.resize(5, 4);
+    feed(&mut t, "\x1b8X");
+    assert_eq!(lines(&t), ["2", "3X", "4", "5"]);
+}
