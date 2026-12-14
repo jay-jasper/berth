@@ -91,6 +91,14 @@ fn functional(key: Key) -> Option<Form> {
     })
 }
 
+/// 小键盘上产生文字的键打出来的字符（Enter 不算：它有自己的键码）。
+fn keypad_text(key: Key) -> Option<char> {
+    match super::legacy::keypad(key) {
+        Some((_, '\r')) | None => None,
+        Some((_, c)) => Some(c),
+    }
+}
+
 /// 文字键的键码：不带 Shift 的那个字符（字母取小写）。
 fn key_code(c: char) -> u32 {
     let mut lower = c.to_lowercase();
@@ -127,6 +135,13 @@ pub fn encode_kitty(ev: &KeyEvent, flags: u32) -> Vec<u8> {
             }
             (Form::U(key_code(c)), Some(c))
         }
+        // 小键盘上产生文字的键：没开「全部按键」时和主键盘的文字键一样是打字
+        //（协议说的是「不产生文字的小键盘键」才单独编码）；用转义码时用小键盘自己的键码。
+        key if !all && !beyond_shift && !release && keypad_text(key).is_some() => {
+            let typed = ev.text.or(keypad_text(key)).expect("checked");
+            let mut buf = [0u8; 4];
+            return typed.encode_utf8(&mut buf).as_bytes().to_vec();
+        }
         Key::Enter | Key::Tab | Key::Backspace if !all => {
             // 不带修饰键时保持老样子（程序崩了没关掉协议，用户还能在 shell 里敲命令）；
             // 它们也没有松开事件。
@@ -142,8 +157,10 @@ pub fn encode_kitty(ev: &KeyEvent, flags: u32) -> Vec<u8> {
             }
             (functional(ev.key).expect("listed"), None)
         }
-        // 修饰键自己只在「全部按键」下上报。
-        Key::Modifier(_) if !all => return Vec::new(),
+        // 修饰键自己只在「全部按键」下上报；三个锁定键也算（kitty 的 is_modifier_key）。
+        Key::Modifier(_) | Key::CapsLock | Key::NumLock | Key::ScrollLock if !all => {
+            return Vec::new();
+        }
         key => match functional(key) {
             Some(form) => (form, None),
             None => return Vec::new(),

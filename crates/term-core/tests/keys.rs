@@ -263,6 +263,12 @@ fn keypad_in_numeric_and_application_mode() {
         enc(&KeyEvent::new(Key::KpBegin, mods("S")), cursor),
         "\x1b[1;2E"
     );
+    // Meta 和 Alt 一样加 ESC 前缀（xterm 的 metaSendsEscape）。
+    assert_eq!(
+        enc(&KeyEvent::new(Key::Char('a'), mods("M")), PLAIN),
+        "\x1ba"
+    );
+    assert_eq!(enc(&KeyEvent::new(Key::Enter, mods("M")), PLAIN), "\x1b\r");
     // 数字模式下带 Alt：和主键盘的字符一样加 ESC 前缀。
     assert_eq!(
         enc(&KeyEvent::new(Key::KpDigit(1), mods("A")), PLAIN),
@@ -382,10 +388,15 @@ fn releases_and_bare_modifiers_send_nothing_in_legacy() {
         Key::ScrollLock,
         Key::PrintScreen,
         Key::Pause,
-        Key::Menu,
     ] {
         assert_eq!(enc(&key(k), PLAIN), "", "{k:?}");
     }
+    // Menu 键有传统编码（xterm：`CSI 29 ~`）。
+    assert_eq!(enc(&key(Key::Menu), PLAIN), "\x1b[29~");
+    assert_eq!(
+        enc(&KeyEvent::new(Key::Menu, mods("S")), PLAIN),
+        "\x1b[29;2~"
+    );
 }
 
 #[test]

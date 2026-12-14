@@ -194,6 +194,9 @@ fn motion_inside_one_cell_is_reported_once() {
     assert!(enc(&mut t, press(MouseButton::Left, 6, 5)).is_some());
     assert_eq!(enc(&mut t, drag(MouseButton::Left, 6, 5)), None);
     assert!(enc(&mut t, release(MouseButton::Left, 6, 5)).is_some());
+    // XTRESTORE 恢复了上报级别之后也一样：第一次移动要报。
+    t.feed(b"\x1b[?1003s\x1b[?1003l\x1b[?1003r", &mut Vec::new());
+    assert!(enc(&mut t, hover(6, 5)).is_some());
     // 重新打开上报之后，第一次移动要报（哪怕还在原来那一格）。
     t.feed(b"\x1b[?1003l\x1b[?1003h", &mut Vec::new());
     assert!(enc(&mut t, hover(6, 5)).is_some());
