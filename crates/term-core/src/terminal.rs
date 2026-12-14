@@ -165,9 +165,10 @@ impl TermEngine for Terminal {
 
     fn encode_key(&self, ev: &KeyEvent) -> Vec<u8> {
         let s = &self.screen;
-        // 当前屏开了 Kitty 键盘协议（标志非零）就按协议编码；否则是 xterm 的老办法。
+        // 当前屏开了 Kitty 键盘协议的「消歧义」或「全部按键」就按协议编码；否则是 xterm 的老办法
+        //（只开了事件类型 / 备用键 / 关联文字而没开那两个时，kitty 自己也基本还是 legacy）。
         let flags = s.kitty_flags();
-        if flags != 0 {
+        if flags & (crate::keys::kitty::DISAMBIGUATE | crate::keys::kitty::ALL_KEYS) != 0 {
             return encode_kitty(ev, flags);
         }
         encode_legacy_with(

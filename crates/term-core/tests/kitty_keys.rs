@@ -141,7 +141,7 @@ fn disambiguate_encodes_what_legacy_cannot_tell_apart() {
 #[test]
 fn functional_keys() {
     let f = DISAMBIGUATE;
-    let table: [(Key, &str, &str); 22] = [
+    let table: [(Key, &str, &str); 21] = [
         (Key::Up, "\x1b[A", "\x1b[1;5A"),
         (Key::Down, "\x1b[B", "\x1b[1;5B"),
         (Key::Right, "\x1b[C", "\x1b[1;5C"),
@@ -162,7 +162,6 @@ fn functional_keys() {
         (Key::F(12), "\x1b[24~", "\x1b[24;5~"),
         (Key::F(13), "\x1b[57376u", "\x1b[57376;5u"),
         (Key::F(35), "\x1b[57398u", "\x1b[57398;5u"),
-        (Key::CapsLock, "\x1b[57358u", "\x1b[57358;5u"),
         (Key::PrintScreen, "\x1b[57361u", "\x1b[57361;5u"),
         (Key::Menu, "\x1b[57363u", "\x1b[57363;5u"),
     ];
@@ -170,17 +169,106 @@ fn functional_keys() {
         assert_eq!(enc(f, &ev(key, "")), plain, "{key:?}");
         assert_eq!(enc(f, &ev(key, "C")), with_ctrl, "Ctrl+{key:?}");
     }
-    // 小键盘的键有自己的编号，不再和主键盘混在一起。
-    assert_eq!(enc(f, &ev(Key::KpDigit(0), "")), "\x1b[57399u");
-    assert_eq!(enc(f, &ev(Key::KpDigit(9), "")), "\x1b[57408u");
-    assert_eq!(enc(f, &ev(Key::KpDecimal, "")), "\x1b[57409u");
-    assert_eq!(enc(f, &ev(Key::KpDivide, "")), "\x1b[57410u");
-    assert_eq!(enc(f, &ev(Key::KpMultiply, "")), "\x1b[57411u");
-    assert_eq!(enc(f, &ev(Key::KpSubtract, "")), "\x1b[57412u");
-    assert_eq!(enc(f, &ev(Key::KpAdd, "")), "\x1b[57413u");
+    // 小键盘的 Enter 有自己的编号，不再和主键盘的混在一起。
+    assert_eq!(enc(f, &ev(Key::KpEnter, "")), "\x1b[57414u");
     assert_eq!(enc(f, &ev(Key::KpEnter, "S")), "\x1b[57414;2u");
-    assert_eq!(enc(f, &ev(Key::KpEqual, "")), "\x1b[57415u");
-    assert_eq!(enc(f, &ev(Key::KpSeparator, "")), "\x1b[57416u");
+}
+
+// 文档："all non text keypad keys will be reported as separate keys"——产生文字的小键盘键
+// 在没开「全部按键」时仍然是打字（kitty 的 encode_glfw_key_event 先发文字，再谈功能键编码）。
+#[test]
+fn keypad_keys_that_type_still_type() {
+    let f = DISAMBIGUATE;
+    let table: [(Key, &str, u32); 9] = [
+        (Key::KpDigit(0), "0", 57399),
+        (Key::KpDigit(9), "9", 57408),
+        (Key::KpDecimal, ".", 57409),
+        (Key::KpDivide, "/", 57410),
+        (Key::KpMultiply, "*", 57411),
+        (Key::KpSubtract, "-", 57412),
+        (Key::KpAdd, "+", 57413),
+        (Key::KpEqual, "=", 57415),
+        (Key::KpSeparator, ",", 57416),
+    ];
+    for (key, typed, code) in table {
+        // 打字：NumLock 开着（小键盘出数字的前提）也一样，不带上锁定位。
+        assert_eq!(enc(f, &ev(key, "")), typed, "{key:?}");
+        assert_eq!(enc(f, &ev(key, "N")), typed, "{key:?} with NumLock");
+        // 事件里带了文字就用它（布局可能把小数点变成逗号）。
+        assert_eq!(enc(f, &text(ev(key, ""), 'x')), "x", "{key:?} with text");
+        // 带了 Ctrl / Alt 等：用小键盘自己的键码。
+        assert_eq!(
+            enc(f, &ev(key, "C")),
+            format!("\x1b[{code};5u"),
+            "Ctrl+{key:?}"
+        );
+        // 「全部按键」开着：都用键码。
+        assert_eq!(
+            enc(f | ALL_KEYS, &ev(key, "")),
+            format!("\x1b[{code}u"),
+            "{key:?} all keys"
+        );
+        // 松开（开了事件类型）：和主键盘的文字键一样，用键码报。
+        assert_eq!(
+            enc(f | EVENT_TYPES, &kind(ev(key, ""), KeyKind::Release)),
+            format!("\x1b[{code};1:3u"),
+            "{key:?} release"
+        );
+    }
+}
+
+// kitty 把三个锁定键也当修饰键看（keys.c 的 is_modifier_key）：没开「全部按键」时它们自己不上报。
+#[test]
+fn lock_keys_are_reported_only_with_all_keys() {
+    for key in [Key::CapsLock, Key::NumLock, Key::ScrollLock] {
+        for flags in [
+            DISAMBIGUATE,
+            DISAMBIGUATE | EVENT_TYPES,
+            DISAMBIGUATE | ALTERNATES,
+        ] {
+            assert_eq!(enc(flags, &ev(key, "")), "", "{key:?} flags {flags}");
+            assert_eq!(
+                enc(flags, &kind(ev(key, ""), KeyKind::Release)),
+                "",
+                "{key:?} release"
+            );
+        }
+    }
+    let f = DISAMBIGUATE | ALL_KEYS;
+    assert_eq!(enc(f, &ev(Key::CapsLock, "L")), "\x1b[57358;65u");
+    assert_eq!(enc(f, &ev(Key::ScrollLock, "")), "\x1b[57359u");
+    assert_eq!(enc(f, &ev(Key::NumLock, "N")), "\x1b[57360;129u");
+    // PrintScreen、Pause、Menu 是普通的功能键，照常上报。
+    assert_eq!(enc(DISAMBIGUATE, &ev(Key::Pause, "")), "\x1b[57362u");
+}
+
+// 没开「消歧义」也没开「全部按键」（只开了事件类型、备用键或关联文字）：按键还是老办法编码
+//（kitty 这时也基本是 legacy；程序几乎总会带上「消歧义」）。
+#[test]
+fn flags_without_disambiguate_or_all_keys_stay_legacy() {
+    for flags in [
+        EVENT_TYPES,
+        ALTERNATES,
+        TEXT,
+        EVENT_TYPES | ALTERNATES | TEXT,
+    ] {
+        assert_eq!(enc(flags, &ev(Key::Escape, "")), "\x1b", "flags {flags}");
+        assert_eq!(
+            enc(flags, &ev(Key::Char('a'), "C")),
+            "\x01",
+            "flags {flags}"
+        );
+        assert_eq!(enc(flags, &ev(Key::Enter, "S")), "\r", "flags {flags}");
+        assert_eq!(
+            enc(flags, &kind(ev(Key::Up, ""), KeyKind::Release)),
+            "",
+            "flags {flags}"
+        );
+    }
+    // 这时光标键还认 `?1`。
+    let mut t = Terminal::new(10, 2);
+    feed(&mut t, "\x1b[?1h\x1b[>4u");
+    assert_eq!(t.encode_key(&ev(Key::Up, "")), b"\x1bOA");
 }
 
 #[test]
@@ -189,7 +277,8 @@ fn enhanced_keys_ignore_the_legacy_cursor_and_keypad_modes() {
     let mut t = Terminal::new(10, 2);
     feed(&mut t, "\x1b[?1h\x1b=\x1b[>1u");
     assert_eq!(t.encode_key(&ev(Key::Up, "")), b"\x1b[A");
-    assert_eq!(t.encode_key(&ev(Key::KpDigit(1), "")), b"\x1b[57400u");
+    assert_eq!(t.encode_key(&ev(Key::KpDigit(1), "")), b"1");
+    assert_eq!(t.encode_key(&ev(Key::KpEnter, "")), b"\x1b[57414u");
     // 弹掉标志：回到 legacy，模式又起作用。
     feed(&mut t, "\x1b[<u");
     assert_eq!(t.encode_key(&ev(Key::Up, "")), b"\x1bOA");

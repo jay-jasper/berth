@@ -28,7 +28,7 @@ pub fn encode_legacy(ev: &KeyEvent, app_cursor: bool) -> Vec<u8> {
 }
 
 /// 应用小键盘模式下各键的 SS3 终结字节，以及数字模式下发的字符。
-fn keypad(key: Key) -> Option<(u8, char)> {
+pub(super) fn keypad(key: Key) -> Option<(u8, char)> {
     Some(match key {
         Key::KpDigit(n @ 0..=9) => (b'p' + n, (b'0' + n) as char),
         Key::KpDecimal => (b'n', '.'),
@@ -72,7 +72,8 @@ pub fn encode_legacy_with(ev: &KeyEvent, modes: &LegacyModes) -> Vec<u8> {
         key,
         Key::Char(_) | Key::Enter | Key::Tab | Key::Backspace | Key::Escape
     );
-    if alt_prefix && m.alt {
+    // Meta 和 Alt 一样（xterm 的 metaSendsEscape）。
+    if alt_prefix && (m.alt || m.meta) {
         out.push(0x1b);
     }
     match key {
@@ -143,6 +144,7 @@ pub fn encode_legacy_with(ev: &KeyEvent, modes: &LegacyModes) -> Vec<u8> {
             ][(n - 5) as usize];
             tilde(&mut out, code, has_mods, modcode);
         }
+        Key::Menu => tilde(&mut out, 29, has_mods, modcode),
         // F21 以上、锁定键、修饰键自己等：legacy 里没有编码。
         _ => out.clear(),
     }

@@ -286,6 +286,7 @@ impl Screen {
         if matches!(number, 1000 | 1002 | 1003) {
             if let Some(level) = self.saved_mouse {
                 self.mouse = level;
+                self.mouse_cell = None;
             }
             return;
         }
