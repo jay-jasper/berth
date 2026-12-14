@@ -3,7 +3,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use term_core::parser::{MAX_INTERMEDIATES, MAX_OSC, MAX_PARAMS, Params, Parser, Perform};
+use term_core::parser::{
+    MAX_APC, MAX_DCS, MAX_INTERMEDIATES, MAX_OSC, MAX_PARAMS, Params, Parser, Perform,
+};
 
 #[derive(Debug, PartialEq)]
 enum Act {
@@ -12,6 +14,8 @@ enum Act {
     Csi(Vec<Vec<u16>>, bool, Option<u8>, Vec<u8>, u8),
     Esc(Vec<u8>, u8),
     Osc(Vec<u8>),
+    Dcs(Vec<Vec<u16>>, bool, Option<u8>, Vec<u8>, u8, Vec<u8>),
+    Apc(Vec<u8>),
 }
 
 /// 解析器的每个出口都要记在这里：`Perform` 多了入口（DCS、APC……）而这里没记，「怎么分块都一样」
@@ -57,6 +61,34 @@ impl Perform for Log {
     fn osc_dispatch(&mut self, data: &[u8]) {
         assert!(data.len() <= MAX_OSC);
         self.0.push(Act::Osc(data.to_vec()));
+    }
+
+    fn dcs_dispatch(
+        &mut self,
+        params: &Params,
+        private: Option<u8>,
+        intermediates: &[u8],
+        action: u8,
+        data: &[u8],
+    ) {
+        let groups: Vec<Vec<u16>> = params.groups().map(<[u16]>::to_vec).collect();
+        assert!(groups.iter().map(Vec::len).sum::<usize>() <= MAX_PARAMS);
+        assert!(intermediates.len() <= MAX_INTERMEDIATES);
+        assert!((0x40..=0x7E).contains(&action));
+        assert!(data.len() <= MAX_DCS);
+        self.0.push(Act::Dcs(
+            groups,
+            params.overflowed(),
+            private,
+            intermediates.to_vec(),
+            action,
+            data.to_vec(),
+        ));
+    }
+
+    fn apc_dispatch(&mut self, data: &[u8]) {
+        assert!(data.len() <= MAX_APC);
+        self.0.push(Act::Apc(data.to_vec()));
     }
 }
 
