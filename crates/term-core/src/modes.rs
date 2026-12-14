@@ -54,7 +54,11 @@ const ON: Kind = Kind::Fixed(ModeState::PermanentlySet);
 
 fn mouse(level: MouseTracking) -> impl Fn(&mut Screen, bool) {
     // xterm、Ghostty、kitty：关闭任一级别都关掉鼠标上报。
-    move |s, on| s.mouse = if on { level } else { MouseTracking::Off }
+    move |s, on| {
+        s.mouse = if on { level } else { MouseTracking::Off };
+        // 上报的级别变了：「上一次在哪一格」作废，下一次移动要报。
+        s.mouse_cell = None;
+    }
 }
 
 fn mouse_encoding(s: &mut Screen, enc: MouseEncoding, on: bool) {
