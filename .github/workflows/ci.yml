@@ -74,6 +74,45 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo run -p berth-app --locked -- --smoke
 
+  # term-core 的一致性（docs/11 第 1 节）：与对照内核比回放语料，跑 esctest2 的棘轮。
+  conformance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/oracle
+      - name: Standalone projects are formatted
+        run: |
+          cargo fmt --manifest-path tools/oracle/Cargo.toml --check
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+      - name: Oracle lints
+        working-directory: tools/oracle
+        run: cargo clippy --locked -- -D warnings
+      - name: Compare the corpus with the oracle
+        working-directory: tools/oracle
+        run: cargo run --locked -- compare ../../corpus
+      - name: esctest2
+        run: |
+          cargo build -p berth-rec --locked
+          tools/esctest/run.sh
+        env:
+          ESCTEST_TIMEOUT: "0.5"
+      - name: Upload the esctest2 log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: esctest2-log
+          path: target/esctest/log.txt
+          if-no-files-found: ignore
+
   deny:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

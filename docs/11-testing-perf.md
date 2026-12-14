@@ -25,6 +25,15 @@
 | 恢复安全测试 | 篡改批准记录（命令前缀、cwd、环境变量、签名）后不自动执行；经 socket 提出的恢复绑定只返回 `approval_required`；仓库 `berth.toml` 命令变化后重新要求审批 | P3（仓库命令审批 P1） |
 | IME 与平台手测 | 见 [07](07-input-ime-a11y.md) 第 3 节的矩阵；另测 Compose 框里的中文长文本输入 | P0 起，每次发布前 |
 
+**已落地的（S4a 计划 1，2026-12-14）**：
+
+| 类型 | 入口 | 现状 |
+|---|---|---|
+| 真实 TUI 回放 | `cargo test -p berth-rec --test corpus`；语料与重录办法见 [`corpus/README.md`](../corpus/README.md) | 60 段：nvim 20、vim 20、less 5、git 5、原始转义 10（都是合成内容）。Claude Code、Codex、htop 的会话会显示本机信息，录成 `*.berthrec.local` 留在本地，不入库 |
+| 差分对照 | `cd tools/oracle && cargo run -- compare ../../corpus`；结论在 [`corpus/verdicts.toml`](../corpus/verdicts.toml) | CI 的 `conformance` 任务里跑；有没看过的差异、或结论已经过时，都失败 |
+| esctest2 | [`tools/esctest/run.sh`](../tools/esctest/README.md)；棘轮 `tools/esctest/baseline.txt` | 640 个用例，基线 0：每个用例起步都要问文字区大小（`CSI 18 t`），term-core 还不答。所以这个查询连同光标位置、矩形校验和（DECRQCRA）排在 S4a 计划 2 的最前面 |
+| 模糊测试 | `cd fuzz && cargo +nightly fuzz run parser`（或 `terminal`）；工作流 `.github/workflows/fuzz.yml`（和 ci 一样只手动触发，还没有开定时） | 解析器的目标还检查「怎么分块都得到同一串动作」；`Terminal` 的目标与 `crates/term-core/tests/robustness.rs` 用同一组不变量 |
+
 ### 1.1 回放录制格式（设计）
 
 ```text
@@ -35,9 +44,15 @@
 
 录制时先过脱敏（[02](02-protocols.md) 第 7 节）再入库；语料入库前人工确认不含秘密。`*.berthrec.local` 已在 `.gitignore`，供个人未脱敏录制使用。
 
+期望的屏幕是文本快照（`.snap`，定义在 `tools/berth-rec/src/snapshot.rs`）：每个检查点一段——表头（序号、时间、尺寸、光标、是否备用屏）、每行的文字（`|…|`，去掉行尾空白）、每行非默认的属性段（`@ 行: 起-止 属性`）。检查点取在「一批输出之后、下一次输入或改尺寸之前」，以及录制的结尾：那是程序画完一帧、等人反应的时刻。属性现在只有前景、背景、粗体、反显；内核支持了更多（下划线样式、超链接……）就往属性段里加词，不改结构。
+
+`berth-rec script` 按脚本录制（等多久、发什么键、改成多大），不需要真实终端：程序跑在 PTY 里，term-core 充当终端回答它的查询，应答记在输入方向——和在真实终端里录的同形。
+
 ### 1.2 差分对照（oracle）
 
 同一份录制字节同时喂 term-core 和一个现成内核（如 alacritty_terminal、libghostty-vt），比对网格。**只作离线工具**，放在 `tools/oracle`，不在产品依赖图里；CI 用 `cargo deny` 保证产品 crate 不依赖它们（[00](00-overview.md) 第 5 节）。项目负责人已允许（2026-12-06 设计评审，[13](13-risks.md) Q4）。oracle 与 term-core 不一致时，以规范和人工判断定是谁错，结论写进用例。
+
+落地（S4a）：对照内核是 `alacritty_terminal`；`tools/oracle` 是工作区之外的独立 cargo 工程（自己的 `Cargo.lock`），所以工作区的 `cargo deny` 禁用清单原样有效。两边用同一组检查点、同一种文本快照，逐个检查点比对；结论在 `corpus/verdicts.toml`，每条写明谁错（`term-core` / `oracle` / `both-ok`）和依据。对照内核不是标准答案——它不支持的东西（如模式 47）也会造成差异。
 
 ## 2. 三平台 CI 矩阵（设计）
 
