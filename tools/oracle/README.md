@@ -24,6 +24,8 @@ cargo run -- ../../corpus/raw/01-sgr.berthrec   # 只看对照内核回放出来
   term-core 是边收边改网格的，两边要在同样多的字节已经生效的状态下比。
 - 表头的模式里 `mok=`（modifyOtherKeys）、`mouse-enc=urxvt`、`reverse`（整屏反显）、`blink`（`?12` 的光标闪烁）
   从 term-core 一边去掉：alacritty 没有这几个概念。
+- 单元格属性里的 `blink`（闪烁）与 `overline`（上划线）从 term-core 一边去掉：alacritty 不记这两个。
+  去掉发生在合并属性区间之前，所以两边的区间划分仍然可比。
 
 ## 结论怎么写
 

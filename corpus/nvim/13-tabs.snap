@@ -102,7 +102,7 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:tabnew long.txt|
-@ 0: 0-10 bold; 21-79 bold
+@ 0: 0-10 bold ul=single; 21-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 4 t=1060ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
@@ -130,7 +130,7 @@
 |~|
 |wide.txt                                                      1,1            All|
 |:tabnew wide.txt|
-@ 0: 0-20 bold; 31-79 bold
+@ 0: 0-20 bold ul=single; 31-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 5 t=1319ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
@@ -158,7 +158,7 @@
 |    let map = count_words(text);|
 |sample.rs                                                     1,1            Top|
 |:tabnew wide.txt|
-@ 0: 11-79 bold
+@ 0: 11-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 6 t=1576ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
@@ -186,7 +186,7 @@
 |~|
 |wide.txt                                                      1,1            All|
 |:tabnew wide.txt|
-@ 0: 0-20 bold; 31-79 bold
+@ 0: 0-20 bold ul=single; 31-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 7 t=1842ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
@@ -214,7 +214,7 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:tabclose|
-@ 0: 0-10 bold; 21-79 bold
+@ 0: 0-10 bold ul=single; 21-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 8 t=1844ms 80x24 cursor=0,23 alt
@@ -242,7 +242,7 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:qa!|
-@ 0: 0-10 bold; 21-79 bold
+@ 0: 0-10 bold ul=single; 21-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 9 t=1844ms 80x24 cursor=0,0

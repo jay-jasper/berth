@@ -1,8 +1,8 @@
 //! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
 
 use crate::charset::Charsets;
-use crate::engine::{MouseEncoding, MouseTracking, TermEvent};
-use crate::grid::{CellWidth, Color, Grid, Pen};
+use crate::engine::{CursorShape, MouseEncoding, MouseTracking, TermEvent};
+use crate::grid::{Attrs, CellWidth, Grid, Pen};
 use crate::parser::{Params, Perform};
 use crate::tabs::TabStops;
 use crate::width::{is_wide, is_zero_width};
@@ -75,8 +75,10 @@ pub(crate) struct Screen {
     pub app_keypad: bool,
     /// 整屏反显（DECSCNM）。
     pub reverse_video: bool,
-    /// 光标闪烁（`?12`）。
+    /// 光标闪烁（`?12`，或 DECSCUSR 选了闪烁的样式）。
     pub cursor_blink: bool,
+    /// 光标的形状（DECSCUSR）。
+    pub cursor_shape: CursorShape,
     pub synchronized_output: bool,
     /// DEC 2026 结束（从开到关）的次数：一块输出里「结束又开始」也能被看出来。
     pub sync_ends: u64,
@@ -128,6 +130,7 @@ impl Screen {
             app_keypad: false,
             reverse_video: false,
             cursor_blink: false,
+            cursor_shape: CursorShape::Block,
             synchronized_output: false,
             sync_ends: 0,
             modify_other_keys: 0,
@@ -392,7 +395,7 @@ impl Screen {
 
     /// 把画笔的保护属性打开或关上（DECSCA、SPA / EPA）。
     fn protect(&mut self, kind: Protection, on: bool) {
-        self.pen.attrs.protected = on;
+        self.pen.attrs.set(Attrs::PROTECTED, on);
         if on {
             self.protection = kind;
         }
@@ -555,26 +558,38 @@ impl Screen {
         }
     }
 
-    /// DECRQCRA 的应答 `DCS Pid ! ~ XXXX ST`：矩形里每一格的码点之和（16 位）。
-    /// 矩形是 1 起的闭区间（上、左、下、右），夹到屏幕上；夹完没有格子就是 0。
-    ///
-    /// 算法是 xterm 334 起、`checksumExtension` 取 23 时的那一种（esctest2 按它判，见 `tools/esctest`）：
-    /// 不取负、不把属性算进去、空白不省略、码点不截成 8 位、组合字符也加。空格与没写过的格都是 0x20；
-    /// 宽字符算在头一格，后半格不算。
-    fn report_checksum(&mut self, id: u16, (top, left, bottom, right): (u16, u16, u16, u16)) {
-        // 原点模式下矩形的行号也从上边距算起，并且出不了区域（xterm）。
+    /// 把序列里的矩形（1 起的闭区间：上、左、下、右）变成屏幕上的行、列范围（0 起，半开）。
+    /// 原点模式下行号从上边距算起，并且出不了区域（xterm）；超出屏幕的边夹到屏幕上。
+    /// 夹完没有格子时两个范围是空的。
+    fn rect(
+        &self,
+        (top, left, bottom, right): (u16, u16, u16, u16),
+    ) -> (std::ops::Range<u16>, std::ops::Range<u16>) {
         let (first, last) = if self.origin {
             (self.scroll_top, self.scroll_bottom + 1)
         } else {
             (0, self.rows())
         };
-        let top = top.saturating_add(first);
-        let bottom = bottom.saturating_add(first).min(last);
-        let right = right.min(self.cols());
+        let y0 = top.saturating_sub(1).saturating_add(first);
+        let y1 = bottom.saturating_add(first).min(last);
+        let (x0, x1) = (left.saturating_sub(1), right.min(self.cols()));
+        if y0 >= y1 || x0 >= x1 {
+            return (0..0, 0..0);
+        }
+        (y0..y1, x0..x1)
+    }
+
+    /// DECRQCRA 的应答 `DCS Pid ! ~ XXXX ST`：矩形里每一格的码点之和（16 位）。
+    ///
+    /// 算法是 xterm 334 起、`checksumExtension` 取 23 时的那一种（esctest2 按它判，见 `tools/esctest`）：
+    /// 不取负、不把属性算进去、空白不省略、码点不截成 8 位、组合字符也加。空格与没写过的格都是 0x20；
+    /// 宽字符算在头一格，后半格不算。
+    fn report_checksum(&mut self, id: u16, rect: (u16, u16, u16, u16)) {
+        let (ys, xs) = self.rect(rect);
         let mut sum: u32 = 0;
-        for y in top..=bottom {
-            for x in left..=right {
-                let cell = self.grid.cell(x - 1, y - 1);
+        for y in ys {
+            for x in xs.clone() {
+                let cell = self.grid.cell(x, y);
                 if cell.width == CellWidth::WideTail {
                     continue;
                 }
@@ -584,6 +599,31 @@ impl Screen {
             }
         }
         self.reply(format!("\x1bP{id}!~{:04X}\x1b\\", sum & 0xFFFF).as_bytes());
+    }
+
+    /// XTREPORTSGR 的应答：矩形里所有格子共有的图形属性，写成一条 SGR。
+    fn report_rendition(&mut self, rect: (u16, u16, u16, u16)) {
+        let (ys, xs) = self.rect(rect);
+        let grid = &self.grid;
+        let pens = ys.flat_map(|y| xs.clone().map(move |x| &grid.cell(x, y).pen));
+        let params = crate::sgr::params_of(&crate::sgr::common(pens));
+        self.reply(format!("\x1b[{params}m").as_bytes());
+    }
+
+    /// DECSCUSR（`CSI Ps SP q`）：1 / 2 方块、3 / 4 下划线、5 / 6 竖线，单数闪、双数不闪；0 回到默认。
+    fn set_cursor_style(&mut self, style: u16) {
+        let (shape, blink) = match style {
+            0 | 2 => (CursorShape::Block, false),
+            1 => (CursorShape::Block, true),
+            3 => (CursorShape::Underline, true),
+            4 => (CursorShape::Underline, false),
+            5 => (CursorShape::Bar, true),
+            6 => (CursorShape::Bar, false),
+            _ => return,
+        };
+        self.cursor_shape = shape;
+        self.cursor_blink = blink;
+        self.mark_cursor();
     }
 
     /// 待取走的事件里至多一个 Bell、一个 Title（后到的标题替换先到的）。
@@ -654,60 +694,6 @@ impl Screen {
         }
     }
 
-    fn sgr(&mut self, params: &Params) {
-        // SGR 0 复位图形属性；保护属性不是图形属性，留着。
-        let reset = |pen: Pen| Pen {
-            attrs: crate::grid::Attrs {
-                protected: pen.attrs.protected,
-                ..Pen::DEFAULT.attrs
-            },
-            ..Pen::DEFAULT
-        };
-        if params.is_empty() {
-            self.pen = reset(self.pen);
-            return;
-        }
-        let mut groups = params.groups();
-        while let Some(group) = groups.next() {
-            let p = group[0];
-            if group.len() > 1 {
-                // 冒号写法：整组一起解释；不支持的组（4:x、58:…）整组忽略。
-                if let (38 | 48, Some(color)) = (p, colon_color(&group[1..])) {
-                    self.set_color(p, color);
-                }
-                continue;
-            }
-            match p {
-                0 => self.pen = reset(self.pen),
-                1 => self.pen.attrs.bold = true,
-                22 => self.pen.attrs.bold = false,
-                7 => self.pen.attrs.inverse = true,
-                27 => self.pen.attrs.inverse = false,
-                30..=37 => self.pen.fg = Color::Indexed((p - 30) as u8),
-                39 => self.pen.fg = Color::Default,
-                40..=47 => self.pen.bg = Color::Indexed((p - 40) as u8),
-                49 => self.pen.bg = Color::Default,
-                90..=97 => self.pen.fg = Color::Indexed((p - 90 + 8) as u8),
-                100..=107 => self.pen.bg = Color::Indexed((p - 100 + 8) as u8),
-                // 分号写法：38 / 48 / 58 吃掉后面属于自己的参数；58（下划线颜色）解析后忽略。
-                38 | 48 | 58 => {
-                    if let Some(color) = semicolon_color(&mut groups) {
-                        self.set_color(p, color);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn set_color(&mut self, selector: u16, color: Color) {
-        match selector {
-            38 => self.pen.fg = color,
-            48 => self.pen.bg = color,
-            _ => {}
-        }
-    }
-
     /// 在光标处写下一个字（已经过了字符集）：折行、插入模式、宽字符都在这里。
     fn write_char(&mut self, c: char) {
         // P0a 的字素簇规则（不是完整的 UAX #29）：零宽码点并入前一个 cell，光标不动。
@@ -752,36 +738,6 @@ impl Screen {
         } else {
             self.x = x + advance;
         }
-    }
-}
-
-fn channel(v: u16) -> u8 {
-    v.min(255) as u8
-}
-
-/// `38:5:n`、`38:2:r:g:b`、`38:2:<色彩空间>:r:g:b` 里主参数之后的部分。
-fn colon_color(sub: &[u16]) -> Option<Color> {
-    match *sub {
-        [5, n, ..] => Some(Color::Indexed(channel(n))),
-        [2, r, g, b] | [2, _, r, g, b, ..] => Some(Color::Rgb(channel(r), channel(g), channel(b))),
-        _ => None,
-    }
-}
-
-/// `38;5;n` 与 `38;2;r;g;b`：从后续的组里取参数。类型不认识时只吃掉类型那一组，
-/// 参数不全时吃到序列结束；取走的参数不会再被当成别的 SGR。
-fn semicolon_color<'a>(groups: &mut impl Iterator<Item = &'a [u16]>) -> Option<Color> {
-    let mut single = || match groups.next() {
-        Some(&[v]) => Some(v),
-        _ => None,
-    };
-    match single()? {
-        5 => Some(Color::Indexed(channel(single()?))),
-        2 => {
-            let (r, g, b) = (single()?, single()?, single()?);
-            Some(Color::Rgb(channel(r), channel(g), channel(b)))
-        }
-        _ => None,
     }
 }
 
@@ -838,6 +794,16 @@ impl Perform for Screen {
                 // DECSCL（设一致性级别）：级别我们不模拟，但它附带的软复位要做——
                 // 程序（和 esctest2 的 reset()）靠它回到已知状态。
                 (None, b"\"", b'p') => self.soft_reset(),
+                (None, b" ", b'q') => self.set_cursor_style(raw(0)),
+                // XTREPORTSGR：`CSI Pt ; Pl ; Pb ; Pr # |`（矩形缺省是整屏）。
+                (None, b"#", b'|') => {
+                    self.report_rendition((
+                        arg(0, 1),
+                        arg(1, 1),
+                        arg(2, u16::MAX),
+                        arg(3, u16::MAX),
+                    ));
+                }
                 // DECSCA：1 打开保护属性，0 / 2 关上。
                 (None, b"\"", b'q') => self.protect(Protection::Dec, raw(0) == 1),
                 _ => {}
@@ -911,7 +877,7 @@ impl Perform for Screen {
                     self.home();
                 }
             }
-            (None, b'm') => self.sgr(params),
+            (None, b'm') => crate::sgr::apply(&mut self.pen, params),
             // Kitty 键盘协议「渐进增强」：压栈、弹栈、修改栈顶、查询。
             (Some(b'>'), b'u') => {
                 let flags = u32::from(raw(0));

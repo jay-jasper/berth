@@ -1,7 +1,7 @@
 //! TermEngine：把持有终端状态的一方（S1 起是 daemon，P0a 是客户端进程）与具体内核隔开。
 //! P0a 子集，完整形态见 docs/01 第 1 节。
 
-use crate::grid::{Cell, CellText, CellWidth, Color};
+use crate::grid::{Attrs, Cell, CellText, CellWidth, Color, Underline};
 use crate::keys::KeyEvent;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,8 +27,8 @@ pub struct RenderCell {
     text: CellText,
     fg: Color,
     bg: Color,
-    bold: bool,
-    inverse: bool,
+    underline_color: Color,
+    attrs: Attrs,
     width: CellWidth,
 }
 
@@ -58,12 +58,15 @@ impl RenderCell {
             }
             t
         };
+        let mut attrs = Attrs::NONE;
+        attrs.set(Attrs::BOLD, bold);
+        attrs.set(Attrs::INVERSE, inverse);
         RenderCell {
             text,
             fg,
             bg,
-            bold,
-            inverse,
+            underline_color: Color::Default,
+            attrs,
             width,
         }
     }
@@ -73,8 +76,9 @@ impl RenderCell {
             text: cell.text,
             fg: cell.pen.fg,
             bg: cell.pen.bg,
-            bold: cell.pen.attrs.bold,
-            inverse: cell.pen.attrs.inverse,
+            underline_color: cell.pen.underline_color,
+            // 保护属性不画出来：两格只差它时渲染上是同一格。
+            attrs: cell.pen.attrs.visible(),
             width: cell.width,
         }
     }
@@ -94,11 +98,47 @@ impl RenderCell {
     }
 
     pub fn bold(&self) -> bool {
-        self.bold
+        self.attrs.has(Attrs::BOLD)
     }
 
     pub fn inverse(&self) -> bool {
-        self.inverse
+        self.attrs.has(Attrs::INVERSE)
+    }
+
+    /// 淡色（SGR 2）。
+    pub fn faint(&self) -> bool {
+        self.attrs.has(Attrs::FAINT)
+    }
+
+    pub fn italic(&self) -> bool {
+        self.attrs.has(Attrs::ITALIC)
+    }
+
+    pub fn blink(&self) -> bool {
+        self.attrs.has(Attrs::BLINK)
+    }
+
+    /// 隐藏（SGR 8）：字不画，背景照画。
+    pub fn hidden(&self) -> bool {
+        self.attrs.has(Attrs::HIDDEN)
+    }
+
+    /// 删除线。
+    pub fn strike(&self) -> bool {
+        self.attrs.has(Attrs::STRIKE)
+    }
+
+    pub fn overline(&self) -> bool {
+        self.attrs.has(Attrs::OVERLINE)
+    }
+
+    pub fn underline(&self) -> Underline {
+        self.attrs.underline
+    }
+
+    /// 下划线的颜色；`Default` = 跟前景色。
+    pub fn underline_color(&self) -> Color {
+        self.underline_color
     }
 
     pub fn width(&self) -> CellWidth {
@@ -124,6 +164,15 @@ impl RenderGrid {
 pub struct ScreenDelta {
     pub dirty_rows: Vec<u16>,
     pub cursor: Option<(u16, u16)>,
+}
+
+/// 光标的形状（DECSCUSR）。闪不闪在 `Modes::cursor_blink`。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CursorShape {
+    #[default]
+    Block,
+    Underline,
+    Bar,
 }
 
 /// 鼠标上报级别（`?1000` / `?1002` / `?1003`，互斥）。
@@ -173,8 +222,10 @@ pub struct Modes {
     pub app_keypad: bool,
     /// 整屏反显（DECSCNM）。
     pub reverse_video: bool,
-    /// 光标闪烁（`?12`）。
+    /// 光标闪烁（`?12`，或 DECSCUSR 选了闪烁的样式）。
     pub cursor_blink: bool,
+    /// 光标的形状（DECSCUSR）。
+    pub cursor_shape: CursorShape,
     /// 制表位不是默认的每 8 列（程序自己设过）。
     pub custom_tabs: bool,
 }

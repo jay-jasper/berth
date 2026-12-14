@@ -7,14 +7,16 @@ pub mod keys;
 mod modes;
 pub mod parser;
 mod screen;
+mod sgr;
 pub mod status;
 mod tabs;
 pub mod terminal;
 pub mod width;
 
 pub use engine::{
-    Modes, MouseEncoding, MouseTracking, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent,
+    CursorShape, Modes, MouseEncoding, MouseTracking, RenderCell, RenderGrid, ScreenDelta,
+    TermEngine, TermEvent,
 };
-pub use grid::{CellWidth, Color};
+pub use grid::{CellWidth, Color, Underline};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};
 pub mod attach;

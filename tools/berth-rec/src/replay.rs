@@ -2,10 +2,11 @@
 
 use term_core::{
     CellWidth, Color, Modes, MouseEncoding, MouseTracking, RenderGrid, TermEngine, Terminal,
+    Underline,
 };
 
 use crate::Record;
-use crate::snapshot::{CellView, Col, Head, Paint, Sink, Snap, drive};
+use crate::snapshot::{CellView, Col, Head, Line, Paint, Sink, Snap, drive};
 
 fn col(c: Color) -> Col {
     match c {
@@ -68,6 +69,19 @@ pub fn snap_of(
     index: usize,
     t_ms: u32,
 ) -> Snap {
+    snap_with(grid, modes, cursor, index, t_ms, |p| p)
+}
+
+/// 同上，每一格的画法先过一遍 `adjust`。对照工具用它去掉对照内核表达不了的属性——
+/// 在合并区间之前去掉，所以两边的区间划分仍然可比。
+pub fn snap_with(
+    grid: &RenderGrid,
+    modes: &Modes,
+    cursor: (u16, u16),
+    index: usize,
+    t_ms: u32,
+    adjust: impl Fn(Paint) -> Paint,
+) -> Snap {
     let head = Head {
         cursor,
         cursor_hidden: modes.cursor_hidden,
@@ -79,19 +93,34 @@ pub fn snap_of(
         CellView {
             text: c.text().to_string(),
             skip: c.width() == CellWidth::WideTail,
-            paint: Paint {
+            paint: adjust(Paint {
                 fg: col(c.fg()),
                 bg: col(c.bg()),
                 bold: c.bold(),
                 inverse: c.inverse(),
-            },
+                faint: c.faint(),
+                italic: c.italic(),
+                blink: c.blink(),
+                hidden: c.hidden(),
+                strike: c.strike(),
+                overline: c.overline(),
+                underline: match c.underline() {
+                    Underline::None => Line::None,
+                    Underline::Single => Line::Single,
+                    Underline::Double => Line::Double,
+                    Underline::Curly => Line::Curly,
+                    Underline::Dotted => Line::Dotted,
+                    Underline::Dashed => Line::Dashed,
+                },
+                underline_color: col(c.underline_color()),
+            }),
         }
     })
 }
 
-struct Core(Terminal);
+struct Core<F: Fn(Paint) -> Paint>(Terminal, F);
 
-impl Sink for Core {
+impl<F: Fn(Paint) -> Paint> Sink for Core<F> {
     fn output(&mut self, bytes: &[u8]) {
         let mut events = Vec::new();
         self.0.feed(bytes, &mut events);
@@ -104,19 +133,29 @@ impl Sink for Core {
     }
 
     fn snap(&mut self, index: usize, t_ms: u32) -> Snap {
-        snap_of(
+        snap_with(
             &self.0.snapshot(),
             &self.0.modes(),
             self.0.cursor(),
             index,
             t_ms,
+            &self.1,
         )
     }
 }
 
 /// 回放一段录制：`(cols, rows)` 是录制头里的初始尺寸。
-pub fn replay((cols, rows): (u16, u16), records: &[Record]) -> Vec<Snap> {
-    let mut core = Core(Terminal::new(cols.max(1), rows.max(1)));
+pub fn replay(size: (u16, u16), records: &[Record]) -> Vec<Snap> {
+    replay_with(size, records, |p| p)
+}
+
+/// 同上，每一格的画法先过一遍 `adjust`（见 `snap_with`）。
+pub fn replay_with(
+    (cols, rows): (u16, u16),
+    records: &[Record],
+    adjust: impl Fn(Paint) -> Paint,
+) -> Vec<Snap> {
+    let mut core = Core(Terminal::new(cols.max(1), rows.max(1)), adjust);
     drive(records, &mut core)
 }
 

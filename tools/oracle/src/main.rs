@@ -11,7 +11,7 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 use berth_rec::replay::size_of;
-use berth_rec::snapshot::{CellView, Col, Head, Paint, Sink, Snap, drive, to_text};
+use berth_rec::snapshot::{CellView, Col, Head, Line as Stroke, Paint, Sink, Snap, drive, to_text};
 
 struct Size {
     cols: usize,
@@ -159,6 +159,26 @@ impl Sink for Oracle {
                     bg: col(cell.bg),
                     bold: cell.flags.contains(Flags::BOLD),
                     inverse: cell.flags.contains(Flags::INVERSE),
+                    faint: cell.flags.contains(Flags::DIM),
+                    italic: cell.flags.contains(Flags::ITALIC),
+                    hidden: cell.flags.contains(Flags::HIDDEN),
+                    strike: cell.flags.contains(Flags::STRIKEOUT),
+                    underline: if cell.flags.contains(Flags::UNDERCURL) {
+                        Stroke::Curly
+                    } else if cell.flags.contains(Flags::DOTTED_UNDERLINE) {
+                        Stroke::Dotted
+                    } else if cell.flags.contains(Flags::DASHED_UNDERLINE) {
+                        Stroke::Dashed
+                    } else if cell.flags.contains(Flags::DOUBLE_UNDERLINE) {
+                        Stroke::Double
+                    } else if cell.flags.contains(Flags::UNDERLINE) {
+                        Stroke::Single
+                    } else {
+                        Stroke::None
+                    },
+                    underline_color: cell.underline_color().map_or(Col::Default, col),
+                    // alacritty 不记闪烁与上划线：term-core 一边在比对前去掉（见 `comparable`）。
+                    ..Paint::DEFAULT
                 },
             }
         })
@@ -259,6 +279,15 @@ fn fingerprint(diff: &[(usize, String, String)]) -> String {
     format!("{h:08x}")
 }
 
+/// 对照内核表达不了的属性从 term-core 的画法里去掉（闪烁、上划线：alacritty 不记）。
+fn comparable(paint: Paint) -> Paint {
+    Paint {
+        blink: false,
+        overline: false,
+        ..paint
+    }
+}
+
 /// 对照内核表达不了的词从表头里去掉（它没有这个概念，不是差异）。
 fn normalize(text: &str) -> String {
     let Some((head, rest)) = text.split_once('\n') else {
@@ -349,7 +378,7 @@ fn compare(corpus: &Path, verbose: bool) -> Result<bool, String> {
             .to_string_lossy()
             .replace('\\', "/");
         let (head, records) = load(rec)?;
-        let ours = berth_rec::replay::replay(size_of(&head), &records);
+        let ours = berth_rec::replay::replay_with(size_of(&head), &records, comparable);
         let theirs = oracle_snaps(&head, &records);
         if ours.len() != theirs.len() {
             return Err(format!(
@@ -516,6 +545,44 @@ mod tests {
         assert_eq!(
             to_text(&berth_rec::replay::replay((10, 2), &records)),
             theirs
+        );
+    }
+
+    #[test]
+    fn attributes_agree_with_term_core() {
+        // 两边都认的属性，写法各试一种；闪烁与上划线对照内核不记，比对前从 term-core 一边去掉。
+        let sgr = "\x1b[1ma\x1b[0;2mb\x1b[0;3mc\x1b[0;4md\x1b[0;4:2me\x1b[0;4:3;58:5:9mf\
+                   \x1b[0;4:4mg\x1b[0;4:5;58:2::1:2:3mh\x1b[0;7mi\x1b[0;8mj\x1b[0;9mk\
+                   \x1b[0;5;53;31ml";
+        let records = [out(1, sgr)];
+        let head = serde_json::json!({ "v": 1, "cols": 16, "rows": 1 });
+        let theirs = to_text(&oracle_snaps(&head, &records));
+        let ours = to_text(&berth_rec::replay::replay_with(
+            (16, 1),
+            &records,
+            comparable,
+        ));
+        assert_eq!(ours, theirs);
+        assert!(
+            ours.contains("5-5 ul=curly ulc=9") && ours.contains("11-11 fg=1"),
+            "{ours}"
+        );
+        // 不去掉的话 term-core 一边多两个词。
+        let raw = to_text(&berth_rec::replay::replay((16, 1), &records));
+        assert!(raw.contains("11-11 fg=1 blink overline"), "{raw}");
+        // 已知的不同：SGR 21 在 xterm（与 ECMA-48）里是双下划线，alacritty 当成「取消粗体」。
+        // term-core 跟 xterm；语料里出现它时要在 verdicts.toml 里下结论（who = "oracle"）。
+        let records = [out(1, "\x1b[1;21mx")];
+        let ours = to_text(&berth_rec::replay::replay_with(
+            (16, 1),
+            &records,
+            comparable,
+        ));
+        let theirs = to_text(&oracle_snaps(&head, &records));
+        assert!(ours.ends_with("@ 0: 0-0 bold ul=double\n"), "{ours}");
+        assert!(
+            !theirs.contains("ul=double") && !theirs.contains("bold"),
+            "{theirs}"
         );
     }
 

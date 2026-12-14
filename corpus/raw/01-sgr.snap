@@ -23,8 +23,9 @@
 ||
 ||
 ||
-@ 0: 0-3 bold
-@ 1: 0-6 inverse
+@ 0: 0-3 bold; 5-9 faint; 11-16 italic; 18-22 ul=single; 24-28 blink
+@ 1: 0-6 inverse; 8-13 hidden; 15-20 strike; 22-29 overline
+@ 2: 0-4 ul=curly; 6-11 ul=double; 13-23 ulc=196
 
 # checkpoint 1 t=695ms 80x24 cursor=0,6
 |bold faint italic under blink|
@@ -51,8 +52,9 @@
 ||
 ||
 ||
-@ 0: 0-3 bold
-@ 1: 0-6 inverse
+@ 0: 0-3 bold; 5-9 faint; 11-16 italic; 18-22 ul=single; 24-28 blink
+@ 1: 0-6 inverse; 8-13 hidden; 15-20 strike; 22-29 overline
+@ 2: 0-4 ul=curly; 6-11 ul=double; 13-23 ulc=196
 @ 3: 0-1 fg=0; 3-4 fg=1; 6-7 fg=2; 9-10 fg=3; 12-13 fg=4; 15-16 fg=5; 18-19 fg=6; 21-22 fg=7
 @ 4: 0-1 fg=8; 3-4 fg=9; 6-7 fg=10; 9-10 fg=11; 12-13 fg=12; 15-16 fg=13; 18-19 fg=14; 21-22 fg=15
 @ 5: 0-1 bg=0; 2-3 bg=1; 4-5 bg=2; 6-7 bg=3; 8-9 bg=4; 10-11 bg=5; 12-13 bg=6; 14-15 bg=7
@@ -82,8 +84,9 @@
 ||
 ||
 ||
-@ 0: 0-3 bold
-@ 1: 0-6 inverse
+@ 0: 0-3 bold; 5-9 faint; 11-16 italic; 18-22 ul=single; 24-28 blink
+@ 1: 0-6 inverse; 8-13 hidden; 15-20 strike; 22-29 overline
+@ 2: 0-4 ul=curly; 6-11 ul=double; 13-23 ulc=196
 @ 3: 0-1 fg=0; 3-4 fg=1; 6-7 fg=2; 9-10 fg=3; 12-13 fg=4; 15-16 fg=5; 18-19 fg=6; 21-22 fg=7
 @ 4: 0-1 fg=8; 3-4 fg=9; 6-7 fg=10; 9-10 fg=11; 12-13 fg=12; 15-16 fg=13; 18-19 fg=14; 21-22 fg=15
 @ 5: 0-1 bg=0; 2-3 bg=1; 4-5 bg=2; 6-7 bg=3; 8-9 bg=4; 10-11 bg=5; 12-13 bg=6; 14-15 bg=7
@@ -115,11 +118,12 @@
 ||
 ||
 ||
-@ 0: 0-3 bold
-@ 1: 0-6 inverse
+@ 0: 0-3 bold; 5-9 faint; 11-16 italic; 18-22 ul=single; 24-28 blink
+@ 1: 0-6 inverse; 8-13 hidden; 15-20 strike; 22-29 overline
+@ 2: 0-4 ul=curly; 6-11 ul=double; 13-23 ulc=196
 @ 3: 0-1 fg=0; 3-4 fg=1; 6-7 fg=2; 9-10 fg=3; 12-13 fg=4; 15-16 fg=5; 18-19 fg=6; 21-22 fg=7
 @ 4: 0-1 fg=8; 3-4 fg=9; 6-7 fg=10; 9-10 fg=11; 12-13 fg=12; 15-16 fg=13; 18-19 fg=14; 21-22 fg=15
 @ 5: 0-1 bg=0; 2-3 bg=1; 4-5 bg=2; 6-7 bg=3; 8-9 bg=4; 10-11 bg=5; 12-13 bg=6; 14-15 bg=7
 @ 6: 0-8 fg=208; 10-19 bg=22
 @ 7: 0-12 fg=#0ac878; 14-22 fg=#c83232
-@ 8: 0-7 fg=1 bg=4 bold; 8-79 bg=4
+@ 8: 0-7 fg=1 bg=4 bold ul=single; 8-79 bg=4

@@ -113,7 +113,7 @@
 |[No Name]                                                     0,0-1          All|
 |:help motion|
 @ 20: 0-79 inverse
-@ 22: 0-79 bold
+@ 22: 0-79 bold ul=single
 
 # checkpoint 4 t=1074ms 80x24 cursor=39,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                    operator is pending.|
@@ -141,7 +141,7 @@
 |[No Name]                                                     0,0-1          All|
 |:help motion|
 @ 20: 0-79 inverse
-@ 22: 0-79 bold
+@ 22: 0-79 bold ul=single
 
 # checkpoint 5 t=1333ms 80x24 cursor=48,19 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                                                *{motion}* *movement*|
@@ -169,7 +169,7 @@
 |[No Name]                                                     0,0-1          All|
 |:help motion|
 @ 20: 0-79 inverse
-@ 22: 0-79 bold
+@ 22: 0-79 bold ul=single
 
 # checkpoint 6 t=1607ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||

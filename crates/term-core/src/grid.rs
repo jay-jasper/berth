@@ -17,18 +17,79 @@ pub enum Color {
     Rgb(u8, u8, u8),
 }
 
+/// 下划线的样式（SGR 4、21、`4:x`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Underline {
+    #[default]
+    None,
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
+/// 单元格的属性：一组开关（位标志）加下划线的样式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Attrs {
-    pub bold: bool,
-    pub inverse: bool,
-    /// 保护属性（DECSCA / SPA）：某些擦除会跳过带它的格子。不是图形属性，SGR 0 不清它。
-    pub protected: bool,
+    bits: u16,
+    pub underline: Underline,
+}
+
+impl Attrs {
+    pub const BOLD: u16 = 1 << 0;
+    pub const FAINT: u16 = 1 << 1;
+    pub const ITALIC: u16 = 1 << 2;
+    pub const BLINK: u16 = 1 << 3;
+    pub const INVERSE: u16 = 1 << 4;
+    pub const HIDDEN: u16 = 1 << 5;
+    pub const STRIKE: u16 = 1 << 6;
+    pub const OVERLINE: u16 = 1 << 7;
+    /// 保护属性（DECSCA / SPA）：某些擦除会跳过带它的格子。不是图形属性，SGR 0 不清它，也不画出来。
+    pub const PROTECTED: u16 = 1 << 8;
+
+    pub const NONE: Attrs = Attrs {
+        bits: 0,
+        underline: Underline::None,
+    };
+
+    pub fn has(self, flag: u16) -> bool {
+        self.bits & flag != 0
+    }
+
+    pub fn set(&mut self, flag: u16, on: bool) {
+        if on {
+            self.bits |= flag;
+        } else {
+            self.bits &= !flag;
+        }
+    }
+
+    /// 两边都有的开关；下划线样式一样才留。
+    pub fn intersect(self, other: Attrs) -> Attrs {
+        Attrs {
+            bits: self.bits & other.bits,
+            underline: if self.underline == other.underline {
+                self.underline
+            } else {
+                Underline::None
+            },
+        }
+    }
+
+    /// 画出来的那部分（去掉保护属性）。
+    pub fn visible(mut self) -> Attrs {
+        self.set(Attrs::PROTECTED, false);
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Pen {
     pub fg: Color,
     pub bg: Color,
+    /// 下划线的颜色（SGR 58）；默认 = 跟前景色。
+    pub underline_color: Color,
     pub attrs: Attrs,
 }
 
@@ -36,11 +97,8 @@ impl Pen {
     pub const DEFAULT: Pen = Pen {
         fg: Color::Default,
         bg: Color::Default,
-        attrs: Attrs {
-            bold: false,
-            inverse: false,
-            protected: false,
-        },
+        underline_color: Color::Default,
+        attrs: Attrs::NONE,
     };
 }
 
@@ -279,12 +337,12 @@ impl Grid {
         let mut x = x0;
         while x < x1 {
             // 连着的一段没保护的格子一起擦（宽字符在段的两头被切开时由 `erase` 修好）。
-            if self.cell(x, y).pen.attrs.protected {
+            if self.cell(x, y).pen.attrs.has(Attrs::PROTECTED) {
                 x += 1;
                 continue;
             }
             let mut end = x + 1;
-            while end < x1 && !self.cell(end, y).pen.attrs.protected {
+            while end < x1 && !self.cell(end, y).pen.attrs.has(Attrs::PROTECTED) {
                 end += 1;
             }
             self.erase(y, x, end, pen);

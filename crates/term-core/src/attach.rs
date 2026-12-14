@@ -3,41 +3,13 @@
 
 use std::fmt::Write as _;
 
-use crate::engine::{Modes, MouseEncoding, MouseTracking, TermEngine};
-use crate::grid::{CellWidth, Color, Grid, Pen};
+use crate::engine::{CursorShape, Modes, MouseEncoding, MouseTracking, TermEngine};
+use crate::grid::{Attrs, CellWidth, Grid, Pen};
 use crate::terminal::Terminal;
 
-fn color(out: &mut String, c: Color, base: u8) {
-    // base 30（前景）或 40（背景）
-    match c {
-        Color::Default => {}
-        Color::Indexed(n) if n < 8 => {
-            let _ = write!(out, ";{}", base + n);
-        }
-        Color::Indexed(n) if n < 16 => {
-            let _ = write!(out, ";{}", base + 60 + n - 8);
-        }
-        Color::Indexed(n) => {
-            let _ = write!(out, ";{};5;{n}", base + 8);
-        }
-        Color::Rgb(r, g, b) => {
-            let _ = write!(out, ";{};2;{r};{g};{b}", base + 8);
-        }
-    }
-}
-
+/// 把画笔设成 `pen` 的 SGR：先复位，再列出不在默认值上的属性（`sgr::params_of`）。
 fn sgr(pen: Pen) -> String {
-    let mut s = String::from("\x1b[0");
-    if pen.attrs.bold {
-        s.push_str(";1");
-    }
-    if pen.attrs.inverse {
-        s.push_str(";7");
-    }
-    color(&mut s, pen.fg, 30);
-    color(&mut s, pen.bg, 40);
-    s.push('m');
-    s
+    format!("\x1b[{}m", crate::sgr::params_of(&pen))
 }
 
 /// 保护属性（DECSCA）：不是 SGR 的一部分，单独开关。SPA 的保护区也恢复成 DECSCA 的
@@ -70,8 +42,9 @@ fn paint(out: &mut String, grid: &Grid) {
             }
             if cell.pen != cur {
                 out.push_str(&sgr(cell.pen));
-                if cell.pen.attrs.protected != cur.attrs.protected {
-                    protect(out, cell.pen.attrs.protected);
+                let protected = cell.pen.attrs.has(Attrs::PROTECTED);
+                if protected != cur.attrs.has(Attrs::PROTECTED) {
+                    protect(out, protected);
                 }
                 cur = cell.pen;
             }
@@ -89,7 +62,7 @@ fn paint(out: &mut String, grid: &Grid) {
         }
     }
     out.push_str("\x1b[0m");
-    if cur.attrs.protected {
+    if cur.attrs.has(Attrs::PROTECTED) {
         protect(out, false);
     }
 }
@@ -160,8 +133,14 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if m.reverse_video {
         out.push_str("\x1b[?5h");
     }
-    if m.cursor_blink {
-        out.push_str("\x1b[?12h");
+    // 光标样式：DECSCUSR 一次定下形状与闪不闪（`?12` 单独开的闪烁也并在这里）。
+    if m.cursor_shape != CursorShape::Block || m.cursor_blink {
+        let base = match m.cursor_shape {
+            CursorShape::Block => 1,
+            CursorShape::Underline => 3,
+            CursorShape::Bar => 5,
+        };
+        let _ = write!(out, "\x1b[{} q", base + u8::from(!m.cursor_blink));
     }
     if m.newline {
         out.push_str("\x1b[20h");
@@ -171,11 +150,11 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if (sx, sy, spen) != (0, 0, Pen::DEFAULT) {
         cup(&mut out, sx, sy);
         out.push_str(&sgr(spen));
-        if spen.attrs.protected {
+        if spen.attrs.has(Attrs::PROTECTED) {
             protect(&mut out, true);
         }
         out.push_str("\x1b7");
-        if spen.attrs.protected {
+        if spen.attrs.has(Attrs::PROTECTED) {
             protect(&mut out, false);
         }
     }
@@ -222,7 +201,7 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         out.push_str("\x1b[?25l");
     }
     out.push_str(&sgr(s.pen()));
-    if s.pen().attrs.protected {
+    if s.pen().attrs.has(Attrs::PROTECTED) {
         protect(&mut out, true);
     }
     // 字符集放在最后：上面重画用的都是 Unicode 字符本身，但 ASCII 的字在画线字符集下会变样。
@@ -256,7 +235,7 @@ pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
     out.push_str("\x1b[?2004l\x1b[?1l");
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
-    out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?5l\x1b[?12l");
+    out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?5l\x1b[?12l\x1b[0 q");
     out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q");
     if m.custom_tabs {
         // 制表位回到每 8 列（光标会被挪动；下面的 `CSI r` 本来也要把它移回原点）。
