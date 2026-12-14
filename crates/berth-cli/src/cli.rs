@@ -63,6 +63,19 @@ pub enum Cmd {
         stat: bool,
         #[arg(long)]
         json: bool,
+        /// 看这个 worktree 的（id、路径或分支名；默认看它未提交的改动）
+        #[arg(long, conflicts_with = "dir")]
+        worktree: Option<String>,
+    },
+    /// worktree：新建、列出、设状态、删除、批准仓库命令（S3c）
+    Worktree {
+        #[command(subcommand)]
+        action: WorktreeCmd,
+    },
+    /// Berth 记住的仓库
+    Repo {
+        #[command(subcommand)]
+        action: RepoCmd,
     },
     /// 审查：批注、发给 agent、按块回滚（S3b）
     Review {
@@ -119,6 +132,9 @@ pub enum Cmd {
     Ls {
         #[arg(long)]
         json: bool,
+        /// 只列这个 worktree 的（id、路径或分支名）
+        #[arg(long)]
+        worktree: Option<String>,
     },
     /// 管理 pane
     Pane {
@@ -146,6 +162,9 @@ pub enum PaneCmd {
     New {
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// 在这个 worktree 里开（id、路径或分支名）
+        #[arg(long, conflicts_with = "cwd")]
+        worktree: Option<String>,
         /// COLSxROWS；缺省取当前终端尺寸
         #[arg(long)]
         size: Option<String>,
@@ -199,6 +218,85 @@ pub enum SkillCmd {
     Install {
         #[arg(long)]
         agent: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WorktreeCmd {
+    /// 新建：新分支 + 新目录，带上 .worktreeinclude 的本地文件，按 berth.toml 准备；打印路径
+    New {
+        #[arg(long)]
+        branch: String,
+        /// 仓库里的任意目录（缺省：当前目录）
+        #[arg(long)]
+        repo: Option<String>,
+        /// 起点（缺省：仓库默认分支）
+        #[arg(long)]
+        base: Option<String>,
+        /// 不运行 berth.toml 的 setup
+        #[arg(long)]
+        no_setup: bool,
+        /// 等它建完（含 setup）
+        #[arg(long)]
+        wait: bool,
+    },
+    /// 从停下的那一步继续（失败之后、或批准了仓库命令之后）
+    Retry {
+        worktree: String,
+        #[arg(long)]
+        wait: bool,
+    },
+    /// 列出
+    Ls {
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 设工作区状态与备注
+    Set {
+        worktree: String,
+        /// todo | in-progress | in-review | completed
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        comment: Option<String>,
+    },
+    /// 删除（分支默认保留）
+    Rm {
+        worktree: String,
+        /// 有未提交的改动、archive 失败或没批准时也删
+        #[arg(long)]
+        force: bool,
+        /// 连同分支一起删（未合并时 git 会拒绝）
+        #[arg(long, conflicts_with = "force_delete_branch")]
+        delete_branch: bool,
+        /// 连同分支一起删，哪怕没合并
+        #[arg(long)]
+        force_delete_branch: bool,
+    },
+    /// 批准仓库 berth.toml 里的命令（agent 不能批准）
+    Approve {
+        #[arg(long)]
+        repo: Option<String>,
+        /// 只列出等批准的命令
+        #[arg(long, conflicts_with = "revoke")]
+        list: bool,
+        /// 撤销这个仓库的全部批准
+        #[arg(long)]
+        revoke: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RepoCmd {
+    /// 让 Berth 记住一个仓库
+    Add { path: String },
+    /// 不再显示（不碰仓库本身）
+    Rm { path: String },
+    Ls {
+        #[arg(long)]
+        json: bool,
     },
 }
 

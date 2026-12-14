@@ -11,6 +11,7 @@ mod review;
 mod shim;
 mod skill;
 mod tty;
+mod worktree;
 
 use std::process::ExitCode;
 

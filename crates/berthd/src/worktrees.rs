@@ -49,6 +49,9 @@ fn not_found(msg: impl Into<String>) -> Fail {
 fn git_fail(e: GitError) -> Fail {
     match e {
         GitError::NotARepo => not_found("不在 git 仓库里"),
+        GitError::Failed { stderr, .. } if stderr.contains("not a git repository") => {
+            not_found("不在 git 仓库里")
+        }
         GitError::Failed { stderr, .. } if !stderr.is_empty() => (Reason::Internal, stderr),
         other => (Reason::Internal, other.to_string()),
     }
@@ -541,7 +544,8 @@ impl Daemon {
         owner_of(&d, self.state.worktrees()).map(|w| w.repo.clone())
     }
 
-    /// 先确保认识 `dir` 所在的仓库（不认识就扫描），再做 `f`。
+    /// 先重新扫描 `dir` 所在的仓库（`berth.toml` 以磁盘上现在的为准：批准的、要跑的都得是当前的命令），
+    /// 再做 `f`。
     fn with_repo(
         &mut self,
         conn: u64,
@@ -551,9 +555,6 @@ impl Daemon {
     ) {
         if !Path::new(&dir).is_absolute() {
             return self.wt_reply(conn, req_id, Err((Reason::Invalid, "要给绝对路径".into())));
-        }
-        if let Some(root) = self.repo_of_dir(&dir) {
-            return f(self, root);
         }
         self.scan_repo(
             PathBuf::from(dir),
@@ -1110,6 +1111,14 @@ impl Daemon {
                 Err(conflict("在 pane 里不能删除别的 worktree")),
             );
         }
+        // 重新读一次 berth.toml：要跑的 archive 得是现在文件里的。
+        let repo = w.repo.clone();
+        self.with_repo(conn, req_id, repo, move |d, _| {
+            d.wt_remove_checked(conn, req_id, w, rm)
+        });
+    }
+
+    fn wt_remove_checked(&mut self, conn: u64, req_id: u64, w: WorktreeState, rm: WorktreeRemove) {
         let conf = self.wt.confs.get(&w.repo).cloned().unwrap_or_default();
         let archive = conf.archive_commands();
         let repo_id = self.repo_id(&w.repo);
