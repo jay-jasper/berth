@@ -207,6 +207,20 @@ pub struct KeyEvent {
 pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> SmallVec<[u8; 16]>;
 ```
 
+**落地（S4a 计划 3，`crates/term-core/src/keys/`）**：
+
+- `KeyEvent { key, mods, kind, text, shifted, base }`，`text` 是单个字符（保持 `Copy`；多码点的文本——IME 提交的一串——走粘贴 / 文本通道，不走按键事件）。
+  标志位是 `keys::kitty` 里的 `u32` 常量，没有用 bitflags。
+- `Terminal::encode_key` 按**当前屏**栈顶的标志分流：非零走 `encode_kitty`，零走 `encode_legacy_with`（xterm 的表：应用光标键、应用小键盘、
+  DECBKM、modifyOtherKeys）。开了协议之后光标键不再看 `?1`、小键盘不再看 DECKPAM。
+- 几条容易错的规则（都有表驱动的测试，出处是协议文档的各节）：
+  - 只开「消歧义」时，纯文字（含只带 Shift 的）照常发文字；Enter / Tab / 退格**不带修饰键**时保持老样子，带了任何修饰键（包括 Shift）才用 `CSI u`——Shift+Enter 是 `CSI 13;2u`。
+  - 开了「事件类型」而没开「所有键」时：文字键按下与重复仍是文字，松开发 `CSI 码;1:3u`；Enter / Tab / 退格没有松开事件。
+  - 「备选键」只在这次按键用转义码编码时才有地方放；Shift 之后的字符只在按着 Shift 时报，标准布局的字符只在和键码不同时报。
+  - 「附带文本」只在按下与重复时带，控制字符不算文本；没有修饰键时修饰键字段空着（`CSI 97;;97u`）。
+  - 锁定状态（CapsLock、NumLock）不让文字键变成转义码，但一旦用了转义码就带上它们的位。
+- 文字键的键码取事件里字符的小写；没有布局信息时 Shift+1 的键码是 `!` 而不是 `1`——窗口层（计划 4）给出不带 Shift 的键与 `shifted` / `base` 之后才准。
+
 与输入法的关系（设计）：宿主视图先把按键交给 IME；IME 没消费的才变成 `KeyEvent` 送到 `encode_key`；IME 提交的文本作为 `text` 或普通 UTF-8 写入 PTY（见 [07](07-input-ime-a11y.md)）。Windows 上经 ConPTY 时 Kitty 协议能否原样穿过待验证（见 [03](03-daemon.md)）。
 
 ## 6. OSC 52 剪贴板、OSC 8 链接与粘贴安全

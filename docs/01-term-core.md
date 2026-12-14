@@ -318,6 +318,28 @@ SM / RM / DECSET / DECRST 由 `modes.rs` 的一张静态表驱动，DECRQM（`CS
 表里没有的模式，置位复位都忽略，DECRQM 答「不认识」（0）。**没实现的模式不报成可切换**——程序问了就该得到真话，
 哪怕因此有几条一致性用例不过。XTSAVE / XTRESTORE（`CSI ? Pm s` / `CSI ? Pm r`）记下、恢复可切换模式的值。
 
+### 7.1 查询的应答（S4a 计划 3 落地，`src/reports.rs`）
+
+原则：每一条应答都是程序可以依赖的事实。没实现的能力不声称有；宿主没告诉过的量不编；程序之前写进来的文字不送回输入。
+
+| 查询 | 应答 |
+|---|---|
+| DA1（`CSI c`、DECID） | `CSI ? 62 ; 6 ; 22 c`：VT220 一类，选择性擦除、ANSI 颜色 |
+| DA2（`CSI > c`） | `CSI > 1 ; 277 ; 0 c`：类别同上；277 是「相当于 xterm 的哪个补丁级别」——vim 在 >= 277 时自动用 SGR 鼠标、>= 141 时发 XTGETTCAP |
+| DA3（`CSI = c`） | `DCS ! \| 00000000 ST` |
+| XTVERSION（`CSI > q`） | `DCS > \| Berth <版本> ST` |
+| DSR（`CSI 5 n`、`CSI 6 n`、`CSI ? 6 n`） | 状态正常；光标位置（原点模式下相对区域）。应答的形状跟着报的类别走：DECXCPR 不带页号 |
+| DEC 的各种状态（`CSI ? 15 / 25 / 26 / 53 / 55 / 56 / 62 / 63 / 75 / 85 n`） | 如实报「没有这个设备 / 就绪」 |
+| DECRQM | 见上面的模式表 |
+| DECRQSS（`DCS $ q … ST`） | SGR、DECSTBM、DECSCUSR、DECSCA、DECSCL 的当前值；不认识的答无效，**不带请求的原文** |
+| XTGETTCAP（`DCS + q … ST`） | 只答终端名、颜色数、真彩；其余答没有，同样不回显 |
+| 文字区大小（`CSI 18 t`、`19 t`） | 行列数 |
+| 像素大小（`CSI 14 t`、`16 t`） | 宿主用 `set_cell_pixels` 告诉过单元格多大才答 |
+| 矩形校验和（DECRQCRA）、矩形的属性（XTREPORTSGR） | 见 4.3 |
+| 标题报告（`CSI 20 t`、`21 t`）、窗口的状态与位置、会动窗口的操作 | 不答、不做 |
+
+键盘、鼠标、焦点的编码见 [02](02-protocols.md) 第 5 节与 `src/keys/`、`src/mouse.rs`：鼠标没开上报时 `encode_mouse` 返回 `None`（事件归窗口自己）。
+
 ## 8. 协议清单
 
 **必须在 P2 完成**（初稿缺项。agent CLI 启动时会探测它们、答错会降级或显示异常，这一点待 P0 信号调研的录制确认，见 [15](15-agent-signals.md)）：
