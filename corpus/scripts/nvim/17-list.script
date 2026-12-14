@@ -1,0 +1,12 @@
+#! app: nvim
+#! size: 80x24
+#! cmd: nvim -u NONE -i NONE -n tabs.txt
+until-quiet 400
+send :set list\r
+until-quiet 250
+send :set listchars=tab:>-,trail:.\r
+until-quiet 250
+send :set nolist\r
+until-quiet 250
+send :qa!\r
+until-quiet 250

@@ -1,0 +1,25 @@
+# checkpoint 0 t=10ms 80x24 cursor=9,23
+|top-left<restored<dec-restored|
+||
+|         +--------+|
+|         | inside ||
+|         +--------+|
+||
+||
+|                     up two|
+||
+|row ten     skip five|
+|                           down tback|
+|                row twelve|
+||
+||
+|         col ten|
+||
+||
+||
+||
+|                                       far|
+||
+||
+||
+|last line|

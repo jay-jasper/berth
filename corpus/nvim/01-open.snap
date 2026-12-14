@@ -1,0 +1,131 @@
+# checkpoint 0 t=133ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=148ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=634ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 3 t=643ms 80x24 cursor=0,23 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+|:qa!|
+@ 22: 0-79 inverse
+
+# checkpoint 4 t=643ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

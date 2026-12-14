@@ -1,0 +1,212 @@
+# checkpoint 0 t=13ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 1 t=13ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 2 t=422ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|"sample.rs" 26L, 636B|
+
+# checkpoint 3 t=685ms 80x24 cursor=0,2 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|-- VISUAL LINE --                                                    1|
+@ 23: 0-16 bold
+
+# checkpoint 4 t=936ms 80x24 cursor=0,4 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|-- VISUAL LINE --                                                    3|
+@ 2: 0-0 fg=0 bg=248
+@ 3: 0-27 fg=0 bg=248
+@ 4: 1-56 fg=0 bg=248
+@ 23: 0-16 bold
+
+# checkpoint 5 t=1188ms 80x24 cursor=4,2 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|3 fewer lines|
+
+# checkpoint 6 t=1449ms 80x24 cursor=0,2 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|3 more lines; before #1  1 second ago|
+
+# checkpoint 7 t=1554ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

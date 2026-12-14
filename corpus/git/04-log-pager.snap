@@ -1,0 +1,167 @@
+# checkpoint 0 t=439ms 80x24 cursor=1,23 alt
+|commit 7a2fe21df24ddc4aff15314d5a7ef6b09f3f09ad (HEAD -> main)|
+|Author: Corpus <corpus@example.invalid>|
+|Date:   Sun Jan 4 12:00:00 2026 +0000|
+||
+|    tweak long text|
+||
+|diff --git a/long.txt b/long.txt|
+|index 776ff30..f76d9a2 100644|
+|--- a/long.txt|
+|+++ b/long.txt|
+|@@ -1,300 +1,300 @@|
+|-line 001: the quick brown fox jumps over the lazy dog|
+|-line 002: the quick brown fox jumps over the lazy dog|
+|-line 003: the quick brown fox jumps over the lazy dog|
+|-line 004: the quick brown fox jumps over the lazy dog|
+|-line 005: the quick brown fox jumps over the lazy dog|
+|-line 006: the quick brown fox jumps over the lazy dog|
+|-line 007: the quick brown fox jumps over the lazy dog|
+|-line 008: the quick brown fox jumps over the lazy dog|
+|-line 009: the quick brown fox jumps over the lazy dog|
+|-line 010: the quick brown fox jumps over the lazy dog|
+|-line 011: the quick brown fox jumps over the lazy dog|
+|-line 012: the quick brown fox jumps over the lazy dog|
+|:|
+@ 0: 0-48 fg=3; 49-52 fg=6 bold; 53-56 fg=3; 57-60 fg=2 bold; 61-61 fg=3
+@ 6: 0-31 bold
+@ 7: 0-28 bold
+@ 8: 0-13 bold
+@ 9: 0-13 bold
+@ 10: 0-18 fg=6
+@ 11: 0-53 fg=1
+@ 12: 0-53 fg=1
+@ 13: 0-53 fg=1
+@ 14: 0-53 fg=1
+@ 15: 0-53 fg=1
+@ 16: 0-53 fg=1
+@ 17: 0-53 fg=1
+@ 18: 0-53 fg=1
+@ 19: 0-53 fg=1
+@ 20: 0-53 fg=1
+@ 21: 0-53 fg=1
+@ 22: 0-53 fg=1
+
+# checkpoint 1 t=696ms 80x24 cursor=1,23 alt
+|-line 013: the quick brown fox jumps over the lazy dog|
+|-line 014: the quick brown fox jumps over the lazy dog|
+|-line 015: the quick brown fox jumps over the lazy dog|
+|-line 016: the quick brown fox jumps over the lazy dog|
+|-line 017: the quick brown fox jumps over the lazy dog|
+|-line 018: the quick brown fox jumps over the lazy dog|
+|-line 019: the quick brown fox jumps over the lazy dog|
+|-line 020: the quick brown fox jumps over the lazy dog|
+|-line 021: the quick brown fox jumps over the lazy dog|
+|-line 022: the quick brown fox jumps over the lazy dog|
+|-line 023: the quick brown fox jumps over the lazy dog|
+|-line 024: the quick brown fox jumps over the lazy dog|
+|-line 025: the quick brown fox jumps over the lazy dog|
+|-line 026: the quick brown fox jumps over the lazy dog|
+|-line 027: the quick brown fox jumps over the lazy dog|
+|-line 028: the quick brown fox jumps over the lazy dog|
+|-line 029: the quick brown fox jumps over the lazy dog|
+|-line 030: the quick brown fox jumps over the lazy dog|
+|-line 031: the quick brown fox jumps over the lazy dog|
+|-line 032: the quick brown fox jumps over the lazy dog|
+|-line 033: the quick brown fox jumps over the lazy dog|
+|-line 034: the quick brown fox jumps over the lazy dog|
+|-line 035: the quick brown fox jumps over the lazy dog|
+|:|
+@ 0: 0-53 fg=1
+@ 1: 0-53 fg=1
+@ 2: 0-53 fg=1
+@ 3: 0-53 fg=1
+@ 4: 0-53 fg=1
+@ 5: 0-53 fg=1
+@ 6: 0-53 fg=1
+@ 7: 0-53 fg=1
+@ 8: 0-53 fg=1
+@ 9: 0-53 fg=1
+@ 10: 0-53 fg=1
+@ 11: 0-53 fg=1
+@ 12: 0-53 fg=1
+@ 13: 0-53 fg=1
+@ 14: 0-53 fg=1
+@ 15: 0-53 fg=1
+@ 16: 0-53 fg=1
+@ 17: 0-53 fg=1
+@ 18: 0-53 fg=1
+@ 19: 0-53 fg=1
+@ 20: 0-53 fg=1
+@ 21: 0-53 fg=1
+@ 22: 0-53 fg=1
+
+# checkpoint 2 t=950ms 80x24 cursor=1,23 alt
+|-line 036: the quick brown fox jumps over the lazy dog|
+|-line 037: the quick brown fox jumps over the lazy dog|
+|-line 038: the quick brown fox jumps over the lazy dog|
+|-line 039: the quick brown fox jumps over the lazy dog|
+|-line 040: the quick brown fox jumps over the lazy dog|
+|-line 041: the quick brown fox jumps over the lazy dog|
+|-line 042: the quick brown fox jumps over the lazy dog|
+|-line 043: the quick brown fox jumps over the lazy dog|
+|-line 044: the quick brown fox jumps over the lazy dog|
+|-line 045: the quick brown fox jumps over the lazy dog|
+|-line 046: the quick brown fox jumps over the lazy dog|
+|-line 047: the quick brown fox jumps over the lazy dog|
+|-line 048: the quick brown fox jumps over the lazy dog|
+|-line 049: the quick brown fox jumps over the lazy dog|
+|-line 050: the quick brown fox jumps over the lazy dog|
+|-line 051: the quick brown fox jumps over the lazy dog|
+|-line 052: the quick brown fox jumps over the lazy dog|
+|-line 053: the quick brown fox jumps over the lazy dog|
+|-line 054: the quick brown fox jumps over the lazy dog|
+|-line 055: the quick brown fox jumps over the lazy dog|
+|-line 056: the quick brown fox jumps over the lazy dog|
+|-line 057: the quick brown fox jumps over the lazy dog|
+|-line 058: the quick brown fox jumps over the lazy dog|
+|:|
+@ 0: 0-53 fg=1
+@ 1: 0-53 fg=1
+@ 2: 0-53 fg=1
+@ 3: 0-53 fg=1
+@ 4: 0-53 fg=1
+@ 5: 0-53 fg=1
+@ 6: 0-53 fg=1
+@ 7: 0-53 fg=1
+@ 8: 0-53 fg=1
+@ 9: 0-53 fg=1
+@ 10: 0-53 fg=1
+@ 11: 0-53 fg=1
+@ 12: 0-53 fg=1
+@ 13: 0-53 fg=1
+@ 14: 0-53 fg=1
+@ 15: 0-53 fg=1
+@ 16: 0-53 fg=1
+@ 17: 0-53 fg=1
+@ 18: 0-53 fg=1
+@ 19: 0-53 fg=1
+@ 20: 0-53 fg=1
+@ 21: 0-53 fg=1
+@ 22: 0-53 fg=1
+
+# checkpoint 3 t=950ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

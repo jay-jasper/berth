@@ -6,6 +6,8 @@ use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 use std::time::Instant;
 
+#[cfg(unix)]
+pub mod host;
 pub mod replay;
 pub mod snapshot;
 

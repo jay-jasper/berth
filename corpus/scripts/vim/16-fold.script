@@ -1,0 +1,14 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N long.txt
+until-quiet 400
+send :10,30fold\r
+until-quiet 250
+send zo
+until-quiet 250
+send zc
+until-quiet 250
+send zR
+until-quiet 250
+send :qa!\r
+until-quiet 250

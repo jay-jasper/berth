@@ -1,0 +1,269 @@
+# checkpoint 0 t=15ms 80x24 cursor=0,2 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=15ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=429ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                        Become a registered Vim user!|
+|~                type  :help register<Enter>   for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+||
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-24 fg=12; 54-79 fg=12
+@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 3 t=683ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                        Become a registered Vim user!|
+|~                type  :help register<Enter>   for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+|:set wildmenu|
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-24 fg=12; 54-79 fg=12
+@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 4 t=939ms 80x24 cursor=13,23 alt
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                        Become a registered Vim user!|
+|~                type  :help register<Enter>   for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|colors.txt  long.txt  raw/  sample.rs  tabs.txt  wide.txt|
+|:e colors.txt|
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-24 fg=12; 54-79 fg=12
+@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-9 fg=0 bg=11; 10-79 bold inverse
+
+# checkpoint 5 t=1199ms 80x24 cursor=11,23 alt
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                        Become a registered Vim user!|
+|~                type  :help register<Enter>   for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|colors.txt  long.txt  raw/  sample.rs  tabs.txt  wide.txt|
+|:e long.txt|
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-24 fg=12; 54-79 fg=12
+@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-11 bold inverse; 12-19 fg=0 bg=11; 20-79 bold inverse
+
+# checkpoint 6 t=1570ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

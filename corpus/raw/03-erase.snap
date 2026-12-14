@@ -1,0 +1,25 @@
+# checkpoint 0 t=9ms 80x24 cursor=4,11
+|     56789abcdefghijklmnopqrstuvwxyz 1|
+|012345678|
+|          abcdefghijklmnopqrstuvwxyz 3|
+||
+|012345678     efghijklmnopqrstuvwxyz 5|
+|012345678efghijklmnopqrstuvwxyz 6|
+|012345678     9abcdefghijklmnopqrstuvwxyz 7|
+|0123456789abcdefghijklmnopqrstuvwxyz 8|
+|0123456789abcdefghi|
+||
+||
+|done|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

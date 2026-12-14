@@ -1,0 +1,32 @@
+# checkpoint 0 t=42ms 80x24 cursor=0,7
+|* ad31a18 (HEAD -> main) tweak long text|
+|*   2b3d910 merge feature|
+||\|
+|| * 845b6df (feature) feature: annotate sample|
+|* | 63de44b add wide and tabs fixtures|
+||/|
+|* fcdf99d add sample and long text|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+@ 0: 2-10 fg=3; 11-14 fg=6 bold; 15-18 fg=3; 19-22 fg=2 bold; 23-23 fg=3
+@ 1: 4-10 fg=3
+@ 2: 0-0 fg=2; 1-1 fg=3
+@ 3: 0-0 fg=2; 4-12 fg=3; 13-19 fg=2 bold; 20-20 fg=3
+@ 4: 2-2 fg=3; 4-10 fg=3
+@ 5: 0-1 fg=3
+@ 6: 2-8 fg=3

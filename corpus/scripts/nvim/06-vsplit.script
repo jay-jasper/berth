@@ -1,0 +1,12 @@
+#! app: nvim
+#! size: 100x30
+#! cmd: nvim -u NONE -i NONE -n sample.rs
+until-quiet 400
+send :vsplit wide.txt\r
+until-quiet 250
+send \x17l
+until-quiet 250
+send \x17h
+until-quiet 250
+send :qa!\r
+until-quiet 250

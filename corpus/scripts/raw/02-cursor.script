@@ -1,0 +1,4 @@
+#! app: raw
+#! size: 80x24
+#! cmd: sh raw/cursor.sh
+until-quiet 400

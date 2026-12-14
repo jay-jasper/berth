@@ -1,0 +1,267 @@
+# checkpoint 0 t=26ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=45ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=542ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 3 t=842ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+|:syntax on|
+@ 0: 0-38 fg=14
+@ 1: 0-2 bold
+@ 3: 0-26 fg=14
+@ 4: 0-2 bold; 4-5 bold; 7-17 fg=14
+@ 5: 4-6 bold; 27-29 fg=14
+@ 6: 4-6 bold; 13-14 bold; 21-36 fg=14
+@ 7: 13-17 fg=14; 25-33 fg=14
+@ 12: 0-1 bold; 3-11 fg=14
+@ 13: 4-6 bold; 18-19 bold
+@ 14: 17-29 fg=10
+@ 18: 0-1 bold; 3-6 fg=14
+@ 19: 4-6 bold; 15-67 fg=10
+@ 20: 4-6 bold; 14-24 fg=14
+@ 21: 4-12 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 4 t=1095ms 80x24 cursor=0,21 alt
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|sample.rs                                                     26,1           Bot|
+|:syntax on|
+@ 0: 0-2 bold; 4-5 bold; 7-17 fg=14
+@ 1: 4-6 bold; 27-29 fg=14
+@ 2: 4-6 bold; 13-14 bold; 21-36 fg=14
+@ 3: 13-17 fg=14; 25-33 fg=14
+@ 8: 0-1 bold; 3-11 fg=14
+@ 9: 4-6 bold; 18-19 bold
+@ 10: 17-29 fg=10
+@ 14: 0-1 bold; 3-6 fg=14
+@ 15: 4-6 bold; 15-67 fg=10
+@ 16: 4-6 bold; 14-24 fg=14
+@ 17: 4-12 fg=14
+@ 18: 4-6 bold; 27-32 fg=14; 36-38 fg=14
+@ 19: 13-29 fg=10
+@ 22: 0-79 inverse
+
+# checkpoint 5 t=1367ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+|:syntax on|
+@ 0: 0-38 fg=14
+@ 1: 0-2 bold
+@ 3: 0-26 fg=14
+@ 4: 0-2 bold; 4-5 bold; 7-17 fg=14
+@ 5: 4-6 bold; 27-29 fg=14
+@ 6: 4-6 bold; 13-14 bold; 21-36 fg=14
+@ 7: 13-17 fg=14; 25-33 fg=14
+@ 12: 0-1 bold; 3-11 fg=14
+@ 13: 4-6 bold; 18-19 bold
+@ 14: 17-29 fg=10
+@ 18: 0-1 bold; 3-6 fg=14
+@ 19: 4-6 bold; 15-67 fg=10
+@ 20: 4-6 bold; 14-24 fg=14
+@ 21: 4-12 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 6 t=1371ms 80x24 cursor=0,23 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+|:qa!|
+@ 0: 0-38 fg=14
+@ 1: 0-2 bold
+@ 3: 0-26 fg=14
+@ 4: 0-2 bold; 4-5 bold; 7-17 fg=14
+@ 5: 4-6 bold; 27-29 fg=14
+@ 6: 4-6 bold; 13-14 bold; 21-36 fg=14
+@ 7: 13-17 fg=14; 25-33 fg=14
+@ 12: 0-1 bold; 3-11 fg=14
+@ 13: 4-6 bold; 18-19 bold
+@ 14: 17-29 fg=10
+@ 18: 0-1 bold; 3-6 fg=14
+@ 19: 4-6 bold; 15-67 fg=10
+@ 20: 4-6 bold; 14-24 fg=14
+@ 21: 4-12 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 7 t=1371ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

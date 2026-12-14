@@ -1,0 +1,320 @@
+# checkpoint 0 t=21ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=35ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=538ms 80x24 cursor=0,0 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      1,1            All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 3 t=792ms 80x24 cursor=0,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,1            All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 4 t=1043ms 80x24 cursor=28,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,43-29        All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 5 t=1301ms 80x24 cursor=0,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,1            All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 6 t=1561ms 80x24 cursor=6,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,10-7         All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 7 t=1818ms 80x24 cursor=8,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,13-9         All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 8 t=2139ms 80x24 cursor=37,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。 追加文字|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt [+]                                                  2,56-38        All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 9 t=2392ms 80x24 cursor=28,1 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,43-29        All|
+|1 change; before #1  0 seconds ago|
+@ 22: 0-79 inverse
+
+# checkpoint 10 t=2400ms 80x24 cursor=0,23 alt
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|wide.txt                                                      2,43-29        All|
+|:qa!|
+@ 22: 0-79 inverse
+
+# checkpoint 11 t=2400ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

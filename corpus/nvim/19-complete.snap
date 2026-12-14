@@ -1,0 +1,218 @@
+# checkpoint 0 t=22ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=40ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=534ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|sample.rs                                                     1,1            Top|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 3 t=801ms 80x24 cursor=12,21 alt
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}  print_all|
+|// println|
+|fn print_all|
+|sample.rs [+]                                                 27,13          Bot|
+|-- Keyword completion (^N^P) match 1 of 2|
+@ 19: 2-2 inverse; 3-5 bold inverse; 6-17 inverse
+@ 20: 2-2 inverse; 3-5 bold inverse; 6-17 inverse
+@ 22: 0-79 inverse
+@ 23: 0-28 fg=10; 29-40 fg=14
+
+# checkpoint 4 t=1065ms 80x24 cursor=10,21 alt
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}  print_all|
+|// println|
+|fn println|
+|sample.rs [+]                                                 27,11          Bot|
+|-- Keyword completion (^N^P) match 2 of 2|
+@ 19: 2-2 inverse; 3-5 bold inverse; 6-17 inverse
+@ 20: 2-2 inverse; 3-5 bold inverse; 6-17 inverse
+@ 22: 0-79 inverse
+@ 23: 0-28 fg=10; 29-40 fg=14
+
+# checkpoint 5 t=1372ms 80x24 cursor=9,21 alt
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|fn println|
+|sample.rs [+]                                                 27,10          Bot|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 6 t=1376ms 80x24 cursor=0,23 alt
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|fn println|
+|sample.rs [+]                                                 27,10          Bot|
+|:qa!|
+@ 22: 0-79 inverse
+
+# checkpoint 7 t=1376ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

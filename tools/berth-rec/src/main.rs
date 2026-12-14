@@ -1,17 +1,134 @@
 use std::process::ExitCode;
 
-const USAGE: &str = "usage:\n  berth-rec record --app NAME [--app-version V] [--out FILE] -- COMMAND [ARGS]...\n  berth-rec scan FILE\n  berth-rec replay FILE";
+const USAGE: &str = "usage:\n  berth-rec record --app NAME [--app-version V] [--out FILE] -- COMMAND [ARGS]...\n  berth-rec scan FILE\n  berth-rec replay FILE\n  berth-rec script --app NAME --out FILE --script FILE [--size CxR] [--cwd DIR] [--env K=V]... -- COMMAND [ARGS]...\n  berth-rec serve [--size CxR] [--cwd DIR] [--env K=V]... [--limit SECS] -- COMMAND [ARGS]...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("scan") if args.len() == 2 => scan_file(&args[1]),
         Some("replay") if args.len() == 2 => replay_file(&args[1]),
+        Some("script") => hosted(&args[1..], true),
+        Some("serve") => hosted(&args[1..], false),
         Some("record") => record(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(not(unix))]
+fn hosted(_args: &[String], _script: bool) -> ExitCode {
+    eprintln!("berth-rec: script / serve are only supported on macOS / Linux");
+    ExitCode::FAILURE
+}
+
+/// `script`（按脚本录制）与 `serve`（只当终端）：term-core 当终端，程序跑在 PTY 里。
+/// 程序的环境是固定的一小份（PATH、HOME = 工作目录、TERM、LANG，加 `--env`），不带调用方的其余环境：
+/// 录制可重复，也不会把本机的信息带进去。
+#[cfg(unix)]
+fn hosted(args: &[String], script: bool) -> ExitCode {
+    use berth_rec::host::{Spawn, parse_script, parse_size, record_script, serve};
+    use std::ffi::OsString;
+    let fail = |msg: String| {
+        eprintln!("berth-rec: {msg}");
+        ExitCode::FAILURE
+    };
+    let (mut app, mut out, mut script_file) = (None, None, None);
+    let (mut size, mut cwd, mut limit) = ((80u16, 24u16), None, 600u64);
+    let mut extra: Vec<(String, String)> = Vec::new();
+    let mut argv: Vec<OsString> = Vec::new();
+    let mut it = args.iter();
+    let mut parse = || -> Result<(), String> {
+        while let Some(a) = it.next() {
+            if a == "--" {
+                argv = it.by_ref().map(OsString::from).collect();
+                break;
+            }
+            let v = it.next().cloned().ok_or(format!("missing value for {a}"))?;
+            match a.as_str() {
+                "--app" => app = Some(v),
+                "--out" => out = Some(v),
+                "--script" => script_file = Some(v),
+                "--size" => size = parse_size(&v)?,
+                "--cwd" => cwd = Some(v),
+                "--limit" => limit = v.parse().map_err(|_| "--limit takes seconds".to_string())?,
+                "--env" => {
+                    let (k, val) = v.split_once('=').ok_or(format!("--env takes K=V: {v}"))?;
+                    extra.push((k.to_string(), val.to_string()));
+                }
+                other => return Err(format!("unknown argument {other:?}")),
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = parse() {
+        eprintln!("berth-rec: {e}\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    if argv.is_empty() {
+        eprintln!("berth-rec: missing command after --\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let cwd = match cwd
+        .map(std::path::PathBuf::from)
+        .map_or_else(std::env::current_dir, Ok)
+    {
+        Ok(d) => d,
+        Err(e) => return fail(format!("cwd: {e}")),
+    };
+    let mut env: Vec<(String, String)> = vec![
+        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        ("HOME".into(), cwd.display().to_string()),
+        ("TERM".into(), "xterm-256color".into()),
+        ("LANG".into(), "en_US.UTF-8".into()),
+    ];
+    for (k, v) in extra {
+        env.retain(|(name, _)| *name != k);
+        env.push((k, v));
+    }
+    let spawn = Spawn {
+        argv,
+        cwd,
+        env: env
+            .iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect(),
+        size,
+    };
+    let result = if script {
+        let (Some(app), Some(out), Some(script_file)) = (app, out, script_file) else {
+            eprintln!("berth-rec: script needs --app, --out and --script\n{USAGE}");
+            return ExitCode::from(2);
+        };
+        let steps = match std::fs::read_to_string(&script_file)
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse_script(&t))
+        {
+            Ok(s) => s,
+            Err(e) => return fail(format!("{script_file}: {e}")),
+        };
+        let header = berth_rec::Header {
+            app,
+            version: "scripted".into(),
+            cols: size.0,
+            rows: size.1,
+            platform: std::env::consts::OS.to_string(),
+            env: berth_rec::public_env(
+                env.iter()
+                    .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+            ),
+        };
+        match std::fs::File::create(&out) {
+            Ok(file) => record_script(spawn, &steps, &header, file),
+            Err(e) => return fail(format!("{out}: {e}")),
+        }
+    } else {
+        serve(spawn, std::time::Duration::from_secs(limit))
+    };
+    match result {
+        Ok(code) => ExitCode::from(u8::try_from(code.clamp(0, 255)).unwrap_or(1)),
+        Err(e) => fail(e.to_string()),
     }
 }
 

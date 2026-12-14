@@ -1,0 +1,313 @@
+# checkpoint 0 t=11ms 100x30 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 1 t=11ms 100x30 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 2 t=414ms 100x30 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 3 t=676ms 100x30 cursor=0,0 alt
+|中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         ||
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          |/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        |pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        |size> {|
+|é ä ñ                                             |    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            |    for word in line.split_whitespace() {|
+|~                                                 |        *map.entry(word).or_insert(0) += 1;|
+|~                                                 |    }|
+|~                                                 |    map|
+|~                                                 |}|
+|~                                                 ||
+|~                                                 |fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 |    for (word, n) in map {|
+|~                                                 |        println!("{word}: {n}");|
+|~                                                 |    }|
+|~                                                 |}|
+|~                                                 ||
+|~                                                 |fn main() {|
+|~                                                 |    let text = "the quick brown fox jumps over th|
+|~                                                 |e lazy dog the end";|
+|~                                                 |    let map = count_words(text);|
+|~                                                 |    print_all(&map);|
+|~                                                 |    let total: usize = map.values().sum();|
+|~                                                 |    println!("total = {total}");|
+|~                                                 |}|
+|~                                                 |// feature work|
+|wide.txt                                           sample.rs|
+|"wide.txt" 8L, 297B|
+@ 0: 50-50 inverse
+@ 1: 50-50 inverse
+@ 2: 50-50 inverse
+@ 3: 50-50 inverse
+@ 4: 50-50 inverse
+@ 5: 50-50 inverse
+@ 6: 50-50 inverse
+@ 7: 50-50 inverse
+@ 8: 0-49 fg=12; 50-50 inverse
+@ 9: 0-49 fg=12; 50-50 inverse
+@ 10: 0-49 fg=12; 50-50 inverse
+@ 11: 0-49 fg=12; 50-50 inverse
+@ 12: 0-49 fg=12; 50-50 inverse
+@ 13: 0-49 fg=12; 50-50 inverse
+@ 14: 0-49 fg=12; 50-50 inverse
+@ 15: 0-49 fg=12; 50-50 inverse
+@ 16: 0-49 fg=12; 50-50 inverse
+@ 17: 0-49 fg=12; 50-50 inverse
+@ 18: 0-49 fg=12; 50-50 inverse
+@ 19: 0-49 fg=12; 50-50 inverse
+@ 20: 0-49 fg=12; 50-50 inverse
+@ 21: 0-49 fg=12; 50-50 inverse
+@ 22: 0-49 fg=12; 50-50 inverse
+@ 23: 0-49 fg=12; 50-50 inverse
+@ 24: 0-49 fg=12; 50-50 inverse
+@ 25: 0-49 fg=12; 50-50 inverse
+@ 26: 0-49 fg=12; 50-50 inverse
+@ 27: 0-49 fg=12; 50-50 inverse
+@ 28: 0-50 bold inverse; 51-99 inverse
+
+# checkpoint 4 t=936ms 100x30 cursor=51,0 alt
+|中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         ||
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          |/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        |pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        |size> {|
+|é ä ñ                                             |    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            |    for word in line.split_whitespace() {|
+|~                                                 |        *map.entry(word).or_insert(0) += 1;|
+|~                                                 |    }|
+|~                                                 |    map|
+|~                                                 |}|
+|~                                                 ||
+|~                                                 |fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 |    for (word, n) in map {|
+|~                                                 |        println!("{word}: {n}");|
+|~                                                 |    }|
+|~                                                 |}|
+|~                                                 ||
+|~                                                 |fn main() {|
+|~                                                 |    let text = "the quick brown fox jumps over th|
+|~                                                 |e lazy dog the end";|
+|~                                                 |    let map = count_words(text);|
+|~                                                 |    print_all(&map);|
+|~                                                 |    let total: usize = map.values().sum();|
+|~                                                 |    println!("total = {total}");|
+|~                                                 |}|
+|~                                                 |// feature work|
+|wide.txt                                           sample.rs|
+|"wide.txt" 8L, 297B|
+@ 0: 50-50 inverse
+@ 1: 50-50 inverse
+@ 2: 50-50 inverse
+@ 3: 50-50 inverse
+@ 4: 50-50 inverse
+@ 5: 50-50 inverse
+@ 6: 50-50 inverse
+@ 7: 50-50 inverse
+@ 8: 0-49 fg=12; 50-50 inverse
+@ 9: 0-49 fg=12; 50-50 inverse
+@ 10: 0-49 fg=12; 50-50 inverse
+@ 11: 0-49 fg=12; 50-50 inverse
+@ 12: 0-49 fg=12; 50-50 inverse
+@ 13: 0-49 fg=12; 50-50 inverse
+@ 14: 0-49 fg=12; 50-50 inverse
+@ 15: 0-49 fg=12; 50-50 inverse
+@ 16: 0-49 fg=12; 50-50 inverse
+@ 17: 0-49 fg=12; 50-50 inverse
+@ 18: 0-49 fg=12; 50-50 inverse
+@ 19: 0-49 fg=12; 50-50 inverse
+@ 20: 0-49 fg=12; 50-50 inverse
+@ 21: 0-49 fg=12; 50-50 inverse
+@ 22: 0-49 fg=12; 50-50 inverse
+@ 23: 0-49 fg=12; 50-50 inverse
+@ 24: 0-49 fg=12; 50-50 inverse
+@ 25: 0-49 fg=12; 50-50 inverse
+@ 26: 0-49 fg=12; 50-50 inverse
+@ 27: 0-49 fg=12; 50-50 inverse
+@ 28: 0-50 inverse; 51-99 bold inverse
+
+# checkpoint 5 t=1191ms 100x30 cursor=0,0 alt
+|中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         ||
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          |/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        |pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        |size> {|
+|é ä ñ                                             |    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            |    for word in line.split_whitespace() {|
+|~                                                 |        *map.entry(word).or_insert(0) += 1;|
+|~                                                 |    }|
+|~                                                 |    map|
+|~                                                 |}|
+|~                                                 ||
+|~                                                 |fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 |    for (word, n) in map {|
+|~                                                 |        println!("{word}: {n}");|
+|~                                                 |    }|
+|~                                                 |}|
+|~                                                 ||
+|~                                                 |fn main() {|
+|~                                                 |    let text = "the quick brown fox jumps over th|
+|~                                                 |e lazy dog the end";|
+|~                                                 |    let map = count_words(text);|
+|~                                                 |    print_all(&map);|
+|~                                                 |    let total: usize = map.values().sum();|
+|~                                                 |    println!("total = {total}");|
+|~                                                 |}|
+|~                                                 |// feature work|
+|wide.txt                                           sample.rs|
+|"wide.txt" 8L, 297B|
+@ 0: 50-50 inverse
+@ 1: 50-50 inverse
+@ 2: 50-50 inverse
+@ 3: 50-50 inverse
+@ 4: 50-50 inverse
+@ 5: 50-50 inverse
+@ 6: 50-50 inverse
+@ 7: 50-50 inverse
+@ 8: 0-49 fg=12; 50-50 inverse
+@ 9: 0-49 fg=12; 50-50 inverse
+@ 10: 0-49 fg=12; 50-50 inverse
+@ 11: 0-49 fg=12; 50-50 inverse
+@ 12: 0-49 fg=12; 50-50 inverse
+@ 13: 0-49 fg=12; 50-50 inverse
+@ 14: 0-49 fg=12; 50-50 inverse
+@ 15: 0-49 fg=12; 50-50 inverse
+@ 16: 0-49 fg=12; 50-50 inverse
+@ 17: 0-49 fg=12; 50-50 inverse
+@ 18: 0-49 fg=12; 50-50 inverse
+@ 19: 0-49 fg=12; 50-50 inverse
+@ 20: 0-49 fg=12; 50-50 inverse
+@ 21: 0-49 fg=12; 50-50 inverse
+@ 22: 0-49 fg=12; 50-50 inverse
+@ 23: 0-49 fg=12; 50-50 inverse
+@ 24: 0-49 fg=12; 50-50 inverse
+@ 25: 0-49 fg=12; 50-50 inverse
+@ 26: 0-49 fg=12; 50-50 inverse
+@ 27: 0-49 fg=12; 50-50 inverse
+@ 28: 0-50 bold inverse; 51-99 inverse
+
+# checkpoint 6 t=1296ms 100x30 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

@@ -1,0 +1,28 @@
+# checkpoint 0 t=19ms 80x24 cursor=0,12
+|On branch main|
+|Changes not staged for commit:|
+|  (use "git add <file>..." to update what will be committed)|
+|  (use "git restore <file>..." to discard changes in working directory)|
+|        modified:   tabs.txt|
+||
+|Untracked files:|
+|  (use "git add <file>..." to include in what will be committed)|
+|        colors.txt|
+|        raw/|
+||
+|no changes added to commit (use "git add" and/or "git commit -a")|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+@ 4: 8-27 fg=1
+@ 8: 8-17 fg=1
+@ 9: 8-11 fg=1

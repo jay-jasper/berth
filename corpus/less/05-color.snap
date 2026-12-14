@@ -1,0 +1,115 @@
+# checkpoint 0 t=422ms 80x24 cursor=16,23 alt
+||
+||
+||
+||
+||
+|color  0   bg|
+|color  1   bg|
+|color  2   bg|
+|color  3   bg|
+|color  4   bg|
+|color  5   bg|
+|color  6   bg|
+|color  7   bg|
+|color  8   bg|
+|color  9   bg|
+|color 10   bg|
+|color 11   bg|
+|color 12   bg|
+|color 13   bg|
+|color 14   bg|
+|color 15   bg|
+|bold underline inverse italic|
+|truecolor orange truecolor bg|
+|colors.txt (END)|
+@ 5: 0-7 fg=0; 9-14 bg=0
+@ 6: 0-7 fg=1; 9-14 bg=1
+@ 7: 0-7 fg=2; 9-14 bg=2
+@ 8: 0-7 fg=3; 9-14 bg=3
+@ 9: 0-7 fg=4; 9-14 bg=4
+@ 10: 0-7 fg=5; 9-14 bg=5
+@ 11: 0-7 fg=6; 9-14 bg=6
+@ 12: 0-7 fg=7; 9-14 bg=7
+@ 13: 0-7 fg=8; 9-14 bg=8
+@ 14: 0-7 fg=9; 9-14 bg=9
+@ 15: 0-7 fg=10; 9-14 bg=10
+@ 16: 0-7 fg=11; 9-14 bg=11
+@ 17: 0-7 fg=12; 9-14 bg=12
+@ 18: 0-7 fg=13; 9-14 bg=13
+@ 19: 0-7 fg=14; 9-14 bg=14
+@ 20: 0-7 fg=15; 9-14 bg=15
+@ 21: 0-3 bold; 15-21 inverse
+@ 22: 0-15 fg=#ff6400; 17-28 bg=#0050a0
+@ 23: 0-15 inverse
+
+# checkpoint 1 t=679ms 80x24 cursor=5,23 alt
+||
+||
+||
+||
+||
+|color  0   bg|
+|color  1   bg|
+|color  2   bg|
+|color  3   bg|
+|color  4   bg|
+|color  5   bg|
+|color  6   bg|
+|color  7   bg|
+|color  8   bg|
+|color  9   bg|
+|color 10   bg|
+|color 11   bg|
+|color 12   bg|
+|color 13   bg|
+|color 14   bg|
+|color 15   bg|
+|bold underline inverse italic|
+|truecolor orange truecolor bg|
+|(END)|
+@ 5: 0-7 fg=0; 9-14 bg=0
+@ 6: 0-7 fg=1; 9-14 bg=1
+@ 7: 0-7 fg=2; 9-14 bg=2
+@ 8: 0-7 fg=3; 9-14 bg=3
+@ 9: 0-7 fg=4; 9-14 bg=4
+@ 10: 0-7 fg=5; 9-14 bg=5
+@ 11: 0-7 fg=6; 9-14 bg=6
+@ 12: 0-7 fg=7; 9-14 bg=7
+@ 13: 0-7 fg=8; 9-14 bg=8
+@ 14: 0-7 fg=9; 9-14 bg=9
+@ 15: 0-7 fg=10; 9-14 bg=10
+@ 16: 0-7 fg=11; 9-14 bg=11
+@ 17: 0-7 fg=12; 9-14 bg=12
+@ 18: 0-7 fg=13; 9-14 bg=13
+@ 19: 0-7 fg=14; 9-14 bg=14
+@ 20: 0-7 fg=15; 9-14 bg=15
+@ 21: 0-3 bold; 15-21 inverse
+@ 22: 0-15 fg=#ff6400; 17-28 bg=#0050a0
+@ 23: 0-4 inverse
+
+# checkpoint 2 t=680ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

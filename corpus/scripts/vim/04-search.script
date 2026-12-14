@@ -1,0 +1,16 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N long.txt
+until-quiet 400
+send /line 042\r
+until-quiet 250
+send n
+until-quiet 250
+send N
+until-quiet 250
+send :set hlsearch\r
+until-quiet 250
+send /line 1\r
+until-quiet 250
+send :qa!\r
+until-quiet 250

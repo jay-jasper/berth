@@ -1,0 +1,16 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N sample.rs
+until-quiet 400
+send :syntax on\r
+until-quiet 250
+send :set termguicolors\r
+until-quiet 250
+send :colorscheme desert\r
+until-quiet 250
+send :set cursorline\r
+until-quiet 250
+send 5j
+until-quiet 250
+send :qa!\r
+until-quiet 250

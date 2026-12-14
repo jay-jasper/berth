@@ -1,0 +1,4 @@
+#! app: git
+#! size: 80x24
+#! cmd: git -c color.status=always status
+until-quiet 400

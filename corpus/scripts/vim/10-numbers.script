@@ -1,0 +1,14 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N long.txt
+until-quiet 400
+send :set number\r
+until-quiet 250
+send :set relativenumber\r
+until-quiet 250
+send 20j
+until-quiet 250
+send :set nonumber norelativenumber\r
+until-quiet 250
+send :qa!\r
+until-quiet 250

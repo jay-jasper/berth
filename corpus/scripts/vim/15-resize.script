@@ -1,0 +1,14 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N long.txt
+until-quiet 400
+send 20j
+until-quiet 250
+resize 60 15
+until-quiet 250
+resize 120 40
+until-quiet 250
+send \x0c
+until-quiet 250
+send :qa!\r
+until-quiet 250

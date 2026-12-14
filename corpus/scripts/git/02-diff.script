@@ -1,0 +1,4 @@
+#! app: git
+#! size: 80x24
+#! cmd: git --no-pager diff --color=always HEAD~2
+until-quiet 400

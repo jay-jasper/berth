@@ -1,0 +1,33 @@
+# checkpoint 0 t=12ms 80x24 cursor=0,9
+|bold faint italic under blink|
+|inverse hidden strike overline|
+|curly double under-color|
+|30 31 32 33 34 35 36 37|
+|90 91 92 93 94 95 96 97|
+||
+|orange256  green-bg|
+|rgb-semicolon rgb-colon|
+|combined plain|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+@ 0: 0-3 bold
+@ 1: 0-6 inverse
+@ 3: 0-1 fg=0; 3-4 fg=1; 6-7 fg=2; 9-10 fg=3; 12-13 fg=4; 15-16 fg=5; 18-19 fg=6; 21-22 fg=7
+@ 4: 0-1 fg=8; 3-4 fg=9; 6-7 fg=10; 9-10 fg=11; 12-13 fg=12; 15-16 fg=13; 18-19 fg=14; 21-22 fg=15
+@ 5: 0-1 bg=0; 2-3 bg=1; 4-5 bg=2; 6-7 bg=3; 8-9 bg=4; 10-11 bg=5; 12-13 bg=6; 14-15 bg=7
+@ 6: 0-8 fg=208; 10-19 bg=22
+@ 7: 0-12 fg=#0ac878; 14-22 fg=#c83232
+@ 8: 0-7 fg=1 bg=4 bold

@@ -1,0 +1,10 @@
+#! app: nvim
+#! size: 80x24
+#! cmd: nvim -u NONE -i NONE -n
+until-quiet 400
+send ihello world\r    second line\e
+until-quiet 250
+send osome more text\e
+until-quiet 250
+send :qa!\r
+until-quiet 250
