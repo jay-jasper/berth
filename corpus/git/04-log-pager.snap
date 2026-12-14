@@ -1,4 +1,4 @@
-# checkpoint 0 t=429ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
+# checkpoint 0 t=443ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
 |commit facfe8f620a5c9428b0691cd719e9781f5440a40 (HEAD -> main)|
 |Author: Corpus <corpus@example.invalid>|
 |Date:   Mon Jan 5 12:00:00 2026 +0000|
@@ -42,7 +42,7 @@
 @ 21: 0-53 fg=1
 @ 22: 0-53 fg=1
 
-# checkpoint 1 t=704ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
+# checkpoint 1 t=698ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
 |-line 013: the quick brown fox jumps over the lazy dog|
 |-line 014: the quick brown fox jumps over the lazy dog|
 |-line 015: the quick brown fox jumps over the lazy dog|
@@ -91,7 +91,7 @@
 @ 21: 0-53 fg=1
 @ 22: 0-53 fg=1
 
-# checkpoint 2 t=955ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
+# checkpoint 2 t=951ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
 |-line 036: the quick brown fox jumps over the lazy dog|
 |-line 037: the quick brown fox jumps over the lazy dog|
 |-line 038: the quick brown fox jumps over the lazy dog|
@@ -140,7 +140,7 @@
 @ 21: 0-53 fg=1
 @ 22: 0-53 fg=1
 
-# checkpoint 3 t=955ms 80x24 cursor=0,0
+# checkpoint 3 t=951ms 80x24 cursor=0,0
 ||
 ||
 ||

@@ -1,4 +1,4 @@
-# checkpoint 0 t=431ms 80x24 cursor=0,3
+# checkpoint 0 t=427ms 80x24 cursor=0,3
 |bold faint italic under blink|
 |inverse hidden strike overline|
 |curly double under-color|
@@ -27,7 +27,7 @@
 @ 1: 0-6 inverse; 8-13 hidden; 15-20 strike; 22-29 overline
 @ 2: 0-4 ul=curly; 6-11 ul=double; 13-23 ulc=196
 
-# checkpoint 1 t=695ms 80x24 cursor=0,6
+# checkpoint 1 t=684ms 80x24 cursor=0,6
 |bold faint italic under blink|
 |inverse hidden strike overline|
 |curly double under-color|
@@ -59,7 +59,7 @@
 @ 4: 0-1 fg=8; 3-4 fg=9; 6-7 fg=10; 9-10 fg=11; 12-13 fg=12; 15-16 fg=13; 18-19 fg=14; 21-22 fg=15
 @ 5: 0-1 bg=0; 2-3 bg=1; 4-5 bg=2; 6-7 bg=3; 8-9 bg=4; 10-11 bg=5; 12-13 bg=6; 14-15 bg=7
 
-# checkpoint 2 t=948ms 80x24 cursor=0,8
+# checkpoint 2 t=941ms 80x24 cursor=0,8
 |bold faint italic under blink|
 |inverse hidden strike overline|
 |curly double under-color|
@@ -93,7 +93,7 @@
 @ 6: 0-8 fg=208; 10-19 bg=22
 @ 7: 0-12 fg=#0ac878; 14-22 fg=#c83232
 
-# checkpoint 3 t=948ms 80x24 cursor=0,10
+# checkpoint 3 t=942ms 80x24 cursor=0,10
 |bold faint italic under blink|
 |inverse hidden strike overline|
 |curly double under-color|

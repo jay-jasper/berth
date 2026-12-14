@@ -1,4 +1,4 @@
-# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,33 @@
 ||
 ||
 
-# checkpoint 2 t=535ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 2 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=523ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -75,9 +101,32 @@
 |    print_all(&map);|
 |sample.rs                                                     1,1            Top|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-55 fg=#e0e2ea bg=#14161b; 56-79 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-79 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-79 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-79 bg=#14161b
 
-# checkpoint 3 t=791ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=777ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -102,10 +151,32 @@
 |    print_all(&map);|
 |sample.rs                                                     3,0-1          Top|
 |-- VISUAL LINE --                                                    1|
-@ 22: 0-79 inverse
-@ 23: 0-16 fg=10
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-55 fg=#e0e2ea bg=#14161b; 56-79 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-79 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-79 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-16 fg=#b3f6c0 bg=#14161b; 17-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 4 t=1045ms 80x24 cursor=0,4 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=1035ms 80x24 cursor=0,4 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -130,13 +201,32 @@
 |    print_all(&map);|
 |sample.rs                                                     5,1            Top|
 |-- VISUAL LINE --                                                    3|
-@ 2: 0-0 fg=0 bg=15
-@ 3: 0-26 fg=0 bg=15
-@ 4: 1-55 fg=0 bg=15
-@ 22: 0-79 inverse
-@ 23: 0-16 fg=10
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-0 fg=#e0e2ea bg=#4f5258; 1-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#4f5258; 27-79 bg=#14161b
+@ 4: 0-0 fg=#e0e2ea bg=#14161b; 1-55 fg=#e0e2ea bg=#4f5258; 56-79 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-79 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-79 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-16 fg=#b3f6c0 bg=#14161b; 17-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 5 t=1313ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1302ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 |    let mut map = HashMap::new();|
@@ -161,9 +251,32 @@
 |}|
 |sample.rs [+]                                                 3,1            Top|
 |3 fewer lines|
-@ 22: 0-79 inverse
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 3: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 4: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 5: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 6: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 7: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 8: 0-79 bg=#14161b
+@ 9: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 10: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 11: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 12: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 13: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-79 bg=#14161b
+@ 15: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 16: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 17: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 18: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 19: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-12 fg=#e0e2ea bg=#14161b; 13-79 bg=#14161b
 
-# checkpoint 6 t=1574ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1557ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -188,9 +301,32 @@
 |    print_all(&map);|
 |sample.rs                                                     3,0-1          Top|
 |3 more lines; before #1  0 seconds ago|
-@ 22: 0-79 inverse
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-55 fg=#e0e2ea bg=#14161b; 56-79 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-79 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-79 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-37 fg=#e0e2ea bg=#14161b; 38-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 7 t=1576ms 80x24 cursor=0,23 alt
+# checkpoint 8 t=1562ms 80x24 cursor=0,23 alt
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -215,9 +351,32 @@
 |    print_all(&map);|
 |sample.rs                                                     3,0-1          Top|
 |:qa!|
-@ 22: 0-79 inverse
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-55 fg=#e0e2ea bg=#14161b; 56-79 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-79 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-79 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 8 t=1576ms 80x24 cursor=0,0
+# checkpoint 9 t=1562ms 80x24 cursor=0,0
 ||
 ||
 ||

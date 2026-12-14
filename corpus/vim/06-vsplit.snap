@@ -1,36 +1,4 @@
-# checkpoint 0 t=12ms 100x30 cursor=1,1 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
-||
-|▽|
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-|"sample.rs" 26L, 636B|
-
-# checkpoint 1 t=12ms 100x30 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 0 t=13ms 100x30 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -62,7 +30,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=12ms 100x30 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 1 t=13ms 100x30 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -94,7 +62,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=422ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 2 t=13ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -129,7 +97,847 @@
 @ 27: 0-99 fg=12
 @ 28: 0-99 fg=12
 
-# checkpoint 4 t=678ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 3 t=13ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 4 t=13ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 5 t=13ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 6 t=13ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 7 t=13ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 8 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 9 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 10 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 11 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 12 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 13 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 14 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 15 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 16 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 17 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 18 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 19 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 20 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 21 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 22 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 23 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 24 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 25 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 26 t=14ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|~|
+|"sample.rs" 26L, 636B|
+@ 26: 0-99 fg=12
+@ 27: 0-99 fg=12
+@ 28: 0-99 fg=12
+
+# checkpoint 27 t=692ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         ||
@@ -190,7 +998,7 @@
 @ 27: 0-49 fg=12; 50-50 inverse
 @ 28: 0-50 bold inverse; 51-99 inverse
 
-# checkpoint 5 t=929ms 100x30 cursor=51,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 28 t=948ms 100x30 cursor=51,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         ||
@@ -251,7 +1059,7 @@
 @ 27: 0-49 fg=12; 50-50 inverse
 @ 28: 0-50 inverse; 51-99 bold inverse
 
-# checkpoint 6 t=1182ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 29 t=1222ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         ||
@@ -312,7 +1120,7 @@
 @ 27: 0-49 fg=12; 50-50 inverse
 @ 28: 0-50 bold inverse; 51-99 inverse
 
-# checkpoint 7 t=1285ms 100x30 cursor=0,0
+# checkpoint 30 t=1223ms 100x30 cursor=0,0
 ||
 ||
 ||

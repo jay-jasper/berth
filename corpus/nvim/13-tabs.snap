@@ -1,4 +1,4 @@
-# checkpoint 0 t=18ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=32ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=44ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,59 @@
 ||
 ||
 
-# checkpoint 2 t=533ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 2 t=46ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=46ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=521ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -75,9 +127,32 @@
 |    print_all(&map);|
 |sample.rs                                                     1,1            Top|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-55 fg=#e0e2ea bg=#14161b; 56-79 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-79 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-79 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-79 bg=#14161b
 
-# checkpoint 3 t=806ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=780ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -102,10 +177,32 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:tabnew long.txt|
-@ 0: 0-10 bold ul=single; 21-79 bold ul=single
-@ 22: 0-79 inverse
+@ 0: 0-10 fg=#c4c6cd bg=#2c2e33; 11-20 fg=#e0e2ea bg=#14161b bold; 21-79 fg=#c4c6cd bg=#2c2e33
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-79 bg=#14161b
 
-# checkpoint 4 t=1060ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1049ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt  wide.txt                                                 X|
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
@@ -130,10 +227,32 @@
 |~|
 |wide.txt                                                      1,1            All|
 |:tabnew wide.txt|
-@ 0: 0-20 bold ul=single; 31-79 bold ul=single
-@ 22: 0-79 inverse
+@ 0: 0-20 fg=#c4c6cd bg=#2c2e33; 21-30 fg=#e0e2ea bg=#14161b bold; 31-79 fg=#c4c6cd bg=#2c2e33
+@ 1: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 2: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 3: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 4: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 5: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 6: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 7: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 8: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-79 bg=#14161b
 
-# checkpoint 5 t=1319ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1311ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt  wide.txt                                                 X|
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
@@ -158,10 +277,32 @@
 |    let map = count_words(text);|
 |sample.rs                                                     1,1            Top|
 |:tabnew wide.txt|
-@ 0: 11-79 bold ul=single
-@ 22: 0-79 inverse
+@ 0: 0-10 fg=#e0e2ea bg=#14161b bold; 11-79 fg=#c4c6cd bg=#2c2e33
+@ 1: 0-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 2: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 3: 0-79 bg=#14161b
+@ 4: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 5: 0-55 fg=#e0e2ea bg=#14161b; 56-79 bg=#14161b
+@ 6: 0-32 fg=#e0e2ea bg=#14161b; 33-79 bg=#14161b
+@ 7: 0-40 fg=#e0e2ea bg=#14161b; 41-79 bg=#14161b
+@ 8: 0-42 fg=#e0e2ea bg=#14161b; 43-79 bg=#14161b
+@ 9: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 10: 0-6 fg=#e0e2ea bg=#14161b; 7-79 bg=#14161b
+@ 11: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-79 bg=#14161b
+@ 13: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 14: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 15: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 16: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 17: 0-0 fg=#e0e2ea bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-79 bg=#14161b
+@ 19: 0-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
+@ 20: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 21: 0-31 fg=#e0e2ea bg=#14161b; 32-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 6 t=1576ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1586ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt  wide.txt                                                 X|
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
@@ -186,10 +327,32 @@
 |~|
 |wide.txt                                                      1,1            All|
 |:tabnew wide.txt|
-@ 0: 0-20 bold ul=single; 31-79 bold ul=single
-@ 22: 0-79 inverse
+@ 0: 0-20 fg=#c4c6cd bg=#2c2e33; 21-30 fg=#e0e2ea bg=#14161b bold; 31-79 fg=#c4c6cd bg=#2c2e33
+@ 1: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 2: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 3: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 4: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 5: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 6: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 7: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 8: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 7 t=1842ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 9 t=1852ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -214,10 +377,32 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:tabclose|
-@ 0: 0-10 bold ul=single; 21-79 bold ul=single
-@ 22: 0-79 inverse
+@ 0: 0-10 fg=#c4c6cd bg=#2c2e33; 11-20 fg=#e0e2ea bg=#14161b bold; 21-79 fg=#c4c6cd bg=#2c2e33
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-8 fg=#e0e2ea bg=#14161b; 9-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 8 t=1844ms 80x24 cursor=0,23 alt
+# checkpoint 10 t=1854ms 80x24 cursor=0,23 alt
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -242,10 +427,32 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:qa!|
-@ 0: 0-10 bold ul=single; 21-79 bold ul=single
-@ 22: 0-79 inverse
+@ 0: 0-10 fg=#c4c6cd bg=#2c2e33; 11-20 fg=#e0e2ea bg=#14161b bold; 21-79 fg=#c4c6cd bg=#2c2e33
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 9 t=1844ms 80x24 cursor=0,0
+# checkpoint 11 t=1854ms 80x24 cursor=0,0
 ||
 ||
 ||

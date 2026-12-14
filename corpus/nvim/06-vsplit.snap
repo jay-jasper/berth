@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=18ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -30,7 +30,7 @@
 ||
 ||
 
-# checkpoint 1 t=34ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=33ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -62,7 +62,39 @@
 ||
 ||
 
-# checkpoint 2 t=521ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 2 t=34ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=519ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -93,9 +125,38 @@
 |~|
 |sample.rs                                                                         1,1            All|
 ||
-@ 28: 0-99 inverse
+@ 0: 0-38 fg=#e0e2ea bg=#14161b; 39-99 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-99 bg=#14161b
+@ 2: 0-99 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-99 bg=#14161b
+@ 4: 0-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 5: 0-32 fg=#e0e2ea bg=#14161b; 33-99 bg=#14161b
+@ 6: 0-40 fg=#e0e2ea bg=#14161b; 41-99 bg=#14161b
+@ 7: 0-42 fg=#e0e2ea bg=#14161b; 43-99 bg=#14161b
+@ 8: 0-4 fg=#e0e2ea bg=#14161b; 5-99 bg=#14161b
+@ 9: 0-6 fg=#e0e2ea bg=#14161b; 7-99 bg=#14161b
+@ 10: 0-0 fg=#e0e2ea bg=#14161b; 1-99 bg=#14161b
+@ 11: 0-99 bg=#14161b
+@ 12: 0-41 fg=#e0e2ea bg=#14161b; 42-99 bg=#14161b
+@ 13: 0-25 fg=#e0e2ea bg=#14161b; 26-99 bg=#14161b
+@ 14: 0-31 fg=#e0e2ea bg=#14161b; 32-99 bg=#14161b
+@ 15: 0-4 fg=#e0e2ea bg=#14161b; 5-99 bg=#14161b
+@ 16: 0-0 fg=#e0e2ea bg=#14161b; 1-99 bg=#14161b
+@ 17: 0-99 bg=#14161b
+@ 18: 0-10 fg=#e0e2ea bg=#14161b; 11-99 bg=#14161b
+@ 19: 0-68 fg=#e0e2ea bg=#14161b; 69-99 bg=#14161b
+@ 20: 0-31 fg=#e0e2ea bg=#14161b; 32-99 bg=#14161b
+@ 21: 0-19 fg=#e0e2ea bg=#14161b; 20-99 bg=#14161b
+@ 22: 0-41 fg=#e0e2ea bg=#14161b; 42-99 bg=#14161b
+@ 23: 0-31 fg=#e0e2ea bg=#14161b; 32-99 bg=#14161b
+@ 24: 0-0 fg=#e0e2ea bg=#14161b; 1-99 bg=#14161b
+@ 25: 0-14 fg=#e0e2ea bg=#14161b; 15-99 bg=#14161b
+@ 26: 0-0 fg=#4f5258 bg=#14161b; 1-99 bg=#14161b
+@ 27: 0-0 fg=#4f5258 bg=#14161b; 1-99 bg=#14161b
+@ 28: 0-99 fg=#e0e2ea bg=#4f5258
+@ 29: 0-99 bg=#14161b
 
-# checkpoint 3 t=783ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=776ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -126,9 +187,38 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:vsplit wide.txt|
-@ 28: 0-50 inverse; 51-99 bold ul=single
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-89 fg=#e0e2ea bg=#14161b; 90-99 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-49 bg=#14161b; 50-80 fg=#e0e2ea bg=#14161b; 81-99 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-49 bg=#14161b; 50-77 fg=#e0e2ea bg=#14161b; 78-99 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-99 fg=#e0e2ea bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-49 bg=#14161b; 50-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-83 fg=#e0e2ea bg=#14161b; 84-99 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-93 fg=#e0e2ea bg=#14161b; 94-99 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-76 fg=#e0e2ea bg=#14161b; 77-99 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-61 fg=#e0e2ea bg=#14161b; 62-99 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-99 fg=#e0e2ea bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 22: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 23: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 24: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 25: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 26: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 27: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-65 fg=#e0e2ea bg=#14161b; 66-99 bg=#14161b
+@ 28: 0-50 fg=#e0e2ea bg=#4f5258; 51-99 fg=#c4c6cd bg=#2c2e33
+@ 29: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-99 bg=#14161b
 
-# checkpoint 4 t=1052ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=1031ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -159,9 +249,38 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:vsplit wide.txt|
-@ 28: 0-50 bold ul=single; 51-99 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-89 fg=#e0e2ea bg=#14161b; 90-99 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-49 bg=#14161b; 50-80 fg=#e0e2ea bg=#14161b; 81-99 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-49 bg=#14161b; 50-77 fg=#e0e2ea bg=#14161b; 78-99 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-99 fg=#e0e2ea bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-49 bg=#14161b; 50-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-83 fg=#e0e2ea bg=#14161b; 84-99 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-93 fg=#e0e2ea bg=#14161b; 94-99 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-76 fg=#e0e2ea bg=#14161b; 77-99 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-61 fg=#e0e2ea bg=#14161b; 62-99 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-99 fg=#e0e2ea bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 22: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 23: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 24: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 25: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 26: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 27: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-65 fg=#e0e2ea bg=#14161b; 66-99 bg=#14161b
+@ 28: 0-50 fg=#c4c6cd bg=#2c2e33; 51-99 fg=#e0e2ea bg=#4f5258
+@ 29: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-88 bg=#14161b; 89-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
 
-# checkpoint 5 t=1321ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1283ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -192,9 +311,38 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:vsplit wide.txt|
-@ 28: 0-50 inverse; 51-99 bold ul=single
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-89 fg=#e0e2ea bg=#14161b; 90-99 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-49 bg=#14161b; 50-80 fg=#e0e2ea bg=#14161b; 81-99 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-49 bg=#14161b; 50-77 fg=#e0e2ea bg=#14161b; 78-99 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-99 fg=#e0e2ea bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-49 bg=#14161b; 50-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-83 fg=#e0e2ea bg=#14161b; 84-99 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-93 fg=#e0e2ea bg=#14161b; 94-99 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-76 fg=#e0e2ea bg=#14161b; 77-99 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-61 fg=#e0e2ea bg=#14161b; 62-99 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-99 fg=#e0e2ea bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 22: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 23: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 24: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 25: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 26: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 27: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-65 fg=#e0e2ea bg=#14161b; 66-99 bg=#14161b
+@ 28: 0-50 fg=#e0e2ea bg=#4f5258; 51-99 fg=#c4c6cd bg=#2c2e33
+@ 29: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-88 bg=#14161b; 89-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
 
-# checkpoint 6 t=1322ms 100x30 cursor=0,29 alt
+# checkpoint 7 t=1289ms 100x30 cursor=0,29 alt
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -225,9 +373,38 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:qa!|
-@ 28: 0-50 inverse; 51-99 bold ul=single
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-89 fg=#e0e2ea bg=#14161b; 90-99 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-49 bg=#14161b; 50-80 fg=#e0e2ea bg=#14161b; 81-99 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-49 bg=#14161b; 50-77 fg=#e0e2ea bg=#14161b; 78-99 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-49 bg=#14161b; 50-99 fg=#e0e2ea bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-49 bg=#14161b; 50-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-83 fg=#e0e2ea bg=#14161b; 84-99 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-93 fg=#e0e2ea bg=#14161b; 94-99 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-57 fg=#e0e2ea bg=#14161b; 58-99 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-76 fg=#e0e2ea bg=#14161b; 77-99 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-58 bg=#14161b; 59-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-55 fg=#e0e2ea bg=#14161b; 56-99 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-99 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-61 fg=#e0e2ea bg=#14161b; 62-99 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-99 fg=#e0e2ea bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 22: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 23: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-70 fg=#e0e2ea bg=#14161b; 71-99 bg=#14161b
+@ 24: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-92 fg=#e0e2ea bg=#14161b; 93-99 bg=#14161b
+@ 25: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-50 fg=#e0e2ea bg=#14161b; 51-54 bg=#14161b; 55-82 fg=#e0e2ea bg=#14161b; 83-99 bg=#14161b
+@ 26: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-51 fg=#e0e2ea bg=#14161b; 52-99 bg=#14161b
+@ 27: 0-0 fg=#4f5258 bg=#14161b; 1-49 bg=#14161b; 50-65 fg=#e0e2ea bg=#14161b; 66-99 bg=#14161b
+@ 28: 0-50 fg=#e0e2ea bg=#4f5258; 51-99 fg=#c4c6cd bg=#2c2e33
+@ 29: 0-3 fg=#e0e2ea bg=#14161b; 4-88 bg=#14161b; 89-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
 
-# checkpoint 7 t=1322ms 100x30 cursor=0,0
+# checkpoint 8 t=1289ms 100x30 cursor=0,0
 ||
 ||
 ||

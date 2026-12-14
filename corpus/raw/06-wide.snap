@@ -1,4 +1,4 @@
-# checkpoint 0 t=437ms 80x24 cursor=0,3
+# checkpoint 0 t=432ms 80x24 cursor=0,3
 |中文测试 abc|
 |🙂🚀🎉 emoji|
 |é ä combining|
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=692ms 80x24 cursor=0,6
+# checkpoint 1 t=689ms 80x24 cursor=0,6
 |中文测试 abc|
 |🙂🚀🎉 emoji|
 |é ä combining|
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=954ms 80x24 cursor=0,8
+# checkpoint 2 t=941ms 80x24 cursor=0,8
 |中文测试 abc|
 |🙂🚀🎉 emoji|
 |é ä combining|
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=955ms 80x24 cursor=0,9
+# checkpoint 3 t=941ms 80x24 cursor=0,9
 |中文测试 abc|
 |🙂🚀🎉 emoji|
 |é ä combining|
