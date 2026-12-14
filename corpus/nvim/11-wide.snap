@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,59 @@
 ||
 ||
 
-# checkpoint 2 t=517ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 2 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=536ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -75,9 +127,32 @@
 |~|
 |wide.txt                                                      1,1            All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-79 bg=#14161b
 
-# checkpoint 3 t=782ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=797ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -102,9 +177,32 @@
 |~|
 |wide.txt                                                      2,1            All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 4 t=1042ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1064ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -129,9 +227,32 @@
 |~|
 |wide.txt                                                      2,43-29        All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 5 t=1311ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1324ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -156,9 +277,32 @@
 |~|
 |wide.txt                                                      2,1            All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 6 t=1563ms 80x24 cursor=6,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1579ms 80x24 cursor=6,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -183,9 +327,32 @@
 |~|
 |wide.txt                                                      2,10-7         All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 7 t=1819ms 80x24 cursor=8,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 9 t=1843ms 80x24 cursor=8,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -210,9 +377,32 @@
 |~|
 |wide.txt                                                      2,13-9         All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 8 t=2133ms 80x24 cursor=37,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 10 t=2168ms 80x24 cursor=37,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。 追加文字|
 |한국어 텍스트 예시입니다.|
@@ -237,9 +427,32 @@
 |~|
 |wide.txt [+]                                                  2,56-38        All|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-30 bg=#14161b; 31-38 fg=#e0e2ea bg=#14161b; 39-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 9 t=2397ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 11 t=2425ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -264,9 +477,32 @@
 |~|
 |wide.txt                                                      2,43-29        All|
 |1 change; before #1  0 seconds ago|
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-33 fg=#e0e2ea bg=#14161b; 34-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 10 t=2399ms 80x24 cursor=0,23 alt
+# checkpoint 12 t=2430ms 80x24 cursor=0,23 alt
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -291,9 +527,32 @@
 |~|
 |wide.txt                                                      2,43-29        All|
 |:qa!|
-@ 22: 0-79 inverse
+@ 0: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 1: 0-29 fg=#e0e2ea bg=#14161b; 30-79 bg=#14161b
+@ 2: 0-24 fg=#e0e2ea bg=#14161b; 25-79 bg=#14161b
+@ 3: 0-23 fg=#e0e2ea bg=#14161b; 24-79 bg=#14161b
+@ 4: 0-25 fg=#e0e2ea bg=#14161b; 26-79 bg=#14161b
+@ 5: 0-41 fg=#e0e2ea bg=#14161b; 42-79 bg=#14161b
+@ 6: 0-4 fg=#e0e2ea bg=#14161b; 5-79 bg=#14161b
+@ 7: 0-21 fg=#e0e2ea bg=#14161b; 22-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-69 fg=#e0e2ea bg=#14161b; 70-79 bg=#14161b
 
-# checkpoint 11 t=2399ms 80x24 cursor=0,0
+# checkpoint 13 t=2430ms 80x24 cursor=0,0
 ||
 ||
 ||

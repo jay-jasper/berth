@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=33ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,59 @@
 ||
 ||
 
-# checkpoint 2 t=542ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 2 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=531ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -75,19 +127,32 @@
 |~|
 |[No Name]                                                     0,0-1          All|
 ||
-@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
-@ 4: 37-38 fg=14; 39-42 fg=10
-@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
-@ 7: 34-45 fg=10
-@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
-@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
-@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
-@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
-@ 17: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
-@ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
-@ 22: 0-79 inverse
+@ 0: 0-79 bg=#14161b
+@ 1: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 2: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 3: 0-36 fg=#4f5258 bg=#14161b; 37-37 fg=#8cf8f7 bg=#14161b; 38-38 fg=#e0e2ea bg=#14161b; 39-39 fg=#b3f6c0 bg=#14161b; 40-40 fg=#e0e2ea bg=#14161b; 41-42 fg=#b3f6c0 bg=#14161b; 43-79 bg=#14161b
+@ 4: 0-36 fg=#4f5258 bg=#14161b; 37-38 fg=#8cf8f7 bg=#14161b; 39-42 fg=#b3f6c0 bg=#14161b; 43-79 bg=#14161b
+@ 5: 0-36 fg=#4f5258 bg=#14161b; 37-38 fg=#8cf8f7 bg=#14161b; 39-39 fg=#e0e2ea bg=#14161b; 40-40 fg=#b3f6c0 bg=#14161b; 41-41 fg=#e0e2ea bg=#14161b; 42-42 fg=#b3f6c0 bg=#14161b; 43-79 bg=#14161b
+@ 6: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 7: 0-33 fg=#4f5258 bg=#14161b; 34-45 fg=#b3f6c0 bg=#14161b; 46-79 bg=#14161b
+@ 8: 0-61 fg=#4f5258 bg=#14161b; 62-79 bg=#14161b
+@ 9: 0-17 fg=#4f5258 bg=#14161b; 18-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 10: 0-27 fg=#4f5258 bg=#14161b; 28-50 fg=#e0e2ea bg=#14161b; 51-79 bg=#14161b
+@ 11: 0-61 fg=#4f5258 bg=#14161b; 62-79 bg=#14161b
+@ 12: 0-17 fg=#4f5258 bg=#14161b; 18-23 fg=#e0e2ea bg=#14161b; 24-24 fg=#8cf8f7 bg=#14161b; 25-33 fg=#a6dbff bg=#14161b; 34-40 fg=#8cf8f7 bg=#14161b; 41-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 13: 0-17 fg=#4f5258 bg=#14161b; 18-23 fg=#e0e2ea bg=#14161b; 24-24 fg=#8cf8f7 bg=#14161b; 25-35 fg=#a6dbff bg=#14161b; 36-42 fg=#8cf8f7 bg=#14161b; 43-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 14: 0-17 fg=#4f5258 bg=#14161b; 18-23 fg=#e0e2ea bg=#14161b; 24-24 fg=#8cf8f7 bg=#14161b; 25-25 fg=#a6dbff bg=#14161b; 26-32 fg=#8cf8f7 bg=#14161b; 33-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 15: 0-17 fg=#4f5258 bg=#14161b; 18-23 fg=#e0e2ea bg=#14161b; 24-24 fg=#8cf8f7 bg=#14161b; 25-28 fg=#a6dbff bg=#14161b; 29-35 fg=#8cf8f7 bg=#14161b; 36-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 16: 0-61 fg=#4f5258 bg=#14161b; 62-79 bg=#14161b
+@ 17: 0-17 fg=#4f5258 bg=#14161b; 18-23 fg=#e0e2ea bg=#14161b; 24-24 fg=#8cf8f7 bg=#14161b; 25-33 fg=#a6dbff bg=#14161b; 34-40 fg=#8cf8f7 bg=#14161b; 41-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 18: 0-61 fg=#4f5258 bg=#14161b; 62-79 bg=#14161b
+@ 19: 0-24 fg=#4f5258 bg=#14161b; 25-53 fg=#e0e2ea bg=#14161b; 54-79 bg=#14161b
+@ 20: 0-17 fg=#4f5258 bg=#14161b; 18-23 fg=#e0e2ea bg=#14161b; 24-24 fg=#8cf8f7 bg=#14161b; 25-36 fg=#a6dbff bg=#14161b; 37-43 fg=#8cf8f7 bg=#14161b; 44-61 fg=#e0e2ea bg=#14161b; 62-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-79 bg=#14161b
 
-# checkpoint 3 t=815ms 80x24 cursor=48,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=823ms 80x24 cursor=48,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                                                *{motion}* *movement*|
 |- {motion}      A command that moves the cursor.  These are explained in|
 |                |motion.txt|.|
@@ -112,10 +177,32 @@
 ||
 |[No Name]                                                     0,0-1          All|
 |:help motion|
-@ 20: 0-79 inverse
-@ 22: 0-79 bold ul=single
+@ 0: 0-47 bg=#14161b; 48-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 1: 0-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
+@ 2: 0-28 fg=#e0e2ea bg=#14161b; 29-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-54 fg=#e0e2ea bg=#14161b; 55-79 bg=#14161b
+@ 5: 0-57 fg=#e0e2ea bg=#14161b; 58-79 bg=#14161b
+@ 6: 0-48 fg=#e0e2ea bg=#14161b; 49-79 bg=#14161b
+@ 7: 0-60 fg=#e0e2ea bg=#14161b; 61-79 bg=#14161b
+@ 8: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 9: 0-50 fg=#e0e2ea bg=#14161b; 51-79 bg=#14161b
+@ 10: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 11: 0-72 fg=#e0e2ea bg=#14161b; 73-79 bg=#14161b
+@ 12: 0-44 fg=#e0e2ea bg=#14161b; 45-79 bg=#14161b
+@ 13: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 14: 0-37 fg=#e0e2ea bg=#14161b; 38-79 bg=#14161b
+@ 15: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 16: 0-54 fg=#e0e2ea bg=#14161b; 55-79 bg=#14161b
+@ 17: 0-77 fg=#e0e2ea bg=#14161b; 78-79 bg=#14161b
+@ 18: 0-39 fg=#e0e2ea bg=#14161b; 40-79 bg=#14161b
+@ 19: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 20: 0-79 fg=#e0e2ea bg=#4f5258
+@ 21: 0-79 bg=#14161b
+@ 22: 0-79 fg=#c4c6cd bg=#2c2e33
+@ 23: 0-4 fg=#e0e2ea bg=#14161b; 5-5 bg=#14161b; 6-11 fg=#e0e2ea bg=#14161b; 12-79 bg=#14161b
 
-# checkpoint 4 t=1074ms 80x24 cursor=39,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1080ms 80x24 cursor=39,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                    operator is pending.|
 |                  - Ex commands can be used to move the cursor.  This can be|
 |                    used to call a function that does some complicated motion.|
@@ -140,10 +227,32 @@
 ||
 |[No Name]                                                     0,0-1          All|
 |:help motion|
-@ 20: 0-79 inverse
-@ 22: 0-79 bold ul=single
+@ 0: 0-39 fg=#e0e2ea bg=#14161b; 40-79 bg=#14161b
+@ 1: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 2: 0-77 fg=#e0e2ea bg=#14161b; 78-79 bg=#14161b
+@ 3: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 4: 0-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
+@ 5: 0-72 fg=#e0e2ea bg=#14161b; 73-79 bg=#14161b
+@ 6: 0-73 fg=#e0e2ea bg=#14161b; 74-79 bg=#14161b
+@ 7: 0-77 fg=#e0e2ea bg=#14161b; 78-79 bg=#14161b
+@ 8: 0-72 fg=#e0e2ea bg=#14161b; 73-79 bg=#14161b
+@ 9: 0-72 fg=#e0e2ea bg=#14161b; 73-79 bg=#14161b
+@ 10: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 11: 0-28 fg=#e0e2ea bg=#14161b; 29-79 bg=#14161b
+@ 12: 0-79 bg=#14161b
+@ 13: 0-65 fg=#e0e2ea bg=#14161b; 66-79 bg=#14161b
+@ 14: 0-73 fg=#e0e2ea bg=#14161b; 74-79 bg=#14161b
+@ 15: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 16: 0-54 fg=#e0e2ea bg=#14161b; 55-79 bg=#14161b
+@ 17: 0-73 fg=#e0e2ea bg=#14161b; 74-79 bg=#14161b
+@ 18: 0-48 fg=#e0e2ea bg=#14161b; 49-79 bg=#14161b
+@ 19: 0-33 fg=#e0e2ea bg=#14161b; 34-79 bg=#14161b
+@ 20: 0-79 fg=#e0e2ea bg=#4f5258
+@ 21: 0-79 bg=#14161b
+@ 22: 0-79 fg=#c4c6cd bg=#2c2e33
+@ 23: 0-4 fg=#e0e2ea bg=#14161b; 5-5 bg=#14161b; 6-11 fg=#e0e2ea bg=#14161b; 12-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 5 t=1333ms 80x24 cursor=48,19 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1339ms 80x24 cursor=48,19 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                                                *{motion}* *movement*|
 |- {motion}      A command that moves the cursor.  These are explained in|
 |                |motion.txt|.|
@@ -168,10 +277,32 @@
 ||
 |[No Name]                                                     0,0-1          All|
 |:help motion|
-@ 20: 0-79 inverse
-@ 22: 0-79 bold ul=single
+@ 0: 0-68 fg=#e0e2ea bg=#14161b; 69-79 bg=#14161b
+@ 1: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 2: 0-28 fg=#e0e2ea bg=#14161b; 29-79 bg=#14161b
+@ 3: 0-26 fg=#e0e2ea bg=#14161b; 27-79 bg=#14161b
+@ 4: 0-54 fg=#e0e2ea bg=#14161b; 55-79 bg=#14161b
+@ 5: 0-57 fg=#e0e2ea bg=#14161b; 58-79 bg=#14161b
+@ 6: 0-48 fg=#e0e2ea bg=#14161b; 49-79 bg=#14161b
+@ 7: 0-60 fg=#e0e2ea bg=#14161b; 61-79 bg=#14161b
+@ 8: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 9: 0-50 fg=#e0e2ea bg=#14161b; 51-79 bg=#14161b
+@ 10: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 11: 0-72 fg=#e0e2ea bg=#14161b; 73-79 bg=#14161b
+@ 12: 0-19 bg=#14161b; 20-44 fg=#e0e2ea bg=#14161b; 45-79 bg=#14161b
+@ 13: 0-74 fg=#e0e2ea bg=#14161b; 75-79 bg=#14161b
+@ 14: 0-37 fg=#e0e2ea bg=#14161b; 38-79 bg=#14161b
+@ 15: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 16: 0-54 fg=#e0e2ea bg=#14161b; 55-79 bg=#14161b
+@ 17: 0-77 fg=#e0e2ea bg=#14161b; 78-79 bg=#14161b
+@ 18: 0-39 fg=#e0e2ea bg=#14161b; 40-79 bg=#14161b
+@ 19: 0-75 fg=#e0e2ea bg=#14161b; 76-79 bg=#14161b
+@ 20: 0-79 fg=#e0e2ea bg=#4f5258
+@ 21: 0-79 bg=#14161b
+@ 22: 0-79 fg=#c4c6cd bg=#2c2e33
+@ 23: 0-4 fg=#e0e2ea bg=#14161b; 5-5 bg=#14161b; 6-11 fg=#e0e2ea bg=#14161b; 12-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 6 t=1607ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1608ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -196,9 +327,32 @@
 |~|
 |[No Name]                                                     0,0-1          All|
 |:q|
-@ 22: 0-79 inverse
+@ 0: 0-47 fg=#e0e2ea bg=#14161b; 48-79 bg=#14161b
+@ 1: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 2: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 3: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 4: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 5: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 6: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 7: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-1 fg=#e0e2ea bg=#14161b; 2-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 7 t=1609ms 80x24 cursor=0,23 alt
+# checkpoint 9 t=1612ms 80x24 cursor=0,23 alt
 ||
 |~|
 |~|
@@ -223,9 +377,32 @@
 |~|
 |[No Name]                                                     0,0-1          All|
 |:qa!|
-@ 22: 0-79 inverse
+@ 0: 0-47 fg=#e0e2ea bg=#14161b; 48-79 bg=#14161b
+@ 1: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 2: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 3: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 4: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 5: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 6: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 7: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 8: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 9: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 10: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 11: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 12: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 13: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 14: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 15: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 16: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 17: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 18: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 19: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 20: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 21: 0-0 fg=#4f5258 bg=#14161b; 1-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 8 t=1609ms 80x24 cursor=0,0
+# checkpoint 10 t=1612ms 80x24 cursor=0,0
 ||
 ||
 ||

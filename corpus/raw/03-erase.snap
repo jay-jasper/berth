@@ -1,4 +1,4 @@
-# checkpoint 0 t=414ms 80x24 cursor=0,10
+# checkpoint 0 t=431ms 80x24 cursor=0,10
 |0123456789abcdefghijklmnopqrstuvwxyz 1|
 |0123456789abcdefghijklmnopqrstuvwxyz 2|
 |0123456789abcdefghijklmnopqrstuvwxyz 3|
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=669ms 80x24 cursor=9,3
+# checkpoint 1 t=696ms 80x24 cursor=9,3
 |0123456789abcdefghijklmnopqrstuvwxyz 1|
 |012345678|
 |          abcdefghijklmnopqrstuvwxyz 3|
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=920ms 80x24 cursor=9,6
+# checkpoint 2 t=958ms 80x24 cursor=9,6
 |0123456789abcdefghijklmnopqrstuvwxyz 1|
 |012345678|
 |          abcdefghijklmnopqrstuvwxyz 3|
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=1171ms 80x24 cursor=19,8
+# checkpoint 3 t=1211ms 80x24 cursor=19,8
 |0123456789abcdefghijklmnopqrstuvwxyz 1|
 |012345678|
 |          abcdefghijklmnopqrstuvwxyz 3|
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=1442ms 80x24 cursor=4,11
+# checkpoint 4 t=1471ms 80x24 cursor=4,11
 |     56789abcdefghijklmnopqrstuvwxyz 1|
 |012345678|
 |          abcdefghijklmnopqrstuvwxyz 3|
@@ -128,7 +128,7 @@
 ||
 ||
 
-# checkpoint 5 t=1442ms 80x24 cursor=9,2
+# checkpoint 5 t=1472ms 80x24 cursor=9,2
 ||
 ||
 |  cleared|

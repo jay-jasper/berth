@@ -1,4 +1,4 @@
-# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=17ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=30ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,59 @@
 ||
 ||
 
-# checkpoint 2 t=528ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 2 t=31ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=31ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=528ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -75,9 +127,32 @@
 |line 022: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 ||
-@ 22: 0-79 inverse
+@ 0: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-79 bg=#14161b
 
-# checkpoint 3 t=798ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=786ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -102,9 +177,32 @@
 |line 042: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:10,30fold|
-@ 22: 0-79 inverse
+@ 0: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-79 fg=#9b9ea4 bg=#07080d
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-9 fg=#e0e2ea bg=#14161b; 10-79 bg=#14161b
 
-# checkpoint 4 t=1067ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1041ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -129,10 +227,32 @@
 |line 042: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |E490: No fold found|
-@ 22: 0-79 inverse
-@ 23: 0-18 fg=9
+@ 0: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-79 fg=#9b9ea4 bg=#07080d
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-18 fg=#ffc0b9 bg=#14161b; 19-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 5 t=1320ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1304ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -157,10 +277,32 @@
 |line 042: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |E490: No fold found|
-@ 22: 0-79 inverse
-@ 23: 0-18 fg=9
+@ 0: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-79 fg=#9b9ea4 bg=#07080d
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-18 fg=#ffc0b9 bg=#14161b; 19-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 6 t=1582ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1567ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -185,10 +327,32 @@
 |line 022: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |E490: No fold found|
-@ 22: 0-79 inverse
-@ 23: 0-18 fg=9
+@ 0: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-18 fg=#ffc0b9 bg=#14161b; 19-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 7 t=1584ms 80x24 cursor=0,23 alt
+# checkpoint 9 t=1572ms 80x24 cursor=0,23 alt
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -213,9 +377,32 @@
 |line 022: the slow red fox jumps over the lazy dog|
 |long.txt                                                      1,1            Top|
 |:qa!|
-@ 22: 0-79 inverse
+@ 0: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 1: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 2: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 3: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 4: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 5: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 6: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 7: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 8: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 9: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 10: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 11: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 12: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 13: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 14: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 15: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 16: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 17: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 18: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 19: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 20: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 21: 0-49 fg=#e0e2ea bg=#14161b; 50-79 bg=#14161b
+@ 22: 0-79 fg=#e0e2ea bg=#4f5258
+@ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 8 t=1584ms 80x24 cursor=0,0
+# checkpoint 10 t=1572ms 80x24 cursor=0,0
 ||
 ||
 ||
