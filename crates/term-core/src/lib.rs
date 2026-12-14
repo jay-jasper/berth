@@ -17,6 +17,7 @@ mod sgr;
 pub mod status;
 mod tabs;
 pub mod terminal;
+pub mod unicode;
 pub mod width;
 
 pub use engine::{

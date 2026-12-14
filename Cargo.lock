@@ -1104,6 +1104,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gen-unicode"
+version = "0.0.0"
+
+[[package]]
 name = "gif"
 version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

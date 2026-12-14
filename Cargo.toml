@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/berth-rec"]
+members = ["crates/*", "tools/berth-rec", "tools/gen-unicode"]
 # 独立的工程，不进工作区：对照工具依赖别人的终端内核，模糊测试要 nightly。
 exclude = ["tools/oracle", "fuzz"]
 
