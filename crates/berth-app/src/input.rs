@@ -1,6 +1,6 @@
 //! 外壳层的 `KeyInput` → term-core 的 `KeyEvent`（计划 4 接 PTY 时直接复用）。
 
-use berth_shell::keys::{KeyCode, KeyInput};
+use berth_shell::keys::{KeyCode, KeyInput, MouseButton, MouseInput, MouseKind};
 use term_core::keys::{Key, KeyEvent, Modifiers};
 
 /// 字符键：有文字且没按 Ctrl 时用文字（保留 Shift 后的大写与符号），否则用键位；
@@ -80,8 +80,13 @@ pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
         Key::Insert => (NamedKey::Insert, 0, 0),
         Key::Delete => (NamedKey::Delete, 0, 0),
         Key::F(n) => (NamedKey::F, 0, u32::from(n)),
-        // 协议里还没有的键（小键盘、修饰键自己……）：计划 4 加协议字段之前不发。
+        // 窗口层报不出来的键（小键盘、修饰键自己、锁定键……）：不发。
         _ => return None,
+    };
+    // 这次按键打出来的字：按下 / 重复、没有 Ctrl / Alt 时的那个字符。
+    let typed = match ev.key {
+        Key::Char(c) if !key.release && !ev.mods.ctrl && !ev.mods.alt => u32::from(c),
+        _ => 0,
     };
     Some(term_proto::msg::KeyInput {
         key: named as i32,
@@ -90,8 +95,54 @@ pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
         shift: ev.mods.shift,
         alt: ev.mods.alt,
         ctrl: ev.mods.ctrl,
-        // 新字段（Super、事件类型、文字……）：窗口层接线时填（S4a 计划 4 的 Task 7）。
+        // 0 按下、1 长按重复、2 松开（程序没要事件类型时 daemon 不把松开写给它）。
+        kind: match (key.release, key.repeat) {
+            (true, _) => 2,
+            (false, true) => 1,
+            (false, false) => 0,
+        },
+        text: typed,
+        // 窗口层报不出来的：Super 之外的修饰键与锁定状态、shifted / base 键位。
         ..Default::default()
+    })
+}
+
+/// 外壳的鼠标事件 → 协议的：像素换成格子（`cell` 是单元格的像素大小，`grid` 是列数与行数），
+/// 拖到画布外面时夹在边上。按着 Shift 的不发：留给窗口自己（选择文字）。
+pub fn to_proto_mouse(
+    ev: &MouseInput,
+    cell: (u32, u32),
+    grid: (u16, u16),
+) -> Option<term_proto::msg::MouseInput> {
+    if ev.mods.shift || cell.0 == 0 || cell.1 == 0 || grid.0 == 0 || grid.1 == 0 {
+        return None;
+    }
+    let at = |px: f64, size: u32, count: u16| {
+        let i = (px / f64::from(size)).floor();
+        // NaN 与负数落在 0。
+        (i.max(0.0) as u32).min(u32::from(count) - 1)
+    };
+    Some(term_proto::msg::MouseInput {
+        kind: match ev.kind {
+            MouseKind::Press => 0,
+            MouseKind::Release => 1,
+            MouseKind::Move => 2,
+        },
+        button: match ev.button {
+            None => 0,
+            Some(MouseButton::Left) => 1,
+            Some(MouseButton::Middle) => 2,
+            Some(MouseButton::Right) => 3,
+            Some(MouseButton::WheelUp) => 4,
+            Some(MouseButton::WheelDown) => 5,
+            Some(MouseButton::WheelLeft) => 6,
+            Some(MouseButton::WheelRight) => 7,
+        },
+        x: at(ev.x, cell.0, grid.0),
+        y: at(ev.y, cell.1, grid.1),
+        shift: false,
+        alt: ev.mods.alt,
+        ctrl: ev.mods.ctrl,
     })
 }
 
@@ -107,6 +158,7 @@ mod proto_tests {
             mods,
             text: text.map(str::to_owned),
             repeat: false,
+            release: false,
         }
     }
 

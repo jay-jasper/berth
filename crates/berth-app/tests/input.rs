@@ -8,6 +8,7 @@ fn key(code: KeyCode, mods: Mods, text: Option<&str>) -> KeyInput {
         mods,
         text: text.map(str::to_owned),
         repeat: false,
+        release: false,
     }
 }
 
@@ -126,4 +127,70 @@ fn option_as_alt_sends_the_key_position_with_alt() {
     assert!(k.mods.alt);
     let k = to_term_key_with(&key(KeyCode::Char('a'), opt, Some("å")), false).unwrap();
     assert_eq!(k.key, Key::Char('å'));
+}
+
+// ---- S4a：事件类型、文字、鼠标 ----
+
+#[test]
+fn proto_key_carries_kind_and_text() {
+    use berth_app::input::to_proto_key;
+    let mut k = key(KeyCode::Char('a'), Mods::default(), Some("a"));
+    let p = to_proto_key(&k).unwrap();
+    assert_eq!((p.kind, p.text), (0, 'a' as u32));
+    k.repeat = true;
+    assert_eq!(to_proto_key(&k).unwrap().kind, 1);
+    // 松开：没有文字。
+    k.release = true;
+    let p = to_proto_key(&k).unwrap();
+    assert_eq!((p.kind, p.text), (2, 0));
+    // Ctrl 组合、功能键：不是打字。
+    let ctrl = Mods {
+        ctrl: true,
+        ..Mods::default()
+    };
+    assert_eq!(
+        to_proto_key(&key(KeyCode::Char('c'), ctrl, None))
+            .unwrap()
+            .text,
+        0
+    );
+    assert_eq!(
+        to_proto_key(&key(KeyCode::Up, Mods::default(), None))
+            .unwrap()
+            .text,
+        0
+    );
+}
+
+#[test]
+fn proto_mouse_maps_pixels_to_cells() {
+    use berth_app::input::to_proto_mouse;
+    use berth_shell::keys::{MouseButton, MouseInput, MouseKind};
+    let ev = |x: f64, y: f64, mods: Mods| MouseInput {
+        kind: MouseKind::Press,
+        button: Some(MouseButton::Right),
+        x,
+        y,
+        mods,
+    };
+    let at = |x, y| {
+        let m = to_proto_mouse(&ev(x, y, Mods::default()), (8, 16), (80, 24)).unwrap();
+        (m.x, m.y)
+    };
+    assert_eq!(at(0.0, 0.0), (0, 0));
+    assert_eq!(at(7.9, 15.9), (0, 0));
+    assert_eq!(at(8.0, 16.0), (1, 1));
+    // 拖到画布外面：夹在边上。
+    assert_eq!(at(-5.0, -5.0), (0, 0));
+    assert_eq!(at(1e9, 1e9), (79, 23));
+    assert_eq!(at(f64::NAN, 3.0), (0, 0));
+    let m = to_proto_mouse(&ev(0.0, 0.0, Mods::default()), (8, 16), (80, 24)).unwrap();
+    assert_eq!((m.kind, m.button), (0, 3));
+    // 按着 Shift：留给窗口。还不知道格子多大：不发。
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    assert!(to_proto_mouse(&ev(0.0, 0.0, shift), (8, 16), (80, 24)).is_none());
+    assert!(to_proto_mouse(&ev(0.0, 0.0, Mods::default()), (0, 0), (80, 24)).is_none());
 }

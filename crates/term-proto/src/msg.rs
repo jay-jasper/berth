@@ -1179,6 +1179,10 @@ pub struct ScreenSnapshot {
     /// 整屏反显（`?5`）。S4a 新增。
     #[prost(bool, tag = "7")]
     pub reverse_video: bool,
+    /// 程序要哪些鼠标事件：0 不要、1 按下与松开、2 再加按着键的移动、3 所有移动。S4a 新增。
+    /// 窗口据此决定发不发 `MouseInput`（daemon 收到时仍按 pane 当时的模式再判一次）。
+    #[prost(uint32, tag = "8")]
+    pub mouse: u32,
 }
 
 /// 增量：只在 `seq == 上一帧 + 1` 时应用。标签 4（styles）、5（links）预留给字典。
@@ -1198,6 +1202,9 @@ pub struct ScreenDelta {
     /// 整屏反显（`?5`）现在的值（每一帧都带；只有它变了的一帧 `ops` 是空的）。S4a 新增。
     #[prost(bool, tag = "7")]
     pub reverse_video: bool,
+    /// 程序要哪些鼠标事件，现在的值（含义同 `ScreenSnapshot.mouse`；每一帧都带）。S4a 新增。
+    #[prost(uint32, tag = "8")]
+    pub mouse: u32,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。

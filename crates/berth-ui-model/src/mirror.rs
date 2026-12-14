@@ -37,6 +37,7 @@ pub struct ScreenMirror {
     cursor_shape: CursorShape,
     cursor_blink: bool,
     reverse_video: bool,
+    mouse: u32,
     /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
     links: HashMap<u16, (String, String)>,
 }
@@ -59,6 +60,11 @@ impl ScreenMirror {
     /// 整屏反显（`?5`）：默认的前景与背景对调着画。
     pub fn reverse_video(&self) -> bool {
         self.reverse_video
+    }
+
+    /// 程序要哪些鼠标事件：0 不要、1 按下与松开、2 再加按着键的移动、3 所有移动。
+    pub fn mouse(&self) -> u32 {
+        self.mouse
     }
 
     /// 单元格的链接编号（`RenderCell::link`）对应的地址；0 与不认识的编号没有。
@@ -99,6 +105,7 @@ impl ScreenMirror {
         self.learn_links(&s.links);
         self.note_cursor(s.cursor.as_ref());
         self.reverse_video = s.reverse_video;
+        self.mouse = s.mouse;
         self.grid = Some(grid);
         self.seq = s.seq;
         self.synced = true;
@@ -123,6 +130,7 @@ impl ScreenMirror {
         }
         self.learn_links(&d.links);
         self.reverse_video = d.reverse_video;
+        self.mouse = d.mouse;
         for op in &d.ops {
             if let Some(delta_op::Op::Cursor(c)) = &op.op {
                 self.note_cursor(Some(c));

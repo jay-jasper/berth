@@ -558,3 +558,113 @@ fn zero_canvas_size_is_never_sent() {
         .unwrap();
     assert_eq!((np.cols, np.rows), (80, 24));
 }
+
+// ---- S4a：鼠标、焦点、单元格大小 ----
+
+fn mouse_snap(pane: &str, level: u32) -> Event {
+    Event::Screen(ScreenFrameIn::Snapshot(ScreenSnapshot {
+        pane: pane.into(),
+        seq: 0,
+        size: Some(GridSize { cols: 80, rows: 24 }),
+        mouse: level,
+        ..Default::default()
+    }))
+}
+
+fn mouse(kind: u32, button: u32) -> Event {
+    Event::Mouse {
+        window: 1,
+        mouse: term_proto::msg::MouseInput {
+            kind,
+            button,
+            x: 3,
+            y: 4,
+            ..Default::default()
+        },
+    }
+}
+
+#[test]
+fn mouse_is_sent_only_at_the_level_the_program_asked_for() {
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    // (级别, [按下, 按着键移动, 不按键移动] 各发不发)
+    for (level, want) in [
+        (0, [false, false, false]),
+        (1, [true, false, false]),
+        (2, [true, true, false]),
+        (3, [true, true, true]),
+    ] {
+        m.handle(mouse_snap("p1", level));
+        let got =
+            [mouse(0, 1), mouse(2, 1), mouse(2, 0)].map(|ev| inputs(&m.handle(ev)).len() == 1);
+        assert_eq!(got, want, "level {level}");
+    }
+}
+
+#[test]
+fn focus_follows_the_window_and_the_selection() {
+    let focus = |fx: &[Effect]| -> Vec<(String, bool)> {
+        inputs(fx)
+            .into_iter()
+            .filter_map(|(pane, ev)| match ev {
+                pane_input::Event::Focus(f) => Some((pane, f)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut m = connected(&["p1", "p2"]);
+    // 新开的窗口就是正在看的窗口：它选中的 pane 得焦。
+    assert_eq!(focus(&open(&mut m, 1)), [("p1".into(), true)]);
+    // 已经有焦点的窗口再报一次：不重复发。
+    assert!(focus(&m.handle(Event::WindowFocused(1))).is_empty());
+    // 有焦点的窗口换 pane：旧的失焦、新的得焦。
+    let fx = m.handle(Event::Select {
+        window: 1,
+        pane: "p2".into(),
+    });
+    assert_eq!(focus(&fx), [("p1".into(), false), ("p2".into(), true)]);
+    // 失焦、再得焦。
+    assert_eq!(
+        focus(&m.handle(Event::WindowBlurred(1))),
+        [("p2".into(), false)]
+    );
+    assert!(focus(&m.handle(Event::WindowBlurred(1))).is_empty());
+    assert_eq!(
+        focus(&m.handle(Event::WindowFocused(1))),
+        [("p2".into(), true)]
+    );
+    // pane 没了：不给它发失焦，接手的 pane 得焦。
+    let fx = m.handle(Event::Patch(remove("p2")));
+    assert_eq!(focus(&fx), [("p1".into(), true)]);
+}
+
+#[test]
+fn cell_size_travels_with_the_resize() {
+    let cells = |fx: &[Effect]| -> Vec<(u32, u32)> {
+        sent(fx)
+            .into_iter()
+            .filter_map(|f| match f {
+                Frame::PaneResize(r) => Some((r.cell_width, r.cell_height)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut m = connected(&["p1"]);
+    open(&mut m, 1);
+    let size = |width, height| Event::CellSize {
+        window: 1,
+        width,
+        height,
+    };
+    assert_eq!(cells(&m.handle(size(9, 18))), [(9, 18)]);
+    // 没变：不重发。
+    assert!(cells(&m.handle(size(9, 18))).is_empty());
+    // 之后的尺寸变化带着它。
+    let fx = m.handle(Event::CanvasResized {
+        window: 1,
+        cols: 100,
+        rows: 30,
+    });
+    assert_eq!(cells(&fx), [(9, 18)]);
+}

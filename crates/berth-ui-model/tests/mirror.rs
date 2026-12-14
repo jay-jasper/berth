@@ -282,3 +282,17 @@ fn reverse_video_alone_makes_a_frame() {
         .collect();
     assert_eq!(seen, [false, false, true, false]);
 }
+
+#[test]
+fn mouse_level_follows_the_program() {
+    let (_, updates) = stream(&[b"\x1b[?1000h", b"\x1b[?1003h", b"\x1b[?1003l"], 10, 2);
+    let mut m = ScreenMirror::new();
+    let seen: Vec<u32> = updates
+        .iter()
+        .map(|u| {
+            assert_eq!(apply(&mut m, u), Applied::Ok);
+            m.mouse()
+        })
+        .collect();
+    assert_eq!(seen, [0, 1, 3, 0]);
+}

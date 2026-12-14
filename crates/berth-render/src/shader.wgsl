@@ -29,12 +29,16 @@ struct VsOut {
 @vertex
 fn vs(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
     let corner = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u));
-    let px = inst.rect.xy + corner * inst.rect.zw;
+    var px = inst.rect.xy + corner * inst.rect.zw;
+    // 斜体（种类的 0x100 位）：上边往右、下边往左各挪高度的 1/8。
+    if ((inst.kind & 0x100u) != 0u) {
+        px.x += (0.5 - corner.y) * inst.rect.w * 0.25;
+    }
     var o: VsOut;
     o.pos = vec4<f32>(px.x / g.viewport.x * 2.0 - 1.0, 1.0 - px.y / g.viewport.y * 2.0, 0.0, 1.0);
     o.uv = (inst.uv.xy + corner * (inst.uv.zw - inst.uv.xy)) / g.atlas;
     o.color = inst.color;
-    o.kind = inst.kind;
+    o.kind = inst.kind & 0xffu;
     return o;
 }
 

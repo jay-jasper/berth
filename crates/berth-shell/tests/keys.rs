@@ -6,6 +6,7 @@ fn key(code: KeyCode, mods: Mods, text: Option<&str>) -> KeyInput {
         mods,
         text: text.map(str::to_owned),
         repeat: false,
+        release: false,
     }
 }
 const CMD: Mods = Mods {
@@ -270,4 +271,22 @@ fn option_follows_the_option_as_alt_setting() {
         ime_route(&key(KeyCode::Char('a'), opt, Some("å")), false, false),
         ImeRoute::Ime
     );
+}
+
+#[test]
+fn wheel_accumulates_fractions_and_resets_on_reversal() {
+    use berth_shell::keys::WheelAcc;
+    let mut w = WheelAcc::default();
+    // 三次 0.4 格：第三次才凑够一格。
+    assert_eq!(
+        [w.steps(4.0, 10.0), w.steps(4.0, 10.0), w.steps(4.0, 10.0)],
+        [0, 0, 1]
+    );
+    // 掉头：之前的零头不算。
+    assert_eq!(w.steps(-9.0, 10.0), 0);
+    assert_eq!(w.steps(-11.0, 10.0), -2);
+    // 一大段位移有上限；坏输入不出事。
+    assert_eq!(w.steps(1e9, 1.0), WheelAcc::MAX_STEPS);
+    assert_eq!(w.steps(f64::NAN, 1.0), 0);
+    assert_eq!(w.steps(5.0, 0.0), 0);
 }

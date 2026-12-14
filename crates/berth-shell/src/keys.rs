@@ -38,6 +38,61 @@ pub struct KeyInput {
     pub mods: Mods,
     pub text: Option<String>,
     pub repeat: bool,
+    /// 这是松开（不是按下）。松开不经过输入法、不触发快捷键，只交给输入处理器。
+    pub release: bool,
+}
+
+/// 鼠标的哪个键（滚轮的一格也算一次「按下」）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+    WheelUp,
+    WheelDown,
+    WheelLeft,
+    WheelRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseKind {
+    Press,
+    Release,
+    /// 移动；`button` 是按着的那个键（没按键时为 None）。
+    Move,
+}
+
+/// 画布里的一次鼠标事件。坐标是画布的物理像素，左上角为原点（可能落在画布外：拖出去了）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MouseInput {
+    pub kind: MouseKind,
+    pub button: Option<MouseButton>,
+    pub x: f64,
+    pub y: f64,
+    pub mods: Mods,
+}
+
+/// 滚轮的累加器：平台给的位移（像素、行、120 分之一格……）攒够一个单位才算一格。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WheelAcc(f64);
+
+impl WheelAcc {
+    /// 一次最多报这么多格（惯性滚动的一大段位移不变成一长串事件）。
+    pub const MAX_STEPS: i32 = 10;
+
+    /// 加上 `delta`，返回攒出的整格数（符号同 `delta`）；零头留到下一次。掉头时零头清掉。
+    pub fn steps(&mut self, delta: f64, unit: f64) -> i32 {
+        if !delta.is_finite() || unit.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return 0;
+        }
+        if self.0 * delta < 0.0 {
+            self.0 = 0.0;
+        }
+        self.0 += delta;
+        let n = (self.0 / unit).trunc();
+        self.0 -= n * unit;
+        (n as i32).clamp(-Self::MAX_STEPS, Self::MAX_STEPS)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

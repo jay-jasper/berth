@@ -2,7 +2,7 @@
 
 use berth_render::sink::FrameSink;
 
-use crate::keys::{KeyInput, ShortcutTable};
+use crate::keys::{KeyInput, MouseInput, ShortcutTable};
 use crate::layout::Layout;
 use crate::types::{
     AccessibleSnapshot, MenuSpec, NativeView, Notification, PaneId, PanelSpec, PopupHandle,
@@ -13,6 +13,10 @@ pub trait InputHandler {
     /// 返回 true 表示画面需要重画。
     fn key(&mut self, key: &KeyInput) -> bool;
     fn focus(&mut self, focused: bool) -> bool;
+    /// 画布里的鼠标事件。默认不处理。
+    fn mouse(&mut self, _ev: &MouseInput) -> bool {
+        false
+    }
     /// 输入法提交的文字（UTF-8，原样写进 PTY）。
     fn text(&mut self, _text: &str) -> bool {
         false

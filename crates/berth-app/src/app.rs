@@ -11,14 +11,16 @@ use std::time::Instant;
 
 use berth_client::client::apply_patch;
 use berth_client::paths::Paths;
-use berth_render::batch::PreeditOverlay;
+use berth_render::batch::{Decor, PreeditOverlay};
 use berth_render::gpu::{GpuContext, GpuError, GpuOptions};
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::{FrameError, FrameSink, SkipReason};
 use berth_session::latency::{ECHO_WINDOW, KeyToPresent, LatencyStats};
 use berth_session::locate::default_shell;
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShellHost};
-use berth_shell::keys::{Chord, KeyCode, KeyInput, Mods, ShortcutId, ShortcutStyle, ShortcutTable};
+use berth_shell::keys::{
+    Chord, KeyCode, KeyInput, Mods, MouseInput, ShortcutId, ShortcutStyle, ShortcutTable,
+};
 use berth_shell::layout::{Layout, LayoutTree};
 use berth_shell::nsh::{
     NshShellHost, SidebarAction, close_review_window, open_new_pane_popover, open_review_window,
@@ -35,7 +37,7 @@ use term_proto::msg::{ClosePane, CommandEnvelope, Snapshot, StopDaemon, command_
 
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
-use crate::input::to_proto_key;
+use crate::input::{to_proto_key, to_proto_mouse};
 use crate::message::{message_grid, with_notice};
 use crate::sidebar;
 use crate::smoke;
@@ -72,6 +74,10 @@ struct CanvasState {
     preedit: Option<Preedit>,
     last_skip: Option<SkipReason>,
     grid_size: Option<(u16, u16)>,
+    /// 单元格的像素大小（画过一帧才知道）。
+    cell: (u32, u32),
+    /// 上一次发出去的鼠标移动：(列, 行, 按着的键)。没换格子的移动不重发。
+    last_move: Option<(u32, u32, u32)>,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -89,6 +95,8 @@ impl CanvasState {
             preedit: None,
             last_skip: None,
             grid_size: None,
+            cell: (0, 0),
+            last_move: None,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -765,10 +773,42 @@ impl InputHandler for CanvasInput {
             return false;
         };
         let w = self.w;
-        CanvasInput::pressed(w);
+        // 松开不算一次输入（不计延迟）。
+        if !key.release {
+            CanvasInput::pressed(w);
+        }
         with_app(|a| {
             a.touch(w);
             a.apply(Event::Key { window: w, key: k });
+        });
+        false
+    }
+
+    fn mouse(&mut self, ev: &MouseInput) -> bool {
+        let w = self.w;
+        with_app(|a| {
+            let mouse = {
+                let mut canvases = a.canvases.borrow_mut();
+                let Some(c) = canvases.get_mut(&w) else {
+                    return;
+                };
+                let Some(m) = c
+                    .grid_size
+                    .and_then(|grid| to_proto_mouse(ev, c.cell, grid))
+                else {
+                    return;
+                };
+                if m.kind == 2 {
+                    let at = (m.x, m.y, m.button);
+                    if c.last_move.replace(at) == Some(at) {
+                        return;
+                    }
+                } else {
+                    c.last_move = None;
+                }
+                m
+            };
+            a.apply(Event::Mouse { window: w, mouse });
         });
         false
     }
@@ -884,6 +924,22 @@ fn draw_app(
         eprintln!("berth: font at scale {scale}: {e}");
     }
     let grid_size = renderer.grid_size(size);
+    // 单元格的像素大小变了（第一帧、换了缩放）：告诉 daemon，程序问文字区多大时用。
+    let cell = renderer.cell();
+    let cell_px = (cell.width, cell.height);
+    let cell_changed = app
+        .canvases
+        .borrow_mut()
+        .get_mut(&w)
+        .is_some_and(|c| std::mem::replace(&mut c.cell, cell_px) != cell_px);
+    if cell_changed {
+        let px = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+        app.apply(Event::CellSize {
+            window: w,
+            width: px(cell.width),
+            height: px(cell.height),
+        });
+    }
     if let Some((cols, rows)) = terminal_size(size, grid_size) {
         let changed = app
             .canvases
@@ -933,7 +989,19 @@ fn draw_app(
         }),
         _ => None,
     };
-    let cmd = renderer.render_with(&grid, overlay.as_ref(), &frame);
+    // 光标的形状与整屏反显跟着 pane；闪烁先画成常亮。
+    let decor = if from_pane {
+        app.model
+            .borrow()
+            .mirror(w)
+            .map_or(Decor::default(), |m| Decor {
+                cursor: m.cursor_style().0,
+                reverse_video: m.reverse_video(),
+            })
+    } else {
+        Decor::default()
+    };
+    let cmd = renderer.render_decor(&grid, overlay.as_ref(), decor, &frame);
     gpu.queue.submit([cmd]);
     sink.present(frame);
     c.last_skip = None;

@@ -12,7 +12,7 @@ use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::readback::ReadbackSink;
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
-use berth_shell::keys::Mods;
+use berth_shell::keys::{Mods, MouseButton, MouseInput, MouseKind, WheelAcc};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use gtk::glib::object::ObjectType;
 use gtk::glib::translate::IntoGlib;
@@ -29,6 +29,10 @@ struct CanvasShared {
     fallback: Option<ShortcutFallback>,
     /// 输入法组合中（有非空预编辑串）。
     composing: bool,
+    /// 鼠标最近的位置（控件坐标）：滚轮事件自己不带位置。
+    pointer: (f64, f64),
+    /// 滚轮攒着的零头：(竖直, 水平)。
+    wheel: (WheelAcc, WheelAcc),
 }
 
 /// 回读耗时统计：每 60 帧打印一次（docs/06 第 9 节第 4 题）。
@@ -109,14 +113,19 @@ fn state_of(widget: &CanvasWidget) -> Option<Rc<State>> {
     widget.imp().state.borrow().clone()
 }
 
+/// 控件坐标 → 物理像素的倍数（分数缩放时取 surface 的）。
+fn scale_of(widget: &CanvasWidget) -> f64 {
+    widget
+        .native()
+        .and_then(|n| n.surface())
+        .map_or(f64::from(widget.scale_factor()), |s| s.scale())
+}
+
 fn redraw(widget: &CanvasWidget) {
     let Some(st) = state_of(widget) else {
         return;
     };
-    let scale = widget
-        .native()
-        .and_then(|n| n.surface())
-        .map_or(f64::from(widget.scale_factor()), |s| s.scale());
+    let scale = scale_of(widget);
     let size = (
         (f64::from(widget.width()) * scale).round().max(0.0) as u32,
         (f64::from(widget.height()) * scale).round().max(0.0) as u32,
@@ -275,6 +284,92 @@ fn key_pressed(
     glib::Propagation::Stop
 }
 
+/// 松开：不触发快捷键；组合中的松开属于输入法，不送。
+fn key_released(widget: &CanvasWidget, keyval: gdk::Key, base: gdk::Key, state: gdk::ModifierType) {
+    let Some(st) = state_of(widget) else {
+        return;
+    };
+    if st.shared.borrow().composing {
+        return;
+    }
+    let text = keyval
+        .to_unicode()
+        .filter(|c| !c.is_control())
+        .map(String::from);
+    let Some(mut key) = map_keyval(base.into_glib(), mods(state), text) else {
+        return;
+    };
+    key.release = true;
+    with_handler(widget, |h| h.key(&key));
+}
+
+/// 鼠标事件交给输入处理器。`at` 是控件坐标；换成物理像素。
+fn deliver_mouse(
+    widget: &CanvasWidget,
+    kind: MouseKind,
+    button: Option<MouseButton>,
+    at: (f64, f64),
+    state: gdk::ModifierType,
+) {
+    let scale = scale_of(widget);
+    let ev = MouseInput {
+        kind,
+        button,
+        x: at.0 * scale,
+        y: at.1 * scale,
+        mods: mods(state),
+    };
+    with_handler(widget, |h| h.mouse(&ev));
+}
+
+/// GDK 的键号：1 左、2 中、3 右；其余不认。
+fn button_of(n: u32) -> Option<MouseButton> {
+    match n {
+        1 => Some(MouseButton::Left),
+        2 => Some(MouseButton::Middle),
+        3 => Some(MouseButton::Right),
+        _ => None,
+    }
+}
+
+/// 移动时按着的键。
+fn held_button(state: gdk::ModifierType) -> Option<MouseButton> {
+    if state.contains(gdk::ModifierType::BUTTON1_MASK) {
+        Some(MouseButton::Left)
+    } else if state.contains(gdk::ModifierType::BUTTON2_MASK) {
+        Some(MouseButton::Middle)
+    } else if state.contains(gdk::ModifierType::BUTTON3_MASK) {
+        Some(MouseButton::Right)
+    } else {
+        None
+    }
+}
+
+/// 滚轮：位移的单位是「格」（鼠标滚轮）或像素（触控板，攒够 `PIXELS_PER_STEP` 算一格）。
+/// 正的 dy = 向下，正的 dx = 向右。
+fn scrolled(widget: &CanvasWidget, dx: f64, dy: f64, pixels: bool, state: gdk::ModifierType) {
+    const PIXELS_PER_STEP: f64 = 16.0;
+    let Some(st) = state_of(widget) else {
+        return;
+    };
+    let unit = if pixels { PIXELS_PER_STEP } else { 1.0 };
+    let (at, vertical, horizontal) = {
+        let mut shared = st.shared.borrow_mut();
+        let vertical = shared.wheel.0.steps(dy, unit);
+        let horizontal = shared.wheel.1.steps(dx, unit);
+        (shared.pointer, vertical, horizontal)
+    };
+    for (n, positive, negative) in [
+        (vertical, MouseButton::WheelDown, MouseButton::WheelUp),
+        (horizontal, MouseButton::WheelRight, MouseButton::WheelLeft),
+    ] {
+        let button = if n > 0 { positive } else { negative };
+        for _ in 0..n.abs() {
+            deliver_mouse(widget, MouseKind::Press, Some(button), at, state);
+        }
+    }
+}
+
 pub struct LinuxCanvas {
     widget: CanvasWidget,
     im: gtk::IMMulticontext,
@@ -298,12 +393,50 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     })));
 
     let click = gtk::GestureClick::new();
-    click.connect_pressed(|gesture, _n, _x, _y| {
-        if let Some(w) = gesture.widget() {
-            w.grab_focus();
+    // 0 = 所有的键（默认只有左键）。
+    click.set_button(0);
+    let weak = widget.downgrade();
+    click.connect_pressed(move |gesture, _n, x, y| {
+        let Some(w) = weak.upgrade() else { return };
+        w.grab_focus();
+        if let Some(button) = button_of(gesture.current_button()) {
+            let state = gesture.current_event_state();
+            deliver_mouse(&w, MouseKind::Press, Some(button), (x, y), state);
+        }
+    });
+    let weak = widget.downgrade();
+    click.connect_released(move |gesture, _n, x, y| {
+        let Some(w) = weak.upgrade() else { return };
+        if let Some(button) = button_of(gesture.current_button()) {
+            let state = gesture.current_event_state();
+            deliver_mouse(&w, MouseKind::Release, Some(button), (x, y), state);
         }
     });
     widget.add_controller(click);
+
+    let motion = gtk::EventControllerMotion::new();
+    let weak = widget.downgrade();
+    let shared_motion = shared.clone();
+    motion.connect_motion(move |ctrl, x, y| {
+        shared_motion.borrow_mut().pointer = (x, y);
+        if let Some(w) = weak.upgrade() {
+            let state = ctrl.current_event_state();
+            deliver_mouse(&w, MouseKind::Move, held_button(state), (x, y), state);
+        }
+    });
+    widget.add_controller(motion);
+
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+    let weak = widget.downgrade();
+    scroll.connect_scroll(move |ctrl, dx, dy| match weak.upgrade() {
+        Some(w) => {
+            let pixels = ctrl.unit() == gdk::ScrollUnit::Surface;
+            scrolled(&w, dx, dy, pixels, ctrl.current_event_state());
+            glib::Propagation::Stop
+        }
+        None => glib::Propagation::Proceed,
+    });
+    widget.add_controller(scroll);
 
     let im = gtk::IMMulticontext::new();
     im.set_client_widget(Some(&widget));
@@ -363,6 +496,17 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
             key_pressed(&w, keyval, base, state)
         }
         None => glib::Propagation::Proceed,
+    });
+    let weak = widget.downgrade();
+    keys.connect_key_released(move |ctrl, keyval, keycode, state| {
+        if let Some(w) = weak.upgrade() {
+            let layout = ctrl
+                .current_event()
+                .and_then(|e| e.downcast::<gdk::KeyEvent>().ok())
+                .map_or(0, |e| e.layout());
+            let base = base_keyval(&w, keyval, keycode, layout);
+            key_released(&w, keyval, base, state);
+        }
     });
     widget.add_controller(keys);
 

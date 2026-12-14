@@ -13,11 +13,11 @@ use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_render::surface::SurfaceSink;
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
-use berth_shell::keys::{ImeRoute, Mods, ime_route};
+use berth_shell::keys::{ImeRoute, Mods, MouseButton, MouseInput, MouseKind, WheelAcc, ime_route};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::Ime::{
@@ -26,16 +26,18 @@ use windows_sys::Win32::UI::Input::Ime::{
     ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_F4, VK_LWIN, VK_MENU, VK_PROCESSKEY, VK_RWIN,
-    VK_SHIFT,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_F4, VK_LWIN,
+    VK_MENU, VK_PROCESSKEY, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
     GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
     RegisterClassExW, SetWindowLongPtrW, WM_CHAR, WM_DEADCHAR, WM_DPICHANGED_AFTERPARENT,
     WM_ERASEBKGND, WM_IME_CHAR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
-    WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
+    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
+    WS_POPUP,
 };
 
 use crate::keymap::map_vk;
@@ -56,6 +58,8 @@ struct CanvasShared {
     ime_rect: RectPx,
     /// WM_CHAR 拆开送来的代理对的前半。
     high_surrogate: Option<u16>,
+    /// 滚轮攒着的零头：(竖直, 水平)。
+    wheel: (WheelAcc, WheelAcc),
 }
 
 struct WindowState {
@@ -227,6 +231,90 @@ fn handle_key(hwnd: HWND, st: &WindowState, vk: u16, lparam: LPARAM) {
     }
 }
 
+/// 松开：不经过输入法、不触发快捷键。组合中的松开属于输入法，不送。
+fn handle_key_up(hwnd: HWND, st: &WindowState, vk: u16) {
+    if vk == VK_PROCESSKEY || st.shared.borrow().composing {
+        return;
+    }
+    let Some(mut key) = map_vk(vk, mods(), None) else {
+        return;
+    };
+    key.release = true;
+    if with_handler(st, |h| h.key(&key)) {
+        redraw(hwnd, st);
+    }
+}
+
+/// 鼠标消息的 `lparam`：低 16 位 x、高 16 位 y，带符号（拖出窗口时是负的）。
+fn point_of(lparam: LPARAM) -> (i32, i32) {
+    (
+        i32::from(lparam as u16 as i16),
+        i32::from((lparam >> 16) as u16 as i16),
+    )
+}
+
+/// 鼠标事件交给输入处理器。`at` 是客户区的物理像素。
+fn deliver_mouse(
+    hwnd: HWND,
+    st: &WindowState,
+    kind: MouseKind,
+    button: Option<MouseButton>,
+    at: (i32, i32),
+) {
+    let ev = MouseInput {
+        kind,
+        button,
+        x: f64::from(at.0),
+        y: f64::from(at.1),
+        mods: mods(),
+    };
+    if with_handler(st, |h| h.mouse(&ev)) {
+        redraw(hwnd, st);
+    }
+}
+
+/// 移动时按着的键：`wparam` 的 MK_LBUTTON (1) / MK_RBUTTON (2) / MK_MBUTTON (0x10)。
+fn held_button(wparam: WPARAM) -> Option<MouseButton> {
+    if wparam & 0x01 != 0 {
+        Some(MouseButton::Left)
+    } else if wparam & 0x10 != 0 {
+        Some(MouseButton::Middle)
+    } else if wparam & 0x02 != 0 {
+        Some(MouseButton::Right)
+    } else {
+        None
+    }
+}
+
+/// 滚轮：`wparam` 的高 16 位是位移（120 = 一格，精细滚轮给得更小），`lparam` 是屏幕坐标。
+fn handle_wheel(hwnd: HWND, st: &WindowState, wparam: WPARAM, lparam: LPARAM, horizontal: bool) {
+    const WHEEL_DELTA: f64 = 120.0;
+    let delta = f64::from((wparam >> 16) as u16 as i16);
+    let steps = {
+        let mut shared = st.shared.borrow_mut();
+        let acc = if horizontal {
+            &mut shared.wheel.1
+        } else {
+            &mut shared.wheel.0
+        };
+        acc.steps(delta, WHEEL_DELTA)
+    };
+    let (x, y) = point_of(lparam);
+    let mut p = POINT { x, y };
+    // SAFETY: 本线程的窗口；POINT 是纯数据。
+    unsafe { ScreenToClient(hwnd, &mut p) };
+    // 竖直：正 = 向上；水平：正 = 向右。
+    let button = match (horizontal, steps > 0) {
+        (false, true) => MouseButton::WheelUp,
+        (false, false) => MouseButton::WheelDown,
+        (true, true) => MouseButton::WheelRight,
+        (true, false) => MouseButton::WheelLeft,
+    };
+    for _ in 0..steps.abs() {
+        deliver_mouse(hwnd, st, MouseKind::Press, Some(button), (p.x, p.y));
+    }
+}
+
 /// WM_CHAR：UTF-16 单元，代理对分两条送来；控制字符已作为按键处理过。
 fn handle_char(hwnd: HWND, st: &WindowState, unit: u16) {
     let c = {
@@ -360,9 +448,49 @@ unsafe extern "system" fn window_proc(
             redraw(hwnd, st);
             0
         }
-        WM_LBUTTONDOWN => {
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_RBUTTONDOWN => {
+            // 按住时抓住鼠标：拖出窗口也收得到移动与松开。
             // SAFETY: 本线程的窗口。
-            unsafe { SetFocus(hwnd) };
+            unsafe {
+                if msg == WM_LBUTTONDOWN {
+                    SetFocus(hwnd);
+                }
+                SetCapture(hwnd);
+            }
+            let button = match msg {
+                WM_LBUTTONDOWN => MouseButton::Left,
+                WM_MBUTTONDOWN => MouseButton::Middle,
+                _ => MouseButton::Right,
+            };
+            deliver_mouse(hwnd, st, MouseKind::Press, Some(button), point_of(lparam));
+            0
+        }
+        WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
+            // 还有别的键按着时不放（`wparam` 是松开之后仍按着的键）。
+            if held_button(wparam).is_none() {
+                // SAFETY: 放掉本线程的鼠标捕获。
+                unsafe { ReleaseCapture() };
+            }
+            let button = match msg {
+                WM_LBUTTONUP => MouseButton::Left,
+                WM_MBUTTONUP => MouseButton::Middle,
+                _ => MouseButton::Right,
+            };
+            deliver_mouse(hwnd, st, MouseKind::Release, Some(button), point_of(lparam));
+            0
+        }
+        WM_MOUSEMOVE => {
+            deliver_mouse(
+                hwnd,
+                st,
+                MouseKind::Move,
+                held_button(wparam),
+                point_of(lparam),
+            );
+            0
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            handle_wheel(hwnd, st, wparam, lparam, msg == WM_MOUSEHWHEEL);
             0
         }
         WM_SETFOCUS => {
@@ -382,6 +510,11 @@ unsafe extern "system" fn window_proc(
         WM_KEYDOWN if wparam as u16 == VK_PROCESSKEY => 0,
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             handle_key(hwnd, st, wparam as u16, lparam);
+            0
+        }
+        // 不交给 DefWindowProcW：否则单按 Alt / F10 会激活菜单。
+        WM_KEYUP | WM_SYSKEYUP => {
+            handle_key_up(hwnd, st, wparam as u16);
             0
         }
         WM_CHAR => {
@@ -407,7 +540,7 @@ unsafe extern "system" fn window_proc(
         // 结果已在 WM_IME_COMPOSITION 的 GCS_RESULTSTR 里送出。
         WM_IME_CHAR => 0,
         // 不交给 DefWindowProcW：否则单按 Alt / F10 会激活菜单。
-        WM_SYSKEYUP | WM_SYSCHAR => 0,
+        WM_SYSCHAR => 0,
         // SAFETY: 标准的默认处理。
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
