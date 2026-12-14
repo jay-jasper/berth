@@ -243,11 +243,16 @@ impl Screen {
         }
     }
 
+    /// 改尺寸：不重排。变窄截断、变宽补空；主屏变矮时保住光标所在的行（顶上的行让出来），
+    /// 备用屏只夹紧光标（全屏程序会自己重画）；滚动区域回到整屏。尺寸没变时什么都不动。
     pub fn resize(&mut self, cols: u16, rows: u16) {
-        if self.y >= rows {
+        let (old_cols, old_rows) = (self.cols(), self.rows());
+        if (cols, rows) == (old_cols, old_rows) {
+            return;
+        }
+        if !self.alt && self.y >= rows {
             let n = self.y - rows + 1;
-            let bottom = self.rows() - 1;
-            self.grid.scroll_up(0, bottom, n, Pen::DEFAULT);
+            self.grid.scroll_up(0, old_rows - 1, n, Pen::DEFAULT);
             self.y -= n;
         }
         // 在备用屏时，另存的主屏也按同样的规则保持（保存的）光标行可见。
@@ -263,10 +268,18 @@ impl Screen {
         self.grid.resize(cols, rows);
         self.other.resize(cols, rows);
         self.tabs.resize(cols);
-        self.x = self.x.min(cols - 1);
+        self.y = self.y.min(rows - 1);
+        // 「待换行」按新的宽度重新看：变宽了，光标落在刚写的那个字后面（接着写不会盖住它）；
+        // 宽度没变，状态照旧；变窄了，光标夹在新的最后一列上，不再待换行。
+        if self.wrap_pending && cols > old_cols {
+            self.x += 1;
+            self.wrap_pending = false;
+        } else if cols != old_cols {
+            self.x = self.x.min(cols - 1);
+            self.wrap_pending = false;
+        }
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
-        self.wrap_pending = false;
         self.dirty = vec![true; rows as usize];
     }
 
