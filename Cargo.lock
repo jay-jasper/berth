@@ -305,6 +305,7 @@ dependencies = [
  "libc",
  "rustix",
  "serde_json",
+ "term-core",
 ]
 
 [[package]]
