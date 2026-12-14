@@ -299,3 +299,125 @@ fn full_reset_keeps_the_cell_size_the_host_reported() {
     t.set_cell_pixels(8, 16);
     assert_eq!(ask(&mut t, "\x1bc\x1b[16t"), "\x1b[6;16;8t");
 }
+
+// ---- DECRQSS 与 XTGETTCAP（S4a 计划 3）----
+
+/// DECRQSS：`DCS $ q <请求> ST`。
+fn setting(t: &mut Terminal, request: &str) -> String {
+    ask(t, &format!("\x1bP$q{request}\x1b\\"))
+}
+
+// esctest2: DECRQSSTests.test_DECRQSS_SGR / _DECSTBM / _DECSCUSR / _DECSCA。
+// 应答 `DCS 1 $ r <当前的设置><请求> ST`（xterm 的写法：1 = 有效）。
+#[test]
+fn current_settings_can_be_requested() {
+    let mut t = Terminal::new(20, 10);
+    // 默认状态。
+    assert_eq!(setting(&mut t, "m"), "\x1bP1$r0m\x1b\\");
+    assert_eq!(setting(&mut t, "r"), "\x1bP1$r1;10r\x1b\\");
+    assert_eq!(setting(&mut t, " q"), "\x1bP1$r2 q\x1b\\");
+    assert_eq!(setting(&mut t, "\"q"), "\x1bP1$r0\"q\x1b\\");
+    // 改过之后。
+    t.feed(
+        b"\x1b[1;4:3;38:5:200m\x1b[5;6r\x1b[4 q\x1b[1\"q",
+        &mut Vec::new(),
+    );
+    assert_eq!(setting(&mut t, "m"), "\x1bP1$r0;1;4:3;38:5:200m\x1b\\");
+    assert_eq!(setting(&mut t, "r"), "\x1bP1$r5;6r\x1b\\");
+    assert_eq!(setting(&mut t, " q"), "\x1bP1$r4 q\x1b\\");
+    assert_eq!(setting(&mut t, "\"q"), "\x1bP1$r1\"q\x1b\\");
+    // 六种光标样式都能读回。
+    for style in 1..=6 {
+        t.feed(format!("\x1b[{style} q").as_bytes(), &mut Vec::new());
+        assert_eq!(setting(&mut t, " q"), format!("\x1bP1$r{style} q\x1b\\"));
+    }
+    // 一致性级别：和 DA1 报的一致（62），7 位控制。
+    assert_eq!(setting(&mut t, "\"p"), "\x1bP1$r62;1\"p\x1b\\");
+}
+
+// esctest2: DECRQSSTests.test_DECRQSS_DECSLRM 等（没实现的设置）。
+#[test]
+fn unknown_settings_are_refused_without_echoing_the_request() {
+    let mut t = Terminal::new(20, 10);
+    // 左右边距、每页行数等没实现的，和乱写的请求：一律「无效」，应答里不带请求的原文——
+    // 把程序给的任意文字送回输入是经典的注入面（CVE-2008-2383 就出在 DECRQSS 的回显上）。
+    for request in [
+        "s",
+        "t",
+        "$|",
+        "*|",
+        "$}",
+        "$~",
+        "zz",
+        "",
+        "\n; rm -rf ~ #",
+        "m;evil",
+    ] {
+        assert_eq!(setting(&mut t, request), "\x1bP0$r\x1b\\", "{request:?}");
+    }
+    // 不是 DECRQSS 的 DCS 不应答。
+    assert_eq!(ask(&mut t, "\x1bPq#0;1;2\x1b\\"), "");
+    assert_eq!(ask(&mut t, "\x1bP1$qm\x1b\\"), "");
+}
+
+fn hex(s: &str) -> String {
+    s.bytes().map(|b| format!("{b:02X}")).collect()
+}
+
+/// XTGETTCAP：`DCS + q <十六进制的名字;…> ST`。
+fn capability(t: &mut Terminal, names: &[&str]) -> String {
+    let list: Vec<String> = names.iter().map(|n| hex(n)).collect();
+    ask(t, &format!("\x1bP+q{}\x1b\\", list.join(";")))
+}
+
+// xterm ctlseqs 的 XTGETTCAP。只答我们确定为真的那几个；vim 会一口气问几十个按键的 termcap，都答「没有」。
+#[test]
+fn termcap_queries_answer_only_what_is_certain() {
+    let mut t = Terminal::new(20, 10);
+    let yes = |name: &str, value: &str| format!("\x1bP1+r{}={}\x1b\\", hex(name), hex(value));
+    assert_eq!(capability(&mut t, &["TN"]), yes("TN", "xterm-256color"));
+    assert_eq!(capability(&mut t, &["name"]), yes("name", "xterm-256color"));
+    assert_eq!(capability(&mut t, &["Co"]), yes("Co", "256"));
+    assert_eq!(capability(&mut t, &["colors"]), yes("colors", "256"));
+    assert_eq!(capability(&mut t, &["RGB"]), yes("RGB", "8/8/8"));
+    // 小写的十六进制也认。
+    assert_eq!(
+        ask(&mut t, "\x1bP+q544e\x1b\\"),
+        yes("TN", "xterm-256color")
+    );
+    // 不知道的：无效，不带名字。
+    assert_eq!(capability(&mut t, &["k1"]), "\x1bP0+r\x1b\\");
+    assert_eq!(capability(&mut t, &["Ms"]), "\x1bP0+r\x1b\\");
+    // 一次问几个：逐个答，顺序不变。
+    assert_eq!(
+        capability(&mut t, &["Co", "kb", "TN"]),
+        format!(
+            "{}\x1bP0+r\x1b\\{}",
+            yes("Co", "256"),
+            yes("TN", "xterm-256color")
+        )
+    );
+}
+
+#[test]
+fn malformed_termcap_queries_are_refused_and_bounded() {
+    let mut t = Terminal::new(20, 10);
+    // 不是十六进制、奇数位、空名字。
+    for data in ["zz", "544", "", ";", "54 4e"] {
+        let reply = ask(&mut t, &format!("\x1bP+q{data}\x1b\\"));
+        assert!(
+            reply.is_empty()
+                || reply
+                    .split("\x1b\\")
+                    .all(|r| r.is_empty() || r == "\x1bP0+r"),
+            "{data:?}: {reply:?}"
+        );
+    }
+    // 一条请求里塞很多名字：应答的总量有上限（放不下的整条丢弃，不截半条）。
+    let many = vec!["544E"; 800].join(";");
+    let reply = ask(&mut t, &format!("\x1bP+q{many}\x1b\\"));
+    assert!(reply.len() <= 4096, "{}", reply.len());
+    assert!(reply.is_empty() || reply.ends_with("\x1b\\"));
+    // 之后照常应答。
+    assert_eq!(ask(&mut t, "\x1b[5n"), "\x1b[0n");
+}
