@@ -1,4 +1,4 @@
-# checkpoint 0 t=11ms 80x24 cursor=hidden alt
+# checkpoint 0 t=14ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"wide.txt" 8L, 297B|
 
-# checkpoint 1 t=11ms 80x24 cursor=hidden alt
+# checkpoint 1 t=14ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"wide.txt" 8L, 297B|
 
-# checkpoint 2 t=413ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=421ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -91,7 +91,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 3 t=678ms 80x24 cursor=0,1 alt
+# checkpoint 3 t=682ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -132,7 +132,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 4 t=952ms 80x24 cursor=28,1 alt
+# checkpoint 4 t=953ms 80x24 cursor=28,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -173,7 +173,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 5 t=1220ms 80x24 cursor=0,1 alt
+# checkpoint 5 t=1221ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -214,7 +214,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 6 t=1478ms 80x24 cursor=6,1 alt
+# checkpoint 6 t=1475ms 80x24 cursor=6,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -255,7 +255,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 7 t=1737ms 80x24 cursor=8,1 alt
+# checkpoint 7 t=1726ms 80x24 cursor=8,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -296,7 +296,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 8 t=2027ms 80x24 cursor=37,1 alt
+# checkpoint 8 t=2010ms 80x24 cursor=37,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。 追加文字|
 |한국어 텍스트 예시입니다.|
@@ -338,7 +338,7 @@
 @ 22: 0-79 fg=12
 @ 23: 0-11 bold
 
-# checkpoint 9 t=2289ms 80x24 cursor=28,1 alt
+# checkpoint 9 t=2270ms 80x24 cursor=28,1 alt modes=app-cursor,paste,focus,mok=2
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -379,7 +379,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 10 t=2393ms 80x24 cursor=0,0
+# checkpoint 10 t=2270ms 80x24 cursor=0,0
 ||
 ||
 ||

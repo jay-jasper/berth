@@ -1,4 +1,108 @@
-# checkpoint 0 t=9ms 80x24 cursor=4,11
+# checkpoint 0 t=414ms 80x24 cursor=0,10
+|0123456789abcdefghijklmnopqrstuvwxyz 1|
+|0123456789abcdefghijklmnopqrstuvwxyz 2|
+|0123456789abcdefghijklmnopqrstuvwxyz 3|
+|0123456789abcdefghijklmnopqrstuvwxyz 4|
+|0123456789abcdefghijklmnopqrstuvwxyz 5|
+|0123456789abcdefghijklmnopqrstuvwxyz 6|
+|0123456789abcdefghijklmnopqrstuvwxyz 7|
+|0123456789abcdefghijklmnopqrstuvwxyz 8|
+|0123456789abcdefghijklmnopqrstuvwxyz 9|
+|0123456789abcdefghijklmnopqrstuvwxyz 10|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=669ms 80x24 cursor=9,3
+|0123456789abcdefghijklmnopqrstuvwxyz 1|
+|012345678|
+|          abcdefghijklmnopqrstuvwxyz 3|
+||
+|0123456789abcdefghijklmnopqrstuvwxyz 5|
+|0123456789abcdefghijklmnopqrstuvwxyz 6|
+|0123456789abcdefghijklmnopqrstuvwxyz 7|
+|0123456789abcdefghijklmnopqrstuvwxyz 8|
+|0123456789abcdefghijklmnopqrstuvwxyz 9|
+|0123456789abcdefghijklmnopqrstuvwxyz 10|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=920ms 80x24 cursor=9,6
+|0123456789abcdefghijklmnopqrstuvwxyz 1|
+|012345678|
+|          abcdefghijklmnopqrstuvwxyz 3|
+||
+|012345678     efghijklmnopqrstuvwxyz 5|
+|012345678efghijklmnopqrstuvwxyz 6|
+|012345678     9abcdefghijklmnopqrstuvwxyz 7|
+|0123456789abcdefghijklmnopqrstuvwxyz 8|
+|0123456789abcdefghijklmnopqrstuvwxyz 9|
+|0123456789abcdefghijklmnopqrstuvwxyz 10|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=1171ms 80x24 cursor=19,8
+|0123456789abcdefghijklmnopqrstuvwxyz 1|
+|012345678|
+|          abcdefghijklmnopqrstuvwxyz 3|
+||
+|012345678     efghijklmnopqrstuvwxyz 5|
+|012345678efghijklmnopqrstuvwxyz 6|
+|012345678     9abcdefghijklmnopqrstuvwxyz 7|
+|0123456789abcdefghijklmnopqrstuvwxyz 8|
+|0123456789abcdefghi|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=1442ms 80x24 cursor=4,11
 |     56789abcdefghijklmnopqrstuvwxyz 1|
 |012345678|
 |          abcdefghijklmnopqrstuvwxyz 3|
@@ -11,6 +115,32 @@
 ||
 ||
 |done|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 5 t=1442ms 80x24 cursor=9,2
+||
+||
+|  cleared|
+||
+||
+||
+||
+||
+||
+||
+||
+||
 ||
 ||
 ||

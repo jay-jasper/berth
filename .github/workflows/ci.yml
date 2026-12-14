@@ -89,13 +89,22 @@ jobs:
           workspaces: |
             .
             tools/oracle
+            fuzz
       - name: Standalone projects are formatted
         run: |
           cargo fmt --manifest-path tools/oracle/Cargo.toml --check
           cargo fmt --manifest-path fuzz/Cargo.toml --check
+      # 这两个工程有自己的 Cargo.lock。工作区里它们依赖的 crate（term-core、berth-rec、berth-pty）加了依赖之后，
+      # 下面带 --locked 的步骤会报「lock file needs to be updated」：在 tools/oracle 和 fuzz 下各跑一次
+      # `cargo update --workspace`，把两个锁文件一起提交。
+      - name: Fuzz targets still compile
+        run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
       - name: Oracle lints
         working-directory: tools/oracle
-        run: cargo clippy --locked -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Oracle tests
+        working-directory: tools/oracle
+        run: cargo test --locked
       - name: Compare the corpus with the oracle
         working-directory: tools/oracle
         run: cargo run --locked -- compare ../../corpus

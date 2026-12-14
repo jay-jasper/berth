@@ -7,12 +7,28 @@
 tools/esctest/run.sh                    # 全部用例，与基线比
 tools/esctest/run.sh --update           # 把新通过的写进基线
 tools/esctest/run.sh --include 'CUP'    # 只跑一类，看日志：target/esctest/log.txt
+ESCTEST_LOG=target/esctest/log.txt tools/esctest/run.sh   # 不重跑，只把已有的日志再评判一遍
 ```
+
+环境变量：`ESCTEST_TIMEOUT`（等一个应答的秒数，默认 0.2；CI 用 0.5）、`ESCTEST_LIMIT`（整轮的时限，默认 1500 秒）、
+`BERTH_REC`（用哪个 `berth-rec`，默认现编一个）。
 
 - esctest2 不入库（GPL，也不是我们的代码）：按 `run.sh` 里固定的提交拉到 `target/esctest2`，需要 `git` 与 `python3`。
 - 「终端」是 `berth-rec serve`：程序跑在 PTY 里，输出喂给 term-core，应答只来自 term-core 的 `take_replies`。
 - `baseline.txt` 是棘轮：里面的用例以后不许再失败。通过率按 esctest2 自己的全部用例算（包括它标成「xterm 自己也不过」
   和「跳过」的），不排除任何用例。
+
+## 以什么为准，哪里是盲区
+
+- `run.sh` 把 `--expected-terminal=xterm --xterm-version=413` 写死：期望按这个版本及以后的 xterm 来
+  （矩形校验和把空格与没写过的格都算成空格、不取负；反向折行用新的模式；边距的光标规则是新的）。
+  这个数定下来就不随便动。
+- esctest2 里有 26 个用例标着「xterm 自己有 bug」（`knownBug(terminal="xterm")`）、18 个要 xterm 打开某个选项才跑
+  （`optionRequired`）。前一种，term-core 做对了反而被记成失败（「本该失败」），做错了记成「按预期失败」，
+  两种都进不了基线——这 44 个用例对我们是盲区，通过率的分母里有它们，分子里永远没有。它们测的行为靠
+  回放语料和单元测试来管。
+- 会动窗口的操作（`CSI t` 里的移动、缩放、最小化）term-core 不做；等支持了「报告类」的窗口查询之后，
+  看要不要加 `--options xtermWinopsEnabled` 把那一批用例打开。
 
 ## 它依赖哪些查询
 

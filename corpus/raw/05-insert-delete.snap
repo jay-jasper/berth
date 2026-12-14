@@ -1,4 +1,108 @@
-# checkpoint 0 t=9ms 80x24 cursor=3,9
+# checkpoint 0 t=432ms 80x24 cursor=0,8
+|row 1|
+|row 2|
+|row 3|
+|row 4|
+|row 5|
+|row 6|
+|row 7|
+|row 8|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=687ms 80x24 cursor=0,2
+|row 1|
+|row 2|
+||
+||
+|row 3|
+|row 4|
+|row 5|
+|row 6|
+|row 7|
+|row 8|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=953ms 80x24 cursor=0,5
+|row 1|
+|row 2|
+||
+||
+|row 3|
+|row 5|
+|row 6|
+|row 7|
+|row 8|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=1213ms 80x24 cursor=3,0
+|INS 1|
+|row 2|
+||
+||
+|row 3|
+|row 5|
+|row 6|
+|row 7|
+|row 8|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=1213ms 80x24 cursor=3,9
 |INS 1|
 |row 2|
 ||

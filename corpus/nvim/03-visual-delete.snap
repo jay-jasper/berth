@@ -1,4 +1,4 @@
-# checkpoint 0 t=18ms 80x24 cursor=0,0 alt
+# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=32ms 80x24 cursor=0,0 alt
+# checkpoint 1 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=515ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=535ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=780ms 80x24 cursor=0,2 alt
+# checkpoint 3 t=791ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -105,7 +105,7 @@
 @ 22: 0-79 inverse
 @ 23: 0-16 fg=10
 
-# checkpoint 4 t=1043ms 80x24 cursor=0,4 alt
+# checkpoint 4 t=1045ms 80x24 cursor=0,4 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -136,7 +136,7 @@
 @ 22: 0-79 inverse
 @ 23: 0-16 fg=10
 
-# checkpoint 5 t=1307ms 80x24 cursor=0,2 alt
+# checkpoint 5 t=1313ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 |    let mut map = HashMap::new();|
@@ -163,7 +163,7 @@
 |3 fewer lines|
 @ 22: 0-79 inverse
 
-# checkpoint 6 t=1575ms 80x24 cursor=0,2 alt
+# checkpoint 6 t=1574ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -187,10 +187,10 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |sample.rs                                                     3,0-1          Top|
-|3 more lines; before #1  1 second ago|
+|3 more lines; before #1  0 seconds ago|
 @ 22: 0-79 inverse
 
-# checkpoint 7 t=1581ms 80x24 cursor=0,23 alt
+# checkpoint 7 t=1576ms 80x24 cursor=0,23 alt
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -217,7 +217,7 @@
 |:qa!|
 @ 22: 0-79 inverse
 
-# checkpoint 8 t=1581ms 80x24 cursor=0,0
+# checkpoint 8 t=1576ms 80x24 cursor=0,0
 ||
 ||
 ||

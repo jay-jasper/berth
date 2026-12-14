@@ -1,30 +1,4 @@
-# checkpoint 0 t=16ms 80x24 cursor=hidden alt
-||
-|▽|
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-|"long.txt" 300L, 15300B|
-
-# checkpoint 1 t=16ms 80x24 cursor=hidden alt
+# checkpoint 0 t=12ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +24,7 @@
 ||
 |"long.txt" 300L, 15300B|
 
-# checkpoint 2 t=16ms 80x24 cursor=hidden alt
+# checkpoint 1 t=12ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -76,7 +50,7 @@
 ||
 |"long.txt" 300L, 15300B|
 
-# checkpoint 3 t=434ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=428ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -102,7 +76,7 @@
 |line 023: the slow red fox jumps over the lazy dog|
 |"long.txt" 300L, 15300B|
 
-# checkpoint 4 t=686ms 80x24 cursor=0,0 alt
+# checkpoint 3 t=696ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -129,7 +103,7 @@
 |:10,30fold|
 @ 9: 0-79 fg=4 bg=248
 
-# checkpoint 5 t=949ms 80x24 cursor=0,0 alt
+# checkpoint 4 t=954ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -157,7 +131,7 @@
 @ 9: 0-79 fg=4 bg=248
 @ 23: 0-18 fg=15 bg=1
 
-# checkpoint 6 t=1216ms 80x24 cursor=0,0 alt
+# checkpoint 5 t=1222ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -185,7 +159,7 @@
 @ 9: 0-79 fg=4 bg=248
 @ 23: 0-18 fg=15 bg=1
 
-# checkpoint 7 t=1485ms 80x24 cursor=0,0 alt
+# checkpoint 6 t=1490ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -212,7 +186,7 @@
 |E490: No fold found|
 @ 23: 0-18 fg=15 bg=1
 
-# checkpoint 8 t=1588ms 80x24 cursor=0,0
+# checkpoint 7 t=1593ms 80x24 cursor=0,0
 ||
 ||
 ||

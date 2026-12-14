@@ -1,4 +1,4 @@
-# checkpoint 0 t=24ms 80x24 cursor=0,0 alt
+# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=42ms 80x24 cursor=0,0 alt
+# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=532ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=542ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 ||
 |~|
 |~|
@@ -87,7 +87,7 @@
 @ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=826ms 80x24 cursor=48,0 alt
+# checkpoint 3 t=815ms 80x24 cursor=48,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |                                                *{motion}* *movement*|
 |- {motion}      A command that moves the cursor.  These are explained in|
 |                |motion.txt|.|
@@ -115,7 +115,7 @@
 @ 20: 0-79 inverse
 @ 22: 0-79 bold
 
-# checkpoint 4 t=1082ms 80x24 cursor=39,0 alt
+# checkpoint 4 t=1074ms 80x24 cursor=39,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |                    operator is pending.|
 |                  - Ex commands can be used to move the cursor.  This can be|
 |                    used to call a function that does some complicated motion.|
@@ -143,7 +143,7 @@
 @ 20: 0-79 inverse
 @ 22: 0-79 bold
 
-# checkpoint 5 t=1344ms 80x24 cursor=48,19 alt
+# checkpoint 5 t=1333ms 80x24 cursor=48,19 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |                                                *{motion}* *movement*|
 |- {motion}      A command that moves the cursor.  These are explained in|
 |                |motion.txt|.|
@@ -171,7 +171,7 @@
 @ 20: 0-79 inverse
 @ 22: 0-79 bold
 
-# checkpoint 6 t=1605ms 80x24 cursor=0,0 alt
+# checkpoint 6 t=1607ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 ||
 |~|
 |~|
@@ -198,7 +198,7 @@
 |:q|
 @ 22: 0-79 inverse
 
-# checkpoint 7 t=1613ms 80x24 cursor=0,23 alt
+# checkpoint 7 t=1609ms 80x24 cursor=0,23 alt
 ||
 |~|
 |~|
@@ -225,7 +225,7 @@
 |:qa!|
 @ 22: 0-79 inverse
 
-# checkpoint 8 t=1613ms 80x24 cursor=0,0
+# checkpoint 8 t=1609ms 80x24 cursor=0,0
 ||
 ||
 ||

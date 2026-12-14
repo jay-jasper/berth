@@ -1,4 +1,4 @@
-# checkpoint 0 t=18ms 80x24 cursor=0,0 alt
+# checkpoint 0 t=21ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=31ms 80x24 cursor=0,0 alt
+# checkpoint 1 t=37ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=525ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=533ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 ||
 |~|
 |~|
@@ -87,7 +87,7 @@
 @ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=840ms 80x24 cursor=14,1 alt
+# checkpoint 3 t=841ms 80x24 cursor=14,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |hello world|
 |    second line|
 |~|
@@ -114,7 +114,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=1143ms 80x24 cursor=17,2 alt
+# checkpoint 4 t=1150ms 80x24 cursor=17,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |hello world|
 |    second line|
 |    some more text|
@@ -141,7 +141,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 5 t=1150ms 80x24 cursor=0,23 alt
+# checkpoint 5 t=1152ms 80x24 cursor=0,23 alt
 |hello world|
 |    second line|
 |    some more text|
@@ -168,7 +168,7 @@
 |:qa!|
 @ 22: 0-79 inverse
 
-# checkpoint 6 t=1151ms 80x24 cursor=0,0
+# checkpoint 6 t=1152ms 80x24 cursor=0,0
 ||
 ||
 ||

@@ -1,4 +1,4 @@
-# checkpoint 0 t=14ms 80x24 cursor=hidden alt
+# checkpoint 0 t=12ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"tabs.txt" 6L, 91B|
 
-# checkpoint 1 t=14ms 80x24 cursor=hidden alt
+# checkpoint 1 t=12ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"tabs.txt" 6L, 91B|
 
-# checkpoint 2 t=432ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=420ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|
@@ -93,7 +93,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 3 t=686ms 80x24 cursor=0,0 alt
+# checkpoint 3 t=672ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |a^Ib^Ic$|
 |^Iindented with a tab$|
 |trailing spaces   $|
@@ -142,7 +142,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 4 t=955ms 80x24 cursor=0,0 alt
+# checkpoint 4 t=944ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |a>------b>------c|
 |>-------indented with a tab|
 |trailing spaces...|
@@ -189,7 +189,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 5 t=1212ms 80x24 cursor=0,0 alt
+# checkpoint 5 t=1210ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|
@@ -232,7 +232,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 6 t=1314ms 80x24 cursor=0,0
+# checkpoint 6 t=1311ms 80x24 cursor=0,0
 ||
 ||
 ||

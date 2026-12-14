@@ -1,4 +1,4 @@
-# checkpoint 0 t=23ms 80x24 cursor=0,0 alt
+# checkpoint 0 t=18ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=41ms 80x24 cursor=0,0 alt
+# checkpoint 1 t=32ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=532ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=533ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=792ms 80x24 cursor=0,1 alt
+# checkpoint 3 t=806ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -105,7 +105,7 @@
 @ 0: 0-10 bold; 21-79 bold
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=1057ms 80x24 cursor=0,1 alt
+# checkpoint 4 t=1060ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 | sample.rs  long.txt  wide.txt                                                 X|
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
@@ -133,7 +133,7 @@
 @ 0: 0-20 bold; 31-79 bold
 @ 22: 0-79 inverse
 
-# checkpoint 5 t=1316ms 80x24 cursor=0,1 alt
+# checkpoint 5 t=1319ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 | sample.rs  long.txt  wide.txt                                                 X|
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
@@ -161,7 +161,7 @@
 @ 0: 11-79 bold
 @ 22: 0-79 inverse
 
-# checkpoint 6 t=1578ms 80x24 cursor=0,1 alt
+# checkpoint 6 t=1576ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 | sample.rs  long.txt  wide.txt                                                 X|
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
@@ -189,7 +189,7 @@
 @ 0: 0-20 bold; 31-79 bold
 @ 22: 0-79 inverse
 
-# checkpoint 7 t=1846ms 80x24 cursor=0,1 alt
+# checkpoint 7 t=1842ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -217,7 +217,7 @@
 @ 0: 0-10 bold; 21-79 bold
 @ 22: 0-79 inverse
 
-# checkpoint 8 t=1854ms 80x24 cursor=0,23 alt
+# checkpoint 8 t=1844ms 80x24 cursor=0,23 alt
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -245,7 +245,7 @@
 @ 0: 0-10 bold; 21-79 bold
 @ 22: 0-79 inverse
 
-# checkpoint 9 t=1854ms 80x24 cursor=0,0
+# checkpoint 9 t=1844ms 80x24 cursor=0,0
 ||
 ||
 ||

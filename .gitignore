@@ -24,3 +24,4 @@ flamegraph.svg
 perf.data*
 fuzz/artifacts/
 fuzz/corpus/
+*.berthrec.partial
