@@ -59,6 +59,57 @@ fn send_and_capture() {
 }
 
 #[test]
+fn capture_reaches_into_scrollback() {
+    // 输出 200 行（屏幕放不下），然后停住。
+    let d = start_daemon("scrollback");
+    let argv = if cfg!(windows) {
+        vec![
+            "cmd.exe".to_string(),
+            "/c".into(),
+            "(for /l %i in (1,1,200) do @echo line-%i) & echo done & ping -n 30 127.0.0.1 >nul"
+                .into(),
+        ]
+    } else {
+        sh(&format!(
+            "i=1; while [ $i -le 200 ]; do echo line-$i; i=$((i+1)); done; echo done; {}",
+            sleep_cmd(30)
+        ))
+    };
+    let id = new_pane(&d.paths, argv);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let text = ok(berth(&d.paths, &["pane", "capture", &id]));
+        if text.lines().any(|l| l.trim() == "done") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{text}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // 不带 --lines：只有屏幕上的，最早的那些行已经滚走了。
+    let screen = ok(berth(&d.paths, &["pane", "capture", &id]));
+    assert!(!screen.lines().any(|l| l.trim() == "line-1"), "{screen}");
+    // 带 --lines：滚出屏幕的也拿得到，顺序不乱。
+    let text = ok(berth(&d.paths, &["pane", "capture", &id, "--lines", "150"]));
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    assert_eq!(lines.len(), 150, "{text}");
+    let at = |s: &str| lines.iter().position(|l| *l == s);
+    let (a, b, c) = (
+        at("line-60").unwrap(),
+        at("line-61").unwrap(),
+        at("line-200").unwrap(),
+    );
+    assert!(a + 1 == b && b < c, "{text}");
+    assert!(at("line-1").is_none());
+    // 要的比有的多：全部给出，从第一行起。
+    let all = ok(berth(
+        &d.paths,
+        &["pane", "capture", &id, "--lines", "100000"],
+    ));
+    assert!(all.lines().any(|l| l.trim() == "line-1"), "{all}");
+    assert!(all.lines().count() >= 201, "{all}");
+}
+
+#[test]
 fn missing_pane_exits_4() {
     let d = start_daemon("miss");
     let o = berth(&d.paths, &["pane", "capture", "nosuch"]);

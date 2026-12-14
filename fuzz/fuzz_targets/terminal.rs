@@ -13,6 +13,8 @@ fn row(g: &RenderGrid, y: u16) -> &[RenderCell] {
 fn check(t: &mut Terminal, prev: &mut RenderGrid) {
     let g = t.snapshot();
     assert_eq!((g.cols, g.rows), t.size());
+    let history = t.scrollback();
+    assert!(history.bytes <= history.limit, "{history:?}");
     assert_eq!(g.cells.len(), g.cols as usize * g.rows as usize);
     let (cx, cy) = t.cursor();
     assert!(
@@ -58,7 +60,7 @@ fn check(t: &mut Terminal, prev: &mut RenderGrid) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let mut t = Terminal::new(20, 6);
+    let mut t = Terminal::with_scrollback(20, 6, 4096);
     let mut events = Vec::new();
     let mut row_buf = Vec::new();
     let _ = t.take_delta();

@@ -27,6 +27,13 @@ impl Terminal {
         }
     }
 
+    /// 同 `new`，滚动历史的上限用 `limit` 字节（默认是 8 MiB；0 = 不留历史）。
+    pub fn with_scrollback(cols: u16, rows: u16, limit: usize) -> Terminal {
+        let mut t = Terminal::new(cols, rows);
+        t.screen.history = crate::history::History::new(limit);
+        t
+    }
+
     /// 第 y 行的可见文本（裁掉行尾空白）；y 越界时返回空串。
     pub fn row_text(&self, y: u16) -> String {
         if y < self.screen.grid.rows() {
@@ -103,6 +110,20 @@ impl TermEngine for Terminal {
 
     fn colors(&self) -> &crate::palette::Palette {
         &self.screen.palette
+    }
+
+    fn scrollback(&self) -> crate::history::ScrollbackStats {
+        self.screen.history.stats()
+    }
+
+    fn history_row(&self, index: usize) -> Option<crate::history::HistoryRow> {
+        let cols = self.screen.grid.cols();
+        let (cells, meta) = self.screen.history.row(index, cols)?;
+        Some(crate::history::HistoryRow {
+            cells: cells.iter().map(RenderCell::from_cell).collect(),
+            wrapped: meta.wrapped,
+            marks: meta.marks,
+        })
     }
 
     fn link(&self, id: u16) -> Option<crate::links::Link<'_>> {

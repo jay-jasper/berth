@@ -217,23 +217,39 @@ impl PaneTerm {
         (replies, events)
     }
 
-    /// 当前屏幕逐行文本：去掉行尾空白与末尾空行；`lines > 0` 时只取最后 `lines` 行。
+    /// 逐行文本：去掉行尾空白与末尾空行。`lines == 0`：当前屏幕；`lines > 0`：最后 `lines` 行——
+    /// 屏幕上的不够时接着从滚动历史里往前取（滚出屏幕的输出也拿得到）。
     pub fn capture(&self, lines: u32) -> String {
+        let text = |cells: &[term_core::RenderCell]| -> String {
+            cells
+                .iter()
+                .map(|c| c.text())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
         let grid = self.term.snapshot();
-        let mut rows: Vec<String> = (0..grid.rows)
-            .map(|y| {
-                (0..grid.cols)
-                    .map(|x| grid.cell(x, y).text())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_string()
-            })
-            .collect();
+        let cols = usize::from(grid.cols);
+        let mut rows: Vec<String> = grid.cells.chunks(cols.max(1)).map(text).collect();
         while rows.last().is_some_and(String::is_empty) {
             rows.pop();
         }
-        if lines > 0 && rows.len() > lines as usize {
-            rows.drain(..rows.len() - lines as usize);
+        if lines == 0 {
+            return rows.join("\n");
+        }
+        let want = lines as usize;
+        if rows.len() > want {
+            rows.drain(..rows.len() - want);
+        } else {
+            // 从历史的最新一端往前取，补够为止。
+            let history = self.term.scrollback().rows;
+            let take = (want - rows.len()).min(history);
+            let mut older: Vec<String> = (history - take..history)
+                .filter_map(|i| self.term.history_row(i))
+                .map(|row| text(&row.cells))
+                .collect();
+            older.append(&mut rows);
+            rows = older;
         }
         rows.join("\n")
     }
