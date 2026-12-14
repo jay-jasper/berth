@@ -218,4 +218,4 @@ S2a 计划 1–3 的代码已完成（macOS 本地验证；CI 因 GitHub 账单�
 17. 在新 worktree 的行上点「+ pane」开一个 pane，里面跑 Claude Code 改文件；让 agent 运行 `berth worktree set . --status in-review`，侧栏的状态更新；agent 运行 `berth worktree approve` 被拒。
 18. 删除：有未提交改动时确认弹层列出文件并只给「强制删除」；干净时「删除（保留分支）」后目录不在、分支还在；改过 `.env` 时给「放弃本地文件并删除」。
 19. 改 `berth.toml` 的 `setup` 再新建：重新出审批卡片（卡片上是新命令）；「不运行」后 worktree 可用、命令没有运行。
-20. Windows / Linux 上看一眼表单弹层与侧栏三级的显示（冒烟只验证了能添加仓库、树能出现）。
+20. Windows / Linux 上看一眼表单弹层与侧栏三级的显示（冒烟只验证了能添加仓库、树能出现）。Windows 的 CI 冒烟里既没有打印 `smoke review reply` 也没有 `smoke worktree tree`（macOS / Linux 都有）：要在 Windows 上确认审查窗口与 worktree 的请求（窗口发起的短连接）能拿到回复，还是只是冒烟结束得太早。

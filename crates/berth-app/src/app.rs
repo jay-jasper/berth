@@ -456,7 +456,9 @@ impl App {
             SidebarAction::WorktreeStatus(id) => self.wt_input(w, WtInput::OpenStatus { id }),
             SidebarAction::WorktreeRemove(id) => self.wt_input(w, WtInput::OpenRemove { id }),
             SidebarAction::WorktreeRetry(id) => self.wt_input(w, WtInput::Retry { id }),
-            SidebarAction::Approve(id) => self.wt_input(w, WtInput::Approve { id }),
+            SidebarAction::Approve { id, hashes } => {
+                self.wt_input(w, WtInput::Approve { id, hashes })
+            }
             SidebarAction::Skip(id) => self.wt_input(w, WtInput::Skip { id }),
             SidebarAction::WorktreePane(id) => {
                 // 在这个 worktree 里开一个默认 shell（cwd 由 daemon 按 worktree 定）。

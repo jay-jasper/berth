@@ -1493,6 +1493,17 @@ pub struct WorktreeRemove {
     /// 放弃 worktree 里改过 / 新加的本地文件（`.worktreeinclude` 管着的、被 git 忽略的）。
     #[prost(bool, tag = "5")]
     pub discard_local: bool,
+    /// 这次删除是在看过 `RemoveCheck` 的结果之后确认的（窗口的删除确认）：`seen_*` 是当时看到的。
+    /// 强制 / 放弃本地文件时，如果现在有清单之外的文件、或没批准的 archive 变多了，daemon 拒绝——
+    /// 用户没看到的东西不会被这次确认带走。命令行不设它。
+    #[prost(bool, tag = "6")]
+    pub confirmed: bool,
+    #[prost(string, repeated, tag = "7")]
+    pub seen_dirty: Vec<String>,
+    #[prost(string, repeated, tag = "8")]
+    pub seen_local: Vec<String>,
+    #[prost(uint32, tag = "9")]
+    pub seen_unapproved: u32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1618,4 +1629,7 @@ pub struct WorktreeReply {
     /// RemoveCheck：`commands`（archive 命令）里还没批准的条数。
     #[prost(uint32, tag = "10")]
     pub unapproved: u32,
+    /// 做成了，但有一部分没做到（worktree 删了、分支没删）：要让用户看到。
+    #[prost(string, tag = "11")]
+    pub warning: String,
 }

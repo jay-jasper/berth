@@ -234,7 +234,7 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
                 pending: w
                     .pending
                     .iter()
-                    .map(|c| format!("[{}] {}", c.kind, c.text))
+                    .map(|c| (format!("[{}] {}", c.kind, c.text), c.hash.clone()))
                     .collect(),
                 can_retry: w.can_retry,
             })),
@@ -371,7 +371,7 @@ mod tests {
         match &e[1] {
             SidebarEntry::Worktree(w) => {
                 assert_eq!(w.title, "feat · 待办");
-                assert_eq!(w.pending, ["[setup] make"]);
+                assert_eq!(w.pending, [("[setup] make".to_string(), "h".to_string())]);
                 assert!(!w.main);
             }
             other => panic!("{other:?}"),

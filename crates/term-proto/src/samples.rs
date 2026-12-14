@@ -536,6 +536,10 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 delete_branch: true,
                 force_delete_branch: true,
                 discard_local: true,
+                confirmed: true,
+                seen_dirty: vec![s("a.txt")],
+                seen_local: vec![s(".env")],
+                seen_unapproved: 1,
             })),
         ),
         (
@@ -590,6 +594,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     merged: true,
                     panes: vec![s("p1")],
                     unapproved: 1,
+                    warning: s("w"),
                 })),
             }),
         ),

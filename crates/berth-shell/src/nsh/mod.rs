@@ -323,8 +323,9 @@ pub struct WorktreeLine {
     /// 新建 / 目录的状况：(文字, 是不是错误)。
     pub progress: Option<(String, bool)>,
     pub notes: Vec<String>,
-    /// 等批准的仓库命令：`[种类] 命令全文`。非空时挂审批卡片。
-    pub pending: Vec<String>,
+    /// 等批准的仓库命令：(`[种类] 命令全文`, 哈希)。非空时挂审批卡片；「批准并运行」把这里的哈希
+    /// 原样带回去——批准的就是卡片上画着的这几条。
+    pub pending: Vec<(String, String)>,
     pub can_retry: bool,
 }
 
@@ -389,8 +390,11 @@ pub enum SidebarAction {
     WorktreeStatus(String),
     WorktreeRemove(String),
     WorktreeRetry(String),
-    /// 审批卡片上的「批准并运行」「不运行」。
-    Approve(String),
+    /// 审批卡片上的「批准并运行」（worktree id 与卡片上那几条命令的哈希）、「不运行」。
+    Approve {
+        id: String,
+        hashes: Vec<String>,
+    },
     Skip(String),
     /// 表单弹层的按钮（或回车、Esc）。
     Form(Submit),
@@ -450,32 +454,39 @@ fn submit_current(handle: u32) {
 static FORMS: Mutex<BTreeMap<u32, Form>> = Mutex::new(BTreeMap::new());
 /// 表单里输入框的文字：窗口 → (key → 文字)。不进信号：打字不重建表单。
 static FORM_TEXTS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
+/// 已经给过输入焦点的表单：窗口 → 表单 id。同一个表单重画（状态文字变了、点了开关）时不再抢焦点。
+static FORM_FOCUSED: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
 /// 表单里开关与选项的值：窗口 → (key → 值)。进信号：点了要重画高亮。
 static FORM_PICKS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
 
 /// 任意线程：在窗口 `w` 里显示（或换掉、关掉）表单弹层。换了一个表单（`id` 不同）时清掉上一个里输入的东西。
 pub fn set_form(w: WindowHandle, form: Option<Form>) {
-    let mut forms = FORMS.lock().expect("form lock");
-    if forms.get(&w.0) == form.as_ref() {
-        return;
-    }
-    let same = match (&form, forms.get(&w.0)) {
-        (Some(a), Some(b)) => a.id == b.id,
-        _ => false,
+    // 三张表各有一把锁，engine 线程与 UI 线程都会用：任何时候只拿一把，用完就放（不嵌套，
+    // 所以没有加锁顺序的问题）。
+    let same_id = {
+        let mut forms = FORMS.lock().expect("form lock");
+        if forms.get(&w.0) == form.as_ref() {
+            return;
+        }
+        let same_id = match (&form, forms.get(&w.0)) {
+            (Some(a), Some(b)) => a.id == b.id,
+            _ => false,
+        };
+        match form {
+            Some(f) => {
+                forms.insert(w.0, f);
+            }
+            None => {
+                forms.remove(&w.0);
+            }
+        }
+        same_id
     };
-    if !same {
+    if !same_id {
         FORM_TEXTS.lock().expect("form lock").remove(&w.0);
         FORM_PICKS.lock().expect("form lock").remove(&w.0);
+        FORM_FOCUSED.lock().expect("form lock").remove(&w.0);
     }
-    match form {
-        Some(f) => {
-            forms.insert(w.0, f);
-        }
-        None => {
-            forms.remove(&w.0);
-        }
-    }
-    drop(forms);
     wake_engine();
 }
 
@@ -483,6 +494,7 @@ fn forget_form(handle: u32) {
     FORMS.lock().expect("form lock").remove(&handle);
     FORM_TEXTS.lock().expect("form lock").remove(&handle);
     FORM_PICKS.lock().expect("form lock").remove(&handle);
+    FORM_FOCUSED.lock().expect("form lock").remove(&handle);
 }
 
 /// 表单的按钮被按下：把各项的当前值随动作交出去。
@@ -521,12 +533,15 @@ fn form_pick(handle: u32, key: &str, value: String) {
 type Forms = BTreeMap<u32, (Form, BTreeMap<String, String>)>;
 
 fn current_forms() -> Forms {
-    let picks = FORM_PICKS.lock().expect("form lock");
-    FORMS
-        .lock()
-        .expect("form lock")
-        .iter()
-        .map(|(h, f)| (*h, (f.clone(), picks.get(h).cloned().unwrap_or_default())))
+    // 一次只拿一把锁（见 `set_form`）。
+    let forms = FORMS.lock().expect("form lock").clone();
+    let picks = FORM_PICKS.lock().expect("form lock").clone();
+    forms
+        .into_iter()
+        .map(|(h, f)| {
+            let p = picks.get(&h).cloned().unwrap_or_default();
+            (h, (f, p))
+        })
         .collect()
 }
 
@@ -1020,7 +1035,13 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         .flex_col()
         .bg(rgb(0xffffff))
         .child(text(form.title.clone()));
-    let mut first_input = true;
+    // 只在这个表单第一次画出来时把焦点给第一个输入框。
+    let mut first_input = {
+        let mut focused = FORM_FOCUSED.lock().expect("form lock");
+        let first = focused.get(&handle) != Some(&form.id);
+        focused.insert(handle, form.id.clone());
+        first
+    };
     for item in form.items {
         col =
             match item {
@@ -1644,7 +1665,8 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
             .flex_col()
             .bg(rgb(0xfff4e6))
             .child(text("仓库要运行这些命令").text_color(rgb(0xe8590c)));
-        for c in w.pending {
+        let hashes: Vec<String> = w.pending.iter().map(|(_, h)| h.clone()).collect();
+        for (c, _) in w.pending {
             card = card.child(text(c).font_family("monospace"));
         }
         card = card.child(
@@ -1653,7 +1675,10 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
                 .child(side_button(
                     handle,
                     "[批准并运行]",
-                    SidebarAction::Approve(w.id.clone()),
+                    SidebarAction::Approve {
+                        id: w.id.clone(),
+                        hashes,
+                    },
                 ))
                 .child(side_button(
                     handle,

@@ -1104,6 +1104,10 @@ impl Daemon {
         let Some(w) = self.state.worktree(id).cloned() else {
             return;
         };
+        // 等扫描的这一会儿里新建已经结束了（用户点了「不运行」）：不再往下走。
+        if self.stage_of(&w).is_empty() {
+            return;
+        }
         let cmds = self.new_commands(&w);
         let repo_id = self.repo_id(&w.repo);
         let pending = self.approvals().pending(&repo_id, &cmds);
@@ -1561,6 +1565,17 @@ impl Daemon {
                 )),
             );
         }
+        // 窗口里确认过的强制删除：没批准的 archive 比用户看到的多了，就不按那次确认跳过它们。
+        let unapproved = self.approvals().pending(&repo_id, &archive).len();
+        if rm.confirmed && rm.force && unapproved > rm.seen_unapproved as usize {
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err(conflict(
+                    "确认之后 archive 命令变了（有新的没批准的命令）：重新看一遍再删",
+                )),
+            );
+        }
         // 只执行刚核对过批准记录的那几条原文；没批准（且 --force）就不跑。
         let cmds: Vec<String> = if approved {
             archive.iter().map(|c| c.text.clone()).collect()
@@ -1578,6 +1593,31 @@ impl Daemon {
                 // 目录已经不在了（被手动删掉）：没有什么可检查、可收尾的，只是清掉 git 的登记。
                 if !path.is_dir() {
                     return Ok(String::new());
+                }
+                // 窗口里确认过的强制 / 放弃：现在会丢的文件里有用户当时没看到的，就拒绝（审查 I3）。
+                if rm.confirmed && (rm.force || rm.discard_local) {
+                    let mut unseen: Vec<String> = Vec::new();
+                    if rm.force {
+                        unseen.extend(
+                            berth_git::dirty_files(&g, &path, 20)
+                                .map_err(git_fail)?
+                                .into_iter()
+                                .filter(|f| !rm.seen_dirty.contains(f)),
+                        );
+                    }
+                    let copied = load_copied(&manifest);
+                    unseen.extend(
+                        berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20)
+                            .map_err(git_fail)?
+                            .into_iter()
+                            .filter(|f| !rm.seen_local.contains(f)),
+                    );
+                    if !unseen.is_empty() {
+                        return Err(conflict(format!(
+                            "确认之后又有新的改动，没有删除（重新看一遍再删）：\n  {}",
+                            unseen.join("\n  ")
+                        )));
+                    }
                 }
                 // 先做只读的检查：会被拒绝的删除，不该先让 archive 的副作用发生（审查 I6）。
                 if !rm.force {
@@ -1688,15 +1728,22 @@ impl Daemon {
             let force = rm.force || !path.is_dir();
             let result = with_git(engine, |g| {
                 berth_git::remove_worktree(g, &main, &path, force).map_err(git_fail)?;
-                let mut note = String::new();
+                let (mut note, mut warning) = (String::new(), String::new());
                 if !w.branch.is_empty() && (rm.delete_branch || rm.force_delete_branch) {
                     match berth_git::delete_branch(g, &main, &w.branch, rm.force_delete_branch) {
                         Ok(()) => note = format!("，分支 {} 也删了", w.branch),
-                        Err(e) => note = format!("；分支 {} 没删：{}", w.branch, git_fail(e).1),
+                        Err(e) => {
+                            warning = format!(
+                                "worktree 删了，但分支 {} 没删：{}",
+                                w.branch,
+                                git_fail(e).1
+                            );
+                            note = format!("；分支 {} 没删", w.branch);
+                        }
                     }
                 }
                 let s = scan(g, &main)?;
-                Ok((s, note))
+                Ok((s, note, warning))
             });
             if result.is_ok() {
                 if let Some(s) = &shadow {
@@ -1706,7 +1753,7 @@ impl Daemon {
             }
             Box::new(move |d: &mut Daemon| match result {
                 Err(e) => d.wt_remove_done(conn, req_id, &w.id, Err(e)),
-                Ok((s, note)) => {
+                Ok((s, note, warning)) => {
                     d.apply_scan(s);
                     d.wt_remove_done(
                         conn,
@@ -1715,6 +1762,7 @@ impl Daemon {
                         Ok(WorktreeReply {
                             message: format!("已删除 {}{note}", w.path),
                             output,
+                            warning,
                             ..Default::default()
                         }),
                     );

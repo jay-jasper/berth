@@ -1207,3 +1207,90 @@ fn remove_check_is_read_only_and_skip_ends_creation() {
             .success()
     );
 }
+
+#[test]
+fn a_confirmed_removal_only_takes_what_the_user_saw() {
+    // 审查 I3 / I4（窗口的删除确认走的协议）。
+    use term_proto::msg::{WorktreeRemove, WorktreeRequest, request, response, worktree_request};
+    let p = paths("wt18");
+    let _c = Cleanup(p.clone());
+    let root = repo("18");
+    let a = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "a",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    let b = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "b",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    let mut c =
+        berth_client::client::Client::connect(&p, term_proto::msg::ClientKind::Cli).unwrap();
+    let remove = |c: &mut berth_client::client::Client, rm: WorktreeRemove| {
+        c.request(
+            request::Req::Worktree(WorktreeRequest {
+                op: Some(worktree_request::Op::Remove(rm)),
+                from_pane: String::new(),
+            }),
+            Duration::from_secs(60),
+        )
+    };
+    // 用户确认时看到的是 wip.txt；之后又多了 new.rs：强制删除被拒，什么都没丢
+    std::fs::write(a.join("wip.txt"), "wip\n").unwrap();
+    std::fs::write(a.join("new.rs"), "fn main() {}\n").unwrap();
+    let seen = |files: &[&str]| WorktreeRemove {
+        id: "a".into(),
+        force: true,
+        confirmed: true,
+        seen_dirty: files.iter().map(|f| f.to_string()).collect(),
+        ..Default::default()
+    };
+    let e = remove(&mut c, seen(&["wip.txt"])).unwrap_err().to_string();
+    assert!(e.contains("new.rs"), "{e}");
+    assert!(a.join("new.rs").exists() && a.join("wip.txt").exists());
+    // 两个都看到了：删除
+    remove(&mut c, seen(&["wip.txt", "new.rs"])).unwrap();
+    assert!(!a.exists());
+
+    // 分支没合并：worktree 删了，分支没删，带着警告回来
+    std::fs::write(b.join("x.txt"), "x\n").unwrap();
+    git(&b, &["add", "x.txt"]);
+    git(&b, &["commit", "-q", "-m", "x"]);
+    let r = remove(
+        &mut c,
+        WorktreeRemove {
+            id: "b".into(),
+            delete_branch: true,
+            confirmed: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    match r {
+        response::Resp::Worktree(r) => assert!(r.warning.contains("没删"), "{r:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!b.exists());
+    assert!(git(&root, &["branch", "--list", "b"]).contains('b'));
+}

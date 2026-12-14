@@ -47,6 +47,12 @@ fn remove_form(branch: &str, info: Option<&RemoveInfo>, busy: bool) -> (Vec<Item
     let Some(info) = info else {
         return (vec![Item::Muted("检查中…".into())], vec![cancel()]);
     };
+    // 删除已经发出去了：这时关掉弹层并不会取消它。
+    let close = if busy {
+        Button::new("关闭（删除继续进行）", CANCEL)
+    } else {
+        cancel()
+    };
     let mut items = Vec::new();
     list(&mut items, "会被关闭的 pane：", &info.panes, false);
     list(
@@ -95,7 +101,7 @@ fn remove_form(branch: &str, info: Option<&RemoveInfo>, busy: bool) -> (Vec<Item
         buttons.push(Button::new("删除（保留分支）", "remove").enabled(!busy));
         buttons.push(Button::new("删除并删分支", "remove:branch").enabled(!busy && info.merged));
     }
-    buttons.push(cancel());
+    buttons.push(close);
     (items, buttons)
 }
 
@@ -347,6 +353,9 @@ mod tests {
         let (_, b) = remove_form("x", Some(&local), true);
         assert_eq!(b[0].action, "remove:discard");
         assert!(!b[0].enabled, "disabled while a request is in flight");
+        // 删除在途时「取消」不再叫取消
+        assert_eq!(b[1].action, CANCEL);
+        assert!(b[1].label.contains("删除继续"), "{}", b[1].label);
     }
 
     #[test]
