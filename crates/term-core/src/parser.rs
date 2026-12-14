@@ -5,6 +5,10 @@
 pub const MAX_PARAMS: usize = 32;
 pub const MAX_INTERMEDIATES: usize = 2;
 pub const MAX_OSC: usize = 4096;
+/// DCS 的数据（不含头与 ST）。S4a 里的 DCS（DECRQSS、XTGETTCAP）都很短。
+pub const MAX_DCS: usize = 4096;
+/// APC 的数据。S4c 的终端图片会放宽它。
+pub const MAX_APC: usize = 4096;
 
 /// CSI 参数：扁平存储，位掩码标记「与前一个值同组」的子参数。
 /// 空参数记为 0；超过 `MAX_PARAMS` 的值丢弃并置 `overflowed`。
@@ -94,6 +98,18 @@ pub trait Perform {
     );
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8);
     fn osc_dispatch(&mut self, data: &[u8]);
+    /// 一条完整的 DCS：头（参数、私有标记、中间字节、终结字节）和数据（不含 ST）。
+    /// 头不合法或数据超过 `MAX_DCS` 的不会到这里。
+    fn dcs_dispatch(
+        &mut self,
+        params: &Params,
+        private: Option<u8>,
+        intermediates: &[u8],
+        action: u8,
+        data: &[u8],
+    );
+    /// 一条完整的 APC 的数据（不含 ST）；超过 `MAX_APC` 的不会到这里。
+    fn apc_dispatch(&mut self, data: &[u8]);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,8 +121,32 @@ enum State {
     CsiParam,
     CsiIntermediate,
     CsiIgnore,
+    /// DCS 的头：和 CSI 一样的参数 / 中间字节，终结字节之后进 `DcsPassthrough`。
+    DcsEntry,
+    DcsParam,
+    DcsIntermediate,
+    /// DCS 的数据，到 ST 为止。
+    DcsPassthrough,
+    /// 头不合法的 DCS：吞到 ST。
+    DcsIgnore,
     OscString,
+    ApcString,
+    /// SOS / PM：吞到 ST，不分派。
     StringIgnore,
+}
+
+impl State {
+    /// 字符串状态：里面的 ESC 要先看下一个字节是不是 `\`（ST）。
+    fn is_string(self) -> bool {
+        matches!(
+            self,
+            State::DcsPassthrough
+                | State::DcsIgnore
+                | State::OscString
+                | State::ApcString
+                | State::StringIgnore
+        )
+    }
 }
 
 #[derive(Default)]
@@ -171,8 +211,11 @@ pub struct Parser {
     private: Option<u8>,
     intermediates: Vec<u8>,
     intermediates_overflow: bool,
-    osc: Vec<u8>,
-    osc_overflow: bool,
+    /// 正在收的字符串（OSC / DCS / APC 的数据）。
+    string: Vec<u8>,
+    string_overflow: bool,
+    /// DCS 的终结字节（头走完时记下，数据收完一起分派）。
+    dcs_action: u8,
     esc_in_string: bool,
     utf8: Utf8Decoder,
     /// 上次回到「空闲」（Ground 且没有半个 UTF-8 字符）以来收到的字节。
@@ -200,8 +243,9 @@ impl Parser {
             private: None,
             intermediates: Vec::with_capacity(MAX_INTERMEDIATES),
             intermediates_overflow: false,
-            osc: Vec::new(),
-            osc_overflow: false,
+            string: Vec::new(),
+            string_overflow: false,
+            dcs_action: 0,
             esc_in_string: false,
             utf8: Utf8Decoder::default(),
             in_flight: Vec::new(),
@@ -304,8 +348,7 @@ impl Parser {
             self.state = State::Ground;
             return;
         }
-        let in_string = matches!(self.state, State::OscString | State::StringIgnore);
-        if b == 0x1B && !in_string {
+        if b == 0x1B && !self.state.is_string() {
             self.flush_utf8(p);
             self.enter_escape();
             return;
@@ -321,23 +364,24 @@ impl Parser {
                     self.clear();
                     self.state = State::CsiEntry;
                 }
-                b']' => {
-                    self.osc.clear();
-                    self.osc_overflow = false;
-                    self.state = State::OscString;
+                b']' => self.enter_string(State::OscString),
+                b'P' => {
+                    self.clear();
+                    self.state = State::DcsEntry;
                 }
-                b'P' | b'X' | b'^' | b'_' => self.state = State::StringIgnore,
+                b'_' => self.enter_string(State::ApcString),
+                b'X' | b'^' => self.enter_string(State::StringIgnore),
                 0x30..=0x7E => self.dispatch_esc(p, b),
                 0x00..=0x1F => p.execute(b),
                 0x7F => {}
-                _ => self.state = State::Ground,
+                _ => self.abort_to_ground(p, b),
             },
             State::EscapeIntermediate => match b {
                 0x20..=0x2F => self.push_intermediate(b),
                 0x30..=0x7E => self.dispatch_esc(p, b),
                 0x00..=0x1F => p.execute(b),
                 0x7F => {}
-                _ => self.state = State::Ground,
+                _ => self.abort_to_ground(p, b),
             },
             State::CsiEntry => match b {
                 0x3C..=0x3F => {
@@ -355,7 +399,7 @@ impl Parser {
                 0x40..=0x7E => self.dispatch_csi(p, b),
                 0x00..=0x1F => p.execute(b),
                 0x7F => {}
-                _ => self.state = State::CsiIgnore,
+                _ => self.abort_to_ground(p, b),
             },
             State::CsiParam => match b {
                 b'0'..=b'9' | b';' | b':' => self.param_byte(b),
@@ -367,7 +411,7 @@ impl Parser {
                 0x40..=0x7E => self.dispatch_csi(p, b),
                 0x00..=0x1F => p.execute(b),
                 0x7F => {}
-                _ => self.state = State::CsiIgnore,
+                _ => self.abort_to_ground(p, b),
             },
             State::CsiIntermediate => match b {
                 0x20..=0x2F => self.push_intermediate(b),
@@ -375,21 +419,100 @@ impl Parser {
                 0x40..=0x7E => self.dispatch_csi(p, b),
                 0x00..=0x1F => p.execute(b),
                 0x7F => {}
-                _ => self.state = State::CsiIgnore,
+                _ => self.abort_to_ground(p, b),
             },
             State::CsiIgnore => match b {
                 0x40..=0x7E => self.state = State::Ground,
                 0x00..=0x1F => p.execute(b),
-                _ => {}
+                0x20..=0x3F | 0x7F => {}
+                _ => self.abort_to_ground(p, b),
             },
-            State::OscString | State::StringIgnore => self.string_byte(p, b),
+            // DCS 的头：C0 不执行（vt100.net 的状态图里 dcs_entry / dcs_param / dcs_intermediate 都忽略它）。
+            State::DcsEntry => match b {
+                0x3C..=0x3F => {
+                    self.private = Some(b);
+                    self.state = State::DcsParam;
+                }
+                b'0'..=b'9' | b';' | b':' => {
+                    self.param_byte(b);
+                    self.state = State::DcsParam;
+                }
+                0x20..=0x2F => {
+                    self.push_intermediate(b);
+                    self.state = State::DcsIntermediate;
+                }
+                0x40..=0x7E => self.enter_dcs_data(b),
+                0x00..=0x1F | 0x7F => {}
+                _ => self.abort_to_ground(p, b),
+            },
+            State::DcsParam => match b {
+                b'0'..=b'9' | b';' | b':' => self.param_byte(b),
+                0x3C..=0x3F => self.enter_string(State::DcsIgnore),
+                0x20..=0x2F => {
+                    self.push_intermediate(b);
+                    self.state = State::DcsIntermediate;
+                }
+                0x40..=0x7E => self.enter_dcs_data(b),
+                0x00..=0x1F | 0x7F => {}
+                _ => self.abort_to_ground(p, b),
+            },
+            State::DcsIntermediate => match b {
+                0x20..=0x2F => self.push_intermediate(b),
+                0x30..=0x3F => self.enter_string(State::DcsIgnore),
+                0x40..=0x7E => self.enter_dcs_data(b),
+                0x00..=0x1F | 0x7F => {}
+                _ => self.abort_to_ground(p, b),
+            },
+            State::DcsPassthrough
+            | State::DcsIgnore
+            | State::OscString
+            | State::ApcString
+            | State::StringIgnore => self.string_byte(p, b),
         }
     }
 
+    /// 序列走到一半来了一个非 ASCII 字节：序列作废，这个字节按普通文字处理（不吞字、不留下半个字符）。
+    fn abort_to_ground<P: Perform>(&mut self, p: &mut P, b: u8) {
+        self.state = State::Ground;
+        self.ground(p, b);
+    }
+
+    fn enter_string(&mut self, state: State) {
+        self.string.clear();
+        self.string_overflow = false;
+        self.state = state;
+    }
+
+    /// DCS 的头走完了：参数收尾，中间字节太多的整条忽略，其余开始收数据。
+    fn enter_dcs_data(&mut self, action: u8) {
+        if self.has_params {
+            self.push_param();
+            self.has_params = false;
+        }
+        self.dcs_action = action;
+        let state = if self.intermediates_overflow {
+            State::DcsIgnore
+        } else {
+            State::DcsPassthrough
+        };
+        self.enter_string(state);
+    }
+
     fn finish_string<P: Perform>(&mut self, p: &mut P) {
-        // 超过 MAX_OSC 的 OSC 整条丢弃，不做截断分派。
-        if self.state == State::OscString && !self.osc_overflow {
-            p.osc_dispatch(&self.osc);
+        // 超过上限的字符串整条丢弃，不做截断分派。
+        if !self.string_overflow {
+            match self.state {
+                State::OscString => p.osc_dispatch(&self.string),
+                State::ApcString => p.apc_dispatch(&self.string),
+                State::DcsPassthrough => p.dcs_dispatch(
+                    &self.params,
+                    self.private,
+                    &self.intermediates,
+                    self.dcs_action,
+                    &self.string,
+                ),
+                _ => {}
+            }
         }
         self.state = State::Ground;
     }
@@ -405,16 +528,23 @@ impl Parser {
             }
             return;
         }
+        let limit = match self.state {
+            State::OscString => MAX_OSC,
+            State::DcsPassthrough => MAX_DCS,
+            State::ApcString => MAX_APC,
+            // 不收数据的字符串。
+            _ => 0,
+        };
         match b {
             0x1B => self.esc_in_string = true,
-            0x07 => self.finish_string(p),
+            // BEL 只结束 OSC（xterm 的写法）；在 DCS / APC 里它是数据。
+            0x07 if self.state == State::OscString => self.finish_string(p),
+            _ if limit == 0 => {}
             _ => {
-                if self.state == State::OscString {
-                    if self.osc.len() < MAX_OSC {
-                        self.osc.push(b);
-                    } else {
-                        self.osc_overflow = true;
-                    }
+                if self.string.len() < limit {
+                    self.string.push(b);
+                } else {
+                    self.string_overflow = true;
                 }
             }
         }

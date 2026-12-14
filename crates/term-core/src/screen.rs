@@ -742,6 +742,11 @@ impl Perform for Screen {
         }
     }
 
+    // DCS 的查询（DECRQSS、XTGETTCAP）在计划 3；APC（终端图片）在 S4c。
+    fn dcs_dispatch(&mut self, _: &Params, _: Option<u8>, _: &[u8], _: u8, _: &[u8]) {}
+
+    fn apc_dispatch(&mut self, _: &[u8]) {}
+
     fn osc_dispatch(&mut self, data: &[u8]) {
         let s = String::from_utf8_lossy(data);
         let Some((code, rest)) = s.split_once(';') else {
