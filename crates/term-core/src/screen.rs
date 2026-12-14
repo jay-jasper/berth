@@ -1,8 +1,10 @@
 //! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
 
+use crate::charset::Charsets;
 use crate::engine::{MouseEncoding, MouseTracking, TermEvent};
 use crate::grid::{CellWidth, Color, Grid, Pen};
 use crate::parser::{Params, Perform};
+use crate::tabs::TabStops;
 use crate::width::{is_wide, is_zero_width};
 
 /// Kitty 键盘标志栈的深度上限；超出时丢弃最老的一层。
@@ -19,6 +21,17 @@ struct SavedCursor {
     wrap_pending: bool,
     /// 原点模式也在保存的范围里（DECSC）；自动换行不在（xterm）。
     origin: bool,
+    charsets: Charsets,
+}
+
+/// 最近一次打开的是哪一种保护：它决定哪一类擦除会跳过带保护属性的格子（xterm）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Protection {
+    Off,
+    /// SPA / EPA：普通的擦除（ED、EL、ECH）跳过。
+    Iso,
+    /// DECSCA：选择性擦除（DECSED、DECSEL）跳过。
+    Dec,
 }
 
 impl SavedCursor {
@@ -29,6 +42,7 @@ impl SavedCursor {
         pen: Pen::DEFAULT,
         wrap_pending: false,
         origin: false,
+        charsets: Charsets::DEFAULT,
     };
 }
 
@@ -84,6 +98,10 @@ pub(crate) struct Screen {
     last_char: Option<char>,
     /// XTSAVE 记下的 DEC 模式值：(编号, 当时是否置位)。
     pub(crate) saved_modes: Vec<(u16, bool)>,
+    /// 制表位：主屏、备用屏共用。
+    pub(crate) tabs: TabStops,
+    charsets: Charsets,
+    protection: Protection,
     scroll_top: u16,
     scroll_bottom: u16,
 }
@@ -125,6 +143,9 @@ impl Screen {
             other_saved: SavedCursor::HOME,
             last_char: None,
             saved_modes: Vec::new(),
+            tabs: TabStops::new(cols),
+            charsets: Charsets::DEFAULT,
+            protection: Protection::Off,
             scroll_top: 0,
             scroll_bottom: rows - 1,
         }
@@ -238,6 +259,7 @@ impl Screen {
         }
         self.grid.resize(cols, rows);
         self.other.resize(cols, rows);
+        self.tabs.resize(cols);
         self.x = self.x.min(cols - 1);
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
@@ -252,6 +274,7 @@ impl Screen {
             pen: self.pen,
             wrap_pending: self.wrap_pending,
             origin: self.origin,
+            charsets: self.charsets,
         }
     }
 
@@ -282,6 +305,7 @@ impl Screen {
     fn restore_cursor(&mut self, saved: SavedCursor) {
         self.pen = saved.pen;
         self.origin = saved.origin;
+        self.charsets = saved.charsets;
         self.move_to(saved.x, saved.y);
         // 待折行状态只在光标仍落在最后一列、并且还开着自动换行时才有意义。
         self.wrap_pending = saved.wrap_pending && self.autowrap && self.x == self.cols() - 1;
@@ -341,8 +365,55 @@ impl Screen {
         self.scroll_top = 0;
         self.scroll_bottom = self.rows() - 1;
         self.pen = Pen::DEFAULT;
+        self.charsets = Charsets::DEFAULT;
+        // 保护的种类也复位：之后的擦除不再绕开屏幕上已有的保护格（xterm）——
+        // 不然软复位之后清屏清不干净。
+        self.protection = Protection::Off;
         self.saved = SavedCursor::HOME;
         self.mark_cursor();
+    }
+
+    /// 擦掉第 y 行的 [x0, x1)。`selective` 是选择性擦除（DECSED / DECSEL）。
+    /// 哪一类擦除会跳过带保护属性的格子，看最近打开的是哪一种保护（xterm）：
+    /// SPA 的保护区挡住普通擦除，DECSCA 的保护挡住选择性擦除。
+    fn erase_cells(&mut self, y: u16, x0: u16, x1: u16, selective: bool) {
+        let guarded = match self.protection {
+            Protection::Off => false,
+            Protection::Iso => !selective,
+            Protection::Dec => selective,
+        };
+        if guarded {
+            self.grid.erase_unprotected(y, x0, x1, self.pen);
+        } else {
+            self.grid.erase(y, x0, x1, self.pen);
+        }
+        self.mark(y);
+    }
+
+    /// 把画笔的保护属性打开或关上（DECSCA、SPA / EPA）。
+    fn protect(&mut self, kind: Protection, on: bool) {
+        self.pen.attrs.protected = on;
+        if on {
+            self.protection = kind;
+        }
+    }
+
+    /// CHT / HT：往右跳 n 个制表位。
+    fn tab_forward(&mut self, n: u16) {
+        let mut x = self.x;
+        for _ in 0..n.min(self.cols()) {
+            x = self.tabs.next(x);
+        }
+        self.move_to(x, self.y);
+    }
+
+    /// CBT：往左跳 n 个制表位。
+    fn tab_backward(&mut self, n: u16) {
+        let mut x = self.x;
+        for _ in 0..n.min(self.cols()) {
+            x = self.tabs.prev(x);
+        }
+        self.move_to(x, self.y);
     }
 
     /// DECALN（`ESC # 8`）：整屏填 `E`，边距复位，光标回到左上角。
@@ -366,7 +437,7 @@ impl Screen {
         // 写满整屏之后再重复，屏幕上的内容不再变化：次数封顶，不让一条序列跑很久。
         let cap = u32::from(self.cols()) * u32::from(self.rows());
         for _ in 0..u32::from(n).min(cap) {
-            self.print(c);
+            self.write_char(c);
         }
     }
 
@@ -443,6 +514,11 @@ impl Screen {
     /// DECSC（`ESC 7`）保存的光标与画笔。
     pub fn saved_cursor(&self) -> (u16, u16, Pen) {
         (self.saved.x, self.saved.y, self.saved.pen)
+    }
+
+    /// 四个字符集槽里是什么、锁定在哪个槽。
+    pub fn charsets(&self) -> ([crate::charset::Charset; 4], u8) {
+        self.charsets.state()
     }
 
     pub fn pen(&self) -> Pen {
@@ -522,40 +598,40 @@ impl Screen {
         self.events.push(ev);
     }
 
-    fn erase_display(&mut self, mode: u16) {
-        let (x, y, pen, cols, rows) = (self.x, self.y, self.pen, self.cols(), self.rows());
+    /// ED / DECSED。参数 3（连滚动历史一起擦）不碰屏幕。
+    fn erase_display(&mut self, mode: u16, selective: bool) {
+        let (x, y, cols, rows) = (self.x, self.y, self.cols(), self.rows());
         match mode {
             0 => {
-                self.grid.erase(y, x, cols, pen);
+                self.erase_cells(y, x, cols, selective);
                 for r in y + 1..rows {
-                    self.grid.erase(r, 0, cols, pen);
+                    self.erase_cells(r, 0, cols, selective);
                 }
             }
             1 => {
                 for r in 0..y {
-                    self.grid.erase(r, 0, cols, pen);
+                    self.erase_cells(r, 0, cols, selective);
                 }
-                self.grid.erase(y, 0, x + 1, pen);
+                self.erase_cells(y, 0, x + 1, selective);
             }
-            2 | 3 => {
+            2 => {
                 for r in 0..rows {
-                    self.grid.erase(r, 0, cols, pen);
+                    self.erase_cells(r, 0, cols, selective);
                 }
             }
-            _ => return,
+            _ => {}
         }
-        self.mark_all();
     }
 
-    fn erase_line(&mut self, mode: u16) {
-        let (x, y, pen, cols) = (self.x, self.y, self.pen, self.cols());
+    /// EL / DECSEL。
+    fn erase_line(&mut self, mode: u16, selective: bool) {
+        let (x, y, cols) = (self.x, self.y, self.cols());
         match mode {
-            0 => self.grid.erase(y, x, cols, pen),
-            1 => self.grid.erase(y, 0, x + 1, pen),
-            2 => self.grid.erase(y, 0, cols, pen),
-            _ => return,
+            0 => self.erase_cells(y, x, cols, selective),
+            1 => self.erase_cells(y, 0, x + 1, selective),
+            2 => self.erase_cells(y, 0, cols, selective),
+            _ => {}
         }
-        self.mark(y);
     }
 
     /// 光标左侧最近写入的 cell：零宽码点并入它的字素簇。行首且没有待折行时没有这样的 cell。
@@ -579,8 +655,16 @@ impl Screen {
     }
 
     fn sgr(&mut self, params: &Params) {
+        // SGR 0 复位图形属性；保护属性不是图形属性，留着。
+        let reset = |pen: Pen| Pen {
+            attrs: crate::grid::Attrs {
+                protected: pen.attrs.protected,
+                ..Pen::DEFAULT.attrs
+            },
+            ..Pen::DEFAULT
+        };
         if params.is_empty() {
-            self.pen = Pen::DEFAULT;
+            self.pen = reset(self.pen);
             return;
         }
         let mut groups = params.groups();
@@ -594,7 +678,7 @@ impl Screen {
                 continue;
             }
             match p {
-                0 => self.pen = Pen::DEFAULT,
+                0 => self.pen = reset(self.pen),
                 1 => self.pen.attrs.bold = true,
                 22 => self.pen.attrs.bold = false,
                 7 => self.pen.attrs.inverse = true,
@@ -623,40 +707,9 @@ impl Screen {
             _ => {}
         }
     }
-}
 
-fn channel(v: u16) -> u8 {
-    v.min(255) as u8
-}
-
-/// `38:5:n`、`38:2:r:g:b`、`38:2:<色彩空间>:r:g:b` 里主参数之后的部分。
-fn colon_color(sub: &[u16]) -> Option<Color> {
-    match *sub {
-        [5, n, ..] => Some(Color::Indexed(channel(n))),
-        [2, r, g, b] | [2, _, r, g, b, ..] => Some(Color::Rgb(channel(r), channel(g), channel(b))),
-        _ => None,
-    }
-}
-
-/// `38;5;n` 与 `38;2;r;g;b`：从后续的组里取参数。类型不认识时只吃掉类型那一组，
-/// 参数不全时吃到序列结束；取走的参数不会再被当成别的 SGR。
-fn semicolon_color<'a>(groups: &mut impl Iterator<Item = &'a [u16]>) -> Option<Color> {
-    let mut single = || match groups.next() {
-        Some(&[v]) => Some(v),
-        _ => None,
-    };
-    match single()? {
-        5 => Some(Color::Indexed(channel(single()?))),
-        2 => {
-            let (r, g, b) = (single()?, single()?, single()?);
-            Some(Color::Rgb(channel(r), channel(g), channel(b)))
-        }
-        _ => None,
-    }
-}
-
-impl Perform for Screen {
-    fn print(&mut self, c: char) {
+    /// 在光标处写下一个字（已经过了字符集）：折行、插入模式、宽字符都在这里。
+    fn write_char(&mut self, c: char) {
         // P0a 的字素簇规则（不是完整的 UAX #29）：零宽码点并入前一个 cell，光标不动。
         // ZWJ 之后的码点仍按自己的宽度另占 cell（wcwidth 兼容，docs/01 第 6 节）。
         if is_zero_width(c) {
@@ -700,6 +753,43 @@ impl Perform for Screen {
             self.x = x + advance;
         }
     }
+}
+
+fn channel(v: u16) -> u8 {
+    v.min(255) as u8
+}
+
+/// `38:5:n`、`38:2:r:g:b`、`38:2:<色彩空间>:r:g:b` 里主参数之后的部分。
+fn colon_color(sub: &[u16]) -> Option<Color> {
+    match *sub {
+        [5, n, ..] => Some(Color::Indexed(channel(n))),
+        [2, r, g, b] | [2, _, r, g, b, ..] => Some(Color::Rgb(channel(r), channel(g), channel(b))),
+        _ => None,
+    }
+}
+
+/// `38;5;n` 与 `38;2;r;g;b`：从后续的组里取参数。类型不认识时只吃掉类型那一组，
+/// 参数不全时吃到序列结束；取走的参数不会再被当成别的 SGR。
+fn semicolon_color<'a>(groups: &mut impl Iterator<Item = &'a [u16]>) -> Option<Color> {
+    let mut single = || match groups.next() {
+        Some(&[v]) => Some(v),
+        _ => None,
+    };
+    match single()? {
+        5 => Some(Color::Indexed(channel(single()?))),
+        2 => {
+            let (r, g, b) = (single()?, single()?, single()?);
+            Some(Color::Rgb(channel(r), channel(g), channel(b)))
+        }
+        _ => None,
+    }
+}
+
+impl Perform for Screen {
+    fn print(&mut self, c: char) {
+        let c = self.charsets.map(c);
+        self.write_char(c);
+    }
 
     fn execute(&mut self, byte: u8) {
         match byte {
@@ -711,10 +801,10 @@ impl Perform for Screen {
                     self.wrap_pending = false;
                 }
             }
-            0x09 => {
-                let next = (self.x / 8 + 1).saturating_mul(8);
-                self.move_to(next, self.y);
-            }
+            0x09 => self.tab_forward(1),
+            // SO / SI：锁定到 G1 / G0。
+            0x0E => self.charsets.lock(1),
+            0x0F => self.charsets.lock(0),
             0x0A..=0x0C => {
                 self.linefeed();
                 // LNM：换行同时回到行首。
@@ -748,6 +838,8 @@ impl Perform for Screen {
                 // DECSCL（设一致性级别）：级别我们不模拟，但它附带的软复位要做——
                 // 程序（和 esctest2 的 reset()）靠它回到已知状态。
                 (None, b"\"", b'p') => self.soft_reset(),
+                // DECSCA：1 打开保护属性，0 / 2 关上。
+                (None, b"\"", b'q') => self.protect(Protection::Dec, raw(0) == 1),
                 _ => {}
             }
             // DECRQM：`CSI Ps $ p`（ANSI）、`CSI ? Ps $ p`（DEC）→ `CSI [?] Ps ; Pm $ y`。
@@ -783,12 +875,20 @@ impl Perform for Screen {
             // （`CSI u` 带私有标记的几种是 Kitty 键盘协议，在下面。）
             (None, b's') if params.is_empty() => self.save_cursor(),
             (None, b'u') if params.is_empty() => self.restore_saved_cursor(),
-            (None, b'J') => self.erase_display(raw(0)),
-            (None, b'K') => self.erase_line(raw(0)),
-            (None, b'X') => {
-                self.grid.erase(y, x, x.saturating_add(arg(0, 1)), self.pen);
-                self.mark(y);
-            }
+            (None, b'J') => self.erase_display(raw(0), false),
+            (None, b'K') => self.erase_line(raw(0), false),
+            // DECSED / DECSEL：选择性擦除。
+            (Some(b'?'), b'J') => self.erase_display(raw(0), true),
+            (Some(b'?'), b'K') => self.erase_line(raw(0), true),
+            (None, b'X') => self.erase_cells(y, x, x.saturating_add(arg(0, 1)), false),
+            (None, b'I') => self.tab_forward(arg(0, 1)),
+            (None, b'Z') => self.tab_backward(arg(0, 1)),
+            // TBC：0 清光标处的制表位，3 全清。
+            (None, b'g') => match raw(0) {
+                0 => self.tabs.clear(x),
+                3 => self.tabs.clear_all(),
+                _ => {}
+            },
             (None, b'@') => {
                 self.grid.insert_blanks(x, y, arg(0, 1), self.pen);
                 self.mark(y);
@@ -887,14 +987,30 @@ impl Perform for Screen {
 
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
         if !intermediates.is_empty() {
-            if (intermediates, byte) == (&b"#"[..], b'8') {
-                self.alignment_pattern();
+            match (intermediates, byte) {
+                (b"#", b'8') => self.alignment_pattern(),
+                // 指定 G0–G3 的字符集。
+                (b"(", f) => self.charsets.designate(0, f),
+                (b")", f) => self.charsets.designate(1, f),
+                (b"*", f) => self.charsets.designate(2, f),
+                (b"+", f) => self.charsets.designate(3, f),
+                _ => {}
             }
             return;
         }
         match byte {
             b'7' => self.save_cursor(),
             b'8' => self.restore_saved_cursor(),
+            // HTS：在光标这一列设制表位。
+            b'H' => self.tabs.set(self.x),
+            // LS2 / LS3：锁定到 G2 / G3；SS2 / SS3：只管下一个字符。
+            b'n' => self.charsets.lock(2),
+            b'o' => self.charsets.lock(3),
+            b'N' => self.charsets.single_shift(2),
+            b'O' => self.charsets.single_shift(3),
+            // SPA / EPA：保护区的开始与结束。
+            b'V' => self.protect(Protection::Iso, true),
+            b'W' => self.protect(Protection::Iso, false),
             // DECKPAM / DECKPNM：和 `?66` 是同一个开关。
             b'=' => self.app_keypad = true,
             b'>' => self.app_keypad = false,

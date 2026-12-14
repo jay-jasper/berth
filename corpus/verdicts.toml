@@ -19,18 +19,6 @@ why = "alacritty 不支持模式 47（只支持 1049）：它留在主屏上把�
 
 [[verdict]]
 file = "raw/08-tabs-wrap"
-diffs = ["1:c2757997", "2:c2757997", "3:c2757997", "4:c2757997"]
-who = "term-core"
-why = "设置 / 清除制表位（HTS、TBC）还没实现，制表符仍按每 8 列走：S4a 计划 2 的 Task 5"
-
-[[verdict]]
-file = "raw/08-tabs-wrap"
-diffs = ["5:7d38830f"]
-who = "term-core"
-why = "同上（制表位），加上反向制表（CBT）还没实现：S4a 计划 2 的 Task 5。补完之后这个检查点预计还剩一处差异：没有更靠前的制表位时 CBT 按 xterm 回到行首，alacritty 停在原地——到时重新看，结论改成 who = \"oracle\""
-
-[[verdict]]
-file = "raw/09-charset"
-diffs = ["0:4ccc8dbf", "1:2543f604", "2:2543f604"]
-who = "term-core"
-why = "DEC 特殊图形字符集（ESC ( 0、SO / SI）还没实现，画线字符显示成了字母：S4a 计划 2 的 Task 5"
+diffs = ["5:8c50b08c"]
+who = "oracle"
+why = "反向制表（CBT）前面已经没有制表位时：xterm 回到行首（ctlseqs 的 CBT；esctest2 的 CBTTests.test_CBT_StopsAtLeftEdge 也这样期望），alacritty 停在最后找到的那个制表位上。脚本里只在第 5、15 列设了制表位，从第 11 列反向制表两次，term-core 到第 1 列、alacritty 停在第 5 列"

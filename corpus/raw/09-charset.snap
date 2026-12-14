@@ -1,7 +1,7 @@
 # checkpoint 0 t=418ms 80x24 cursor=0,3
-|lqqqqqqqqk|
-|x  box   x|
-|mqqqqqqqqj|
+|┌────────┐|
+|│  box   │|
+|└────────┘|
 ||
 ||
 ||
@@ -25,10 +25,10 @@
 ||
 
 # checkpoint 1 t=679ms 80x24 cursor=0,4
-|lqqqqqqqqk|
-|x  box   x|
-|mqqqqqqqqj|
-|tqqu so-si|
+|┌────────┐|
+|│  box   │|
+|└────────┘|
+|├──┤ so-si|
 ||
 ||
 ||
@@ -51,10 +51,10 @@
 ||
 
 # checkpoint 2 t=679ms 80x24 cursor=0,5
-|lqqqqqqqqk|
-|x  box   x|
-|mqqqqqqqqj|
-|tqqu so-si|
+|┌────────┐|
+|│  box   │|
+|└────────┘|
+|├──┤ so-si|
 |plain again|
 ||
 ||

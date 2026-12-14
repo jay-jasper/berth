@@ -268,7 +268,7 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
             }
         }
     };
-    let _ = stdout.write_all(&detach_sequence(&local.modes()));
+    let _ = stdout.write_all(&detach_sequence(&local.modes(), local.size().0));
     let _ = stdout.flush();
     drop(stdout);
     drop(raw);
