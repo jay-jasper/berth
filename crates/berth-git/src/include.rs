@@ -78,24 +78,63 @@ fn same_content(a: &Path, b: &Path) -> bool {
     ma.len() == mb.len() && matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
 }
 
-/// worktree `wt` 里、`.worktreeinclude`（主 checkout 的那份）管着的本地文件中，主 checkout 里没有、
-/// 或内容不一样的（最多 `limit` 个）。这些文件被 git 忽略，`git worktree remove` 会不声不响地删掉
-/// 它们——删除前要让用户知道（S3c 审查 I4）。
+/// `dir` 里这些文件（相对路径）的内容哈希，顺序与 `rels` 相同（`git hash-object`，不做换行转换）。
+pub fn hash_files(git: &Git, dir: &Path, rels: &[PathBuf]) -> Result<Vec<String>, GitError> {
+    if rels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut input = Vec::new();
+    for r in rels {
+        input.extend_from_slice(r.to_string_lossy().as_bytes());
+        input.push(b'\n');
+    }
+    let mut c = git.command();
+    c.current_dir(plain(dir))
+        .args(["hash-object", "--no-filters", "--stdin-paths"]);
+    let out = run_stdin(c, &input)?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// worktree `wt` 里、`.worktreeinclude`（主 checkout 的那份）管着的本地文件中，新建之后改过的或
+/// 新加的（最多 `limit` 个）。这些文件被 git 忽略，`git worktree remove` 会不声不响地删掉它们——
+/// 删除前要让用户知道（S3c 审查 I4）。
+///
+/// `copied`：新建时复制过来的文件 → 当时的内容哈希（`hash_files`）。有它就和它比（主 checkout 里的
+/// 文件之后再变也不算这边改过）；没有（不是 Berth 建的 worktree）就和主 checkout 里现在的内容比。
 pub fn changed_local_files(
     git: &Git,
     main: &Path,
     wt: &Path,
+    copied: Option<&std::collections::BTreeMap<String, String>>,
     limit: usize,
 ) -> Result<Vec<String>, GitError> {
+    let mut rels = candidates(git, &main.join(".worktreeinclude"), wt)?;
+    rels.truncate(INCLUDE_MAX_ENTRIES);
     let mut out = Vec::new();
-    for rel in candidates(git, &main.join(".worktreeinclude"), wt)?
-        .into_iter()
-        .take(INCLUDE_MAX_ENTRIES)
-    {
-        if !same_content(&wt.join(&rel), &main.join(&rel)) {
-            out.push(rel.display().to_string());
-            if out.len() >= limit {
-                break;
+    match copied {
+        Some(copied) => {
+            let hashes = hash_files(git, wt, &rels)?;
+            for (rel, hash) in rels.iter().zip(hashes) {
+                let name = rel.to_string_lossy().into_owned();
+                if copied.get(&name) != Some(&hash) {
+                    out.push(name);
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+            }
+        }
+        None => {
+            for rel in rels {
+                if !same_content(&wt.join(&rel), &main.join(&rel)) {
+                    out.push(rel.to_string_lossy().into_owned());
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -112,6 +151,10 @@ pub fn copy_included(
 ) -> std::io::Result<Vec<PathBuf>> {
     let mut copied = Vec::new();
     for (i, rel) in plan.files.iter().enumerate() {
+        // 目标 worktree 中途被删掉了：停下，别把目录又建回来。
+        if !dst.is_dir() {
+            break;
+        }
         let from = main.join(rel);
         let to = dst.join(rel);
         if std::fs::symlink_metadata(&to).is_ok() {

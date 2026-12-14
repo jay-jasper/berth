@@ -9,7 +9,7 @@
 //! 批准记录，把核对过的**命令原文**存进 `WtRt::run`；之后 `wt_setup` / `wt_tabs` 只执行那份清单里的
 //! 文字，并在执行前再核对一次。`archive` 同理（`wt_remove_checked`）。没有别的地方会执行仓库的命令。
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -143,6 +143,8 @@ pub(crate) struct WtRt {
     pub busy: bool,
     /// 要告诉用户的事（只复制了一部分、共享目录没链接上）。
     pub notes: Vec<String>,
+    /// git 还列着它，但目录找不到了。
+    pub missing: bool,
 }
 
 fn step(text: &str) -> Option<WorktreeProgress> {
@@ -169,6 +171,12 @@ pub(crate) fn to_state(
 ) -> WorktreeState {
     let stage = meta.map_or("", |m| m.stage.as_str());
     let progress = match rt.and_then(|r| r.progress.clone()) {
+        _ if rt.is_some_and(|r| r.missing) => Some(WorktreeProgress {
+            step: "目录不在了".into(),
+            error: "这个 worktree 的目录找不到了（被移走或删掉了？）：把它恢复，或删除这条记录"
+                .into(),
+            ..Default::default()
+        }),
         Some(p) => Some(p),
         // 新建没做完、又没有运行时状态：daemon 重启过。
         None if !stage.is_empty() && rt.is_none() => Some(WorktreeProgress {
@@ -374,6 +382,32 @@ pub(crate) struct Worktrees {
     pub last_scan: Option<Instant>,
     /// 「准备」pane → 它在为哪个 worktree 跑 setup。
     pub setup_panes: HashMap<String, String>,
+    /// 连接 → 它上报的自己所在的 pane（`WorktreeRequest.from_pane`）。
+    pub claimed: HashMap<u64, String>,
+    /// 正在删除的 worktree（同一个不同时删两次）。
+    pub removing: HashSet<String>,
+}
+
+/// 新建时复制过来的本地文件 → 当时的内容哈希，存在 `data_dir/worktrees/<id>.json`：
+/// 删除前据此判断哪些本地文件是在这个 worktree 里改过的。
+fn copied_path(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir
+        .join("worktrees")
+        .join(format!("{}.json", id.replace(':', "-")))
+}
+
+fn load_copied(path: &Path) -> Option<BTreeMap<String, String>> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn save_copied(path: &Path, map: &BTreeMap<String, String>) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let body = serde_json::to_vec(map).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// git 线程上的一步：拿到 git 就跑 `f`。
@@ -425,6 +459,16 @@ impl Daemon {
             }
             Err(e) => log::error!("worktree meta: {e}"),
         }
+        // 先同步扫一遍（在启动的阻塞线程上，还没开始接请求）：daemon 一起来，重启前的 worktree 就都认得，
+        // 第一个请求不会因为扫描还没回来而说「没有这个 worktree」。
+        if let Ok(git) = Git::probe() {
+            for root in self.store.repos().unwrap_or_default() {
+                if let Ok(s) = scan(&git, Path::new(&root)) {
+                    self.apply_scan(s);
+                }
+            }
+        }
+        // 再走一遍正常的扫描：把捕获配置交给 git 线程，顺便忘掉已经不在的仓库。
         self.scan_known();
     }
 
@@ -518,7 +562,17 @@ impl Daemon {
             }
             self.wt.meta.remove(&key);
         }
+        // git 还列着、这次定位不了的：标成「目录不在了」；又能定位了就去掉这个标记。
+        let unlocatable: Vec<String> = self
+            .state
+            .worktrees()
+            .filter(|w| w.repo == s.root && !present.contains(w.id.as_str()))
+            .map(|w| w.id.clone())
+            .collect();
         for w in &s.wts {
+            if let Some(rt) = self.wt.rt.get_mut(&w.id) {
+                rt.missing = false;
+            }
             let meta = self.wt.meta.get(&(s.root.clone(), w.path.clone()));
             ops.push(WtOp::Worktree(Box::new(to_state(
                 &s.root,
@@ -530,6 +584,13 @@ impl Daemon {
         self.wt.confs.insert(s.root.clone(), s.conf);
         let change = self.state.worktree_ops(ops);
         self.commit(change);
+        for id in unlocatable {
+            // 这次扫描里刚被删掉的不算。
+            if self.state.worktree(&id).is_some() {
+                self.wt.rt.entry(id.clone()).or_default().missing = true;
+                self.wt_touch(&id);
+            }
+        }
         self.assign_panes();
     }
 
@@ -615,9 +676,16 @@ impl Daemon {
         );
     }
 
-    /// 请求方是谁：先看父进程链，再看控制终端——`( cmd & )` 之类被过继给 init 的后台进程
-    /// 父进程链断了，但还用着 pane 的终端（审查 I1）。
+    /// 请求方是谁，四层判断，任何一层认出 pane 就算：
+    /// 1. 它自己上报的（`berth` 命令行报告环境里的 `BERTH_PANE_ID`）——换了终端又断了父进程链
+    ///    （`script`、`tmux`）时环境变量还在（复核发现后三层之外的这个缺口）；
+    /// 2. 父进程链通到某个 pane 的根进程；
+    /// 3. （Linux）daemon 自己读到它的环境里有 `BERTH_PANE_ID`；
+    /// 4. 它的控制终端是某个 pane 的终端——`( cmd & )` 之类被过继给 init 的后台进程（审查 I1）。
     fn caller(&self, conn: u64) -> Caller {
+        if let Some(pane) = self.wt.claimed.get(&conn) {
+            return Caller::Pane(pane.clone());
+        }
         let Some(&pid) = self.peer_pids.get(&conn) else {
             return Caller::Detached;
         };
@@ -628,6 +696,9 @@ impl Daemon {
             .collect();
         if let Some(pane) = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid) {
             return Caller::Pane(pane.clone());
+        }
+        if let Some(pane) = crate::procs::env_var(pid, "BERTH_PANE_ID") {
+            return Caller::Pane(pane);
         }
         if cfg!(any(target_os = "linux", target_os = "macos")) {
             return match crate::procs::tty_of(pid) {
@@ -684,6 +755,9 @@ impl Daemon {
 
     pub(crate) fn on_worktree(&mut self, conn: u64, req_id: u64, r: WorktreeRequest) {
         use worktree_request::Op;
+        if !r.from_pane.is_empty() {
+            self.wt.claimed.insert(conn, r.from_pane.clone());
+        }
         match r.op {
             Some(Op::List(l)) => self.wt_list(conn, req_id, l),
             Some(Op::New(n)) => self.wt_new(conn, req_id, n),
@@ -934,13 +1008,28 @@ impl Daemon {
             .map(|c| c.shared_dirs.clone())
             .unwrap_or_default();
         let id = id.to_string();
+        let manifest = copied_path(&self.paths.data_dir, &id);
         self.off_thread(move |git| {
             let (main, dst) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
             let result = git.and_then(|g| {
                 let plan = berth_git::include_plan(&g, &main).map_err(git_fail)?;
-                berth_git::copy_included(&main, &dst, &plan, &mut |_| {})
+                let copied = berth_git::copy_included(&main, &dst, &plan, &mut |_| {})
                     .map_err(|e| (Reason::Internal, e.to_string()))?;
+                // 记下复制过来时的内容：删除前据此判断哪些是在这个 worktree 里改过的。
+                let hashes = berth_git::hash_files(&g, &dst, &copied).map_err(git_fail)?;
+                let mut known = load_copied(&manifest).unwrap_or_default();
+                known.extend(
+                    copied
+                        .iter()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .zip(hashes),
+                );
                 let mut notes = Vec::new();
+                if let Err(e) = save_copied(&manifest, &known) {
+                    notes.push(format!(
+                        "复制清单没存下来（删除时会和主 checkout 现在的文件比）：{e}"
+                    ));
+                }
                 if plan.truncated {
                     notes.push(".worktreeinclude 匹配的文件超出预算，只复制了一部分".to_string());
                 }
@@ -1016,10 +1105,45 @@ impl Daemon {
         rt.pending = pending;
         if waiting {
             rt.run = None;
-            return self.wt_stage(id, "approve", step("等你批准仓库命令"));
+            // setup 已经跑完、只差默认 pane 的，批准之后不再重跑 setup。
+            let stage = if self.stage_of(&w) == "tabs" {
+                "tabs"
+            } else {
+                "approve"
+            };
+            return self.wt_stage(id, stage, step("等你批准仓库命令"));
         }
         rt.run = Some(cmds);
         self.wt_setup(id);
+    }
+
+    /// 元数据里记的那一步。`setup` 那一步记成 `setup:<准备 pane 的 id>`（重启后按 id 认回它）。
+    fn raw_stage(&self, w: &WorktreeState) -> String {
+        self.wt
+            .meta
+            .get(&(w.repo.clone(), w.path.clone()))
+            .map(|m| m.stage.clone())
+            .unwrap_or_default()
+    }
+
+    /// 新建停在哪一步：`copy` / `approve` / `setup` / `tabs`，空 = 没有在新建。
+    fn stage_of(&self, w: &WorktreeState) -> String {
+        let raw = self.raw_stage(w);
+        raw.split(':').next().unwrap_or_default().to_string()
+    }
+
+    /// 这个 worktree 里还在跑 setup 的 pane：登记过的；或者（daemon 重启后登记丢了）元数据里记着的
+    /// 那个 pane 还在、还没退出。
+    fn setup_pane_of(&self, w: &WorktreeState) -> Option<String> {
+        if let Some((pane, _)) = self.wt.setup_panes.iter().find(|(_, v)| **v == w.id) {
+            return Some(pane.clone());
+        }
+        let raw = self.raw_stage(w);
+        let pane = raw.strip_prefix("setup:")?;
+        self.state
+            .pane(pane)
+            .filter(|p| p.alive && p.exit_code.is_none())
+            .map(|p| p.id.clone())
     }
 
     /// 核对过的命令清单；清单里任何一条现在不再是批准状态（批准被撤销了）就不给。
@@ -1055,7 +1179,7 @@ impl Daemon {
         let Some(run) = self.approved_run(&w) else {
             return self.wt_approve_step(id);
         };
-        if self.wt.setup_panes.values().any(|v| v == id) {
+        if self.setup_pane_of(&w).is_some() {
             return;
         }
         let setup: Vec<String> = run
@@ -1063,7 +1187,8 @@ impl Daemon {
             .filter(|c| c.kind == "setup")
             .map(|c| c.text.clone())
             .collect();
-        if setup.is_empty() {
+        // setup 已经跑完了（停在开默认 pane 那一步）就不再跑。
+        if setup.is_empty() || self.stage_of(&w) == "tabs" {
             if self.wt_tabs(id) {
                 self.wt_stage(id, "", None);
             }
@@ -1072,6 +1197,9 @@ impl Daemon {
         self.wt_stage(id, "setup", step("运行 setup"));
         match self.wt_pane(&w, shell_argv(&setup), "准备") {
             Some(pane) => {
+                // 记下是哪个 pane 在跑：daemon 重启后还能认出它（不会再起一个，它跑完后接着往下走）。
+                let stage = format!("setup:{pane}");
+                self.wt_meta_update(&w, |m| m.stage = stage);
                 self.wt.setup_panes.insert(pane, id.to_string());
                 let immediately = self
                     .wt
@@ -1113,13 +1241,28 @@ impl Daemon {
 
     /// 一个 pane 退出了：是「准备」pane 的话，setup 结束。
     pub(crate) fn wt_pane_exited(&mut self, pane: &str, code: i32) {
-        let Some(id) = self.wt.setup_panes.remove(pane) else {
-            return;
+        let id = match self.wt.setup_panes.remove(pane) {
+            Some(id) => id,
+            // daemon 重启后登记丢了：按元数据里记的 pane id 认。
+            None => {
+                let Some(w) = self
+                    .state
+                    .pane(pane)
+                    .and_then(|p| self.state.worktree(&p.worktree))
+                    .cloned()
+                else {
+                    return;
+                };
+                if self.setup_pane_of(&w).as_deref() != Some(pane) {
+                    return;
+                }
+                w.id
+            }
         };
         if code == 0 {
-            if self.wt_tabs(&id) {
-                self.wt_stage(&id, "", None);
-            }
+            // setup 做完了：记下来（之后重试不再重跑它），再开默认 pane——清单不在了就先回去核对。
+            self.wt_stage(&id, "tabs", step("打开默认 pane"));
+            self.wt_setup(&id);
         } else {
             self.wt_fail(
                 &id,
@@ -1132,21 +1275,16 @@ impl Daemon {
     /// 从停下的那一步继续。仓库命令总是回到审批那一步重新读文件、重新核对，不直接执行。
     fn wt_retry(&mut self, conn: u64, w: &WorktreeState) -> Result<WorktreeReply, Fail> {
         self.own_worktree_only(conn, w, "只能重试自己所在的 worktree")?;
-        let running = self.wt.rt.get(&w.id).is_some_and(|r| r.busy)
-            || self.wt.setup_panes.values().any(|v| *v == w.id);
+        let running =
+            self.wt.rt.get(&w.id).is_some_and(|r| r.busy) || self.setup_pane_of(w).is_some();
         if running {
             return Err(conflict("这一步还在进行中"));
         }
-        let stage = self
-            .wt
-            .meta
-            .get(&(w.repo.clone(), w.path.clone()))
-            .map(|m| m.stage.clone())
-            .unwrap_or_default();
+        let stage = self.stage_of(w);
         self.wt.rt.entry(w.id.clone()).or_default();
         match stage.as_str() {
             "copy" => self.wt_copy(&w.id),
-            "approve" | "setup" => {
+            "approve" | "setup" | "tabs" => {
                 self.wt_stage(&w.id, &stage, step("核对仓库命令"));
                 self.wt_approve_step(&w.id);
             }
@@ -1167,7 +1305,9 @@ impl Daemon {
             return Ok(());
         }
         match self.caller(conn) {
-            Caller::Pane(_) => Err(conflict("agent 不能批准仓库命令")),
+            Caller::Pane(_) => Err(conflict(
+                "在 Berth 的 pane 里不能批准仓库命令（agent 也在 pane 里）：在 Berth 窗口里批准，或到别的终端里运行",
+            )),
             Caller::Detached if std::env::var_os(APPROVE_WITHOUT_TTY).is_none() => Err(conflict(
                 "批准仓库命令要在你自己的终端里运行，或在 Berth 窗口里点（脚本 / CI：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）",
             )),
@@ -1345,10 +1485,18 @@ impl Daemon {
         } else {
             Vec::new()
         };
+        if !self.wt.removing.insert(w.id.clone()) {
+            return self.wt_reply(conn, req_id, Err(conflict("这个 worktree 正在删除")));
+        }
         let wt = w.clone();
+        let manifest = copied_path(&self.paths.data_dir, &w.id);
         self.off_thread(move |git| {
             let (main, path) = (PathBuf::from(&wt.repo), PathBuf::from(&wt.path));
             let result = git.and_then(|g| {
+                // 目录已经不在了（被手动删掉）：没有什么可检查、可收尾的，只是清掉 git 的登记。
+                if !path.is_dir() {
+                    return Ok(String::new());
+                }
                 // 先做只读的检查：会被拒绝的删除，不该先让 archive 的副作用发生（审查 I6）。
                 if !rm.force {
                     let dirty = berth_git::dirty_files(&g, &path, 20).map_err(git_fail)?;
@@ -1358,12 +1506,17 @@ impl Daemon {
                             dirty.join("\n  ")
                         )));
                     }
-                    // 被 git 忽略的本地文件（.env 之类）git 不会拦：改过的、新加的要先让用户知道。
+                }
+                // 被 git 忽略的本地文件（.env 之类）git 不会拦：在这个 worktree 里改过的、新加的
+                // 要先让用户知道。和复制过来时的内容比；没有复制清单就和主 checkout 现在的比。
+                if !rm.force && !rm.discard_local {
+                    let copied = load_copied(&manifest);
                     let local =
-                        berth_git::changed_local_files(&g, &main, &path, 20).map_err(git_fail)?;
+                        berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20)
+                            .map_err(git_fail)?;
                     if !local.is_empty() {
                         return Err(conflict(format!(
-                            "这些本地文件（被 git 忽略）和主 checkout 里的不一样，删除会丢掉它们（--force 照删）：\n  {}",
+                            "这些本地文件（被 git 忽略）在这个 worktree 里改过或是新加的，删除会丢掉它们（--discard-local 放弃它们）：\n  {}",
                             local.join("\n  ")
                         )));
                     }
@@ -1381,7 +1534,7 @@ impl Daemon {
                 Ok(output)
             });
             Box::new(move |d: &mut Daemon| match result {
-                Err(e) => d.wt_reply(conn, req_id, Err(e)),
+                Err(e) => d.wt_remove_done(conn, req_id, &wt.id, Err(e)),
                 Ok(output) => {
                     // 正在跑的 setup 不用再接着往下走了。
                     d.wt.setup_panes.retain(|_, v| *v != wt.id);
@@ -1407,6 +1560,12 @@ impl Daemon {
         });
     }
 
+    /// 删除结束（成功或被拒）：解除「正在删除」，回复请求方。
+    fn wt_remove_done(&mut self, conn: u64, req_id: u64, id: &str, r: Result<WorktreeReply, Fail>) {
+        self.wt.removing.remove(id);
+        self.wt_reply(conn, req_id, r);
+    }
+
     /// 等这个 worktree 的 pane 都退出（或到时间），再真正删除。
     fn wt_remove_wait(
         &mut self,
@@ -1429,20 +1588,24 @@ impl Daemon {
             return;
         }
         if busy && !rm.force {
-            return self.wt_reply(
+            return self.wt_remove_done(
                 conn,
                 req_id,
+                &w.id,
                 Err(conflict(
                     "这个 worktree 的 pane 还没退出，没有删除（再试一次，或用 --force）",
                 )),
             );
         }
+        let manifest = copied_path(&self.paths.data_dir, &w.id);
         self.git_call(move |engine| {
             let (main, path) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
             // 影子仓库要在删除之前定位（目录没了就找不到了），删除成功之后才清（审查 I3）。
             let shadow = engine.shadow(&path).ok();
+            // 目录已经不在了：git 要 --force 才肯去掉这条登记。
+            let force = rm.force || !path.is_dir();
             let result = with_git(engine, |g| {
-                berth_git::remove_worktree(g, &main, &path, rm.force).map_err(git_fail)?;
+                berth_git::remove_worktree(g, &main, &path, force).map_err(git_fail)?;
                 let mut note = String::new();
                 if !w.branch.is_empty() && (rm.delete_branch || rm.force_delete_branch) {
                     match berth_git::delete_branch(g, &main, &w.branch, rm.force_delete_branch) {
@@ -1453,18 +1616,20 @@ impl Daemon {
                 let s = scan(g, &main)?;
                 Ok((s, note))
             });
-            if result.is_ok()
-                && let Some(s) = &shadow
-            {
-                engine.forget_shadow(s);
+            if result.is_ok() {
+                if let Some(s) = &shadow {
+                    engine.forget_shadow(s);
+                }
+                let _ = std::fs::remove_file(&manifest);
             }
             Box::new(move |d: &mut Daemon| match result {
-                Err(e) => d.wt_reply(conn, req_id, Err(e)),
+                Err(e) => d.wt_remove_done(conn, req_id, &w.id, Err(e)),
                 Ok((s, note)) => {
                     d.apply_scan(s);
-                    d.wt_reply(
+                    d.wt_remove_done(
                         conn,
                         req_id,
+                        &w.id,
                         Ok(WorktreeReply {
                             message: format!("已删除 {}{note}", w.path),
                             output,

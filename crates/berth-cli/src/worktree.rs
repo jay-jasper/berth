@@ -20,7 +20,11 @@ const WAIT: Duration = Duration::from_secs(600);
 fn call(paths: &Paths, op: Op) -> Result<WorktreeReply, Fail> {
     let mut c = connect(paths)?;
     match c.request(
-        request::Req::Worktree(WorktreeRequest { op: Some(op) }),
+        request::Req::Worktree(WorktreeRequest {
+            op: Some(op),
+            // 如实上报自己是不是在 Berth 的 pane 里（pane 里不能批准仓库命令、只能动自己的 worktree）。
+            from_pane: std::env::var("BERTH_PANE_ID").unwrap_or_default(),
+        }),
         TIMEOUT,
     )? {
         response::Resp::Worktree(r) => Ok(r),
@@ -299,6 +303,7 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             force,
             delete_branch,
             force_delete_branch,
+            discard_local,
         } => {
             let r = call(
                 paths,
@@ -307,6 +312,7 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
                     force,
                     delete_branch,
                     force_delete_branch,
+                    discard_local,
                 }),
             )?;
             if !r.output.trim().is_empty() {
@@ -362,6 +368,13 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
                     ..Default::default()
                 }),
             )?;
+            // 一条都没批准上（看过之后命令变了）：不算成功。
+            if r.commands.is_empty() {
+                return Err(Fail {
+                    code: exit::CONFLICT,
+                    msg: r.message,
+                });
+            }
             println!("{}", r.message);
         }
     }

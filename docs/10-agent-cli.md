@@ -48,7 +48,7 @@ berth worktree new  --branch B [--repo R] [--base REF] [--no-setup] [--wait]   #
 berth worktree retry W [--wait]                              # 从停下的那一步继续（失败后、批准后）；S3c 已实现
 berth worktree ls   [--repo R] [--json]                      # S3c 已实现
 berth worktree set  W [--status todo|in-progress|in-review|completed] [--comment C]   # S3c 已实现；pane 里只能设自己所在的
-berth worktree rm   W [--force] [--delete-branch | --force-delete-branch]   # S3c 已实现；--force 也跳过失败或未批准的 archive
+berth worktree rm   W [--force] [--discard-local] [--delete-branch | --force-delete-branch]   # S3c 已实现；--discard-local 放弃改过的本地文件（.env 之类）；--force 连未提交的改动、失败或未批准的 archive 也不管
 berth worktree approve [--repo R] [--list | --revoke] [--yes] # 先列出，确认后只批准列出的那几条（按哈希）；agent 不能批准；S3c 已实现
 berth repo    add PATH | rm PATH | ls [--json]              # Berth 记住的仓库；S3c 已实现
 berth ports   [--worktree W] [--all]            # 端口扫描结果与归属（03 第 5.4 节）

@@ -330,7 +330,10 @@ fn worktree_state() -> WorktreeState {
 fn worktree_req(op: worktree_request::Op) -> Frame {
     Frame::Request(Request {
         req_id: 1,
-        req: Some(request::Req::Worktree(WorktreeRequest { op: Some(op) })),
+        req: Some(request::Req::Worktree(WorktreeRequest {
+            op: Some(op),
+            from_pane: s("p1"),
+        })),
     })
 }
 
@@ -532,6 +535,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 force: true,
                 delete_branch: true,
                 force_delete_branch: true,
+                discard_local: true,
             })),
         ),
         (
