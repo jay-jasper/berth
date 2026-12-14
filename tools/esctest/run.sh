@@ -41,11 +41,16 @@ if [ -n "${ESCTEST_LOG:-}" ]; then
     log=$ESCTEST_LOG
     baseline=${ESCTEST_BASELINE:-$baseline}
 else
-    if [ ! -d "$src/.git" ]; then
+    # target/ 下的这份检出可能是残缺的（CI 的缓存恢复 target/ 时会清掉它不认识的文件）：
+    # 不是「固定的那个提交、工作区完整干净」就整个删掉重新拉。
+    intact() {
+        [ -f "$src/esctest/esctest.py" ] &&
+            [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" = "$PIN" ] &&
+            git -C "$src" diff --quiet HEAD -- 2>/dev/null
+    }
+    if ! intact; then
+        rm -rf "$src"
         git clone -q https://github.com/ThomasDickey/esctest2 "$src"
-    fi
-    if [ "$(git -C "$src" rev-parse HEAD)" != "$PIN" ]; then
-        git -C "$src" fetch -q origin
         git -C "$src" checkout -q "$PIN"
     fi
 
