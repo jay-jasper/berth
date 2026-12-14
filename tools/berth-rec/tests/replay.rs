@@ -103,6 +103,30 @@ fn builder_merges_equal_runs_and_trims() {
 }
 
 #[test]
+fn attribute_words_come_in_a_fixed_order() {
+    // 全部属性一起：词的顺序固定，新的属性排在 bold、inverse 后面。
+    let all = "\x1b[1;2;3;4:3;5;7;8;9;53;31;42;58:5:9mA";
+    let text = to_text(&replay((4, 1), &[out(1, all)]));
+    assert_eq!(
+        text,
+        "# checkpoint 0 t=1ms 4x1 cursor=1,0\n|A|\n\
+         @ 0: 0-0 fg=1 bg=2 bold inverse faint italic blink hidden strike overline ul=curly ulc=9\n"
+    );
+    // 每种下划线样式一个词；真彩的下划线颜色。
+    let lines = "\x1b[4ma\x1b[21mb\x1b[4:4mc\x1b[4:5;58:2::1:2:3md";
+    let text = to_text(&replay((6, 1), &[out(1, lines)]));
+    assert!(
+        text.ends_with(
+            "@ 0: 0-0 ul=single; 1-1 ul=double; 2-2 ul=dotted; 3-3 ul=dashed ulc=#010203\n"
+        ),
+        "{text}"
+    );
+    // 只有粗体、反显的格子：和加新属性之前写出来的一模一样。
+    let old = to_text(&replay((4, 1), &[out(1, "\x1b[1;7;31mA")]));
+    assert!(old.ends_with("@ 0: 0-0 fg=1 bold inverse\n"), "{old}");
+}
+
+#[test]
 fn header_lists_only_non_default_modes() {
     // 默认状态：表头里只有光标。
     let plain = to_text(&replay((4, 1), &[out(1, "a")]));

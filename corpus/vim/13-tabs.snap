@@ -127,7 +127,7 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |line 022: the slow red fox jumps over the lazy dog|
 |"long.txt" 300L, 15300B|
-@ 0: 0-10 fg=0 bg=7; 11-20 bold; 21-79 inverse
+@ 0: 0-10 fg=0 bg=7 ul=single; 11-20 bold; 21-79 inverse
 
 # checkpoint 5 t=945ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 | sample.rs  long.txt  wide.txt|
@@ -154,7 +154,7 @@
 |~|
 |~|
 |"wide.txt" 8L, 297B|
-@ 0: 0-20 fg=0 bg=7; 21-30 bold; 31-79 inverse
+@ 0: 0-20 fg=0 bg=7 ul=single; 21-30 bold; 31-79 inverse
 @ 9: 0-79 fg=12
 @ 10: 0-79 fg=12
 @ 11: 0-79 fg=12
@@ -195,7 +195,7 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |"wide.txt" 8L, 297B|
-@ 0: 0-10 bold; 11-30 fg=0 bg=7; 31-79 inverse
+@ 0: 0-10 bold; 11-30 fg=0 bg=7 ul=single; 31-79 inverse
 
 # checkpoint 7 t=1480ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 | sample.rs  long.txt  wide.txt|
@@ -222,7 +222,7 @@
 |~|
 |~|
 |"wide.txt" 8L, 297B|
-@ 0: 0-20 fg=0 bg=7; 21-30 bold; 31-79 inverse
+@ 0: 0-20 fg=0 bg=7 ul=single; 21-30 bold; 31-79 inverse
 @ 9: 0-79 fg=12
 @ 10: 0-79 fg=12
 @ 11: 0-79 fg=12
@@ -263,7 +263,7 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |line 022: the slow red fox jumps over the lazy dog|
 |:tabclose|
-@ 0: 0-10 fg=0 bg=7; 11-20 bold; 21-79 inverse
+@ 0: 0-10 fg=0 bg=7 ul=single; 11-20 bold; 21-79 inverse
 
 # checkpoint 9 t=1841ms 80x24 cursor=0,0
 ||

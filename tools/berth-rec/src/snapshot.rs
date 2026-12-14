@@ -35,6 +35,27 @@ pub struct Paint {
     pub bg: Col,
     pub bold: bool,
     pub inverse: bool,
+    pub faint: bool,
+    pub italic: bool,
+    pub blink: bool,
+    pub hidden: bool,
+    pub strike: bool,
+    pub overline: bool,
+    pub underline: Line,
+    /// 下划线的颜色；默认 = 跟前景色。
+    pub underline_color: Col,
+}
+
+/// 下划线的样式。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Line {
+    #[default]
+    None,
+    Single,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
 }
 
 impl Paint {
@@ -43,9 +64,18 @@ impl Paint {
         bg: Col::Default,
         bold: false,
         inverse: false,
+        faint: false,
+        italic: false,
+        blink: false,
+        hidden: false,
+        strike: false,
+        overline: false,
+        underline: Line::None,
+        underline_color: Col::Default,
     };
 
-    /// `fg=1 bg=#102030 bold inverse`；全是默认值时为空串。
+    /// `fg=1 bg=#102030 bold inverse italic ul=curly ulc=9`；全是默认值时为空串。
+    /// 词的顺序是固定的，新的属性只往后加——已有的快照只在真的用到新属性的地方变。
     pub fn text(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
         let col = |name: &str, c: Col| match c {
@@ -58,9 +88,28 @@ impl Paint {
         if self.bold {
             parts.push("bold".into());
         }
-        if self.inverse {
-            parts.push("inverse".into());
+        for (on, word) in [
+            (self.inverse, "inverse"),
+            (self.faint, "faint"),
+            (self.italic, "italic"),
+            (self.blink, "blink"),
+            (self.hidden, "hidden"),
+            (self.strike, "strike"),
+            (self.overline, "overline"),
+        ] {
+            if on {
+                parts.push(word.into());
+            }
         }
+        match self.underline {
+            Line::None => {}
+            Line::Single => parts.push("ul=single".into()),
+            Line::Double => parts.push("ul=double".into()),
+            Line::Curly => parts.push("ul=curly".into()),
+            Line::Dotted => parts.push("ul=dotted".into()),
+            Line::Dashed => parts.push("ul=dashed".into()),
+        }
+        parts.extend(col("ulc", self.underline_color));
         parts.join(" ")
     }
 }

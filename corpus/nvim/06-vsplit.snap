@@ -126,7 +126,7 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:vsplit wide.txt|
-@ 28: 0-50 inverse; 51-99 bold
+@ 28: 0-50 inverse; 51-99 bold ul=single
 
 # checkpoint 4 t=1052ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
@@ -159,7 +159,7 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:vsplit wide.txt|
-@ 28: 0-50 bold; 51-99 inverse
+@ 28: 0-50 bold ul=single; 51-99 inverse
 
 # checkpoint 5 t=1321ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
@@ -192,7 +192,7 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:vsplit wide.txt|
-@ 28: 0-50 inverse; 51-99 bold
+@ 28: 0-50 inverse; 51-99 bold ul=single
 
 # checkpoint 6 t=1322ms 100x30 cursor=0,29 alt
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
@@ -225,7 +225,7 @@
 |~                                                 │// feature work|
 |wide.txt                        1,1            All sample.rs                      1,1            All|
 |:qa!|
-@ 28: 0-50 inverse; 51-99 bold
+@ 28: 0-50 inverse; 51-99 bold ul=single
 
 # checkpoint 7 t=1322ms 100x30 cursor=0,0
 ||

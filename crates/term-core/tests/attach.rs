@@ -159,3 +159,26 @@ fn detach_puts_tab_stops_and_charsets_back() {
     assert_eq!(b.cursor().0, 41);
     assert!(!b.modes().custom_tabs);
 }
+
+#[test]
+fn every_attribute_and_the_cursor_style_round_trip() {
+    let mut a = Terminal::new(40, 4);
+    feed(
+        &mut a,
+        "\x1b[1mb\x1b[0;2mf\x1b[0;3mi\x1b[0;4mu\x1b[0;21md\x1b[0;4:3;58:5:196mc\x1b[0;4:4mo\x1b[0;4:5;58:2::1:2:3ma\
+         \x1b[0;5mk\x1b[0;7mv\x1b[0;8mh\x1b[0;9ms\x1b[0;53mo\x1b[0;38:5:200;48:2::9:8:7mx\x1b[0;97;100my\
+         \x1b[0;1;3;4:3mz\x1b[5 q",
+    );
+    assert_eq!(a.modes().cursor_shape, term_core::CursorShape::Bar);
+    assert!(a.modes().cursor_blink);
+    let mut b = replay(&a);
+    assert_same(&a, &b);
+    // 画笔也带过去了：接着写的字两边一样。
+    for t in [&mut a, &mut b] {
+        feed(t, "more");
+    }
+    assert_same(&a, &b);
+    // 脱离之后光标样式回到默认。
+    b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
+    assert_eq!(b.modes(), Modes::default());
+}

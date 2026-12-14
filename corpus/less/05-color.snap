@@ -39,7 +39,7 @@
 @ 18: 0-7 fg=13; 9-14 bg=13
 @ 19: 0-7 fg=14; 9-14 bg=14
 @ 20: 0-7 fg=15; 9-14 bg=15
-@ 21: 0-3 bold; 15-21 inverse
+@ 21: 0-3 bold; 5-13 ul=single; 15-21 inverse; 23-28 italic
 @ 22: 0-15 fg=#ff6400; 17-28 bg=#0050a0
 @ 23: 0-15 inverse
 
@@ -84,7 +84,7 @@
 @ 18: 0-7 fg=13; 9-14 bg=13
 @ 19: 0-7 fg=14; 9-14 bg=14
 @ 20: 0-7 fg=15; 9-14 bg=15
-@ 21: 0-3 bold; 15-21 inverse
+@ 21: 0-3 bold; 5-13 ul=single; 15-21 inverse; 23-28 italic
 @ 22: 0-15 fg=#ff6400; 17-28 bg=#0050a0
 @ 23: 0-4 inverse
 

@@ -103,7 +103,7 @@
 |sample.rs                                                     1,1            Top|
 |:split long.txt|
 @ 11: 0-79 inverse
-@ 22: 0-79 bold
+@ 22: 0-79 bold ul=single
 
 # checkpoint 4 t=1046ms 80x24 cursor=0,12 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
@@ -130,7 +130,7 @@
 |    map|
 |sample.rs                                                     1,1            Top|
 |:split long.txt|
-@ 11: 0-79 bold
+@ 11: 0-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 5 t=1309ms 80x24 cursor=0,17 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
@@ -158,7 +158,7 @@
 |pub fn count_words(line: &str) -> HashMap<&str, usize> {|
 |sample.rs                                                     1,1            Top|
 |:resize 5|
-@ 16: 0-79 bold
+@ 16: 0-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 6 t=1310ms 80x24 cursor=0,23 alt
@@ -186,7 +186,7 @@
 |pub fn count_words(line: &str) -> HashMap<&str, usize> {|
 |sample.rs                                                     1,1            Top|
 |:qa!|
-@ 16: 0-79 bold
+@ 16: 0-79 bold ul=single
 @ 22: 0-79 inverse
 
 # checkpoint 7 t=1310ms 80x24 cursor=0,0
