@@ -2,11 +2,21 @@
 # 生成录制用的合成输入：都是编出来的内容，不含本机的任何信息。
 # 用法：fixtures.sh DIR（DIR 会被清空重建）
 set -eu
-dir=$1
+dir=${1:-}
 here=$(cd "$(dirname "$0")" && pwd)
+# 这个目录会被整个删掉重建：只接受绝对路径，并且要么还不存在、要么是上一次这个脚本建的（里面有标记文件）。
+case $dir in
+    /*/*) ;;
+    *) echo "fixtures.sh: 要一个绝对路径的目录（不能是根目录下的第一层）：'$dir'" >&2; exit 2 ;;
+esac
+if [ -e "$dir" ] && [ ! -f "$dir/.berth-corpus-fixtures" ]; then
+    echo "fixtures.sh: $dir 已经存在，而且不是这个脚本建的；不动它" >&2
+    exit 2
+fi
 rm -rf "$dir"
 mkdir -p "$dir/raw"
 cd "$dir"
+: > .berth-corpus-fixtures
 
 cat > sample.rs <<'RS'
 //! A tiny module used as editor input.
@@ -69,10 +79,11 @@ printf 'a\tb\tc\n\tindented with a tab\ntrailing spaces   \n\t\tdouble tab\nno t
 cp "$here"/raw-sh/*.sh raw/
 
 # 一个合成的 git 仓库：固定的作者与时间，结果可重复。
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 TZ=UTC
 export GIT_AUTHOR_NAME=Corpus GIT_AUTHOR_EMAIL=corpus@example.invalid
 export GIT_COMMITTER_NAME=Corpus GIT_COMMITTER_EMAIL=corpus@example.invalid
 git init -q -b main .
+printf '.berth-corpus-fixtures\n' > .git/info/exclude
 n=1
 commit() {
     GIT_AUTHOR_DATE="2026-01-0${n}T12:00:00Z" GIT_COMMITTER_DATE="2026-01-0${n}T12:00:00Z" \
@@ -84,7 +95,10 @@ git checkout -q -b feature
 printf '// feature work\n' >> sample.rs && git add sample.rs && commit "feature: annotate sample"
 git checkout -q main
 git add wide.txt tabs.txt && commit "add wide and tabs fixtures"
-git merge -q --no-ff feature -m "merge feature" 2>/dev/null || true
+# 合并提交也用固定的时间（不然它的哈希每次重录都变，日期里还会带上录制的时刻与时区）。
+GIT_AUTHOR_DATE="2026-01-0${n}T12:00:00Z" GIT_COMMITTER_DATE="2026-01-0${n}T12:00:00Z" \
+    git merge -q --no-ff feature -m "merge feature"
+n=$((n + 1))
 sed -i.bak 's/quick brown/slow red/' long.txt && rm -f long.txt.bak
 git add long.txt && commit "tweak long text"
 printf 'uncommitted change\n' >> tabs.txt

@@ -1,9 +1,11 @@
 //! 把录制回放进 term-core，导出文本快照（S4a 规格 6.1）。
 
-use term_core::{CellWidth, Color, Modes, RenderGrid, TermEngine, Terminal};
+use term_core::{
+    CellWidth, Color, Modes, MouseEncoding, MouseTracking, RenderGrid, TermEngine, Terminal,
+};
 
 use crate::Record;
-use crate::snapshot::{CellView, Col, Paint, Sink, Snap, drive};
+use crate::snapshot::{CellView, Col, Head, Paint, Sink, Snap, drive};
 
 fn col(c: Color) -> Col {
     match c {
@@ -13,28 +15,65 @@ fn col(c: Color) -> Col {
     }
 }
 
-/// term-core 的一屏 → 快照。
-pub fn snap_of(grid: &RenderGrid, modes: &Modes, index: usize, t_ms: u32) -> Snap {
-    Snap::build(
-        index,
-        t_ms,
-        (grid.cols, grid.rows),
-        grid.cursor,
-        modes.alt_screen,
-        |x, y| {
-            let c = grid.cell(x, y);
-            CellView {
-                text: c.text().to_string(),
-                skip: c.width() == CellWidth::WideTail,
-                paint: Paint {
-                    fg: col(c.fg()),
-                    bg: col(c.bg()),
-                    bold: c.bold(),
-                    inverse: c.inverse(),
-                },
-            }
-        },
-    )
+/// 模式的词表（顺序固定；对照工具照着同一张表、同一个顺序写）。
+pub fn mode_words(m: &Modes) -> Vec<String> {
+    let mut out = Vec::new();
+    if m.app_cursor {
+        out.push("app-cursor".to_string());
+    }
+    if m.bracketed_paste {
+        out.push("paste".to_string());
+    }
+    match m.mouse {
+        MouseTracking::Off => {}
+        MouseTracking::Normal => out.push("mouse=normal".to_string()),
+        MouseTracking::Button => out.push("mouse=button".to_string()),
+        MouseTracking::Any => out.push("mouse=any".to_string()),
+    }
+    match m.mouse_encoding {
+        MouseEncoding::Default => {}
+        MouseEncoding::Sgr => out.push("mouse-enc=sgr".to_string()),
+        MouseEncoding::Urxvt => out.push("mouse-enc=urxvt".to_string()),
+    }
+    if m.focus_reporting {
+        out.push("focus".to_string());
+    }
+    if m.kitty_flags != 0 {
+        out.push(format!("kitty={}", m.kitty_flags));
+    }
+    if m.modify_other_keys != 0 {
+        out.push(format!("mok={}", m.modify_other_keys));
+    }
+    out
+}
+
+/// term-core 的一屏 → 快照。`cursor` 是光标的位置（隐藏时 `grid.cursor` 里没有）。
+pub fn snap_of(
+    grid: &RenderGrid,
+    modes: &Modes,
+    cursor: (u16, u16),
+    index: usize,
+    t_ms: u32,
+) -> Snap {
+    let head = Head {
+        cursor,
+        cursor_hidden: modes.cursor_hidden,
+        alt: modes.alt_screen,
+        modes: mode_words(modes),
+    };
+    Snap::build(index, t_ms, (grid.cols, grid.rows), head, |x, y| {
+        let c = grid.cell(x, y);
+        CellView {
+            text: c.text().to_string(),
+            skip: c.width() == CellWidth::WideTail,
+            paint: Paint {
+                fg: col(c.fg()),
+                bg: col(c.bg()),
+                bold: c.bold(),
+                inverse: c.inverse(),
+            },
+        }
+    })
 }
 
 struct Core(Terminal);
@@ -52,7 +91,13 @@ impl Sink for Core {
     }
 
     fn snap(&mut self, index: usize, t_ms: u32) -> Snap {
-        snap_of(&self.0.snapshot(), &self.0.modes(), index, t_ms)
+        snap_of(
+            &self.0.snapshot(),
+            &self.0.modes(),
+            self.0.cursor(),
+            index,
+            t_ms,
+        )
     }
 }
 

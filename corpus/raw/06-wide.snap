@@ -1,4 +1,82 @@
-# checkpoint 0 t=10ms 80x24 cursor=0,9
+# checkpoint 0 t=437ms 80x24 cursor=0,3
+|中文测试 abc|
+|🙂🚀🎉 emoji|
+|é ä combining|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=692ms 80x24 cursor=0,6
+|中文测试 abc|
+|🙂🚀🎉 emoji|
+|é ä combining|
+||
+|                                                                             中|
+|文折行|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=954ms 80x24 cursor=0,8
+|中文测试 abc|
+|🙂🚀🎉 emoji|
+|é ä combining|
+||
+|                                                                             中|
+|文折行|
+|中|
+| x文|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=955ms 80x24 cursor=0,9
 |中文测试 abc|
 |🙂🚀🎉 emoji|
 |é ä combining|

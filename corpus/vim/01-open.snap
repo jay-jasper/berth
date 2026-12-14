@@ -1,4 +1,4 @@
-# checkpoint 0 t=32ms 80x24 cursor=hidden alt
+# checkpoint 0 t=15ms 80x24 cursor=1,1 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 |▽|
 ||
@@ -24,7 +24,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=32ms 80x24 cursor=hidden alt
+# checkpoint 1 t=15ms 80x24 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=32ms 80x24 cursor=hidden alt
+# checkpoint 2 t=15ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=438ms 80x24 cursor=0,0 alt
+# checkpoint 3 t=436ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -102,7 +102,7 @@
 |    let total: usize = map.values().sum();|
 |"sample.rs" 26L, 636B|
 
-# checkpoint 4 t=541ms 80x24 cursor=0,0
+# checkpoint 4 t=540ms 80x24 cursor=0,0
 ||
 ||
 ||

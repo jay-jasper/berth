@@ -1,7 +1,7 @@
 //! 文本快照与回放（S4a 计划 1 Task 1）。
 
 use berth_rec::replay::{replay, size_of};
-use berth_rec::snapshot::{CellView, Col, Paint, Snap, resize_of, to_text};
+use berth_rec::snapshot::{CellView, Col, Head, Paint, Snap, resize_of, to_text};
 use berth_rec::{DIR_INPUT, DIR_OUTPUT, DIR_RESIZE, Record};
 
 fn out(t_ms: u32, s: &str) -> Record {
@@ -61,7 +61,7 @@ fn snapshot_text_is_exact() {
     let text = to_text(&replay((8, 3), &recs));
     assert_eq!(
         text,
-        "# checkpoint 0 t=5ms 8x3 cursor=hidden\n\
+        "# checkpoint 0 t=5ms 8x3 cursor=3,1 hidden\n\
          |abcd e|\n\
          |  X|\n\
          ||\n\
@@ -74,9 +74,9 @@ fn snapshot_text_is_exact() {
 fn wide_characters_and_alt_screen() {
     let recs = [out(1, "\x1b[?1049h中a"), input(2), out(3, "b")];
     let snaps = replay((6, 2), &recs);
-    assert!(snaps[0].alt);
+    assert!(snaps[0].head.alt);
     assert_eq!(snaps[0].lines[0], "中a");
-    assert_eq!(snaps[0].cursor, Some((3, 0)));
+    assert_eq!(snaps[0].head.cursor, (3, 0));
     let text = to_text(&snaps);
     // 段之间空一行
     assert!(
@@ -91,7 +91,7 @@ fn builder_merges_equal_runs_and_trims() {
         fg: Col::Indexed(1),
         ..Paint::DEFAULT
     };
-    let s = Snap::build(0, 0, (5, 1), Some((0, 0)), false, |x, _| CellView {
+    let s = Snap::build(0, 0, (5, 1), Head::default(), |x, _| CellView {
         text: if x < 2 { "x".into() } else { String::new() },
         skip: false,
         // 0-1 红，2 默认，3-4 红
@@ -100,6 +100,34 @@ fn builder_merges_equal_runs_and_trims() {
     assert_eq!(s.lines, ["xx"]);
     assert_eq!(s.attrs, [(0, "0-1 fg=1; 3-4 fg=1".to_string())]);
     assert_eq!(Paint::DEFAULT.text(), "");
+}
+
+#[test]
+fn header_lists_only_non_default_modes() {
+    // 默认状态：表头里只有光标。
+    let plain = to_text(&replay((4, 1), &[out(1, "a")]));
+    assert_eq!(plain, "# checkpoint 0 t=1ms 4x1 cursor=1,0\n|a|\n");
+    // 应用光标键、括号粘贴、鼠标（任意移动 + SGR 编码）、焦点、Kitty 键盘、modifyOtherKeys。
+    let on = "\x1b[?1h\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[>5u\x1b[>4;2m";
+    let text = to_text(&replay((4, 1), &[out(1, on)]));
+    assert_eq!(
+        text,
+        "# checkpoint 0 t=1ms 4x1 cursor=0,0 \
+         modes=app-cursor,paste,mouse=any,mouse-enc=sgr,focus,kitty=5,mok=2\n||\n"
+    );
+    // 关掉之后回到默认的表头；同步输出（2026）不进表头。
+    let off = "\x1b[?1l\x1b[?2004l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[<u\x1b[>4m\x1b[?2026h";
+    let text = to_text(&replay((4, 1), &[out(1, on), out(2, off)]));
+    assert_eq!(text, "# checkpoint 0 t=2ms 4x1 cursor=0,0\n||\n");
+}
+
+#[test]
+fn hidden_cursor_still_has_a_position() {
+    let recs = [out(1, "\x1b[?25l\x1b[2;3H")];
+    let snaps = replay((6, 3), &recs);
+    assert!(snaps[0].head.cursor_hidden);
+    assert_eq!(snaps[0].head.cursor, (2, 1));
+    assert!(to_text(&snaps).starts_with("# checkpoint 0 t=1ms 6x3 cursor=2,1 hidden\n"));
 }
 
 #[test]

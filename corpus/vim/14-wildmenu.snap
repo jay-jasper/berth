@@ -1,4 +1,4 @@
-# checkpoint 0 t=15ms 80x24 cursor=0,2 alt
+# checkpoint 0 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=15ms 80x24 cursor=0,0 alt
+# checkpoint 1 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=429ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=419ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 ||
 |~|
 |~|
@@ -63,8 +63,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -86,8 +86,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -98,7 +98,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 3 t=683ms 80x24 cursor=0,0 alt
+# checkpoint 3 t=682ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 ||
 |~|
 |~|
@@ -111,8 +111,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -134,8 +134,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -146,7 +146,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 4 t=939ms 80x24 cursor=13,23 alt
+# checkpoint 4 t=938ms 80x24 cursor=13,23 alt modes=app-cursor,paste,focus,mok=2
 ||
 |~|
 |~|
@@ -159,8 +159,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -182,8 +182,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -194,7 +194,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-9 fg=0 bg=11; 10-79 bold inverse
 
-# checkpoint 5 t=1199ms 80x24 cursor=11,23 alt
+# checkpoint 5 t=1209ms 80x24 cursor=11,23 alt modes=app-cursor,paste,focus,mok=2
 ||
 |~|
 |~|
@@ -207,8 +207,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -230,8 +230,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -242,7 +242,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-11 bold inverse; 12-19 fg=0 bg=11; 20-79 bold inverse
 
-# checkpoint 6 t=1570ms 80x24 cursor=0,0
+# checkpoint 6 t=1578ms 80x24 cursor=0,0
 ||
 ||
 ||

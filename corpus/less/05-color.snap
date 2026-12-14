@@ -1,4 +1,4 @@
-# checkpoint 0 t=422ms 80x24 cursor=16,23 alt
+# checkpoint 0 t=427ms 80x24 cursor=16,23 alt modes=app-cursor
 ||
 ||
 ||
@@ -43,7 +43,7 @@
 @ 22: 0-15 fg=#ff6400; 17-28 bg=#0050a0
 @ 23: 0-15 inverse
 
-# checkpoint 1 t=679ms 80x24 cursor=5,23 alt
+# checkpoint 1 t=690ms 80x24 cursor=5,23 alt modes=app-cursor
 ||
 ||
 ||
@@ -88,7 +88,7 @@
 @ 22: 0-15 fg=#ff6400; 17-28 bg=#0050a0
 @ 23: 0-4 inverse
 
-# checkpoint 2 t=680ms 80x24 cursor=0,0
+# checkpoint 2 t=690ms 80x24 cursor=0,0
 ||
 ||
 ||

@@ -1,4 +1,108 @@
-# checkpoint 0 t=320ms 80x24 cursor=0,1
+# checkpoint 0 t=436ms 80x24 cursor=0,2
+|main screen line 1|
+|main screen line 2|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=688ms 80x24 cursor=12,4 alt
+|alt screen content|
+||
+||
+||
+|    more alt|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=941ms 80x24 cursor=0,3
+|main screen line 1|
+|main screen line 2|
+|back on main|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=1199ms 80x24 cursor=10,0 alt
+|legacy alt|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=1199ms 80x24 cursor=0,1
 |main screeafter legacy alt|
 |main screen line 2|
 |back on main|

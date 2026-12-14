@@ -2,14 +2,18 @@
 //! 回放（term-core）与对照（别的内核）都产出这一种文本，逐字比对。
 //!
 //! ```text
-//! # checkpoint 3 t=1250ms 80x24 cursor=12,5 alt
+//! # checkpoint 3 t=1250ms 80x24 cursor=12,5 hidden alt modes=app-cursor,paste,mouse=any
 //! |第 1 行的文字（行尾空白去掉）|
 //! |…|
 //! @ 0: 0-4 fg=1 bold; 5-9 bg=#102030 inverse
 //! ```
 //!
+//! 表头：光标的位置总是写（隐藏时后面跟 `hidden`——程序把光标藏起来再移动是常事，位置错了一样是错）；
+//! `alt` 是备用屏；`modes=` 列出不在默认值上的终端模式（见 [`Head::modes`]）。默认状态的表头就是
+//! `cursor=x,y`，后面什么都没有。
+//!
 //! 只有带非默认属性的行才有 `@` 行；列区间是闭区间。属性按固定顺序写，默认值不写——以后内核多了属性
-//! （下划线样式、超链接……），接在后面就行，已有的快照不用重写。
+//! （下划线样式、超链接……）或模式，接在后面就行，已有的快照只在真的用到它们的地方变。
 
 use std::fmt::Write as _;
 
@@ -61,6 +65,19 @@ impl Paint {
     }
 }
 
+/// 屏幕之外的状态：光标与模式。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Head {
+    /// 光标（列, 行），不管看不看得见。
+    pub cursor: (u16, u16),
+    pub cursor_hidden: bool,
+    pub alt: bool,
+    /// 不在默认值上的模式，一个词一个：`app-cursor`、`paste`、`mouse=normal|button|any`、
+    /// `mouse-enc=sgr|urxvt`、`focus`、`kitty=N`、`mok=N`……顺序由产出它的一方固定（同一个内核总是同一个顺序；
+    /// 两个内核比对时用同一张词表、同一个顺序）。同步输出（2026）是一帧之内的瞬时状态，不写。
+    pub modes: Vec<String>,
+}
+
 /// 快照里的一格。
 pub struct CellView {
     /// 这一格的文字；空 = 空格。宽字符的尾格 `skip = true`。
@@ -77,9 +94,7 @@ pub struct Snap {
     pub t_ms: u32,
     pub cols: u16,
     pub rows: u16,
-    /// 光标（列, 行）；隐藏为 None。
-    pub cursor: Option<(u16, u16)>,
-    pub alt: bool,
+    pub head: Head,
     /// 每行的文字（行尾空白已去掉）。
     pub lines: Vec<String>,
     /// (行号, 属性区间的文字)，只有带非默认属性的行。
@@ -92,8 +107,7 @@ impl Snap {
         index: usize,
         t_ms: u32,
         (cols, rows): (u16, u16),
-        cursor: Option<(u16, u16)>,
-        alt: bool,
+        head: Head,
         mut cell: impl FnMut(u16, u16) -> CellView,
     ) -> Snap {
         let mut lines = Vec::with_capacity(rows as usize);
@@ -133,8 +147,7 @@ impl Snap {
             t_ms,
             cols,
             rows,
-            cursor,
-            alt,
+            head,
             lines,
             attrs,
         }
@@ -146,14 +159,16 @@ impl Snap {
             "# checkpoint {} t={}ms {}x{}",
             self.index, self.t_ms, self.cols, self.rows
         );
-        match self.cursor {
-            Some((x, y)) => {
-                let _ = write!(out, " cursor={x},{y}");
-            }
-            None => out.push_str(" cursor=hidden"),
+        let (x, y) = self.head.cursor;
+        let _ = write!(out, " cursor={x},{y}");
+        if self.head.cursor_hidden {
+            out.push_str(" hidden");
         }
-        if self.alt {
+        if self.head.alt {
             out.push_str(" alt");
+        }
+        if !self.head.modes.is_empty() {
+            let _ = write!(out, " modes={}", self.head.modes.join(","));
         }
         out.push('\n');
         for line in &self.lines {

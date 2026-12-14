@@ -50,7 +50,7 @@ fn first_difference(want: &str, got: &str) -> String {
 
 #[test]
 fn every_recording_replays_to_its_snapshot() {
-    let update = std::env::var_os("BERTH_UPDATE_CORPUS").is_some();
+    let update = std::env::var("BERTH_UPDATE_CORPUS").is_ok_and(|v| v == "1");
     let mut failed = Vec::new();
     for rec in recordings() {
         let got = snapshot_of(&rec);
@@ -77,6 +77,43 @@ fn every_recording_replays_to_its_snapshot() {
         failed.len(),
         failed.join("\n")
     );
+}
+
+#[test]
+fn every_snapshot_has_its_recording() {
+    // 录制删了、改了名，期望快照不能留在那里装作还有人在比。
+    for app in std::fs::read_dir(corpus()).unwrap().flatten() {
+        if !app.path().is_dir() || app.file_name() == "scripts" {
+            continue;
+        }
+        for f in std::fs::read_dir(app.path()).unwrap().flatten() {
+            let path = f.path();
+            if path.extension().is_some_and(|e| e == "snap") {
+                assert!(
+                    path.with_extension("berthrec").exists(),
+                    "{} has no recording",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn raw_recordings_are_checked_between_phases() {
+    // 原始转义的脚本分阶段跑、阶段之间出检查点：只在结尾看一眼的话，中间的屏幕
+    //（备用屏里画的东西、开着的模式）就没有人比。
+    for rec in recordings() {
+        if rec.parent().and_then(|d| d.file_name()) != Some("raw".as_ref()) {
+            continue;
+        }
+        let text = snapshot_of(&rec);
+        let n = text
+            .lines()
+            .filter(|l| l.starts_with("# checkpoint "))
+            .count();
+        assert!(n >= 3, "{}: only {n} checkpoint(s)", rec.display());
+    }
 }
 
 #[test]
@@ -118,5 +155,42 @@ fn recordings_carry_no_private_environment() {
             );
         }
         assert_eq!(head["version"], "scripted", "{}", rec.display());
+    }
+}
+
+#[test]
+fn recordings_show_no_local_paths() {
+    // 仓库是公开的：录制的正文（程序的输出与发给它的输入）里不能有本机的路径。
+    // 用户名、主机名这里查不了（测试不知道是谁录的）——那一步在 corpus/README.md 的自查里。
+    const MARKS: &[&str] = &[
+        "/Users/",
+        "/home/",
+        "/private/",
+        "/var/folders/",
+        "/tmp/berth-corpus",
+        "C:\\Users",
+    ];
+    let has = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).any(|w| w == needle);
+    for rec in recordings() {
+        let file = std::fs::File::open(&rec).unwrap();
+        let (_, records) = berth_rec::read_all(std::io::BufReader::new(file)).unwrap();
+        // 一条路径可能跨两条记录：把同一方向的字节接起来再找。
+        let mut streams: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+        for r in &records {
+            if r.dir == berth_rec::DIR_OUTPUT {
+                streams[0].extend_from_slice(&r.bytes);
+            } else if r.dir == berth_rec::DIR_INPUT {
+                streams[1].extend_from_slice(&r.bytes);
+            }
+        }
+        for mark in MARKS {
+            for stream in &streams {
+                assert!(
+                    !has(stream, mark.as_bytes()),
+                    "{}: contains {mark}",
+                    rec.display()
+                );
+            }
+        }
     }
 }

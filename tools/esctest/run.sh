@@ -11,6 +11,10 @@
 set -eu
 
 PIN=82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb
+# 以哪个版本的 xterm 为准。它决定几处期望：矩形校验和的算法（334 起空格与没写过的格都算空格、不取负）、
+# 反向折行用哪个模式（383 起）、边距相关的光标规则（413 起）。不写的话 esctest2 按很老的 xterm 判。
+# 改这个数等于换了一套题：基线要重新看一遍，不能只是 --update。
+XTERM_VERSION=413
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 src=$root/target/esctest2
@@ -22,7 +26,9 @@ include=
 while [ $# -gt 0 ]; do
     case $1 in
         --update) update=1 ;;
-        --include) shift; include=$1 ;;
+        --include)
+            [ $# -ge 2 ] || { echo "run.sh: --include 后面要跟一个正则" >&2; exit 2; }
+            shift; include=$1 ;;
         *) echo "usage: run.sh [--update] [--include REGEX]" >&2; exit 2 ;;
     esac
     shift
@@ -51,9 +57,11 @@ else
     rm -rf "$work"
     mkdir -p "$work"
     # 等应答的超时：term-core 的应答是立刻写回的，等不到就是不会答。慢的机器（CI）用 ESCTEST_TIMEOUT 放宽。
-    set -- --expected-terminal=xterm --logfile "$work/log.txt" --timeout "${ESCTEST_TIMEOUT:-0.2}" --no-print-logs
+    set -- --expected-terminal=xterm --xterm-version="$XTERM_VERSION" --logfile "$work/log.txt" \
+        --timeout "${ESCTEST_TIMEOUT:-0.2}" --no-print-logs
     [ -n "$include" ] && set -- "$@" --include "$include"
-    "$bin" serve --size 80x25 --limit 3000 --cwd "$work" -- \
+    # 整轮的时限（秒）：超过了 serve 结束程序，日志里没有总结行，下面按「没有跑完」处理。
+    "$bin" serve --size 80x25 --limit "${ESCTEST_LIMIT:-1500}" --cwd "$work" -- \
         python3 "$src/esctest/esctest.py" "$@" >/dev/null || true
 
     if [ ! -s "$work/log.txt" ]; then

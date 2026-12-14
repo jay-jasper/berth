@@ -77,11 +77,19 @@ fn hosted(args: &[String], script: bool) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(format!("cwd: {e}")),
     };
+    // 录制的程序拿到的是一份固定的环境：调用方的 PATH 里通常有家目录（程序一报错、一打印搜索路径就进了录制），
+    // 时区会出现在日期里。`serve` 不留录制，用调用方的 PATH（要找得到 python3）。
+    let path = if script {
+        RECORDING_PATH.to_string()
+    } else {
+        std::env::var("PATH").unwrap_or_default()
+    };
     let mut env: Vec<(String, String)> = vec![
-        ("PATH".into(), std::env::var("PATH").unwrap_or_default()),
+        ("PATH".into(), path),
         ("HOME".into(), cwd.display().to_string()),
         ("TERM".into(), "xterm-256color".into()),
         ("LANG".into(), "en_US.UTF-8".into()),
+        ("TZ".into(), "UTC".into()),
     ];
     for (k, v) in extra {
         env.retain(|(name, _)| *name != k);
@@ -119,9 +127,18 @@ fn hosted(args: &[String], script: bool) -> ExitCode {
                     .map(|(k, v)| (OsString::from(k), OsString::from(v))),
             ),
         };
-        match std::fs::File::create(&out) {
+        // 先录到旁边的临时文件，录成了才换上去：中途失败（程序没装、提前退出）不能把已有的录制截成半截。
+        let partial = format!("{out}.partial");
+        let recorded = match std::fs::File::create(&partial) {
             Ok(file) => record_script(spawn, &steps, &header, file),
-            Err(e) => return fail(format!("{out}: {e}")),
+            Err(e) => return fail(format!("{partial}: {e}")),
+        };
+        match recorded {
+            Ok(code) => std::fs::rename(&partial, &out).map(|()| code),
+            Err(e) => {
+                let _ = std::fs::remove_file(&partial);
+                Err(e)
+            }
         }
     } else {
         serve(spawn, std::time::Duration::from_secs(limit))
@@ -131,6 +148,10 @@ fn hosted(args: &[String], script: bool) -> ExitCode {
         Err(e) => fail(e.to_string()),
     }
 }
+
+/// `script` 给程序的 PATH：系统目录与两个常见的安装位置，不带调用方的任何目录。
+#[cfg(unix)]
+const RECORDING_PATH: &str = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// 把录制回放进 term-core，打印每个检查点的文本快照。
 fn replay_file(path: &str) -> ExitCode {

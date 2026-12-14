@@ -1,6 +1,6 @@
-# checkpoint 0 t=42ms 80x24 cursor=0,7
-|* ad31a18 (HEAD -> main) tweak long text|
-|*   2b3d910 merge feature|
+# checkpoint 0 t=17ms 80x24 cursor=0,7
+|* facfe8f (HEAD -> main) tweak long text|
+|*   b1f241d merge feature|
 ||\|
 || * 845b6df (feature) feature: annotate sample|
 |* | 63de44b add wide and tabs fixtures|

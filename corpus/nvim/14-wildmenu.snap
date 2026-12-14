@@ -1,4 +1,4 @@
-# checkpoint 0 t=25ms 80x24 cursor=0,0 alt
+# checkpoint 0 t=21ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=44ms 80x24 cursor=0,0 alt
+# checkpoint 1 t=39ms 80x24 cursor=0,0 alt modes=app-cursor,paste
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=532ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=521ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 ||
 |~|
 |~|
@@ -87,7 +87,7 @@
 @ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=809ms 80x24 cursor=0,0 alt
+# checkpoint 3 t=789ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 ||
 |~|
 |~|
@@ -124,7 +124,7 @@
 @ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=1075ms 80x24 cursor=13,23 alt
+# checkpoint 4 t=1045ms 80x24 cursor=13,23 alt modes=app-cursor,paste,focus,kitty=3
 ||
 |~|
 |~|
@@ -164,7 +164,7 @@
 @ 21: 2-17 inverse
 @ 22: 0-79 inverse
 
-# checkpoint 5 t=1337ms 80x24 cursor=11,23 alt
+# checkpoint 5 t=1302ms 80x24 cursor=11,23 alt modes=app-cursor,paste,focus,kitty=3
 ||
 |~|
 |~|
@@ -204,7 +204,7 @@
 @ 21: 2-17 inverse
 @ 22: 0-79 inverse
 
-# checkpoint 6 t=1643ms 80x24 cursor=0,0 alt
+# checkpoint 6 t=1616ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
 ||
 |~|
 |~|
@@ -241,7 +241,7 @@
 @ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
 @ 22: 0-79 inverse
 
-# checkpoint 7 t=1650ms 80x24 cursor=0,23 alt
+# checkpoint 7 t=1618ms 80x24 cursor=0,23 alt
 ||
 |~|
 |~|
@@ -278,7 +278,7 @@
 @ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
 @ 22: 0-79 inverse
 
-# checkpoint 8 t=1650ms 80x24 cursor=0,0
+# checkpoint 8 t=1618ms 80x24 cursor=0,0
 ||
 ||
 ||

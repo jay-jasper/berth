@@ -250,6 +250,14 @@ pub fn record_script<W: Write>(
                         quiet_since = Instant::now();
                     }
                 }
+                if quiet_since.elapsed() < *d {
+                    // 程序一直在输出（动画、时钟）：这一步之后的检查点可能落在画了一半的屏幕上。
+                    eprintln!(
+                        "berth-rec: output never went quiet for {} ms within {} s; continuing",
+                        d.as_millis(),
+                        QUIET_MAX.as_secs()
+                    );
+                }
             }
             Step::Send(bytes) => {
                 rec.record(DIR_INPUT, bytes)?;

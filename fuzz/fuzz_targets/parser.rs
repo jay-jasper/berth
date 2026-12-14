@@ -14,6 +14,8 @@ enum Act {
     Osc(Vec<u8>),
 }
 
+/// 解析器的每个出口都要记在这里：`Perform` 多了入口（DCS、APC……）而这里没记，「怎么分块都一样」
+/// 对那一类序列就悄悄不成立了。以后要是为了性能加批量打印，先在这里把连续的 Print 合并再比。
 #[derive(Default)]
 struct Log(Vec<Act>);
 
@@ -74,7 +76,7 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(whole_log.0, split_log.0, "chunks of {step}");
     assert_eq!(whole.in_flight(), split.in_flight(), "chunks of {step}");
 
-    // 一个字节一个字节地喂，偏移一位再对一次。
+    // 再在任意一个位置切成两块对一次（逐字节的情况上面 step = 1 时已经覆盖）。
     let cut = usize::from(head[1]).min(body.len());
     let (mut two, mut two_log) = (Parser::new(), Log::default());
     two.feed(&mut two_log, &body[..cut]);

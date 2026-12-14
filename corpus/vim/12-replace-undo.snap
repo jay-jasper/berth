@@ -1,4 +1,4 @@
-# checkpoint 0 t=13ms 80x24 cursor=hidden alt
+# checkpoint 0 t=13ms 80x24 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=13ms 80x24 cursor=hidden alt
+# checkpoint 1 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=425ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=423ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -76,7 +76,7 @@
 |    let total: usize = map.values().sum();|
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=705ms 80x24 cursor=2,0 alt
+# checkpoint 3 t=703ms 80x24 cursor=2,0 alt modes=app-cursor,paste,focus,mok=2
 |XYZ A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -103,7 +103,7 @@
 |-- REPLACE --                                                        ^[|
 @ 23: 0-12 bold
 
-# checkpoint 4 t=961ms 80x24 cursor=0,0 alt
+# checkpoint 4 t=978ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -127,9 +127,9 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |    let total: usize = map.values().sum();|
-|1 change; before #1  0 seconds ago|
+|1 change; before #1  1 second ago|
 
-# checkpoint 5 t=1224ms 80x24 cursor=0,0 alt
+# checkpoint 5 t=1234ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |XYZ A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -153,9 +153,9 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |    let total: usize = map.values().sum();|
-|1 change; after #1  0 seconds ago|
+|1 change; after #1  1 second ago|
 
-# checkpoint 6 t=1491ms 80x24 cursor=0,0 alt
+# checkpoint 6 t=1485ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |YZ A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -179,9 +179,9 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |    let total: usize = map.values().sum();|
-|1 change; after #1  0 seconds ago|
+|1 change; after #1  1 second ago|
 
-# checkpoint 7 t=1751ms 80x24 cursor=0,0 alt
+# checkpoint 7 t=1759ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |Z A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -205,9 +205,9 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |    let total: usize = map.values().sum();|
-|1 change; after #1  0 seconds ago|
+|1 change; after #1  1 second ago|
 
-# checkpoint 8 t=2004ms 80x24 cursor=0,0 alt
+# checkpoint 8 t=2014ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 | A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -231,9 +231,9 @@
 |    let map = count_words(text);|
 |    print_all(&map);|
 |    let total: usize = map.values().sum();|
-|1 change; after #1  0 seconds ago|
+|1 change; after #1  1 second ago|
 
-# checkpoint 9 t=2109ms 80x24 cursor=0,0
+# checkpoint 9 t=2120ms 80x24 cursor=0,0
 ||
 ||
 ||

@@ -1,4 +1,108 @@
-# checkpoint 0 t=10ms 80x24 cursor=9,23
+# checkpoint 0 t=425ms 80x24 cursor=17,3
+||
+||
+|         +--------+|
+|         | inside ||
+|         +--------+|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=685ms 80x24 cursor=37,10
+||
+||
+|         +--------+|
+|         | inside ||
+|         +--------+|
+||
+||
+|                     up two|
+||
+|row ten     skip five|
+|                           down tback|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=946ms 80x24 cursor=17,0
+|top-left<restored|
+||
+|         +--------+|
+|         | inside ||
+|         +--------+|
+||
+||
+|                     up two|
+||
+|row ten     skip five|
+|                           down tback|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=1211ms 80x24 cursor=30,0
+|top-left<restored<dec-restored|
+||
+|         +--------+|
+|         | inside ||
+|         +--------+|
+||
+||
+|                     up two|
+||
+|row ten     skip five|
+|                           down tback|
+||
+||
+||
+||
+||
+||
+||
+||
+|                                       far|
+||
+||
+||
+||
+
+# checkpoint 4 t=1471ms 80x24 cursor=9,23
 |top-left<restored<dec-restored|
 ||
 |         +--------+|
@@ -23,3 +127,29 @@
 ||
 ||
 |last line|
+
+# checkpoint 5 t=1471ms 80x24 cursor=1,0
+|yop-left<restored<dec-restored|
+||
+|         +--------+|
+|         | inside ||
+|         +--------+|
+||
+||
+|                     up two|
+||
+|row ten     skip five|
+|                           down tback|
+|                row twelve|
+||
+||
+|         col ten|
+||
+||
+||
+||
+|                                       far|
+||
+||
+||
+|last line                                                                      x|

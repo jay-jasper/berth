@@ -1,4 +1,134 @@
-# checkpoint 0 t=10ms 80x24 cursor=14,11
+# checkpoint 0 t=433ms 80x24 cursor=0,1
+|a       b       c       d|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=703ms 80x24 cursor=0,2
+|a       b       c       d|
+|x       y       z|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=969ms 80x24 cursor=10,4
+|a       b       c       d|
+|x       y       z|
+||
+|01234567890123456789012345678901234567890123456789012345678901234567890123456789|
+|0123456789|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 3 t=1226ms 80x24 cursor=0,7
+|a       b       c       d|
+|x       y       z|
+||
+|01234567890123456789012345678901234567890123456789012345678901234567890123456789|
+|0123456789|
+|ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ|
+|ABCDEFGHIJ|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=1498ms 80x24 cursor=0,10
+|a       b       c       d|
+|x       y       z|
+||
+|01234567890123456789012345678901234567890123456789012345678901234567890123456789|
+|0123456789|
+|ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ|
+|ABCDEFGHIJ|
+||
+||
+|Z                                                                              Y|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 5 t=1498ms 80x24 cursor=14,11
 |a       b       c       d|
 |x       y       z|
 ||

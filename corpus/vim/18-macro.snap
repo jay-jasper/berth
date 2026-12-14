@@ -1,30 +1,4 @@
-# checkpoint 0 t=11ms 80x24 cursor=hidden alt
-||
-|▽|
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-|"long.txt" 300L, 15300B|
-
-# checkpoint 1 t=11ms 80x24 cursor=hidden alt
+# checkpoint 0 t=12ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -50,7 +24,7 @@
 ||
 |"long.txt" 300L, 15300B|
 
-# checkpoint 2 t=11ms 80x24 cursor=hidden alt
+# checkpoint 1 t=12ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
 ||
 ||
 ||
@@ -76,7 +50,7 @@
 ||
 |"long.txt" 300L, 15300B|
 
-# checkpoint 3 t=428ms 80x24 cursor=0,0 alt
+# checkpoint 2 t=424ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -102,7 +76,7 @@
 |line 023: the slow red fox jumps over the lazy dog|
 |"long.txt" 300L, 15300B|
 
-# checkpoint 4 t=690ms 80x24 cursor=49,1 alt
+# checkpoint 3 t=694ms 80x24 cursor=49,1 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog!|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -128,7 +102,7 @@
 |line 023: the slow red fox jumps over the lazy dog|
 ||
 
-# checkpoint 5 t=950ms 80x24 cursor=49,6 alt
+# checkpoint 4 t=961ms 80x24 cursor=49,6 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog!|
 |line 002: the slow red fox jumps over the lazy dog!|
 |line 003: the slow red fox jumps over the lazy dog!|
@@ -154,7 +128,7 @@
 |line 023: the slow red fox jumps over the lazy dog|
 ||
 
-# checkpoint 6 t=1209ms 80x24 cursor=49,1 alt
+# checkpoint 5 t=1217ms 80x24 cursor=49,1 alt modes=app-cursor,paste,focus,mok=2
 |line 001: the slow red fox jumps over the lazy dog!|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -178,9 +152,9 @@
 |line 021: the slow red fox jumps over the lazy dog|
 |line 022: the slow red fox jumps over the lazy dog|
 |line 023: the slow red fox jumps over the lazy dog|
-|5 changes; before #2  0 seconds ago|
+|5 changes; before #2  1 second ago|
 
-# checkpoint 7 t=1314ms 80x24 cursor=0,0
+# checkpoint 6 t=1318ms 80x24 cursor=0,0
 ||
 ||
 ||
