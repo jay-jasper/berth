@@ -22,6 +22,7 @@ flowchart LR
 
 - **分屏树**：nsh 的 `SplitView` 只是 2–3 栏导航栈，不是可任意嵌套、拖拽的二叉分屏树（已确认），所以分屏树自己用 nsh 的 View + flex + 拖拽手柄实现，状态由 daemon 下发（`LayoutTree`，设计）。v1 一棵分屏树只属于一个 daemon（[08](08-protocol-transport.md) 第 4.2 节）。拖动手柄时比例按易失状态更新，松手时提交一次持久状态（[ADR-0008](decisions/ADR-0008-state-layers.md)）。
 - 侧栏汇总所有已连接 daemon（本机与远端）的 worktree，按仓库分组、可嵌套，每个 worktree 一行：所属 daemon、分支与 ahead/behind、PR 状态（[04](04-git-engine.md) 第 3.6 节）、监听端口（[03](03-daemon.md) 第 5.4 节）、工作区状态与备注（[04](04-git-engine.md) 第 2 节）、agent 自报的元数据（`berth meta`，[10](10-agent-cli.md)）、聚合状态环（状态取自哪个来源也要可见，见 [15](15-agent-signals.md)）、未读点与最新一条消息（[16](16-attention.md)）。参考 cmux、Orca、herdr 的侧栏（已确认）。
+  - **S3c 的实际做法**（2026-12-14，[规格](superpowers/specs/2026-12-14-s3c-worktree-design.md)）：侧栏三级——仓库标题（「+ worktree」「移除」）→ worktree 行（`分支 · 状态 — 备注`，「+ pane」「状态」「删除」；新建的进度或错误、「重试」；等批准的仓库命令挂一张卡片：「批准并运行」只批准卡片上那几条、「不运行」结束新建）→ 它的 pane 行；不属于任何 worktree 的 pane 在「其他」组；一个仓库都没有时还是一列 pane。底部「添加仓库…」。添加仓库、新建 worktree、工作区状态、删除确认用同一个表单弹层；删除确认先向 daemon 问一遍会丢什么（未提交的文件、改过的本地文件、要关的 pane、archive 命令、分支是否已合并）再给出对应的按钮。逻辑在 `berth-ui-model` 的 `wtree`（树）与 `wtui`（弹层与请求），请求以窗口身份走一条短连接；ahead/behind、PR 状态、端口、嵌套、远端 daemon 还没有。
 - 收件箱面板与 Feed 卡片见 [16](16-attention.md)：Feed 卡片同时出现在侧栏顶部和系统通知上，可以不切换 pane 就批准权限、审批计划、回答提问。
 - 侧栏、Review、评论、设置的状态与交互逻辑在 `berth-ui-model` 里，nsh 只做薄视图（[06](06-shell-nsh.md) 第 5 节）。
 
