@@ -256,6 +256,15 @@ pub struct ColdPage {
 
 淘汰：超过 `byte_cap` 时整页从最旧端淘汰，O(1)。滚动上限按字节而非行数，原因见 [11](11-testing-perf.md) 的内存预算。
 
+**落地（S4a 计划 4，`src/history.rs`）**：Page / PageList 在 S4b；现在的滚动历史是一个按行的队列，接口是之后要保留的那一套。
+
+- 只有主屏产生：整屏的滚动区（上边距在第一行）往上滚出去的行进历史；备用屏、局部滚动区不进。
+- 每行存成紧凑的样子：文字、每格的字节数、样式 run、行的标记（软换行、OSC 133 的标记）。行尾默认样式的空白不存。
+- 上限按估算的字节数（默认 8 MiB，`Terminal::with_scrollback` 可改）；超了从最旧的一行开始丢。`ED 3` 清空。
+- resize：主屏变矮时让出来的行进历史，变高时从历史取回（光标所在的行保住）。历史里的行不重排（宽度是存的时候的）。
+- 读：`TermEngine::scrollback()`（行数与字节数）、`history_row(i)`（0 = 最旧）。`berth pane capture --lines N` 用它拿
+  屏幕上面的 N 行（不带 `--lines` 只有屏幕）。窗口里翻看历史在 S5。
+
 ### 4.3 Screen 与 alt screen
 
 - `Terminal` 持有 `primary: Screen` 和 `alt: Screen`；模式 1049 / 1047 / 47 切换，1049 同时保存/恢复光标（设计，行为按 xterm 手册，待 esctest2 校验）。
@@ -355,6 +364,21 @@ SM / RM / DECSET / DECRST 由 `modes.rs` 的一张静态表驱动，DECRQM（`CS
 | 语义块 | OSC 133 A/B/C/D（见 [02](02-protocols.md)） |
 | agent 协议 | OSC 7501（状态）、OSC 7577（resume） |
 | 标题与 cwd | OSC 0/2、OSC 7 |
+
+**落地（S4a 计划 4，`src/osc.rs`、`palette.rs`、`links.rs`）**：
+
+| OSC | 做了什么 | 谁在用 |
+|---|---|---|
+| 0 / 2，`CSI 22 / 23 t` | 标题；标题栈（深 10） | daemon 记进 pane 的状态 |
+| 7 | `file://host/path` → `TermEvent::Cwd { host, path }`（百分号解码；带控制字符或 `..` 的丢弃） | 还没人用（S5） |
+| 4、10–12、104、110–112 | 调色板项与前景 / 背景 / 光标色的设置、查询、复位；写法认 `rgb:` 与 `#`，不认颜色名 | 查询的应答；颜色还不影响渲染 |
+| 8 | 超链接：单元格带链接编号，表最多 4096 条，没人引用的定期清掉 | 协议把它送到窗口的镜像；点击打开在 S5 |
+| 52 | 写：`TermEvent::Clipboard { selection, data }`（最多 100 KiB）；读（`?`）丢弃 | 还没人用（S5） |
+| 133 | A / B / C / D → `TermEvent::Mark` 与行上的标记（随行进历史） | 还没人用（S5 的命令块） |
+| 9、777、99、7501 | 同以前 | 通知管线、agent 状态 |
+
+程序给的内容一律当不可信：进事件之前剥控制字符、限长，超限整条丢弃；颜色查询的应答只有我们自己格式化的数字，
+没有哪条路径把程序给的字节送回它的输入。
 
 终端图片（Kitty 图形协议）要做，排在 S4c：内核、协议、渲染三处一起做，画得出来之前不应答图片能力查询（规格见 `docs/superpowers/specs/2026-12-14-s4-term-core-design.md`）。首版图片不做：动画、共享内存传输、Unicode 占位符。
 

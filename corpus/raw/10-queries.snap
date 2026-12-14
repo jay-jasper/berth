@@ -1,4 +1,4 @@
-# checkpoint 0 t=12ms 80x24 cursor=0,0
+# checkpoint 0 t=14ms 80x24 cursor=0,0
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=434ms 80x24 cursor=0,0
+# checkpoint 1 t=419ms 80x24 cursor=0,0
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=688ms 80x24 cursor=6,4
+# checkpoint 2 t=674ms 80x24 cursor=6,4
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=1204ms 80x24 cursor=0,5 hidden modes=app-cursor,paste,mouse=normal,mouse-enc=sgr,focus
+# checkpoint 3 t=1209ms 80x24 cursor=0,5 hidden modes=app-cursor,paste,mouse=normal,mouse-enc=sgr,focus
 ||
 ||
 ||
@@ -102,33 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=1477ms 80x24 cursor=0,6
-||
-||
-||
-||
-|      modes on|
-|modes off|
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-||
-
-# checkpoint 5 t=1478ms 80x24 cursor=0,6 modes=kitty=1
+# checkpoint 4 t=1478ms 80x24 cursor=0,6
 ||
 ||
 ||
@@ -154,7 +128,7 @@
 ||
 ||
 
-# checkpoint 6 t=1994ms 80x24 cursor=0,6
+# checkpoint 5 t=1480ms 80x24 cursor=0,6 modes=kitty=1
 ||
 ||
 ||
@@ -180,7 +154,7 @@
 ||
 ||
 
-# checkpoint 7 t=1995ms 80x24 cursor=0,6
+# checkpoint 6 t=2018ms 80x24 cursor=0,6
 ||
 ||
 ||
@@ -206,7 +180,33 @@
 ||
 ||
 
-# checkpoint 8 t=1995ms 80x24 cursor=0,7
+# checkpoint 7 t=2020ms 80x24 cursor=0,6
+||
+||
+||
+||
+|      modes on|
+|modes off|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 8 t=2020ms 80x24 cursor=0,7
 ||
 ||
 ||

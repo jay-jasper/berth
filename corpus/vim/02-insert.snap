@@ -1,6 +1,6 @@
-# checkpoint 0 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 0 t=11ms 80x24 cursor=1,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
-||
+|▽|
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 1 t=11ms 80x24 cursor=0,2 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -52,51 +52,29 @@
 
 # checkpoint 2 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
-|~|
-|~|
-|~|
-|~|
-|~|
-|~                              VIM - Vi IMproved|
-|~|
-|~                               version 9.1.1752|
-|~                           by Bram Moolenaar et al.|
-|~                 Vim is open source and freely distributable|
-|~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
-|~|
-|~                type  :q<Enter>               to exit|
-|~                type  :help<Enter>  or  <F1>  for on-line help|
-|~                type  :help version9<Enter>   for version info|
-|~|
-|~|
-|~|
-|~|
-|~|
 ||
-@ 1: 0-79 fg=12
-@ 2: 0-79 fg=12
-@ 3: 0-79 fg=12
-@ 4: 0-79 fg=12
-@ 5: 0-79 fg=12
-@ 6: 0-30 fg=12; 48-79 fg=12
-@ 7: 0-79 fg=12
-@ 8: 0-31 fg=12; 48-79 fg=12
-@ 9: 0-27 fg=12; 52-79 fg=12
-@ 10: 0-17 fg=12; 61-79 fg=12
-@ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
-@ 14: 0-79 fg=12
-@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
-@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
-@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
-@ 18: 0-79 fg=12
-@ 19: 0-79 fg=12
-@ 20: 0-79 fg=12
-@ 21: 0-79 fg=12
-@ 22: 0-79 fg=12
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
 
 # checkpoint 3 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
@@ -111,8 +89,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -134,8 +112,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -159,8 +137,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -182,8 +160,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -207,8 +185,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -230,8 +208,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -255,8 +233,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -278,8 +256,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -303,8 +281,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -326,8 +304,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -351,8 +329,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -374,8 +352,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -399,8 +377,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -422,8 +400,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -447,8 +425,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -470,8 +448,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -495,8 +473,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -518,8 +496,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -543,8 +521,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -566,8 +544,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -591,8 +569,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -614,8 +592,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -639,8 +617,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -662,8 +640,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -687,8 +665,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -710,8 +688,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -735,8 +713,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -758,8 +736,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -783,8 +761,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -806,8 +784,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -831,8 +809,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -854,8 +832,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -879,8 +857,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -902,8 +880,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -927,8 +905,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -950,8 +928,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -975,8 +953,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -998,8 +976,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1010,7 +988,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 22 t=12ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 22 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 |~|
 |~|
@@ -1023,8 +1001,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -1046,8 +1024,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1058,7 +1036,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 23 t=12ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 23 t=11ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 |~|
 |~|
@@ -1071,8 +1049,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -1094,8 +1072,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1119,8 +1097,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -1142,8 +1120,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1167,8 +1145,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -1190,8 +1168,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1215,8 +1193,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -1238,8 +1216,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1263,8 +1241,8 @@
 |~                           by Bram Moolenaar et al.|
 |~                 Vim is open source and freely distributable|
 |~|
-|~                        Become a registered Vim user!|
-|~                type  :help register<Enter>   for information|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
 |~|
 |~                type  :q<Enter>               to exit|
 |~                type  :help<Enter>  or  <F1>  for on-line help|
@@ -1286,8 +1264,8 @@
 @ 9: 0-27 fg=12; 52-79 fg=12
 @ 10: 0-17 fg=12; 61-79 fg=12
 @ 11: 0-79 fg=12
-@ 12: 0-24 fg=12; 54-79 fg=12
-@ 13: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
 @ 14: 0-79 fg=12
 @ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
 @ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
@@ -1298,7 +1276,199 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 28 t=708ms 80x24 cursor=14,1 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 28 t=12ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+||
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 29 t=12ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+||
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 30 t=12ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+||
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 31 t=12ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                           Sponsor Vim development!|
+|~                type  :help sponsor<Enter>    for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+||
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-27 fg=12; 52-79 fg=12
+@ 13: 0-16 fg=12; 36-42 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 32 t=700ms 80x24 cursor=14,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |hello world|
 |    second line|
 |~|
@@ -1346,7 +1516,7 @@
 @ 22: 0-79 fg=12
 @ 23: 0-11 bold
 
-# checkpoint 29 t=1003ms 80x24 cursor=13,2 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 33 t=1000ms 80x24 cursor=13,2 alt modes=app-cursor,paste,focus,mok=2,keypad
 |hello world|
 |    second line|
 |some more text|
@@ -1393,7 +1563,7 @@
 @ 22: 0-79 fg=12
 @ 23: 0-11 bold
 
-# checkpoint 30 t=1004ms 80x24 cursor=0,0
+# checkpoint 34 t=1001ms 80x24 cursor=0,0
 ||
 ||
 ||

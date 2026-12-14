@@ -219,3 +219,20 @@ S2a 计划 1–3 的代码已完成（macOS 本地验证；CI 因 GitHub 账单�
 18. 删除：有未提交改动时确认弹层列出文件并只给「强制删除」；干净时「删除（保留分支）」后目录不在、分支还在；改过 `.env` 时给「放弃本地文件并删除」。
 19. 改 `berth.toml` 的 `setup` 再新建：重新出审批卡片（卡片上是新命令）；「不运行」后 worktree 可用、命令没有运行。
 20. Windows / Linux 上看一眼表单弹层与侧栏三级的显示（冒烟只验证了能添加仓库、树能出现）。Windows 的 CI 冒烟里既没有打印 `smoke review reply` 也没有 `smoke worktree tree`（macOS / Linux 都有）：要在 Windows 上确认审查窗口与 worktree 的请求（窗口发起的短连接）能拿到回复，还是只是冒烟结束得太早。
+
+## S4a 验收（待做）
+
+S4a 计划 1–4 的自动化部分见各计划的台账与 CI。窗口这一侧的改动（鼠标、松开键、新属性的绘制）只有单元测试、像素测试与
+端到端测试（daemon 一侧）覆盖，三个平台的宿主代码没有人手点过。手动验收与上面的合并做，重点：
+
+21. nvim（`:set mouse=a`）里：点击移动光标、拖动选中、滚轮滚动；按住 Shift 点击时 nvim 收不到（留给窗口，现在什么也不做）。
+    htop / lazygit 里点一下也行。触控板的惯性滚动不会一下滚出几百行。
+22. 鼠标坐标：HiDPI（Retina、Windows 150% 缩放、Linux 分数缩放）下点哪格就是哪格；窗口最右一列、最下一行点得到。
+23. 开了 Kitty 键盘协议的程序（`kitten show-key -m kitty`，或 fish 4 / nvim）：Shift+Enter、Ctrl+Enter、Ctrl+I 与 Tab 分得开；
+    长按报重复、松开报松开。中文输入法组合时不漏出松开事件。
+24. 新属性：`printf '\e[3m斜体\e[0m \e[2m淡\e[0m \e[9m删除\e[0m \e[53m上划\e[0m \e[4:3m波浪\e[0m \e[4:2m双线\e[0m \e[4:4m点\e[0m \e[4:5m虚\e[0m \e[4;58;5;196m红下划线\e[0m\n'`
+    各自看得出来；斜体是着色器切出来的，中文与宽字符不能切得出格太多。
+25. 光标形状：`printf '\e[5 q'`（竖线）、`\e[3 q`（下划线）、`\e[1 q`（方块）；nvim 插入模式是竖线、退出后恢复。闪烁不画（常亮）。
+26. 整屏反显：`printf '\e[?5h'; sleep 1; printf '\e[?5l'` 闪一下。
+27. 焦点上报：nvim 里 `:autocmd FocusLost * echo "lost"`，切到别的应用再回来；在两个 pane 之间切换也算。
+28. `berth pane capture <pane> --lines 500`：拿得到滚出屏幕的内容，顺序不乱。

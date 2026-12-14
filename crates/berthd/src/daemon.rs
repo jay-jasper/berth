@@ -1603,7 +1603,9 @@ impl Daemon {
                         TermEvent::Osc9(s) => osc9.push(s),
                         TermEvent::Notify { title, body } => notes.push((title, body)),
                         TermEvent::Bell => {}
-                        // 目录等新事件：接线在 S4a 计划 4 的后面几个任务。
+                        // 目录（OSC 7）、剪贴板写入（OSC 52）、命令标记（OSC 133）：内核给了事件，
+                        // 这里还不用。它们的内容是程序给的：拿来改 pane 的目录或系统剪贴板之前
+                        // 要先有信任策略（S5）。
                         _ => {}
                     }
                 }

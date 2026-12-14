@@ -1,4 +1,4 @@
-# checkpoint 0 t=429ms 80x24 cursor=14,23 alt modes=app-cursor,keypad
+# checkpoint 0 t=417ms 80x24 cursor=14,23 alt modes=app-cursor,keypad
 ||
 ||
 ||
@@ -25,7 +25,7 @@
 |wide.txt (END)|
 @ 23: 0-13 inverse
 
-# checkpoint 1 t=694ms 80x24 cursor=5,23 alt modes=app-cursor,keypad
+# checkpoint 1 t=680ms 80x24 cursor=5,23 alt modes=app-cursor,keypad
 ||
 ||
 ||
@@ -52,7 +52,7 @@
 |(END)|
 @ 23: 0-4 inverse
 
-# checkpoint 2 t=951ms 80x24 cursor=5,23 alt modes=app-cursor,keypad
+# checkpoint 2 t=932ms 80x24 cursor=5,23 alt modes=app-cursor,keypad
 ||
 ||
 ||
@@ -79,7 +79,7 @@
 |(END)|
 @ 23: 0-4 inverse
 
-# checkpoint 3 t=952ms 80x24 cursor=0,0
+# checkpoint 3 t=933ms 80x24 cursor=0,0
 ||
 ||
 ||

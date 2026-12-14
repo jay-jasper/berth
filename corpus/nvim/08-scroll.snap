@@ -1,4 +1,4 @@
-# checkpoint 0 t=17ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=23ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=31ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=38ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=32ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=39ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=519ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 3 t=526ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -126,7 +126,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-79 bg=#14161b
 
-# checkpoint 4 t=779ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=793ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 021: the slow red fox jumps over the lazy dog|
 |line 022: the slow red fox jumps over the lazy dog|
 |line 023: the slow red fox jumps over the lazy dog|
@@ -176,7 +176,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 5 t=1037ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=1056ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 041: the slow red fox jumps over the lazy dog|
 |line 042: the slow red fox jumps over the lazy dog|
 |line 043: the slow red fox jumps over the lazy dog|
@@ -226,7 +226,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 6 t=1294ms 80x24 cursor=0,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1314ms 80x24 cursor=0,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 021: the slow red fox jumps over the lazy dog|
 |line 022: the slow red fox jumps over the lazy dog|
 |line 023: the slow red fox jumps over the lazy dog|
@@ -276,7 +276,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 7 t=1562ms 80x24 cursor=0,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1591ms 80x24 cursor=0,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 279: the slow red fox jumps over the lazy dog|
 |line 280: the slow red fox jumps over the lazy dog|
 |line 281: the slow red fox jumps over the lazy dog|
@@ -326,7 +326,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 8 t=1834ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1844ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -376,7 +376,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 9 t=2094ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 9 t=2102ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 004: the slow red fox jumps over the lazy dog|
 |line 005: the slow red fox jumps over the lazy dog|
 |line 006: the slow red fox jumps over the lazy dog|
@@ -426,7 +426,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 10 t=2354ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 10 t=2374ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 003: the slow red fox jumps over the lazy dog|
 |line 004: the slow red fox jumps over the lazy dog|
 |line 005: the slow red fox jumps over the lazy dog|
@@ -476,7 +476,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 11 t=2359ms 80x24 cursor=0,23 alt
+# checkpoint 11 t=2384ms 80x24 cursor=0,23 alt
 |line 003: the slow red fox jumps over the lazy dog|
 |line 004: the slow red fox jumps over the lazy dog|
 |line 005: the slow red fox jumps over the lazy dog|
@@ -526,7 +526,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 12 t=2359ms 80x24 cursor=0,0
+# checkpoint 12 t=2384ms 80x24 cursor=0,0
 ||
 ||
 ||

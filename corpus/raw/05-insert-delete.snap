@@ -1,4 +1,4 @@
-# checkpoint 0 t=422ms 80x24 cursor=0,8
+# checkpoint 0 t=426ms 80x24 cursor=0,8
 |row 1|
 |row 2|
 |row 3|
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=681ms 80x24 cursor=0,2
+# checkpoint 1 t=693ms 80x24 cursor=0,2
 |row 1|
 |row 2|
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=938ms 80x24 cursor=0,5
+# checkpoint 2 t=959ms 80x24 cursor=0,5
 |row 1|
 |row 2|
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=1195ms 80x24 cursor=3,0
+# checkpoint 3 t=1229ms 80x24 cursor=3,0
 |INSrow 1|
 |row 2|
 ||
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=1196ms 80x24 cursor=3,9
+# checkpoint 4 t=1229ms 80x24 cursor=3,9
 |INSrow 1|
 |row 2|
 ||

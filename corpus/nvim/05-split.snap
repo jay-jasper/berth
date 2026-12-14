@@ -1,4 +1,4 @@
-# checkpoint 0 t=18ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=22ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=31ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=38ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=32ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=39ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=32ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 3 t=39ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=526ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=527ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -152,7 +152,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-79 bg=#14161b
 
-# checkpoint 5 t=789ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=811ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -202,7 +202,7 @@
 @ 22: 0-79 fg=#c4c6cd bg=#2c2e33
 @ 23: 0-5 fg=#e0e2ea bg=#14161b; 6-6 bg=#14161b; 7-14 fg=#e0e2ea bg=#14161b; 15-79 bg=#14161b
 
-# checkpoint 6 t=1048ms 80x24 cursor=0,12 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1079ms 80x24 cursor=0,12 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -252,7 +252,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-5 fg=#e0e2ea bg=#14161b; 6-6 bg=#14161b; 7-14 fg=#e0e2ea bg=#14161b; 15-68 bg=#14161b; 69-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
 
-# checkpoint 7 t=1318ms 80x24 cursor=0,17 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1344ms 80x24 cursor=0,17 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -302,7 +302,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-8 fg=#e0e2ea bg=#14161b; 9-68 bg=#14161b; 69-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
 
-# checkpoint 8 t=1321ms 80x24 cursor=0,23 alt
+# checkpoint 8 t=1354ms 80x24 cursor=0,23 alt
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -352,7 +352,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
 
-# checkpoint 9 t=1321ms 80x24 cursor=0,0
+# checkpoint 9 t=1354ms 80x24 cursor=0,0
 ||
 ||
 ||

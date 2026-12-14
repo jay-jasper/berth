@@ -1,4 +1,4 @@
-# checkpoint 0 t=419ms 80x24 cursor=0,2
+# checkpoint 0 t=422ms 80x24 cursor=0,2
 |main screen line 1|
 |main screen line 2|
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=693ms 80x24 cursor=12,4 alt
+# checkpoint 1 t=691ms 80x24 cursor=12,4 alt
 |alt screen content|
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=950ms 80x24 cursor=0,3
+# checkpoint 2 t=958ms 80x24 cursor=0,3
 |main screen line 1|
 |main screen line 2|
 |back on main|
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=1212ms 80x24 cursor=10,0 alt
+# checkpoint 3 t=1222ms 80x24 cursor=10,0 alt
 |legacy alt|
 ||
 ||
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=1213ms 80x24 cursor=0,1
+# checkpoint 4 t=1223ms 80x24 cursor=0,1
 |main screeafter legacy alt|
 |main screen line 2|
 |back on main|

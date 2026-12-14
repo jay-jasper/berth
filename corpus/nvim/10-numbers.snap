@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=21ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=37ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=38ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -76,7 +76,33 @@
 ||
 ||
 
-# checkpoint 3 t=517ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 3 t=38ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 4 t=534ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -126,7 +152,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-79 bg=#14161b
 
-# checkpoint 4 t=777ms 80x24 cursor=4,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=811ms 80x24 cursor=4,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |  1 line 001: the slow red fox jumps over the lazy dog|
 |  2 line 002: the slow red fox jumps over the lazy dog|
 |  3 line 003: the slow red fox jumps over the lazy dog|
@@ -176,7 +202,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
 
-# checkpoint 5 t=1042ms 80x24 cursor=4,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1084ms 80x24 cursor=4,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |1   line 001: the slow red fox jumps over the lazy dog|
 |  1 line 002: the slow red fox jumps over the lazy dog|
 |  2 line 003: the slow red fox jumps over the lazy dog|
@@ -226,7 +252,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-18 fg=#e0e2ea bg=#14161b; 19-79 bg=#14161b
 
-# checkpoint 6 t=1296ms 80x24 cursor=4,20 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1351ms 80x24 cursor=4,20 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | 20 line 001: the slow red fox jumps over the lazy dog|
 | 19 line 002: the slow red fox jumps over the lazy dog|
 | 18 line 003: the slow red fox jumps over the lazy dog|
@@ -276,7 +302,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-18 fg=#e0e2ea bg=#14161b; 19-68 bg=#14161b; 69-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
 
-# checkpoint 7 t=1558ms 80x24 cursor=0,20 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1623ms 80x24 cursor=0,20 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -326,7 +352,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-12 fg=#e0e2ea bg=#14161b; 13-13 bg=#14161b; 14-29 fg=#e0e2ea bg=#14161b; 30-68 bg=#14161b; 69-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
 
-# checkpoint 8 t=1562ms 80x24 cursor=0,23 alt
+# checkpoint 9 t=1632ms 80x24 cursor=0,23 alt
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -376,7 +402,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-71 fg=#e0e2ea bg=#14161b; 72-79 bg=#14161b
 
-# checkpoint 9 t=1562ms 80x24 cursor=0,0
+# checkpoint 10 t=1632ms 80x24 cursor=0,0
 ||
 ||
 ||

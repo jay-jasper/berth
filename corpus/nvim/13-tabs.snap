@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=21ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=44ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=46ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=46ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 3 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=521ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=526ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -152,7 +152,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-79 bg=#14161b
 
-# checkpoint 5 t=780ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=795ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -202,7 +202,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-79 bg=#14161b
 
-# checkpoint 6 t=1049ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1053ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt  wide.txt                                                 X|
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
@@ -252,7 +252,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-79 bg=#14161b
 
-# checkpoint 7 t=1311ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1321ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt  wide.txt                                                 X|
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
@@ -302,7 +302,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 8 t=1586ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1585ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt  wide.txt                                                 X|
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
@@ -352,7 +352,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 9 t=1852ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 9 t=1864ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -402,7 +402,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-8 fg=#e0e2ea bg=#14161b; 9-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 10 t=1854ms 80x24 cursor=0,23 alt
+# checkpoint 10 t=1870ms 80x24 cursor=0,23 alt
 | sample.rs  long.txt                                                           X|
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
@@ -452,7 +452,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 11 t=1854ms 80x24 cursor=0,0
+# checkpoint 11 t=1870ms 80x24 cursor=0,0
 ||
 ||
 ||

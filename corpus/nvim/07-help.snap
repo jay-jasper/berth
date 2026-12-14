@@ -1,4 +1,4 @@
-# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=23ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=33ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=41ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=42ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 3 t=42ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=531ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=540ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -152,7 +152,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-79 bg=#14161b
 
-# checkpoint 5 t=823ms 80x24 cursor=48,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=836ms 80x24 cursor=48,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                                                *{motion}* *movement*|
 |- {motion}      A command that moves the cursor.  These are explained in|
 |                |motion.txt|.|
@@ -202,7 +202,7 @@
 @ 22: 0-79 fg=#c4c6cd bg=#2c2e33
 @ 23: 0-4 fg=#e0e2ea bg=#14161b; 5-5 bg=#14161b; 6-11 fg=#e0e2ea bg=#14161b; 12-79 bg=#14161b
 
-# checkpoint 6 t=1080ms 80x24 cursor=39,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1107ms 80x24 cursor=39,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                    operator is pending.|
 |                  - Ex commands can be used to move the cursor.  This can be|
 |                    used to call a function that does some complicated motion.|
@@ -252,7 +252,7 @@
 @ 22: 0-79 fg=#c4c6cd bg=#2c2e33
 @ 23: 0-4 fg=#e0e2ea bg=#14161b; 5-5 bg=#14161b; 6-11 fg=#e0e2ea bg=#14161b; 12-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 7 t=1339ms 80x24 cursor=48,19 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 7 t=1369ms 80x24 cursor=48,19 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |                                                *{motion}* *movement*|
 |- {motion}      A command that moves the cursor.  These are explained in|
 |                |motion.txt|.|
@@ -302,7 +302,7 @@
 @ 22: 0-79 fg=#c4c6cd bg=#2c2e33
 @ 23: 0-4 fg=#e0e2ea bg=#14161b; 5-5 bg=#14161b; 6-11 fg=#e0e2ea bg=#14161b; 12-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 8 t=1608ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1636ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -352,7 +352,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-1 fg=#e0e2ea bg=#14161b; 2-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 9 t=1612ms 80x24 cursor=0,23 alt
+# checkpoint 9 t=1644ms 80x24 cursor=0,23 alt
 ||
 |~|
 |~|
@@ -402,7 +402,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-68 bg=#14161b; 69-70 fg=#e0e2ea bg=#14161b; 71-79 bg=#14161b
 
-# checkpoint 10 t=1612ms 80x24 cursor=0,0
+# checkpoint 10 t=1644ms 80x24 cursor=0,0
 ||
 ||
 ||
