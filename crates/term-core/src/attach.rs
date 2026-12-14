@@ -134,6 +134,18 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if m.modify_other_keys != 0 {
         let _ = write!(out, "\x1b[>4;{}m", m.modify_other_keys);
     }
+    if m.app_keypad {
+        out.push_str("\x1b=");
+    }
+    if m.reverse_video {
+        out.push_str("\x1b[?5h");
+    }
+    if m.cursor_blink {
+        out.push_str("\x1b[?12h");
+    }
+    if m.newline {
+        out.push_str("\x1b[20h");
+    }
     // DECSC（`ESC 7`）保存的位置：进度条之类的程序靠它在原处刷新。
     let (sx, sy, spen) = s.saved_cursor();
     if (sx, sy, spen) != (0, 0, Pen::DEFAULT) {
@@ -141,6 +153,14 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         out.push_str(&sgr(spen));
         out.push_str("\x1b7");
     }
+    // 原点模式改变光标定位的含义（相对滚动区域）：上面的定位都是绝对的，放在它们之后；
+    // 置位会把光标移到原点，所以放在最后的光标定位之前，那一次定位按相对坐标写。
+    if m.origin {
+        out.push_str("\x1b[?6h");
+    }
+    let place = |out: &mut String, x: u16, y: u16| {
+        cup(out, x, if m.origin { y.saturating_sub(top) } else { y });
+    };
     // 光标：待折行状态（刚写满最后一列）要靠重写最后一格来恢复；最后一格是宽字符的
     // 尾格时重写它的头格。
     let (x, y) = t.cursor();
@@ -159,11 +179,18 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     };
     match rewrite {
         Some((cx, cell)) => {
-            cup(&mut out, cx, y);
+            place(&mut out, cx, y);
             out.push_str(&sgr(cell.pen));
             out.push_str(cell.text.as_str());
         }
-        None => cup(&mut out, x, y),
+        None => place(&mut out, x, y),
+    }
+    // 这两个改变「写字」的含义，放在所有重画之后。
+    if m.autowrap_off {
+        out.push_str("\x1b[?7l");
+    }
+    if m.insert {
+        out.push_str("\x1b[4h");
     }
     if m.cursor_hidden {
         out.push_str("\x1b[?25l");
@@ -185,6 +212,7 @@ pub fn detach_sequence(m: &Modes) -> Vec<u8> {
     out.push_str("\x1b[?2004l\x1b[?1l");
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
+    out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?5l\x1b[?12l");
     out.push_str("\x1b[>4m\x1b[?25h\x1b[r\x1b[0m");
     out.into_bytes()
 }

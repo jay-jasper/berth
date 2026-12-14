@@ -3,6 +3,7 @@
 pub mod engine;
 mod grid;
 pub mod keys;
+mod modes;
 pub mod parser;
 mod screen;
 pub mod status;

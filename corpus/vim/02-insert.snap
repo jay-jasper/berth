@@ -1,4 +1,4 @@
-# checkpoint 0 t=15ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 0 t=15ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=15ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 1 t=15ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=417ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 2 t=417ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 |~|
 |~|
@@ -98,7 +98,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 3 t=722ms 80x24 cursor=14,1 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 3 t=722ms 80x24 cursor=14,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |hello world|
 |    second line|
 |~|
@@ -146,7 +146,7 @@
 @ 22: 0-79 fg=12
 @ 23: 0-11 bold
 
-# checkpoint 4 t=1009ms 80x24 cursor=13,2 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 4 t=1009ms 80x24 cursor=13,2 alt modes=app-cursor,paste,focus,mok=2,keypad
 |hello world|
 |    second line|
 |some more text|

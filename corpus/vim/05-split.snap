@@ -1,4 +1,4 @@
-# checkpoint 0 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 0 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 1 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=432ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 2 t=432ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -76,7 +76,7 @@
 |    let total: usize = map.values().sum();|
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=691ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 3 t=691ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -104,7 +104,7 @@
 @ 11: 0-79 bold inverse
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=947ms 80x24 cursor=0,12 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 4 t=947ms 80x24 cursor=0,12 alt modes=app-cursor,paste,focus,mok=2,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -132,7 +132,7 @@
 @ 11: 0-79 inverse
 @ 22: 0-79 bold inverse
 
-# checkpoint 5 t=1203ms 80x24 cursor=0,17 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 5 t=1203ms 80x24 cursor=0,17 alt modes=app-cursor,paste,focus,mok=2,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|

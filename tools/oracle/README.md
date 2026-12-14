@@ -22,7 +22,8 @@ cargo run -- ../../corpus/raw/01-sgr.berthrec   # 只看对照内核回放出来
 - 单元格里的制表符当空格（alacritty 把制表符本身存在格子里，供复制用）。
 - 看屏幕、改尺寸之前先结束 alacritty 的同步输出缓冲（DEC 2026）：它在同步期间把字节攒着不处理，
   term-core 是边收边改网格的，两边要在同样多的字节已经生效的状态下比。
-- 表头的模式里 `mok=`（modifyOtherKeys）与 `mouse-enc=urxvt` 从 term-core 一边去掉：alacritty 没有这两个概念。
+- 表头的模式里 `mok=`（modifyOtherKeys）、`mouse-enc=urxvt`、`reverse`（整屏反显）、`blink`（`?12` 的光标闪烁）
+  从 term-core 一边去掉：alacritty 没有这几个概念。
 
 ## 结论怎么写
 

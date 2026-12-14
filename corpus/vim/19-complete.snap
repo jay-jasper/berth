@@ -1,4 +1,4 @@
-# checkpoint 0 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 0 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 1 t=11ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=428ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 2 t=428ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -76,7 +76,7 @@
 |    let total: usize = map.values().sum();|
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=693ms 80x24 cursor=12,22 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 3 t=693ms 80x24 cursor=12,22 alt modes=app-cursor,paste,focus,mok=2,keypad
 |pub fn count_words(line: &str) -> HashMap<&str, usize> {|
 |    let mut map = HashMap::new();|
 |    for word in line.split_whitespace() {|
@@ -105,7 +105,7 @@
 @ 21: 2-17 fg=0 bg=225
 @ 23: 0-28 bold; 29-40 fg=2
 
-# checkpoint 4 t=965ms 80x24 cursor=10,22 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 4 t=965ms 80x24 cursor=10,22 alt modes=app-cursor,paste,focus,mok=2,keypad
 |pub fn count_words(line: &str) -> HashMap<&str, usize> {|
 |    let mut map = HashMap::new();|
 |    for word in line.split_whitespace() {|
@@ -134,7 +134,7 @@
 @ 21: 2-17 fg=0 bg=7
 @ 23: 0-28 bold; 29-40 fg=2
 
-# checkpoint 5 t=1263ms 80x24 cursor=9,22 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 5 t=1263ms 80x24 cursor=9,22 alt modes=app-cursor,paste,focus,mok=2,keypad
 |pub fn count_words(line: &str) -> HashMap<&str, usize> {|
 |    let mut map = HashMap::new();|
 |    for word in line.split_whitespace() {|

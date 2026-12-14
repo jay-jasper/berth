@@ -1,4 +1,4 @@
-# checkpoint 0 t=23ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=23ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=39ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=39ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=536ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=536ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=800ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 3 t=800ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a>      b>      c|
 |>       indented with a tab|
 |trailing spaces---|
@@ -104,7 +104,7 @@
 |:set list|
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=1053ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 4 t=1053ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a>------b>------c|
 |>-------indented with a tab|
 |trailing spaces...|
@@ -131,7 +131,7 @@
 |:set listchars=tab:>-,trail:.|
 @ 22: 0-79 inverse
 
-# checkpoint 5 t=1325ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 5 t=1325ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|

@@ -1,4 +1,4 @@
-# checkpoint 0 t=13ms 80x24 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 0 t=13ms 80x24 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 1 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=430ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 2 t=430ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -76,7 +76,7 @@
 |    let total: usize = map.values().sum();|
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=705ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 3 t=705ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -117,7 +117,7 @@
 @ 21: 4-12 fg=6; 14-14 fg=2
 @ 22: 4-6 fg=130; 15-19 fg=2; 21-21 fg=130; 27-32 fg=6; 36-38 fg=6
 
-# checkpoint 4 t=977ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 4 t=977ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -158,7 +158,7 @@
 @ 21: 4-12 fg=#008b8b; 14-14 fg=#2e8b57
 @ 22: 4-6 fg=#a52a2a; 15-19 fg=#2e8b57; 21-21 fg=#a52a2a; 27-32 fg=#008b8b; 36-38 fg=#008b8b
 
-# checkpoint 5 t=1251ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 5 t=1251ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -208,7 +208,7 @@
 @ 22: 0-3 fg=#ffffff bg=#333333; 4-6 fg=#f0e68c bg=#333333 bold; 7-14 fg=#ffffff bg=#333333; 15-19 fg=#bdb76b bg=#333333 bold; 20-20 fg=#ffffff bg=#333333; 21-21 fg=#f0e68c bg=#333333 bold; 22-26 fg=#ffffff bg=#333333; 27-32 fg=#89fb98 bg=#333333; 33-35 fg=#ffffff bg=#333333; 36-38 fg=#89fb98 bg=#333333; 39-41 fg=#ffffff bg=#333333; 42-79 bg=#333333
 @ 23: 0-79 bg=#333333
 
-# checkpoint 6 t=1530ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 6 t=1530ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -258,7 +258,7 @@
 @ 22: 0-3 fg=#ffffff bg=#333333; 4-6 fg=#f0e68c bg=#333333 bold; 7-14 fg=#ffffff bg=#333333; 15-19 fg=#bdb76b bg=#333333 bold; 20-20 fg=#ffffff bg=#333333; 21-21 fg=#f0e68c bg=#333333 bold; 22-26 fg=#ffffff bg=#333333; 27-32 fg=#89fb98 bg=#333333; 33-35 fg=#ffffff bg=#333333; 36-38 fg=#89fb98 bg=#333333; 39-41 fg=#ffffff bg=#333333; 42-79 bg=#333333
 @ 23: 0-14 fg=#ffffff bg=#333333; 15-79 bg=#333333
 
-# checkpoint 7 t=1794ms 80x24 cursor=0,5 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 7 t=1794ms 80x24 cursor=0,5 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||

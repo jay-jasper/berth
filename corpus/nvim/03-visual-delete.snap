@@ -1,4 +1,4 @@
-# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=535ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=535ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=791ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 3 t=791ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -105,7 +105,7 @@
 @ 22: 0-79 inverse
 @ 23: 0-16 fg=10
 
-# checkpoint 4 t=1045ms 80x24 cursor=0,4 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 4 t=1045ms 80x24 cursor=0,4 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -136,7 +136,7 @@
 @ 22: 0-79 inverse
 @ 23: 0-16 fg=10
 
-# checkpoint 5 t=1313ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 5 t=1313ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 |    let mut map = HashMap::new();|
@@ -163,7 +163,7 @@
 |3 fewer lines|
 @ 22: 0-79 inverse
 
-# checkpoint 6 t=1574ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 6 t=1574ms 80x24 cursor=0,2 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||

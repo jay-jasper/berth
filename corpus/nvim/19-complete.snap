@@ -1,4 +1,4 @@
-# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=19ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=34ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=524ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=524ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=783ms 80x24 cursor=12,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 3 t=783ms 80x24 cursor=12,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |    let mut map = HashMap::new();|
 |    for word in line.split_whitespace() {|
 |        *map.entry(word).or_insert(0) += 1;|
@@ -107,7 +107,7 @@
 @ 22: 0-79 inverse
 @ 23: 0-28 fg=10; 29-40 fg=14
 
-# checkpoint 4 t=1038ms 80x24 cursor=10,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 4 t=1038ms 80x24 cursor=10,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |    let mut map = HashMap::new();|
 |    for word in line.split_whitespace() {|
 |        *map.entry(word).or_insert(0) += 1;|
@@ -137,7 +137,7 @@
 @ 22: 0-79 inverse
 @ 23: 0-28 fg=10; 29-40 fg=14
 
-# checkpoint 5 t=1340ms 80x24 cursor=9,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 5 t=1340ms 80x24 cursor=9,21 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |    let mut map = HashMap::new();|
 |    for word in line.split_whitespace() {|
 |        *map.entry(word).or_insert(0) += 1;|

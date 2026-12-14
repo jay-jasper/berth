@@ -161,6 +161,20 @@ pub struct Modes {
     pub kitty_flags: u32,
     /// modifyOtherKeys 级别（0 = 关）。
     pub modify_other_keys: u8,
+    /// 插入模式（IRM）。
+    pub insert: bool,
+    /// LNM：换行同时回到行首。
+    pub newline: bool,
+    /// 原点模式（DECOM）。
+    pub origin: bool,
+    /// 自动换行（DECAWM）被关掉了（默认是开的）。
+    pub autowrap_off: bool,
+    /// 小键盘的应用模式。
+    pub app_keypad: bool,
+    /// 整屏反显（DECSCNM）。
+    pub reverse_video: bool,
+    /// 光标闪烁（`?12`）。
+    pub cursor_blink: bool,
 }
 
 pub trait TermEngine: Send {
