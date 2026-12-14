@@ -1,7 +1,7 @@
 //! 屏幕语义：实现 Perform，处理 P0a 需要的 C0、ESC、CSI、SGR、OSC 子集。
 
 use crate::engine::{MouseEncoding, MouseTracking, TermEvent};
-use crate::grid::{Color, Grid, Pen};
+use crate::grid::{CellWidth, Color, Grid, Pen};
 use crate::parser::{Params, Perform};
 use crate::width::{is_wide, is_zero_width};
 
@@ -324,6 +324,29 @@ impl Screen {
         }
     }
 
+    /// DECRQCRA 的应答 `DCS Pid ! ~ XXXX ST`：矩形里每一格的码点之和（16 位）。
+    /// 矩形是 1 起的闭区间（上、左、下、右），夹到屏幕上；夹完没有格子就是 0。
+    ///
+    /// 算法是 xterm 334 起、`checksumExtension` 取 23 时的那一种（esctest2 按它判，见 `tools/esctest`）：
+    /// 不取负、不把属性算进去、空白不省略、码点不截成 8 位、组合字符也加。空格与没写过的格都是 0x20；
+    /// 宽字符算在头一格，后半格不算。
+    fn report_checksum(&mut self, id: u16, (top, left, bottom, right): (u16, u16, u16, u16)) {
+        let (bottom, right) = (bottom.min(self.rows()), right.min(self.cols()));
+        let mut sum: u32 = 0;
+        for y in top..=bottom {
+            for x in left..=right {
+                let cell = self.grid.cell(x - 1, y - 1);
+                if cell.width == CellWidth::WideTail {
+                    continue;
+                }
+                for c in cell.text.as_str().chars() {
+                    sum = sum.wrapping_add(u32::from(c));
+                }
+            }
+        }
+        self.reply(format!("\x1bP{id}!~{:04X}\x1b\\", sum & 0xFFFF).as_bytes());
+    }
+
     /// 待取走的事件里至多一个 Bell、一个 Title（后到的标题替换先到的）。
     fn push_event(&mut self, ev: TermEvent) {
         match ev {
@@ -532,11 +555,16 @@ impl Perform for Screen {
         intermediates: &[u8],
         action: u8,
     ) {
-        if !intermediates.is_empty() {
-            return;
-        }
         let arg = |i: usize, default: u16| params.main(i).filter(|&v| v != 0).unwrap_or(default);
         let raw = |i: usize| params.main(i).unwrap_or(0);
+        if !intermediates.is_empty() {
+            // DECRQCRA：`CSI Pid ; Pp ; Pt ; Pl ; Pb ; Pr * y`（页号 Pp 不看；矩形缺省是整屏）。
+            if (private, intermediates, action) == (None, &b"*"[..], b'y') {
+                let rect = (arg(2, 1), arg(3, 1), arg(4, u16::MAX), arg(5, u16::MAX));
+                self.report_checksum(raw(0), rect);
+            }
+            return;
+        }
         let (x, y) = (self.x, self.y);
         match (private, action) {
             (None, b'A') => self.move_to(x, y.saturating_sub(arg(0, 1))),
@@ -618,6 +646,14 @@ impl Perform for Screen {
                 6 => self.reply(format!("\x1b[{};{}R", y + 1, x + 1).as_bytes()),
                 _ => {}
             },
+            // DECXCPR。VT400 起应答的末尾多一个页号；DA2 现在报的级别低于它，所以不带。
+            (Some(b'?'), b'n') if raw(0) == 6 => {
+                self.reply(format!("\x1b[?{};{}R", y + 1, x + 1).as_bytes());
+            }
+            // 窗口操作（XTWINOPS）：只答「文字区有几行几列」。会动窗口的操作一律不做。
+            (None, b't') if raw(0) == 18 => {
+                self.reply(format!("\x1b[8;{};{}t", self.rows(), self.cols()).as_bytes());
+            }
             (None, b'c') if raw(0) == 0 => self.reply(b"\x1b[?62;22c"),
             (Some(b'>'), b'c') if raw(0) == 0 => self.reply(b"\x1b[>0;0;0c"),
             (Some(b'?'), b'h') | (Some(b'?'), b'l') => {
