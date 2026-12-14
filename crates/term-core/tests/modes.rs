@@ -273,3 +273,53 @@ fn mode_queries_answer_in_order_and_change_nothing() {
     );
     assert_eq!(t.modes(), Modes::default());
 }
+
+// esctest2: XtermSaveTests.test_XtermSave_SaveSetState / _SaveResetState。
+// XTSAVE / XTRESTORE（`CSI ? Pm s` / `CSI ? Pm r`）：记下几个 DEC 模式当时的值，之后恢复成那样。
+#[test]
+fn private_mode_values_can_be_saved_and_restored() {
+    // 保存时是开的 → 关掉 → 恢复 → 又开了。
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b[?7s\x1b[?7l"), "");
+    assert_eq!(state(&mut t, true, 7), 2);
+    assert_eq!(ask(&mut t, "\x1b[?7r"), "");
+    assert_eq!(state(&mut t, true, 7), 1);
+    // 保存时是关的 → 打开 → 恢复 → 又关了。
+    assert_eq!(ask(&mut t, "\x1b[?7l\x1b[?7s\x1b[?7h\x1b[?7r"), "");
+    assert_eq!(state(&mut t, true, 7), 2);
+    // 一次保存、恢复几个；没保存过的模式恢复时不动。
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(
+        ask(
+            &mut t,
+            "\x1b[?1000h\x1b[?1000;2004s\x1b[?1000l\x1b[?2004h\x1b[?1h"
+        ),
+        ""
+    );
+    assert_eq!(ask(&mut t, "\x1b[?1000;2004;1r"), "");
+    let m = t.modes();
+    assert_eq!(m.mouse, MouseTracking::Normal);
+    assert!(!m.bracketed_paste && m.app_cursor);
+}
+
+#[test]
+fn saving_modes_does_not_touch_the_scroll_region_or_the_cursor() {
+    // `CSI ? Pm r` 不是 DECSTBM，`CSI ? Pm s` 不是保存光标。
+    let mut t = Terminal::new(20, 6);
+    assert_eq!(
+        ask(
+            &mut t,
+            "\x1b[2;4r\x1b[3;3H\x1b7\x1b[5;5H\x1b[?7s\x1b[?7r\x1b[6n"
+        ),
+        "\x1b[5;5R"
+    );
+    assert_eq!(ask(&mut t, "\x1b8\x1b[6n"), "\x1b[3;3R");
+    // 区域还在：在下边距处换行只滚区域。
+    t.feed(b"\x1b[1;1Htop\x1b[4;1H\n", &mut Vec::new());
+    assert_eq!(t.row_text(0).trim_end(), "top");
+    // 不认识的、固定不变的模式：保存、恢复都没有效果；软复位不清掉保存的值，全复位清掉。
+    assert_eq!(ask(&mut t, "\x1b[?7777s\x1b[?7777r\x1b[?3s\x1b[?3r"), "");
+    assert_eq!(state(&mut t, true, 3), 4);
+    assert_eq!(ask(&mut t, "\x1b[?7l\x1b[?7s\x1bc\x1b[?7r"), "");
+    assert_eq!(state(&mut t, true, 7), 1);
+}

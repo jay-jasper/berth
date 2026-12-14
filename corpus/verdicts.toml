@@ -12,18 +12,6 @@
 # 一段录制里前面的阶段留下的差异会一直留在后面的检查点里，所以同一个原因常常管着连续的几个检查点。
 
 [[verdict]]
-file = "raw/02-cursor"
-diffs = ["2:ffc2b4cb", "3:0a1c239a", "4:090c59e2", "5:77971c0c"]
-who = "term-core"
-why = "CSI s / CSI u（SCOSC / SCORC，保存与恢复光标）还没实现，「<restored」写在了没恢复的位置上（之后的 DECSC / DECRC 是对的，只是起点已经错了）：S4a 计划 2"
-
-[[verdict]]
-file = "raw/05-insert-delete"
-diffs = ["3:a80a523a", "4:a80a523a"]
-who = "term-core"
-why = "插入模式（IRM，CSI 4 h）还没实现，写入的字覆盖了原来的而不是把它们往右推：S4a 计划 2"
-
-[[verdict]]
 file = "raw/07-alt-screen"
 diffs = ["3:1bfc82c8", "4:d1fc2e96"]
 who = "oracle"
@@ -31,24 +19,18 @@ why = "alacritty 不支持模式 47（只支持 1049）：它留在主屏上把�
 
 [[verdict]]
 file = "raw/08-tabs-wrap"
-diffs = ["1:c2757997", "2:c2757997"]
+diffs = ["1:c2757997", "2:c2757997", "3:c2757997", "4:c2757997"]
 who = "term-core"
-why = "设置 / 清除制表位（HTS、TBC）还没实现，制表符仍按每 8 列走：S4a 计划 2"
+why = "设置 / 清除制表位（HTS、TBC）还没实现，制表符仍按每 8 列走：S4a 计划 2 的 Task 5"
 
 [[verdict]]
 file = "raw/08-tabs-wrap"
-diffs = ["3:c4343f5c", "4:59ec2539"]
+diffs = ["5:7d38830f"]
 who = "term-core"
-why = "同上（制表位），加上关闭自动换行（DECAWM，CSI ? 7 l）还没实现——该停在最后一列覆盖的字折到了下一行：S4a 计划 2"
-
-[[verdict]]
-file = "raw/08-tabs-wrap"
-diffs = ["5:04a9b359"]
-who = "term-core"
-why = "同上（制表位、DECAWM），加上反向制表（CBT）还没实现：S4a 计划 2。补完之后这个检查点预计还剩一处差异：没有更靠前的制表位时 CBT 按 xterm 回到行首，alacritty 停在原地——到时重新看，结论改成 who = \"oracle\""
+why = "同上（制表位），加上反向制表（CBT）还没实现：S4a 计划 2 的 Task 5。补完之后这个检查点预计还剩一处差异：没有更靠前的制表位时 CBT 按 xterm 回到行首，alacritty 停在原地——到时重新看，结论改成 who = \"oracle\""
 
 [[verdict]]
 file = "raw/09-charset"
 diffs = ["0:4ccc8dbf", "1:2543f604", "2:2543f604"]
 who = "term-core"
-why = "DEC 特殊图形字符集（ESC ( 0、SO / SI）还没实现，画线字符显示成了字母：S4a 计划 2"
+why = "DEC 特殊图形字符集（ESC ( 0、SO / SI）还没实现，画线字符显示成了字母：S4a 计划 2 的 Task 5"

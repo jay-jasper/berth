@@ -254,6 +254,26 @@ impl Screen {
         }
     }
 
+    /// XTSAVE（`CSI ? Pm s`）：记下一个 DEC 模式现在的值。只有可以切换的模式有值可记。
+    pub(crate) fn save_mode(&mut self, number: u16) {
+        let Some(Kind::Flag(get, _)) = find(true, number).map(|m| &m.kind) else {
+            return;
+        };
+        let value = get(self);
+        // 每个模式至多一条（表是有限的，这里不会无限长）。
+        match self.saved_modes.iter_mut().find(|(n, _)| *n == number) {
+            Some(entry) => entry.1 = value,
+            None => self.saved_modes.push((number, value)),
+        }
+    }
+
+    /// XTRESTORE（`CSI ? Pm r`）：恢复成上次记下的值；没记过就不动。
+    pub(crate) fn restore_mode(&mut self, number: u16) {
+        if let Some(&(_, value)) = self.saved_modes.iter().find(|(n, _)| *n == number) {
+            self.set_mode(true, number, value);
+        }
+    }
+
     /// DECRQM 问到的状态。
     pub(crate) fn mode_state(&self, dec: bool, number: u16) -> ModeState {
         match find(dec, number).map(|m| &m.kind) {
