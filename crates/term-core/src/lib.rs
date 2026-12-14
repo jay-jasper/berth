@@ -6,6 +6,7 @@ mod grid;
 pub mod keys;
 mod modes;
 pub mod parser;
+mod reports;
 mod screen;
 mod sgr;
 pub mod status;

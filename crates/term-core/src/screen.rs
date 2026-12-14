@@ -118,6 +118,8 @@ pub(crate) struct Screen {
     pub(crate) saved_modes: Vec<(u16, bool)>,
     /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
     pub(crate) saved_mouse: Option<MouseTracking>,
+    /// 一个单元格有多少像素（宽, 高），宿主告诉的；(0, 0) = 不知道。不是程序的状态，全复位不清。
+    pub(crate) cell_px: (u16, u16),
     /// 制表位：主屏、备用屏共用。
     pub(crate) tabs: TabStops,
     charsets: Charsets,
@@ -164,6 +166,7 @@ impl Screen {
             last_char: None,
             saved_modes: Vec::new(),
             saved_mouse: None,
+            cell_px: (0, 0),
             tabs: TabStops::new(cols),
             charsets: Charsets::DEFAULT,
             protection: Protection::Off,
@@ -381,7 +384,7 @@ impl Screen {
     }
 
     /// 光标位置报告里的行（1 起）：原点模式下按区域内的坐标报。
-    fn reported_row(&self) -> u16 {
+    pub(crate) fn reported_row(&self) -> u16 {
         let top = if self.origin { self.scroll_top } else { 0 };
         self.y.saturating_sub(top) + 1
     }
@@ -581,6 +584,7 @@ impl Screen {
         *self = Screen {
             replies,
             events,
+            cell_px: self.cell_px,
             ..Screen::new(cols, rows)
         };
         if had_status {
@@ -588,7 +592,7 @@ impl Screen {
         }
     }
 
-    fn reply(&mut self, bytes: &[u8]) {
+    pub(crate) fn reply(&mut self, bytes: &[u8]) {
         if self.replies.len() + bytes.len() <= MAX_REPLY_BYTES {
             self.replies.extend_from_slice(bytes);
         }
@@ -954,21 +958,13 @@ impl Perform for Screen {
             (Some(b'>'), b'm') if raw(0) == 4 => {
                 self.modify_other_keys = params.main(1).unwrap_or(0).min(2) as u8;
             }
-            (None, b'n') => match raw(0) {
-                5 => self.reply(b"\x1b[0n"),
-                6 => self.reply(format!("\x1b[{};{}R", self.reported_row(), x + 1).as_bytes()),
-                _ => {}
-            },
-            // DECXCPR。VT400 起应答的末尾多一个页号；DA2 现在报的级别低于它，所以不带。
-            (Some(b'?'), b'n') if raw(0) == 6 => {
-                self.reply(format!("\x1b[?{};{}R", self.reported_row(), x + 1).as_bytes());
-            }
-            // 窗口操作（XTWINOPS）：只答「文字区有几行几列」。会动窗口的操作一律不做。
-            (None, b't') if raw(0) == 18 => {
-                self.reply(format!("\x1b[8;{};{}t", self.rows(), self.cols()).as_bytes());
-            }
-            (None, b'c') if raw(0) == 0 => self.reply(b"\x1b[?62;22c"),
-            (Some(b'>'), b'c') if raw(0) == 0 => self.reply(b"\x1b[>0;0;0c"),
+            (None, b'n') => self.report_status(raw(0)),
+            (Some(b'?'), b'n') => self.report_dec_status(raw(0), raw(1)),
+            (None, b't') => self.report_window(raw(0)),
+            (None, b'c') if raw(0) == 0 => self.report_primary_attributes(),
+            (Some(b'>'), b'c') if raw(0) == 0 => self.report_secondary_attributes(),
+            (Some(b'='), b'c') if raw(0) == 0 => self.report_tertiary_attributes(),
+            (Some(b'>'), b'q') if raw(0) == 0 => self.report_version(),
             // XTSAVE / XTRESTORE：记下、恢复几个 DEC 模式的值（不带 `?` 的 `CSI s` / `CSI r` 是别的东西）。
             (Some(b'?'), b's' | b'r') => {
                 for group in params.groups() {
@@ -1005,6 +1001,8 @@ impl Perform for Screen {
         match byte {
             b'7' => self.save_cursor(),
             b'8' => self.restore_saved_cursor(),
+            // DECID：和 DA1 一样。
+            b'Z' => self.report_primary_attributes(),
             // HTS：在光标这一列设制表位。
             b'H' => self.tabs.set(self.x),
             // LS2 / LS3：锁定到 G2 / G3；SS2 / SS3：只管下一个字符。
