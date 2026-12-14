@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 100x30 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=20ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -30,7 +30,7 @@
 ||
 ||
 
-# checkpoint 1 t=34ms 100x30 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=34ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -62,7 +62,7 @@
 ||
 ||
 
-# checkpoint 2 t=521ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=521ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -95,7 +95,7 @@
 ||
 @ 28: 0-99 inverse
 
-# checkpoint 3 t=783ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 3 t=783ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -128,7 +128,7 @@
 |:vsplit wide.txt|
 @ 28: 0-50 inverse; 51-99 bold
 
-# checkpoint 4 t=1052ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 4 t=1052ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -161,7 +161,7 @@
 |:vsplit wide.txt|
 @ 28: 0-50 bold; 51-99 inverse
 
-# checkpoint 5 t=1321ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 5 t=1321ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|

@@ -1,4 +1,4 @@
-# checkpoint 0 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=51ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=51ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=535ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=535ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||

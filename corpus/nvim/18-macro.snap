@@ -1,4 +1,4 @@
-# checkpoint 0 t=18ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=18ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=35ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=539ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=539ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=797ms 80x24 cursor=49,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 3 t=797ms 80x24 cursor=49,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog!|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|
@@ -104,7 +104,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=1071ms 80x24 cursor=49,6 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 4 t=1071ms 80x24 cursor=49,6 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog!|
 |line 002: the slow red fox jumps over the lazy dog!|
 |line 003: the slow red fox jumps over the lazy dog!|
@@ -131,7 +131,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 5 t=1322ms 80x24 cursor=49,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 5 t=1322ms 80x24 cursor=49,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |line 001: the slow red fox jumps over the lazy dog!|
 |line 002: the slow red fox jumps over the lazy dog|
 |line 003: the slow red fox jumps over the lazy dog|

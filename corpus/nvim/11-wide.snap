@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste
+# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=517ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 2 t=517ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -77,7 +77,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 3 t=782ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 3 t=782ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -104,7 +104,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 4 t=1042ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 4 t=1042ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -131,7 +131,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 5 t=1311ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 5 t=1311ms 80x24 cursor=0,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -158,7 +158,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 6 t=1563ms 80x24 cursor=6,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 6 t=1563ms 80x24 cursor=6,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -185,7 +185,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 7 t=1819ms 80x24 cursor=8,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 7 t=1819ms 80x24 cursor=8,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -212,7 +212,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 8 t=2133ms 80x24 cursor=37,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 8 t=2133ms 80x24 cursor=37,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。 追加文字|
 |한국어 텍스트 예시입니다.|
@@ -239,7 +239,7 @@
 ||
 @ 22: 0-79 inverse
 
-# checkpoint 9 t=2397ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3
+# checkpoint 9 t=2397ms 80x24 cursor=28,1 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|

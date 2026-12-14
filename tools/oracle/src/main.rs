@@ -51,7 +51,8 @@ struct Oracle {
 }
 
 /// 模式的词表：和 `berth_rec::replay::mode_words` 同一批词、同一个顺序。
-/// alacritty 没有 modifyOtherKeys（`mok=`）与 urxvt 的鼠标编码，比对时那两个词从 term-core 一边去掉。
+/// alacritty 没有 modifyOtherKeys（`mok=`）、urxvt 的鼠标编码、整屏反显（`reverse`）和 `?12` 的光标闪烁
+///（`blink`），比对时这几个词从 term-core 一边去掉。
 fn mode_words(mode: TermMode) -> Vec<String> {
     let mut out = Vec::new();
     if mode.contains(TermMode::APP_CURSOR) {
@@ -87,6 +88,17 @@ fn mode_words(mode: TermMode) -> Vec<String> {
     .sum::<u32>();
     if kitty != 0 {
         out.push(format!("kitty={kitty}"));
+    }
+    for (on, word) in [
+        (mode.contains(TermMode::INSERT), "insert"),
+        (mode.contains(TermMode::LINE_FEED_NEW_LINE), "lnm"),
+        (mode.contains(TermMode::ORIGIN), "origin"),
+        (!mode.contains(TermMode::LINE_WRAP), "no-wrap"),
+        (mode.contains(TermMode::APP_KEYPAD), "keypad"),
+    ] {
+        if on {
+            out.push(word.to_string());
+        }
     }
     out
 }
@@ -259,7 +271,10 @@ fn normalize(text: &str) -> String {
             Some(list) => {
                 let kept: Vec<&str> = list
                     .split(',')
-                    .filter(|m| !m.starts_with("mok=") && *m != "mouse-enc=urxvt")
+                    .filter(|m| {
+                        !m.starts_with("mok=")
+                            && !matches!(*m, "mouse-enc=urxvt" | "reverse" | "blink")
+                    })
                     .collect();
                 (!kept.is_empty()).then(|| format!("modes={}", kept.join(",")))
             }

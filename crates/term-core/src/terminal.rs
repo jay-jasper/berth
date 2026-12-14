@@ -146,6 +146,13 @@ impl TermEngine for Terminal {
             synchronized_output: s.synchronized_output,
             kitty_flags: s.kitty_flags(),
             modify_other_keys: s.modify_other_keys,
+            insert: s.insert,
+            newline: s.newline,
+            origin: s.origin,
+            autowrap_off: !s.autowrap,
+            app_keypad: s.app_keypad,
+            reverse_video: s.reverse_video,
+            cursor_blink: s.cursor_blink,
         }
     }
 

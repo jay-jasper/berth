@@ -1,4 +1,4 @@
-# checkpoint 0 t=12ms 100x30 cursor=1,1 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 0 t=12ms 100x30 cursor=1,1 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 |▽|
 ||
@@ -30,7 +30,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=12ms 100x30 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 1 t=12ms 100x30 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -62,7 +62,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=12ms 100x30 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 2 t=12ms 100x30 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -94,7 +94,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=422ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 3 t=422ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -129,7 +129,7 @@
 @ 27: 0-99 fg=12
 @ 28: 0-99 fg=12
 
-# checkpoint 4 t=678ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 4 t=678ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         ||
@@ -190,7 +190,7 @@
 @ 27: 0-49 fg=12; 50-50 inverse
 @ 28: 0-50 bold inverse; 51-99 inverse
 
-# checkpoint 5 t=929ms 100x30 cursor=51,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 5 t=929ms 100x30 cursor=51,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         ||
@@ -251,7 +251,7 @@
 @ 27: 0-49 fg=12; 50-50 inverse
 @ 28: 0-50 inverse; 51-99 bold inverse
 
-# checkpoint 6 t=1182ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 6 t=1182ms 100x30 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。                        |//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    |use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         ||

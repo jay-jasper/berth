@@ -44,6 +44,19 @@ pub fn mode_words(m: &Modes) -> Vec<String> {
     if m.modify_other_keys != 0 {
         out.push(format!("mok={}", m.modify_other_keys));
     }
+    for (on, word) in [
+        (m.insert, "insert"),
+        (m.newline, "lnm"),
+        (m.origin, "origin"),
+        (m.autowrap_off, "no-wrap"),
+        (m.app_keypad, "keypad"),
+        (m.reverse_video, "reverse"),
+        (m.cursor_blink, "blink"),
+    ] {
+        if on {
+            out.push(word.to_string());
+        }
+    }
     out
 }
 

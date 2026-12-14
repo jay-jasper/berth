@@ -62,3 +62,214 @@ fn sync_ends_are_counted_even_when_sync_restarts_in_the_same_chunk() {
     t.feed(b"\x1b[?2026l\x1b[?2026l", &mut Vec::new());
     assert_eq!(t.sync_ends(), 2);
 }
+
+// ---- 模式表与 DECRQM（S4a 规格 6.4）----
+
+/// 喂进去，取应答。
+fn ask(t: &mut Terminal, s: &str) -> String {
+    t.feed(s.as_bytes(), &mut Vec::new());
+    String::from_utf8(t.take_replies()).unwrap()
+}
+
+/// DECRQM 的应答里的状态：0 不认识、1 置位、2 复位、3 永久置位、4 永久复位。
+fn state(t: &mut Terminal, dec: bool, n: u16) -> u8 {
+    let q = if dec { "?" } else { "" };
+    let reply = ask(t, &format!("\x1b[{q}{n}$p"));
+    let body = reply
+        .strip_prefix(&format!("\x1b[{q}{n};"))
+        .and_then(|s| s.strip_suffix("$y"))
+        .unwrap_or_else(|| panic!("mode {q}{n}: {reply:?}"));
+    body.parse().unwrap()
+}
+
+fn switch(t: &mut Terminal, dec: bool, n: u16, on: bool) {
+    let q = if dec { "?" } else { "" };
+    let c = if on { 'h' } else { 'l' };
+    assert_eq!(ask(t, &format!("\x1b[{q}{n}{c}")), "");
+}
+
+/// 可以切换的模式：(是不是 DEC 私有, 编号, 初始是否置位)。
+const SWITCHABLE: &[(bool, u16, bool)] = &[
+    (false, 4, false),  // IRM
+    (false, 20, false), // LNM
+    (true, 1, false),   // DECCKM
+    (true, 5, false),   // DECSCNM
+    (true, 6, false),   // DECOM
+    (true, 7, true),    // DECAWM：xterm 默认开
+    (true, 12, false),  // 光标闪烁
+    (true, 25, true),   // DECTCEM
+    (true, 47, false),
+    (true, 66, false), // DECNKM
+    (true, 1000, false),
+    (true, 1002, false),
+    (true, 1003, false),
+    (true, 1004, false),
+    (true, 1006, false),
+    (true, 1015, false),
+    (true, 1047, false),
+    (true, 1049, false),
+    (true, 2004, false),
+    (true, 2026, false),
+];
+
+// esctest2: DECRQMTests.test_DECRQM_ANSI_IRM / _LNM、test_DECRQM_DEC_DECCKM / _DECSCNM / _DECOM / _DECAWM /
+// _DECTCEM / _DECNKM 等（doModifiableAnsiTest / doModifiableDecTest）
+#[test]
+fn switchable_modes_report_their_state() {
+    for &(dec, n, initially) in SWITCHABLE {
+        let mut t = Terminal::new(20, 5);
+        let name = format!("{}{n}", if dec { "?" } else { "" });
+        assert_eq!(
+            state(&mut t, dec, n),
+            if initially { 1 } else { 2 },
+            "{name} initial"
+        );
+        switch(&mut t, dec, n, true);
+        assert_eq!(state(&mut t, dec, n), 1, "{name} after set");
+        switch(&mut t, dec, n, false);
+        assert_eq!(state(&mut t, dec, n), 2, "{name} after reset");
+        // 置位两次、复位两次都稳定。
+        switch(&mut t, dec, n, true);
+        switch(&mut t, dec, n, true);
+        assert_eq!(state(&mut t, dec, n), 1, "{name} set twice");
+    }
+}
+
+// esctest2: DECRQMTests.test_DECRQM_ANSI_GATM / _SRTM / _VEM / _HEM / _PUM / _FEAM / _FETM / _MATM / _TTM /
+// _SATM / _TSM / _EBM（doPermanentlyResetAnsiTest）
+#[test]
+fn modes_that_never_change_say_so() {
+    let mut t = Terminal::new(20, 5);
+    // 这些 ANSI 模式现代终端都不实现：永久复位。KAM（锁键盘）我们也从不置位。
+    for n in [1, 2, 5, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19] {
+        assert_eq!(state(&mut t, false, n), 4, "ANSI {n}");
+        switch(&mut t, false, n, true);
+        assert_eq!(
+            state(&mut t, false, n),
+            4,
+            "ANSI {n} after trying to set it"
+        );
+    }
+    // SRM 置位 = 终端不做本地回显：我们一直如此。
+    assert_eq!(state(&mut t, false, 12), 3);
+    // DEC：3（80 / 132 列切换：尺寸由窗口定）、4（平滑滚动）、69（左右边距，不做）、
+    // 2027（字素簇，计划 5 之前是关的）、9001（win32-input-mode）永久复位；8（按键重复，系统管）永久置位。
+    for n in [3, 4, 69, 2027, 9001] {
+        assert_eq!(state(&mut t, true, n), 4, "DEC {n}");
+        switch(&mut t, true, n, true);
+        assert_eq!(state(&mut t, true, n), 4, "DEC {n} after trying to set it");
+    }
+    assert_eq!(state(&mut t, true, 8), 3);
+    // 试着切换这些模式没有副作用。
+    assert_eq!(t.modes(), Modes::default());
+    assert_eq!(t.size(), (20, 5));
+}
+
+#[test]
+fn unknown_modes_are_reported_as_unrecognised() {
+    let mut t = Terminal::new(20, 5);
+    for (dec, n) in [
+        (true, 2),
+        (true, 9),
+        (true, 1001),
+        (true, 7777),
+        (false, 3),
+        (false, 99),
+    ] {
+        assert_eq!(state(&mut t, dec, n), 0, "{dec} {n}");
+        switch(&mut t, dec, n, true);
+        assert_eq!(state(&mut t, dec, n), 0, "{dec} {n}");
+    }
+    assert_eq!(t.modes(), Modes::default());
+}
+
+#[test]
+fn ansi_and_dec_modes_are_separate_namespaces() {
+    // `CSI 4 h` 是插入模式；`CSI ? 4 h` 是平滑滚动（永久关）。`CSI ? 20 h` 不是 LNM。
+    let mut t = Terminal::new(20, 5);
+    switch(&mut t, false, 4, true);
+    assert!(t.modes().insert);
+    assert_eq!(state(&mut t, true, 4), 4);
+    switch(&mut t, true, 20, true);
+    assert!(!t.modes().newline);
+    assert_eq!(state(&mut t, false, 20), 2);
+}
+
+#[test]
+fn several_modes_in_one_sequence() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b[?1;2004;7777;6h\x1b[4;20h"), "");
+    let m = t.modes();
+    assert!(m.app_cursor && m.bracketed_paste && m.origin && m.insert && m.newline);
+    assert_eq!(ask(&mut t, "\x1b[?1;6l\x1b[4l"), "");
+    let m = t.modes();
+    assert!(!m.app_cursor && !m.origin && !m.insert && m.bracketed_paste && m.newline);
+}
+
+#[test]
+fn new_modes_show_up_in_the_mode_summary() {
+    let m = fed("\x1b[?6h\x1b[?7l\x1b[4h\x1b[20h\x1b[?66h\x1b[?5h\x1b[?12h");
+    assert!(m.origin && m.autowrap_off && m.insert && m.newline);
+    assert!(m.app_keypad && m.reverse_video && m.cursor_blink);
+    let back = fed("\x1b[?6h\x1b[?7l\x1b[4h\x1b[20h\x1b[?66h\x1b[?5h\x1b[?12h\
+                    \x1b[?6l\x1b[?7h\x1b[4l\x1b[20l\x1b[?66l\x1b[?5l\x1b[?12l");
+    assert_eq!(back, Modes::default());
+}
+
+#[test]
+fn keypad_mode_has_two_spellings() {
+    // DECKPAM / DECKPNM（`ESC =` / `ESC >`）与 DECNKM（`?66`）是同一个开关。
+    assert!(fed("\x1b=").app_keypad);
+    assert!(!fed("\x1b=\x1b>").app_keypad);
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b="), "");
+    assert_eq!(state(&mut t, true, 66), 1);
+    switch(&mut t, true, 66, false);
+    assert!(!t.modes().app_keypad);
+}
+
+#[test]
+fn mode_1048_saves_and_restores_the_cursor() {
+    // `?1048h` = DECSC、`?1048l` = DECRC（xterm）。它不是一个有状态的开关。
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(
+        ask(&mut t, "\x1b[3;7H\x1b[?1048h\x1b[1;1H\x1b[?1048l\x1b[6n"),
+        "\x1b[3;7R"
+    );
+    // 和 ESC 7 / ESC 8 是同一个保存位置。
+    assert_eq!(
+        ask(&mut t, "\x1b[2;2H\x1b7\x1b[5;5H\x1b[?1048l\x1b[6n"),
+        "\x1b[2;2R"
+    );
+    assert_eq!(state(&mut t, true, 1048), 2);
+}
+
+#[test]
+fn full_reset_puts_every_mode_back() {
+    let mut t = Terminal::new(20, 5);
+    for &(dec, n, _) in SWITCHABLE {
+        // 备用屏另有测试；这里只看开关本身。
+        if !matches!(n, 47 | 1047 | 1049) {
+            switch(&mut t, dec, n, true);
+        }
+    }
+    assert_eq!(ask(&mut t, "\x1bc"), "");
+    assert_eq!(t.modes(), Modes::default());
+    for &(dec, n, initially) in SWITCHABLE {
+        assert_eq!(
+            state(&mut t, dec, n),
+            if initially { 1 } else { 2 },
+            "{dec} {n} after RIS"
+        );
+    }
+}
+
+#[test]
+fn mode_queries_answer_in_order_and_change_nothing() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(
+        ask(&mut t, "\x1b[?25$p\x1b[4$p\x1b[?7777$p\x1b[?7$p"),
+        "\x1b[?25;1$y\x1b[4;2$y\x1b[?7777;0$y\x1b[?7;1$y"
+    );
+    assert_eq!(t.modes(), Modes::default());
+}

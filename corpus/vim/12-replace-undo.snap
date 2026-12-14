@@ -1,4 +1,4 @@
-# checkpoint 0 t=13ms 80x24 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 0 t=13ms 80x24 cursor=0,2 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 1 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 1 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 |"sample.rs" 26L, 636B|
 
-# checkpoint 2 t=423ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 2 t=423ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -76,7 +76,7 @@
 |    let total: usize = map.values().sum();|
 |"sample.rs" 26L, 636B|
 
-# checkpoint 3 t=703ms 80x24 cursor=2,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 3 t=703ms 80x24 cursor=2,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |XYZ A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -103,7 +103,7 @@
 |-- REPLACE --                                                        ^[|
 @ 23: 0-12 bold
 
-# checkpoint 4 t=978ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 4 t=978ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -129,7 +129,7 @@
 |    let total: usize = map.values().sum();|
 |1 change; before #1  1 second ago|
 
-# checkpoint 5 t=1234ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 5 t=1234ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |XYZ A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -155,7 +155,7 @@
 |    let total: usize = map.values().sum();|
 |1 change; after #1  1 second ago|
 
-# checkpoint 6 t=1485ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 6 t=1485ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |YZ A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -181,7 +181,7 @@
 |    let total: usize = map.values().sum();|
 |1 change; after #1  1 second ago|
 
-# checkpoint 7 t=1759ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 7 t=1759ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 |Z A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -207,7 +207,7 @@
 |    let total: usize = map.values().sum();|
 |1 change; after #1  1 second ago|
 
-# checkpoint 8 t=2014ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2
+# checkpoint 8 t=2014ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
 | A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||

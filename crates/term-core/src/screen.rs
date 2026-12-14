@@ -36,6 +36,20 @@ pub(crate) struct Screen {
     pub mouse: MouseTracking,
     pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
+    /// 插入模式（IRM）：打印的字把后面的往右推。
+    pub insert: bool,
+    /// LNM：换行同时回到行首。
+    pub newline: bool,
+    /// 原点模式（DECOM）：光标定位相对滚动区域，并且出不去。
+    pub origin: bool,
+    /// 自动换行（DECAWM）；默认开（xterm）。
+    pub autowrap: bool,
+    /// 小键盘的应用模式（DECKPAM / DECNKM）。
+    pub app_keypad: bool,
+    /// 整屏反显（DECSCNM）。
+    pub reverse_video: bool,
+    /// 光标闪烁（`?12`）。
+    pub cursor_blink: bool,
     pub synchronized_output: bool,
     /// DEC 2026 结束（从开到关）的次数：一块输出里「结束又开始」也能被看出来。
     pub sync_ends: u64,
@@ -70,6 +84,13 @@ impl Screen {
             mouse: MouseTracking::Off,
             mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
+            insert: false,
+            newline: false,
+            origin: false,
+            autowrap: true,
+            app_keypad: false,
+            reverse_video: false,
+            cursor_blink: false,
             synchronized_output: false,
             sync_ends: 0,
             modify_other_keys: 0,
@@ -112,7 +133,12 @@ impl Screen {
         }
     }
 
-    fn mark_all(&mut self) {
+    /// 光标所在的行（光标的样子变了）。
+    pub(crate) fn mark_cursor(&mut self) {
+        self.mark(self.y);
+    }
+
+    pub(crate) fn mark_all(&mut self) {
         self.dirty.iter_mut().for_each(|d| *d = true);
     }
 
@@ -211,6 +237,26 @@ impl Screen {
         }
     }
 
+    /// DECSC（`ESC 7`、`?1048h`）。
+    pub(crate) fn save_cursor(&mut self) {
+        self.saved = self.cursor_state();
+    }
+
+    /// DECRC（`ESC 8`、`?1048l`）。
+    pub(crate) fn restore_saved_cursor(&mut self) {
+        self.restore_cursor(self.saved);
+    }
+
+    /// DECOM。行为（定位相对滚动区域）在光标操作里；切换时光标回到原点。
+    pub(crate) fn set_origin(&mut self, on: bool) {
+        self.origin = on;
+    }
+
+    /// DECAWM。
+    pub(crate) fn set_autowrap(&mut self, on: bool) {
+        self.autowrap = on;
+    }
+
     fn restore_cursor(&mut self, saved: SavedCursor) {
         self.pen = saved.pen;
         self.move_to(saved.x, saved.y);
@@ -218,7 +264,7 @@ impl Screen {
     }
 
     /// 切到备用屏（已在备用屏时什么也不做）。`?47`：不清屏；`?1047`：清屏；`?1049`：保存光标并清屏。
-    fn enter_alt(&mut self, clear: bool, save_cursor: bool) {
+    pub(crate) fn enter_alt(&mut self, clear: bool, save_cursor: bool) {
         if self.alt {
             return;
         }
@@ -234,7 +280,7 @@ impl Screen {
     }
 
     /// 回到主屏（已在主屏时什么也不做）。`?1047`：先清备用屏；`?1049`：恢复光标。
-    fn leave_alt(&mut self, clear: bool, restore_cursor: bool) {
+    pub(crate) fn leave_alt(&mut self, clear: bool, restore_cursor: bool) {
         if !self.alt {
             return;
         }
@@ -563,6 +609,14 @@ impl Perform for Screen {
                 let rect = (arg(2, 1), arg(3, 1), arg(4, u16::MAX), arg(5, u16::MAX));
                 self.report_checksum(raw(0), rect);
             }
+            // DECRQM：`CSI Ps $ p`（ANSI）、`CSI ? Ps $ p`（DEC）→ `CSI [?] Ps ; Pm $ y`。
+            if matches!(private, None | Some(b'?')) && (intermediates, action) == (&b"$"[..], b'p')
+            {
+                let dec = private.is_some();
+                let state = self.mode_state(dec, raw(0)) as u8;
+                let mark = if dec { "?" } else { "" };
+                self.reply(format!("\x1b[{mark}{};{state}$y", raw(0)).as_bytes());
+            }
             return;
         }
         let (x, y) = (self.x, self.y);
@@ -656,52 +710,10 @@ impl Perform for Screen {
             }
             (None, b'c') if raw(0) == 0 => self.reply(b"\x1b[?62;22c"),
             (Some(b'>'), b'c') if raw(0) == 0 => self.reply(b"\x1b[>0;0;0c"),
-            (Some(b'?'), b'h') | (Some(b'?'), b'l') => {
-                let on = action == b'h';
+            // SM / RM（ANSI 模式）与 DECSET / DECRST（DEC 私有模式）：都查模式表。
+            (None | Some(b'?'), b'h' | b'l') => {
                 for group in params.groups() {
-                    match group[0] {
-                        1 => self.app_cursor = on,
-                        25 => {
-                            self.cursor_visible = on;
-                            self.mark(y);
-                        }
-                        2004 => self.bracketed_paste = on,
-                        47 if on => self.enter_alt(false, false),
-                        47 => self.leave_alt(false, false),
-                        1047 if on => self.enter_alt(true, false),
-                        1047 => self.leave_alt(true, false),
-                        1049 if on => self.enter_alt(true, true),
-                        1049 => self.leave_alt(false, true),
-                        1000 | 1002 | 1003 => {
-                            let level = match group[0] {
-                                1000 => MouseTracking::Normal,
-                                1002 => MouseTracking::Button,
-                                _ => MouseTracking::Any,
-                            };
-                            // xterm、Ghostty、kitty：关闭任一级别都关掉鼠标上报。
-                            self.mouse = if on { level } else { MouseTracking::Off };
-                        }
-                        1006 | 1015 => {
-                            let enc = if group[0] == 1006 {
-                                MouseEncoding::Sgr
-                            } else {
-                                MouseEncoding::Urxvt
-                            };
-                            if on {
-                                self.mouse_encoding = enc;
-                            } else if self.mouse_encoding == enc {
-                                self.mouse_encoding = MouseEncoding::Default;
-                            }
-                        }
-                        1004 => self.focus_reporting = on,
-                        2026 => {
-                            if self.synchronized_output && !on {
-                                self.sync_ends += 1;
-                            }
-                            self.synchronized_output = on;
-                        }
-                        _ => {}
-                    }
+                    self.set_mode(private.is_some(), group[0], action == b'h');
                 }
             }
             _ => {}
@@ -713,21 +725,11 @@ impl Perform for Screen {
             return;
         }
         match byte {
-            b'7' => {
-                self.saved = SavedCursor {
-                    x: self.x,
-                    y: self.y,
-                    pen: self.pen,
-                    wrap_pending: self.wrap_pending,
-                };
-            }
-            b'8' => {
-                let saved = self.saved;
-                self.pen = saved.pen;
-                self.move_to(saved.x, saved.y);
-                // 待折行状态只在光标仍落在最后一列时才有意义（resize 之后可能不在了）。
-                self.wrap_pending = saved.wrap_pending && self.x == self.cols() - 1;
-            }
+            b'7' => self.save_cursor(),
+            b'8' => self.restore_saved_cursor(),
+            // DECKPAM / DECKPNM：和 `?66` 是同一个开关。
+            b'=' => self.app_keypad = true,
+            b'>' => self.app_keypad = false,
             b'M' => self.reverse_index(),
             b'D' => self.linefeed(),
             b'E' => {
