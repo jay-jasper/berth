@@ -83,19 +83,43 @@ fn to_path(raw: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(raw).into_owned())
 }
 
-/// 路径的任何一段（目录名或文件名）匹配 `SECRET_PATTERNS`，不分大小写。
+/// 捕获的配置（S3c：`berth.toml` 的 `[capture]`）：追加的密钥模式与单文件上限。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Capture {
+    /// 追加到 `SECRET_PATTERNS` 的模式（同样只支持 `*后缀`、`前缀*`、全名，不分大小写）。
+    pub extra_secret_patterns: Vec<String>,
+    /// 单文件上限（字节）。
+    pub max_file: u64,
+}
+
+impl Default for Capture {
+    fn default() -> Self {
+        Capture {
+            extra_secret_patterns: Vec::new(),
+            max_file: MAX_FILE,
+        }
+    }
+}
+
+fn matches(name: &[u8], pat: &str) -> bool {
+    let pat = pat.to_ascii_lowercase();
+    let pat = pat.as_bytes();
+    match (pat.first(), pat.last()) {
+        (Some(b'*'), _) => name.ends_with(&pat[1..]),
+        (_, Some(b'*')) => name.starts_with(&pat[..pat.len() - 1]),
+        _ => name == pat,
+    }
+}
+
+/// 路径的任何一段（目录名或文件名）匹配 `SECRET_PATTERNS` 或追加的模式，不分大小写。
 /// 在这里判定而不靠 git 的忽略规则：工作区 `.gitignore` 里的 `!` 规则会压过排除文件（审查 C2）。
-fn is_secret(raw: &[u8]) -> bool {
+fn is_secret(raw: &[u8], extra: &[String]) -> bool {
     raw.split(|b| *b == b'/').any(|seg| {
         let name = seg.to_ascii_lowercase();
-        SECRET_PATTERNS.iter().any(|pat| {
-            let pat = pat.as_bytes();
-            match (pat.first(), pat.last()) {
-                (Some(b'*'), _) => name.ends_with(&pat[1..]),
-                (_, Some(b'*')) => name.starts_with(&pat[..pat.len() - 1]),
-                _ => name == pat,
-            }
-        })
+        SECRET_PATTERNS.iter().any(|pat| matches(&name, pat))
+            || extra
+                .iter()
+                .any(|pat| !pat.is_empty() && matches(&name, pat))
     })
 }
 
@@ -164,6 +188,16 @@ fn write_if_changed(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 impl Shadow {
+    /// 换一套捕获配置（S3c）。
+    pub fn with_capture(mut self, c: Capture) -> Shadow {
+        self.capture = c;
+        self
+    }
+
+    pub fn set_capture(&mut self, c: Capture) {
+        self.capture = c;
+    }
+
     /// 用户自己的排除规则里 git 在我们的调用方式下读不到的部分：仓库的 `info/exclude` 与全局 excludes 文件。
     fn user_excludes(&self) -> String {
         let mut text = String::new();
@@ -259,7 +293,17 @@ impl Shadow {
     fn stage_once(&self) -> Result<(String, Vec<Uncaptured>), GitError> {
         // 1. 排除文件：用户的规则（base）与再加上密钥模式的（默认使用，多一道防线）。
         let base_text = self.user_excludes();
-        let secrets_text: String = SECRET_PATTERNS.iter().map(|p| format!("{p}\n")).collect();
+        let secrets_text: String = SECRET_PATTERNS
+            .iter()
+            .copied()
+            .chain(
+                self.capture
+                    .extra_secret_patterns
+                    .iter()
+                    .map(String::as_str),
+            )
+            .map(|p| format!("{p}\n"))
+            .collect();
         let base_file = plain(&self.dir.join(format!("excludes-base-{}", self.wt.tree_key)));
         write_if_changed(&base_file, &base_text)?;
         write_if_changed(&self.excludes_file(), &format!("{base_text}{secrets_text}"))?;
@@ -297,14 +341,14 @@ impl Shadow {
             .iter()
             .chain(&forced)
             .chain(&cached)
-            .filter(|p| is_secret(p))
+            .filter(|p| is_secret(p, &self.capture.extra_secret_patterns))
             .cloned()
             .collect();
         // 5. 超大：新出现的、改过的、要强制加的文件里超过上限的。
         let modified = self.ls(None, &["-m"])?;
         let mut large: BTreeSet<RawPath> = BTreeSet::new();
         for p in untracked.iter().chain(&modified).chain(&forced) {
-            if !secrets.contains(p) && self.size_of(p) > MAX_FILE {
+            if !secrets.contains(p) && self.size_of(p) > self.capture.max_file {
                 large.insert(p.clone());
             }
         }
