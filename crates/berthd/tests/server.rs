@@ -144,6 +144,8 @@ fn client_disconnect_mid_command() {
         let _ = s.read();
         let _ = s.read();
         let cmd = Command::NewPane(NewPane {
+            title: String::new(),
+            worktree: String::new(),
             argv: sh(&sleep_cmd(30)),
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             cols: 80,
@@ -273,6 +275,8 @@ fn resume_with_unknown_instance_gets_snapshot() {
     let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
     let id = new_pane(&mut a, sh(&sleep_cmd(30)));
     let stale = term_proto::msg::Snapshot {
+        repos: Vec::new(),
+        worktrees: Vec::new(),
         feed: Vec::new(),
         attention: Vec::new(),
         instance: "gone".into(),

@@ -1771,6 +1771,13 @@ impl Daemon {
                 Some(err) => err,
                 None => return,
             },
+            // S3c 计划 1 Task 5 接上。
+            Some(request::Req::Worktree(_)) => response::Resp::Error(Rejected {
+                cmd_id: req.req_id,
+                reason: Reason::Unsupported as i32,
+                message: "还不支持".into(),
+                epoch: self.state.epoch(),
+            }),
             None => response::Resp::Error(Rejected {
                 cmd_id: req.req_id,
                 reason: Reason::Unsupported as i32,

@@ -81,6 +81,8 @@ fn new_pane(p: &Paths) -> String {
     };
     let reply = c
         .command(Command::NewPane(NewPane {
+            title: String::new(),
+            worktree: String::new(),
             argv,
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
             cols: 80,

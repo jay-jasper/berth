@@ -18,6 +18,8 @@ fn new_pane_round_trip() {
         cmd_id: 7,
         base_epoch: 41,
         command: Some(command_envelope::Command::NewPane(NewPane {
+            title: String::new(),
+            worktree: String::new(),
             argv: vec!["zsh".into(), "-l".into()],
             cwd: "/tmp".into(),
             cols: 120,
@@ -174,6 +176,8 @@ fn item(id: u64, read: bool) -> AttentionItem {
 #[test]
 fn attention_roundtrip() {
     let snap = Snapshot {
+        repos: Vec::new(),
+        worktrees: Vec::new(),
         instance: "i".into(),
         epoch: 3,
         panes: vec![],

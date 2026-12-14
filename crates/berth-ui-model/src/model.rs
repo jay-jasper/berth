@@ -535,6 +535,8 @@ impl AppModel {
                     (u32::from(win.cols), u32::from(win.rows))
                 };
                 let cmd = command_envelope::Command::NewPane(NewPane {
+                    title: String::new(),
+                    worktree: String::new(),
                     argv,
                     cwd,
                     cols,
@@ -767,8 +769,15 @@ impl AppModel {
                 }
                 Some(state_op::Op::RemoveFeed(r)) => self.feed.retain(|x| x.id != r.id),
                 Some(state_op::Op::Notify(n)) => self.on_notify(n, fx),
-                // 审查窗口：S3b 计划 2 接上。
+                // 审查窗口由应用层转给它的模型（S3b）。
                 Some(state_op::Op::ReviewChanged(_)) => {}
+                // 仓库与 worktree：S3c 计划 2 接上侧栏分组。
+                Some(
+                    state_op::Op::UpsertRepo(_)
+                    | state_op::Op::RemoveRepo(_)
+                    | state_op::Op::UpsertWorktree(_)
+                    | state_op::Op::RemoveWorktree(_),
+                ) => {}
                 Some(state_op::Op::RemovePane(r)) => {
                     self.panes.retain(|p| p.id != r.id);
                     self.marked.remove(&r.id);
