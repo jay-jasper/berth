@@ -1,4 +1,4 @@
-# checkpoint 0 t=18ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=21ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -30,7 +30,7 @@
 ||
 ||
 
-# checkpoint 1 t=33ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=35ms 100x30 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -62,7 +62,7 @@
 ||
 ||
 
-# checkpoint 2 t=34ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=36ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -94,7 +94,7 @@
 ||
 ||
 
-# checkpoint 3 t=519ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 3 t=532ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |//! A tiny module used as editor input.|
 |use std::collections::HashMap;|
 ||
@@ -156,7 +156,7 @@
 @ 28: 0-99 fg=#e0e2ea bg=#4f5258
 @ 29: 0-99 bg=#14161b
 
-# checkpoint 4 t=776ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=806ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -218,7 +218,7 @@
 @ 28: 0-50 fg=#e0e2ea bg=#4f5258; 51-99 fg=#c4c6cd bg=#2c2e33
 @ 29: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-99 bg=#14161b
 
-# checkpoint 5 t=1031ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=1083ms 100x30 cursor=51,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -280,7 +280,7 @@
 @ 28: 0-50 fg=#c4c6cd bg=#2c2e33; 51-99 fg=#e0e2ea bg=#4f5258
 @ 29: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-88 bg=#14161b; 89-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
 
-# checkpoint 6 t=1283ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1342ms 100x30 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -342,7 +342,7 @@
 @ 28: 0-50 fg=#e0e2ea bg=#4f5258; 51-99 fg=#c4c6cd bg=#2c2e33
 @ 29: 0-6 fg=#e0e2ea bg=#14161b; 7-7 bg=#14161b; 8-15 fg=#e0e2ea bg=#14161b; 16-88 bg=#14161b; 89-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
 
-# checkpoint 7 t=1289ms 100x30 cursor=0,29 alt
+# checkpoint 7 t=1348ms 100x30 cursor=0,29 alt
 |中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
 |日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
 |한국어 텍스트 예시입니다.                         │|
@@ -404,7 +404,7 @@
 @ 28: 0-50 fg=#e0e2ea bg=#4f5258; 51-99 fg=#c4c6cd bg=#2c2e33
 @ 29: 0-3 fg=#e0e2ea bg=#14161b; 4-88 bg=#14161b; 89-91 fg=#e0e2ea bg=#14161b; 92-99 bg=#14161b
 
-# checkpoint 8 t=1289ms 100x30 cursor=0,0
+# checkpoint 8 t=1348ms 100x30 cursor=0,0
 ||
 ||
 ||

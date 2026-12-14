@@ -175,6 +175,9 @@ fn take_delta(&mut self, now: Instant) -> Option<ScreenDelta> {
 
 - 同步期间 PTY 输出照常解析进网格，只是不对外发 delta；结束或超时后一次性发出（可能是整屏）。嵌套 `h` 的语义以规范为准（待核对）。
 
+**落地**：暂停与 150 ms 超时做在 daemon（`berthd::screen`，`SYNC_TIMEOUT`），不在内核里：内核不读时钟，只在模式表里
+记 2026 开没开；daemon 的节流定时器看「同步开了多久」，到点就照常发。超时不改模式本身（DECRQM 仍报开着，直到程序关掉它）。
+
 ## 5. Kitty 键盘协议
 
 规范：<https://github.com/kovidgoyal/kitty/blob/master/docs/keyboard-protocol.rst>（已确认；下面的位定义取自该文档的公开描述，实现前对照原文）。
@@ -232,6 +235,14 @@ pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> Sma
 - OSC 52 默认只写（程序写系统剪贴板）；读取默认拒绝，可按 pane 加白名单（设计）。写入也限制最大长度并在 UI 提示（待定值）。
 - 粘贴一律 bracketed paste；粘贴内容里的 `ESC [ 201 ~` 要剥掉，防止提前结束（设计）。
 - 多行粘贴到不支持 bracketed paste 的程序时，外壳先提示（设计）。
+
+**落地（S4a 计划 4）**：内核这一半做了，策略那一半没做。
+
+- OSC 8：内核记每格属于哪个链接（URI 超过 2048 字节的丢弃），协议把链接带到窗口的镜像（`ScreenMirror::link`）。
+  打开、白名单、悬停提示都还没有（S5）。
+- OSC 52：写请求变成 `TermEvent::Clipboard`（解码后最多 100 KiB），daemon 现在不消费它——系统剪贴板不会被程序改。
+  读请求（`?`）在内核里就丢了，不应答。
+- 粘贴：bracketed paste 的包裹与 `ESC [ 201 ~` 的剥除在 daemon（S1b 起就有）；多行粘贴的提示没有。
 
 ## 7. 脱敏（redaction）
 

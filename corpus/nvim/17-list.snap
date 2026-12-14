@@ -1,4 +1,4 @@
-# checkpoint 0 t=25ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=23ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=522ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 3 t=526ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|
@@ -176,7 +176,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-8 fg=#e0e2ea bg=#14161b; 9-79 bg=#14161b
 
-# checkpoint 5 t=1059ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=1054ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a>------b>------c|
 |>-------indented with a tab|
 |trailing spaces...|
@@ -226,7 +226,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-28 fg=#e0e2ea bg=#14161b; 29-79 bg=#14161b
 
-# checkpoint 6 t=1326ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 6 t=1322ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|
@@ -276,7 +276,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-10 fg=#e0e2ea bg=#14161b; 11-79 bg=#14161b
 
-# checkpoint 7 t=1333ms 80x24 cursor=0,23 alt
+# checkpoint 7 t=1330ms 80x24 cursor=0,23 alt
 |a       b       c|
 |        indented with a tab|
 |trailing spaces|
@@ -326,7 +326,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-79 bg=#14161b
 
-# checkpoint 8 t=1333ms 80x24 cursor=0,0
+# checkpoint 8 t=1330ms 80x24 cursor=0,0
 ||
 ||
 ||

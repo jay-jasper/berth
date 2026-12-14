@@ -1,4 +1,4 @@
-# checkpoint 0 t=425ms 80x24 cursor=8,23 alt modes=app-cursor,keypad
+# checkpoint 0 t=415ms 80x24 cursor=8,23 alt modes=app-cursor,keypad
 |      1 line 001: the slow red fox jumps over the lazy dog|
 |      2 line 002: the slow red fox jumps over the lazy dog|
 |      3 line 003: the slow red fox jumps over the lazy dog|
@@ -48,7 +48,7 @@
 @ 22: 5-6 bold
 @ 23: 0-7 inverse
 
-# checkpoint 1 t=678ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
+# checkpoint 1 t=670ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
 |     24 line 024: the slow red fox jumps over the lazy dog|
 |     25 line 025: the slow red fox jumps over the lazy dog|
 |     26 line 026: the slow red fox jumps over the lazy dog|
@@ -97,7 +97,7 @@
 @ 21: 5-6 bold
 @ 22: 5-6 bold
 
-# checkpoint 2 t=938ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
+# checkpoint 2 t=942ms 80x24 cursor=1,23 alt modes=app-cursor,keypad
 |     50 line 050: the slow red fox jumps over the lazy dog|
 |     51 line 051: the slow red fox jumps over the lazy dog|
 |     52 line 052: the slow red fox jumps over the lazy dog|
@@ -146,7 +146,7 @@
 @ 21: 5-6 bold
 @ 22: 5-6 bold
 
-# checkpoint 3 t=939ms 80x24 cursor=0,0
+# checkpoint 3 t=942ms 80x24 cursor=0,0
 ||
 ||
 ||

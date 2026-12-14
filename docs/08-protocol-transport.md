@@ -112,6 +112,19 @@ pub struct PaneResize { pub pane: PaneId, pub size: GridSize }   // 仅尺寸所
 - 客户端收到的 `DeltaOp::Mode` 模式镜像只用于界面判断（鼠标拖动是本地选区还是上报、备用屏下滚轮怎么转换），不参与编码；镜像过期最多导致一次点击走错方向。
 - 延迟不变：按键本来就要经过 daemon。
 
+**落地（S4a 计划 4，`term-proto` 的 `PaneInput` / `PaneResize`）**：
+
+- `KeyInput` 在原来的键、字符、Shift / Alt / Ctrl 之外加了：Super / Hyper / Meta、Caps Lock / Num Lock 的状态、
+  事件类型（按下 / 重复 / 松开）、这次按键打出的字、shifted 与 base 键位；`NamedKey` 加了小键盘、锁定键、
+  Print Screen / Pause / Menu、修饰键自己。**窗口层现在填得出的只有**事件类型与文字（三个平台都送松开）；其余的留空，
+  daemon 按「不知道」处理，Kitty 键盘协议里对应的部分就不上报。
+- `Mouse(MouseInput)`：类型（按下 / 松开 / 移动）、键（左中右、滚轮四个方向）、格子坐标、Shift / Alt / Ctrl。窗口把像素换成
+  格子、同一格的移动只发一次、按着 Shift 的不发；程序没要鼠标时窗口不发（见 3.4 的 `mouse`），daemon 收到后仍按 pane
+  当时的模式再判一次，不该给程序的丢掉。
+- `Focus(bool)`：「正在看的 pane」变了（窗口得到 / 失去焦点、有焦点的窗口换了 pane）时发；程序开了 `?1004` 才会收到字节。
+- `PaneResize` 带单元格的像素大小（`cell_width` / `cell_height`，0 = 不知道）：程序问文字区的像素大小（`CSI 14 t` / `16 t`）时用。
+- 不认识新 `NamedKey` 的旧 daemon 丢掉这次按键；不认识新 oneof 分支的丢掉这个事件。都不会错发成别的键。
+
 ### 3.3 StatePatch（daemon → 所有客户端，状态变化）
 
 ```rust
@@ -140,6 +153,15 @@ pub enum StateOp {
 > - `PaneActivity { pane, out_seq }`（帧种类 25）：每块新输出 `out_seq` 加 1，按 pane 每 250 ms 至多广播一次给所有客户端；握手的 `Snapshot` 里 `PaneState.out_seq` 带当前值，补丁里的值可能落后，客户端取最大值。
 > - 粘贴：`PaneInput` 的 `Paste(String)`，daemon 按 pane 当前的 bracketed paste 模式包裹。
 > - 尚未实现：`FetchRows` / `Rows`（窗口内翻历史，P2）。
+
+> **S4a 计划 4 加的**（都是新标签，旧的一端忽略）：
+> - `ScreenStyle`：淡色、斜体、闪烁、隐藏、删除线、上划线、下划线的样式（单线 / 双线 / 波浪 / 点 / 虚线）与颜色。
+> - 超链接：`Run.link` 是链接编号；每条带行的消息在 `links` 里附上这些行用到的 `LinkDef { id, uri, name }`。
+>   快照的 `links` 是完整的（镜像整表换掉），增量的是新增或更新。没有做按订阅的字典：编号就是内核的编号。
+> - `ScreenCursor`：形状（方块 / 下划线 / 竖线）与闪不闪，跟着 DECSCUSR 与 `?12`。
+> - 快照与增量各带 `reverse_video`（`?5`）与 `mouse`（程序要哪些鼠标事件：0–3），每一帧都是当前值；
+>   只有它们变了的那一帧 `ops` 是空的。这两项就是下面设计里 `DeltaOp::Mode` 的最小子集。
+> - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。
 

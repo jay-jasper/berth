@@ -1,4 +1,4 @@
-# checkpoint 0 t=411ms 80x24 cursor=0,3
+# checkpoint 0 t=420ms 80x24 cursor=0,3
 |┌────────┐|
 |│  box   │|
 |└────────┘|
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=670ms 80x24 cursor=0,4
+# checkpoint 1 t=680ms 80x24 cursor=0,4
 |┌────────┐|
 |│  box   │|
 |└────────┘|
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=670ms 80x24 cursor=0,5
+# checkpoint 2 t=680ms 80x24 cursor=0,5
 |┌────────┐|
 |│  box   │|
 |└────────┘|

@@ -31,7 +31,7 @@
 |---|---|---|
 | 真实 TUI 回放 | `cargo test -p berth-rec --test corpus`；语料与重录办法见 [`corpus/README.md`](../corpus/README.md) | 61 段、约 920 个检查点：nvim 20、vim 20、less 5、git 5、原始转义 11（都是合成内容）。查询应答补全之后（S4a 计划 3）重录过一次——程序拿到应答后会走新的路径。Claude Code、Codex、htop 的会话会显示本机信息，录成 `*.berthrec.local` 留在本地，不入库 |
 | 差分对照 | `cd tools/oracle && cargo run -- compare ../../corpus`；结论在 [`corpus/verdicts.toml`](../corpus/verdicts.toml) | CI 的 `conformance` 任务里跑；有没看过的差异、或结论已经过时，都失败 |
-| esctest2 | [`tools/esctest/run.sh`](../tools/esctest/README.md)；棘轮 `tools/esctest/baseline.txt` | 640 个用例，通过 356（55.6%，S4a 计划 3 结束时）。期望按 xterm 413 及以后的行为。没过的：计划 4 会做的约 48 个（颜色类 OSC、标题）；有意不做的约 190 个（矩形与列操作 87、左右边距 53、窗口操作 19、反向折行 9、身份与设置里不声称的那些约 20）；盲区 44 个。明细见 `tools/esctest/README.md`。按现在的范围到不了 80%——要到得把左右边距与矩形操作做掉 |
+| esctest2 | [`tools/esctest/run.sh`](../tools/esctest/README.md)；棘轮 `tools/esctest/baseline.txt` | 640 个用例，通过 371（58.0%，S4a 计划 4 结束时）。期望按 xterm 413 及以后的行为。没过的 227 个都在有意不做的几类里（矩形与列操作 87、左右边距约 53、窗口操作 19、反向折行 9、X11 颜色空间与特殊颜色约 40，其余是身份、标题报告与设置里不声称的那些）；另有 42 个 xterm 自己也不过。明细见 `tools/esctest/README.md`。按现在的范围到不了 80%——要到得把左右边距与矩形操作做掉 |
 | 模糊测试 | `cd fuzz && cargo +nightly fuzz run parser`（或 `terminal`）；工作流 `.github/workflows/fuzz.yml`（和 ci 一样只手动触发，还没有开定时） | 解析器的目标还检查「怎么分块都得到同一串动作」；`Terminal` 的目标与 `crates/term-core/tests/robustness.rs` 用同一组不变量 |
 
 ### 1.1 回放录制格式（设计）

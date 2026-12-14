@@ -1,4 +1,4 @@
-# checkpoint 0 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 0 t=14ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 |"wide.txt" 8L, 297B|
 
-# checkpoint 1 t=13ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 1 t=14ms 80x24 cursor=0,0 hidden alt modes=app-cursor,paste,focus,mok=2,keypad
 ||
 ||
 ||
@@ -1075,7 +1075,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 27 t=14ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 27 t=705ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -1116,7 +1116,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 28 t=14ms 80x24 cursor=0,0 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 28 t=974ms 80x24 cursor=28,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -1157,7 +1157,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 29 t=683ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 29 t=1227ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -1198,7 +1198,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 30 t=937ms 80x24 cursor=28,1 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 30 t=1496ms 80x24 cursor=6,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -1239,7 +1239,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 31 t=1208ms 80x24 cursor=0,1 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 31 t=1751ms 80x24 cursor=8,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -1280,89 +1280,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 32 t=1459ms 80x24 cursor=6,1 alt modes=app-cursor,paste,focus,mok=2,keypad
-|中文宽字符：每个字占两格。|
-|日本語のテキスト、かな、カナ。|
-|한국어 텍스트 예시입니다.|
-|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
-|mixed: abc中文def日本語ghi|
-|combining: é ä ñ (written literally below)|
-|é ä ñ|
-|box: ┌─┬─┐ │ │ │ └─┴─┘|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|"wide.txt" 8L, 297B|
-@ 8: 0-79 fg=12
-@ 9: 0-79 fg=12
-@ 10: 0-79 fg=12
-@ 11: 0-79 fg=12
-@ 12: 0-79 fg=12
-@ 13: 0-79 fg=12
-@ 14: 0-79 fg=12
-@ 15: 0-79 fg=12
-@ 16: 0-79 fg=12
-@ 17: 0-79 fg=12
-@ 18: 0-79 fg=12
-@ 19: 0-79 fg=12
-@ 20: 0-79 fg=12
-@ 21: 0-79 fg=12
-@ 22: 0-79 fg=12
-
-# checkpoint 33 t=1720ms 80x24 cursor=8,1 alt modes=app-cursor,paste,focus,mok=2,keypad
-|中文宽字符：每个字占两格。|
-|日本語のテキスト、かな、カナ。|
-|한국어 텍스트 예시입니다.|
-|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
-|mixed: abc中文def日本語ghi|
-|combining: é ä ñ (written literally below)|
-|é ä ñ|
-|box: ┌─┬─┐ │ │ │ └─┴─┘|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|~|
-|"wide.txt" 8L, 297B|
-@ 8: 0-79 fg=12
-@ 9: 0-79 fg=12
-@ 10: 0-79 fg=12
-@ 11: 0-79 fg=12
-@ 12: 0-79 fg=12
-@ 13: 0-79 fg=12
-@ 14: 0-79 fg=12
-@ 15: 0-79 fg=12
-@ 16: 0-79 fg=12
-@ 17: 0-79 fg=12
-@ 18: 0-79 fg=12
-@ 19: 0-79 fg=12
-@ 20: 0-79 fg=12
-@ 21: 0-79 fg=12
-@ 22: 0-79 fg=12
-
-# checkpoint 34 t=2020ms 80x24 cursor=37,1 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 32 t=2048ms 80x24 cursor=37,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。 追加文字|
 |한국어 텍스트 예시입니다.|
@@ -1404,7 +1322,7 @@
 @ 22: 0-79 fg=12
 @ 23: 0-11 bold
 
-# checkpoint 35 t=2273ms 80x24 cursor=28,1 alt modes=app-cursor,paste,focus,mok=2,keypad
+# checkpoint 33 t=2327ms 80x24 cursor=28,1 alt modes=app-cursor,paste,focus,mok=2,keypad
 |中文宽字符：每个字占两格。|
 |日本語のテキスト、かな、カナ。|
 |한국어 텍스트 예시입니다.|
@@ -1428,7 +1346,7 @@
 |~|
 |~|
 |~|
-|1 change; before #1  0 seconds ago|
+|1 change; before #1  1 second ago|
 @ 8: 0-79 fg=12
 @ 9: 0-79 fg=12
 @ 10: 0-79 fg=12
@@ -1445,7 +1363,7 @@
 @ 21: 0-79 fg=12
 @ 22: 0-79 fg=12
 
-# checkpoint 36 t=2274ms 80x24 cursor=0,0
+# checkpoint 34 t=2328ms 80x24 cursor=0,0
 ||
 ||
 ||

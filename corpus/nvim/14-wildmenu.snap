@@ -1,4 +1,4 @@
-# checkpoint 0 t=20ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 0 t=24ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -24,7 +24,7 @@
 ||
 ||
 
-# checkpoint 1 t=36ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+# checkpoint 1 t=43ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
 ||
 ||
 ||
@@ -50,7 +50,7 @@
 ||
 ||
 
-# checkpoint 2 t=37ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 2 t=45ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -76,7 +76,7 @@
 ||
 ||
 
-# checkpoint 3 t=37ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
+# checkpoint 3 t=45ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,kitty=3,keypad,blink
 ||
 ||
 ||
@@ -102,7 +102,7 @@
 ||
 ||
 
-# checkpoint 4 t=521ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 4 t=531ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -152,7 +152,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-79 bg=#14161b
 
-# checkpoint 5 t=792ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 5 t=804ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -202,7 +202,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-4 bg=#14161b; 5-12 fg=#e0e2ea bg=#14161b; 13-79 bg=#14161b
 
-# checkpoint 6 t=1061ms 80x24 cursor=13,23 alt modes=app-cursor,paste,focus,kitty=3,keypad
+# checkpoint 6 t=1059ms 80x24 cursor=13,23 alt modes=app-cursor,paste,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -252,7 +252,7 @@
 @ 22: 0-1 fg=#e0e2ea bg=#4f5258; 2-17 fg=#e0e2ea bg=#2c2e33; 18-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-1 fg=#e0e2ea bg=#14161b; 2-2 bg=#14161b; 3-12 fg=#e0e2ea bg=#14161b; 13-79 bg=#14161b
 
-# checkpoint 7 t=1328ms 80x24 cursor=11,23 alt modes=app-cursor,paste,focus,kitty=3,keypad
+# checkpoint 7 t=1316ms 80x24 cursor=11,23 alt modes=app-cursor,paste,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -302,7 +302,7 @@
 @ 22: 0-1 fg=#e0e2ea bg=#4f5258; 2-17 fg=#e0e2ea bg=#2c2e33; 18-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-1 fg=#e0e2ea bg=#14161b; 2-2 bg=#14161b; 3-12 fg=#e0e2ea bg=#14161b; 13-79 bg=#14161b
 
-# checkpoint 8 t=1642ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
+# checkpoint 8 t=1622ms 80x24 cursor=0,0 alt modes=app-cursor,paste,mouse=button,mouse-enc=sgr,focus,kitty=3,keypad
 ||
 |~|
 |~|
@@ -352,7 +352,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-10 bg=#14161b; 11-12 fg=#e0e2ea bg=#14161b; 13-79 bg=#14161b
 
-# checkpoint 9 t=1644ms 80x24 cursor=0,23 alt
+# checkpoint 9 t=1631ms 80x24 cursor=0,23 alt
 ||
 |~|
 |~|
@@ -402,7 +402,7 @@
 @ 22: 0-79 fg=#e0e2ea bg=#4f5258
 @ 23: 0-3 fg=#e0e2ea bg=#14161b; 4-10 bg=#14161b; 11-12 fg=#e0e2ea bg=#14161b; 13-79 bg=#14161b
 
-# checkpoint 10 t=1644ms 80x24 cursor=0,0
+# checkpoint 10 t=1631ms 80x24 cursor=0,0
 ||
 ||
 ||
