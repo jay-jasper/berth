@@ -102,6 +102,18 @@ stateDiagram-v2
 
 任何状态下，CAN（0x18）、SUB（0x1A）回到 Ground；ESC 开始新序列（图中不逐条画出）。
 
+**落地（S4a 计划 2，`crates/term-core/src/parser.rs`）**，与上图的出入：
+
+- APC 单独一个状态（要收数据，S4c 的图片从这里进）；SOS / PM 仍然只吞不分派。一共 15 个状态。
+- DCS 不是 hook / put / unhook 三段，而是**头走完之后把数据攒到 ST，一次分派**（`dcs_dispatch`）：S4a 里的 DCS
+  （DECRQSS、XTGETTCAP）都很短；S4c 要流式时再拆。头不合法的（参数之后又来私有标记等）吞到 ST。
+- 字符串状态里的 ESC 先看下一个字节：是 `\` 就结束（ST），否则字符串作废、从这个 ESC 起是新序列。
+  BEL 只结束 OSC（xterm 的写法）；在 DCS / APC 里它是数据。
+- 序列走到一半来了非 ASCII 字节：序列作废，这个字节按普通文字处理（不吞字、不留下半个 UTF-8 字符）。
+- 上限：CSI 参数 32 个（多的丢弃并置溢出标记）、中间字节 2 个、OSC / DCS / APC 的数据各 4096 字节；
+  超限的整条丢弃，不截断分派。
+- 「怎么分块都得到同一串动作」由 `fuzz/fuzz_targets/parser.rs` 守着。
+
 ### 2.3 参数与子参数（设计）
 
 ```rust
@@ -138,6 +150,11 @@ pub trait Perform {
 ```
 
 SGR 全集（含下划线样式 `4:0..5`、下划线颜色 `58/59`、`38/48` 的冒号与分号两种写法）在 `dispatch/sgr.rs`，用例对照 esctest2。
+
+**落地（S4a 计划 2）**：现在的 `Perform` 是 `print(char)`、`execute`、`csi_dispatch`、`esc_dispatch`、`osc_dispatch`、
+`dcs_dispatch`（头 + 完整的数据）、`apc_dispatch`（批量的 `print(&str)` 快路径在 S4b）。SGR 在 `src/sgr.rs`：
+`apply` 把参数应用到画笔上，`params_of` 把画笔写回参数串——XTREPORTSGR 的应答与 attach 的重画用的是同一份，
+并且有测试保证「写出去的每一种写法自己都认得」。单元格属性是一个 `u16` 的位标志加下划线样式与下划线颜色。
 
 ## 3. 单元格：8 字节
 
@@ -245,6 +262,18 @@ pub struct ColdPage {
 - 备用屏：没有滚动历史、不记 OSC 133、不重排（设计；与 xterm 备用屏的通行行为一致，待 esctest2 校验）。
 - 光标状态（位置、样式、属性、charset、origin、wrap pending）在每个 Screen 内保存。
 
+**落地（S4a 计划 2，`src/screen.rs`）**：
+
+- DECSC / DECRC（以及 SCOSC / SCORC、`?1048`）保存位置、画笔（含保护属性）、字符集、原点模式、待换行；
+  主屏、备用屏各一份。自动换行不在保存的范围里（xterm）。`?1049` 另有自己的保存位置，不占 DECSC 的。
+- 原点模式（DECOM）下，CUP / HVP / VPA、光标位置报告、矩形查询（DECRQCRA、XTREPORTSGR）的行号都从上边距算起。
+- 软复位（DECSTR，以及 DECSCL 附带的）：模式、边距、画笔、字符集、保护、保存的光标回到默认；屏幕上的字、
+  光标的位置、鼠标 / 括号粘贴 / 焦点 / 备用屏 / 键盘协议不动。
+- 制表位（`src/tabs.rs`）两个屏共用；字符集（`src/charset.rs`）实现了 DEC 特殊图形，别的当 ASCII。
+- 保护有两种：SPA / EPA 的保护区挡普通擦除，DECSCA 的保护挡选择性擦除（DECSED / DECSEL）；最近打开的那种说了算。
+- resize 不重排：变窄截断、变宽补空；主屏变矮保住光标所在的行，备用屏只夹紧光标；尺寸没变时什么都不动。
+- 不做：左右边距（DECLRMM）、矩形操作、反向折行（模式 45）、80 / 132 列切换、一致性级别的模拟。
+
 ## 5. 重排（reflow）
 
 只对主屏的普通行有效；Claude Code、Codex、Neovim 这类按 PTY 宽度布局的全屏 TUI 无法重排（原理性结论：这些程序自己按 PTY 宽度定位光标绘制，终端拿到的不是可重排的文本流），见 [08](08-protocol-transport.md) 的尺寸协商。
@@ -273,18 +302,20 @@ flowchart TD
 
 ## 7. 模式表
 
-DECSET/DECRST 全表由 `modes.rs` 的静态表驱动，附 DECRQM（`CSI ? Pm $ p`）应答。首版必须有的模式：
+SM / RM / DECSET / DECRST 由 `modes.rs` 的一张静态表驱动，DECRQM（`CSI Ps $ p`、`CSI ? Ps $ p`）的应答也出自它
+（S4a 计划 2 落地）。表里三种条目：
 
-| 模式 | 作用 | 备注 |
-|---|---|---|
-| 1 / 7 / 25 / 12 | 应用光标键 / 自动换行 / 光标可见 / 光标闪烁 | |
-| 47 / 1047 / 1049 | 备用屏 | 见 4.3 |
-| 1000 / 1002 / 1003 / 1006 | 鼠标上报与 SGR 编码 | 已确认：agent TUI 会用 SGR 1006 |
-| 1004 | 焦点事件 | |
-| 2004 | bracketed paste | Berth 对外壳粘贴强制使用（见 [07](07-input-ime-a11y.md)） |
-| 2026 | 同步输出 | 超时 150 ms；期间 daemon 暂停发 ScreenDelta（见 [02](02-protocols.md)） |
-| 2027 | 字素簇宽度 | 见第 6 节 |
-| 9001 | win32-input-mode | ConPTY 会请求；是否需要由 Berth 应答待验证（见 [03](03-daemon.md)） |
+- **可切换**（真的实现了）：ANSI 4（IRM）、20（LNM）；DEC 1（应用光标键）、5（整屏反显）、6（原点）、7（自动换行）、
+  12（光标闪烁）、25（光标可见）、47 / 1047 / 1049（备用屏，见 4.3）、66（小键盘应用模式，同 `ESC =` / `ESC >`）、
+  1000 / 1002 / 1003（鼠标）、1004（焦点）、1006 / 1015（鼠标编码）、2004（括号粘贴）、
+  2026（同步输出：超时 150 ms，期间 daemon 暂停发 ScreenDelta，见 [02](02-protocols.md)）。
+- **固定不变**（如实报「永久置位 / 永久复位」）：十几个现代终端都不实现的 ANSI 模式、SRM（我们从不本地回显）、
+  DEC 3（80 / 132 列：尺寸由窗口定）、4（平滑滚动）、8（按键重复）、69（左右边距）、
+  2027（字素簇宽度，S4a 计划 5 之前是关的，见第 6 节）、9001（win32-input-mode：ConPTY 会请求，我们不用这种编码）。
+- **动作**：`?1048`（保存 / 恢复光标）。
+
+表里没有的模式，置位复位都忽略，DECRQM 答「不认识」（0）。**没实现的模式不报成可切换**——程序问了就该得到真话，
+哪怕因此有几条一致性用例不过。XTSAVE / XTRESTORE（`CSI ? Pm s` / `CSI ? Pm r`）记下、恢复可切换模式的值。
 
 ## 8. 协议清单
 

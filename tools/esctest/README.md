@@ -30,6 +30,19 @@ ESCTEST_LOG=target/esctest/log.txt tools/esctest/run.sh   # 不重跑，只把�
 - 会动窗口的操作（`CSI t` 里的移动、缩放、最小化）term-core 不做；等支持了「报告类」的窗口查询之后，
   看要不要加 `--options xtermWinopsEnabled` 把那一批用例打开。
 
+## 有意不做的类别
+
+这些类别的用例不会通过，是决定，不是遗漏（改了决定就从这里划掉）：
+
+| 类别 | 用例数（约） | 为什么 |
+|---|---|---|
+| 矩形与列操作（DECFRA / DECCRA / DECERA / DECSERA / DECCARA / DECRARA / DECIC / DECDC / DECFI / DECBI） | 87 | S4 规格写的范围之外 |
+| 左右边距（DECLRMM / DECSLRM），以及各种操作在左右边距下的行为 | 53 | 同上 |
+| 会动窗口的窗口操作（移动、缩放、最小化、全屏） | 20 多 | 窗口归窗口层管，程序不能动它 |
+| 反向折行（模式 45 / 1045） | 9 | 极少用 |
+| 80 / 132 列切换（DECCOLM、模式 40）、一致性级别的模拟（DECSCL 的级别） | 5 | 尺寸由窗口定；现代终端都不模拟级别 |
+| DECRQM 里要求「可切换」而我们没实现的模式（KAM、SRM、DECSCLM、DECPFF、DECPEX、DECNRCM……） | 9 | 没实现的模式不报成可切换 |
+
 ## 从基线里删掉过的用例
 
 基线只增不减，只有一种例外：一个用例以前通过是因为我们**缺**某个功能，补上功能之后它如实地不过了，
