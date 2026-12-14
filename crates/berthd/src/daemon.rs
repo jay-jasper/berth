@@ -1513,6 +1513,8 @@ impl Daemon {
                         TermEvent::Osc9(s) => osc9.push(s),
                         TermEvent::Notify { title, body } => notes.push((title, body)),
                         TermEvent::Bell => {}
+                        // 目录等新事件：接线在 S4a 计划 4 的后面几个任务。
+                        _ => {}
                     }
                 }
                 if let Some(t) = title {

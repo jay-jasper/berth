@@ -6,6 +6,7 @@ mod grid;
 pub mod keys;
 mod modes;
 pub mod mouse;
+mod osc;
 pub mod parser;
 mod reports;
 mod screen;

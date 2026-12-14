@@ -201,7 +201,7 @@ impl Screen {
     /// 窗口操作（XTWINOPS，`CSI Ps t`）里的报告：只答大小。
     /// 会动窗口的（移动、缩放、最小化……）不做；标题报告（20 / 21）不答——它会把程序写进来的文字送回输入；
     /// 窗口状态、位置、屏幕像素不答（窗口的事不归程序知道）。
-    pub(crate) fn report_window(&mut self, what: u16) {
+    pub(crate) fn report_window(&mut self, what: u16, which2: u16) {
         let (rows, cols) = (u32::from(self.grid.rows()), u32::from(self.grid.cols()));
         let (cell_w, cell_h) = (u32::from(self.cell_px.0), u32::from(self.cell_px.1));
         let known = cell_w > 0 && cell_h > 0;
@@ -214,6 +214,9 @@ impl Screen {
             18 => format!("\x1b[8;{rows};{cols}t"),
             // 屏幕能放几行几列：对我们和文字区是一回事。
             19 => format!("\x1b[9;{rows};{cols}t"),
+            // 标题栈：压、弹（不产生应答）。
+            22 => return self.push_title(which2),
+            23 => return self.pop_title(which2),
             _ => return,
         };
         self.reply(reply.as_bytes());
