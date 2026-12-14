@@ -1,7 +1,7 @@
 //! 网格 → 实例（纯函数，不需要 GPU 就能测试）。先全部背景矩形（含光标块），再全部字形矩形。
 
 use term_core::width::{is_wide, is_zero_width};
-use term_core::{CellWidth, RenderGrid};
+use term_core::{CellWidth, Color, CursorShape, RenderGrid, Underline};
 
 use crate::font::{CellMetrics, FontStyle};
 use crate::palette::{Theme, resolve};
@@ -9,6 +9,63 @@ use crate::palette::{Theme, resolve};
 pub const KIND_SOLID: u32 = 0;
 pub const KIND_GRAY: u32 = 1;
 pub const KIND_COLOR: u32 = 2;
+/// 种类上的标志位：斜体（着色器把矩形切成平行四边形；字体没有斜体变体也能画）。
+pub const KIND_ITALIC: u32 = 0x100;
+
+/// 网格之外的画法：光标的形状、整屏反显（`?5`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Decor {
+    pub cursor: CursorShape,
+    pub reverse_video: bool,
+}
+
+/// 淡色（SGR 2）：前景往背景靠一半。
+fn faint(fg: [u8; 4], bg: [u8; 4]) -> [u8; 4] {
+    let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    [
+        mix(fg[0], bg[0]),
+        mix(fg[1], bg[1]),
+        mix(fg[2], bg[2]),
+        fg[3],
+    ]
+}
+
+/// 一格的下划线：从 (x, y) 起宽 `w` 的一段，线粗 `t`。波浪线画成高低交替的四段，
+/// 点线是一粗一空，虚线是每格两划。
+fn push_underline(
+    kind: Underline,
+    (x, y, w, t): (f32, f32, f32, f32),
+    color: [u8; 4],
+    out: &mut Vec<Instance>,
+) {
+    match kind {
+        Underline::None => {}
+        Underline::Single => out.push(solid(x, y, w, t, color)),
+        Underline::Double => {
+            out.push(solid(x, y - t, w, t, color));
+            out.push(solid(x, y + t, w, t, color));
+        }
+        Underline::Curly => {
+            let seg = w / 4.0;
+            for i in 0..4u8 {
+                let dy = if i % 2 == 0 { 0.0 } else { t };
+                out.push(solid(x + seg * f32::from(i), y - t + dy, seg, t, color));
+            }
+        }
+        Underline::Dotted => {
+            let mut at = 0.0;
+            while at + t <= w {
+                out.push(solid(x + at, y, t, t, color));
+                at += 2.0 * t;
+            }
+        }
+        Underline::Dashed => {
+            let dash = w / 4.0;
+            out.push(solid(x, y, dash, t, color));
+            out.push(solid(x + w / 2.0, y, dash, t, color));
+        }
+    }
+}
 
 /// 着色器的实例：像素矩形 (x, y, w, h)、图集纹素矩形 (x0, y0, x1, y1)、sRGB 颜色、种类。
 #[repr(C)]
@@ -67,7 +124,7 @@ pub fn build_instances(
     build_instances_with(grid, cell, theme, glyphs, None, out);
 }
 
-/// 同 `build_instances`；有预编辑时不画网格的光标块，预编辑的背景与字形排在最后（盖在上面）。
+/// 同 `build_instances_decor`，方块光标、不反显。
 pub fn build_instances_with(
     grid: &RenderGrid,
     cell: CellMetrics,
@@ -76,7 +133,42 @@ pub fn build_instances_with(
     overlay: Option<&PreeditOverlay>,
     out: &mut Vec<Instance>,
 ) {
+    build_instances_decor(grid, cell, theme, Decor::default(), glyphs, overlay, out);
+}
+
+/// 同 `build_instances`；有预编辑时不画网格的光标，预编辑的背景与字形排在最后（盖在上面）。
+/// 顺序：背景、方块光标、字形、线（下划线 / 删除线 / 上划线）、竖线或下划线光标。
+pub fn build_instances_decor(
+    grid: &RenderGrid,
+    cell: CellMetrics,
+    theme: &Theme,
+    decor: Decor,
+    glyphs: &mut dyn GlyphLookup,
+    overlay: Option<&PreeditOverlay>,
+    out: &mut Vec<Instance>,
+) {
+    // 清屏色是主题的背景；整屏反显时默认的前景与背景对调（每一格的背景都要画）。
+    let clear = theme.bg;
+    let swapped;
+    let theme = if decor.reverse_video {
+        swapped = Theme {
+            fg: theme.bg,
+            bg: theme.fg,
+            ..theme.clone()
+        };
+        &swapped
+    } else {
+        theme
+    };
     let (cw, ch) = (cell.width as f32, cell.height as f32);
+    // 线粗：16 像素高的格子 1 像素。
+    let thick = (ch / 16.0).round().max(1.0);
+    let under_y = (cell.baseline as f32 + thick)
+        .min(ch - 2.0 * thick)
+        .max(0.0);
+    let strike_y = (cell.baseline as f32 * 0.65).round();
+    let mut lines = Vec::new();
+    let mut cursor_line = None;
     let cursor = grid.cursor.filter(|_| overlay.is_none()).map(|(x, y)| {
         let tail = x > 0 && grid.cell(x, y).width() == CellWidth::WideTail;
         (if tail { x - 1 } else { x }, y)
@@ -100,12 +192,47 @@ pub fn build_instances_with(
                 std::mem::swap(&mut fg, &mut bg);
             }
             let (px, py) = (f32::from(x) * cw, f32::from(y) * ch);
-            if bg != theme.bg {
+            if bg != clear {
                 backgrounds.push(solid(px, py, cw * span, ch, bg));
             }
+            if c.faint() {
+                fg = faint(fg, bg);
+            }
             if cursor == Some((x, y)) {
-                cursor_block = Some(solid(px, py, cw * span, ch, theme.cursor));
-                fg = theme.bg;
+                match decor.cursor {
+                    CursorShape::Block => {
+                        cursor_block = Some(solid(px, py, cw * span, ch, theme.cursor));
+                        fg = theme.bg;
+                    }
+                    CursorShape::Underline => {
+                        let h = (2.0 * thick).min(ch);
+                        cursor_line = Some(solid(px, py + ch - h, cw * span, h, theme.cursor));
+                    }
+                    CursorShape::Bar => {
+                        let w = (2.0 * thick).min(cw);
+                        cursor_line = Some(solid(px, py, w, ch, theme.cursor));
+                    }
+                }
+            }
+            // 隐藏（SGR 8）：背景照画，字与线都不画。
+            if c.hidden() {
+                continue;
+            }
+            let under = match c.underline_color() {
+                Color::Default => fg,
+                other => resolve(theme, other, true),
+            };
+            push_underline(
+                c.underline(),
+                (px, py + under_y, cw * span, thick),
+                under,
+                &mut lines,
+            );
+            if c.strike() {
+                lines.push(solid(px, py + strike_y, cw * span, thick, fg));
+            }
+            if c.overline() {
+                lines.push(solid(px, py, cw * span, thick, fg));
             }
             let text = c.text();
             if text.trim_matches(' ').is_empty() {
@@ -128,13 +255,16 @@ pub fn build_instances_with(
                 ],
                 uv: g.uv,
                 color: fg,
-                kind: if g.color { KIND_COLOR } else { KIND_GRAY },
+                kind: if g.color { KIND_COLOR } else { KIND_GRAY }
+                    | if c.italic() { KIND_ITALIC } else { 0 },
             });
         }
     }
     out.extend(backgrounds);
     out.extend(cursor_block);
     out.extend(fronts);
+    out.extend(lines);
+    out.extend(cursor_line);
     if let Some(o) = overlay {
         push_preedit(o, grid.cols, cell, theme, glyphs, out);
     }

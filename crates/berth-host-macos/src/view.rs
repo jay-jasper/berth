@@ -13,7 +13,9 @@ use berth_render::gpu::{GpuContext, GpuError};
 use berth_render::sink::{FrameSink, SharedSink};
 use berth_render::surface::SurfaceSink;
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShortcutFallback};
-use berth_shell::keys::{ImeRoute, KeyInput, ime_route};
+use berth_shell::keys::{
+    ImeRoute, KeyInput, MouseButton, MouseInput, MouseKind, WheelAcc, ime_route,
+};
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
@@ -34,7 +36,7 @@ use objc2_foundation::{
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
 use crate::focus::FocusState;
-use crate::keymap::map_key;
+use crate::keymap::{map_key, mods_of};
 
 /// 窗口还不可见时取帧会被跳过（`Occluded`）；补画的间隔与上限（之后靠遮挡状态通知）。
 const RETRY_DELAY_S: f64 = 0.1;
@@ -63,6 +65,8 @@ pub struct Ivars {
     retries: Cell<u32>,
     observing: Cell<bool>,
     focus: Cell<FocusState>,
+    /// 滚轮攒着的零头：(竖直, 水平)。
+    wheel: Cell<(WheelAcc, WheelAcc)>,
 }
 
 define_class!(
@@ -141,14 +145,69 @@ define_class!(
         /// 必须核对位置，否则在 nsh 分隔条上也会把左右箭头改成文本指针。
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
-            self.ibeam_if_inside(event);
+            if self.ibeam_if_inside(event) {
+                self.deliver_mouse(event, MouseKind::Move, None);
+            }
         }
 
         #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, _event: &NSEvent) {
+        fn mouse_down(&self, event: &NSEvent) {
             if let Some(window) = self.window() {
                 window.makeFirstResponder(Some(self));
             }
+            self.deliver_mouse(event, MouseKind::Press, Some(MouseButton::Left));
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            self.deliver_mouse(event, MouseKind::Release, Some(MouseButton::Left));
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.deliver_mouse(event, MouseKind::Move, Some(MouseButton::Left));
+        }
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            self.deliver_mouse(event, MouseKind::Press, Some(MouseButton::Right));
+        }
+
+        #[unsafe(method(rightMouseUp:))]
+        fn right_mouse_up(&self, event: &NSEvent) {
+            self.deliver_mouse(event, MouseKind::Release, Some(MouseButton::Right));
+        }
+
+        #[unsafe(method(rightMouseDragged:))]
+        fn right_mouse_dragged(&self, event: &NSEvent) {
+            self.deliver_mouse(event, MouseKind::Move, Some(MouseButton::Right));
+        }
+
+        // 「其他」键里只认中键（2 号）。
+        #[unsafe(method(otherMouseDown:))]
+        fn other_mouse_down(&self, event: &NSEvent) {
+            if event.buttonNumber() == 2 {
+                self.deliver_mouse(event, MouseKind::Press, Some(MouseButton::Middle));
+            }
+        }
+
+        #[unsafe(method(otherMouseUp:))]
+        fn other_mouse_up(&self, event: &NSEvent) {
+            if event.buttonNumber() == 2 {
+                self.deliver_mouse(event, MouseKind::Release, Some(MouseButton::Middle));
+            }
+        }
+
+        #[unsafe(method(otherMouseDragged:))]
+        fn other_mouse_dragged(&self, event: &NSEvent) {
+            if event.buttonNumber() == 2 {
+                self.deliver_mouse(event, MouseKind::Move, Some(MouseButton::Middle));
+            }
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            self.handle_scroll(event);
         }
 
         #[unsafe(method(becomeFirstResponder))]
@@ -190,6 +249,18 @@ define_class!(
             // 外壳快捷键可能卸下这个画布（释放 MacCanvas）；处理期间自己保活。
             let _keep = self.retain();
             self.handle_key(event);
+        }
+
+        /// 松开：不经过输入法、不触发快捷键。组合中的松开属于输入法，不送。
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, event: &NSEvent) {
+            if self.ivars().shared.borrow().marked.is_some() {
+                return;
+            }
+            if let Some(mut key) = Self::key_of(event) {
+                key.release = true;
+                self.deliver_key(&key);
+            }
         }
     }
 
@@ -299,6 +370,7 @@ impl CanvasView {
             retries: Cell::new(0),
             observing: Cell::new(false),
             focus: Cell::new(FocusState::default()),
+            wheel: Cell::new(Default::default()),
         });
         let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         view.setWantsLayer(true);
@@ -435,7 +507,7 @@ impl CanvasView {
         }
     }
 
-    fn handle_key(&self, event: &NSEvent) {
+    fn key_of(event: &NSEvent) -> Option<KeyInput> {
         // 键位用不带任何修饰键的字符（`charactersIgnoringModifiers` 仍受 Shift 影响，Cmd+Shift+] 会变成 `}`）。
         let ignoring = event
             .charactersByApplyingModifiers(NSEventModifierFlags::empty())
@@ -446,12 +518,16 @@ impl CanvasView {
             .characters()
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let Some(mut key) = map_key(
+        map_key(
             event.keyCode(),
             &ignoring,
             &chars,
             event.modifierFlags().0 as u64,
-        ) else {
+        )
+    }
+
+    fn handle_key(&self, event: &NSEvent) {
+        let Some(mut key) = Self::key_of(event) else {
             return;
         };
         key.repeat = event.isARepeat();
@@ -501,7 +577,7 @@ impl CanvasView {
     /// 取出输入处理器调用、放回；返回它的「要重画」。
     /// 鼠标在画布内、且不在左右两侧 `SPLITTER_MARGIN` 以内时设文本指针。nsh 的分隔条
     /// （9pt 宽）有一部分盖在画布上、由 nsh 先处理鼠标；那一段留给它的左右箭头。
-    fn ibeam_if_inside(&self, event: &NSEvent) {
+    fn ibeam_if_inside(&self, event: &NSEvent) -> bool {
         const SPLITTER_MARGIN: f64 = 6.0;
         let p = self.convertPoint_fromView(event.locationInWindow(), None);
         let b = self.bounds();
@@ -511,6 +587,53 @@ impl CanvasView {
             && p.y < b.origin.y + b.size.height;
         if inside {
             NSCursor::IBeamCursor().set();
+        }
+        inside
+    }
+
+    /// 鼠标事件交给输入处理器：坐标换成画布的物理像素、左上原点。
+    fn deliver_mouse(&self, event: &NSEvent, kind: MouseKind, button: Option<MouseButton>) {
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        let scale = self.window().map_or(1.0, |w| w.backingScaleFactor());
+        let b = self.bounds();
+        let ev = MouseInput {
+            kind,
+            button,
+            x: (p.x - b.origin.x) * scale,
+            y: (b.origin.y + b.size.height - p.y) * scale,
+            mods: mods_of(event.modifierFlags().0 as u64),
+        };
+        if self.with_handler(|h| h.mouse(&ev)) {
+            self.redraw();
+        }
+    }
+
+    /// 滚轮：触控板给的是点（攒够 `POINTS_PER_STEP` 算一格），鼠标滚轮给的是行（每次至少一格）。
+    fn handle_scroll(&self, event: &NSEvent) {
+        const POINTS_PER_STEP: f64 = 12.0;
+        let precise = event.hasPreciseScrollingDeltas();
+        let (mut vertical, mut horizontal) = self.ivars().wheel.get();
+        let steps = |acc: &mut WheelAcc, delta: f64| {
+            if precise {
+                acc.steps(delta, POINTS_PER_STEP)
+            } else if delta == 0.0 {
+                0
+            } else {
+                acc.steps(delta.signum() * delta.abs().round().max(1.0), 1.0)
+            }
+        };
+        let dy = steps(&mut vertical, event.scrollingDeltaY());
+        let dx = steps(&mut horizontal, event.scrollingDeltaX());
+        self.ivars().wheel.set((vertical, horizontal));
+        // 正的位移 = 内容往下 / 往右走 = 向上 / 向左滚。
+        for (n, positive, negative) in [
+            (dy, MouseButton::WheelUp, MouseButton::WheelDown),
+            (dx, MouseButton::WheelLeft, MouseButton::WheelRight),
+        ] {
+            let button = if n > 0 { positive } else { negative };
+            for _ in 0..n.abs() {
+                self.deliver_mouse(event, MouseKind::Press, Some(button));
+            }
         }
     }
 

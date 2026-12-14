@@ -8,10 +8,10 @@ use term_core::RenderGrid;
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClosePane, CommandEnvelope,
-    FeedAnswer, FeedDecision, FeedRequest, KeyInput, MarkRead, MarkSeen, NewPane, PaneActivity,
-    PaneInput, PaneResize, PaneState, PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus,
-    Snapshot, StatePatch, StatusSource, Subscribe, WorktreeState, command_envelope, pane_input,
-    state_op,
+    FeedAnswer, FeedDecision, FeedRequest, KeyInput, MarkRead, MarkSeen, MouseInput, NewPane,
+    PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState, ScreenDelta,
+    ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, WorktreeState,
+    command_envelope, pane_input, state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
@@ -166,6 +166,17 @@ pub enum Event {
         window: WindowId,
         text: String,
     },
+    /// 画布里的鼠标事件（坐标已经换成格子）。程序没要这类事件时不发。
+    Mouse {
+        window: WindowId,
+        mouse: MouseInput,
+    },
+    /// 画布的单元格有多大（像素）：随尺寸一起告诉 daemon。
+    CellSize {
+        window: WindowId,
+        width: u16,
+        height: u16,
+    },
     /// 在这个窗口里新建 pane（按画布尺寸），daemon 确认后选中它。
     NewPane {
         window: WindowId,
@@ -211,6 +222,8 @@ struct Window {
     seen: HashMap<String, u64>,
     cols: u16,
     rows: u16,
+    /// 单元格的像素大小；(0, 0) = 还不知道。
+    cell: (u16, u16),
 }
 
 pub struct AppModel {
@@ -304,6 +317,12 @@ impl AppModel {
         self.mirrors.get(id)?.grid()
     }
 
+    /// 这个窗口显示的 pane 的镜像（光标样式、整屏反显、超链接在它上面）。
+    pub fn mirror(&self, w: WindowId) -> Option<&ScreenMirror> {
+        let id = self.windows.get(&w)?.selected.as_deref()?;
+        self.mirrors.get(id)
+    }
+
     pub fn conn(&self) -> ConnState {
         self.conn
     }
@@ -379,7 +398,17 @@ impl AppModel {
             pane: watched.clone(),
         });
         if self.command(cmd, fx).is_some() {
-            self.focus_sent = Some(watched);
+            // 同一个变化也告诉程序（开了焦点上报 `?1004` 的才会收到，daemon 判断）：
+            // 旧的失焦、新的得焦。
+            let before = self.focus_sent.replace(watched.clone()).unwrap_or_default();
+            for (pane, focused) in [(before, false), (watched, true)] {
+                if self.pane(&pane).is_some_and(|p| p.alive) {
+                    fx.push(Effect::Send(Frame::PaneInput(PaneInput {
+                        pane,
+                        event: Some(pane_input::Event::Focus(focused)),
+                    })));
+                }
+            }
         }
     }
 
@@ -423,6 +452,7 @@ impl AppModel {
                         seen,
                         cols,
                         rows,
+                        cell: (0, 0),
                     },
                 );
                 self.focused = Some(window);
@@ -543,6 +573,19 @@ impl AppModel {
             Event::Paste { window, text } => {
                 self.input(window, pane_input::Event::Paste(text), &mut fx)
             }
+            Event::Mouse { window, mouse } => self.mouse(window, mouse, &mut fx),
+            Event::CellSize {
+                window,
+                width,
+                height,
+            } => {
+                if let Some(win) = self.windows.get_mut(&window)
+                    && win.cell != (width, height)
+                {
+                    win.cell = (width, height);
+                    self.resize_if_owner(window, &mut fx);
+                }
+            }
             Event::NewPane {
                 window,
                 argv,
@@ -616,8 +659,48 @@ impl AppModel {
         }
         // 在 pane 里输入就算看过（规格 5.4），窗口有没有焦点都一样。
         self.mark_seen(w, true, true, fx);
+        self.send_input(w, ev, fx);
+    }
+
+    /// 鼠标事件只在程序要它时发：级别 1 只要按下与松开，2 再加按着键的移动，3 所有移动。
+    fn mouse(&mut self, w: WindowId, mouse: MouseInput, fx: &mut Vec<Effect>) {
+        let level = self
+            .windows
+            .get(&w)
+            .and_then(|win| win.selected.as_deref())
+            .and_then(|id| self.mirrors.get(id))
+            .map_or(0, ScreenMirror::mouse);
+        let moving = mouse.kind == 2;
+        let wanted = match level {
+            0 => false,
+            1 => !moving,
+            2 => !moving || mouse.button != 0,
+            _ => true,
+        };
+        if !wanted {
+            return;
+        }
+        if moving {
+            // 移动不算「看过」，也不值得每次都查一遍已读。
+            self.send_input(w, pane_input::Event::Mouse(mouse), fx);
+        } else {
+            self.input(w, pane_input::Event::Mouse(mouse), fx);
+        }
+    }
+
+    /// 发给窗口正在显示的、活着的 pane；不改已读状态。
+    fn send_input(&self, w: WindowId, ev: pane_input::Event, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        let Some(id) = self.windows.get(&w).and_then(|w| w.selected.as_deref()) else {
+            return;
+        };
+        if !self.pane(id).is_some_and(|p| p.alive) {
+            return;
+        }
         fx.push(Effect::Send(Frame::PaneInput(PaneInput {
-            pane: id,
+            pane: id.into(),
             event: Some(ev),
         })));
     }
@@ -687,8 +770,8 @@ impl AppModel {
                 pane: id.into(),
                 cols: u32::from(win.cols),
                 rows: u32::from(win.rows),
-                // 单元格的像素大小：窗口层接线时填（S4a 计划 4 的 Task 7）。
-                ..Default::default()
+                cell_width: u32::from(win.cell.0),
+                cell_height: u32::from(win.cell.1),
             })));
         }
     }

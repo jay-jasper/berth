@@ -2,7 +2,8 @@
 //! 比较出变化的行。daemon 用它发，客户端的镜像与测试用它对照。纯逻辑。
 
 use term_core::{
-    CellStyle, CellWidth, Color, CursorShape as Shape, RenderCell, TermEngine, Terminal, Underline,
+    CellStyle, CellWidth, Color, CursorShape as Shape, MouseTracking, RenderCell, TermEngine,
+    Terminal, Underline,
 };
 
 use crate::msg::{
@@ -165,7 +166,8 @@ pub struct Subscription {
     rows: Vec<RowPatch>,
     cursor: Option<ScreenCursor>,
     size: Option<(u16, u16)>,
-    reverse_video: bool,
+    /// 上一帧的整屏状态：(整屏反显, 鼠标上报的级别)。
+    flags: (bool, u32),
     need_snapshot: bool,
 }
 
@@ -183,7 +185,7 @@ impl Subscription {
             rows: Vec::new(),
             cursor: None,
             size: None,
-            reverse_video: false,
+            flags: (false, 0),
             need_snapshot: true,
         }
     }
@@ -211,7 +213,14 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
         })
         .collect();
     let cursor = cursor_of(term);
-    let reverse_video = term.modes().reverse_video;
+    let modes = term.modes();
+    let reverse_video = modes.reverse_video;
+    let mouse = match modes.mouse {
+        MouseTracking::Off => 0,
+        MouseTracking::Normal => 1,
+        MouseTracking::Button => 2,
+        MouseTracking::Any => 3,
+    };
     let size = Some(GridSize {
         cols: u32::from(cols),
         rows: u32::from(rows),
@@ -225,6 +234,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             rows: current.clone(),
             cursor: Some(cursor.clone()),
             reverse_video,
+            mouse,
         })
     } else {
         let changed: Vec<RowPatch> = current
@@ -245,7 +255,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
                 op: Some(delta_op::Op::Cursor(cursor.clone())),
             });
         }
-        if ops.is_empty() && sub.reverse_video == reverse_video {
+        if ops.is_empty() && sub.flags == (reverse_video, mouse) {
             return None;
         }
         Update::Delta(ScreenDelta {
@@ -255,12 +265,13 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             links,
             ops,
             reverse_video,
+            mouse,
         })
     };
     sub.seq += 1;
     sub.rows = current;
     sub.cursor = Some(cursor);
-    sub.reverse_video = reverse_video;
+    sub.flags = (reverse_video, mouse);
     sub.size = Some((cols, rows));
     sub.need_snapshot = false;
     Some(update)

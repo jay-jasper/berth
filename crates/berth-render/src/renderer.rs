@@ -9,7 +9,9 @@ use std::rc::Rc;
 use term_core::{MAX_COLS, MAX_ROWS, RenderGrid};
 
 use crate::atlas::GlyphAtlas;
-use crate::batch::{GlyphLookup, Instance, PlacedGlyph, PreeditOverlay, build_instances_with};
+use crate::batch::{
+    Decor, GlyphLookup, Instance, PlacedGlyph, PreeditOverlay, build_instances_decor,
+};
 use crate::font::{
     CellMetrics, FontBackend, FontError, FontId, FontQuery, FontStyle, GlyphFormat, GlyphId,
 };
@@ -172,6 +174,8 @@ pub struct Renderer {
     warned_full: bool,
     vertices: Option<(wgpu::Buffer, u64)>,
     instances: Vec<Instance>,
+    /// 这一帧的光标形状与整屏反显（`render_decor` 设）。
+    decor: Decor,
 }
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -299,6 +303,7 @@ impl Renderer {
             warned_full: false,
             vertices: None,
             instances: Vec::new(),
+            decor: Decor::default(),
             gpu,
         })
     }
@@ -382,10 +387,11 @@ impl Renderer {
             overflow: false,
         };
         let cell = lookup.fonts.cell;
-        build_instances_with(
+        build_instances_decor(
             grid,
             cell,
             &self.cfg.theme,
+            self.decor,
             &mut lookup,
             overlay,
             &mut self.instances,
@@ -436,6 +442,18 @@ impl Renderer {
         overlay: Option<&PreeditOverlay>,
         target: &FrameTarget,
     ) -> wgpu::CommandBuffer {
+        self.render_decor(grid, overlay, Decor::default(), target)
+    }
+
+    /// 同 `render_with`，另给光标的形状与整屏反显。
+    pub fn render_decor(
+        &mut self,
+        grid: &RenderGrid,
+        overlay: Option<&PreeditOverlay>,
+        decor: Decor,
+        target: &FrameTarget,
+    ) -> wgpu::CommandBuffer {
+        self.decor = decor;
         self.build_with_room(grid, overlay);
         let srgb = target.format.is_srgb();
         let globals = Globals {

@@ -215,3 +215,136 @@ fn preedit_is_clipped_at_the_right_edge() {
     assert_eq!(solids.len(), 1);
     assert_eq!(solids[0].rect, [24.0, 0.0, 8.0, 16.0]);
 }
+
+// ---- S4a：新属性、光标形状、整屏反显 ----
+
+use berth_render::batch::{Decor, KIND_ITALIC, build_instances_decor};
+use term_core::CursorShape;
+
+fn build_decor(g: &term_core::RenderGrid, decor: Decor) -> Vec<Instance> {
+    let mut out = Vec::new();
+    build_instances_decor(
+        g,
+        CELL,
+        &Theme::default(),
+        decor,
+        &mut Fake::default(),
+        None,
+        &mut out,
+    );
+    out
+}
+
+fn solids(out: &[Instance]) -> Vec<[f32; 4]> {
+    out.iter()
+        .filter(|i| i.kind == KIND_SOLID)
+        .map(|i| i.rect)
+        .collect()
+}
+
+#[test]
+fn italic_marks_the_glyph_and_faint_dims_it() {
+    let theme = Theme::default();
+    let (out, _) = build(&no_cursor(grid(b"\x1b[3mA\x1b[0;2mB", 4, 1)));
+    assert_eq!(out[0].kind, KIND_GRAY | KIND_ITALIC);
+    assert_eq!(out[1].kind, KIND_GRAY);
+    // 淡色：前景与背景的中间。
+    let mid = |i: usize| ((u16::from(theme.fg[i]) + u16::from(theme.bg[i])) / 2) as u8;
+    assert_eq!(out[1].color, [mid(0), mid(1), mid(2), 255]);
+}
+
+#[test]
+fn hidden_draws_the_background_but_no_glyph_or_lines() {
+    let (out, fake) = build(&no_cursor(grid(b"\x1b[8;4;9;41mA", 4, 1)));
+    assert_eq!(solids(&out), [[0.0, 0.0, 8.0, 16.0]]);
+    assert_eq!(out.len(), 1);
+    assert!(fake.calls.is_empty());
+}
+
+#[test]
+fn lines_sit_over_the_glyph_at_their_heights() {
+    // 16 像素高、基线 12：线粗 1；下划线在 13，删除线在 8，上划线在 0。
+    let (out, _) = build(&no_cursor(grid(b"\x1b[4;9;53mA", 4, 1)));
+    assert_eq!(out[0].kind, KIND_GRAY);
+    assert_eq!(
+        solids(&out[1..]),
+        [
+            [0.0, 13.0, 8.0, 1.0],
+            [0.0, 8.0, 8.0, 1.0],
+            [0.0, 0.0, 8.0, 1.0]
+        ]
+    );
+    // 线跟前景色；空格也画线。
+    assert!(out[1..].iter().all(|i| i.color == Theme::default().fg));
+    let (out, _) = build(&no_cursor(grid(b"\x1b[4m \x1b[0m", 4, 1)));
+    assert_eq!(solids(&out), [[0.0, 13.0, 8.0, 1.0]]);
+}
+
+#[test]
+fn underline_styles_and_their_color() {
+    let count = |bytes: &[u8]| solids(&build(&no_cursor(grid(bytes, 4, 1))).0).len();
+    assert_eq!(count(b"\x1b[4:1mA"), 1);
+    assert_eq!(count(b"\x1b[4:2mA"), 2);
+    assert_eq!(count(b"\x1b[4:3mA"), 4);
+    assert_eq!(count(b"\x1b[4:4mA"), 4); // 8 像素宽：点在 0、2、4、6
+    assert_eq!(count(b"\x1b[4:5mA"), 2);
+    // 没有一段画到格子外面。
+    for style in 1..=5 {
+        let bytes = format!("\x1b[4:{style}mA");
+        for r in solids(&build(&no_cursor(grid(bytes.as_bytes(), 4, 1))).0) {
+            assert!(r[0] >= 0.0 && r[0] + r[2] <= 8.0, "style {style}: {r:?}");
+            assert!(r[1] >= 0.0 && r[1] + r[3] <= 16.0, "style {style}: {r:?}");
+        }
+    }
+    // 下划线的颜色单独设：字还是前景色。
+    let (out, _) = build(&no_cursor(grid(b"\x1b[4;58;2;1;2;3mA", 4, 1)));
+    assert_eq!(out[0].color, Theme::default().fg);
+    assert_eq!(out[1].color, [1, 2, 3, 255]);
+}
+
+#[test]
+fn bar_and_underline_cursors_keep_the_glyph_color() {
+    let theme = Theme::default();
+    let g = grid(b"A\x1b[H", 4, 1);
+    for (shape, rect) in [
+        (CursorShape::Bar, [0.0, 0.0, 2.0, 16.0]),
+        (CursorShape::Underline, [0.0, 14.0, 8.0, 2.0]),
+    ] {
+        let out = build_decor(
+            &g,
+            Decor {
+                cursor: shape,
+                reverse_video: false,
+            },
+        );
+        // 字在前、光标在最后，字的颜色不变。
+        assert_eq!(out.len(), 2);
+        assert_eq!((out[0].kind, out[0].color), (KIND_GRAY, theme.fg));
+        assert_eq!((out[1].rect, out[1].color), (rect, theme.cursor));
+    }
+}
+
+#[test]
+fn reverse_video_swaps_the_default_colors_only() {
+    let theme = Theme::default();
+    let out = build_decor(
+        &no_cursor(grid(b"A\x1b[31;44mB", 3, 1)),
+        Decor {
+            cursor: CursorShape::Block,
+            reverse_video: true,
+        },
+    );
+    // 三格都有背景：默认的两格是原来的前景色，设了颜色的那格不变。
+    let bgs: Vec<[u8; 4]> = out
+        .iter()
+        .filter(|i| i.kind == KIND_SOLID)
+        .map(|i| i.color)
+        .collect();
+    assert_eq!(bgs, [theme.fg, theme.ansi[4], theme.fg]);
+    let fgs: Vec<[u8; 4]> = out
+        .iter()
+        .filter(|i| i.kind == KIND_GRAY)
+        .map(|i| i.color)
+        .collect();
+    assert_eq!(fgs, [theme.bg, theme.ansi[1]]);
+}

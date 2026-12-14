@@ -39,6 +39,16 @@ fn special(key_code: u16) -> Option<KeyCode> {
     })
 }
 
+/// `NSEventModifierFlags` 的原始位 → 修饰键。
+pub fn mods_of(flags: u64) -> Mods {
+    Mods {
+        shift: flags & SHIFT != 0,
+        ctrl: flags & CONTROL != 0,
+        alt: flags & OPTION != 0,
+        logo: flags & COMMAND != 0,
+    }
+}
+
 /// `flags` 是 `NSEventModifierFlags` 的原始位。特殊键按 `keyCode`，其余取 `chars_ignoring_mods`
 /// 的第一个字符（小写）；`text` 取 `chars`，为空或是控制字符时为 `None`。
 pub fn map_key(
@@ -54,12 +64,7 @@ pub fn map_key(
             KeyCode::Char(c.to_lowercase().next().unwrap_or(c))
         }
     };
-    let mods = Mods {
-        shift: flags & SHIFT != 0,
-        ctrl: flags & CONTROL != 0,
-        alt: flags & OPTION != 0,
-        logo: flags & COMMAND != 0,
-    };
+    let mods = mods_of(flags);
     let printable = |c: char| !c.is_control() && !(0xF700..=0xF8FF).contains(&(c as u32));
     let text = (!chars.is_empty() && chars.chars().all(printable)).then(|| chars.to_owned());
     Some(KeyInput {
@@ -67,5 +72,6 @@ pub fn map_key(
         mods,
         text,
         repeat: false,
+        release: false,
     })
 }

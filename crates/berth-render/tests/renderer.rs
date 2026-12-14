@@ -286,3 +286,83 @@ fn preedit_overlay_reaches_the_pixels() {
     assert_ne!(f.pixel(0, 0), theme.bg, "overlay background");
     assert_eq!(f.pixel(12, 8), theme.bg, "second cell untouched");
 }
+
+// ---- S4a：新属性经着色器画出来 ----
+
+fn draw_decor(
+    gpu: &Rc<GpuContext>,
+    r: &mut Renderer,
+    bytes: &[u8],
+    decor: berth_render::batch::Decor,
+    keep_cursor: bool,
+) -> CpuFrame {
+    let size = (16, 16);
+    let mut t = Terminal::new(2, 1);
+    t.feed(bytes, &mut Vec::new());
+    let mut grid = t.snapshot();
+    if !keep_cursor {
+        grid.cursor = None;
+    }
+    let mut rb = Readback::new(gpu, size);
+    let target = FrameTarget::offscreen(rb.view().clone(), size, OFFSCREEN_FORMAT);
+    gpu.queue
+        .submit([r.render_decor(&grid, None, decor, &target)]);
+    let enc = gpu.device.create_command_encoder(&Default::default());
+    rb.read_blocking(gpu, enc)
+}
+
+#[test]
+fn italic_shears_the_glyph_and_lines_are_drawn() {
+    use berth_render::batch::Decor;
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let plain = draw_decor(&gpu, &mut r, b"A", Decor::default(), false);
+    let italic = draw_decor(&gpu, &mut r, b"\x1b[3mA", Decor::default(), false);
+    // 测试字体的字形是 6×10 的实心块（左 1、顶在基线上 10）：第 2–11 行、第 1–6 列。
+    // 斜体：上边往右挪、下边往左挪，中间不动。
+    assert_eq!(plain.pixel(1, 2), t.fg);
+    assert_eq!(italic.pixel(1, 2), t.bg, "top-left corner moved right");
+    assert_eq!(
+        italic.pixel(7, 2),
+        t.fg,
+        "top edge reaches past the plain glyph"
+    );
+    assert_eq!(italic.pixel(6, 11), t.bg, "bottom-right corner moved left");
+    assert_eq!(italic.pixel(3, 6), t.fg);
+    // 下划线在第 13 行、上划线在第 0 行，整格宽；第二格没有。
+    let lines = draw_decor(&gpu, &mut r, b"\x1b[4;53m \x1b[0m", Decor::default(), false);
+    for x in 0..8 {
+        assert_eq!(lines.pixel(x, 13), t.fg, "underline at {x}");
+        assert_eq!(lines.pixel(x, 0), t.fg, "overline at {x}");
+    }
+    assert_eq!(lines.pixel(8, 13), t.bg);
+    assert_eq!(lines.pixel(3, 6), t.bg);
+}
+
+#[test]
+fn reverse_video_and_cursor_shapes_reach_the_screen() {
+    use berth_render::batch::Decor;
+    use term_core::CursorShape;
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let reversed = Decor {
+        cursor: CursorShape::Block,
+        reverse_video: true,
+    };
+    let f = draw_decor(&gpu, &mut r, b"A", reversed, false);
+    assert_eq!(f.pixel(0, 0), t.fg, "background is the old foreground");
+    assert_eq!(f.pixel(3, 6), t.bg, "glyph is the old background");
+    assert_eq!(f.pixel(12, 6), t.fg, "empty cells too");
+    // 竖线光标：最左边两列；字还是前景色。
+    let bar = Decor {
+        cursor: CursorShape::Bar,
+        reverse_video: false,
+    };
+    let f = draw_decor(&gpu, &mut r, b"A\x1b[H", bar, true);
+    assert_eq!(f.pixel(0, 0), t.cursor);
+    assert_eq!(f.pixel(1, 15), t.cursor);
+    assert_eq!(f.pixel(2, 0), t.bg);
+    assert_eq!(f.pixel(3, 6), t.fg);
+}

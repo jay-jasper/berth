@@ -446,6 +446,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 }),
                 links: vec![link_def()],
                 reverse_video: true,
+                mouse: 3,
             }),
         ),
         (
@@ -472,6 +473,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     },
                 ],
                 reverse_video: true,
+                mouse: 3,
             }),
         ),
         (

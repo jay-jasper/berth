@@ -29,5 +29,6 @@ pub fn map_keyval(keyval: u32, mods: Mods, text: Option<String>) -> Option<KeyIn
         mods,
         text,
         repeat: false,
+        release: false,
     })
 }

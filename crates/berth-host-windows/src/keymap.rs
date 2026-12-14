@@ -32,5 +32,6 @@ pub fn map_vk(vk: u16, mods: Mods, text: Option<String>) -> Option<KeyInput> {
         mods,
         text,
         repeat: false,
+        release: false,
     })
 }
