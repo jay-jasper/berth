@@ -1,0 +1,305 @@
+# checkpoint 0 t=25ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=44ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=532ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~                                    │ ╲ ││|
+|~                                    ││╲╲││|
+|~                                    ││ ╲ │|
+|~|
+|~                                 NVIM v0.12.5|
+|~                 ────────────────────────────────────────────|
+|~                 Nvim is open source and freely distributable|
+|~                           https://neovim.io/#chat|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help nvim<Enter>     if you are new!|
+|~                 type  :checkhealth<Enter>   to optimize Nvim|
+|~                 type  :q<Enter>             to exit|
+|~                 type  :help<Enter>          for help|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help news<Enter>     for v0.12 notes|
+|~                 ────────────────────────────────────────────|
+|~                        Help poor children in Uganda!|
+|~                 type  :help Kuwasha<Enter>  for information|
+|~|
+|[No Name]                                                     0,0-1          All|
+||
+@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
+@ 4: 37-38 fg=14; 39-42 fg=10
+@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
+@ 7: 34-45 fg=10
+@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
+@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
+@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
+@ 17: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 3 t=809ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~                                    │ ╲ ││|
+|~                                    ││╲╲││|
+|~                                    ││ ╲ │|
+|~|
+|~                                 NVIM v0.12.5|
+|~                 ────────────────────────────────────────────|
+|~                 Nvim is open source and freely distributable|
+|~                           https://neovim.io/#chat|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help nvim<Enter>     if you are new!|
+|~                 type  :checkhealth<Enter>   to optimize Nvim|
+|~                 type  :q<Enter>             to exit|
+|~                 type  :help<Enter>          for help|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help news<Enter>     for v0.12 notes|
+|~                 ────────────────────────────────────────────|
+|~                        Help poor children in Uganda!|
+|~                 type  :help Kuwasha<Enter>  for information|
+|~|
+|[No Name]                                                     0,0-1          All|
+|:set wildmenu|
+@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
+@ 4: 37-38 fg=14; 39-42 fg=10
+@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
+@ 7: 34-45 fg=10
+@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
+@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
+@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
+@ 17: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 4 t=1075ms 80x24 cursor=13,23 alt
+||
+|~|
+|~|
+|~                                    │ ╲ ││|
+|~                                    ││╲╲││|
+|~                                    ││ ╲ │|
+|~|
+|~                                 NVIM v0.12.5|
+|~                 ────────────────────────────────────────────|
+|~                 Nvim is open source and freely distributable|
+|~                           https://neovim.io/#chat|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help nvim<Enter>     if you are new!|
+|~                 type  :checkhealth<Enter>   to optimize Nvim|
+|~                 type  :q<Enter>             to exit|
+|~                 type  :help<Enter>          for help|
+|~                 ────────────────────────────────────────────|
+|~  colors.txt     type  :help news<Enter>     for v0.12 notes|
+|~  long.txt       ────────────────────────────────────────────|
+|~  raw/                  Help poor children in Uganda!|
+|~  sample.rs      type  :help Kuwasha<Enter>  for information|
+|~  tabs.txt|
+|[N wide.txt                                                   0,0-1          All|
+|:e colors.txt|
+@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
+@ 4: 37-38 fg=14; 39-42 fg=10
+@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
+@ 7: 34-45 fg=10
+@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
+@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
+@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
+@ 17: 2-17 inverse; 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 18: 2-17 inverse
+@ 19: 2-17 inverse
+@ 20: 2-17 inverse; 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
+@ 21: 2-17 inverse
+@ 22: 0-79 inverse
+
+# checkpoint 5 t=1337ms 80x24 cursor=11,23 alt
+||
+|~|
+|~|
+|~                                    │ ╲ ││|
+|~                                    ││╲╲││|
+|~                                    ││ ╲ │|
+|~|
+|~                                 NVIM v0.12.5|
+|~                 ────────────────────────────────────────────|
+|~                 Nvim is open source and freely distributable|
+|~                           https://neovim.io/#chat|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help nvim<Enter>     if you are new!|
+|~                 type  :checkhealth<Enter>   to optimize Nvim|
+|~                 type  :q<Enter>             to exit|
+|~                 type  :help<Enter>          for help|
+|~                 ────────────────────────────────────────────|
+|~  colors.txt     type  :help news<Enter>     for v0.12 notes|
+|~  long.txt       ────────────────────────────────────────────|
+|~  raw/                  Help poor children in Uganda!|
+|~  sample.rs      type  :help Kuwasha<Enter>  for information|
+|~  tabs.txt|
+|[N wide.txt                                                   0,0-1          All|
+|:e long.txt|
+@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
+@ 4: 37-38 fg=14; 39-42 fg=10
+@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
+@ 7: 34-45 fg=10
+@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
+@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
+@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
+@ 17: 2-17 inverse; 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 18: 2-17 inverse
+@ 19: 2-17 inverse
+@ 20: 2-17 inverse; 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
+@ 21: 2-17 inverse
+@ 22: 0-79 inverse
+
+# checkpoint 6 t=1643ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~                                    │ ╲ ││|
+|~                                    ││╲╲││|
+|~                                    ││ ╲ │|
+|~|
+|~                                 NVIM v0.12.5|
+|~                 ────────────────────────────────────────────|
+|~                 Nvim is open source and freely distributable|
+|~                           https://neovim.io/#chat|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help nvim<Enter>     if you are new!|
+|~                 type  :checkhealth<Enter>   to optimize Nvim|
+|~                 type  :q<Enter>             to exit|
+|~                 type  :help<Enter>          for help|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help news<Enter>     for v0.12 notes|
+|~                 ────────────────────────────────────────────|
+|~                        Help poor children in Uganda!|
+|~                 type  :help Kuwasha<Enter>  for information|
+|~|
+|[No Name]                                                     0,0-1          All|
+||
+@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
+@ 4: 37-38 fg=14; 39-42 fg=10
+@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
+@ 7: 34-45 fg=10
+@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
+@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
+@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
+@ 17: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 7 t=1650ms 80x24 cursor=0,23 alt
+||
+|~|
+|~|
+|~                                    │ ╲ ││|
+|~                                    ││╲╲││|
+|~                                    ││ ╲ │|
+|~|
+|~                                 NVIM v0.12.5|
+|~                 ────────────────────────────────────────────|
+|~                 Nvim is open source and freely distributable|
+|~                           https://neovim.io/#chat|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help nvim<Enter>     if you are new!|
+|~                 type  :checkhealth<Enter>   to optimize Nvim|
+|~                 type  :q<Enter>             to exit|
+|~                 type  :help<Enter>          for help|
+|~                 ────────────────────────────────────────────|
+|~                 type  :help news<Enter>     for v0.12 notes|
+|~                 ────────────────────────────────────────────|
+|~                        Help poor children in Uganda!|
+|~                 type  :help Kuwasha<Enter>  for information|
+|~|
+|[No Name]                                                     0,0-1          All|
+|:qa!|
+@ 3: 37-37 fg=14; 39-39 fg=10; 41-42 fg=10
+@ 4: 37-38 fg=14; 39-42 fg=10
+@ 5: 37-38 fg=14; 40-40 fg=10; 42-42 fg=10
+@ 7: 34-45 fg=10
+@ 12: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 13: 24-24 fg=14; 25-35 fg=12; 36-42 fg=14
+@ 14: 24-24 fg=14; 25-25 fg=12; 26-32 fg=14
+@ 15: 24-24 fg=14; 25-28 fg=12; 29-35 fg=14
+@ 17: 24-24 fg=14; 25-33 fg=12; 34-40 fg=14
+@ 20: 24-24 fg=14; 25-36 fg=12; 37-43 fg=14
+@ 22: 0-79 inverse
+
+# checkpoint 8 t=1650ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

@@ -1,0 +1,10 @@
+#! app: less
+#! size: 80x24
+#! cmd: less wide.txt
+until-quiet 400
+send j
+until-quiet 250
+send j
+until-quiet 250
+send q
+until-quiet 250

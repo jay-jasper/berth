@@ -1,0 +1,16 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N sample.rs
+until-quiet 400
+send :tabnew long.txt\r
+until-quiet 250
+send :tabnew wide.txt\r
+until-quiet 250
+send gt
+until-quiet 250
+send gT
+until-quiet 250
+send :tabclose\r
+until-quiet 250
+send :qa!\r
+until-quiet 250

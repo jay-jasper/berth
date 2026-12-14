@@ -1,0 +1,4 @@
+#! app: git
+#! size: 80x24
+#! cmd: git --no-pager log --graph --oneline --color=always --all
+until-quiet 400

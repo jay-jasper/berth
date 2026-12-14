@@ -1,0 +1,257 @@
+# checkpoint 0 t=13ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=13ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=431ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~                              VIM - Vi IMproved|
+|~|
+|~                               version 9.1.1752|
+|~                           by Bram Moolenaar et al.|
+|~                 Vim is open source and freely distributable|
+|~|
+|~                        Help poor children in Uganda!|
+|~                type  :help iccf<Enter>       for information|
+|~|
+|~                type  :q<Enter>               to exit|
+|~                type  :help<Enter>  or  <F1>  for on-line help|
+|~                type  :help version9<Enter>   for version info|
+|~|
+|~|
+|~|
+|~|
+|~|
+||
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-30 fg=12; 48-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-31 fg=12; 48-79 fg=12
+@ 9: 0-27 fg=12; 52-79 fg=12
+@ 10: 0-17 fg=12; 61-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-24 fg=12; 54-79 fg=12
+@ 13: 0-16 fg=12; 33-39 fg=4; 63-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-16 fg=12; 25-31 fg=4; 63-79 fg=12
+@ 16: 0-16 fg=12; 28-34 fg=4; 41-44 fg=4; 63-79 fg=12
+@ 17: 0-16 fg=12; 37-43 fg=4; 63-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 3 t=734ms 80x24 cursor=48,0 alt
+|                                                *{motion}* *movement*|
+|{motion}        A command that moves the cursor.  These are explained in|
+|                |motion.txt|.  Examples:|
+|                        w               to start of next word|
+|                        b               to begin of current word|
+|                        4j              four lines down|
+|                        /The<CR>        to next occurrence of "The"|
+|                This is used after an |operator| command to move over the text|
+|                that is to be operated upon.|
+|                - If the motion includes a count and the operator also has a|
+|                  count, the two counts are multiplied.  For example: "2d3w"|
+|                  deletes six words.|
+|                - The motion can be backwards, e.g. "db" to delete to the|
+|                  start of the word.|
+|                - The motion can also be a mouse click.  The mouse is not|
+|                  supported in every terminal though.|
+|                - The ":omap" command can be used to map characters while an|
+|                  operator is pending.|
+|                - Ex commands can be used to move the cursor.  This can be|
+|                  used to call a function that does some complicated motion.|
+|intro.txt [Help][RO]|
+||
+|[No Name]|
+|"intro.txt" [readonly] 913L, 39613B|
+@ 20: 0-79 bold inverse
+@ 22: 0-79 inverse
+
+# checkpoint 4 t=996ms 80x24 cursor=16,0 alt
+|                - Ex commands can be used to move the cursor.  This can be|
+|                  used to call a function that does some complicated motion.|
+|                  The motion is always characterwise exclusive, no matter|
+|                  what ":" command is used.  This means it's impossible to|
+|                  include the last character of a line without the line break|
+|                  (unless 'virtualedit' is set).|
+|                  If the Ex command changes the text before where the operator|
+|                  starts or jumps to another buffer the result is|
+|                  unpredictable.  It is possible to change the text further|
+|                  down.  Jumping to another buffer is possible if the current|
+|                  buffer is not unloaded.|
+||
+|                                                        *{Visual}*|
+|{Visual}        A selected text area.  It is started with the "v", "V", or|
+|                CTRL-V command, then any cursor movement command can be used|
+|                to change the end of the selected text.|
+|                This is used before an |operator| command to highlight the|
+|                text that is to be operated upon.|
+|                See |Visual-mode|.|
+||
+|intro.txt [Help][RO]|
+||
+|[No Name]|
+||
+@ 20: 0-79 bold inverse
+@ 22: 0-79 inverse
+
+# checkpoint 5 t=1249ms 80x24 cursor=18,19 alt
+|                                                *{motion}* *movement*|
+|{motion}        A command that moves the cursor.  These are explained in|
+|                |motion.txt|.  Examples:|
+|                        w               to start of next word|
+|                        b               to begin of current word|
+|                        4j              four lines down|
+|                        /The<CR>        to next occurrence of "The"|
+|                This is used after an |operator| command to move over the text|
+|                that is to be operated upon.|
+|                - If the motion includes a count and the operator also has a|
+|                  count, the two counts are multiplied.  For example: "2d3w"|
+|                  deletes six words.|
+|                - The motion can be backwards, e.g. "db" to delete to the|
+|                  start of the word.|
+|                - The motion can also be a mouse click.  The mouse is not|
+|                  supported in every terminal though.|
+|                - The ":omap" command can be used to map characters while an|
+|                  operator is pending.|
+|                - Ex commands can be used to move the cursor.  This can be|
+|                  used to call a function that does some complicated motion.|
+|intro.txt [Help][RO]|
+||
+|[No Name]|
+||
+@ 20: 0-79 bold inverse
+@ 22: 0-79 inverse
+
+# checkpoint 6 t=1524ms 80x24 cursor=0,0 alt
+||
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|:q|
+@ 1: 0-79 fg=12
+@ 2: 0-79 fg=12
+@ 3: 0-79 fg=12
+@ 4: 0-79 fg=12
+@ 5: 0-79 fg=12
+@ 6: 0-79 fg=12
+@ 7: 0-79 fg=12
+@ 8: 0-79 fg=12
+@ 9: 0-79 fg=12
+@ 10: 0-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-79 fg=12
+@ 13: 0-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-79 fg=12
+@ 16: 0-79 fg=12
+@ 17: 0-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 7 t=1628ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

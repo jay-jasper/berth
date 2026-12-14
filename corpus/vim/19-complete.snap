@@ -1,0 +1,189 @@
+# checkpoint 0 t=12ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 1 t=12ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 2 t=431ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|"sample.rs" 26L, 636B|
+
+# checkpoint 3 t=686ms 80x24 cursor=12,22 alt
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}  print_all|
+|// println|
+|fn print_all|
+|-- Keyword completion (^N^P) match 1 of 2|
+@ 20: 2-17 fg=0 bg=7
+@ 21: 2-17 fg=0 bg=225
+@ 23: 0-28 bold; 29-40 fg=2
+
+# checkpoint 4 t=944ms 80x24 cursor=10,22 alt
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}  print_all|
+|// println|
+|fn println|
+|-- Keyword completion (^N^P) match 2 of 2|
+@ 20: 2-17 fg=0 bg=225
+@ 21: 2-17 fg=0 bg=7
+@ 23: 0-28 bold; 29-40 fg=2
+
+# checkpoint 5 t=1228ms 80x24 cursor=9,22 alt
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}  print_all|
+|// println|
+|fn println|
+|                                                                     ^[|
+@ 20: 2-17 fg=0 bg=225
+@ 21: 2-17 fg=0 bg=7
+
+# checkpoint 6 t=1333ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

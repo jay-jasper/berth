@@ -1,0 +1,212 @@
+# checkpoint 0 t=19ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=31ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=534ms 80x24 cursor=0,0 alt
+|a       b       c|
+|        indented with a tab|
+|trailing spaces|
+|                double tab|
+|no tabs here|
+|uncommitted change|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|tabs.txt                                                      1,1            All|
+||
+@ 22: 0-79 inverse
+
+# checkpoint 3 t=799ms 80x24 cursor=0,0 alt
+|a>      b>      c|
+|>       indented with a tab|
+|trailing spaces---|
+|>       >       double tab|
+|no tabs here|
+|uncommitted change|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|tabs.txt                                                      1,1            All|
+|:set list|
+@ 22: 0-79 inverse
+
+# checkpoint 4 t=1054ms 80x24 cursor=0,0 alt
+|a>------b>------c|
+|>-------indented with a tab|
+|trailing spaces...|
+|>------->-------double tab|
+|no tabs here|
+|uncommitted change|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|tabs.txt                                                      1,1            All|
+|:set listchars=tab:>-,trail:.|
+@ 22: 0-79 inverse
+
+# checkpoint 5 t=1327ms 80x24 cursor=0,0 alt
+|a       b       c|
+|        indented with a tab|
+|trailing spaces|
+|                double tab|
+|no tabs here|
+|uncommitted change|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|tabs.txt                                                      1,1            All|
+|:set nolist|
+@ 22: 0-79 inverse
+
+# checkpoint 6 t=1334ms 80x24 cursor=0,23 alt
+|a       b       c|
+|        indented with a tab|
+|trailing spaces|
+|                double tab|
+|no tabs here|
+|uncommitted change|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|tabs.txt                                                      1,1            All|
+|:qa!|
+@ 22: 0-79 inverse
+
+# checkpoint 7 t=1334ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

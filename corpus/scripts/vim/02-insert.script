@@ -1,0 +1,10 @@
+#! app: vim
+#! size: 80x24
+#! cmd: vim -u NONE -i NONE -n -N
+until-quiet 400
+send ihello world\r    second line\e
+until-quiet 250
+send osome more text\e
+until-quiet 250
+send :qa!\r
+until-quiet 250

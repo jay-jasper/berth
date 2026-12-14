@@ -1,0 +1,42 @@
+# checkpoint 0 t=25ms 80x24 cursor=0,23
+|+line 296: the slow red fox jumps over the lazy dog|
+|+line 297: the slow red fox jumps over the lazy dog|
+|+line 298: the slow red fox jumps over the lazy dog|
+|+line 299: the slow red fox jumps over the lazy dog|
+|+line 300: the slow red fox jumps over the lazy dog|
+|diff --git a/sample.rs b/sample.rs|
+|index 554ae05..2d22c78 100644|
+|--- a/sample.rs|
+|+++ b/sample.rs|
+|@@ -23,3 +23,4 @@ fn main() {|
+|     let total: usize = map.values().sum();|
+|     println!("total = {total}");|
+| }|
+|+// feature work|
+|diff --git a/tabs.txt b/tabs.txt|
+|index f50aafe..d9cadf6 100644|
+|--- a/tabs.txt|
+|+++ b/tabs.txt|
+|@@ -3,3 +3,4 @@ a       b       c|
+| trailing spaces|
+|                double tab|
+| no tabs here|
+|+uncommitted change|
+||
+@ 0: 0-50 fg=2
+@ 1: 0-50 fg=2
+@ 2: 0-50 fg=2
+@ 3: 0-50 fg=2
+@ 4: 0-50 fg=2
+@ 5: 0-33 bold
+@ 6: 0-28 bold
+@ 7: 0-14 bold
+@ 8: 0-14 bold
+@ 9: 0-16 fg=6
+@ 13: 0-15 fg=2
+@ 14: 0-31 bold
+@ 15: 0-28 bold
+@ 16: 0-13 bold
+@ 17: 0-13 bold
+@ 18: 0-14 fg=6
+@ 22: 0-18 fg=2

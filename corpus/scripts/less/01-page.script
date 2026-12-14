@@ -1,0 +1,16 @@
+#! app: less
+#! size: 80x24
+#! cmd: less long.txt
+until-quiet 400
+send  
+until-quiet 250
+send  
+until-quiet 250
+send b
+until-quiet 250
+send G
+until-quiet 250
+send g
+until-quiet 250
+send q
+until-quiet 250

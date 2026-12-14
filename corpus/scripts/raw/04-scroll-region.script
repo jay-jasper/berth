@@ -1,0 +1,4 @@
+#! app: raw
+#! size: 80x24
+#! cmd: sh raw/scroll-region.sh
+until-quiet 400

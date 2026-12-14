@@ -1,0 +1,14 @@
+#! app: nvim
+#! size: 80x24
+#! cmd: nvim -u NONE -i NONE -n sample.rs
+until-quiet 400
+send jjV
+until-quiet 250
+send jj
+until-quiet 250
+send d
+until-quiet 250
+send u
+until-quiet 250
+send :qa!\r
+until-quiet 250

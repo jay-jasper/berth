@@ -1,0 +1,8 @@
+#! app: less
+#! size: 80x24
+#! cmd: less -R colors.txt
+until-quiet 400
+send  
+until-quiet 250
+send q
+until-quiet 250

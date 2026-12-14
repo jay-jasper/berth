@@ -1,0 +1,12 @@
+#! app: nvim
+#! size: 80x24
+#! cmd: nvim -u NONE -i NONE -n long.txt
+until-quiet 400
+send qaA!\ejq
+until-quiet 250
+send 5@a
+until-quiet 250
+send u
+until-quiet 250
+send :qa!\r
+until-quiet 250

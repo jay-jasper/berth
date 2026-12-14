@@ -1,0 +1,25 @@
+# checkpoint 0 t=10ms 80x24 cursor=14,11
+|a       b       c       d|
+|x       y       z|
+||
+|01234567890123456789012345678901234567890123456789012345678901234567890123456789|
+|0123456789|
+|ABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJABCDEFGHIJ|
+|ABCDEFGHIJ|
+||
+||
+|Z                                                                              Y|
+||
+|   tab-fwdback|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

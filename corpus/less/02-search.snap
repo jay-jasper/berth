@@ -1,0 +1,199 @@
+# checkpoint 0 t=423ms 80x24 cursor=8,23 alt
+|line 001: the slow red fox jumps over the lazy dog|
+|line 002: the slow red fox jumps over the lazy dog|
+|line 003: the slow red fox jumps over the lazy dog|
+|line 004: the slow red fox jumps over the lazy dog|
+|line 005: the slow red fox jumps over the lazy dog|
+|line 006: the slow red fox jumps over the lazy dog|
+|line 007: the slow red fox jumps over the lazy dog|
+|line 008: the slow red fox jumps over the lazy dog|
+|line 009: the slow red fox jumps over the lazy dog|
+|line 010: the slow red fox jumps over the lazy dog|
+|line 011: the slow red fox jumps over the lazy dog|
+|line 012: the slow red fox jumps over the lazy dog|
+|line 013: the slow red fox jumps over the lazy dog|
+|line 014: the slow red fox jumps over the lazy dog|
+|line 015: the slow red fox jumps over the lazy dog|
+|line 016: the slow red fox jumps over the lazy dog|
+|line 017: the slow red fox jumps over the lazy dog|
+|line 018: the slow red fox jumps over the lazy dog|
+|line 019: the slow red fox jumps over the lazy dog|
+|line 020: the slow red fox jumps over the lazy dog|
+|line 021: the slow red fox jumps over the lazy dog|
+|line 022: the slow red fox jumps over the lazy dog|
+|line 023: the slow red fox jumps over the lazy dog|
+|long.txt|
+@ 23: 0-7 inverse
+
+# checkpoint 1 t=691ms 80x24 cursor=1,23 alt
+|line 100: the slow red fox jumps over the lazy dog|
+|line 101: the slow red fox jumps over the lazy dog|
+|line 102: the slow red fox jumps over the lazy dog|
+|line 103: the slow red fox jumps over the lazy dog|
+|line 104: the slow red fox jumps over the lazy dog|
+|line 105: the slow red fox jumps over the lazy dog|
+|line 106: the slow red fox jumps over the lazy dog|
+|line 107: the slow red fox jumps over the lazy dog|
+|line 108: the slow red fox jumps over the lazy dog|
+|line 109: the slow red fox jumps over the lazy dog|
+|line 110: the slow red fox jumps over the lazy dog|
+|line 111: the slow red fox jumps over the lazy dog|
+|line 112: the slow red fox jumps over the lazy dog|
+|line 113: the slow red fox jumps over the lazy dog|
+|line 114: the slow red fox jumps over the lazy dog|
+|line 115: the slow red fox jumps over the lazy dog|
+|line 116: the slow red fox jumps over the lazy dog|
+|line 117: the slow red fox jumps over the lazy dog|
+|line 118: the slow red fox jumps over the lazy dog|
+|line 119: the slow red fox jumps over the lazy dog|
+|line 120: the slow red fox jumps over the lazy dog|
+|line 121: the slow red fox jumps over the lazy dog|
+|line 122: the slow red fox jumps over the lazy dog|
+|:|
+@ 0: 0-7 inverse
+@ 1: 0-7 inverse
+@ 2: 0-7 inverse
+@ 3: 0-7 inverse
+@ 4: 0-7 inverse
+@ 5: 0-7 inverse
+@ 6: 0-7 inverse
+@ 7: 0-7 inverse
+@ 8: 0-7 inverse
+@ 9: 0-7 inverse
+@ 10: 0-7 inverse
+@ 11: 0-7 inverse
+@ 12: 0-7 inverse
+@ 13: 0-7 inverse
+@ 14: 0-7 inverse
+@ 15: 0-7 inverse
+@ 16: 0-7 inverse
+@ 17: 0-7 inverse
+@ 18: 0-7 inverse
+@ 19: 0-7 inverse
+@ 20: 0-7 inverse
+@ 21: 0-7 inverse
+@ 22: 0-7 inverse
+
+# checkpoint 2 t=955ms 80x24 cursor=1,23 alt
+|line 101: the slow red fox jumps over the lazy dog|
+|line 102: the slow red fox jumps over the lazy dog|
+|line 103: the slow red fox jumps over the lazy dog|
+|line 104: the slow red fox jumps over the lazy dog|
+|line 105: the slow red fox jumps over the lazy dog|
+|line 106: the slow red fox jumps over the lazy dog|
+|line 107: the slow red fox jumps over the lazy dog|
+|line 108: the slow red fox jumps over the lazy dog|
+|line 109: the slow red fox jumps over the lazy dog|
+|line 110: the slow red fox jumps over the lazy dog|
+|line 111: the slow red fox jumps over the lazy dog|
+|line 112: the slow red fox jumps over the lazy dog|
+|line 113: the slow red fox jumps over the lazy dog|
+|line 114: the slow red fox jumps over the lazy dog|
+|line 115: the slow red fox jumps over the lazy dog|
+|line 116: the slow red fox jumps over the lazy dog|
+|line 117: the slow red fox jumps over the lazy dog|
+|line 118: the slow red fox jumps over the lazy dog|
+|line 119: the slow red fox jumps over the lazy dog|
+|line 120: the slow red fox jumps over the lazy dog|
+|line 121: the slow red fox jumps over the lazy dog|
+|line 122: the slow red fox jumps over the lazy dog|
+|line 123: the slow red fox jumps over the lazy dog|
+|:|
+@ 0: 0-7 inverse
+@ 1: 0-7 inverse
+@ 2: 0-7 inverse
+@ 3: 0-7 inverse
+@ 4: 0-7 inverse
+@ 5: 0-7 inverse
+@ 6: 0-7 inverse
+@ 7: 0-7 inverse
+@ 8: 0-7 inverse
+@ 9: 0-7 inverse
+@ 10: 0-7 inverse
+@ 11: 0-7 inverse
+@ 12: 0-7 inverse
+@ 13: 0-7 inverse
+@ 14: 0-7 inverse
+@ 15: 0-7 inverse
+@ 16: 0-7 inverse
+@ 17: 0-7 inverse
+@ 18: 0-7 inverse
+@ 19: 0-7 inverse
+@ 20: 0-7 inverse
+@ 21: 0-7 inverse
+@ 22: 0-7 inverse
+
+# checkpoint 3 t=1227ms 80x24 cursor=1,23 alt
+|line 100: the slow red fox jumps over the lazy dog|
+|line 101: the slow red fox jumps over the lazy dog|
+|line 102: the slow red fox jumps over the lazy dog|
+|line 103: the slow red fox jumps over the lazy dog|
+|line 104: the slow red fox jumps over the lazy dog|
+|line 105: the slow red fox jumps over the lazy dog|
+|line 106: the slow red fox jumps over the lazy dog|
+|line 107: the slow red fox jumps over the lazy dog|
+|line 108: the slow red fox jumps over the lazy dog|
+|line 109: the slow red fox jumps over the lazy dog|
+|line 110: the slow red fox jumps over the lazy dog|
+|line 111: the slow red fox jumps over the lazy dog|
+|line 112: the slow red fox jumps over the lazy dog|
+|line 113: the slow red fox jumps over the lazy dog|
+|line 114: the slow red fox jumps over the lazy dog|
+|line 115: the slow red fox jumps over the lazy dog|
+|line 116: the slow red fox jumps over the lazy dog|
+|line 117: the slow red fox jumps over the lazy dog|
+|line 118: the slow red fox jumps over the lazy dog|
+|line 119: the slow red fox jumps over the lazy dog|
+|line 120: the slow red fox jumps over the lazy dog|
+|line 121: the slow red fox jumps over the lazy dog|
+|line 122: the slow red fox jumps over the lazy dog|
+|:|
+@ 0: 0-7 inverse
+@ 1: 0-7 inverse
+@ 2: 0-7 inverse
+@ 3: 0-7 inverse
+@ 4: 0-7 inverse
+@ 5: 0-7 inverse
+@ 6: 0-7 inverse
+@ 7: 0-7 inverse
+@ 8: 0-7 inverse
+@ 9: 0-7 inverse
+@ 10: 0-7 inverse
+@ 11: 0-7 inverse
+@ 12: 0-7 inverse
+@ 13: 0-7 inverse
+@ 14: 0-7 inverse
+@ 15: 0-7 inverse
+@ 16: 0-7 inverse
+@ 17: 0-7 inverse
+@ 18: 0-7 inverse
+@ 19: 0-7 inverse
+@ 20: 0-7 inverse
+@ 21: 0-7 inverse
+@ 22: 0-7 inverse
+
+# checkpoint 4 t=1227ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

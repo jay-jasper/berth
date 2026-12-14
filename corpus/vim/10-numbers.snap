@@ -1,0 +1,276 @@
+# checkpoint 0 t=14ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"long.txt" 300L, 15300B|
+
+# checkpoint 1 t=14ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"long.txt" 300L, 15300B|
+
+# checkpoint 2 t=430ms 80x24 cursor=0,0 alt
+|line 001: the slow red fox jumps over the lazy dog|
+|line 002: the slow red fox jumps over the lazy dog|
+|line 003: the slow red fox jumps over the lazy dog|
+|line 004: the slow red fox jumps over the lazy dog|
+|line 005: the slow red fox jumps over the lazy dog|
+|line 006: the slow red fox jumps over the lazy dog|
+|line 007: the slow red fox jumps over the lazy dog|
+|line 008: the slow red fox jumps over the lazy dog|
+|line 009: the slow red fox jumps over the lazy dog|
+|line 010: the slow red fox jumps over the lazy dog|
+|line 011: the slow red fox jumps over the lazy dog|
+|line 012: the slow red fox jumps over the lazy dog|
+|line 013: the slow red fox jumps over the lazy dog|
+|line 014: the slow red fox jumps over the lazy dog|
+|line 015: the slow red fox jumps over the lazy dog|
+|line 016: the slow red fox jumps over the lazy dog|
+|line 017: the slow red fox jumps over the lazy dog|
+|line 018: the slow red fox jumps over the lazy dog|
+|line 019: the slow red fox jumps over the lazy dog|
+|line 020: the slow red fox jumps over the lazy dog|
+|line 021: the slow red fox jumps over the lazy dog|
+|line 022: the slow red fox jumps over the lazy dog|
+|line 023: the slow red fox jumps over the lazy dog|
+|"long.txt" 300L, 15300B|
+
+# checkpoint 3 t=683ms 80x24 cursor=4,0 alt
+|  1 line 001: the slow red fox jumps over the lazy dog|
+|  2 line 002: the slow red fox jumps over the lazy dog|
+|  3 line 003: the slow red fox jumps over the lazy dog|
+|  4 line 004: the slow red fox jumps over the lazy dog|
+|  5 line 005: the slow red fox jumps over the lazy dog|
+|  6 line 006: the slow red fox jumps over the lazy dog|
+|  7 line 007: the slow red fox jumps over the lazy dog|
+|  8 line 008: the slow red fox jumps over the lazy dog|
+|  9 line 009: the slow red fox jumps over the lazy dog|
+| 10 line 010: the slow red fox jumps over the lazy dog|
+| 11 line 011: the slow red fox jumps over the lazy dog|
+| 12 line 012: the slow red fox jumps over the lazy dog|
+| 13 line 013: the slow red fox jumps over the lazy dog|
+| 14 line 014: the slow red fox jumps over the lazy dog|
+| 15 line 015: the slow red fox jumps over the lazy dog|
+| 16 line 016: the slow red fox jumps over the lazy dog|
+| 17 line 017: the slow red fox jumps over the lazy dog|
+| 18 line 018: the slow red fox jumps over the lazy dog|
+| 19 line 019: the slow red fox jumps over the lazy dog|
+| 20 line 020: the slow red fox jumps over the lazy dog|
+| 21 line 021: the slow red fox jumps over the lazy dog|
+| 22 line 022: the slow red fox jumps over the lazy dog|
+| 23 line 023: the slow red fox jumps over the lazy dog|
+|:set number|
+@ 0: 0-3 fg=130
+@ 1: 0-3 fg=130
+@ 2: 0-3 fg=130
+@ 3: 0-3 fg=130
+@ 4: 0-3 fg=130
+@ 5: 0-3 fg=130
+@ 6: 0-3 fg=130
+@ 7: 0-3 fg=130
+@ 8: 0-3 fg=130
+@ 9: 0-3 fg=130
+@ 10: 0-3 fg=130
+@ 11: 0-3 fg=130
+@ 12: 0-3 fg=130
+@ 13: 0-3 fg=130
+@ 14: 0-3 fg=130
+@ 15: 0-3 fg=130
+@ 16: 0-3 fg=130
+@ 17: 0-3 fg=130
+@ 18: 0-3 fg=130
+@ 19: 0-3 fg=130
+@ 20: 0-3 fg=130
+@ 21: 0-3 fg=130
+@ 22: 0-3 fg=130
+
+# checkpoint 4 t=942ms 80x24 cursor=4,0 alt
+|1   line 001: the slow red fox jumps over the lazy dog|
+|  1 line 002: the slow red fox jumps over the lazy dog|
+|  2 line 003: the slow red fox jumps over the lazy dog|
+|  3 line 004: the slow red fox jumps over the lazy dog|
+|  4 line 005: the slow red fox jumps over the lazy dog|
+|  5 line 006: the slow red fox jumps over the lazy dog|
+|  6 line 007: the slow red fox jumps over the lazy dog|
+|  7 line 008: the slow red fox jumps over the lazy dog|
+|  8 line 009: the slow red fox jumps over the lazy dog|
+|  9 line 010: the slow red fox jumps over the lazy dog|
+| 10 line 011: the slow red fox jumps over the lazy dog|
+| 11 line 012: the slow red fox jumps over the lazy dog|
+| 12 line 013: the slow red fox jumps over the lazy dog|
+| 13 line 014: the slow red fox jumps over the lazy dog|
+| 14 line 015: the slow red fox jumps over the lazy dog|
+| 15 line 016: the slow red fox jumps over the lazy dog|
+| 16 line 017: the slow red fox jumps over the lazy dog|
+| 17 line 018: the slow red fox jumps over the lazy dog|
+| 18 line 019: the slow red fox jumps over the lazy dog|
+| 19 line 020: the slow red fox jumps over the lazy dog|
+| 20 line 021: the slow red fox jumps over the lazy dog|
+| 21 line 022: the slow red fox jumps over the lazy dog|
+| 22 line 023: the slow red fox jumps over the lazy dog|
+|:set relativenumber|
+@ 0: 0-3 fg=130
+@ 1: 0-3 fg=130
+@ 2: 0-3 fg=130
+@ 3: 0-3 fg=130
+@ 4: 0-3 fg=130
+@ 5: 0-3 fg=130
+@ 6: 0-3 fg=130
+@ 7: 0-3 fg=130
+@ 8: 0-3 fg=130
+@ 9: 0-3 fg=130
+@ 10: 0-3 fg=130
+@ 11: 0-3 fg=130
+@ 12: 0-3 fg=130
+@ 13: 0-3 fg=130
+@ 14: 0-3 fg=130
+@ 15: 0-3 fg=130
+@ 16: 0-3 fg=130
+@ 17: 0-3 fg=130
+@ 18: 0-3 fg=130
+@ 19: 0-3 fg=130
+@ 20: 0-3 fg=130
+@ 21: 0-3 fg=130
+@ 22: 0-3 fg=130
+
+# checkpoint 5 t=1199ms 80x24 cursor=4,20 alt
+| 20 line 001: the slow red fox jumps over the lazy dog|
+| 19 line 002: the slow red fox jumps over the lazy dog|
+| 18 line 003: the slow red fox jumps over the lazy dog|
+| 17 line 004: the slow red fox jumps over the lazy dog|
+| 16 line 005: the slow red fox jumps over the lazy dog|
+| 15 line 006: the slow red fox jumps over the lazy dog|
+| 14 line 007: the slow red fox jumps over the lazy dog|
+| 13 line 008: the slow red fox jumps over the lazy dog|
+| 12 line 009: the slow red fox jumps over the lazy dog|
+| 11 line 010: the slow red fox jumps over the lazy dog|
+| 10 line 011: the slow red fox jumps over the lazy dog|
+|  9 line 012: the slow red fox jumps over the lazy dog|
+|  8 line 013: the slow red fox jumps over the lazy dog|
+|  7 line 014: the slow red fox jumps over the lazy dog|
+|  6 line 015: the slow red fox jumps over the lazy dog|
+|  5 line 016: the slow red fox jumps over the lazy dog|
+|  4 line 017: the slow red fox jumps over the lazy dog|
+|  3 line 018: the slow red fox jumps over the lazy dog|
+|  2 line 019: the slow red fox jumps over the lazy dog|
+|  1 line 020: the slow red fox jumps over the lazy dog|
+|21  line 021: the slow red fox jumps over the lazy dog|
+|  1 line 022: the slow red fox jumps over the lazy dog|
+|  2 line 023: the slow red fox jumps over the lazy dog|
+|:set relativenumber|
+@ 0: 0-3 fg=130
+@ 1: 0-3 fg=130
+@ 2: 0-3 fg=130
+@ 3: 0-3 fg=130
+@ 4: 0-3 fg=130
+@ 5: 0-3 fg=130
+@ 6: 0-3 fg=130
+@ 7: 0-3 fg=130
+@ 8: 0-3 fg=130
+@ 9: 0-3 fg=130
+@ 10: 0-3 fg=130
+@ 11: 0-3 fg=130
+@ 12: 0-3 fg=130
+@ 13: 0-3 fg=130
+@ 14: 0-3 fg=130
+@ 15: 0-3 fg=130
+@ 16: 0-3 fg=130
+@ 17: 0-3 fg=130
+@ 18: 0-3 fg=130
+@ 19: 0-3 fg=130
+@ 20: 0-3 fg=130
+@ 21: 0-3 fg=130
+@ 22: 0-3 fg=130
+
+# checkpoint 6 t=1460ms 80x24 cursor=0,20 alt
+|line 001: the slow red fox jumps over the lazy dog|
+|line 002: the slow red fox jumps over the lazy dog|
+|line 003: the slow red fox jumps over the lazy dog|
+|line 004: the slow red fox jumps over the lazy dog|
+|line 005: the slow red fox jumps over the lazy dog|
+|line 006: the slow red fox jumps over the lazy dog|
+|line 007: the slow red fox jumps over the lazy dog|
+|line 008: the slow red fox jumps over the lazy dog|
+|line 009: the slow red fox jumps over the lazy dog|
+|line 010: the slow red fox jumps over the lazy dog|
+|line 011: the slow red fox jumps over the lazy dog|
+|line 012: the slow red fox jumps over the lazy dog|
+|line 013: the slow red fox jumps over the lazy dog|
+|line 014: the slow red fox jumps over the lazy dog|
+|line 015: the slow red fox jumps over the lazy dog|
+|line 016: the slow red fox jumps over the lazy dog|
+|line 017: the slow red fox jumps over the lazy dog|
+|line 018: the slow red fox jumps over the lazy dog|
+|line 019: the slow red fox jumps over the lazy dog|
+|line 020: the slow red fox jumps over the lazy dog|
+|line 021: the slow red fox jumps over the lazy dog|
+|line 022: the slow red fox jumps over the lazy dog|
+|line 023: the slow red fox jumps over the lazy dog|
+|:set nonumber norelativenumber|
+
+# checkpoint 7 t=1566ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

@@ -1,0 +1,20 @@
+#! app: nvim
+#! size: 80x24
+#! cmd: nvim -u NONE -i NONE -n wide.txt
+until-quiet 400
+send j
+until-quiet 250
+send $
+until-quiet 250
+send 0
+until-quiet 250
+send w
+until-quiet 250
+send w
+until-quiet 250
+send A 追加文字\e
+until-quiet 250
+send u
+until-quiet 250
+send :qa!\r
+until-quiet 250

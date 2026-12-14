@@ -1,0 +1,10 @@
+#! app: git
+#! size: 80x24
+#! cmd: git log --color=always -p
+until-quiet 400
+send  
+until-quiet 250
+send  
+until-quiet 250
+send q
+until-quiet 250

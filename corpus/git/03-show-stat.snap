@@ -1,0 +1,27 @@
+# checkpoint 0 t=14ms 80x24 cursor=0,8
+|commit d31d11e5aa8e84c0ff7bebffac6543baf06f2ace (HEAD -> main)|
+|Author: Corpus <corpus@example.invalid>|
+|Date:   Sun Jan 4 12:00:00 2026 +0000|
+||
+|    tweak long text|
+||
+| long.txt | 600 +++++++++++++++++++++++++++++++--------------------------------|
+| 1 file changed, 300 insertions(+), 300 deletions(-)|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+@ 0: 0-48 fg=3; 49-52 fg=6 bold; 53-56 fg=3; 57-60 fg=2 bold; 61-61 fg=3
+@ 6: 16-46 fg=2; 47-78 fg=1

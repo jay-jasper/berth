@@ -1,0 +1,12 @@
+#! app: nvim
+#! size: 80x24
+#! cmd: nvim -u NONE -i NONE -n sample.rs
+until-quiet 400
+send :split long.txt\r
+until-quiet 250
+send \x17j
+until-quiet 250
+send :resize 5\r
+until-quiet 250
+send :qa!\r
+until-quiet 250

@@ -1,0 +1,292 @@
+# checkpoint 0 t=15ms 80x24 cursor=hidden alt
+||
+|▽|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 1 t=15ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 2 t=15ms 80x24 cursor=hidden alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|"sample.rs" 26L, 636B|
+
+# checkpoint 3 t=433ms 80x24 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|"sample.rs" 26L, 636B|
+
+# checkpoint 4 t=705ms 80x24 cursor=0,1 alt
+| sample.rs  long.txt|
+|line 001: the slow red fox jumps over the lazy dog|
+|line 002: the slow red fox jumps over the lazy dog|
+|line 003: the slow red fox jumps over the lazy dog|
+|line 004: the slow red fox jumps over the lazy dog|
+|line 005: the slow red fox jumps over the lazy dog|
+|line 006: the slow red fox jumps over the lazy dog|
+|line 007: the slow red fox jumps over the lazy dog|
+|line 008: the slow red fox jumps over the lazy dog|
+|line 009: the slow red fox jumps over the lazy dog|
+|line 010: the slow red fox jumps over the lazy dog|
+|line 011: the slow red fox jumps over the lazy dog|
+|line 012: the slow red fox jumps over the lazy dog|
+|line 013: the slow red fox jumps over the lazy dog|
+|line 014: the slow red fox jumps over the lazy dog|
+|line 015: the slow red fox jumps over the lazy dog|
+|line 016: the slow red fox jumps over the lazy dog|
+|line 017: the slow red fox jumps over the lazy dog|
+|line 018: the slow red fox jumps over the lazy dog|
+|line 019: the slow red fox jumps over the lazy dog|
+|line 020: the slow red fox jumps over the lazy dog|
+|line 021: the slow red fox jumps over the lazy dog|
+|line 022: the slow red fox jumps over the lazy dog|
+|"long.txt" 300L, 15300B|
+@ 0: 0-10 fg=0 bg=7; 11-20 bold; 21-79 inverse
+
+# checkpoint 5 t=975ms 80x24 cursor=0,1 alt
+| sample.rs  long.txt  wide.txt|
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|"wide.txt" 8L, 297B|
+@ 0: 0-20 fg=0 bg=7; 21-30 bold; 31-79 inverse
+@ 9: 0-79 fg=12
+@ 10: 0-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-79 fg=12
+@ 13: 0-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-79 fg=12
+@ 16: 0-79 fg=12
+@ 17: 0-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 6 t=1246ms 80x24 cursor=0,1 alt
+| sample.rs  long.txt  wide.txt|
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|"wide.txt" 8L, 297B|
+@ 0: 0-10 bold; 11-30 fg=0 bg=7; 31-79 inverse
+
+# checkpoint 7 t=1504ms 80x24 cursor=0,1 alt
+| sample.rs  long.txt  wide.txt|
+|中文宽字符：每个字占两格。|
+|日本語のテキスト、かな、カナ。|
+|한국어 텍스트 예시입니다.|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍|
+|mixed: abc中文def日本語ghi|
+|combining: é ä ñ (written literally below)|
+|é ä ñ|
+|box: ┌─┬─┐ │ │ │ └─┴─┘|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|~|
+|"wide.txt" 8L, 297B|
+@ 0: 0-20 fg=0 bg=7; 21-30 bold; 31-79 inverse
+@ 9: 0-79 fg=12
+@ 10: 0-79 fg=12
+@ 11: 0-79 fg=12
+@ 12: 0-79 fg=12
+@ 13: 0-79 fg=12
+@ 14: 0-79 fg=12
+@ 15: 0-79 fg=12
+@ 16: 0-79 fg=12
+@ 17: 0-79 fg=12
+@ 18: 0-79 fg=12
+@ 19: 0-79 fg=12
+@ 20: 0-79 fg=12
+@ 21: 0-79 fg=12
+@ 22: 0-79 fg=12
+
+# checkpoint 8 t=1762ms 80x24 cursor=0,1 alt
+| sample.rs  long.txt|
+|line 001: the slow red fox jumps over the lazy dog|
+|line 002: the slow red fox jumps over the lazy dog|
+|line 003: the slow red fox jumps over the lazy dog|
+|line 004: the slow red fox jumps over the lazy dog|
+|line 005: the slow red fox jumps over the lazy dog|
+|line 006: the slow red fox jumps over the lazy dog|
+|line 007: the slow red fox jumps over the lazy dog|
+|line 008: the slow red fox jumps over the lazy dog|
+|line 009: the slow red fox jumps over the lazy dog|
+|line 010: the slow red fox jumps over the lazy dog|
+|line 011: the slow red fox jumps over the lazy dog|
+|line 012: the slow red fox jumps over the lazy dog|
+|line 013: the slow red fox jumps over the lazy dog|
+|line 014: the slow red fox jumps over the lazy dog|
+|line 015: the slow red fox jumps over the lazy dog|
+|line 016: the slow red fox jumps over the lazy dog|
+|line 017: the slow red fox jumps over the lazy dog|
+|line 018: the slow red fox jumps over the lazy dog|
+|line 019: the slow red fox jumps over the lazy dog|
+|line 020: the slow red fox jumps over the lazy dog|
+|line 021: the slow red fox jumps over the lazy dog|
+|line 022: the slow red fox jumps over the lazy dog|
+|:tabclose|
+@ 0: 0-10 fg=0 bg=7; 11-20 bold; 21-79 inverse
+
+# checkpoint 9 t=1862ms 80x24 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

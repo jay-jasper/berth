@@ -1,0 +1,260 @@
+# checkpoint 0 t=23ms 100x30 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=41ms 100x30 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=519ms 100x30 cursor=0,0 alt
+|//! A tiny module used as editor input.|
+|use std::collections::HashMap;|
+||
+|/// Counts words in a line.|
+|pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|    let mut map = HashMap::new();|
+|    for word in line.split_whitespace() {|
+|        *map.entry(word).or_insert(0) += 1;|
+|    }|
+|    map|
+|}|
+||
+|fn print_all(map: &HashMap<&str, usize>) {|
+|    for (word, n) in map {|
+|        println!("{word}: {n}");|
+|    }|
+|}|
+||
+|fn main() {|
+|    let text = "the quick brown fox jumps over the lazy dog the end";|
+|    let map = count_words(text);|
+|    print_all(&map);|
+|    let total: usize = map.values().sum();|
+|    println!("total = {total}");|
+|}|
+|// feature work|
+|~|
+|~|
+|sample.rs                                                                         1,1            All|
+||
+@ 28: 0-99 inverse
+
+# checkpoint 3 t=779ms 100x30 cursor=0,0 alt
+|中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         │|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          │/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        │pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        │size> {|
+|é ä ñ                                             │    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            │    for word in line.split_whitespace() {|
+|~                                                 │        *map.entry(word).or_insert(0) += 1;|
+|~                                                 │    }|
+|~                                                 │    map|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 │    for (word, n) in map {|
+|~                                                 │        println!("{word}: {n}");|
+|~                                                 │    }|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn main() {|
+|~                                                 │    let text = "the quick brown fox jumps over th|
+|~                                                 │e lazy dog the end";|
+|~                                                 │    let map = count_words(text);|
+|~                                                 │    print_all(&map);|
+|~                                                 │    let total: usize = map.values().sum();|
+|~                                                 │    println!("total = {total}");|
+|~                                                 │}|
+|~                                                 │// feature work|
+|wide.txt                        1,1            All sample.rs                      1,1            All|
+|:vsplit wide.txt|
+@ 28: 0-50 inverse; 51-99 bold
+
+# checkpoint 4 t=1041ms 100x30 cursor=51,0 alt
+|中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         │|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          │/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        │pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        │size> {|
+|é ä ñ                                             │    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            │    for word in line.split_whitespace() {|
+|~                                                 │        *map.entry(word).or_insert(0) += 1;|
+|~                                                 │    }|
+|~                                                 │    map|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 │    for (word, n) in map {|
+|~                                                 │        println!("{word}: {n}");|
+|~                                                 │    }|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn main() {|
+|~                                                 │    let text = "the quick brown fox jumps over th|
+|~                                                 │e lazy dog the end";|
+|~                                                 │    let map = count_words(text);|
+|~                                                 │    print_all(&map);|
+|~                                                 │    let total: usize = map.values().sum();|
+|~                                                 │    println!("total = {total}");|
+|~                                                 │}|
+|~                                                 │// feature work|
+|wide.txt                        1,1            All sample.rs                      1,1            All|
+|:vsplit wide.txt|
+@ 28: 0-50 bold; 51-99 inverse
+
+# checkpoint 5 t=1301ms 100x30 cursor=0,0 alt
+|中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         │|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          │/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        │pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        │size> {|
+|é ä ñ                                             │    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            │    for word in line.split_whitespace() {|
+|~                                                 │        *map.entry(word).or_insert(0) += 1;|
+|~                                                 │    }|
+|~                                                 │    map|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 │    for (word, n) in map {|
+|~                                                 │        println!("{word}: {n}");|
+|~                                                 │    }|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn main() {|
+|~                                                 │    let text = "the quick brown fox jumps over th|
+|~                                                 │e lazy dog the end";|
+|~                                                 │    let map = count_words(text);|
+|~                                                 │    print_all(&map);|
+|~                                                 │    let total: usize = map.values().sum();|
+|~                                                 │    println!("total = {total}");|
+|~                                                 │}|
+|~                                                 │// feature work|
+|wide.txt                        1,1            All sample.rs                      1,1            All|
+|:vsplit wide.txt|
+@ 28: 0-50 inverse; 51-99 bold
+
+# checkpoint 6 t=1309ms 100x30 cursor=0,29 alt
+|中文宽字符：每个字占两格。                        │//! A tiny module used as editor input.|
+|日本語のテキスト、かな、カナ。                    │use std::collections::HashMap;|
+|한국어 텍스트 예시입니다.                         │|
+|emoji: 🙂 🚀 🎉 ✅ ❌ 👍                          │/// Counts words in a line.|
+|mixed: abc中文def日本語ghi                        │pub fn count_words(line: &str) -> HashMap<&str, u|
+|combining: é ä ñ (written literally below)        │size> {|
+|é ä ñ                                             │    let mut map = HashMap::new();|
+|box: ┌─┬─┐ │ │ │ └─┴─┘                            │    for word in line.split_whitespace() {|
+|~                                                 │        *map.entry(word).or_insert(0) += 1;|
+|~                                                 │    }|
+|~                                                 │    map|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn print_all(map: &HashMap<&str, usize>) {|
+|~                                                 │    for (word, n) in map {|
+|~                                                 │        println!("{word}: {n}");|
+|~                                                 │    }|
+|~                                                 │}|
+|~                                                 │|
+|~                                                 │fn main() {|
+|~                                                 │    let text = "the quick brown fox jumps over th|
+|~                                                 │e lazy dog the end";|
+|~                                                 │    let map = count_words(text);|
+|~                                                 │    print_all(&map);|
+|~                                                 │    let total: usize = map.values().sum();|
+|~                                                 │    println!("total = {total}");|
+|~                                                 │}|
+|~                                                 │// feature work|
+|wide.txt                        1,1            All sample.rs                      1,1            All|
+|:qa!|
+@ 28: 0-50 inverse; 51-99 bold
+
+# checkpoint 7 t=1309ms 100x30 cursor=0,0
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
