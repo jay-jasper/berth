@@ -1534,8 +1534,23 @@ pub struct RepoForget {
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeRemoveCheck {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorktreeSkip {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
 pub struct WorktreeRequest {
-    #[prost(oneof = "worktree_request::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
+    #[prost(
+        oneof = "worktree_request::Op",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 10, 11"
+    )]
     pub op: Option<worktree_request::Op>,
     /// 请求方所在的 pane（`berth` 命令行如实上报它环境里的 `BERTH_PANE_ID`）：在 pane 里的请求方
     /// 不能批准仓库命令、只能动自己所在的 worktree。daemon 另外按进程树与控制终端判断；这一项补上
@@ -1563,6 +1578,12 @@ pub mod worktree_request {
         RepoAdd(super::RepoAdd),
         #[prost(message, tag = "8")]
         RepoForget(super::RepoForget),
+        /// 删除前看一眼会丢什么（只读；窗口的删除确认、`berth worktree rm --check`）。
+        #[prost(message, tag = "10")]
+        RemoveCheck(super::WorktreeRemoveCheck),
+        /// 不运行这次新建剩下的仓库命令，结束新建。
+        #[prost(message, tag = "11")]
+        Skip(super::WorktreeSkip),
     }
 }
 
@@ -1585,4 +1606,16 @@ pub struct WorktreeReply {
     /// archive 的输出（前 4 KB）。
     #[prost(string, tag = "6")]
     pub output: String,
+    /// RemoveCheck：在这个 worktree 里改过 / 新加的本地文件（被 git 忽略的，前 20 个）。
+    #[prost(string, repeated, tag = "7")]
+    pub local: Vec<String>,
+    /// RemoveCheck：分支已经合进默认分支了。
+    #[prost(bool, tag = "8")]
+    pub merged: bool,
+    /// RemoveCheck：会被关闭的 pane。
+    #[prost(string, repeated, tag = "9")]
+    pub panes: Vec<String>,
+    /// RemoveCheck：`commands`（archive 命令）里还没批准的条数。
+    #[prost(uint32, tag = "10")]
+    pub unapproved: u32,
 }

@@ -560,6 +560,16 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             worktree_req(worktree_request::Op::RepoAdd(RepoAdd { path: s("/r") })),
         ),
         (
+            "Request.Worktree.RemoveCheck",
+            worktree_req(worktree_request::Op::RemoveCheck(WorktreeRemoveCheck {
+                id: s("r1:t1"),
+            })),
+        ),
+        (
+            "Request.Worktree.Skip",
+            worktree_req(worktree_request::Op::Skip(WorktreeSkip { id: s("r1:t1") })),
+        ),
+        (
             "Request.Worktree.RepoForget",
             worktree_req(worktree_request::Op::RepoForget(RepoForget {
                 root: s("/r"),
@@ -576,6 +586,10 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     dirty: vec![s("a.txt")],
                     commands: vec![repo_command()],
                     output: s("o"),
+                    local: vec![s(".env")],
+                    merged: true,
+                    panes: vec![s("p1")],
+                    unapproved: 1,
                 })),
             }),
         ),

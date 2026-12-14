@@ -277,7 +277,12 @@ pub enum WorktreeCmd {
         /// 放弃这个 worktree 里改过 / 新加的本地文件（.env 之类被 git 忽略的）
         #[arg(long)]
         discard_local: bool,
+        /// 只看删除会丢什么（未提交的文件、本地文件、要关的 pane、archive 命令），不删
+        #[arg(long)]
+        check: bool,
     },
+    /// 不运行这次新建剩下的仓库命令（setup、默认 pane），结束新建
+    Skip { worktree: String },
     /// 批准仓库 berth.toml 里的命令：先列出来，确认后只批准列出的这几条（agent 不能批准）
     Approve {
         #[arg(long)]

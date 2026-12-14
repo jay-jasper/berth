@@ -768,6 +768,13 @@ impl Daemon {
                 self.wt_reply(conn, req_id, r);
             }
             Some(Op::Remove(x)) => self.wt_remove(conn, req_id, x),
+            Some(Op::RemoveCheck(x)) => self.wt_remove_check(conn, req_id, x.id),
+            Some(Op::Skip(x)) => {
+                let r = self
+                    .resolve_worktree(&x.id)
+                    .and_then(|w| self.wt_skip(conn, &w));
+                self.wt_reply(conn, req_id, r);
+            }
             Some(Op::Set(s)) => {
                 let r = self.wt_set(conn, s);
                 self.wt_reply(conn, req_id, r);
@@ -1297,6 +1304,26 @@ impl Daemon {
         })
     }
 
+    /// 不运行这次新建剩下的仓库命令（setup、默认 pane），结束新建（窗口审批卡片上的「不运行」）。
+    fn wt_skip(&mut self, conn: u64, w: &WorktreeState) -> Result<WorktreeReply, Fail> {
+        self.own_worktree_only(conn, w, "只能操作自己所在的 worktree")?;
+        if self.setup_pane_of(w).is_some() {
+            return Err(conflict("setup 还在跑：等它结束，或关掉「准备」pane"));
+        }
+        if !matches!(self.stage_of(w).as_str(), "approve" | "setup" | "tabs") {
+            return Err(conflict("这个 worktree 没有等着运行的仓库命令"));
+        }
+        let rt = self.wt.rt.entry(w.id.clone()).or_default();
+        rt.pending.clear();
+        rt.run = None;
+        self.wt_stage(&w.id, "", None);
+        Ok(WorktreeReply {
+            message: "没有运行仓库命令".into(),
+            worktree: self.state.worktree(&w.id).cloned().map(Box::new),
+            ..Default::default()
+        })
+    }
+
     // ---- 审批（规格 5.6） ----
 
     /// 这个请求方能不能批准仓库命令：窗口；或用户自己在终端里敲的命令行。
@@ -1462,6 +1489,61 @@ impl Daemon {
         let repo = w.repo.clone();
         self.with_repo(conn, req_id, repo, move |d, _| {
             d.wt_remove_checked(conn, req_id, w, rm)
+        });
+    }
+
+    /// 删除前看一眼会丢什么（只读：不关 pane、不跑 archive、不删任何东西）。
+    fn wt_remove_check(&mut self, conn: u64, req_id: u64, key: String) {
+        let w = match self.resolve_worktree(&key) {
+            Ok(w) => w,
+            Err(e) => return self.wt_reply(conn, req_id, Err(e)),
+        };
+        if w.main {
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err((Reason::Invalid, "主 checkout 不能删除".into())),
+            );
+        }
+        let repo = w.repo.clone();
+        self.with_repo(conn, req_id, repo, move |d, _| {
+            let conf = d.wt.confs.get(&w.repo).cloned().unwrap_or_default();
+            let archive = conf.archive_commands();
+            let repo_id = d.repo_id(&w.repo);
+            let unapproved = d.approvals().pending(&repo_id, &archive).len();
+            let panes: Vec<String> = d
+                .state
+                .panes()
+                .filter(|p| p.worktree == w.id)
+                .map(|p| p.id.clone())
+                .collect();
+            let manifest = copied_path(&d.paths.data_dir, &w.id);
+            d.off_thread(move |git| {
+                let (main, path) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
+                let result = git.and_then(|g| {
+                    let mut reply = WorktreeReply {
+                        commands: archive.iter().map(proto_cmd).collect(),
+                        unapproved: u32::try_from(unapproved).unwrap_or(u32::MAX),
+                        panes,
+                        ..Default::default()
+                    };
+                    if !w.branch.is_empty() {
+                        let into = berth_git::default_branch(&g, &main);
+                        reply.merged =
+                            berth_git::is_merged(&g, &main, &w.branch, &into).unwrap_or(false);
+                    }
+                    // 目录已经不在了：没有文件可丢。
+                    if path.is_dir() {
+                        reply.dirty = berth_git::dirty_files(&g, &path, 20).map_err(git_fail)?;
+                        let copied = load_copied(&manifest);
+                        reply.local =
+                            berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20)
+                                .map_err(git_fail)?;
+                    }
+                    Ok(reply)
+                });
+                Box::new(move |d: &mut Daemon| d.wt_reply(conn, req_id, result))
+            });
         });
     }
 

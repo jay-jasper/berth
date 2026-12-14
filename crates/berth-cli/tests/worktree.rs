@@ -1131,3 +1131,79 @@ fn setup_survives_a_daemon_restart() {
         by_branch(&worktrees(&p, &root), "a")["progress"].is_null()
     });
 }
+
+#[test]
+fn remove_check_is_read_only_and_skip_ends_creation() {
+    let p = paths("wt17");
+    let _c = Cleanup(p.clone());
+    let root = repo("17");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"echo x > ran.out\"]\narchive = [\"echo bye > ../archived.out\"]\n",
+    )
+    .unwrap();
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    // 不运行仓库命令，结束新建
+    ok(berth(&p, &["worktree", "skip", "a"]));
+    let w = by_branch(&worktrees(&p, &root), "a");
+    assert!(
+        w["progress"].is_null() && w["pending"].as_array().unwrap().is_empty(),
+        "{w}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!path.join("ran.out").exists());
+    // 没有等着的命令时 skip 是冲突
+    assert_eq!(berth(&p, &["worktree", "skip", "a"]).status.code(), Some(3));
+
+    // rm --check：列出会丢的东西，什么都不动
+    std::fs::write(path.join("wip.txt"), "wip\n").unwrap();
+    std::fs::write(path.join(".env"), "SECRET=edited\n").unwrap();
+    ok(berth(
+        &p,
+        &[
+            "pane",
+            "new",
+            "--worktree",
+            "a",
+            "--",
+            "/bin/sh",
+            "-c",
+            "sleep 30",
+        ],
+    ));
+    let out = ok(berth(&p, &["worktree", "rm", "a", "--check"]));
+    assert!(out.contains("wip.txt"), "{out}");
+    assert!(out.contains(".env"), "{out}");
+    assert!(out.contains("echo bye"), "{out}");
+    assert!(out.contains("1 条还没批准"), "{out}");
+    assert!(out.contains("会被关闭的 pane"), "{out}");
+    assert!(out.contains("已经合进默认分支"), "{out}");
+    assert!(path.join("wip.txt").exists());
+    assert!(!path.parent().unwrap().join("archived.out").exists());
+    let ls: Value =
+        serde_json::from_str(&ok(berth(&p, &["ls", "--json", "--worktree", "a"]))).unwrap();
+    assert_eq!(
+        ls["panes"].as_array().unwrap().len(),
+        1,
+        "the pane is still there"
+    );
+    // 主 checkout 不能删，检查也不给
+    assert!(
+        !berth(&p, &["worktree", "rm", "main", "--check"])
+            .status
+            .success()
+    );
+}

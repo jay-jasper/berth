@@ -4,9 +4,9 @@ use std::time::{Duration, Instant};
 
 use berth_client::paths::Paths;
 use term_proto::msg::{
-    RepoAdd, RepoForget, WorktreeApprove, WorktreeList, WorktreeNew, WorktreeRemove, WorktreeReply,
-    WorktreeRequest, WorktreeRetry, WorktreeSet, WorktreeState, request, response,
-    worktree_request::Op,
+    RepoAdd, RepoForget, WorktreeApprove, WorktreeList, WorktreeNew, WorktreeRemove,
+    WorktreeRemoveCheck, WorktreeReply, WorktreeRequest, WorktreeRetry, WorktreeSet, WorktreeSkip,
+    WorktreeState, request, response, worktree_request::Op,
 };
 
 use crate::cli::{RepoCmd, WorktreeCmd};
@@ -180,6 +180,43 @@ fn confirm(prompt: &str) -> Result<bool, Fail> {
     Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
+/// `rm --check`：删除会丢什么。
+fn print_check(r: &WorktreeReply) {
+    let list = |title: &str, items: &[String]| {
+        if !items.is_empty() {
+            println!("{title}");
+            for i in items {
+                println!("  {i}");
+            }
+        }
+    };
+    list("未提交的改动 / 未跟踪的文件（要 --force）：", &r.dirty);
+    list("改过或新加的本地文件（要 --discard-local）：", &r.local);
+    list("会被关闭的 pane：", &r.panes);
+    if !r.commands.is_empty() {
+        println!(
+            "删除前运行的 archive 命令{}：",
+            if r.unapproved > 0 {
+                format!("（{} 条还没批准）", r.unapproved)
+            } else {
+                String::new()
+            }
+        );
+        print_commands(r);
+    }
+    println!(
+        "分支{}",
+        if r.merged {
+            "已经合进默认分支（--delete-branch 可以连同删除）"
+        } else {
+            "还没合进默认分支（连同删除要 --force-delete-branch）"
+        }
+    );
+    if r.dirty.is_empty() && r.local.is_empty() && r.unapproved == 0 {
+        println!("可以直接删除。");
+    }
+}
+
 fn print_commands(r: &WorktreeReply) {
     for c in &r.commands {
         println!("  [{}] {}", c.kind, c.text);
@@ -304,7 +341,16 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             delete_branch,
             force_delete_branch,
             discard_local,
+            check,
         } => {
+            if check {
+                let r = call(
+                    paths,
+                    Op::RemoveCheck(WorktreeRemoveCheck { id: key(&worktree) }),
+                )?;
+                print_check(&r);
+                return Ok(());
+            }
             let r = call(
                 paths,
                 Op::Remove(WorktreeRemove {
@@ -318,6 +364,10 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             if !r.output.trim().is_empty() {
                 println!("{}", r.output.trim_end());
             }
+            println!("{}", r.message);
+        }
+        WorktreeCmd::Skip { worktree } => {
+            let r = call(paths, Op::Skip(WorktreeSkip { id: key(&worktree) }))?;
             println!("{}", r.message);
         }
         WorktreeCmd::Approve {
