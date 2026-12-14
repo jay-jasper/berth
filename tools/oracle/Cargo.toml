@@ -1,0 +1,17 @@
+# 对照工具（S4a 规格 6.1）：把同一段录制喂给一个现成的终端内核，导出和 `berth-rec replay` 同一种文本快照。
+# 独立的工程：不是工作区成员，有自己的 Cargo.lock——产品的依赖图里不会出现别人的终端内核
+#（工作区的 `cargo deny` 禁用清单不变）。只在本机与 CI 的一致性任务里用。
+[package]
+name = "berth-oracle"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+alacritty_terminal = "0.26"
+berth-rec = { path = "../berth-rec" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+[workspace]
