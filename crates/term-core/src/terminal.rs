@@ -181,6 +181,38 @@ impl TermEngine for Terminal {
         )
     }
 
+    fn encode_mouse(&mut self, ev: &crate::mouse::MouseEvent) -> Option<Vec<u8>> {
+        let s = &mut self.screen;
+        if s.mouse == crate::engine::MouseTracking::Off {
+            s.mouse_cell = None;
+            return None;
+        }
+        // 屏幕之外的位置夹到边上。
+        let ev = crate::mouse::MouseEvent {
+            x: ev.x.min(s.grid.cols() - 1),
+            y: ev.y.min(s.grid.rows() - 1),
+            ..*ev
+        };
+        // 同一格里的移动只报一次；按下、松开总是报。
+        let cell = Some((ev.x, ev.y));
+        let moved = s.mouse_cell != cell;
+        s.mouse_cell = cell;
+        if ev.kind == crate::mouse::MouseKind::Move && !moved {
+            return None;
+        }
+        crate::mouse::encode(&ev, s.mouse, s.mouse_encoding)
+    }
+
+    fn encode_focus(&self, focused: bool) -> Option<Vec<u8>> {
+        self.screen.focus_reporting.then(|| {
+            if focused {
+                b"\x1b[I".to_vec()
+            } else {
+                b"\x1b[O".to_vec()
+            }
+        })
+    }
+
     fn encode_paste(&self, text: &str) -> Vec<u8> {
         encode_paste(text, self.screen.bracketed_paste)
     }

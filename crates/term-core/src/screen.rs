@@ -118,6 +118,8 @@ pub(crate) struct Screen {
     last_char: Option<char>,
     /// XTSAVE 记下的 DEC 模式值：(编号, 当时是否置位)。
     pub(crate) saved_modes: Vec<(u16, bool)>,
+    /// 上一次鼠标事件落在哪一格（同一格里的移动只报一次）。关掉鼠标上报时清掉。
+    pub(crate) mouse_cell: Option<(u16, u16)>,
     /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
     pub(crate) saved_mouse: Option<MouseTracking>,
     /// 一个单元格有多少像素（宽, 高），宿主告诉的；(0, 0) = 不知道。不是程序的状态，全复位不清。
@@ -169,6 +171,7 @@ impl Screen {
             last_char: None,
             saved_modes: Vec::new(),
             saved_mouse: None,
+            mouse_cell: None,
             cell_px: (0, 0),
             tabs: TabStops::new(cols),
             charsets: Charsets::DEFAULT,

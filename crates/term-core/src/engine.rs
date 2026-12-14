@@ -253,6 +253,11 @@ pub trait TermEngine: Send {
     /// 自上次调用以来的脏行；没有变化时返回 None。调用即清除脏标记，所以只支持单个消费者。
     fn take_delta(&mut self) -> Option<ScreenDelta>;
     fn encode_key(&self, ev: &KeyEvent) -> Vec<u8>;
+    /// 一次鼠标事件按当前的上报级别与编码写成字节。`None`：程序没开鼠标上报（事件归窗口自己：
+    /// 选区、滚动），或者这个事件不该报（同一格里的重复移动等）。要记住上一次的位置，所以是 `&mut`。
+    fn encode_mouse(&mut self, ev: &crate::mouse::MouseEvent) -> Option<Vec<u8>>;
+    /// 窗口得到 / 失去焦点：程序开了焦点上报（`?1004`）才有字节。
+    fn encode_focus(&self, focused: bool) -> Option<Vec<u8>>;
     /// 当前的终端模式。
     fn modes(&self) -> Modes;
     fn encode_paste(&self, text: &str) -> Vec<u8>;
