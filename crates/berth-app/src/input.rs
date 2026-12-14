@@ -90,6 +90,8 @@ pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
         shift: ev.mods.shift,
         alt: ev.mods.alt,
         ctrl: ev.mods.ctrl,
+        // 新字段（Super、事件类型、文字……）：窗口层接线时填（S4a 计划 4 的 Task 7）。
+        ..Default::default()
     })
 }
 

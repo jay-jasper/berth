@@ -129,6 +129,8 @@ impl AttachWriter {
             pane: self.pane.clone(),
             cols: u32::from(cols),
             rows: u32::from(rows),
+            // attach 端是别人的终端：不知道它的单元格多大。
+            ..Default::default()
         }))
     }
 
@@ -485,6 +487,7 @@ impl Client {
             pane: pane.into(),
             cols: u32::from(cols),
             rows: u32::from(rows),
+            ..Default::default()
         }))
     }
 

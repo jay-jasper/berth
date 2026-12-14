@@ -54,6 +54,27 @@ pub enum NamedKey {
     Insert = 13,
     Delete = 14,
     F = 15,
+    // S4a 新增。不认识这些值的旧 daemon 会丢掉这次按键（不会错发别的键）。
+    /// 小键盘的数字，哪一个在 `f` 里（0–9）。
+    KpDigit = 16,
+    KpDecimal = 17,
+    KpDivide = 18,
+    KpMultiply = 19,
+    KpSubtract = 20,
+    KpAdd = 21,
+    KpEnter = 22,
+    KpEqual = 23,
+    KpSeparator = 24,
+    KpBegin = 25,
+    CapsLock = 26,
+    ScrollLock = 27,
+    NumLock = 28,
+    PrintScreen = 29,
+    Pause = 30,
+    Menu = 31,
+    /// 修饰键自己，哪一个在 `f` 里：0–5 左边的 Shift / Control / Alt / Super / Hyper / Meta，
+    /// 6–11 右边的同一组，12、13 是 ISO Level 3 / Level 5 Shift。
+    Modifier = 32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
@@ -403,13 +424,59 @@ pub struct KeyInput {
     pub alt: bool,
     #[prost(bool, tag = "6")]
     pub ctrl: bool,
+    // S4a 新增：窗口层给得出的才填，给不出的留缺省。
+    /// Super（Windows 键 / Command 键）。
+    #[prost(bool, tag = "7")]
+    pub sup: bool,
+    #[prost(bool, tag = "8")]
+    pub hyper: bool,
+    #[prost(bool, tag = "9")]
+    pub meta: bool,
+    #[prost(bool, tag = "10")]
+    pub caps_lock: bool,
+    #[prost(bool, tag = "11")]
+    pub num_lock: bool,
+    /// 0 按下、1 长按重复、2 松开。
+    #[prost(uint32, tag = "12")]
+    pub kind: u32,
+    /// 这次按键产生的文字（一个码点；0 = 没有）。
+    #[prost(uint32, tag = "13")]
+    pub text: u32,
+    /// 按着 Shift 时这个键位产生的字符（0 = 不知道）。
+    #[prost(uint32, tag = "14")]
+    pub shifted: u32,
+    /// 标准（US）布局下这个键位的字符（0 = 不知道）。
+    #[prost(uint32, tag = "15")]
+    pub base: u32,
+}
+
+/// 一次鼠标事件（S4a）。程序开了鼠标上报时 daemon 把它编码后写给程序，否则丢掉。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct MouseInput {
+    /// 0 按下、1 松开、2 移动。
+    #[prost(uint32, tag = "1")]
+    pub kind: u32,
+    /// 0 没有（没按键的移动）、1 左、2 中、3 右、4–7 滚轮上 / 下 / 左 / 右、8 起是额外的按钮。
+    #[prost(uint32, tag = "2")]
+    pub button: u32,
+    /// 格子坐标，0 起。
+    #[prost(uint32, tag = "3")]
+    pub x: u32,
+    #[prost(uint32, tag = "4")]
+    pub y: u32,
+    #[prost(bool, tag = "5")]
+    pub shift: bool,
+    #[prost(bool, tag = "6")]
+    pub alt: bool,
+    #[prost(bool, tag = "7")]
+    pub ctrl: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct PaneInput {
     #[prost(string, tag = "1")]
     pub pane: String,
-    #[prost(oneof = "pane_input::Event", tags = "10, 11, 12, 13")]
+    #[prost(oneof = "pane_input::Event", tags = "10, 11, 12, 13, 14, 15")]
     pub event: Option<pane_input::Event>,
 }
 
@@ -426,6 +493,12 @@ pub mod pane_input {
         /// 粘贴的文本：daemon 按 pane 当前的 bracketed paste 模式决定是否包裹（S1b）。
         #[prost(string, tag = "13")]
         Paste(String),
+        /// 鼠标（S4a）。
+        #[prost(message, tag = "14")]
+        Mouse(super::MouseInput),
+        /// 这个 pane 得到（true）/ 失去（false）了键盘焦点（S4a）：程序开了焦点上报才会收到。
+        #[prost(bool, tag = "15")]
+        Focus(bool),
     }
 }
 
@@ -437,6 +510,11 @@ pub struct PaneResize {
     pub cols: u32,
     #[prost(uint32, tag = "3")]
     pub rows: u32,
+    /// 一个单元格的像素大小（S4a）；0 = 不知道。程序问文字区的像素大小时用。
+    #[prost(uint32, tag = "4")]
+    pub cell_width: u32,
+    #[prost(uint32, tag = "5")]
+    pub cell_height: u32,
 }
 
 // ---- 请求 / 应答（查询，不改状态） ----
@@ -962,6 +1040,37 @@ pub struct ScreenStyle {
     pub bold: bool,
     #[prost(bool, tag = "4")]
     pub inverse: bool,
+    // S4a 新增（缺省 = 没有这个属性；旧的一端忽略它们）。
+    #[prost(bool, tag = "5")]
+    pub faint: bool,
+    #[prost(bool, tag = "6")]
+    pub italic: bool,
+    #[prost(bool, tag = "7")]
+    pub blink: bool,
+    #[prost(bool, tag = "8")]
+    pub hidden: bool,
+    #[prost(bool, tag = "9")]
+    pub strike: bool,
+    #[prost(bool, tag = "10")]
+    pub overline: bool,
+    /// 下划线的样式：0 没有、1 单线、2 双线、3 波浪、4 点、5 虚线。
+    #[prost(uint32, tag = "11")]
+    pub underline: u32,
+    /// 下划线的颜色；缺省 = 跟前景色。
+    #[prost(message, optional, tag = "12")]
+    pub underline_color: Option<ScreenColor>,
+}
+
+/// 一个超链接（OSC 8）：`Run.link` 里的编号指的是它。每条带行的消息附上这些行用到的链接。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct LinkDef {
+    #[prost(uint32, tag = "1")]
+    pub id: u32,
+    #[prost(string, tag = "2")]
+    pub uri: String,
+    /// 程序给的 `id=` 参数（可能是空的）：同一个名字的几段是同一个链接。
+    #[prost(string, tag = "3")]
+    pub name: String,
 }
 
 /// 一个字素簇：UTF-8 字节数与占几格（1 或 2）。
@@ -984,7 +1093,7 @@ pub struct Run {
     pub style_id: u32,
     #[prost(message, optional, tag = "4")]
     pub style: Option<ScreenStyle>,
-    /// 预留：超链接字典的 id（S1b 不填）。
+    /// 这一段属于哪个超链接：同一条消息的 `links` 里的编号；0 = 没有。
     #[prost(uint32, tag = "5")]
     pub link: u32,
     #[prost(message, repeated, tag = "6")]
@@ -1014,6 +1123,9 @@ pub struct ScreenCursor {
     pub shape: i32,
     #[prost(bool, tag = "4")]
     pub visible: bool,
+    /// 光标闪烁（DECSCUSR 选了闪烁的样式，或 `?12`）。S4a 新增。
+    #[prost(bool, tag = "5")]
+    pub blink: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1061,6 +1173,12 @@ pub struct ScreenSnapshot {
     pub rows: Vec<RowPatch>,
     #[prost(message, optional, tag = "5")]
     pub cursor: Option<ScreenCursor>,
+    /// `rows` 里用到的超链接。S4a 新增。
+    #[prost(message, repeated, tag = "6")]
+    pub links: Vec<LinkDef>,
+    /// 整屏反显（`?5`）。S4a 新增。
+    #[prost(bool, tag = "7")]
+    pub reverse_video: bool,
 }
 
 /// 增量：只在 `seq == 上一帧 + 1` 时应用。标签 4（styles）、5（links）预留给字典。
@@ -1072,8 +1190,14 @@ pub struct ScreenDelta {
     pub seq: u64,
     #[prost(message, optional, tag = "3")]
     pub size: Option<GridSize>,
+    /// 这一帧的行里用到的超链接（预留的标签 5）。S4a 新增。
+    #[prost(message, repeated, tag = "5")]
+    pub links: Vec<LinkDef>,
     #[prost(message, repeated, tag = "6")]
     pub ops: Vec<DeltaOp>,
+    /// 整屏反显（`?5`）现在的值（每一帧都带；只有它变了的一帧 `ops` 是空的）。S4a 新增。
+    #[prost(bool, tag = "7")]
+    pub reverse_video: bool,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。

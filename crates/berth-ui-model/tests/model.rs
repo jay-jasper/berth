@@ -252,6 +252,7 @@ fn screen_delta(pane: &str, seq: u64) -> Event {
         seq,
         size: Some(GridSize { cols: 80, rows: 24 }),
         ops: vec![],
+        ..Default::default()
     }))
 }
 
