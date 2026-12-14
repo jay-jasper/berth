@@ -191,6 +191,10 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if m.bracketed_paste {
         out.push_str("\x1b[?2004h");
     }
+    // 按字素簇算宽度：外层终端不认这个模式时宽度可能对不上（已知限制；它会忽略这一条）。
+    if m.grapheme_clusters {
+        out.push_str("\x1b[?2027h");
+    }
     match m.mouse {
         MouseTracking::Off => {}
         MouseTracking::Normal => out.push_str("\x1b[?1000h"),
@@ -295,7 +299,7 @@ pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
         out.push_str("\x1b[<16u\x1b[?1049l");
     }
     out.push_str("\x1b[<16u");
-    out.push_str("\x1b[?2004l\x1b[?1l");
+    out.push_str("\x1b[?2004l\x1b[?1l\x1b[?2027l");
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
     out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?67l\x1b[?5l\x1b[?12l\x1b[0 q");

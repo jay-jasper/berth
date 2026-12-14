@@ -28,3 +28,9 @@ file = "raw/11-pending-wrap"
 diffs = ["0:82d034e3", "1:8cef3226", "2:12a3b4b3", "3:747b8f39", "4:eca9d2ce", "5:af7fa106"]
 who = "oracle"
 why = "写满最后一列（待换行）之后做擦除或字符编辑：xterm 取消待换行，下一个字写在最后一列上——util.c 里 ClearRight、ClearInLine2、ClearLine、InsertChar、DeleteChar 都调 ResetWrap（核对过 xterm-snapshots 的源码）；alacritty 不取消，字折到了下一行。term-core 跟 xterm。两边一致的部分：制表符与 SGR 不取消待换行（检查点 3、5 里的 F 与 H 都折行了）"
+
+[[verdict]]
+file = "raw/12-graphemes"
+diffs = ["1:d36e27bc", "2:bcb23e6b", "3:bcb23e6b"]
+who = "oracle"
+why = "alacritty 不支持模式 2027（按字素簇算宽度，terminal-unicode-core）：打开之后它仍然每个码点各占各的格。term-core 开着时一个簇占一个位置——ZWJ 序列与带肤色的 emoji 占 2 格、一对区域指示符占 2 格、VS16 把按文本呈现的 emoji 与键帽变成 2 格（在最后一列放不下时整个搬到下一行）。模式关着时（检查点 0，以及检查点 3 里最后一行）两边一致"

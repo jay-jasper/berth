@@ -198,6 +198,7 @@ impl TermEngine for Terminal {
             cursor_blink: s.cursor_blink,
             cursor_shape: s.cursor_shape,
             custom_tabs: !s.tabs.is_default(),
+            grapheme_clusters: s.graphemes,
         }
     }
 

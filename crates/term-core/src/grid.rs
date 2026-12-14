@@ -311,6 +311,22 @@ impl Grid {
         };
     }
 
+    /// 把 (x, y) 的窄格改成宽字符的头，(x + 1, y) 成为它的尾（调用方保证 x + 1 < cols）。
+    /// 右边那一格原来的内容被盖掉（是宽字符的话整个清掉）。已经是宽的就什么都不做。
+    pub fn widen(&mut self, x: u16, y: u16) {
+        if self.cell(x, y).width != CellWidth::Narrow {
+            return;
+        }
+        self.split_wide(x + 1, y);
+        let pen = self.cell(x, y).pen;
+        *self.cell_mut(x + 1, y) = Cell {
+            text: CellText::EMPTY,
+            pen,
+            width: CellWidth::WideTail,
+        };
+        self.cell_mut(x, y).width = CellWidth::WideHead;
+    }
+
     /// (x, y) 所属字素簇的起始列：宽字符尾部归到头部。
     fn cluster_x(&self, x: u16, y: u16) -> u16 {
         if self.cell(x, y).width == CellWidth::WideTail && x > 0 {

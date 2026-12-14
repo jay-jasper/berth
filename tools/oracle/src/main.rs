@@ -304,7 +304,11 @@ fn normalize(text: &str) -> String {
                         !m.starts_with("mok=")
                             && !matches!(
                                 *m,
-                                "mouse-enc=urxvt" | "reverse" | "blink" | "backarrow-bs"
+                                "mouse-enc=urxvt"
+                                    | "reverse"
+                                    | "blink"
+                                    | "backarrow-bs"
+                                    | "graphemes"
                             )
                     })
                     .collect();

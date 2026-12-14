@@ -1,0 +1,10 @@
+#! app: raw
+#! size: 80x24
+#! cmd: sh raw/graphemes.sh
+until-quiet 400
+send \r
+until-quiet 250
+send \r
+until-quiet 250
+send \r
+until-quiet 250

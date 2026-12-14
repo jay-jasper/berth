@@ -1,0 +1,103 @@
+# checkpoint 0 t=417ms 80x24 cursor=0,7
+|👨‍# 👧|family|
+|🇨🇳#🇸|flags|
+|☀️|#un vs16|
+|⌚︎#watch vs15|
+|👋# |skin tone|
+|1️⃣|#eycap|
+|é|#ombining|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=684ms 80x24 cursor=0,14 modes=graphemes
+|👨‍# 👧|family|
+|🇨🇳#🇸|flags|
+|☀️|#un vs16|
+|⌚︎#watch vs15|
+|👋# |skin tone|
+|1️⃣|#eycap|
+|é|#ombining|
+|👨‍👩‍👧#family|
+|🇨🇳# |flags|
+|☀️#sun vs16|
+|⌚︎#watch vs15|
+|👋🏽#skin tone|
+|1️⃣#keycap|
+|é|#ombining|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 2 t=964ms 80x24 cursor=0,22 modes=graphemes
+|👨‍# 👧|family|
+|🇨🇳#🇸|flags|
+|☀️|#un vs16|
+|⌚︎#watch vs15|
+|👋# |skin tone|
+|1️⃣|#eycap|
+|é|#ombining|
+|👨‍👩‍👧#family|
+|🇨🇳# |flags|
+|☀️#sun vs16|
+|⌚︎#watch vs15|
+|👋🏽#skin tone|
+|1️⃣#keycap|
+|é|#ombining|
+||
+||
+||
+||
+||
+||
+|☀️x|
+|👨‍  👩|split|
+||
+||
+
+# checkpoint 3 t=965ms 80x24 cursor=0,23
+|👨‍# 👧|family|
+|🇨🇳#🇸|flags|
+|☀️|#un vs16|
+|⌚︎#watch vs15|
+|👋# |skin tone|
+|1️⃣|#eycap|
+|é|#ombining|
+|👨‍👩‍👧#family|
+|🇨🇳# |flags|
+|☀️#sun vs16|
+|⌚︎#watch vs15|
+|👋🏽#skin tone|
+|1️⃣#keycap|
+|é|#ombining|
+||
+||
+||
+||
+||
+||
+|☀️x|
+|👨‍  👩|split|
+|👨‍👩|off again|
+||

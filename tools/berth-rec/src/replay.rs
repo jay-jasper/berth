@@ -54,6 +54,7 @@ pub fn mode_words(m: &Modes) -> Vec<String> {
         (m.backarrow_bs, "backarrow-bs"),
         (m.reverse_video, "reverse"),
         (m.cursor_blink, "blink"),
+        (m.grapheme_clusters, "graphemes"),
     ] {
         if on {
             out.push(word.to_string());
