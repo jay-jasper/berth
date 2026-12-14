@@ -44,9 +44,21 @@ fn repo_dir(repo: Option<String>) -> Result<String, Fail> {
     }
 }
 
-/// worktree 的写法：存在的路径按绝对路径给，否则原样（id 或分支名）。
-fn key(w: &str) -> String {
-    if std::path::Path::new(w).exists() {
+/// 看起来像路径（`.`、`..`、带分隔符、`~`）才当路径；`docs` 这样的光名字是 id 或分支名，
+/// 哪怕当前目录里恰好有个同名的文件或目录（审查 I2：否则会删错 worktree）。
+fn looks_like_path(w: &str) -> bool {
+    w == "."
+        || w == ".."
+        || w.starts_with("./")
+        || w.starts_with("../")
+        || w.starts_with('~')
+        || std::path::Path::new(w).is_absolute()
+        || (cfg!(windows) && (w.starts_with(".\\") || w.starts_with("..\\")))
+}
+
+/// worktree 的写法：路径按绝对路径给，否则原样（id 或分支名）。
+pub fn key(w: &str) -> String {
+    if looks_like_path(w) {
         absolute(w).unwrap_or_else(|_| w.to_string())
     } else {
         w.to_string()
@@ -66,8 +78,22 @@ pub fn list(paths: &Paths, repo: Option<String>) -> Result<Vec<WorktreeState>, F
 pub fn find(paths: &Paths, w: &str) -> Result<WorktreeState, Fail> {
     let all = list(paths, None)?;
     let k = key(w);
-    if let Some(x) = all.iter().find(|x| x.id == k || x.path == k) {
+    if let Some(x) = all.iter().find(|x| x.id == k) {
         return Ok(x.clone());
+    }
+    // 路径：它落在哪个 worktree 里（最长的那个）
+    if looks_like_path(w) {
+        let dir = std::path::Path::new(&k);
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        return all
+            .iter()
+            .filter(|x| dir.starts_with(&x.path))
+            .max_by_key(|x| x.path.len())
+            .cloned()
+            .ok_or_else(|| Fail {
+                code: exit::NOT_FOUND,
+                msg: format!("这个目录不在已知的 worktree 里：{w}"),
+            });
     }
     let by_branch: Vec<&WorktreeState> = all.iter().filter(|x| x.branch == k).collect();
     match by_branch.as_slice() {
@@ -99,8 +125,9 @@ fn to_json(w: &WorktreeState) -> serde_json::Value {
             "step": p.step, "done": p.done, "total": p.total, "error": p.error,
         })),
         "pending": w.pending.iter().map(|c| serde_json::json!({
-            "kind": c.kind, "text": c.text,
+            "kind": c.kind, "text": c.text, "hash": c.hash,
         })).collect::<Vec<_>>(),
+        "notes": w.notes,
     })
 }
 
@@ -126,7 +153,27 @@ fn line(w: &WorktreeState) -> String {
         Some(p) => s.push_str(&format!("  … {}", p.step)),
         None => {}
     }
+    for n in &w.notes {
+        s.push_str(&format!("\n    ! {n}"));
+    }
     s
+}
+
+/// 在终端上问一句；不是终端（脚本、管道）时要用 `--yes` 明说。
+fn confirm(prompt: &str) -> Result<bool, Fail> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Err(Fail::usage(
+            "不是在终端里运行：看过上面的命令后加 --yes 来批准",
+        ));
+    }
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| Fail::new(format!("读不到回答：{e}")))?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
 fn print_commands(r: &WorktreeReply) {
@@ -267,17 +314,55 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             }
             println!("{}", r.message);
         }
-        WorktreeCmd::Approve { repo, list, revoke } => {
+        WorktreeCmd::Approve {
+            repo,
+            list,
+            revoke,
+            yes,
+        } => {
+            let repo = repo_dir(repo)?;
+            if revoke {
+                let r = call(
+                    paths,
+                    Op::Approve(WorktreeApprove {
+                        repo,
+                        revoke: true,
+                        ..Default::default()
+                    }),
+                )?;
+                println!("{}", r.message);
+                return Ok(());
+            }
+            // 先列出来：批准的只能是用户看到的这几条（按哈希），之后文件再变也不会顺带批准。
+            let shown = call(
+                paths,
+                Op::Approve(WorktreeApprove {
+                    repo: repo.clone(),
+                    list: true,
+                    ..Default::default()
+                }),
+            )?;
+            println!("{}", shown.message);
+            print_commands(&shown);
+            if list || shown.commands.is_empty() {
+                return Ok(());
+            }
+            if !yes && !confirm("批准以上命令，让 Berth 以后可以运行它们？[y/N] ")?
+            {
+                return Err(Fail {
+                    code: exit::ERROR,
+                    msg: "没有批准".into(),
+                });
+            }
             let r = call(
                 paths,
                 Op::Approve(WorktreeApprove {
-                    repo: repo_dir(repo)?,
-                    list,
-                    revoke,
+                    repo,
+                    hashes: shown.commands.iter().map(|c| c.hash.clone()).collect(),
+                    ..Default::default()
                 }),
             )?;
             println!("{}", r.message);
-            print_commands(&r);
         }
     }
     Ok(())
@@ -323,4 +408,22 @@ pub fn repo(cmd: RepoCmd, paths: &Paths) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::looks_like_path;
+
+    #[test]
+    fn bare_names_are_not_paths() {
+        // 审查 I2：`docs` 是分支名，哪怕当前目录里有个 docs/。
+        for name in ["docs", "feat/x", "main", "a1b2:c3d4"] {
+            assert!(!looks_like_path(name), "{name}");
+        }
+        for path in [".", "..", "./docs", "../x", "~/src"] {
+            assert!(looks_like_path(path), "{path}");
+        }
+        #[cfg(unix)]
+        assert!(looks_like_path("/abs/path"));
+    }
 }

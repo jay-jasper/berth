@@ -24,39 +24,42 @@ fn rel_path(raw: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(raw).into_owned())
 }
 
-/// 匹配 `.worktreeinclude` 且被 git 忽略、未被跟踪的文件；没有 `.worktreeinclude` 时为空。
-pub fn include_plan(git: &Git, main: &Path) -> Result<IncludePlan, GitError> {
-    let list = main.join(".worktreeinclude");
+/// `dir` 里匹配 `list`（gitignore 语法的文件）且被 git 忽略、未被跟踪的文件（相对 `dir`，已排序）。
+fn candidates(git: &Git, list: &Path, dir: &Path) -> Result<Vec<PathBuf>, GitError> {
     if !list.is_file() {
-        return Ok(IncludePlan::default());
+        return Ok(Vec::new());
     }
-    // 未跟踪、且匹配 .worktreeinclude 的模式（-i 配 --exclude-from：列出「被这些模式排除」的）。
+    // 未跟踪、且匹配这些模式（-i 配 --exclude-from：列出「被这些模式排除」的）。
     let mut c = git.command();
-    c.current_dir(plain(main))
+    c.current_dir(plain(dir))
         .args(["-c", "core.fsmonitor=false", "ls-files", "-z", "-o", "-i"])
-        .arg(format!("--exclude-from={}", plain(&list).display()));
-    let candidates = run(c)?;
-    if candidates.is_empty() {
-        return Ok(IncludePlan::default());
+        .arg(format!("--exclude-from={}", plain(list).display()));
+    let found = run(c)?;
+    if found.is_empty() {
+        return Ok(Vec::new());
     }
     // 再要求被仓库自己的规则忽略。
     let mut c = git.command();
-    c.current_dir(plain(main))
+    c.current_dir(plain(dir))
         .args(["check-ignore", "--stdin", "-z", "--no-index"]);
-    let ignored = match run_stdin(c, &candidates) {
+    let ignored = match run_stdin(c, &found) {
         Ok(out) => out,
         // 退出码 1：一个都没被忽略
         Err(GitError::Failed { code: Some(1), .. }) => Vec::new(),
         Err(e) => return Err(e),
     };
-    let mut plan = IncludePlan::default();
     let mut names: Vec<&[u8]> = ignored
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
         .collect();
     names.sort();
-    for raw in names {
-        let rel = rel_path(raw);
+    Ok(names.into_iter().map(rel_path).collect())
+}
+
+/// 匹配 `.worktreeinclude` 且被 git 忽略、未被跟踪的文件；没有 `.worktreeinclude` 时为空。
+pub fn include_plan(git: &Git, main: &Path) -> Result<IncludePlan, GitError> {
+    let mut plan = IncludePlan::default();
+    for rel in candidates(git, &main.join(".worktreeinclude"), main)? {
         let size = std::fs::symlink_metadata(main.join(&rel)).map_or(0, |m| m.len());
         if plan.files.len() >= INCLUDE_MAX_ENTRIES || plan.bytes + size > INCLUDE_MAX_BYTES {
             plan.truncated = true;
@@ -66,6 +69,37 @@ pub fn include_plan(git: &Git, main: &Path) -> Result<IncludePlan, GitError> {
         plan.files.push(rel);
     }
     Ok(plan)
+}
+
+fn same_content(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    ma.len() == mb.len() && matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y)
+}
+
+/// worktree `wt` 里、`.worktreeinclude`（主 checkout 的那份）管着的本地文件中，主 checkout 里没有、
+/// 或内容不一样的（最多 `limit` 个）。这些文件被 git 忽略，`git worktree remove` 会不声不响地删掉
+/// 它们——删除前要让用户知道（S3c 审查 I4）。
+pub fn changed_local_files(
+    git: &Git,
+    main: &Path,
+    wt: &Path,
+    limit: usize,
+) -> Result<Vec<String>, GitError> {
+    let mut out = Vec::new();
+    for rel in candidates(git, &main.join(".worktreeinclude"), wt)?
+        .into_iter()
+        .take(INCLUDE_MAX_ENTRIES)
+    {
+        if !same_content(&wt.join(&rel), &main.join(&rel)) {
+            out.push(rel.display().to_string());
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// 照计划复制到 `dst`（新 worktree 的根）；已存在的不覆盖。每复制一个调用一次 `progress(已处理数)`。
@@ -99,8 +133,13 @@ pub fn copy_included(
                 copied.push(rel.clone());
             }
         } else if meta.is_file() {
+            // 先写到旁边的临时文件再改名：复制到一半被打断，不会留下一个残缺的文件让下次以为复制过了。
+            let mut tmp = to.clone().into_os_string();
+            tmp.push(".berth-copying");
+            let tmp = PathBuf::from(tmp);
             // `fs::copy` 也复制权限位
-            std::fs::copy(&from, &to)?;
+            std::fs::copy(&from, &tmp)?;
+            std::fs::rename(&tmp, &to)?;
             copied.push(rel.clone());
         }
         progress(i + 1);

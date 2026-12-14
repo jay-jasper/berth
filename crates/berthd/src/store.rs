@@ -44,9 +44,19 @@ impl Store {
                  by_berth INTEGER NOT NULL,
                  created_ms INTEGER NOT NULL,
                  stage TEXT NOT NULL,
+                 no_setup INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (repo, path)
              );",
         )?;
+        // 早先建的 worktrees 表没有 no_setup 列：补上。
+        let has_no_setup = conn
+            .prepare("SELECT 1 FROM pragma_table_info('worktrees') WHERE name = 'no_setup'")?
+            .exists([])?;
+        if !has_no_setup {
+            conn.execute_batch(
+                "ALTER TABLE worktrees ADD COLUMN no_setup INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         let version: Option<String> = conn
             .query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
@@ -149,7 +159,8 @@ impl Store {
 
     pub fn worktree_meta(&self) -> Result<Vec<(String, String, WorktreeMeta)>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT repo, path, status, comment, by_berth, created_ms, stage FROM worktrees",
+            "SELECT repo, path, status, comment, by_berth, created_ms, stage, no_setup
+             FROM worktrees",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
@@ -161,6 +172,7 @@ impl Store {
                     by_berth: r.get::<_, i64>(4)? != 0,
                     created_ms: r.get::<_, i64>(5)? as u64,
                     stage: r.get(6)?,
+                    no_setup: r.get::<_, i64>(7)? != 0,
                 },
             ))
         })?;
@@ -174,12 +186,13 @@ impl Store {
         m: &WorktreeMeta,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO worktrees (repo, path, status, comment, by_berth, created_ms, stage)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO worktrees
+               (repo, path, status, comment, by_berth, created_ms, stage, no_setup)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(repo, path) DO UPDATE SET
                status = excluded.status, comment = excluded.comment,
                by_berth = excluded.by_berth, created_ms = excluded.created_ms,
-               stage = excluded.stage",
+               stage = excluded.stage, no_setup = excluded.no_setup",
             params![
                 repo,
                 path,
@@ -187,7 +200,8 @@ impl Store {
                 m.comment,
                 i64::from(m.by_berth),
                 m.created_ms as i64,
-                m.stage
+                m.stage,
+                i64::from(m.no_setup)
             ],
         )?;
         Ok(())
@@ -212,4 +226,6 @@ pub struct WorktreeMeta {
     pub created_ms: u64,
     /// 新建进行到哪一步（`copy` / `approve` / `setup`）；空 = 没有在新建。daemon 重启后据此标「被打断」。
     pub stage: String,
+    /// 新建时要求不运行 setup（重试时仍然有效）。
+    pub no_setup: bool,
 }

@@ -173,6 +173,7 @@ Request.14.5 3 len
 Request.14.6 1 len
 Request.14.6 2 varint
 Request.14.6 3 varint
+Request.14.6 4 len
 Request.14.7 1 len
 Request.14.8 1 len
 Response 1 varint
@@ -253,6 +254,7 @@ Response.15 6 len
 Response.15.2 1 len
 Response.15.2 10 len
 Response.15.2 11 len
+Response.15.2 12 len
 Response.15.2 2 len
 Response.15.2 3 len
 Response.15.2 4 len
@@ -271,6 +273,7 @@ Response.15.2.11 3 len
 Response.15.3 1 len
 Response.15.3 10 len
 Response.15.3 11 len
+Response.15.3 12 len
 Response.15.3 2 len
 Response.15.3 3 len
 Response.15.3 4 len
@@ -406,6 +409,7 @@ Snapshot.6 3 len
 Snapshot.7 1 len
 Snapshot.7 10 len
 Snapshot.7 11 len
+Snapshot.7 12 len
 Snapshot.7 2 len
 Snapshot.7 3 len
 Snapshot.7 4 len
@@ -450,6 +454,7 @@ StatePatch.2.10 1 len
 StatePatch.2.11 1 len
 StatePatch.2.11 10 len
 StatePatch.2.11 11 len
+StatePatch.2.11 12 len
 StatePatch.2.11 2 len
 StatePatch.2.11 3 len
 StatePatch.2.11 4 len

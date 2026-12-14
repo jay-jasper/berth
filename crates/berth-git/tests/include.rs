@@ -129,3 +129,27 @@ fn capture_is_configurable() {
     assert!(un.contains(&("cert.p12".into(), Reason::Secret)), "{un:?}");
     assert!(un.contains(&("big.txt".into(), Reason::TooLarge)), "{un:?}");
 }
+
+#[test]
+fn changed_local_files_are_reported() {
+    // 审查 I4：worktree 里改过的、新加的本地文件（被忽略的）删除前要能列出来。
+    let root = main_with_ignored("inc5");
+    let g = isolated();
+    write(&root, ".worktreeinclude", ".env*\n*.local\n");
+    write(&root, ".gitignore", ".env*\n*.local\nbuild/\n");
+    let dst = default_worktree_path(&root, "l");
+    add_worktree(&g, &root, &dst, "l", "main").unwrap();
+    let plan = include_plan(&g, &root).unwrap();
+    copy_included(&root, &dst, &plan, &mut |_| {}).unwrap();
+    // 原样复制过来的：没有变化
+    assert!(changed_local_files(&g, &root, &dst, 20).unwrap().is_empty());
+    write(&dst, ".env", "SECRET=changed\n");
+    write(&dst, ".env.local", "new\n");
+    // 不归 .worktreeinclude 管的被忽略文件（构建产物）不算
+    write(&dst, "build/out.bin", "x\n");
+    let changed = changed_local_files(&g, &root, &dst, 20).unwrap();
+    assert_eq!(changed, [".env", ".env.local"], "{changed:?}");
+    assert_eq!(changed_local_files(&g, &root, &dst, 1).unwrap().len(), 1);
+    // 没有残留的临时文件
+    assert!(!dst.join(".env.berth-copying").exists());
+}

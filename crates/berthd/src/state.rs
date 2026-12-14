@@ -96,7 +96,7 @@ impl PaneRec {
 pub enum WtOp {
     Repo(RepoState),
     RemoveRepo(String),
-    Worktree(WorktreeState),
+    Worktree(Box<WorktreeState>),
     RemoveWorktree(String),
 }
 
@@ -309,9 +309,9 @@ impl State {
                     }
                 }
                 WtOp::Worktree(w) => {
-                    if self.worktrees.get(&w.id) != Some(&w) {
-                        self.worktrees.insert(w.id.clone(), w.clone());
-                        out.push(state_op::Op::UpsertWorktree(w));
+                    if self.worktrees.get(&w.id) != Some(&*w) {
+                        self.worktrees.insert(w.id.clone(), (*w).clone());
+                        out.push(state_op::Op::UpsertWorktree(*w));
                     }
                 }
                 WtOp::RemoveWorktree(id) => {

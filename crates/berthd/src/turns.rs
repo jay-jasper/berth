@@ -149,11 +149,9 @@ impl Engine {
         self.captures.insert(repo_id.to_string(), c);
     }
 
-    /// 一个 worktree 要被删除了（S3c）：清掉影子仓库里属于它的东西与它的批注存储。
-    pub(crate) fn forget_worktree(&mut self, root: &Path) {
-        let Ok(s) = self.shadow(root) else {
-            return;
-        };
+    /// 一个 worktree 已经被删除了（S3c）：清掉影子仓库里属于它的东西与它的批注存储。
+    /// `s` 要在删除之前取（目录没了就定位不到了），删除成功之后才调用这里（审查 I3）。
+    pub(crate) fn forget_shadow(&mut self, s: &Shadow) {
         let wt = s.worktree().clone();
         s.forget_tree();
         self.opened.remove(&wt.root);

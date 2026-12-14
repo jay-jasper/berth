@@ -473,15 +473,7 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                     title: String::new(),
                     // daemon 按 id / 路径 / 分支名找，并以它的路径为 cwd。
                     worktree: worktree
-                        .map(|w| {
-                            if std::path::Path::new(&w).exists() {
-                                std::path::absolute(&w)
-                                    .map(|p| p.display().to_string())
-                                    .unwrap_or(w)
-                            } else {
-                                w
-                            }
-                        })
+                        .map(|w| crate::worktree::key(&w))
                         .unwrap_or_default(),
                     argv: cmd,
                     cwd: cwd.to_string_lossy().into_owned(),

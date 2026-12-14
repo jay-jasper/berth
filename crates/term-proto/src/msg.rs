@@ -1440,6 +1440,9 @@ pub struct WorktreeState {
     /// 等用户批准的仓库命令。
     #[prost(message, repeated, tag = "11")]
     pub pending: Vec<RepoCommand>,
+    /// 新建时要告诉用户的事（本地文件只复制了一部分、共享目录没链接上）。
+    #[prost(string, repeated, tag = "12")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1510,6 +1513,9 @@ pub struct WorktreeApprove {
     /// 撤销这个仓库的全部批准。
     #[prost(bool, tag = "3")]
     pub revoke: bool,
+    /// 要批准的命令的哈希（用户看过的那几条）：只批准它们，且只在它们现在仍然等批准时。
+    #[prost(string, repeated, tag = "4")]
+    pub hashes: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
