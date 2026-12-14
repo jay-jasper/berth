@@ -56,6 +56,8 @@ pub struct Shadow {
     pub(crate) dir: PathBuf,
     /// 从用户仓库本地配置读到的换行设置（`core.autocrlf`、`core.eol`）。
     eol: Vec<(String, String)>,
+    /// 捕获的配置（`berth.toml` 的 `[capture]`，S3c）。
+    pub(crate) capture: crate::snapshot::Capture,
 }
 
 #[cfg(unix)]
@@ -97,6 +99,7 @@ impl Shadow {
             wt: wt.clone(),
             dir,
             eol: Vec::new(),
+            capture: crate::snapshot::Capture::default(),
         };
         // 只导入换行规范化的两项（规格 5.2）：过滤器之类不导入。
         for key in ["core.autocrlf", "core.eol"] {

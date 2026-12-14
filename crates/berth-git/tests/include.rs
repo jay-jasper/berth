@@ -1,0 +1,128 @@
+//! S3c：.worktreeinclude、共享目录。
+
+mod common;
+use common::*;
+
+use std::path::PathBuf;
+
+use berth_git::*;
+
+fn main_with_ignored(name: &str) -> PathBuf {
+    let root = repo(name);
+    write(
+        &root,
+        ".gitignore",
+        ".env\n*.local\nbuild/\n.cache/\nnot-included.txt\n",
+    );
+    write(&root, "tracked.local", "tracked\n");
+    git(&root, &["add", "-f", ".gitignore", "tracked.local"]);
+    git(&root, &["commit", "-q", "-m", "ignore"]);
+    write(&root, ".env", "SECRET=1\n");
+    write(&root, "dev.local", "d\n");
+    write(&root, "build/out.bin", "b\n");
+    write(&root, "not-included.txt", "n\n");
+    write(&root, "untracked-not-ignored.local2", "u\n");
+    root
+}
+
+#[test]
+fn only_ignored_and_matching_files_are_planned() {
+    let root = main_with_ignored("inc1");
+    let g = isolated();
+    assert_eq!(
+        include_plan(&g, &root).unwrap(),
+        IncludePlan::default(),
+        "no list file"
+    );
+    write(&root, ".worktreeinclude", ".env\n*.local\n*.local2\n");
+    let plan = include_plan(&g, &root).unwrap();
+    let files: Vec<String> = plan.files.iter().map(|p| p.display().to_string()).collect();
+    // .env 与 dev.local：被忽略且匹配；tracked.local 已跟踪；*.local2 没被忽略；build/ 不匹配
+    assert_eq!(files, [".env", "dev.local"], "{files:?}");
+    assert!(!plan.truncated);
+    assert_eq!(plan.bytes, 9 + 2);
+}
+
+#[test]
+fn negation_and_star() {
+    let root = main_with_ignored("inc2");
+    let g = isolated();
+    // 否定模式：顶层的文件可以被排除掉
+    write(&root, ".worktreeinclude", "*\n!*.txt\n!*.bin\n");
+    let plan = include_plan(&g, &root).unwrap();
+    let files: Vec<String> = plan.files.iter().map(|p| p.display().to_string()).collect();
+    assert!(files.contains(&".env".to_string()));
+    assert!(files.contains(&"dev.local".to_string()));
+    assert!(!files.contains(&"not-included.txt".to_string()), "{files:?}");
+    // 目录整个被 `*` 匹配时，里面的文件不能再被否定模式找回（gitignore 的规则）
+    assert!(files.contains(&"build/out.bin".to_string()), "{files:?}");
+    assert!(
+        !files
+            .iter()
+            .any(|f| f == "tracked.local" || f.ends_with(".local2"))
+    );
+}
+
+#[test]
+fn copy_does_not_overwrite() {
+    let root = main_with_ignored("inc3");
+    let g = isolated();
+    write(&root, ".worktreeinclude", ".env\n*.local\n");
+    let dst = default_worktree_path(&root, "c");
+    add_worktree(&g, &root, &dst, "c", "main").unwrap();
+    write(&dst, "dev.local", "mine\n");
+    let plan = include_plan(&g, &root).unwrap();
+    let mut seen = 0;
+    let copied = copy_included(&root, &dst, &plan, &mut |n| seen = n).unwrap();
+    assert_eq!(seen, 2);
+    assert_eq!(copied, [PathBuf::from(".env")]);
+    assert_eq!(
+        std::fs::read_to_string(dst.join(".env")).unwrap(),
+        "SECRET=1\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dst.join("dev.local")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[test]
+fn shared_dirs_are_linked_only_when_ignored() {
+    let root = main_with_ignored("inc4");
+    let g = isolated();
+    write(&root, ".cache/model.bin", "m\n");
+    write(&root, "src/lib.rs", "x\n");
+    let dst = default_worktree_path(&root, "s");
+    add_worktree(&g, &root, &dst, "s", "main").unwrap();
+    assert!(link_shared(&g, &root, &dst, "missing").is_err());
+    assert!(link_shared(&g, &root, &dst, "src").is_err(), "not ignored");
+    assert!(link_shared(&g, &root, &dst, "../x").is_err());
+    link_shared(&g, &root, &dst, ".cache").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dst.join(".cache/model.bin")).unwrap(),
+        "m\n"
+    );
+    assert!(
+        link_shared(&g, &root, &dst, ".cache").is_err(),
+        "already there"
+    );
+}
+
+#[test]
+fn capture_is_configurable() {
+    let root = repo("cap1");
+    write(&root, "cert.p12", "secret\n");
+    write(&root, "big.txt", &"x".repeat(2000));
+    let s = shadow(&root).with_capture(Capture {
+        extra_secret_patterns: vec!["*.P12".into()],
+        max_file: 1000,
+    });
+    let snap = s.snapshot("t").unwrap();
+    let un: Vec<(String, Reason)> = snap
+        .uncaptured
+        .iter()
+        .map(|u| (u.path.clone(), u.reason))
+        .collect();
+    assert!(un.contains(&("cert.p12".into(), Reason::Secret)), "{un:?}");
+    assert!(un.contains(&("big.txt".into(), Reason::TooLarge)), "{un:?}");
+}
