@@ -1030,9 +1030,18 @@ impl Perform for Screen {
         }
     }
 
-    // DCS 的查询（DECRQSS、XTGETTCAP）在计划 3；APC（终端图片）在 S4c。
-    fn dcs_dispatch(&mut self, _: &Params, _: Option<u8>, _: &[u8], _: u8, _: &[u8]) {}
+    fn dcs_dispatch(
+        &mut self,
+        params: &Params,
+        private: Option<u8>,
+        intermediates: &[u8],
+        action: u8,
+        data: &[u8],
+    ) {
+        self.dcs_request(params, private, intermediates, action, data);
+    }
 
+    // APC（终端图片）在 S4c。
     fn apc_dispatch(&mut self, _: &[u8]) {}
 
     fn osc_dispatch(&mut self, data: &[u8]) {
