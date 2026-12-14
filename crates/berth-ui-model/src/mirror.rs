@@ -8,10 +8,12 @@
 //! 不会变成一串订阅）。断线时 `reset` 只作废流、保留上一幅画面（`is_stale`），窗口可以继续
 //! 显示它直到新快照到来。
 
-use term_core::{CellWidth, Color, RenderCell, RenderGrid};
+use std::collections::HashMap;
+
+use term_core::{CellStyle, CellWidth, Color, CursorShape, RenderCell, RenderGrid, Underline};
 use term_proto::msg::{
-    GridSize, RowPatch, ScreenColor, ScreenCursor, ScreenDelta, ScreenSnapshot, delta_op,
-    screen_color,
+    self, GridSize, LinkDef, RowPatch, ScreenColor, ScreenCursor, ScreenDelta, ScreenSnapshot,
+    ScreenStyle, delta_op, screen_color,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,12 @@ pub struct ScreenMirror {
     synced: bool,
     /// 已经要过快照、还没到。
     requested: bool,
+    /// 光标的形状与闪不闪（不在 `RenderGrid` 里）。
+    cursor_shape: CursorShape,
+    cursor_blink: bool,
+    reverse_video: bool,
+    /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
+    links: HashMap<u16, (String, String)>,
 }
 
 impl ScreenMirror {
@@ -41,6 +49,21 @@ impl ScreenMirror {
     /// 最近一幅画面；从来没有收到过快照时为 None。
     pub fn grid(&self) -> Option<&RenderGrid> {
         self.grid.as_ref()
+    }
+
+    /// 光标的形状，以及闪不闪。
+    pub fn cursor_style(&self) -> (CursorShape, bool) {
+        (self.cursor_shape, self.cursor_blink)
+    }
+
+    /// 整屏反显（`?5`）：默认的前景与背景对调着画。
+    pub fn reverse_video(&self) -> bool {
+        self.reverse_video
+    }
+
+    /// 单元格的链接编号（`RenderCell::link`）对应的地址；0 与不认识的编号没有。
+    pub fn link(&self, id: u16) -> Option<&str> {
+        self.links.get(&id).map(|(uri, _)| uri.as_str())
     }
 
     /// 有画面，但它属于已经作废的流（断线后、新快照到来之前）。
@@ -71,6 +94,11 @@ impl ScreenMirror {
             write_row(&mut grid, row);
         }
         grid.cursor = cursor(&grid, s.cursor.as_ref());
+        // 快照是完整的：链接表整个换掉。
+        self.links.clear();
+        self.learn_links(&s.links);
+        self.note_cursor(s.cursor.as_ref());
+        self.reverse_video = s.reverse_video;
         self.grid = Some(grid);
         self.seq = s.seq;
         self.synced = true;
@@ -86,13 +114,21 @@ impl ScreenMirror {
                 .as_ref()
                 .is_some_and(|g| dims(d.size.as_ref()) == (g.cols, g.rows))
             && d.ops.iter().all(|op| op.op.is_some());
-        let Some(grid) = self.grid.as_mut().filter(|_| fits) else {
+        if !fits || self.grid.is_none() {
             if self.requested {
                 return Applied::Ignored;
             }
             self.requested = true;
             return Applied::NeedSnapshot;
-        };
+        }
+        self.learn_links(&d.links);
+        self.reverse_video = d.reverse_video;
+        for op in &d.ops {
+            if let Some(delta_op::Op::Cursor(c)) = &op.op {
+                self.note_cursor(Some(c));
+            }
+        }
+        let grid = self.grid.as_mut().expect("checked above");
         for op in &d.ops {
             match &op.op {
                 Some(delta_op::Op::Rows(r)) => {
@@ -106,6 +142,59 @@ impl ScreenMirror {
         }
         self.seq = d.seq;
         Applied::Ok
+    }
+}
+
+impl ScreenMirror {
+    fn learn_links(&mut self, links: &[LinkDef]) {
+        for link in links {
+            if let Ok(id) = u16::try_from(link.id) {
+                self.links.insert(id, (link.uri.clone(), link.name.clone()));
+            }
+        }
+    }
+
+    fn note_cursor(&mut self, cursor: Option<&ScreenCursor>) {
+        let Some(c) = cursor else { return };
+        self.cursor_shape = match msg::CursorShape::try_from(c.shape) {
+            Ok(msg::CursorShape::Underline) => CursorShape::Underline,
+            Ok(msg::CursorShape::Bar) => CursorShape::Bar,
+            _ => CursorShape::Block,
+        };
+        self.cursor_blink = c.blink;
+    }
+}
+
+/// 协议里的样式 → 单元格的样式。缺省的字段就是「没有这个属性」。
+fn style_of(style: Option<&ScreenStyle>, link: u32) -> CellStyle {
+    let link = u16::try_from(link).unwrap_or(0);
+    let Some(s) = style else {
+        return CellStyle {
+            link,
+            ..CellStyle::default()
+        };
+    };
+    CellStyle {
+        fg: color(s.fg.as_ref()),
+        bg: color(s.bg.as_ref()),
+        underline_color: color(s.underline_color.as_ref()),
+        bold: s.bold,
+        faint: s.faint,
+        italic: s.italic,
+        blink: s.blink,
+        inverse: s.inverse,
+        hidden: s.hidden,
+        strike: s.strike,
+        overline: s.overline,
+        underline: match s.underline {
+            1 => Underline::Single,
+            2 => Underline::Double,
+            3 => Underline::Curly,
+            4 => Underline::Dotted,
+            5 => Underline::Dashed,
+            _ => Underline::None,
+        },
+        link,
     }
 }
 
@@ -149,10 +238,8 @@ fn write_row(grid: &mut RenderGrid, row: &RowPatch) {
     let base = usize::from(y) * cols;
     grid.cells[base..base + cols].fill(blank());
     for run in &row.runs {
-        let style = run.style.clone().unwrap_or_default();
-        let (fg, bg) = (color(style.fg.as_ref()), color(style.bg.as_ref()));
-        let cell =
-            |text: &str, width| RenderCell::new(text, fg, bg, style.bold, style.inverse, width);
+        let style = style_of(run.style.as_ref(), run.link);
+        let cell = |text: &str, width| RenderCell::styled(text, &style, width);
         let mut x = run.x as usize;
         if run.clusters.is_empty() {
             let mut buf = [0u8; 4];

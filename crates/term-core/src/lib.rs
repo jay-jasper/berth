@@ -20,8 +20,8 @@ pub mod terminal;
 pub mod width;
 
 pub use engine::{
-    ClipboardSelection, CursorShape, MarkKind, Modes, MouseEncoding, MouseTracking, RenderCell,
-    RenderGrid, ScreenDelta, TermEngine, TermEvent,
+    CellStyle, ClipboardSelection, CursorShape, MarkKind, Modes, MouseEncoding, MouseTracking,
+    RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent,
 };
 pub use grid::{CellWidth, Color, Underline};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};

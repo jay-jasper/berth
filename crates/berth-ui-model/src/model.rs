@@ -687,6 +687,8 @@ impl AppModel {
                 pane: id.into(),
                 cols: u32::from(win.cols),
                 rows: u32::from(win.rows),
+                // 单元格的像素大小：窗口层接线时填（S4a 计划 4 的 Task 7）。
+                ..Default::default()
             })));
         }
     }

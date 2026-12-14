@@ -1,50 +1,42 @@
 //! 屏幕同步的编码（docs/08 第 3.4 节的 S1b 子集）：把终端内核的一行编码成 `RowPatch`，按订阅
 //! 比较出变化的行。daemon 用它发，客户端的镜像与测试用它对照。纯逻辑。
 
-use term_core::{CellWidth, Color, RenderCell, TermEngine, Terminal};
-
-use crate::msg::{
-    Cluster, CursorShape, DeltaOp, GridSize, RowPatch, RowsOp, Run, ScreenColor, ScreenCursor,
-    ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+use term_core::{
+    CellStyle, CellWidth, Color, CursorShape as Shape, RenderCell, TermEngine, Terminal, Underline,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct StyleKey {
-    fg: Color,
-    bg: Color,
-    bold: bool,
-    inverse: bool,
-}
+use crate::msg::{
+    Cluster, CursorShape, DeltaOp, GridSize, LinkDef, RowPatch, RowsOp, Run, ScreenColor,
+    ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+};
 
-impl StyleKey {
-    const DEFAULT: StyleKey = StyleKey {
-        fg: Color::Default,
-        bg: Color::Default,
-        bold: false,
-        inverse: false,
-    };
-
-    fn of(c: &RenderCell) -> StyleKey {
-        StyleKey {
-            fg: c.fg(),
-            bg: c.bg(),
-            bold: c.bold(),
-            inverse: c.inverse(),
-        }
+/// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
+fn style_to_proto(style: &CellStyle) -> Option<ScreenStyle> {
+    let visual = CellStyle { link: 0, ..*style };
+    if visual == CellStyle::default() {
+        return None;
     }
-
-    /// 默认样式不写（`style` 缺省、`style_id` 为 0 即默认）。
-    fn to_proto(self) -> Option<ScreenStyle> {
-        if self == StyleKey::DEFAULT {
-            return None;
-        }
-        Some(ScreenStyle {
-            fg: color(self.fg),
-            bg: color(self.bg),
-            bold: self.bold,
-            inverse: self.inverse,
-        })
-    }
+    Some(ScreenStyle {
+        fg: color(style.fg),
+        bg: color(style.bg),
+        bold: style.bold,
+        inverse: style.inverse,
+        faint: style.faint,
+        italic: style.italic,
+        blink: style.blink,
+        hidden: style.hidden,
+        strike: style.strike,
+        overline: style.overline,
+        underline: match style.underline {
+            Underline::None => 0,
+            Underline::Single => 1,
+            Underline::Double => 2,
+            Underline::Curly => 3,
+            Underline::Dotted => 4,
+            Underline::Dashed => 5,
+        },
+        underline_color: color(style.underline_color),
+    })
 }
 
 fn color(c: Color) -> Option<ScreenColor> {
@@ -59,7 +51,7 @@ fn color(c: Color) -> Option<ScreenColor> {
 }
 
 fn is_blank(c: &RenderCell) -> bool {
-    matches!(c.text(), "" | " ") && StyleKey::of(c) == StyleKey::DEFAULT
+    matches!(c.text(), "" | " ") && c.style() == CellStyle::default()
 }
 
 /// 把一行格编码成整行替换：相邻同样式的格合成一个 run，空白格写成空格，行尾默认样式的
@@ -70,7 +62,7 @@ pub fn encode_row(y: u16, cells: &[RenderCell]) -> RowPatch {
         .rposition(|c| !is_blank(c))
         .map_or(0, |i| i + 1);
     let mut runs: Vec<Run> = Vec::new();
-    let mut current: Option<(StyleKey, Run, bool)> = None; // (样式, run, 需要 clusters)
+    let mut current: Option<(CellStyle, Run, bool)> = None; // (样式, run, 需要 clusters)
     for (x, cell) in cells[..end].iter().enumerate() {
         if cell.width() == CellWidth::WideTail {
             continue;
@@ -84,14 +76,15 @@ pub fn encode_row(y: u16, cells: &[RenderCell]) -> RowPatch {
         } else {
             1
         };
-        let style = StyleKey::of(cell);
+        let style = cell.style();
         if current.as_ref().is_none_or(|(s, _, _)| *s != style) {
             if let Some((_, run, complex)) = current.take() {
                 runs.push(finish(run, complex));
             }
             let run = Run {
                 x: x as u32,
-                style: style.to_proto(),
+                style: style_to_proto(&style),
+                link: u32::from(style.link),
                 ..Default::default()
             };
             current = Some((style, run, false));
@@ -124,15 +117,42 @@ fn finish(mut run: Run, complex: bool) -> Run {
     run
 }
 
-/// 光标位置与可见性。term-core 还不跟踪光标形状（DECSCUSR），恒为方块。
+/// 光标的位置、可见性、形状与闪不闪。
 pub fn cursor_of(term: &Terminal) -> ScreenCursor {
     let (x, y) = term.cursor();
+    let modes = term.modes();
     ScreenCursor {
         x: u32::from(x),
         y: u32::from(y),
-        shape: CursorShape::Block as i32,
-        visible: !term.modes().cursor_hidden,
+        shape: match modes.cursor_shape {
+            Shape::Block => CursorShape::Block,
+            Shape::Underline => CursorShape::Underline,
+            Shape::Bar => CursorShape::Bar,
+        } as i32,
+        visible: !modes.cursor_hidden,
+        blink: modes.cursor_blink,
     }
+}
+
+/// 这些行里用到的超链接（每个只列一次，按编号排序）。
+fn links_of(term: &Terminal, rows: &[RowPatch]) -> Vec<LinkDef> {
+    let mut ids: Vec<u32> = rows
+        .iter()
+        .flat_map(|row| row.runs.iter().map(|run| run.link))
+        .filter(|id| *id != 0)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .filter_map(|id| {
+            let link = term.link(u16::try_from(id).ok()?)?;
+            Some(LinkDef {
+                id,
+                uri: link.uri.to_string(),
+                name: link.id.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// 一个订阅（客户端 × pane）记住的状态：下一帧的 seq、上次发出去的屏幕。
@@ -145,6 +165,7 @@ pub struct Subscription {
     rows: Vec<RowPatch>,
     cursor: Option<ScreenCursor>,
     size: Option<(u16, u16)>,
+    reverse_video: bool,
     need_snapshot: bool,
 }
 
@@ -162,6 +183,7 @@ impl Subscription {
             rows: Vec::new(),
             cursor: None,
             size: None,
+            reverse_video: false,
             need_snapshot: true,
         }
     }
@@ -189,6 +211,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
         })
         .collect();
     let cursor = cursor_of(term);
+    let reverse_video = term.modes().reverse_video;
     let size = Some(GridSize {
         cols: u32::from(cols),
         rows: u32::from(rows),
@@ -198,8 +221,10 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             pane: pane.to_string(),
             seq: sub.seq,
             size,
+            links: links_of(term, &current),
             rows: current.clone(),
             cursor: Some(cursor.clone()),
+            reverse_video,
         })
     } else {
         let changed: Vec<RowPatch> = current
@@ -208,6 +233,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             .filter(|(now, before)| now != before)
             .map(|(now, _)| now.clone())
             .collect();
+        let links = links_of(term, &changed);
         let mut ops = Vec::new();
         if !changed.is_empty() {
             ops.push(DeltaOp {
@@ -219,19 +245,22 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
                 op: Some(delta_op::Op::Cursor(cursor.clone())),
             });
         }
-        if ops.is_empty() {
+        if ops.is_empty() && sub.reverse_video == reverse_video {
             return None;
         }
         Update::Delta(ScreenDelta {
             pane: pane.to_string(),
             seq: sub.seq,
             size,
+            links,
             ops,
+            reverse_video,
         })
     };
     sub.seq += 1;
     sub.rows = current;
     sub.cursor = Some(cursor);
+    sub.reverse_video = reverse_video;
     sub.size = Some((cols, rows));
     sub.need_snapshot = false;
     Some(update)

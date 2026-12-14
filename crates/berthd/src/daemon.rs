@@ -290,7 +290,9 @@ fn rejected(cmd_id: u64, reason: Reason, message: impl Into<String>, epoch: u64)
     })
 }
 
+/// 协议里的按键 → 内核的按键事件。不认识的键、非法的码点：没有（这次按键丢掉）。
 fn to_term_key(k: &KeyInput) -> Option<KeyEvent> {
+    use term_core::keys::{KeyKind, ModifierKey};
     let key = match NamedKey::try_from(k.key).ok()? {
         NamedKey::Char => Key::Char(char::from_u32(k.ch)?),
         NamedKey::Enter => Key::Enter,
@@ -308,16 +310,104 @@ fn to_term_key(k: &KeyInput) -> Option<KeyEvent> {
         NamedKey::Insert => Key::Insert,
         NamedKey::Delete => Key::Delete,
         NamedKey::F => Key::F(u8::try_from(k.f).ok()?),
+        NamedKey::KpDigit => Key::KpDigit(u8::try_from(k.f).ok().filter(|n| *n <= 9)?),
+        NamedKey::KpDecimal => Key::KpDecimal,
+        NamedKey::KpDivide => Key::KpDivide,
+        NamedKey::KpMultiply => Key::KpMultiply,
+        NamedKey::KpSubtract => Key::KpSubtract,
+        NamedKey::KpAdd => Key::KpAdd,
+        NamedKey::KpEnter => Key::KpEnter,
+        NamedKey::KpEqual => Key::KpEqual,
+        NamedKey::KpSeparator => Key::KpSeparator,
+        NamedKey::KpBegin => Key::KpBegin,
+        NamedKey::CapsLock => Key::CapsLock,
+        NamedKey::ScrollLock => Key::ScrollLock,
+        NamedKey::NumLock => Key::NumLock,
+        NamedKey::PrintScreen => Key::PrintScreen,
+        NamedKey::Pause => Key::Pause,
+        NamedKey::Menu => Key::Menu,
+        NamedKey::Modifier => Key::Modifier(match k.f {
+            0 => ModifierKey::LeftShift,
+            1 => ModifierKey::LeftControl,
+            2 => ModifierKey::LeftAlt,
+            3 => ModifierKey::LeftSuper,
+            4 => ModifierKey::LeftHyper,
+            5 => ModifierKey::LeftMeta,
+            6 => ModifierKey::RightShift,
+            7 => ModifierKey::RightControl,
+            8 => ModifierKey::RightAlt,
+            9 => ModifierKey::RightSuper,
+            10 => ModifierKey::RightHyper,
+            11 => ModifierKey::RightMeta,
+            12 => ModifierKey::IsoLevel3Shift,
+            13 => ModifierKey::IsoLevel5Shift,
+            _ => return None,
+        }),
     };
-    Some(KeyEvent::new(
+    // 0 = 没有；不是合法码点的也当没有。
+    let ch = |v: u32| (v != 0).then(|| char::from_u32(v)).flatten();
+    let mut ev = KeyEvent::new(
         key,
         Modifiers {
             shift: k.shift,
             alt: k.alt,
             ctrl: k.ctrl,
+            sup: k.sup,
+            hyper: k.hyper,
+            meta: k.meta,
+            caps_lock: k.caps_lock,
+            num_lock: k.num_lock,
+        },
+    );
+    ev.kind = match k.kind {
+        0 => KeyKind::Press,
+        1 => KeyKind::Repeat,
+        2 => KeyKind::Release,
+        _ => return None,
+    };
+    ev.text = ch(k.text);
+    ev.shifted = ch(k.shifted);
+    ev.base = ch(k.base);
+    Some(ev)
+}
+
+/// 协议里的鼠标事件 → 内核的。不认识的类型与按钮：没有。
+fn to_term_mouse(m: &term_proto::msg::MouseInput) -> Option<term_core::mouse::MouseEvent> {
+    use term_core::mouse::{MouseButton, MouseEvent, MouseKind};
+    let kind = match m.kind {
+        0 => MouseKind::Press,
+        1 => MouseKind::Release,
+        2 => MouseKind::Move,
+        _ => return None,
+    };
+    let button = match m.button {
+        0 => None,
+        1 => Some(MouseButton::Left),
+        2 => Some(MouseButton::Middle),
+        3 => Some(MouseButton::Right),
+        4 => Some(MouseButton::WheelUp),
+        5 => Some(MouseButton::WheelDown),
+        6 => Some(MouseButton::WheelLeft),
+        7 => Some(MouseButton::WheelRight),
+        n => Some(MouseButton::Extra(u8::try_from(n - 8).ok()?)),
+    };
+    // 按下与松开一定有按钮。
+    if button.is_none() && kind != MouseKind::Move {
+        return None;
+    }
+    Some(MouseEvent {
+        kind,
+        button,
+        // 太大的坐标夹到上限（内核再夹到屏幕里）。
+        x: u16::try_from(m.x).unwrap_or(u16::MAX),
+        y: u16::try_from(m.y).unwrap_or(u16::MAX),
+        mods: Modifiers {
+            shift: m.shift,
+            alt: m.alt,
+            ctrl: m.ctrl,
             ..Modifiers::default()
         },
-    ))
+    })
 }
 
 #[derive(PartialEq, Eq)]
@@ -2227,7 +2317,7 @@ impl Daemon {
         let Some(rt) = self.panes.get_mut(&id) else {
             return;
         };
-        let (Some(io), Some(term)) = (&rt.io, &rt.term) else {
+        let (Some(io), Some(term)) = (&rt.io, rt.term.as_mut()) else {
             return;
         };
         let bytes = match input.event {
@@ -2238,8 +2328,24 @@ impl Daemon {
                 Some(ev) => term.term.encode_key(&ev),
                 None => return,
             },
+            // 鼠标：程序开了鼠标上报才有字节；没开的话这个事件不归程序（丢掉）。
+            Some(pane_input::Event::Mouse(m)) => {
+                match to_term_mouse(&m).and_then(|ev| term.term.encode_mouse(&ev)) {
+                    Some(bytes) => bytes,
+                    None => return,
+                }
+            }
+            // 焦点：程序开了焦点上报（`?1004`）才有字节。
+            Some(pane_input::Event::Focus(focused)) => match term.term.encode_focus(focused) {
+                Some(bytes) => bytes,
+                None => return,
+            },
             None => return,
         };
+        // 松开事件、legacy 下的修饰键等编码出来是空的：不写。
+        if bytes.is_empty() {
+            return;
+        }
         io.write(bytes);
     }
 
@@ -2461,6 +2567,13 @@ impl Daemon {
             && let (Some(io), Some(term)) = (&rt.io, rt.term.as_mut())
         {
             term.term.resize(cols, rows);
+            // 窗口告诉了单元格多大：程序问文字区的像素大小（`CSI 14 t` / `16 t`）时用。
+            if let (Ok(w), Ok(h)) = (u16::try_from(r.cell_width), u16::try_from(r.cell_height))
+                && w > 0
+                && h > 0
+            {
+                term.term.set_cell_pixels(w, h);
+            }
             io.resize(cols, rows);
         }
         // 尺寸变了：订阅端下一帧是新尺寸的快照。

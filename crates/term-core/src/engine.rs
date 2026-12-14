@@ -51,7 +51,65 @@ pub struct RenderCell {
     width: CellWidth,
 }
 
+/// 一个单元格的完整样式（协议两端用它整体搬运：`RenderCell::style` 读，`RenderCell::styled` 造）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellStyle {
+    pub fg: Color,
+    pub bg: Color,
+    /// 下划线的颜色；`Default` = 跟前景色。
+    pub underline_color: Color,
+    pub bold: bool,
+    pub faint: bool,
+    pub italic: bool,
+    pub blink: bool,
+    pub inverse: bool,
+    pub hidden: bool,
+    pub strike: bool,
+    pub overline: bool,
+    pub underline: Underline,
+    /// 超链接的编号；0 = 没有。
+    pub link: u16,
+}
+
 impl RenderCell {
+    /// 带完整样式的构造（`new` 只有颜色、粗体、反显）。文字的规则与 `new` 相同。
+    pub fn styled(text: &str, style: &CellStyle, width: CellWidth) -> RenderCell {
+        let mut cell = RenderCell::new(text, style.fg, style.bg, style.bold, style.inverse, width);
+        for (on, flag) in [
+            (style.faint, Attrs::FAINT),
+            (style.italic, Attrs::ITALIC),
+            (style.blink, Attrs::BLINK),
+            (style.hidden, Attrs::HIDDEN),
+            (style.strike, Attrs::STRIKE),
+            (style.overline, Attrs::OVERLINE),
+        ] {
+            cell.attrs.set(flag, on);
+        }
+        cell.attrs.underline = style.underline;
+        cell.underline_color = style.underline_color;
+        cell.link = style.link;
+        cell
+    }
+
+    /// 这一格的完整样式。
+    pub fn style(&self) -> CellStyle {
+        CellStyle {
+            fg: self.fg,
+            bg: self.bg,
+            underline_color: self.underline_color,
+            bold: self.bold(),
+            faint: self.faint(),
+            italic: self.italic(),
+            blink: self.blink(),
+            inverse: self.inverse(),
+            hidden: self.hidden(),
+            strike: self.strike(),
+            overline: self.overline(),
+            underline: self.underline(),
+            link: self.link,
+        }
+    }
+
     /// 由各字段构造（客户端从屏幕增量还原网格用，S1b）。`text` 为空且不是宽字符尾格时当作
     /// 空格；超过字素簇上限（31 字节）的码点丢弃，与内核里的 cell 一致。
     pub fn new(

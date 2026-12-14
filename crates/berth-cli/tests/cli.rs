@@ -174,3 +174,70 @@ fn close_removes_the_pane() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// S4a：鼠标、焦点、带新修饰键的按键经 daemon 编码后写给程序；程序没开对应的模式时不写。
+#[cfg(unix)]
+#[test]
+fn mouse_focus_and_extended_keys_reach_the_program() {
+    use term_proto::msg::{KeyInput, MouseInput, NamedKey, pane_input::Event};
+    let d = start_daemon("mouse-input");
+    let wait = |id: &str, want: &str| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let text = ok(berth(&d.paths, &["pane", "capture", id]));
+            if text.contains(want) {
+                return text;
+            }
+            assert!(Instant::now() < deadline, "want {want:?} in {text}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let press = Event::Mouse(MouseInput {
+        kind: 0,
+        button: 1,
+        x: 2,
+        y: 1,
+        ..Default::default()
+    });
+    let super_a = Event::Key(KeyInput {
+        key: NamedKey::Char as i32,
+        ch: 'a' as u32,
+        sup: true,
+        ..Default::default()
+    });
+    let mut c =
+        berthd::client::Client::connect(&d.paths, term_proto::msg::ClientKind::Cli).unwrap();
+
+    // 开了鼠标（SGR 编码）、焦点上报、Kitty 键盘协议的程序：三样都收到。
+    let on = new_pane(
+        &d.paths,
+        sh(
+            "stty -icanon -echo min 1; printf '\\033[?1000h\\033[?1006h\\033[?1004h\\033[>1u'; echo ready; cat -v",
+        ),
+    );
+    wait(&on, "ready");
+    c.input(&on, press.clone()).unwrap();
+    c.input(&on, Event::Focus(true)).unwrap();
+    c.input(&on, super_a).unwrap();
+    c.input(&on, Event::Text("end".into())).unwrap();
+    let text = wait(&on, "end");
+    assert!(text.contains("^[[<0;3;2M^[[I^[[97;9uend"), "{text}");
+
+    // 什么都没开的程序：鼠标与焦点不写给它，不认识的事件类型也不写。
+    let off = new_pane(&d.paths, sh("stty -icanon -echo min 1; echo ready; cat -v"));
+    wait(&off, "ready");
+    c.input(&off, press).unwrap();
+    c.input(&off, Event::Focus(false)).unwrap();
+    c.input(
+        &off,
+        Event::Mouse(MouseInput {
+            kind: 9,
+            button: 1,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    c.input(&off, Event::Text("end".into())).unwrap();
+    let text = wait(&off, "end");
+    assert!(text.contains("ready") && !text.contains("^["), "{text}");
+}

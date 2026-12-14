@@ -29,11 +29,8 @@ fn same(a: &RenderGrid, b: &RenderGrid) -> bool {
     for y in 0..a.rows {
         for x in 0..a.cols {
             let (p, q) = (a.cell(x, y), b.cell(x, y));
-            assert_eq!(
-                (p.text(), p.fg(), p.bg(), p.bold(), p.inverse(), p.width()),
-                (q.text(), q.fg(), q.bg(), q.bold(), q.inverse(), q.width()),
-                "cell ({x}, {y})"
-            );
+            // 整格相等：文字、宽度、全部样式、链接编号。
+            assert_eq!(p, q, "cell ({x}, {y})");
         }
     }
     assert_eq!(a.cursor, b.cursor);
@@ -93,6 +90,7 @@ fn delta(seq: u64, cols: u32, rows: u32, ops: Vec<DeltaOp>) -> ScreenDelta {
         seq,
         size: Some(GridSize { cols, rows }),
         ops,
+        ..Default::default()
     }
 }
 
@@ -206,4 +204,81 @@ fn delta_like(u: &Update) -> ScreenDelta {
         Update::Delta(d) => d.clone(),
         Update::Snapshot(_) => panic!("expected a delta"),
     }
+}
+
+// S4a：新的属性、超链接、光标样式都经协议到镜像。
+#[test]
+fn every_attribute_link_and_cursor_style_reaches_the_mirror() {
+    let chunks: [&[u8]; 4] = [
+        b"\x1b[2mf\x1b[0;3mi\x1b[0;5mb\x1b[0;8mh\x1b[0;9ms\x1b[0;53mo\x1b[0m",
+        b"\x1b[4mu\x1b[21md\x1b[4:3;58:5:196mc\x1b[4:4;58:2::1:2:3mt\x1b[4:5ma\x1b[0m\r\n",
+        b"\x1b]8;id=doc;https://example.com/a\x1b\\link\x1b]8;;\x1b\\ plain \x1b]8;;http://two/\x07two\x1b]8;;\x07",
+        b"\x1b[5 q",
+    ];
+    let (term, updates) = stream(&chunks, 30, 3);
+    let mut m = ScreenMirror::new();
+    for u in &updates {
+        assert_eq!(apply(&mut m, u), Applied::Ok);
+    }
+    let grid = m.grid().unwrap();
+    assert!(same(grid, &term.snapshot()));
+    // 属性确实到了（不只是两边都没有）。
+    assert!(grid.cell(0, 0).faint() && grid.cell(1, 0).italic() && grid.cell(4, 0).strike());
+    assert_eq!(grid.cell(8, 0).underline(), term_core::Underline::Curly);
+    assert_eq!(
+        grid.cell(8, 0).underline_color(),
+        term_core::Color::Indexed(196)
+    );
+    // 链接：编号能查到地址；没有链接的格查不到。
+    assert_eq!(
+        m.link(grid.cell(0, 1).link()),
+        Some("https://example.com/a")
+    );
+    assert_eq!(m.link(grid.cell(11, 1).link()), Some("http://two/"));
+    assert_eq!(m.link(grid.cell(5, 1).link()), None);
+    // 光标样式。
+    assert_eq!(m.cursor_style(), (term_core::CursorShape::Bar, true));
+}
+
+#[test]
+fn links_arrive_with_deltas_and_are_replaced_by_snapshots() {
+    let mut t = Terminal::new(20, 2);
+    let mut sub = Subscription::new();
+    let mut m = ScreenMirror::new();
+    let pump = |t: &Terminal, m: &mut ScreenMirror, sub: &mut Subscription| {
+        if let Some(u) = next_update("p", t, sub) {
+            assert_eq!(apply(m, &u), Applied::Ok);
+        }
+    };
+    pump(&t, &mut m, &mut sub);
+    // 增量里新出现的链接。
+    t.feed(b"\x1b]8;;http://a/\x07A\x1b]8;;\x07", &mut Vec::new());
+    pump(&t, &mut m, &mut sub);
+    let id = m.grid().unwrap().cell(0, 0).link();
+    assert_eq!(m.link(id), Some("http://a/"));
+    // 没带链接的增量不清掉已知的链接。
+    t.feed(b" more", &mut Vec::new());
+    pump(&t, &mut m, &mut sub);
+    assert_eq!(m.link(id), Some("http://a/"));
+    // 屏幕清了之后的快照：链接表跟着换新。
+    t.feed(b"\x1b[2J", &mut Vec::new());
+    sub.force_snapshot();
+    pump(&t, &mut m, &mut sub);
+    assert_eq!(m.link(id), None);
+}
+
+#[test]
+fn reverse_video_alone_makes_a_frame() {
+    let (_, updates) = stream(&[b"x", b"\x1b[?5h", b"\x1b[?5h", b"\x1b[?5l"], 10, 2);
+    // 快照、写字、开、（重复开：没有帧）、关。
+    assert_eq!(updates.len(), 4);
+    let mut m = ScreenMirror::new();
+    let seen: Vec<bool> = updates
+        .iter()
+        .map(|u| {
+            assert_eq!(apply(&mut m, u), Applied::Ok);
+            m.reverse_video()
+        })
+        .collect();
+    assert_eq!(seen, [false, false, true, false]);
 }

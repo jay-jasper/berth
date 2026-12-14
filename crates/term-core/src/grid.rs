@@ -11,8 +11,9 @@ use std::fmt;
 /// 单个 cell 的字素簇上限（UTF-8 字节数）；放不下的码点整个丢弃。
 pub(crate) const MAX_CLUSTER_BYTES: usize = 31;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Color {
+    #[default]
     Default,
     Indexed(u8),
     Rgb(u8, u8, u8),

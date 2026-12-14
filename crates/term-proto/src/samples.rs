@@ -191,6 +191,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 shift: true,
                 alt: true,
                 ctrl: true,
+                // S4a 新增的字段；v1 样本为空（不编码），黄金字节不变。
+                ..Default::default()
             })),
         ),
         ("PaneInput.Text", input(pane_input::Event::Text(s("ls")))),
@@ -201,6 +203,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 cols: 100,
                 rows: 30,
+                // S4a 新增；v1 样本为 0。
+                ..Default::default()
             }),
         ),
         (
@@ -381,6 +385,50 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             "Command.StopDaemon",
             command(command_envelope::Command::StopDaemon(StopDaemon {})),
         ),
+        // S4a 计划 4：按键的新字段、鼠标、焦点、单元格的像素大小。
+        (
+            "PaneInput.Key.Full",
+            input(pane_input::Event::Key(KeyInput {
+                key: NamedKey::Modifier as i32,
+                ch: 'a' as u32,
+                f: 3,
+                shift: true,
+                alt: true,
+                ctrl: true,
+                sup: true,
+                hyper: true,
+                meta: true,
+                caps_lock: true,
+                num_lock: true,
+                kind: 2,
+                text: 'A' as u32,
+                shifted: 'A' as u32,
+                base: 'q' as u32,
+            })),
+        ),
+        (
+            "PaneInput.Mouse",
+            input(pane_input::Event::Mouse(MouseInput {
+                kind: 2,
+                button: 3,
+                x: 12,
+                y: 7,
+                shift: true,
+                alt: true,
+                ctrl: true,
+            })),
+        ),
+        ("PaneInput.Focus", input(pane_input::Event::Focus(true))),
+        (
+            "PaneResize.Cells",
+            Frame::PaneResize(PaneResize {
+                pane: s("p1"),
+                cols: 100,
+                rows: 30,
+                cell_width: 9,
+                cell_height: 18,
+            }),
+        ),
         // S1b 计划 1：屏幕同步的最小子集（docs/08 第 3.4 节）。
         (
             "ScreenSnapshot",
@@ -394,7 +442,10 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     y: 1,
                     shape: CursorShape::Bar as i32,
                     visible: true,
+                    blink: true,
                 }),
+                links: vec![link_def()],
+                reverse_video: true,
             }),
         ),
         (
@@ -403,6 +454,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 seq: 4,
                 size: Some(GridSize { cols: 80, rows: 24 }),
+                links: vec![link_def()],
                 ops: vec![
                     DeltaOp {
                         op: Some(delta_op::Op::Rows(RowsOp {
@@ -415,9 +467,11 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                             y: 2,
                             shape: CursorShape::Underline as i32,
                             visible: false,
+                            blink: true,
                         })),
                     },
                 ],
+                reverse_video: true,
             }),
         ),
         (
@@ -1088,6 +1142,14 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
     ]
 }
 
+fn link_def() -> LinkDef {
+    LinkDef {
+        id: 7,
+        uri: s("https://example.com/"),
+        name: s("doc"),
+    }
+}
+
 fn row_patch() -> RowPatch {
     RowPatch {
         y: 1,
@@ -1106,8 +1168,19 @@ fn row_patch() -> RowPatch {
                     }),
                     bold: true,
                     inverse: true,
+                    // S4a 新增的属性。
+                    faint: true,
+                    italic: true,
+                    blink: true,
+                    hidden: true,
+                    strike: true,
+                    overline: true,
+                    underline: 3,
+                    underline_color: Some(ScreenColor {
+                        v: Some(screen_color::V::Indexed(9)),
+                    }),
                 }),
-                link: 0,
+                link: 7,
                 clusters: vec![],
             },
             Run {
