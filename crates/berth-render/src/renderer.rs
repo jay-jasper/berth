@@ -309,6 +309,17 @@ impl Renderer {
     }
 
     /// 缩放变了才重新解析字体并清空图集；没变时什么也不做。
+    /// 换主题（程序改了颜色时窗口每帧给一份盖过的）；没变就什么都不做。
+    pub fn set_theme(&mut self, theme: &Theme) {
+        if self.cfg.theme != *theme {
+            self.cfg.theme = theme.clone();
+        }
+    }
+
+    pub fn theme(&self) -> &Theme {
+        &self.cfg.theme
+    }
+
     pub fn set_scale(&mut self, scale: f64) -> Result<(), FontError> {
         if (scale - self.scale).abs() < 1e-9 {
             return Ok(());

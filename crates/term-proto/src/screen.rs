@@ -1,14 +1,18 @@
 //! 屏幕同步的编码（docs/08 第 3.4 节的 S1b 子集）：把终端内核的一行编码成 `RowPatch`，按订阅
 //! 比较出变化的行。daemon 用它发，客户端的镜像与测试用它对照。纯逻辑。
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
 use term_core::{
     CellStyle, CellWidth, Color, CursorShape as Shape, MouseTracking, RenderCell, TermEngine,
     Terminal, Underline,
 };
 
 use crate::msg::{
-    Cluster, CursorShape, DeltaOp, GridSize, LinkDef, RowPatch, RowsOp, Run, ScreenColor,
-    ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+    Cluster, CursorShape, DeltaOp, GridSize, LinkDef, PaletteColor, RowPatch, RowsOp, Run,
+    ScreenColor, ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op,
+    screen_color,
 };
 
 /// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
@@ -135,8 +139,12 @@ pub fn cursor_of(term: &Terminal) -> ScreenCursor {
     }
 }
 
-/// 这些行里用到的超链接（每个只列一次，按编号排序）。
-fn links_of(term: &Terminal, rows: &[RowPatch]) -> Vec<LinkDef> {
+/// 这些行里用到的、这个订阅还没收到过的超链接（每个只列一次，按编号排序）。
+///
+/// `sent` 记着发过的：编号 → 内容的指纹。发过且内容没变的不再发——否则程序每帧动一下带链接的行，
+/// 就能让每一帧都带上屏幕上所有链接的全文（一条能有 2 KiB）。编号被内核回收后给了别的链接时
+/// 指纹不同，会重发。
+fn links_of(term: &Terminal, rows: &[RowPatch], sent: &mut HashMap<u32, u64>) -> Vec<LinkDef> {
     let mut ids: Vec<u32> = rows
         .iter()
         .flat_map(|row| row.runs.iter().map(|run| run.link))
@@ -147,6 +155,12 @@ fn links_of(term: &Terminal, rows: &[RowPatch]) -> Vec<LinkDef> {
     ids.into_iter()
         .filter_map(|id| {
             let link = term.link(u16::try_from(id).ok()?)?;
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (link.uri, link.id).hash(&mut hasher);
+            let print = hasher.finish();
+            if sent.insert(id, print) == Some(print) {
+                return None;
+            }
             Some(LinkDef {
                 id,
                 uri: link.uri.to_string(),
@@ -154,6 +168,25 @@ fn links_of(term: &Terminal, rows: &[RowPatch]) -> Vec<LinkDef> {
             })
         })
         .collect()
+}
+
+/// 程序改过的颜色（OSC 4 / 10–12）。
+fn colors_of(term: &Terminal) -> ScreenColors {
+    let palette = term.colors();
+    let rgb = |(r, g, b): (u8, u8, u8)| u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+    ScreenColors {
+        fg: palette.foreground().map(rgb),
+        bg: palette.background().map(rgb),
+        cursor: palette.cursor().map(rgb),
+        palette: (0..=u8::MAX)
+            .filter_map(|n| {
+                Some(PaletteColor {
+                    index: u32::from(n),
+                    rgb: rgb(palette.indexed(n)?),
+                })
+            })
+            .collect(),
+    }
 }
 
 /// 一个订阅（客户端 × pane）记住的状态：下一帧的 seq、上次发出去的屏幕。
@@ -166,8 +199,12 @@ pub struct Subscription {
     rows: Vec<RowPatch>,
     cursor: Option<ScreenCursor>,
     size: Option<(u16, u16)>,
-    /// 上一帧的整屏状态：(整屏反显, 鼠标上报的级别)。
-    flags: (bool, u32),
+    /// 上一帧的整屏状态：(整屏反显, 鼠标上报的级别, 要不要松开事件)。
+    flags: (bool, u32, bool),
+    /// 上一帧时程序改过的颜色。
+    colors: ScreenColors,
+    /// 这个订阅收到过的超链接：编号 → 内容的指纹（快照时重来）。
+    links_sent: HashMap<u32, u64>,
     need_snapshot: bool,
 }
 
@@ -185,7 +222,9 @@ impl Subscription {
             rows: Vec::new(),
             cursor: None,
             size: None,
-            flags: (false, 0),
+            flags: (false, 0, false),
+            colors: ScreenColors::default(),
+            links_sent: HashMap::new(),
             need_snapshot: true,
         }
     }
@@ -221,20 +260,28 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
         MouseTracking::Button => 2,
         MouseTracking::Any => 3,
     };
+    // Kitty 键盘协议的「上报事件类型」（标志 2）：程序要松开事件。
+    let key_release = modes.kitty_flags & 2 != 0;
+    let flags = (reverse_video, mouse, key_release);
+    let colors = colors_of(term);
     let size = Some(GridSize {
         cols: u32::from(cols),
         rows: u32::from(rows),
     });
     let update = if sub.need_snapshot || sub.size != Some((cols, rows)) {
+        // 快照是完整的：对方的链接表整个换掉，这边记的「发过的」也重来。
+        sub.links_sent.clear();
         Update::Snapshot(ScreenSnapshot {
             pane: pane.to_string(),
             seq: sub.seq,
             size,
-            links: links_of(term, &current),
+            links: links_of(term, &current, &mut sub.links_sent),
             rows: current.clone(),
             cursor: Some(cursor.clone()),
             reverse_video,
             mouse,
+            key_release,
+            colors: (colors != ScreenColors::default()).then(|| colors.clone()),
         })
     } else {
         let changed: Vec<RowPatch> = current
@@ -243,7 +290,8 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             .filter(|(now, before)| now != before)
             .map(|(now, _)| now.clone())
             .collect();
-        let links = links_of(term, &changed);
+        let links = links_of(term, &changed, &mut sub.links_sent);
+        let recolored = sub.colors != colors;
         let mut ops = Vec::new();
         if !changed.is_empty() {
             ops.push(DeltaOp {
@@ -255,7 +303,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
                 op: Some(delta_op::Op::Cursor(cursor.clone())),
             });
         }
-        if ops.is_empty() && sub.flags == (reverse_video, mouse) {
+        if ops.is_empty() && sub.flags == flags && !recolored {
             return None;
         }
         Update::Delta(ScreenDelta {
@@ -266,12 +314,15 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             ops,
             reverse_video,
             mouse,
+            key_release,
+            colors: recolored.then(|| colors.clone()),
         })
     };
     sub.seq += 1;
     sub.rows = current;
     sub.cursor = Some(cursor);
-    sub.flags = (reverse_video, mouse);
+    sub.flags = flags;
+    sub.colors = colors;
     sub.size = Some((cols, rows));
     sub.need_snapshot = false;
     Some(update)

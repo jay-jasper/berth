@@ -186,11 +186,59 @@ fn proto_mouse_maps_pixels_to_cells() {
     assert_eq!(at(f64::NAN, 3.0), (0, 0));
     let m = to_proto_mouse(&ev(0.0, 0.0, Mods::default()), (8, 16), (80, 24)).unwrap();
     assert_eq!((m.kind, m.button), (0, 3));
-    // 按着 Shift：留给窗口。还不知道格子多大：不发。
-    let shift = Mods {
-        shift: true,
-        ..Mods::default()
-    };
-    assert!(to_proto_mouse(&ev(0.0, 0.0, shift), (8, 16), (80, 24)).is_none());
+    // 还不知道格子多大：不发。
     assert!(to_proto_mouse(&ev(0.0, 0.0, Mods::default()), (0, 0), (80, 24)).is_none());
+}
+
+#[test]
+fn shift_ownership_is_decided_at_press() {
+    use berth_app::input::mouse_is_local;
+    use berth_shell::keys::{MouseButton, MouseInput, MouseKind};
+    let ev = |kind, button, shift| MouseInput {
+        kind,
+        button,
+        x: 0.0,
+        y: 0.0,
+        mods: Mods {
+            shift,
+            ..Mods::default()
+        },
+    };
+    let left = Some(MouseButton::Left);
+    // 没按 Shift 按下 → 归程序；拖动中按了 Shift，拖动与松开仍然归程序（不然程序以为键一直按着）。
+    let mut held = false;
+    assert!(!mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Press, left, false)
+    ));
+    assert!(!mouse_is_local(&mut held, &ev(MouseKind::Move, left, true)));
+    assert!(!mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Release, left, true)
+    ));
+    // 按着 Shift 按下 → 归窗口；中途松了 Shift，拖动与松开仍然归窗口（程序没见过那次按下）。
+    assert!(mouse_is_local(&mut held, &ev(MouseKind::Press, left, true)));
+    assert!(mouse_is_local(&mut held, &ev(MouseKind::Move, left, false)));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Release, left, false)
+    ));
+    // 之后回到默认；滚轮与没按键的移动各看各的，不改归属。
+    assert!(!mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Press, left, false)
+    ));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Press, Some(MouseButton::WheelUp), true)
+    ));
+    assert!(!mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Move, left, false)
+    ));
+    assert!(mouse_is_local(&mut held, &ev(MouseKind::Move, None, true)));
+    assert!(!mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Release, left, false)
+    ));
 }

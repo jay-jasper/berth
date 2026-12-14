@@ -32,3 +32,38 @@ fn rgb_passes_through() {
     let t = Theme::default();
     assert_eq!(resolve(&t, Color::Rgb(1, 2, 3), false), [1, 2, 3, 255]);
 }
+
+#[test]
+fn program_colors_lie_over_the_theme() {
+    let base = Theme::default();
+    let t = base.overridden(
+        Some(0x010203),
+        None,
+        Some(0x0a0b0c),
+        [
+            (1, 0x112233),
+            (200, 0x445566),
+            (200, 0x778899),
+            (300, 0xffffff),
+        ],
+    );
+    assert_eq!(resolve(&t, Color::Default, true), [1, 2, 3, 255]);
+    assert_eq!(resolve(&t, Color::Default, false), base.bg);
+    assert_eq!(t.cursor, [0x0a, 0x0b, 0x0c, 255]);
+    assert_eq!(
+        resolve(&t, Color::Indexed(1), true),
+        [0x11, 0x22, 0x33, 255]
+    );
+    // 同一项设两次：后一次算数。没改过的还是公式算的。越界的编号不理。
+    assert_eq!(
+        resolve(&t, Color::Indexed(200), true),
+        [0x77, 0x88, 0x99, 255]
+    );
+    assert_eq!(t.extra.len(), 1);
+    assert_eq!(
+        resolve(&t, Color::Indexed(201), true),
+        resolve(&base, Color::Indexed(201), true)
+    );
+    // 什么都没改：和原来的主题一样。
+    assert_eq!(base.overridden(None, None, None, []), base);
+}

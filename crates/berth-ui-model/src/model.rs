@@ -10,8 +10,8 @@ use term_proto::msg::{
     AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClosePane, CommandEnvelope,
     FeedAnswer, FeedDecision, FeedRequest, KeyInput, MarkRead, MarkSeen, MouseInput, NewPane,
     PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState, ScreenDelta,
-    ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, WorktreeState,
-    command_envelope, pane_input, state_op,
+    ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, ThemeColors,
+    WorktreeState, command_envelope, pane_input, state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
@@ -255,6 +255,10 @@ pub struct AppModel {
     feed: Vec<FeedRequest>,
     /// 上次报告给 daemon 的「正在看的 pane」（None：这个连接还没报过）。
     focus_sent: Option<String>,
+    /// 程序眼里现在有焦点的 pane（发过「得焦」、还没发「失焦」）。断线不清：重连后不重复发得焦。
+    focus_told: String,
+    /// 窗口的主题色：订阅时告诉 daemon（程序查询颜色时答的就是它们）。
+    theme: Option<ThemeColors>,
     /// 弹过、还没撤的通知（收件箱条目 id）。
     noticed: std::collections::BTreeSet<u64>,
     /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
@@ -288,6 +292,8 @@ impl AppModel {
             inbox_marked: HashMap::new(),
             feed: Vec::new(),
             focus_sent: None,
+            focus_told: String::new(),
+            theme: None,
             noticed: Default::default(),
             repos: Vec::new(),
             worktrees: Vec::new(),
@@ -315,6 +321,11 @@ impl AppModel {
     pub fn grid(&self, w: WindowId) -> Option<&RenderGrid> {
         let id = self.windows.get(&w)?.selected.as_deref()?;
         self.mirrors.get(id)?.grid()
+    }
+
+    /// 窗口画默认前景、背景、光标用的颜色（`0xRRGGBB`）。之后的每次订阅都带上它。
+    pub fn set_theme(&mut self, fg: u32, bg: u32, cursor: u32) {
+        self.theme = Some(ThemeColors { fg, bg, cursor });
     }
 
     /// 这个窗口显示的 pane 的镜像（光标样式、整屏反显、超链接在它上面）。
@@ -398,15 +409,18 @@ impl AppModel {
             pane: watched.clone(),
         });
         if self.command(cmd, fx).is_some() {
-            // 同一个变化也告诉程序（开了焦点上报 `?1004` 的才会收到，daemon 判断）：
-            // 旧的失焦、新的得焦。
-            let before = self.focus_sent.replace(watched.clone()).unwrap_or_default();
-            for (pane, focused) in [(before, false), (watched, true)] {
-                if self.pane(&pane).is_some_and(|p| p.alive) {
-                    fx.push(Effect::Send(Frame::PaneInput(PaneInput {
-                        pane,
-                        event: Some(pane_input::Event::Focus(focused)),
-                    })));
+            self.focus_sent = Some(watched.clone());
+            // 同一个变化也告诉程序（开了焦点上报 `?1004` 的才会收到，daemon 判断）：旧的失焦、
+            // 新的得焦。按「程序眼里谁有焦点」算，不按连接算：重连之后同一个 pane 不再收一次得焦。
+            if self.focus_told != watched {
+                let before = std::mem::replace(&mut self.focus_told, watched.clone());
+                for (pane, focused) in [(before, false), (watched, true)] {
+                    if self.pane(&pane).is_some_and(|p| p.alive) {
+                        fx.push(Effect::Send(Frame::PaneInput(PaneInput {
+                            pane,
+                            event: Some(pane_input::Event::Focus(focused)),
+                        })));
+                    }
                 }
             }
         }
@@ -566,7 +580,14 @@ impl AppModel {
                     self.resize_if_owner(window, &mut fx);
                 }
             }
-            Event::Key { window, key } => self.input(window, pane_input::Event::Key(key), &mut fx),
+            Event::Key { window, key } => {
+                // 松开（kind 2）只在程序要时发。旧的 daemon 不认识事件类型，会把松开当成又按了一次；
+                // 它们也不会在屏幕帧里说「要松开」，所以这一条同时挡住了它们。
+                let release = key.kind == 2;
+                if !release || self.mirror(window).is_some_and(ScreenMirror::key_release) {
+                    self.input(window, pane_input::Event::Key(key), &mut fx);
+                }
+            }
             Event::Text { window, text } => {
                 self.input(window, pane_input::Event::Text(text), &mut fx)
             }
@@ -743,6 +764,7 @@ impl AppModel {
         fx.push(Effect::Send(Frame::Subscribe(Subscribe {
             pane: pane.into(),
             unsubscribe: false,
+            theme: self.theme.clone(),
         })));
         if let Some(m) = self.mirrors.get_mut(pane) {
             m.mark_requested();
@@ -1156,6 +1178,7 @@ impl AppModel {
                 fx.push(Effect::Send(Frame::Subscribe(Subscribe {
                     pane: old,
                     unsubscribe: true,
+                    theme: None,
                 })));
             }
         }

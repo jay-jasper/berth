@@ -107,14 +107,39 @@ pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
     })
 }
 
+/// 这次鼠标事件归窗口自己（不发给程序）吗？按着 Shift 的归窗口（留给选择文字）。
+/// 归属在按下时定，拖动与松开跟着那次按下：按下发给了程序，松开就一定也发（哪怕中途按了 Shift），
+/// 否则程序会以为键一直按着。`held_local` 是「现在按着的那次按下归窗口」，由调用方按窗口保存。
+pub fn mouse_is_local(held_local: &mut bool, ev: &MouseInput) -> bool {
+    let wheel = matches!(
+        ev.button,
+        Some(
+            MouseButton::WheelUp
+                | MouseButton::WheelDown
+                | MouseButton::WheelLeft
+                | MouseButton::WheelRight
+        )
+    );
+    match ev.kind {
+        MouseKind::Press if !wheel => {
+            *held_local = ev.mods.shift;
+            *held_local
+        }
+        MouseKind::Release => std::mem::take(held_local),
+        MouseKind::Move if ev.button.is_some() => *held_local,
+        // 滚轮、没按键的移动：各看各的。
+        _ => ev.mods.shift,
+    }
+}
+
 /// 外壳的鼠标事件 → 协议的：像素换成格子（`cell` 是单元格的像素大小，`grid` 是列数与行数），
-/// 拖到画布外面时夹在边上。按着 Shift 的不发：留给窗口自己（选择文字）。
+/// 拖到画布外面时夹在边上。归不归程序由 `mouse_is_local` 先判。
 pub fn to_proto_mouse(
     ev: &MouseInput,
     cell: (u32, u32),
     grid: (u16, u16),
 ) -> Option<term_proto::msg::MouseInput> {
-    if ev.mods.shift || cell.0 == 0 || cell.1 == 0 || grid.0 == 0 || grid.1 == 0 {
+    if cell.0 == 0 || cell.1 == 0 || grid.0 == 0 || grid.1 == 0 {
         return None;
     }
     let at = |px: f64, size: u32, count: u16| {
@@ -140,7 +165,7 @@ pub fn to_proto_mouse(
         },
         x: at(ev.x, cell.0, grid.0),
         y: at(ev.y, cell.1, grid.1),
-        shift: false,
+        shift: ev.mods.shift,
         alt: ev.mods.alt,
         ctrl: ev.mods.ctrl,
     })

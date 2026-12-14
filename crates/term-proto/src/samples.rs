@@ -447,6 +447,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 links: vec![link_def()],
                 reverse_video: true,
                 mouse: 3,
+                key_release: true,
+                colors: Some(screen_colors()),
             }),
         ),
         (
@@ -474,6 +476,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 ],
                 reverse_video: true,
                 mouse: 3,
+                key_release: true,
+                colors: Some(screen_colors()),
             }),
         ),
         (
@@ -481,6 +485,11 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             Frame::Subscribe(Subscribe {
                 pane: s("p1"),
                 unsubscribe: false,
+                theme: Some(ThemeColors {
+                    fg: 0xD8_D8_D8,
+                    bg: 0x1E_1E_1E,
+                    cursor: 0xE0_A0_30,
+                }),
             }),
         ),
         (
@@ -488,6 +497,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             Frame::Subscribe(Subscribe {
                 pane: s("p1"),
                 unsubscribe: true,
+                theme: None,
             }),
         ),
         (
@@ -1142,6 +1152,18 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
     ]
+}
+
+fn screen_colors() -> ScreenColors {
+    ScreenColors {
+        fg: Some(0x11_22_33),
+        bg: Some(0x44_55_66),
+        cursor: Some(0x77_88_99),
+        palette: vec![PaletteColor {
+            index: 200,
+            rgb: 0xAA_BB_CC,
+        }],
+    }
 }
 
 fn link_def() -> LinkDef {

@@ -2377,6 +2377,13 @@ impl Daemon {
             rt.screen.subs.remove(&conn);
             return;
         }
+        // 订阅的一方说了它的主题色：程序查询颜色（OSC 10 / 11 / 12）时答用户实际看到的。
+        // 几个订阅者主题不同时以最后说的为准。
+        if let (Some(theme), Some(term)) = (&s.theme, rt.term.as_mut()) {
+            let rgb = |v: u32| ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+            term.term
+                .set_default_colors(rgb(theme.fg), rgb(theme.bg), rgb(theme.cursor));
+        }
         // 重复订阅：seq 继续递增，下一帧改为快照（S1b 计划 1 Global Constraints）。
         rt.screen
             .subs

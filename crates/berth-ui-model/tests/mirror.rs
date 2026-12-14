@@ -296,3 +296,120 @@ fn mouse_level_follows_the_program() {
         .collect();
     assert_eq!(seen, [0, 1, 3, 0]);
 }
+
+// ---- 终审的修正 ----
+
+fn link_count(u: &Update) -> usize {
+    match u {
+        Update::Snapshot(s) => s.links.len(),
+        Update::Delta(d) => d.links.len(),
+    }
+}
+
+#[test]
+fn a_link_is_sent_once_per_subscription_not_once_per_frame() {
+    let mut t = Terminal::new(20, 2);
+    let mut sub = Subscription::new();
+    let mut m = ScreenMirror::new();
+    fn step(t: &mut Terminal, sub: &mut Subscription, m: &mut ScreenMirror, bytes: &[u8]) -> usize {
+        t.feed(bytes, &mut Vec::new());
+        let u = next_update("p", t, sub).expect("a frame");
+        assert_eq!(apply(m, &u), Applied::Ok);
+        link_count(&u)
+    }
+    assert_eq!(
+        step(
+            &mut t,
+            &mut sub,
+            &mut m,
+            b"\x1b]8;;http://a/\x07A\x1b]8;;\x07"
+        ),
+        1
+    );
+    // 带链接的那一行又变了：行重发，链接的定义不重发；镜像仍然查得到。
+    assert_eq!(step(&mut t, &mut sub, &mut m, b"x"), 0);
+    assert_eq!(step(&mut t, &mut sub, &mut m, b"y"), 0);
+    let id = m.grid().unwrap().cell(0, 0).link();
+    assert_eq!(m.link(id), Some("http://a/"));
+    // 新的链接只发新的那一条。
+    assert_eq!(
+        step(
+            &mut t,
+            &mut sub,
+            &mut m,
+            b"\x1b]8;;http://b/\x07B\x1b]8;;\x07"
+        ),
+        1
+    );
+    // 快照重来：屏幕上用到的都带上。
+    sub.force_snapshot();
+    assert_eq!(step(&mut t, &mut sub, &mut m, b"z"), 2);
+}
+
+#[test]
+fn a_recycled_link_id_is_sent_again_with_its_new_target() {
+    // 链接表满了之后，没人用的编号会被回收给新的链接：同一个编号、不同的地址，必须重发。
+    let mut t = Terminal::new(40, 2);
+    let mut sub = Subscription::new();
+    let mut m = ScreenMirror::new();
+    let mut feed = |t: &mut Terminal, m: &mut ScreenMirror, bytes: &[u8]| {
+        t.feed(bytes, &mut Vec::new());
+        if let Some(u) = next_update("p", t, &mut sub) {
+            assert_eq!(apply(m, &u), Applied::Ok);
+        }
+    };
+    // 每次在同一格上换一个新链接（旧的就没人用了）。表满之后旧编号被回收：同一个编号、新的地址。
+    let mut seen = std::collections::HashSet::new();
+    for n in 0..20_000 {
+        let bytes = format!("\x1b[H\x1b]8;;http://n/{n}\x07B\x1b]8;;\x07");
+        feed(&mut t, &mut m, bytes.as_bytes());
+        let id = m.grid().unwrap().cell(0, 0).link();
+        let want = format!("http://n/{n}");
+        assert_eq!(m.link(id), Some(want.as_str()), "link {n} (id {id})");
+        if !seen.insert(id) {
+            return; // 这个编号以前给过别的链接：镜像拿到的是新的地址
+        }
+    }
+    panic!("no link id was ever recycled; the test no longer exercises reuse");
+}
+
+#[test]
+fn program_colors_and_key_release_reach_the_mirror() {
+    let chunks: [&[u8]; 5] = [
+        b"\x1b]11;rgb:10/20/30\x07\x1b]4;1;#aabbcc\x07",
+        b"\x1b]104\x07",
+        b"\x1b]111\x07",
+        b"\x1b[>3u",
+        b"\x1b[<u",
+    ];
+    let (_, updates) = stream(&chunks, 10, 2);
+    // 每一步都只改了颜色或键盘标志：也各有一帧。
+    assert_eq!(updates.len(), 6);
+    let mut m = ScreenMirror::new();
+    let mut seen = Vec::new();
+    for u in &updates {
+        assert_eq!(apply(&mut m, u), Applied::Ok);
+        let c = m.colors();
+        seen.push((c.bg, c.palette.len(), m.key_release()));
+    }
+    assert_eq!(
+        seen,
+        [
+            (None, 0, false),
+            (Some(0x10_20_30), 1, false),
+            (Some(0x10_20_30), 0, false),
+            (None, 0, false),
+            (None, 0, true),
+            (None, 0, false),
+        ]
+    );
+    // 快照也带着：新订阅一上来就是对的。
+    let mut t = Terminal::new(10, 2);
+    t.feed(b"\x1b]10;#010203\x07\x1b[>2u", &mut Vec::new());
+    let Some(u) = next_update("p", &t, &mut Subscription::new()) else {
+        panic!("snapshot");
+    };
+    let mut m = ScreenMirror::new();
+    apply(&mut m, &u);
+    assert_eq!((m.colors().fg, m.key_release()), (Some(0x01_02_03), true));
+}
