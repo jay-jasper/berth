@@ -116,6 +116,46 @@ pub fn foreground_name(_pid: u32) -> Option<String> {
     None
 }
 
+/// 进程的控制终端（设备号）。`Some(None)`：进程在，但没有控制终端；`None`：查不到这个进程。
+/// 被过继给 init 的后台进程仍然带着原来的控制终端，所以比父进程链更难绕开（S3c 审查 I1）。
+#[cfg(target_os = "linux")]
+pub fn tty_of(pid: u32) -> Option<Option<u64>> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    // state ppid pgrp session tty_nr
+    let tty: i64 = rest.split_whitespace().nth(4)?.parse().ok()?;
+    Some(u64::try_from(tty).ok().filter(|t| *t != 0))
+}
+
+#[cfg(target_os = "macos")]
+pub fn tty_of(pid: u32) -> Option<Option<u64>> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: 缓冲区大小如实传入；只读进程信息。
+    let n = unsafe {
+        libc::proc_pidinfo(
+            i32::try_from(pid).ok()?,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if n != size {
+        return None;
+    }
+    // SAFETY: 调用成功时整个结构已填好。
+    let dev = unsafe { info.assume_init() }.e_tdev;
+    // 没有控制终端时是 NODEV（全 1）。
+    Some((dev != u32::MAX && dev != 0).then_some(u64::from(dev)))
+}
+
+/// 其他平台没有这个概念：一律当作查不到。
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn tty_of(_pid: u32) -> Option<Option<u64>> {
+    None
+}
+
 /// 进程的当前目录（取不到为 None）。回合的工作区根用它（S3a 规格 5.4）。
 #[cfg(target_os = "linux")]
 pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {

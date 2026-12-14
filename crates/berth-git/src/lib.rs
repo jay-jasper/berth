@@ -15,7 +15,8 @@ pub use cmd::{Git, GitError, MIN_VERSION};
 pub use diff::{Diff, EMPTY_TREE, FileDiff, FileStatus, MAX_PATCH};
 pub use hunk::{FilePatch, Hunk, PatchKind, parse_file_patch, single_hunk_patch};
 pub use include::{
-    INCLUDE_MAX_BYTES, INCLUDE_MAX_ENTRIES, IncludePlan, copy_included, include_plan, link_shared,
+    INCLUDE_MAX_BYTES, INCLUDE_MAX_ENTRIES, IncludePlan, changed_local_files, copy_included,
+    include_plan, link_shared,
 };
 pub use shadow::{Shadow, Worktree, locate};
 pub use snapshot::{Capture, MAX_FILE, Reason, SECRET_PATTERNS, Snapshot, Uncaptured};

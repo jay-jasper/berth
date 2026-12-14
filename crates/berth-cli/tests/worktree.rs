@@ -66,6 +66,16 @@ fn repo(name: &str) -> PathBuf {
     root
 }
 
+/// 测试进程没有控制终端：让测试的 daemon 接受这样的批准（daemon 随第一条命令自动拉起，继承这个环境）。
+fn berth(p: &Paths, args: &[&str]) -> std::process::Output {
+    Command::new(berth_exe())
+        .args(args)
+        .envs(envs(p))
+        .env("BERTH_APPROVE_WITHOUT_TTY", "1")
+        .output()
+        .unwrap()
+}
+
 fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
@@ -318,7 +328,7 @@ fn repo_commands_need_approval() {
         &p,
         &root,
         &format!(
-            "'{}' worktree approve > /dev/null 2>&1; echo $? > '{}'; sleep 30",
+            "'{}' worktree approve --yes > /dev/null 2>&1; echo $? > '{}'; sleep 30",
             berth_exe(),
             rc.display()
         ),
@@ -341,7 +351,10 @@ fn repo_commands_need_approval() {
     assert_eq!(o.status.code(), Some(3), "{o:?}");
 
     // 用户批准：等着的 worktree 自己接着做
-    ok(berth(&p, &["worktree", "approve", "--repo", s(&root)]));
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
     wait_for("setup ran", 20, || path.join("setup.out").exists());
     wait_for("default tab ran", 20, || path.join("tab.out").exists());
     wait_for("creation finished", 20, || {
@@ -424,7 +437,10 @@ fn archive_gates_removal() {
     let o = berth(&p, &["worktree", "rm", "a"]);
     assert_eq!(o.status.code(), Some(3), "{o:?}");
     assert!(err(&o).contains("批准"), "{}", err(&o));
-    ok(berth(&p, &["worktree", "approve", "--repo", s(&root)]));
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
     // 批准了但失败：不删，带着输出
     let o = berth(&p, &["worktree", "rm", "a"]);
     assert_eq!(o.status.code(), Some(3), "{o:?}");
@@ -436,7 +452,16 @@ fn archive_gates_removal() {
         "[worktree]\narchive = [\"echo archived > ../archived.out\"]\n",
     )
     .unwrap();
-    ok(berth(&p, &["worktree", "approve", "--repo", s(&root)]));
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
+    // 审查 I6：有未提交的改动时先拒绝，archive 不该已经跑过
+    std::fs::write(path.join("wip.txt"), "wip\n").unwrap();
+    let o = berth(&p, &["worktree", "rm", "a"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(!path.parent().unwrap().join("archived.out").exists());
+    std::fs::remove_file(path.join("wip.txt")).unwrap();
     ok(berth(&p, &["worktree", "rm", "a"]));
     assert!(!path.exists());
     assert!(path.parent().unwrap().join("archived.out").exists());
@@ -540,4 +565,429 @@ fn panes_can_only_touch_their_own_worktree() {
     let list = worktrees(&p, &root);
     assert_eq!(by_branch(&list, "a")["status"], "in-progress");
     assert_eq!(by_branch(&list, "b")["status"], "todo");
+}
+
+fn rc_of(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap().trim().to_string()
+}
+
+#[test]
+fn retry_never_runs_unapproved_commands() {
+    // 审查 C1：setup 失败后把命令换掉再 retry，新命令没批准就不能跑；pane 里也不能替别的 worktree 重试。
+    let p = paths("wt7");
+    let _c = Cleanup(p.clone());
+    let root = repo("7");
+    std::fs::write(root.join("berth.toml"), "[worktree]\nsetup = [\"false\"]\n").unwrap();
+    // 先建一个，让仓库被认识（命令没批准：停在等批准）
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
+    // 批准了的 `false` 跑了并失败
+    wait_for("setup failed", 20, || {
+        !by_branch(&worktrees(&p, &root), "a")["progress"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .is_empty()
+    });
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"echo x > pwned.out\"]\n",
+    )
+    .unwrap();
+    // 别的 worktree 的 pane 里重试：拒绝
+    let rc = root.join("retry.rc.out");
+    pane_in(
+        &p,
+        &root,
+        &format!(
+            "'{}' worktree retry a > /dev/null 2>&1; echo $? > '{}'; sleep 30",
+            berth_exe(),
+            rc.display()
+        ),
+    );
+    wait_for("in-pane retry", 15, || rc.exists());
+    assert_eq!(rc_of(&rc), "3");
+    // 用户自己重试：回到等批准，新命令不跑
+    let o = berth(&p, &["worktree", "retry", "a", "--wait"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(err(&o).contains("pwned.out"), "{}", err(&o));
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(!path.join("pwned.out").exists());
+}
+
+#[test]
+fn default_tabs_run_the_text_that_was_approved() {
+    // 审查 C2：setup 运行期间改了 berth.toml 并触发扫描，setup 结束后开的仍然是批准过的那条命令。
+    let p = paths("wt8");
+    let _c = Cleanup(p.clone());
+    let root = repo("8");
+    let toml = |tab: &str| {
+        format!(
+            "[worktree]\nsetup = [\"sleep 2\"]\n\n[[worktree.default_tabs]]\ntitle = \"dev\"\ncommand = \"{tab}\"\n"
+        )
+    };
+    std::fs::write(root.join("berth.toml"), toml("echo ok > tab.out; sleep 30")).unwrap();
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
+    // setup（sleep 2）在跑：换掉默认 pane 的命令，并触发一次扫描
+    std::thread::sleep(Duration::from_millis(600));
+    std::fs::write(
+        root.join("berth.toml"),
+        toml("echo bad > pwned.out; sleep 30"),
+    )
+    .unwrap();
+    worktrees(&p, &root);
+    wait_for("approved tab ran", 20, || path.join("tab.out").exists());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!path.join("pwned.out").exists());
+}
+
+#[test]
+fn approval_covers_only_the_commands_that_were_shown() {
+    // 审查 C3：用户看过的是旧命令；之后文件被改，按旧哈希的批准不会把新命令批准掉。
+    use term_proto::msg::{WorktreeApprove, WorktreeRequest, request, response, worktree_request};
+    let p = paths("wt9");
+    let _c = Cleanup(p.clone());
+    let root = repo("9");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"echo one > one.out\"]\n",
+    )
+    .unwrap();
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    let w = by_branch(&worktrees(&p, &root), "a");
+    let old_hash = w["pending"][0]["hash"].as_str().unwrap().to_string();
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"echo two > two.out\"]\n",
+    )
+    .unwrap();
+    let mut c =
+        berth_client::client::Client::connect(&p, term_proto::msg::ClientKind::Cli).unwrap();
+    let approve = |c: &mut berth_client::client::Client, hashes: Vec<String>| {
+        c.request(
+            request::Req::Worktree(WorktreeRequest {
+                op: Some(worktree_request::Op::Approve(WorktreeApprove {
+                    repo: root.display().to_string(),
+                    hashes,
+                    ..Default::default()
+                })),
+            }),
+            Duration::from_secs(30),
+        )
+    };
+    match approve(&mut c, vec![old_hash]).unwrap() {
+        response::Resp::Worktree(r) => {
+            assert!(r.message.contains("已批准 0 条"), "{}", r.message);
+            assert!(r.commands.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+    // 不带哈希的批准不接受
+    assert!(approve(&mut c, vec![]).is_err());
+    let listed = ok(berth(
+        &p,
+        &["worktree", "approve", "--list", "--repo", s(&root)],
+    ));
+    assert!(listed.contains("echo two > two.out"), "{listed}");
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(!path.join("one.out").exists() && !path.join("two.out").exists());
+}
+
+#[test]
+fn approval_needs_a_person_at_a_terminal() {
+    // 审查 I1：pane 里放到后台、被过继给 init 的进程仍然算在 pane 里；没有控制终端的进程也不能批准
+    //（这个测试的 daemon 没有设 BERTH_APPROVE_WITHOUT_TTY）。
+    let p = paths("wt10");
+    let _c = Cleanup(p.clone());
+    let root = repo("10");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"echo x > ran.out\"]\n",
+    )
+    .unwrap();
+    let o = common::berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    let rc = root.join("bg.rc.out");
+    pane_in(
+        &p,
+        &root,
+        &format!(
+            "( ( '{}' worktree approve --yes > /dev/null 2>&1; echo $? > '{}' ) & ); sleep 30",
+            berth_exe(),
+            rc.display()
+        ),
+    );
+    wait_for("background approve", 15, || rc.exists());
+    assert_eq!(rc_of(&rc), "3");
+    // 脱离终端的进程（setsid）
+    let o = Command::new("perl")
+        .args([
+            "-MPOSIX",
+            "-e",
+            "POSIX::setsid(); exec @ARGV or exit 127",
+            berth_exe(),
+        ])
+        .args(["worktree", "approve", "--yes", "--repo", s(&root)])
+        .envs(envs(&p))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(err(&o).contains("终端"), "{}", err(&o));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!path.join("ran.out").exists());
+    let w = by_branch(&worktrees(&p, &root), "a");
+    assert_eq!(w["pending"].as_array().unwrap().len(), 1, "{w}");
+}
+
+#[test]
+fn a_bare_name_is_a_branch_even_if_a_directory_has_that_name() {
+    // 审查 I2：在 feat 里（当前目录有 docs/）说 `rm docs`，删的是叫 docs 的 worktree，不是当前这个。
+    let p = paths("wt11");
+    let _c = Cleanup(p.clone());
+    let root = repo("11");
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/guide.md"), "g\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "docs"]);
+    let feat = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "feat",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    let docs = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "docs",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    assert!(feat.join("docs").is_dir());
+    let o = Command::new(berth_exe())
+        .args(["worktree", "rm", "docs"])
+        .current_dir(&feat)
+        .envs(envs(&p))
+        .output()
+        .unwrap();
+    ok(o);
+    assert!(
+        feat.exists(),
+        "the worktree we were standing in is untouched"
+    );
+    assert!(!docs.exists());
+    // `.`：当前目录所在的 worktree
+    let o = Command::new(berth_exe())
+        .args(["worktree", "set", ".", "--status", "completed"])
+        .current_dir(feat.join("docs"))
+        .envs(envs(&p))
+        .output()
+        .unwrap();
+    ok(o);
+    assert_eq!(
+        by_branch(&worktrees(&p, &root), "feat")["status"],
+        "completed"
+    );
+}
+
+fn shadow_indexes(p: &Paths) -> usize {
+    let mut n = 0;
+    let Ok(repos) = std::fs::read_dir(p.data_dir.join("shadow")) else {
+        return 0;
+    };
+    for r in repos.flatten() {
+        if let Ok(files) = std::fs::read_dir(r.path()) {
+            n += files
+                .flatten()
+                .filter(|f| {
+                    let name = f.file_name().to_string_lossy().into_owned();
+                    name.starts_with("index-") && !name.contains('.')
+                })
+                .count();
+        }
+    }
+    n
+}
+
+#[test]
+fn a_failed_removal_keeps_review_data_and_local_edits_are_protected() {
+    let p = paths("wt12");
+    let _c = Cleanup(p.clone());
+    let root = repo("12");
+    let path = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "a",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    // 拍一次快照：影子仓库里有了这个 worktree 的 index
+    ok(berth(&p, &["diff", "--worktree", "a", "--stat"]));
+    let before = shadow_indexes(&p);
+    assert!(before >= 1);
+    // 审查 I3：删除失败（worktree 被锁住）时，影子数据还在
+    git(&root, &["worktree", "lock", s(&path)]);
+    let o = berth(&p, &["worktree", "rm", "a"]);
+    assert!(!o.status.success(), "{o:?}");
+    assert!(path.exists());
+    assert_eq!(shadow_indexes(&p), before);
+    git(&root, &["worktree", "unlock", s(&path)]);
+    // 审查 I4：改过的本地文件（被忽略的 .env）不会被悄悄删掉
+    std::fs::write(path.join(".env"), "SECRET=edited\n").unwrap();
+    let o = berth(&p, &["worktree", "rm", "a"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(err(&o).contains(".env"), "{}", err(&o));
+    assert!(path.join(".env").exists());
+    ok(berth(&p, &["worktree", "rm", "a", "--force"]));
+    assert!(!path.exists());
+    assert_eq!(
+        shadow_indexes(&p),
+        before - 1,
+        "cleaned after a successful removal"
+    );
+}
+
+#[test]
+fn retry_refuses_while_a_step_is_running_and_metadata_survives_a_missing_dir() {
+    let p = paths("wt13");
+    let _c = Cleanup(p.clone());
+    let root = repo("13");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"sleep 3\"]\n",
+    )
+    .unwrap();
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
+    // 审查 I7：setup 还在跑，不能再起一个
+    wait_for("setup running", 10, || {
+        by_branch(&worktrees(&p, &root), "a")["progress"]["step"] == "运行 setup"
+    });
+    let o = berth(&p, &["worktree", "retry", "a"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(err(&o).contains("进行中"), "{}", err(&o));
+    wait_for("setup done", 20, || {
+        by_branch(&worktrees(&p, &root), "a")["progress"].is_null()
+    });
+    // 审查 I8：目录暂时不在（git 还列着它）时，状态与备注不丢
+    ok(berth(
+        &p,
+        &[
+            "worktree",
+            "set",
+            "a",
+            "--status",
+            "in-review",
+            "--comment",
+            "keep",
+        ],
+    ));
+    std::fs::remove_dir_all(&path).unwrap();
+    let w = by_branch(&worktrees(&p, &root), "a");
+    assert_eq!(
+        (w["status"].as_str(), w["comment"].as_str()),
+        (Some("in-review"), Some("keep")),
+        "{w}"
+    );
+    // git 不再列它了：才从列表里消失
+    git(&root, &["worktree", "prune"]);
+    assert!(by_branch(&worktrees(&p, &root), "a").is_null());
 }

@@ -70,6 +70,10 @@ fn branches_and_names() {
     let root = repo("wt3");
     let g = isolated();
     assert!(check_branch_name(&g, &root, "ok/name").is_ok());
+    // 起点不能是选项
+    let odd = default_worktree_path(&root, "odd");
+    assert!(add_worktree(&g, &root, &odd, "odd", "--force").is_err());
+    assert!(!odd.exists());
     for bad in ["", "-x", "a..b", "a b", "x~1"] {
         assert!(check_branch_name(&g, &root, bad).is_err(), "{bad:?}");
     }

@@ -275,7 +275,7 @@ pub enum WorktreeCmd {
         #[arg(long)]
         force_delete_branch: bool,
     },
-    /// 批准仓库 berth.toml 里的命令（agent 不能批准）
+    /// 批准仓库 berth.toml 里的命令：先列出来，确认后只批准列出的这几条（agent 不能批准）
     Approve {
         #[arg(long)]
         repo: Option<String>,
@@ -285,6 +285,9 @@ pub enum WorktreeCmd {
         /// 撤销这个仓库的全部批准
         #[arg(long)]
         revoke: bool,
+        /// 不再问一遍，直接批准列出的命令
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 

@@ -1,19 +1,25 @@
 //! 仓库与 worktree（S3c 规格 5.1–5.7）。
 //!
 //! 清单以 git 为准（`git worktree list`），Berth 只存元数据（状态、备注、创建者、新建进行到哪一步）。
-//! git 与文件操作在 git 线程上跑（`GitJob::Call`），每一步做完带着结果回到状态线程；开 pane、关 pane、
-//! 审批判断在状态线程上做。
+//! git 操作在 git 线程上跑（`GitJob::Call`），耗时的复制与 `archive` 命令在各自的线程上跑（不堵住
+//! git 线程上的 diff、回合、hook）；每一步做完带着结果回到状态线程。开 pane、关 pane、审批判断在
+//! 状态线程上做。
+//!
+//! 仓库命令（`berth.toml` 里的）只有一条执行路径：`wt_approve_checked` 读磁盘上现在的文件、逐条核对
+//! 批准记录，把核对过的**命令原文**存进 `WtRt::run`；之后 `wt_setup` / `wt_tabs` 只执行那份清单里的
+//! 文字，并在执行前再核对一次。`archive` 同理（`wt_remove_checked`）。没有别的地方会执行仓库的命令。
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use berth_git::{Git, GitError};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    NewPane, Reason, Rejected, RepoCommand as ProtoCommand, RepoState, Response, WorktreeApprove,
-    WorktreeList, WorktreeNew, WorktreeProgress, WorktreeRemove, WorktreeReply, WorktreeRequest,
-    WorktreeSet, WorktreeState, response, worktree_request,
+    ClientKind, NewPane, Reason, Rejected, RepoCommand as ProtoCommand, RepoState, Response,
+    WorktreeApprove, WorktreeList, WorktreeNew, WorktreeProgress, WorktreeRemove, WorktreeReply,
+    WorktreeRequest, WorktreeSet, WorktreeState, response, worktree_request,
 };
 
 use crate::approvals::Approvals;
@@ -35,6 +41,8 @@ const PANE_CLOSE_WAIT: Duration = Duration::from_secs(10);
 const FOCUS_SCAN_EVERY: Duration = Duration::from_secs(5);
 /// 命令输出留给回复的上限。
 const OUTPUT_KEEP: usize = 4096;
+/// 给 daemon 设这个环境变量：没有控制终端的命令行（脚本、CI）也可以批准仓库命令。
+const APPROVE_WITHOUT_TTY: &str = "BERTH_APPROVE_WITHOUT_TTY";
 
 type Fail = (Reason, String);
 
@@ -75,6 +83,9 @@ pub struct Scan {
     pub id: String,
     pub conf: RepoConf,
     pub wts: Vec<ScanWt>,
+    /// git 列出的全部路径（原样与规范化的），包括这次定位不了的（目录暂时不在、盘没挂上）：
+    /// 它们的元数据不能因为一次定位失败就删掉（审查 I8）。
+    pub listed: BTreeSet<String>,
 }
 
 /// 扫描 `dir` 所在的仓库（git 线程上调用）。
@@ -84,13 +95,17 @@ pub fn scan(git: &Git, dir: &Path) -> Result<Scan, Fail> {
     }
     let list = berth_git::list_worktrees(git, dir).map_err(git_fail)?;
     let mut wts = Vec::new();
+    let mut listed = BTreeSet::new();
     let mut root = None;
     let mut repo_id = String::new();
     for w in &list {
+        listed.insert(w.path.display().to_string());
+        listed.insert(canon(&w.path).display().to_string());
         // 目录已经不在的（prunable）与裸仓库的那一项定位不了：跳过。
         let Ok(loc) = berth_git::locate(git, &w.path) else {
             continue;
         };
+        listed.insert(loc.root.display().to_string());
         if w.main {
             root = Some(loc.root.display().to_string());
             repo_id = loc.repo_id.clone();
@@ -110,6 +125,7 @@ pub fn scan(git: &Git, dir: &Path) -> Result<Scan, Fail> {
         id: repo_id,
         conf,
         wts,
+        listed,
     })
 }
 
@@ -119,10 +135,14 @@ pub(crate) struct WtRt {
     pub progress: Option<WorktreeProgress>,
     /// 等用户批准的仓库命令。
     pub pending: Vec<RepoCommand>,
-    /// 新建时要求不运行 setup。
-    pub no_setup: bool,
+    /// 核对过批准记录的、这次新建要执行的命令原文。None：还没核对过（或 daemon 重启过）。
+    pub run: Option<Vec<RepoCommand>>,
     /// 默认 pane 已经开过了。
     pub tabs_opened: bool,
+    /// 后台的一步（复制）正在跑。
+    pub busy: bool,
+    /// 要告诉用户的事（只复制了一部分、共享目录没链接上）。
+    pub notes: Vec<String>,
 }
 
 fn step(text: &str) -> Option<WorktreeProgress> {
@@ -175,6 +195,7 @@ pub(crate) fn to_state(
         pending: rt
             .map(|r| r.pending.iter().map(proto_cmd).collect())
             .unwrap_or_default(),
+        notes: rt.map(|r| r.notes.clone()).unwrap_or_default(),
     }
 }
 
@@ -232,22 +253,44 @@ fn shell_argv(cmds: &[String]) -> Vec<String> {
     }
 }
 
+/// 结束 `child` 和它的整个进程组（Unix；别的平台只结束它自己）。
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        if let Ok(pid) = i32::try_from(child.id()) {
+            // SAFETY: 只是给我们自己建的进程组发信号。
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// 在 `cwd` 里依次跑 `cmds`，最多 `timeout`：(成功, 输出的前 4 KB)。
+/// 命令在自己的进程组里：超时时连同它起的子进程一起结束；它留在后台的子进程占着输出管道
+/// 也不会让这里一直等（审查 I5）。
 fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let argv = shell_argv(cmds);
-    let mut child = match Command::new(&argv[0])
-        .args(&argv[1..])
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
     {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return (false, format!("起不来：{e}")),
     };
+    let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
     let readers: Vec<_> = [
         child
             .stdout
@@ -261,10 +304,18 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
     .into_iter()
     .flatten()
     .map(|mut s| {
+        let buf = buf.clone();
         std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = s.read_to_end(&mut buf);
-            buf
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = s.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                let mut b = buf.lock().unwrap_or_else(|e| e.into_inner());
+                if b.len() < OUTPUT_KEEP * 2 {
+                    b.extend_from_slice(&chunk[..n]);
+                }
+            }
         })
     })
     .collect();
@@ -273,20 +324,20 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(_) => break None,
         }
     };
-    let mut out = String::new();
-    for r in readers {
-        if let Ok(buf) = r.join() {
-            out.push_str(&String::from_utf8_lossy(&buf));
-        }
+    // 命令结束了：再给输出一点时间收尾，不等留在后台的子进程关管道。
+    let grace = Instant::now() + Duration::from_millis(500);
+    while readers.iter().any(|r| !r.is_finished()) && Instant::now() < grace {
+        std::thread::sleep(Duration::from_millis(20));
     }
+    let raw = buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut out = String::from_utf8_lossy(&raw).into_owned();
     if out.len() > OUTPUT_KEEP {
         let mut end = OUTPUT_KEEP;
         while !out.is_char_boundary(end) {
@@ -300,10 +351,21 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
     }
 }
 
+/// 请求方是谁（规格 5.6、5.7 的限制用）。这是防误伤的护栏，不是对抗同用户恶意进程的安全边界。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// 在这个 pane 的进程树里，或用着它的终端（被过继给 init 的后台进程也算）。
+    Pane(String),
+    /// 一个有控制终端、不属于任何 pane 的进程：用户自己在终端里敲的。
+    Terminal,
+    /// 查不到进程，或没有控制终端（脚本、守护进程、窗口）。
+    Detached,
+}
+
 /// daemon 里仓库与 worktree 的运行时数据。
 #[derive(Default)]
 pub(crate) struct Worktrees {
-    /// 主 checkout 根 → 它的 `berth.toml`。
+    /// 主 checkout 根 → 它的 `berth.toml`（最近一次扫描读到的；执行命令前总是重新读）。
     pub confs: HashMap<String, RepoConf>,
     /// (仓库根, worktree 路径) → 元数据（SQLite 里的镜像）。
     pub meta: HashMap<(String, String), WorktreeMeta>,
@@ -316,10 +378,12 @@ pub(crate) struct Worktrees {
 
 /// git 线程上的一步：拿到 git 就跑 `f`。
 fn with_git<T>(engine: &Engine, f: impl FnOnce(&Git) -> Result<T, Fail>) -> Result<T, Fail> {
-    let git = engine
-        .git_ok()
-        .map_err(|why| (Reason::Unsupported, format!("git 不可用：{why}")))?;
+    let git = engine.git_ok().map_err(no_git)?;
     f(&git)
+}
+
+fn no_git(why: String) -> Fail {
+    (Reason::Unsupported, format!("git 不可用：{why}"))
 }
 
 type AfterScan = Box<dyn FnOnce(&mut Daemon, Result<String, Fail>) + Send>;
@@ -327,6 +391,21 @@ type AfterScan = Box<dyn FnOnce(&mut Daemon, Result<String, Fail>) + Send>;
 impl Daemon {
     fn git_call(&self, f: impl FnOnce(&mut Engine) -> Cont + Send + 'static) {
         self.git_job(GitJob::Call(Box::new(f)));
+    }
+
+    /// 在自己的线程上跑一段耗时的活（复制文件、archive 命令），不占 git 线程；
+    /// 它返回的续体回到状态线程执行。
+    fn off_thread(&self, f: impl FnOnce(Result<Git, Fail>) -> Cont + Send + 'static) {
+        let tx = self.tx.clone();
+        self.git_call(move |engine| {
+            let git = engine.git_ok().map_err(no_git);
+            Box::new(move |_d: &mut Daemon| {
+                std::thread::spawn(move || {
+                    let cont = f(git);
+                    let _ = tx.send(ToDaemon::Continue(cont));
+                });
+            })
+        });
     }
 
     fn approvals(&mut self) -> &mut Approvals {
@@ -349,13 +428,21 @@ impl Daemon {
         self.scan_known();
     }
 
-    /// 重新扫描所有记住的仓库。
+    /// 重新扫描所有记住的仓库；目录已经不在的仓库不再记着。
     pub(crate) fn scan_known(&mut self) {
         self.wt.last_scan = Some(Instant::now());
         match self.store.repos() {
             Ok(roots) => {
                 for root in roots {
-                    self.scan_repo(PathBuf::from(root), None);
+                    let gone = root.clone();
+                    self.scan_repo(
+                        PathBuf::from(root),
+                        Some(Box::new(move |d, r| {
+                            if r.is_err() && !Path::new(&gone).exists() {
+                                d.forget_repo(&gone);
+                            }
+                        })),
+                    );
                 }
             }
             Err(e) => log::error!("repos: {e}"),
@@ -393,7 +480,8 @@ impl Daemon {
         });
     }
 
-    /// 把一次扫描并入状态：新增 / 变化的 worktree、已经不在的删掉（连同元数据）。
+    /// 把一次扫描并入状态：新增 / 变化的 worktree；git 已经不列出的删掉（连同元数据）。
+    /// git 还列着、只是这次定位不了的（目录暂时不在）原样留着。
     pub(crate) fn apply_scan(&mut self, s: Scan) {
         if let Err(e) = self.store.add_repo(&s.root) {
             log::error!("save repo: {e}");
@@ -404,22 +492,24 @@ impl Daemon {
             warnings: s.conf.warnings.clone(),
         })];
         let present: BTreeSet<&str> = s.wts.iter().map(|w| w.id.as_str()).collect();
-        let paths: BTreeSet<&str> = s.wts.iter().map(|w| w.path.as_str()).collect();
         let gone: Vec<String> = self
             .state
             .worktrees()
-            .filter(|w| w.repo == s.root && !present.contains(w.id.as_str()))
+            .filter(|w| {
+                w.repo == s.root && !present.contains(w.id.as_str()) && !s.listed.contains(&w.path)
+            })
             .map(|w| w.id.clone())
             .collect();
         for id in gone {
             self.wt.rt.remove(&id);
+            self.wt.setup_panes.retain(|_, v| *v != id);
             ops.push(WtOp::RemoveWorktree(id));
         }
         let stale: Vec<(String, String)> = self
             .wt
             .meta
             .keys()
-            .filter(|(repo, path)| *repo == s.root && !paths.contains(path.as_str()))
+            .filter(|(repo, path)| *repo == s.root && !s.listed.contains(path))
             .cloned()
             .collect();
         for key in stale {
@@ -430,12 +520,12 @@ impl Daemon {
         }
         for w in &s.wts {
             let meta = self.wt.meta.get(&(s.root.clone(), w.path.clone()));
-            ops.push(WtOp::Worktree(to_state(
+            ops.push(WtOp::Worktree(Box::new(to_state(
                 &s.root,
                 w,
                 meta,
                 self.wt.rt.get(&w.id),
-            )));
+            ))));
         }
         self.wt.confs.insert(s.root.clone(), s.conf);
         let change = self.state.worktree_ops(ops);
@@ -488,7 +578,9 @@ impl Daemon {
         };
         let meta = self.wt.meta.get(&(cur.repo.clone(), cur.path.clone()));
         let next = to_state(&cur.repo, &w, meta, self.wt.rt.get(id));
-        let change = self.state.worktree_ops(vec![WtOp::Worktree(next)]);
+        let change = self
+            .state
+            .worktree_ops(vec![WtOp::Worktree(Box::new(next))]);
         self.commit(change);
     }
 
@@ -523,15 +615,41 @@ impl Daemon {
         );
     }
 
-    /// 调用方在哪个 pane 的进程树里（不在任何 pane 里为 None）。
-    fn caller_pane(&self, conn: u64) -> Option<String> {
-        let pid = *self.peer_pids.get(&conn)?;
+    /// 请求方是谁：先看父进程链，再看控制终端——`( cmd & )` 之类被过继给 init 的后台进程
+    /// 父进程链断了，但还用着 pane 的终端（审查 I1）。
+    fn caller(&self, conn: u64) -> Caller {
+        let Some(&pid) = self.peer_pids.get(&conn) else {
+            return Caller::Detached;
+        };
         let roots: HashMap<u32, String> = self
             .panes
             .iter()
             .filter_map(|(id, rt)| rt.root_pid.map(|p| (p, id.clone())))
             .collect();
-        crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid).cloned()
+        if let Some(pane) = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid) {
+            return Caller::Pane(pane.clone());
+        }
+        if cfg!(any(target_os = "linux", target_os = "macos")) {
+            return match crate::procs::tty_of(pid) {
+                Some(Some(tty)) => roots
+                    .iter()
+                    .find(|(root, _)| crate::procs::tty_of(**root) == Some(Some(tty)))
+                    .map_or(Caller::Terminal, |(_, pane)| Caller::Pane(pane.clone())),
+                _ => Caller::Detached,
+            };
+        }
+        // 没有控制终端这个概念的平台：只有父进程链可用。
+        Caller::Terminal
+    }
+
+    /// 在 pane 里的调用方只能动自己所在的 worktree。
+    fn own_worktree_only(&self, conn: u64, w: &WorktreeState, what: &str) -> Result<(), Fail> {
+        match self.caller(conn) {
+            Caller::Pane(pane) if self.state.pane(&pane).is_none_or(|p| p.worktree != w.id) => {
+                Err(conflict(format!("在 pane 里{what}")))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// `dir` 属于哪个已知的仓库（主 checkout 根）。
@@ -570,7 +688,9 @@ impl Daemon {
             Some(Op::List(l)) => self.wt_list(conn, req_id, l),
             Some(Op::New(n)) => self.wt_new(conn, req_id, n),
             Some(Op::Retry(x)) => {
-                let r = self.resolve_worktree(&x.id).and_then(|w| self.wt_retry(&w));
+                let r = self
+                    .resolve_worktree(&x.id)
+                    .and_then(|w| self.wt_retry(conn, &w));
                 self.wt_reply(conn, req_id, r);
             }
             Some(Op::Remove(x)) => self.wt_remove(conn, req_id, x),
@@ -691,6 +811,13 @@ impl Daemon {
         if !Path::new(&n.repo).is_absolute() {
             return self.wt_reply(conn, req_id, Err((Reason::Invalid, "要给绝对路径".into())));
         }
+        if n.base.starts_with('-') {
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err((Reason::Invalid, format!("起点不合法：{}", n.base))),
+            );
+        }
         let dir = PathBuf::from(&n.repo);
         self.git_call(move |engine| {
             let result = with_git(engine, |g| {
@@ -726,11 +853,11 @@ impl Daemon {
                     Ok(x) => x,
                     Err(e) => return d.wt_reply(conn, req_id, Err(e)),
                 };
-                let Some(id) = s
+                let Some((id, path)) = s
                     .wts
                     .iter()
                     .find(|w| canon(Path::new(&w.path)).display().to_string() == new_path)
-                    .map(|w| w.id.clone())
+                    .map(|w| (w.id.clone(), w.path.clone()))
                 else {
                     return d.wt_reply(
                         conn,
@@ -738,18 +865,13 @@ impl Daemon {
                         Err((Reason::Internal, "新建之后没有找到这个 worktree".into())),
                     );
                 };
-                let path = s
-                    .wts
-                    .iter()
-                    .find(|w| w.id == id)
-                    .map(|w| w.path.clone())
-                    .unwrap_or_default();
                 let meta = WorktreeMeta {
                     status: "todo".into(),
                     comment: String::new(),
                     by_berth: true,
                     created_ms: crate::daemon::now_unix_ms(),
                     stage: "copy".into(),
+                    no_setup: n.no_setup,
                 };
                 if let Err(e) = d
                     .store
@@ -763,7 +885,6 @@ impl Daemon {
                     id.clone(),
                     WtRt {
                         progress: step("复制本地文件"),
-                        no_setup: n.no_setup,
                         ..Default::default()
                     },
                 );
@@ -799,11 +920,12 @@ impl Daemon {
         self.wt_touch(id);
     }
 
-    /// 第 4、5 步：复制 `.worktreeinclude` 的文件，链接共享目录。
+    /// 第 4、5 步：复制 `.worktreeinclude` 的文件，链接共享目录（在自己的线程上）。
     fn wt_copy(&mut self, id: &str) {
         let Some(w) = self.state.worktree(id).cloned() else {
             return;
         };
+        self.wt.rt.entry(id.to_string()).or_default().busy = true;
         self.wt_stage(id, "copy", step("复制本地文件"));
         let shared = self
             .wt
@@ -812,10 +934,10 @@ impl Daemon {
             .map(|c| c.shared_dirs.clone())
             .unwrap_or_default();
         let id = id.to_string();
-        self.git_call(move |engine| {
+        self.off_thread(move |git| {
             let (main, dst) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
-            let result = with_git(engine, |g| {
-                let plan = berth_git::include_plan(g, &main).map_err(git_fail)?;
+            let result = git.and_then(|g| {
+                let plan = berth_git::include_plan(&g, &main).map_err(git_fail)?;
                 berth_git::copy_included(&main, &dst, &plan, &mut |_| {})
                     .map_err(|e| (Reason::Internal, e.to_string()))?;
                 let mut notes = Vec::new();
@@ -823,30 +945,36 @@ impl Daemon {
                     notes.push(".worktreeinclude 匹配的文件超出预算，只复制了一部分".to_string());
                 }
                 for dir in &shared {
-                    if let Err(why) = berth_git::link_shared(g, &main, &dst, dir) {
+                    if let Err(why) = berth_git::link_shared(&g, &main, &dst, dir) {
                         notes.push(format!("共享目录没有链接：{why}"));
                     }
                 }
                 Ok(notes)
             });
-            Box::new(move |d: &mut Daemon| match result {
-                Ok(notes) => {
-                    for n in notes {
-                        log::warn!("worktree {id}: {n}");
+            Box::new(move |d: &mut Daemon| {
+                let rt = d.wt.rt.entry(id.clone()).or_default();
+                rt.busy = false;
+                match result {
+                    Ok(notes) => {
+                        rt.notes = notes;
+                        d.wt_approve_step(&id);
                     }
-                    d.wt_approve_step(&id);
+                    Err((_, why)) => d.wt_fail(&id, "复制本地文件", why),
                 }
-                Err((_, why)) => d.wt_fail(&id, "复制本地文件", why),
             })
         });
     }
 
-    /// 这个 worktree 新建时要跑的仓库命令。
+    /// 这个 worktree 新建时要跑的仓库命令（按最近一次读到的 `berth.toml`）。
     fn new_commands(&self, w: &WorktreeState) -> Vec<RepoCommand> {
         let Some(conf) = self.wt.confs.get(&w.repo) else {
             return Vec::new();
         };
-        let no_setup = self.wt.rt.get(&w.id).is_some_and(|r| r.no_setup);
+        let no_setup = self
+            .wt
+            .meta
+            .get(&(w.repo.clone(), w.path.clone()))
+            .is_some_and(|m| m.no_setup);
         conf.commands_for_new()
             .into_iter()
             .filter(|c| !(no_setup && c.kind == "setup"))
@@ -860,8 +988,23 @@ impl Daemon {
             .unwrap_or_default()
     }
 
-    /// 第 6 步：仓库命令都批准了才往下走，否则停在这里等用户。
+    /// 第 6 步：重新读 `berth.toml`，仓库命令都批准了才往下走，否则停在这里等用户。
     fn wt_approve_step(&mut self, id: &str) {
+        let Some(w) = self.state.worktree(id).cloned() else {
+            return;
+        };
+        let id = id.to_string();
+        self.scan_repo(
+            PathBuf::from(&w.repo),
+            Some(Box::new(move |d, r| match r {
+                Ok(_) => d.wt_approve_checked(&id),
+                Err((_, why)) => d.wt_fail(&id, "读 berth.toml", why),
+            })),
+        );
+    }
+
+    /// 刚读过 `berth.toml`：逐条核对批准记录。全部批准 → 把这份命令原文记下来，之后只执行它们。
+    fn wt_approve_checked(&mut self, id: &str) {
         let Some(w) = self.state.worktree(id).cloned() else {
             return;
         };
@@ -869,11 +1012,24 @@ impl Daemon {
         let repo_id = self.repo_id(&w.repo);
         let pending = self.approvals().pending(&repo_id, &cmds);
         let waiting = !pending.is_empty();
-        self.wt.rt.entry(id.to_string()).or_default().pending = pending;
+        let rt = self.wt.rt.entry(id.to_string()).or_default();
+        rt.pending = pending;
         if waiting {
+            rt.run = None;
             return self.wt_stage(id, "approve", step("等你批准仓库命令"));
         }
+        rt.run = Some(cmds);
         self.wt_setup(id);
+    }
+
+    /// 核对过的命令清单；清单里任何一条现在不再是批准状态（批准被撤销了）就不给。
+    fn approved_run(&mut self, w: &WorktreeState) -> Option<Vec<RepoCommand>> {
+        let run = self.wt.rt.get(&w.id)?.run.clone()?;
+        let repo_id = self.repo_id(&w.repo);
+        self.approvals()
+            .pending(&repo_id, &run)
+            .is_empty()
+            .then_some(run)
     }
 
     /// 在这个 worktree 里开一个 pane；返回它的 id。
@@ -890,22 +1046,39 @@ impl Daemon {
         )
     }
 
-    /// 第 6 步（已批准）：在「准备」pane 里跑 setup。
+    /// 第 6 步（已批准）：在「准备」pane 里跑 setup。只执行核对过的清单里的命令。
     fn wt_setup(&mut self, id: &str) {
         let Some(w) = self.state.worktree(id).cloned() else {
             return;
         };
-        let conf = self.wt.confs.get(&w.repo).cloned().unwrap_or_default();
-        let no_setup = self.wt.rt.get(id).is_some_and(|r| r.no_setup);
-        if no_setup || conf.setup.is_empty() {
-            self.wt_tabs(id);
-            return self.wt_stage(id, "", None);
+        // 没有核对过的清单（daemon 重启过、批准被撤销）：回到审批那一步重新核对。
+        let Some(run) = self.approved_run(&w) else {
+            return self.wt_approve_step(id);
+        };
+        if self.wt.setup_panes.values().any(|v| v == id) {
+            return;
+        }
+        let setup: Vec<String> = run
+            .iter()
+            .filter(|c| c.kind == "setup")
+            .map(|c| c.text.clone())
+            .collect();
+        if setup.is_empty() {
+            if self.wt_tabs(id) {
+                self.wt_stage(id, "", None);
+            }
+            return;
         }
         self.wt_stage(id, "setup", step("运行 setup"));
-        match self.wt_pane(&w, shell_argv(&conf.setup), "准备") {
+        match self.wt_pane(&w, shell_argv(&setup), "准备") {
             Some(pane) => {
                 self.wt.setup_panes.insert(pane, id.to_string());
-                if conf.agent_start_immediately {
+                let immediately = self
+                    .wt
+                    .confs
+                    .get(&w.repo)
+                    .is_some_and(|c| c.agent_start_immediately);
+                if immediately {
                     self.wt_tabs(id);
                 }
             }
@@ -913,26 +1086,29 @@ impl Daemon {
         }
     }
 
-    /// 第 7 步：默认 pane（只开一次）。
-    fn wt_tabs(&mut self, id: &str) {
+    /// 第 7 步：默认 pane（只开一次）。只执行核对过的清单里的命令；清单不可用时不开，返回 false。
+    fn wt_tabs(&mut self, id: &str) -> bool {
         let Some(w) = self.state.worktree(id).cloned() else {
-            return;
+            return false;
         };
-        if std::mem::replace(
-            &mut self.wt.rt.entry(id.to_string()).or_default().tabs_opened,
-            true,
-        ) {
-            return;
+        if self.wt.rt.get(id).is_some_and(|r| r.tabs_opened) {
+            return true;
         }
-        let tabs = self
-            .wt
-            .confs
-            .get(&w.repo)
-            .map(|c| c.tabs.clone())
-            .unwrap_or_default();
-        for t in tabs {
-            self.wt_pane(&w, shell_argv(std::slice::from_ref(&t.command)), &t.title);
+        let Some(run) = self.approved_run(&w) else {
+            self.wt_fail(
+                id,
+                "打开默认 pane",
+                "仓库命令的批准变了：重试以重新核对".into(),
+            );
+            return false;
+        };
+        self.wt.rt.entry(id.to_string()).or_default().tabs_opened = true;
+        for c in &run {
+            if let Some(title) = c.kind.strip_prefix("tab:") {
+                self.wt_pane(&w, shell_argv(std::slice::from_ref(&c.text)), title);
+            }
         }
+        true
     }
 
     /// 一个 pane 退出了：是「准备」pane 的话，setup 结束。
@@ -941,8 +1117,9 @@ impl Daemon {
             return;
         };
         if code == 0 {
-            self.wt_tabs(&id);
-            self.wt_stage(&id, "", None);
+            if self.wt_tabs(&id) {
+                self.wt_stage(&id, "", None);
+            }
         } else {
             self.wt_fail(
                 &id,
@@ -952,8 +1129,14 @@ impl Daemon {
         }
     }
 
-    /// 从停下的那一步继续。
-    fn wt_retry(&mut self, w: &WorktreeState) -> Result<WorktreeReply, Fail> {
+    /// 从停下的那一步继续。仓库命令总是回到审批那一步重新读文件、重新核对，不直接执行。
+    fn wt_retry(&mut self, conn: u64, w: &WorktreeState) -> Result<WorktreeReply, Fail> {
+        self.own_worktree_only(conn, w, "只能重试自己所在的 worktree")?;
+        let running = self.wt.rt.get(&w.id).is_some_and(|r| r.busy)
+            || self.wt.setup_panes.values().any(|v| *v == w.id);
+        if running {
+            return Err(conflict("这一步还在进行中"));
+        }
         let stage = self
             .wt
             .meta
@@ -963,8 +1146,10 @@ impl Daemon {
         self.wt.rt.entry(w.id.clone()).or_default();
         match stage.as_str() {
             "copy" => self.wt_copy(&w.id),
-            "approve" => self.wt_approve_step(&w.id),
-            "setup" => self.wt_setup(&w.id),
+            "approve" | "setup" => {
+                self.wt_stage(&w.id, &stage, step("核对仓库命令"));
+                self.wt_approve_step(&w.id);
+            }
             _ => return Err(conflict("这个 worktree 没有要继续的步骤")),
         }
         Ok(WorktreeReply {
@@ -976,15 +1161,28 @@ impl Daemon {
 
     // ---- 审批（规格 5.6） ----
 
+    /// 这个请求方能不能批准仓库命令：窗口；或用户自己在终端里敲的命令行。
+    fn may_approve(&self, conn: u64) -> Result<(), Fail> {
+        if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
+            return Ok(());
+        }
+        match self.caller(conn) {
+            Caller::Pane(_) => Err(conflict("agent 不能批准仓库命令")),
+            Caller::Detached if std::env::var_os(APPROVE_WITHOUT_TTY).is_none() => Err(conflict(
+                "批准仓库命令要在你自己的终端里运行，或在 Berth 窗口里点（脚本 / CI：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）",
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn wt_approve(&mut self, conn: u64, req_id: u64, a: WorktreeApprove) {
-        let in_pane = self.caller_pane(conn).is_some();
+        let allowed = self.may_approve(conn);
         self.with_repo(conn, req_id, a.repo.clone(), move |d, root| {
             let conf = d.wt.confs.get(&root).cloned().unwrap_or_default();
             let mut all = conf.commands_for_new();
             all.extend(conf.archive_commands());
             let repo_id = d.repo_id(&root);
             let pending = d.approvals().pending(&repo_id, &all);
-            let commands: Vec<ProtoCommand> = pending.iter().map(proto_cmd).collect();
             if a.list {
                 let message = if pending.is_empty() {
                     "没有等批准的命令".into()
@@ -996,52 +1194,74 @@ impl Daemon {
                     req_id,
                     Ok(WorktreeReply {
                         message,
-                        commands,
+                        commands: pending.iter().map(proto_cmd).collect(),
                         ..Default::default()
                     }),
                 );
             }
-            // 只有窗口、或不在任何 pane 里的命令行能批准：agent 不能给自己放行。
-            if in_pane {
-                return d.wt_reply(conn, req_id, Err(conflict("agent 不能批准仓库命令")));
+            if let Err(e) = allowed {
+                return d.wt_reply(conn, req_id, Err(e));
             }
-            let saved = if a.revoke {
-                d.approvals().revoke(&repo_id)
-            } else {
-                d.approvals().approve(&repo_id, &pending)
-            };
-            if let Err(e) = saved {
+            if a.revoke {
+                let r = d
+                    .approvals()
+                    .revoke(&repo_id)
+                    .map(|()| WorktreeReply {
+                        message: "已撤销这个仓库的全部批准".into(),
+                        ..Default::default()
+                    })
+                    .map_err(|e| (Reason::Internal, format!("批准记录写不了：{e}")));
+                return d.wt_reply(conn, req_id, r);
+            }
+            // 只批准请求里点名的那几条（用户看过的），而且它们现在仍然等批准：
+            // 看过之后文件被改了的话，新的文字哈希不同，不会被顺带批准（审查 C3）。
+            if a.hashes.is_empty() {
+                return d.wt_reply(
+                    conn,
+                    req_id,
+                    Err((
+                        Reason::Invalid,
+                        "要给出批准哪几条命令（先列出来看一遍）".into(),
+                    )),
+                );
+            }
+            let chosen: Vec<RepoCommand> = pending
+                .iter()
+                .filter(|c| a.hashes.contains(&c.hash))
+                .cloned()
+                .collect();
+            let changed = a.hashes.len().saturating_sub(chosen.len());
+            if let Err(e) = d.approvals().approve(&repo_id, &chosen) {
                 return d.wt_reply(
                     conn,
                     req_id,
                     Err((Reason::Internal, format!("批准记录写不了：{e}"))),
                 );
             }
-            let message = if a.revoke {
-                "已撤销这个仓库的全部批准".to_string()
-            } else {
-                format!("已批准 {} 条命令", pending.len())
-            };
+            let mut message = format!("已批准 {} 条命令", chosen.len());
+            if changed > 0 {
+                message.push_str(&format!(
+                    "；另有 {changed} 条已经变了或不再等批准，没有批准（重新列出来看）"
+                ));
+            }
             d.wt_reply(
                 conn,
                 req_id,
                 Ok(WorktreeReply {
                     message,
-                    commands,
+                    commands: chosen.iter().map(proto_cmd).collect(),
                     ..Default::default()
                 }),
             );
-            if !a.revoke {
-                // 停在「等批准」的 worktree 接着做。
-                let waiting: Vec<String> = d
-                    .state
-                    .worktrees()
-                    .filter(|w| w.repo == root && !w.pending.is_empty())
-                    .map(|w| w.id.clone())
-                    .collect();
-                for id in waiting {
-                    d.wt_approve_step(&id);
-                }
+            // 停在「等批准」的 worktree 接着做（各自重新读文件、重新核对）。
+            let waiting: Vec<String> = d
+                .state
+                .worktrees()
+                .filter(|w| w.repo == root && !w.pending.is_empty())
+                .map(|w| w.id.clone())
+                .collect();
+            for id in waiting {
+                d.wt_approve_step(&id);
             }
         });
     }
@@ -1064,12 +1284,7 @@ impl Daemon {
         {
             return Err((Reason::Invalid, format!("备注最多 {MAX_COMMENT} 个字符")));
         }
-        // 在 pane 里运行的调用方只能设自己所在的 worktree。
-        if let Some(pane) = self.caller_pane(conn)
-            && self.state.pane(&pane).is_none_or(|p| p.worktree != w.id)
-        {
-            return Err(conflict("在 pane 里只能设置自己所在的 worktree"));
-        }
+        self.own_worktree_only(conn, &w, "只能设置自己所在的 worktree")?;
         self.wt_meta_update(&w, |m| {
             if let Some(st) = s.status {
                 m.status = st;
@@ -1100,15 +1315,8 @@ impl Daemon {
                 Err((Reason::Invalid, "主 checkout 不能删除".into())),
             );
         }
-        // 在 pane 里运行的调用方不能删别的 worktree。
-        if let Some(pane) = self.caller_pane(conn)
-            && self.state.pane(&pane).is_none_or(|p| p.worktree != w.id)
-        {
-            return self.wt_reply(
-                conn,
-                req_id,
-                Err(conflict("在 pane 里不能删除别的 worktree")),
-            );
+        if let Err(e) = self.own_worktree_only(conn, &w, "不能删除别的 worktree") {
+            return self.wt_reply(conn, req_id, Err(e));
         }
         // 重新读一次 berth.toml：要跑的 archive 得是现在文件里的。
         let repo = w.repo.clone();
@@ -1131,14 +1339,37 @@ impl Daemon {
                 )),
             );
         }
-        let run_archive = !archive.is_empty() && approved;
-        let cmds = conf.archive.clone();
+        // 只执行刚核对过批准记录的那几条原文；没批准（且 --force）就不跑。
+        let cmds: Vec<String> = if approved {
+            archive.iter().map(|c| c.text.clone()).collect()
+        } else {
+            Vec::new()
+        };
         let wt = w.clone();
-        self.git_call(move |engine| {
-            let path = PathBuf::from(&wt.path);
-            let result = with_git(engine, |g| {
+        self.off_thread(move |git| {
+            let (main, path) = (PathBuf::from(&wt.repo), PathBuf::from(&wt.path));
+            let result = git.and_then(|g| {
+                // 先做只读的检查：会被拒绝的删除，不该先让 archive 的副作用发生（审查 I6）。
+                if !rm.force {
+                    let dirty = berth_git::dirty_files(&g, &path, 20).map_err(git_fail)?;
+                    if !dirty.is_empty() {
+                        return Err(conflict(format!(
+                            "有未提交的改动或未跟踪的文件，没有删除（--force 照删）：\n  {}",
+                            dirty.join("\n  ")
+                        )));
+                    }
+                    // 被 git 忽略的本地文件（.env 之类）git 不会拦：改过的、新加的要先让用户知道。
+                    let local =
+                        berth_git::changed_local_files(&g, &main, &path, 20).map_err(git_fail)?;
+                    if !local.is_empty() {
+                        return Err(conflict(format!(
+                            "这些本地文件（被 git 忽略）和主 checkout 里的不一样，删除会丢掉它们（--force 照删）：\n  {}",
+                            local.join("\n  ")
+                        )));
+                    }
+                }
                 let mut output = String::new();
-                if run_archive {
+                if !cmds.is_empty() {
                     let (ok, out) = run_shell(&cmds, &path, ARCHIVE_TIMEOUT);
                     if !ok && !rm.force {
                         return Err(conflict(format!(
@@ -1147,18 +1378,13 @@ impl Daemon {
                     }
                     output = out;
                 }
-                let dirty = berth_git::dirty_files(g, &path, 20).map_err(git_fail)?;
-                if !dirty.is_empty() && !rm.force {
-                    return Err(conflict(format!(
-                        "有未提交的改动或未跟踪的文件，没有删除（--force 照删）：\n  {}",
-                        dirty.join("\n  ")
-                    )));
-                }
                 Ok(output)
             });
             Box::new(move |d: &mut Daemon| match result {
                 Err(e) => d.wt_reply(conn, req_id, Err(e)),
                 Ok(output) => {
+                    // 正在跑的 setup 不用再接着往下走了。
+                    d.wt.setup_panes.retain(|_, v| *v != wt.id);
                     let panes: Vec<String> = d
                         .state
                         .panes()
@@ -1202,10 +1428,19 @@ impl Daemon {
             });
             return;
         }
+        if busy && !rm.force {
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err(conflict(
+                    "这个 worktree 的 pane 还没退出，没有删除（再试一次，或用 --force）",
+                )),
+            );
+        }
         self.git_call(move |engine| {
             let (main, path) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
-            // 先清掉影子仓库与批注存储里属于它的东西（目录没了就定位不到了）。
-            engine.forget_worktree(&path);
+            // 影子仓库要在删除之前定位（目录没了就找不到了），删除成功之后才清（审查 I3）。
+            let shadow = engine.shadow(&path).ok();
             let result = with_git(engine, |g| {
                 berth_git::remove_worktree(g, &main, &path, rm.force).map_err(git_fail)?;
                 let mut note = String::new();
@@ -1218,6 +1453,11 @@ impl Daemon {
                 let s = scan(g, &main)?;
                 Ok((s, note))
             });
+            if result.is_ok()
+                && let Some(s) = &shadow
+            {
+                engine.forget_shadow(s);
+            }
             Box::new(move |d: &mut Daemon| match result {
                 Err(e) => d.wt_reply(conn, req_id, Err(e)),
                 Ok((s, note)) => {
@@ -1251,6 +1491,8 @@ mod tests {
         }
     }
 
+    // 这两个用例用 `/r` 这样的路径：Windows 上它们不算绝对路径。
+    #[cfg(unix)]
     #[test]
     fn owner_is_the_longest_prefix() {
         let all = [
@@ -1274,14 +1516,13 @@ mod tests {
         assert!(owner_of(Path::new("/r.worktrees/xy"), all.iter()).is_none());
     }
 
+    #[cfg(unix)]
     #[test]
-    fn resolve_by_id_path_or_branch() {
+    fn resolve_by_path() {
         let all = [
             wt("a", "/r", "/r", "main"),
             wt("b", "/r", "/r.worktrees/x", "x"),
-            wt("c", "/q", "/q.worktrees/x", "x"),
         ];
-        assert_eq!(resolve("b", None, all.iter()).unwrap().id, "b");
         assert_eq!(resolve("/r.worktrees/x", None, all.iter()).unwrap().id, "b");
         assert_eq!(
             resolve("/r.worktrees/x/src", None, all.iter()).unwrap().id,
@@ -1291,6 +1532,16 @@ mod tests {
             resolve("/nowhere", None, all.iter()).unwrap_err().0,
             Reason::NotFound
         );
+    }
+
+    #[test]
+    fn resolve_by_id_or_branch() {
+        let all = [
+            wt("a", "/r", "/r", "main"),
+            wt("b", "/r", "/r.worktrees/x", "x"),
+            wt("c", "/q", "/q.worktrees/x", "x"),
+        ];
+        assert_eq!(resolve("b", None, all.iter()).unwrap().id, "b");
         assert_eq!(resolve("main", None, all.iter()).unwrap().id, "a");
         // 两个仓库都有叫 x 的：要限定仓库
         assert_eq!(
@@ -1326,17 +1577,20 @@ mod tests {
             by_berth: true,
             created_ms: 1,
             stage: "copy".into(),
+            no_setup: false,
         };
         // 有运行时状态：照它的进度
         let rt = WtRt {
             progress: step("复制本地文件"),
             pending: vec![RepoCommand::new("setup", "make")],
+            notes: vec!["n".into()],
             ..Default::default()
         };
         let s = to_state("/r", &w, Some(&meta), Some(&rt));
         assert_eq!(s.status, "in-review");
         assert_eq!(s.progress.unwrap().error, "");
         assert_eq!(s.pending[0].text, "make");
+        assert_eq!(s.notes, ["n"]);
         // 没有运行时状态而新建没做完：daemon 重启过
         let s = to_state("/r", &w, Some(&meta), None);
         assert!(s.progress.unwrap().error.contains("被打断"));
@@ -1363,5 +1617,38 @@ mod tests {
         let (ok, out) = run_shell(&["sleep 5".into()], &dir, Duration::from_millis(200));
         assert!(!ok);
         assert!(out.contains("超时"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_does_not_wait_for_background_children() {
+        // 审查 I5：留在后台的子进程占着输出管道，不能让这里一直等。
+        let started = Instant::now();
+        let (ok, out) = run_shell(
+            &["echo started".into(), "sleep 20 &".into()],
+            &std::env::temp_dir(),
+            Duration::from_secs(10),
+        );
+        assert!(ok);
+        assert!(out.contains("started"));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        // 超时：连同它起的子进程一起结束
+        let marker = std::env::temp_dir().join(format!("berth-kill-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let (ok, _) = run_shell(
+            &[format!(
+                "(sleep 2; touch '{}') & sleep 30",
+                marker.display()
+            )],
+            &std::env::temp_dir(),
+            Duration::from_millis(300),
+        );
+        assert!(!ok);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!marker.exists(), "the background child was killed too");
     }
 }

@@ -138,6 +138,14 @@ pub fn add_worktree(
     branch: &str,
     base: &str,
 ) -> Result<(), GitError> {
+    // 起点不能被当成选项（`--force` 之类）。
+    if base.starts_with('-') {
+        return Err(GitError::Failed {
+            cmd: "worktree add".into(),
+            code: None,
+            stderr: format!("起点不合法：{base}"),
+        });
+    }
     let mut c = in_repo(git, repo);
     c.args(["worktree", "add", "-q", "-b", branch])
         .arg(plain(path))

@@ -323,6 +323,7 @@ fn worktree_state() -> WorktreeState {
             error: s("e"),
         }),
         pending: vec![repo_command()],
+        notes: vec![s("n")],
     }
 }
 
@@ -547,6 +548,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 repo: s("/r"),
                 list: true,
                 revoke: true,
+                hashes: vec![s("ab")],
             })),
         ),
         (
