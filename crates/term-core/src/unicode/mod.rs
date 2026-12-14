@@ -3,3 +3,4 @@
 #[rustfmt::skip]
 #[allow(dead_code)] // 计划 5 的后面几个任务用到其余的表
 pub mod tables;
+pub mod width;
