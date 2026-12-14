@@ -13,7 +13,7 @@ enum Act {
     Execute(u8),
     Csi(Vec<Vec<u16>>, bool, Option<u8>, Vec<u8>, u8),
     Esc(Vec<u8>, u8),
-    Osc(Vec<u8>),
+    Osc(Vec<u8>, bool),
     Dcs(Vec<Vec<u16>>, bool, Option<u8>, Vec<u8>, u8, Vec<u8>),
     Apc(Vec<u8>),
 }
@@ -58,9 +58,9 @@ impl Perform for Log {
         self.0.push(Act::Esc(intermediates.to_vec(), byte));
     }
 
-    fn osc_dispatch(&mut self, data: &[u8]) {
+    fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
         assert!(data.len() <= MAX_OSC);
-        self.0.push(Act::Osc(data.to_vec()));
+        self.0.push(Act::Osc(data.to_vec(), bell));
     }
 
     fn dcs_dispatch(

@@ -4,6 +4,7 @@
 //!（超限的不会到这里）。没有一种 OSC 会把内容原样送回程序的输入。
 
 use crate::engine::TermEvent;
+use crate::palette::{Dynamic, format_color, parse_color};
 use crate::screen::Screen;
 
 /// 标题栈的深度上限（xterm 是 10）；超出时丢最旧的。
@@ -65,6 +66,83 @@ fn parse_cwd(text: &str) -> Option<(String, String)> {
 }
 
 impl Screen {
+    /// 颜色类的 OSC：4（调色板）、10 / 11 / 12（前景、背景、光标）、104 / 110 / 111 / 112（复位）。
+    /// 是这几种之一就处理掉并返回 true。查询的应答用和请求一样的结束符（xterm）。
+    fn osc_color(&mut self, data: &[u8], bell: bool) -> bool {
+        let Ok(text) = std::str::from_utf8(data) else {
+            return false;
+        };
+        let (code, rest) = text.split_once(';').unwrap_or((text, ""));
+        let end = if bell { "\x07" } else { "\x1b\\" };
+        let mut changed = false;
+        match code {
+            // `OSC 4 ; 编号 ; 颜色 ; 编号 ; 颜色 …`；颜色写成 `?` 是查询。
+            "4" => {
+                let mut parts = rest.split(';');
+                while let (Some(index), Some(spec)) = (parts.next(), parts.next()) {
+                    let Ok(n) = index.parse::<u8>() else {
+                        continue;
+                    };
+                    if spec == "?" {
+                        let color = format_color(self.palette.resolve_indexed(n));
+                        self.reply(format!("\x1b]4;{n};{color}{end}").as_bytes());
+                    } else if let Some(color) = parse_color(spec) {
+                        self.palette.set_indexed(n, Some(color));
+                        changed = true;
+                    }
+                }
+            }
+            // `OSC 10 ; 颜色 ; 颜色 …`：后面的参数顺次是 11、12……（13 以后的我们没有）。
+            "10" | "11" | "12" => {
+                let first: u16 = code.parse().expect("matched");
+                for (number, spec) in (first..).zip(rest.split(';')) {
+                    let which = match number {
+                        10 => Dynamic::Foreground,
+                        11 => Dynamic::Background,
+                        12 => Dynamic::Cursor,
+                        _ => break,
+                    };
+                    if spec == "?" {
+                        let color = format_color(self.palette.resolve_dynamic(which));
+                        self.reply(format!("\x1b]{number};{color}{end}").as_bytes());
+                    } else if let Some(color) = parse_color(spec) {
+                        self.palette.set_dynamic(which, Some(color));
+                        changed = true;
+                    }
+                }
+            }
+            // `OSC 104 ; 编号 ; 编号 …` 复位这几项；不带编号是全部复位。
+            "104" => {
+                if rest.is_empty() {
+                    self.palette.reset_indexed();
+                } else {
+                    for n in rest.split(';').filter_map(|p| p.parse::<u8>().ok()) {
+                        self.palette.set_indexed(n, None);
+                    }
+                }
+                changed = true;
+            }
+            "110" => {
+                self.palette.set_dynamic(Dynamic::Foreground, None);
+                changed = true;
+            }
+            "111" => {
+                self.palette.set_dynamic(Dynamic::Background, None);
+                changed = true;
+            }
+            "112" => {
+                self.palette.set_dynamic(Dynamic::Cursor, None);
+                changed = true;
+            }
+            _ => return false,
+        }
+        // 颜色变了：屏幕上用到它的字都要重画。
+        if changed {
+            self.mark_all();
+        }
+        true
+    }
+
     /// 设标题并通知出去。
     fn set_title(&mut self, title: String) {
         self.title.clone_from(&title);
@@ -94,7 +172,11 @@ impl Screen {
     }
 
     /// 一条完整的 OSC（不含结束符）：`编号 ; 内容`。不认识的编号忽略。
-    pub(crate) fn osc(&mut self, data: &[u8]) {
+    pub(crate) fn osc(&mut self, data: &[u8], bell: bool) {
+        // 颜色的几种不一定带内容（`OSC 104 ST`），先看它们。
+        if self.osc_color(data, bell) {
+            return;
+        }
         let s = String::from_utf8_lossy(data);
         let Some((code, rest)) = s.split_once(';') else {
             return;

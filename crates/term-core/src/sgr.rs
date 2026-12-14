@@ -257,7 +257,7 @@ mod tests {
                 apply(&mut self.0, params);
             }
             fn esc_dispatch(&mut self, _: &[u8], _: u8) {}
-            fn osc_dispatch(&mut self, _: &[u8]) {}
+            fn osc_dispatch(&mut self, _: &[u8], _: bool) {}
             fn dcs_dispatch(&mut self, _: &Params, _: Option<u8>, _: &[u8], _: u8, _: &[u8]) {}
             fn apc_dispatch(&mut self, _: &[u8]) {}
         }

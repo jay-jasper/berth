@@ -151,3 +151,231 @@ fn malformed_working_directories_are_dropped() {
         assert_eq!(fresh(bad), [], "{bad:?}");
     }
 }
+
+// ---- 颜色：OSC 4（调色板）、10 / 11 / 12（前景、背景、光标）、104 / 110 / 111 / 112（复位）----
+// nvim、vim、fzf 等靠查 OSC 11 判断深色还是浅色主题。
+
+/// 喂进去，取应答。
+fn ask(t: &mut Terminal, s: &str) -> String {
+    t.feed(s.as_bytes(), &mut Vec::new());
+    String::from_utf8(t.take_replies()).unwrap()
+}
+
+/// 设一个调色板项，再查出来（应答里 `rgb:` 后面的部分）。
+fn palette_after(spec: &str) -> String {
+    let mut t = Terminal::new(20, 5);
+    let reply = ask(&mut t, &format!("\x1b]4;5;{spec}\x1b\\\x1b]4;5;?\x1b\\"));
+    reply
+        .strip_prefix("\x1b]4;5;rgb:")
+        .and_then(|s| s.strip_suffix("\x1b\\"))
+        .unwrap_or_else(|| panic!("{spec}: {reply:?}"))
+        .to_string()
+}
+
+// esctest2: ChangeColorTests.test_ChangeColor_RGB / _Hash3 / _Hash6 / _Hash9 / _Hash12 / _Multiple
+#[test]
+fn palette_entries_can_be_set_and_queried() {
+    // `rgb:` 每个通道 1–4 位十六进制，按比例放大；`#` 的写法是高位对齐。存 8 位，报的时候写两遍。
+    assert_eq!(palette_after("rgb:f0f0/f0f0/f0f0"), "f0f0/f0f0/f0f0");
+    assert_eq!(palette_after("rgb:8080/0000/ffff"), "8080/0000/ffff");
+    assert_eq!(palette_after("rgb:ff/00/80"), "ffff/0000/8080");
+    assert_eq!(palette_after("rgb:f/0/8"), "ffff/0000/8888");
+    assert_eq!(palette_after("rgb:fff/000/800"), "ffff/0000/8080");
+    assert_eq!(palette_after("#fff"), "f0f0/f0f0/f0f0");
+    assert_eq!(palette_after("#888"), "8080/8080/8080");
+    assert_eq!(palette_after("#f0f0f0"), "f0f0/f0f0/f0f0");
+    assert_eq!(palette_after("#f00f00f00"), "f0f0/f0f0/f0f0");
+    assert_eq!(palette_after("#f000f000f000"), "f0f0/f0f0/f0f0");
+    assert_eq!(palette_after("RGB:AB/CD/EF"), "abab/cdcd/efef");
+    // 一条里设几个、查几个：逐个答，顺序不变。
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b]4;0;#102030;1;#405060\x1b\\"), "");
+    assert_eq!(
+        ask(&mut t, "\x1b]4;0;?;1;?\x1b\\"),
+        "\x1b]4;0;rgb:1010/2020/3030\x1b\\\x1b]4;1;rgb:4040/5050/6060\x1b\\"
+    );
+}
+
+#[test]
+fn default_palette_is_the_xterm_256_colour_table() {
+    let mut t = Terminal::new(20, 5);
+    let mut q = |n: u16| {
+        let reply = ask(&mut t, &format!("\x1b]4;{n};?\x1b\\"));
+        reply[reply.find("rgb:").unwrap() + 4..reply.len() - 2].to_string()
+    };
+    assert_eq!(q(0), "0000/0000/0000");
+    assert_eq!(q(1), "cdcd/0000/0000");
+    assert_eq!(q(7), "e5e5/e5e5/e5e5");
+    assert_eq!(q(9), "ffff/0000/0000");
+    assert_eq!(q(15), "ffff/ffff/ffff");
+    // 6×6×6 的色块：16 是黑，196 是纯红，231 是白。
+    assert_eq!(q(16), "0000/0000/0000");
+    assert_eq!(q(196), "ffff/0000/0000");
+    assert_eq!(q(110), "8787/afaf/d7d7");
+    assert_eq!(q(231), "ffff/ffff/ffff");
+    // 24 级灰。
+    assert_eq!(q(232), "0808/0808/0808");
+    assert_eq!(q(255), "eeee/eeee/eeee");
+}
+
+// esctest2: ChangeDynamicColorTests.test_ChangeDynamicColor_RGB / _Hash* / _Multiple
+#[test]
+fn foreground_background_and_cursor_colours() {
+    let mut t = Terminal::new(20, 5);
+    // 宿主没说过默认色时：黑底浅字，光标跟前景。
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?\x1b\\"),
+        "\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?\x1b\\"),
+        "\x1b]11;rgb:0000/0000/0000\x1b\\"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]12;?\x1b\\"),
+        "\x1b]12;rgb:e5e5/e5e5/e5e5\x1b\\"
+    );
+    // 宿主给了主题的颜色：查到的是它（用户实际看到的）。
+    t.set_default_colors((0x20, 0x20, 0x20), (0xfa, 0xfa, 0xfa), (0xff, 0x00, 0x00));
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?\x1b\\"),
+        "\x1b]11;rgb:fafa/fafa/fafa\x1b\\"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]12;?\x1b\\"),
+        "\x1b]12;rgb:ffff/0000/0000\x1b\\"
+    );
+    // 程序改了之后查到的是程序设的。
+    assert_eq!(
+        ask(&mut t, "\x1b]11;#102030\x1b\\\x1b]11;?\x1b\\"),
+        "\x1b]11;rgb:1010/2020/3030\x1b\\"
+    );
+    // 一条里后面的参数顺次是 11、12……：`OSC 10 ; ? ; ?` 问的是前景和背景。
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?;?\x1b\\"),
+        "\x1b]10;rgb:2020/2020/2020\x1b\\\x1b]11;rgb:1010/2020/3030\x1b\\"
+    );
+    assert_eq!(ask(&mut t, "\x1b]10;#aaaaaa;#bbbbbb;#cccccc\x1b\\"), "");
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?;?;?\x1b\\"),
+        "\x1b]10;rgb:aaaa/aaaa/aaaa\x1b\\\x1b]11;rgb:bbbb/bbbb/bbbb\x1b\\\x1b]12;rgb:cccc/cccc/cccc\x1b\\"
+    );
+}
+
+// esctest2: ResetColorTests、ChangeDynamicColor 的复位（OSC 110 / 111 / 112）
+#[test]
+fn colours_can_be_reset() {
+    let mut t = Terminal::new(20, 5);
+    ask(
+        &mut t,
+        "\x1b]4;1;#111111;2;#222222;3;#333333\x1b\\\x1b]10;#444444\x1b\\\x1b]11;#555555\x1b\\\x1b]12;#666666\x1b\\",
+    );
+    // 104 带编号：只复位那几个。
+    ask(&mut t, "\x1b]104;1;3\x1b\\");
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?;2;?;3;?\x1b\\"),
+        "\x1b]4;1;rgb:cdcd/0000/0000\x1b\\\x1b]4;2;rgb:2222/2222/2222\x1b\\\x1b]4;3;rgb:cdcd/cdcd/0000\x1b\\"
+    );
+    // 104 不带编号：全部复位。
+    ask(&mut t, "\x1b]104\x1b\\");
+    assert_eq!(
+        ask(&mut t, "\x1b]4;2;?\x1b\\"),
+        "\x1b]4;2;rgb:0000/cdcd/0000\x1b\\"
+    );
+    // 110 / 111 / 112 各管各的。
+    ask(&mut t, "\x1b]110\x1b\\");
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?;?;?\x1b\\"),
+        "\x1b]10;rgb:e5e5/e5e5/e5e5\x1b\\\x1b]11;rgb:5555/5555/5555\x1b\\\x1b]12;rgb:6666/6666/6666\x1b\\"
+    );
+    ask(&mut t, "\x1b]111\x1b\\\x1b]112\x1b\\");
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?;?\x1b\\"),
+        "\x1b]11;rgb:0000/0000/0000\x1b\\\x1b]12;rgb:e5e5/e5e5/e5e5\x1b\\"
+    );
+    // 全复位也把程序改过的颜色都还原；宿主给的默认色留着。
+    t.set_default_colors((1, 2, 3), (4, 5, 6), (7, 8, 9));
+    ask(&mut t, "\x1b]4;1;#111111\x1b\\\x1b]11;#555555\x1b\\\x1bc");
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x1b\\\x1b]11;?\x1b\\"),
+        "\x1b]4;1;rgb:cdcd/0000/0000\x1b\\\x1b]11;rgb:0404/0505/0606\x1b\\"
+    );
+}
+
+#[test]
+fn colour_replies_use_the_terminator_of_the_request() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?\x07"),
+        "\x1b]11;rgb:0000/0000/0000\x07"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x07"),
+        "\x1b]4;1;rgb:cdcd/0000/0000\x07"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?\x1b\\"),
+        "\x1b]11;rgb:0000/0000/0000\x1b\\"
+    );
+}
+
+#[test]
+fn bad_colour_requests_change_nothing_and_say_nothing() {
+    let mut t = Terminal::new(20, 5);
+    for bad in [
+        // 颜色名、别的色彩空间、写坏的十六进制：不认。
+        "\x1b]4;1;red\x1b\\",
+        "\x1b]4;1;rgbi:1/1/1\x1b\\",
+        "\x1b]4;1;CIEXYZ:1/1/1\x1b\\",
+        "\x1b]4;1;rgb:gg/00/00\x1b\\",
+        "\x1b]4;1;rgb:ff/00\x1b\\",
+        "\x1b]4;1;rgb:fffff/0/0\x1b\\",
+        "\x1b]4;1;#ffff\x1b\\",
+        "\x1b]4;1;#\x1b\\",
+        // 编号不是数字、超出范围、缺了颜色。
+        "\x1b]4;x;#ffffff\x1b\\",
+        "\x1b]4;256;#ffffff\x1b\\",
+        "\x1b]4;256;?\x1b\\",
+        "\x1b]4;1\x1b\\",
+        "\x1b]4\x1b\\",
+        "\x1b]10;red\x1b\\",
+        "\x1b]10\x1b\\",
+        // 没实现的：特殊颜色（OSC 5）、鼠标与高亮的颜色（13–19）。
+        "\x1b]5;0;?\x1b\\",
+        "\x1b]13;?\x1b\\",
+        "\x1b]17;?\x1b\\",
+        "\x1b]19;?\x1b\\",
+    ] {
+        assert_eq!(ask(&mut t, bad), "", "{bad:?}");
+    }
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x1b\\"),
+        "\x1b]4;1;rgb:cdcd/0000/0000\x1b\\"
+    );
+    // 一条里有好有坏：好的照做，坏的跳过。
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;bogus;2;#010203;2;?\x1b\\"),
+        "\x1b]4;2;rgb:0101/0202/0303\x1b\\"
+    );
+    // 一条里塞很多查询：应答的总量有上限，放不下的整条不发。
+    let many = format!("\x1b]4;{}\x1b\\", vec!["1;?"; 900].join(";"));
+    let reply = ask(&mut t, &many);
+    assert!(reply.len() <= 4096 && (reply.is_empty() || reply.ends_with("\x1b\\")));
+}
+
+#[test]
+fn changing_colours_repaints() {
+    // 调色板变了，屏幕上用那个颜色的字都要重画：整屏标脏。
+    let mut t = Terminal::new(10, 3);
+    t.feed(b"\x1b[31mred", &mut Vec::new());
+    let _ = t.take_delta();
+    t.feed(b"\x1b]4;1;#00ff00\x1b\\", &mut Vec::new());
+    assert_eq!(t.take_delta().unwrap().dirty_rows.len(), 3);
+    // 查询不重画。
+    t.feed(b"\x1b]4;1;?\x1b\\", &mut Vec::new());
+    assert!(t.take_delta().is_none());
+    // 给渲染用的访问器：程序改过的才有值。
+    assert_eq!(t.colors().indexed(1), Some((0, 255, 0)));
+    assert_eq!(t.colors().indexed(2), None);
+    assert_eq!(t.colors().background(), None);
+}

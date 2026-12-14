@@ -92,6 +92,14 @@ impl TermEngine for Terminal {
         self.screen.cell_px = (width, height);
     }
 
+    fn set_default_colors(&mut self, fg: (u8, u8, u8), bg: (u8, u8, u8), cursor: (u8, u8, u8)) {
+        self.screen.palette.set_defaults(fg, bg, cursor);
+    }
+
+    fn colors(&self) -> &crate::palette::Palette {
+        &self.screen.palette
+    }
+
     fn size(&self) -> (u16, u16) {
         (self.screen.grid.cols(), self.screen.grid.rows())
     }

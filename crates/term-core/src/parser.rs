@@ -97,7 +97,8 @@ pub trait Perform {
         action: u8,
     );
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8);
-    fn osc_dispatch(&mut self, data: &[u8]);
+    /// 一条完整的 OSC（不含结束符）。`bell`：它是用 BEL 结束的（否则是 ST）——应答要用同样的结束符。
+    fn osc_dispatch(&mut self, data: &[u8], bell: bool);
     /// 一条完整的 DCS：头（参数、私有标记、中间字节、终结字节）和数据（不含 ST）。
     /// 头不合法或数据超过 `MAX_DCS` 的不会到这里。
     fn dcs_dispatch(
@@ -498,11 +499,11 @@ impl Parser {
         self.enter_string(state);
     }
 
-    fn finish_string<P: Perform>(&mut self, p: &mut P) {
+    fn finish_string<P: Perform>(&mut self, p: &mut P, bell: bool) {
         // 超过上限的字符串整条丢弃，不做截断分派。
         if !self.string_overflow {
             match self.state {
-                State::OscString => p.osc_dispatch(&self.string),
+                State::OscString => p.osc_dispatch(&self.string, bell),
                 State::ApcString => p.apc_dispatch(&self.string),
                 State::DcsPassthrough => p.dcs_dispatch(
                     &self.params,
@@ -521,7 +522,7 @@ impl Parser {
         if self.esc_in_string {
             self.esc_in_string = false;
             if b == b'\\' {
-                self.finish_string(p);
+                self.finish_string(p, false);
             } else {
                 self.enter_escape();
                 self.advance(p, b);
@@ -538,7 +539,7 @@ impl Parser {
         match b {
             0x1B => self.esc_in_string = true,
             // BEL 只结束 OSC（xterm 的写法）；在 DCS / APC 里它是数据。
-            0x07 if self.state == State::OscString => self.finish_string(p),
+            0x07 if self.state == State::OscString => self.finish_string(p, true),
             _ if limit == 0 => {}
             _ => {
                 if self.string.len() < limit {

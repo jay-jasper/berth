@@ -122,6 +122,8 @@ pub(crate) struct Screen {
     pub(crate) mouse_cell: Option<(u16, u16)>,
     /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
     pub(crate) saved_mouse: Option<MouseTracking>,
+    /// 颜色表（OSC 4 / 10–12 改的，以及宿主给的默认色）。
+    pub(crate) palette: crate::palette::Palette,
     /// 窗口标题（OSC 0 / 2 设的），以及 XTWINOPS 22 / 23 的标题栈。不是屏幕的状态：全复位不清标题。
     pub(crate) title: String,
     pub(crate) title_stack: Vec<String>,
@@ -175,6 +177,7 @@ impl Screen {
             saved_modes: Vec::new(),
             saved_mouse: None,
             mouse_cell: None,
+            palette: crate::palette::Palette::default(),
             title: String::new(),
             title_stack: Vec::new(),
             cell_px: (0, 0),
@@ -597,6 +600,12 @@ impl Screen {
             events,
             cell_px: self.cell_px,
             title: std::mem::take(&mut self.title),
+            palette: {
+                // 程序改过的颜色都还原；宿主给的默认色留着。
+                let mut palette = std::mem::take(&mut self.palette);
+                palette.reset();
+                palette
+            },
             ..Screen::new(cols, rows)
         };
         if had_status {
@@ -1058,7 +1067,7 @@ impl Perform for Screen {
     // APC（终端图片）在 S4c。
     fn apc_dispatch(&mut self, _: &[u8]) {}
 
-    fn osc_dispatch(&mut self, data: &[u8]) {
-        self.osc(data);
+    fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
+        self.osc(data, bell);
     }
 }

@@ -37,7 +37,7 @@ impl Perform for Rec {
     fn esc_dispatch(&mut self, inter: &[u8], byte: u8) {
         self.evs.push(Ev::Esc(inter.to_vec(), byte as char));
     }
-    fn osc_dispatch(&mut self, data: &[u8]) {
+    fn osc_dispatch(&mut self, data: &[u8], _bell: bool) {
         self.evs.push(Ev::Osc(data.to_vec()));
     }
     fn dcs_dispatch(
@@ -163,7 +163,7 @@ fn params_main_reads_the_first_value_of_each_group() {
             assert!(!params.is_empty());
         }
         fn esc_dispatch(&mut self, _: &[u8], _: u8) {}
-        fn osc_dispatch(&mut self, _: &[u8]) {}
+        fn osc_dispatch(&mut self, _: &[u8], _: bool) {}
         fn dcs_dispatch(&mut self, _: &Params, _: Option<u8>, _: &[u8], _: u8, _: &[u8]) {}
         fn apc_dispatch(&mut self, _: &[u8]) {}
     }
