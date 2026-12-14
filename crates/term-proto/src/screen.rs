@@ -2,7 +2,8 @@
 //! 比较出变化的行。daemon 用它发，客户端的镜像与测试用它对照。纯逻辑。
 
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
 
 use term_core::{
     CellStyle, CellWidth, Color, CursorShape as Shape, MouseTracking, RenderCell, TermEngine,
@@ -144,7 +145,12 @@ pub fn cursor_of(term: &Terminal) -> ScreenCursor {
 /// `sent` 记着发过的：编号 → 内容的指纹。发过且内容没变的不再发——否则程序每帧动一下带链接的行，
 /// 就能让每一帧都带上屏幕上所有链接的全文（一条能有 2 KiB）。编号被内核回收后给了别的链接时
 /// 指纹不同，会重发。
-fn links_of(term: &Terminal, rows: &[RowPatch], sent: &mut HashMap<u32, u64>) -> Vec<LinkDef> {
+fn links_of(
+    term: &Terminal,
+    rows: &[RowPatch],
+    sent: &mut HashMap<u32, u64>,
+    keys: &RandomState,
+) -> Vec<LinkDef> {
     let mut ids: Vec<u32> = rows
         .iter()
         .flat_map(|row| row.runs.iter().map(|run| run.link))
@@ -155,9 +161,8 @@ fn links_of(term: &Terminal, rows: &[RowPatch], sent: &mut HashMap<u32, u64>) ->
     ids.into_iter()
         .filter_map(|id| {
             let link = term.link(u16::try_from(id).ok()?)?;
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (link.uri, link.id).hash(&mut hasher);
-            let print = hasher.finish();
+            // 指纹的密钥每个订阅随机：程序没法事先凑出两个指纹相同的地址来让窗口留着旧的。
+            let print = keys.hash_one((link.uri, link.id));
             if sent.insert(id, print) == Some(print) {
                 return None;
             }
@@ -186,7 +191,55 @@ fn colors_of(term: &Terminal) -> ScreenColors {
                 })
             })
             .collect(),
+        cleared: Vec::new(),
     }
+}
+
+/// `before` → `now` 之间变了的项：新设的 / 改了值的照写，还原了的记进 `cleared`。
+/// 一帧里的输出因此与程序这一帧改了多少成正比，而不是每改一项就把整张表（两百多项）重发一遍。
+fn colors_diff(before: &ScreenColors, now: &ScreenColors) -> ScreenColors {
+    let mut diff = ScreenColors::default();
+    for (code, was, is, slot) in [
+        (256, before.fg, now.fg, &mut diff.fg),
+        (257, before.bg, now.bg, &mut diff.bg),
+        (258, before.cursor, now.cursor, &mut diff.cursor),
+    ] {
+        match is {
+            Some(_) if is != was => *slot = is,
+            None if was.is_some() => diff.cleared.push(code),
+            _ => {}
+        }
+    }
+    // 两边都按编号升序：归并着比。
+    let (mut old, mut new) = (
+        before.palette.iter().peekable(),
+        now.palette.iter().peekable(),
+    );
+    loop {
+        match (old.peek(), new.peek()) {
+            (Some(o), Some(n)) if o.index == n.index => {
+                if o.rgb != n.rgb {
+                    diff.palette.push(**n);
+                }
+                old.next();
+                new.next();
+            }
+            (Some(o), Some(n)) if o.index < n.index => {
+                diff.cleared.push(o.index);
+                old.next();
+            }
+            (Some(o), None) => {
+                diff.cleared.push(o.index);
+                old.next();
+            }
+            (_, Some(n)) => {
+                diff.palette.push(**n);
+                new.next();
+            }
+            (None, None) => break,
+        }
+    }
+    diff
 }
 
 /// 一个订阅（客户端 × pane）记住的状态：下一帧的 seq、上次发出去的屏幕。
@@ -205,6 +258,8 @@ pub struct Subscription {
     colors: ScreenColors,
     /// 这个订阅收到过的超链接：编号 → 内容的指纹（快照时重来）。
     links_sent: HashMap<u32, u64>,
+    /// 算指纹用的密钥（每个订阅随机）。
+    link_keys: RandomState,
     need_snapshot: bool,
 }
 
@@ -225,6 +280,7 @@ impl Subscription {
             flags: (false, 0, false),
             colors: ScreenColors::default(),
             links_sent: HashMap::new(),
+            link_keys: RandomState::new(),
             need_snapshot: true,
         }
     }
@@ -275,7 +331,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             pane: pane.to_string(),
             seq: sub.seq,
             size,
-            links: links_of(term, &current, &mut sub.links_sent),
+            links: links_of(term, &current, &mut sub.links_sent, &sub.link_keys),
             rows: current.clone(),
             cursor: Some(cursor.clone()),
             reverse_video,
@@ -290,7 +346,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             .filter(|(now, before)| now != before)
             .map(|(now, _)| now.clone())
             .collect();
-        let links = links_of(term, &changed, &mut sub.links_sent);
+        let links = links_of(term, &changed, &mut sub.links_sent, &sub.link_keys);
         let recolored = sub.colors != colors;
         let mut ops = Vec::new();
         if !changed.is_empty() {
@@ -315,7 +371,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             reverse_video,
             mouse,
             key_release,
-            colors: recolored.then(|| colors.clone()),
+            colors: recolored.then(|| colors_diff(&sub.colors, &colors)),
         })
     };
     sub.seq += 1;

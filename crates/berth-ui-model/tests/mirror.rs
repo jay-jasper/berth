@@ -413,3 +413,48 @@ fn program_colors_and_key_release_reach_the_mirror() {
     apply(&mut m, &u);
     assert_eq!((m.colors().fg, m.key_release()), (Some(0x01_02_03), true));
 }
+
+#[test]
+fn a_color_delta_carries_only_what_changed() {
+    // 终审：程序设满调色板之后每帧只改一项，增量里也只有那一项（不是整张表）。
+    let mut t = Terminal::new(10, 2);
+    let mut sub = Subscription::new();
+    let mut m = ScreenMirror::new();
+    let mut all = String::new();
+    for n in 0..=255 {
+        all.push_str(&format!("\x1b]4;{n};#0000{n:02x}\x07"));
+    }
+    all.push_str("\x1b]10;#111111\x07");
+    let mut step = |bytes: &[u8], sub: &mut Subscription, m: &mut ScreenMirror| {
+        t.feed(bytes, &mut Vec::new());
+        let u = next_update("p", &t, sub).expect("a frame");
+        assert_eq!(apply(m, &u), Applied::Ok);
+        match u {
+            Update::Delta(d) => d.colors.expect("colors changed"),
+            Update::Snapshot(s) => s.colors.unwrap_or_default(),
+        }
+    };
+    step(b"", &mut sub, &mut m);
+    let first = step(all.as_bytes(), &mut sub, &mut m);
+    assert_eq!((first.palette.len(), first.fg), (256, Some(0x11_11_11)));
+    // 改一项。
+    let one = step(b"\x1b]4;7;#abcdef\x07", &mut sub, &mut m);
+    assert_eq!((one.palette.len(), one.cleared.len(), one.fg), (1, 0, None));
+    assert_eq!(m.colors().palette.len(), 256);
+    assert_eq!(m.colors().palette[7].rgb, 0xab_cd_ef);
+    // 还原一项与前景：只列被还原的。
+    let reset = step(b"\x1b]104;9\x07\x1b]110\x07", &mut sub, &mut m);
+    assert_eq!(
+        (reset.palette.len(), reset.cleared.clone()),
+        (0, vec![256, 9])
+    );
+    assert_eq!((m.colors().palette.len(), m.colors().fg), (255, None));
+    assert!(m.colors().palette.iter().all(|p| p.index != 9));
+    // 镜像里的表一直按编号升序、没有越界的项。
+    assert!(
+        m.colors()
+            .palette
+            .windows(2)
+            .all(|w| w[0].index < w[1].index)
+    );
+}

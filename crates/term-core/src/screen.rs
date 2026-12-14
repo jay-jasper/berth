@@ -548,8 +548,12 @@ impl Screen {
         // 写满整屏之后再重复，屏幕上的内容不再变化：次数封顶，不让一条序列跑很久。
         let cap = u32::from(self.cols()) * u32::from(self.rows());
         for _ in 0..u32::from(n).min(cap) {
+            // 每一个都是单独的字：重复出来的不和前一个拼成簇（两个区域指示符不该变成一面旗）。
+            self.cluster = None;
             self.write_char(c);
         }
+        // 也不让后面的码点并进重复出来的最后一个（REP 之后的 VS16 不该把它变宽）。
+        self.cluster = None;
     }
 
     /// 切到备用屏。`?47`：不清屏；`?1047`：清屏；`?1049`：先保存光标（就是 DECSC，存在主屏的那个位置上——

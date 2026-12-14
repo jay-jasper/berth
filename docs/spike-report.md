@@ -256,7 +256,7 @@ S4a（term-core 的协议面）的五个计划都做完了：测试设施（语�
 | 模糊测试两个目标各 10 分钟无崩溃；固定种子的随机用例在 CI 里跑 | 达到：S4a 最后一个提交上，parser 目标 601 秒 4 925 317 次、terminal 目标 601 秒 392 767 次，都没有崩溃。`tests/robustness.rs` 与 `tests/graphemes.rs` 的随机用例在 CI 里跑 |
 | 键盘编码、鼠标各模式、DECRQM 的表驱动用例 | 有（`keys.rs`、`kitty_keys.rs`、`mouse.rs`、`modes.rs`） |
 | 协议的 schema 基准与样例更新；旧样本仍能解码 | 达到。只新增标签，v1 的黄金字节没变。新旧不一致时的行为见 docs/08 第 3.2 节（松开键由屏幕帧的 `key_release` 做闸） |
-| 现有的端到端测试不回退 | 本机（macOS）`cargo test --workspace` 全过；CI 的 Linux、Windows、conformance、deny 全绿。**CI 的 macOS 任务最近三次都没有跑**（15 分钟内没分到 runner 被取消，一个步骤都没执行；与代码无关，要看账户的 macOS runner 额度）。所以 macOS 上的冒烟（`berth-app --smoke`）这几次提交没有被任何地方跑过：本机跑它需要屏幕没锁 |
+| 现有的端到端测试不回退 | 达到。本机（macOS）`cargo test --workspace` 全过；CI 三个平台加 conformance、deny 全绿（含三个平台的 `berth-app --smoke`）。中间有三次 CI 的 macOS 任务没分到 runner（15 分钟后被取消，一个步骤都没执行，与代码无关）；S4a 最后的提交上它跑了并且通过 |
 
 ### 没达到的一条：esctest2 80%
 

@@ -120,7 +120,11 @@ impl ScreenMirror {
         self.reverse_video = s.reverse_video;
         self.mouse = s.mouse;
         self.key_release = s.key_release;
-        self.colors = s.colors.clone().unwrap_or_default();
+        // 快照里的是完整的一份：从空的开始并（顺便把坏掉的对端给的越界项、乱序项理好）。
+        self.colors = ScreenColors::default();
+        if let Some(full) = &s.colors {
+            apply_colors(&mut self.colors, full);
+        }
         self.grid = Some(grid);
         self.seq = s.seq;
         self.synced = true;
@@ -147,8 +151,8 @@ impl ScreenMirror {
         self.reverse_video = d.reverse_video;
         self.mouse = d.mouse;
         self.key_release = d.key_release;
-        if let Some(colors) = &d.colors {
-            self.colors = colors.clone();
+        if let Some(diff) = &d.colors {
+            apply_colors(&mut self.colors, diff);
         }
         for op in &d.ops {
             if let Some(delta_op::Op::Cursor(c)) = &op.op {
@@ -189,6 +193,34 @@ impl ScreenMirror {
             _ => CursorShape::Block,
         };
         self.cursor_blink = c.blink;
+    }
+}
+
+/// 把增量里变了的颜色并进现有的那一份（保持调色板按编号升序）。
+fn apply_colors(colors: &mut ScreenColors, diff: &ScreenColors) {
+    for code in &diff.cleared {
+        match code {
+            256 => colors.fg = None,
+            257 => colors.bg = None,
+            258 => colors.cursor = None,
+            index => colors.palette.retain(|p| p.index != *index),
+        }
+    }
+    colors.fg = diff.fg.or(colors.fg);
+    colors.bg = diff.bg.or(colors.bg);
+    colors.cursor = diff.cursor.or(colors.cursor);
+    for entry in &diff.palette {
+        // 越界的编号不收（调色板只有 256 项）：不让一个坏掉的对端把表撑大。
+        if entry.index > 255 {
+            continue;
+        }
+        match colors
+            .palette
+            .binary_search_by_key(&entry.index, |p| p.index)
+        {
+            Ok(i) => colors.palette[i] = *entry,
+            Err(i) => colors.palette.insert(i, *entry),
+        }
     }
 }
 

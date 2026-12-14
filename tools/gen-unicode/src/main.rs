@@ -111,6 +111,7 @@ struct Ucd {
     category: Vec<String>,
     gcb: Vec<String>,
     extended_pictographic: Vec<bool>,
+    default_ignorable: Vec<bool>,
     incb: Vec<String>,
     vs_base: Vec<bool>,
 }
@@ -149,6 +150,9 @@ fn load(dir: &Path) -> Result<Ucd, String> {
     let gcb = parse(&read(dir, "GraphemeBreakProperty.txt")?)?;
     let emoji = parse(&read(dir, "emoji-data.txt")?)?;
     let core = parse(&read(dir, "DerivedCoreProperties.txt")?)?;
+    let default_ignorable = spread(&core, false, |f| {
+        (f[0] == "Default_Ignorable_Code_Point").then_some(true)
+    });
     let incb: Vec<Line> = core
         .into_iter()
         .filter(|l| l.fields.first().is_some_and(|f| f == "InCB"))
@@ -179,26 +183,30 @@ fn load(dir: &Path) -> Result<Ucd, String> {
         extended_pictographic: spread(&emoji, false, |f| {
             (f[0] == "Extended_Pictographic").then_some(true)
         }),
+        default_ignorable,
         incb: names(&incb, "None", 1),
         vs_base,
     })
 }
 
-/// 默认（wcwidth 兼容）规则下不占格的码点。
+/// 默认（wcwidth 兼容）规则下不占格的码点。和 glibc 的 `wcwidth` 用同一套规则
+/// （localedata/unicode-gen/utf8_gen.py）：程序多半是拿它算宽度的，两边一致比哪一边「更对」要紧。
 ///
-/// - 一般类别 Mn、Me、Cf，以及行 / 段分隔符（Zl、Zp）；
-/// - 例外：软连字符 U+00AD 占一格；字素断点属性是 Prepend 的 Cf（阿拉伯数字符号之类，它们画在数字前面）占一格；
-/// - 谚文的中声与终声（字素断点属性 V、T）：跟在初声后面拼成一个音节，不另占格。
+/// - 一般类别 Mn、Me（组合符号）；
+/// - Default_Ignorable_Code_Point（ZWJ / ZWNJ、变体选择符、双向控制符、标签、谚文填充符……）；
+/// - 谚文的中声与终声（字素断点属性 V、T，限谚文字母的三个区块）：跟在初声后面拼成一个音节；
+/// - 例外：软连字符 U+00AD 占一格；谚文初声填充符 U+115F 按它的 East Asian Width 占两格。
+///
+/// 不在其中、因而占一格的：别的 Cf（阿拉伯数字符号、行间注释符、埃及圣书体的排版控制符）、
+/// 行 / 段分隔符（U+2028 / U+2029）。
 fn zero_width(ucd: &Ucd, cp: usize) -> bool {
-    if cp == 0xAD {
+    if matches!(cp, 0xAD | 0x115F) {
         return false;
     }
-    let gcb = ucd.gcb[cp].as_str();
-    match ucd.category[cp].as_str() {
-        "Mn" | "Me" | "Zl" | "Zp" => true,
-        "Cf" => gcb != "Prepend",
-        _ => matches!(gcb, "V" | "T"),
-    }
+    let jamo = matches!(cp, 0x1100..=0x11FF | 0xA960..=0xA97F | 0xD7B0..=0xD7FF);
+    matches!(ucd.category[cp].as_str(), "Mn" | "Me")
+        || ucd.default_ignorable[cp]
+        || (jamo && matches!(ucd.gcb[cp].as_str(), "V" | "T"))
 }
 
 /// 占两格：East Asian Width 是 W 或 F，且不是零宽。
@@ -416,6 +424,7 @@ mod tests {
             category: vec!["Lo".into(); CODE_POINTS],
             gcb: vec!["Other".into(); CODE_POINTS],
             extended_pictographic: vec![false; CODE_POINTS],
+            default_ignorable: vec![false; CODE_POINTS],
             incb: vec!["None".into(); CODE_POINTS],
             vs_base: vec![false; CODE_POINTS],
         };
@@ -430,24 +439,36 @@ mod tests {
             u.width[0x302A] = "W".into();
             u.category[0x302A] = "Mn".into();
             u.width[0x4E00] = "W".into();
-            u.category[0xAD] = "Cf".into();
-            u.category[0x200B] = "Cf".into();
+            for cp in [0xAD, 0x200B, 0x115F, 0x3164] {
+                u.default_ignorable[cp] = true;
+            }
+            u.width[0x115F] = "W".into();
+            u.width[0x3164] = "W".into();
             u.category[0x600] = "Cf".into();
-            u.gcb[0x600] = "Prepend".into();
+            u.category[0x2028] = "Zl".into();
             u.gcb[0x1160] = "V".into();
+            // 谚文区块之外的 V（别的文字的元音符号）不算。
+            u.gcb[0x16D63] = "V".into();
         });
         assert!(zero_width(&u, 0x302A) && !wide(&u, 0x302A));
         assert!(wide(&u, 0x4E00) && !zero_width(&u, 0x4E00));
         assert!(!zero_width(&u, 0xAD), "soft hyphen takes a cell");
         assert!(zero_width(&u, 0x200B));
+        assert!(wide(&u, 0x115F), "the choseong filler keeps its two cells");
+        assert!(
+            zero_width(&u, 0x3164) && !wide(&u, 0x3164),
+            "other fillers are ignorable"
+        );
         assert!(
             !zero_width(&u, 0x600),
-            "prepended format characters take a cell"
+            "format characters that are not ignorable take a cell"
         );
+        assert!(!zero_width(&u, 0x2028), "line separator takes a cell");
         assert!(
             zero_width(&u, 0x1160),
             "Hangul medial vowels join the syllable"
         );
+        assert!(!zero_width(&u, 0x16D63));
     }
 
     #[test]

@@ -316,7 +316,8 @@ flowchart TD
   Extended_Pictographic、Indic_Conjunct_Break、变体序列的基字符，都是有序的区间表）；CI 的 conformance 任务按
   校验和取 UCD 并核对「入库的表 = 生成器的输出」。生成器不在仓库的 `term-core/tools/` 下而在顶层 `tools/`，和别的工具放一起。
 - 默认（模式 2027 关）：`unicode/width.rs` 的 `char_width`，每个码点各算各的——零宽的并进前一格，
-  East Asian Width 为 W / F 的占两格，其余一格。0x300 以下不查表。
+  East Asian Width 为 W / F 的占两格，其余一格。0x300 以下不查表。哪些算零宽照 glibc 的 `wcwidth`
+  （Mn、Me、Default_Ignorable_Code_Point、谚文的中声与终声；软连字符一格、初声填充符两格）：程序多半拿它算。
 - 字素簇断点：`unicode/grapheme.rs`，一次喂一个码点的状态机（UAX #29 的 GB3–GB13，GB9c 用 Unicode 18 的写法），
   UCD 的 GraphemeBreakTest 全过。
 - 模式 2027（`CSI ? 2027 h`，规则按 terminal-unicode-core）：不断开的码点并进刚写下的那一格，光标不动；
@@ -324,7 +325,10 @@ flowchart TD
   在最后一列放不下就整个搬到下一行。VS15 不改宽度。簇只在紧接着写字时延续，任何控制字符、转义序列都让它作废。
   软复位与全复位关掉这个模式。
 - 已知缺口：渲染器只画簇的第一个码点（组合符号、ZWJ 序列画不对——文字塑形在 S5）；模糊宽度没有设置项（恒为窄）；
-  一格里的簇最多 31 字节，更长的序列后面的码点丢弃；`berth attach` 到不认 2027 的外层终端时两边的宽度会对不上。
+  一格里的簇最多 31 字节，更长的序列后面的码点丢弃。
+- `berth attach`：重画之前先把外层终端的 2027 设成和 pane 一样（开或关都明说），重画期间关掉自动换行——外层终端
+  不认 2027（或 Unicode 版本不同）时，行尾的簇会画乱，但不会折行把屏幕顶上去。detach 时一律关掉 2027：
+  默认开着这个模式的外层终端会被留在「关」上（要恢复得先用 DECRQM 问一遍原值，attach 端还没有这条读回的路）。
 
 ## 7. 模式表
 

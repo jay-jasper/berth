@@ -64,7 +64,17 @@ fn widths_by_category() {
         ('\u{D7B0}', 0, "Hangul medial, extended-B"),
         ('\u{200B}', 0, "zero width space"),
         ('\u{200D}', 0, "ZWJ"),
-        ('\u{2028}', 0, "line separator"),
+        ('\u{2028}', 1, "line separator (as glibc)"),
+        (
+            '\u{FFF9}',
+            1,
+            "interlinear annotation anchor: a format character that is not ignorable",
+        ),
+        ('\u{3164}', 0, "Hangul filler: default ignorable"),
+        ('\u{FFA0}', 0, "halfwidth Hangul filler: default ignorable"),
+        ('\u{E0001}', 0, "language tag"),
+        ('\u{E0FFF}', 0, "unassigned, default ignorable"),
+        ('\u{16D63}', 1, "Kirat Rai vowel sign: GCB=V outside Hangul"),
         ('\u{FE0E}', 0, "VS15"),
         ('\u{FE0F}', 0, "VS16"),
         ('\u{E0100}', 0, "ideographic variation selector"),
@@ -120,6 +130,7 @@ fn every_scalar_value_has_a_width() {
         assert_eq!(is_wide(c), w == 2);
     }
     // 量级对得上（换 Unicode 版本时数字会变一点，量级不会）。
-    assert!((1_500..4_000).contains(&counts[0]), "{counts:?}");
+    // 零宽的里面有三千多个是「默认可忽略」的未分配码位（E0000 平面）。
+    assert!((4_000..8_000).contains(&counts[0]), "{counts:?}");
     assert!((150_000..250_000).contains(&counts[2]), "{counts:?}");
 }
