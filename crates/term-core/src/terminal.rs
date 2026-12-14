@@ -88,6 +88,10 @@ impl TermEngine for Terminal {
         self.screen.resize(cols, rows);
     }
 
+    fn set_cell_pixels(&mut self, width: u16, height: u16) {
+        self.screen.cell_px = (width, height);
+    }
+
     fn size(&self) -> (u16, u16) {
         (self.screen.grid.cols(), self.screen.grid.rows())
     }

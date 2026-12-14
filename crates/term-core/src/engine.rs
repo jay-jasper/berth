@@ -239,6 +239,8 @@ pub trait TermEngine: Send {
     fn take_replies(&mut self) -> Vec<u8>;
     /// 尺寸被夹到 `1..=MAX_COLS` × `1..=MAX_ROWS`；实际生效的值用 `size` 读取。
     fn resize(&mut self, cols: u16, rows: u16);
+    /// 宿主告诉内核一个单元格有多少像素（宽, 高）；(0, 0) = 不知道。程序问文字区的像素大小时用。
+    fn set_cell_pixels(&mut self, width: u16, height: u16);
     /// 当前的 (cols, rows)。
     fn size(&self) -> (u16, u16);
     /// P0a：可见区域全量。

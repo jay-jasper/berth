@@ -163,3 +163,139 @@ fn queries_do_not_disturb_the_screen() {
     t.feed(b"c", &mut Vec::new());
     assert!(t.snapshot().cell(2, 0).bold());
 }
+
+// ---- 设备身份（S4a 计划 3）----
+
+// esctest2: DATests、DECIDTests.test_DECID_Basic。
+// 属性位只列真的有的：6 = 选择性擦除（DECSED / DECSEL），22 = ANSI 颜色。
+// （esctest2 期望 xterm 的 VT525 那一整套——132 列、打印机、定位器、矩形编辑……——我们没有，不声称。）
+#[test]
+fn primary_device_attributes_claim_only_what_exists() {
+    let mut t = Terminal::new(20, 5);
+    for q in ["\x1b[c", "\x1b[0c", "\x1bZ"] {
+        assert_eq!(ask(&mut t, q), "\x1b[?62;6;22c", "{q:?}");
+    }
+    // 别的参数不是这个查询。
+    assert_eq!(ask(&mut t, "\x1b[1c"), "");
+}
+
+// esctest2: DA2Tests。第一个参数是终端的类别（1 = VT220 一类），第二个是「相当于 xterm 的哪个补丁级别」：
+// vim 等程序拿它决定要不要用 SGR 鼠标（要求 >= 277）、要不要发 XTGETTCAP（要求 >= 141）。
+#[test]
+fn secondary_and_tertiary_device_attributes() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b[>c"), "\x1b[>1;277;0c");
+    assert_eq!(ask(&mut t, "\x1b[>0c"), "\x1b[>1;277;0c");
+    assert_eq!(ask(&mut t, "\x1b[>1c"), "");
+    // DA3：单元号，固定全零。
+    assert_eq!(ask(&mut t, "\x1b[=c"), "\x1bP!|00000000\x1b\\");
+    assert_eq!(ask(&mut t, "\x1b[=0c"), "\x1bP!|00000000\x1b\\");
+}
+
+// XTVERSION：程序认终端的首选办法（Kitty 键盘协议的文档也推荐它）。
+#[test]
+fn terminal_name_and_version() {
+    let mut t = Terminal::new(20, 5);
+    let reply = ask(&mut t, "\x1b[>q");
+    assert_eq!(
+        reply,
+        format!("\x1bP>|Berth {}\x1b\\", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(ask(&mut t, "\x1b[>0q"), reply);
+    assert_eq!(ask(&mut t, "\x1b[>1q"), "");
+    // 不带 `>` 的 `CSI q` 是别的东西（DECLL），不应答。
+    assert_eq!(ask(&mut t, "\x1b[q"), "");
+}
+
+// esctest2: DECDSRTests.test_DECDSR_DSRPrinterPort / _DSRUDKLocked / _DSRKeyboard / _DSRDECLocatorStatus /
+// _LocatorType / _DECMSR / _DECCKSR / _DSRDataIntegrity / _DSRMultipleSessionStatus。
+// 都是「如实报没有 / 就绪」。
+#[test]
+fn device_status_reports() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b[5n"), "\x1b[0n");
+    for (q, want) in [
+        ("\x1b[?15n", "\x1b[?13n"),   // 打印机：没有
+        ("\x1b[?25n", "\x1b[?20n"),   // 用户自定义键：没锁
+        ("\x1b[?26n", "\x1b[?27;0n"), // 键盘：布局不明；VT220 一类的应答只有这两个参数
+        ("\x1b[?53n", "\x1b[?53n"),   // 定位器：没有
+        ("\x1b[?55n", "\x1b[?53n"),
+        ("\x1b[?56n", "\x1b[?57;0n"), // 定位器类型：没有
+        ("\x1b[?62n", "\x1b[0*{"),    // 宏空间：0
+        ("\x1b[?75n", "\x1b[?70n"),   // 数据完整性：就绪、没有错
+        ("\x1b[?85n", "\x1b[?83n"),   // 多会话：没有配置
+    ] {
+        assert_eq!(ask(&mut t, q), want, "{q:?}");
+    }
+    // 内存校验和带着请求里的编号。
+    assert_eq!(ask(&mut t, "\x1b[?63;123n"), "\x1bP123!~0000\x1b\\");
+    assert_eq!(ask(&mut t, "\x1b[?63n"), "\x1bP0!~0000\x1b\\");
+    // 不认识的不答。
+    assert_eq!(ask(&mut t, "\x1b[?99n\x1b[7n"), "");
+}
+
+// esctest2: XtermWinopsTests.test_XtermWinops_ReportTextAreaChars / _ReportScreenSizeChars /
+// _ReportTextAreaPixels / _ReportCharacterSizePixels（xterm ctlseqs 的 XTWINOPS）
+#[test]
+fn window_size_reports() {
+    let mut t = Terminal::new(80, 25);
+    // 字符数：文字区（18）与屏幕（19）对我们是一回事。
+    assert_eq!(ask(&mut t, "\x1b[18t"), "\x1b[8;25;80t");
+    assert_eq!(ask(&mut t, "\x1b[19t"), "\x1b[9;25;80t");
+    // 像素：宿主没告诉过单元格多大时不答（不编数字）。
+    assert_eq!(ask(&mut t, "\x1b[14t\x1b[16t"), "");
+    t.set_cell_pixels(9, 18);
+    assert_eq!(ask(&mut t, "\x1b[16t"), "\x1b[6;18;9t");
+    assert_eq!(ask(&mut t, "\x1b[14t"), "\x1b[4;450;720t");
+    // 改了尺寸之后跟着变。
+    t.resize(100, 30);
+    assert_eq!(ask(&mut t, "\x1b[14t"), "\x1b[4;540;900t");
+    // 0 = 不知道了：又不答。
+    t.set_cell_pixels(0, 0);
+    assert_eq!(ask(&mut t, "\x1b[14t\x1b[16t"), "");
+}
+
+#[test]
+fn window_reports_that_would_leak_or_move_things_stay_silent() {
+    let mut t = Terminal::new(80, 25);
+    t.feed(b"\x1b]2;secret title\x07", &mut Vec::new());
+    // 标题报告（20 / 21）会把程序写进来的文字送回输入：不答。窗口状态、位置、屏幕像素：不答。
+    for q in [
+        "\x1b[20t",
+        "\x1b[21t",
+        "\x1b[11t",
+        "\x1b[13t",
+        "\x1b[13;2t",
+        "\x1b[15t",
+    ] {
+        assert_eq!(ask(&mut t, q), "", "{q:?}");
+    }
+    // 会动窗口的：不做，尺寸不变。
+    for q in [
+        "\x1b[1t",
+        "\x1b[2t",
+        "\x1b[3;5;5t",
+        "\x1b[4;100;100t",
+        "\x1b[8;10;10t",
+        "\x1b[9;1t",
+        "\x1b[10;1t",
+    ] {
+        assert_eq!(ask(&mut t, q), "", "{q:?}");
+    }
+    assert_eq!(t.size(), (80, 25));
+}
+
+// DECXCPR 带不带页号跟着 DA2 的级别走：我们报的类别是 VT220 一类（< VT400），不带。
+#[test]
+fn extended_cursor_report_matches_the_reported_level() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(ask(&mut t, "\x1b[2;3H\x1b[?6n"), "\x1b[?2;3R");
+}
+
+#[test]
+fn full_reset_keeps_the_cell_size_the_host_reported() {
+    // 单元格多大是宿主的事实，不是程序的状态：全复位不清它。
+    let mut t = Terminal::new(10, 2);
+    t.set_cell_pixels(8, 16);
+    assert_eq!(ask(&mut t, "\x1bc\x1b[16t"), "\x1b[6;16;8t");
+}
