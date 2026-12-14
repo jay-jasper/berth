@@ -251,6 +251,10 @@ pub trait TermEngine: Send {
     fn resize(&mut self, cols: u16, rows: u16);
     /// 宿主告诉内核一个单元格有多少像素（宽, 高）；(0, 0) = 不知道。程序问文字区的像素大小时用。
     fn set_cell_pixels(&mut self, width: u16, height: u16);
+    /// 宿主告诉内核主题里的默认前景、背景、光标色：程序查询（OSC 10 / 11 / 12）时答的是用户实际看到的颜色。
+    fn set_default_colors(&mut self, fg: (u8, u8, u8), bg: (u8, u8, u8), cursor: (u8, u8, u8));
+    /// 程序改过的颜色（OSC 4 / 10–12）：渲染时盖在主题上面。
+    fn colors(&self) -> &crate::palette::Palette;
     /// 当前的 (cols, rows)。
     fn size(&self) -> (u16, u16);
     /// P0a：可见区域全量。
