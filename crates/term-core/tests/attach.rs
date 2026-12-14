@@ -102,3 +102,22 @@ fn detach_restores_the_screen_wide_modes_too() {
     b.feed(&detach_sequence(&a.modes()), &mut Vec::new());
     assert_eq!(b.modes(), Modes::default());
 }
+
+#[test]
+fn origin_mode_round_trips() {
+    // 原点模式下光标定位相对滚动区域：attach 最后那次定位要写成相对坐标。
+    let mut a = Terminal::new(20, 8);
+    feed(&mut a, "one\r\ntwo\r\nthree\x1b[3;6r\x1b[?6h\x1b[2;5Hx");
+    assert!(a.modes().origin);
+    assert_eq!(a.cursor(), (5, 3));
+    assert_same(&a, &replay(&a));
+    // 写满最后一列（待换行）时也一样。
+    let mut a = Terminal::new(5, 6);
+    feed(&mut a, "\x1b[2;4r\x1b[?6h\x1b[2;1Habcde");
+    let b = replay(&a);
+    assert_same(&a, &b);
+    let mut b = b;
+    feed(&mut a, "Z");
+    feed(&mut b, "Z");
+    assert_same(&a, &b);
+}

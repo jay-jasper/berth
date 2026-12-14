@@ -17,6 +17,19 @@ struct SavedCursor {
     y: u16,
     pen: Pen,
     wrap_pending: bool,
+    /// 原点模式也在保存的范围里（DECSC）；自动换行不在（xterm）。
+    origin: bool,
+}
+
+impl SavedCursor {
+    /// 没保存过时 DECRC 恢复成的样子：左上角、默认画笔。
+    const HOME: SavedCursor = SavedCursor {
+        x: 0,
+        y: 0,
+        pen: Pen::DEFAULT,
+        wrap_pending: false,
+        origin: false,
+    };
 }
 
 pub(crate) struct Screen {
@@ -64,7 +77,13 @@ pub(crate) struct Screen {
     pub dirty: Vec<bool>,
     wrap_pending: bool,
     pen: Pen,
+    /// DECSC 保存的光标：主屏、备用屏各一份（xterm）。这是当前屏的，`other_saved` 是另一屏的。
     saved: SavedCursor,
+    other_saved: SavedCursor,
+    /// 上一个写下的字（REP 重复它）。
+    last_char: Option<char>,
+    /// XTSAVE 记下的 DEC 模式值：(编号, 当时是否置位)。
+    pub(crate) saved_modes: Vec<(u16, bool)>,
     scroll_top: u16,
     scroll_bottom: u16,
 }
@@ -102,12 +121,10 @@ impl Screen {
             dirty: vec![true; rows as usize],
             wrap_pending: false,
             pen: Pen::DEFAULT,
-            saved: SavedCursor {
-                x: 0,
-                y: 0,
-                pen: Pen::DEFAULT,
-                wrap_pending: false,
-            },
+            saved: SavedCursor::HOME,
+            other_saved: SavedCursor::HOME,
+            last_char: None,
+            saved_modes: Vec::new(),
             scroll_top: 0,
             scroll_bottom: rows - 1,
         }
@@ -234,6 +251,7 @@ impl Screen {
             y: self.y,
             pen: self.pen,
             wrap_pending: self.wrap_pending,
+            origin: self.origin,
         }
     }
 
@@ -247,20 +265,109 @@ impl Screen {
         self.restore_cursor(self.saved);
     }
 
-    /// DECOM。行为（定位相对滚动区域）在光标操作里；切换时光标回到原点。
+    /// DECOM：定位相对滚动区域（见 `goto`）；切换时光标回到原点。
     pub(crate) fn set_origin(&mut self, on: bool) {
         self.origin = on;
+        self.home();
     }
 
-    /// DECAWM。
+    /// DECAWM。关闭时取消「待换行」（DEC STD 070：复位自动换行同时复位最后一列标志）。
     pub(crate) fn set_autowrap(&mut self, on: bool) {
         self.autowrap = on;
+        if !on {
+            self.wrap_pending = false;
+        }
     }
 
     fn restore_cursor(&mut self, saved: SavedCursor) {
         self.pen = saved.pen;
+        self.origin = saved.origin;
         self.move_to(saved.x, saved.y);
-        self.wrap_pending = saved.wrap_pending && self.x == self.cols() - 1;
+        // 待折行状态只在光标仍落在最后一列、并且还开着自动换行时才有意义。
+        self.wrap_pending = saved.wrap_pending && self.autowrap && self.x == self.cols() - 1;
+    }
+
+    /// 原点：原点模式下是滚动区域的左上角，否则是屏幕的左上角。
+    fn home(&mut self) {
+        let top = if self.origin { self.scroll_top } else { 0 };
+        self.move_to(0, top);
+    }
+
+    /// CUP / HVP / VPA 的定位：`row` 是 0 起的行参数。原点模式下它从上边距算起，并且出不了区域。
+    fn goto(&mut self, x: u16, row: u16) {
+        if self.origin {
+            let y = self.scroll_top.saturating_add(row).min(self.scroll_bottom);
+            self.move_to(x, y);
+        } else {
+            self.move_to(x, row);
+        }
+    }
+
+    /// CUU / CPL：起步行不在上边距之上时停在上边距，否则停在屏幕顶（xterm）。
+    fn up(&mut self, n: u16) {
+        let floor = if self.y >= self.scroll_top {
+            self.scroll_top
+        } else {
+            0
+        };
+        self.move_to(self.x, self.y.saturating_sub(n).max(floor));
+    }
+
+    /// CUD / CNL / VPR：起步行不在下边距之下时停在下边距，否则停在屏幕底。
+    fn down(&mut self, n: u16) {
+        let ceiling = if self.y <= self.scroll_bottom {
+            self.scroll_bottom
+        } else {
+            self.rows() - 1
+        };
+        self.move_to(self.x, self.y.saturating_add(n).min(ceiling));
+    }
+
+    /// 光标位置报告里的行（1 起）：原点模式下按区域内的坐标报。
+    fn reported_row(&self) -> u16 {
+        let top = if self.origin { self.scroll_top } else { 0 };
+        self.y.saturating_sub(top) + 1
+    }
+
+    /// 软复位（DECSTR，`CSI ! p`）：模式、边距、画笔、保存的光标回到默认；屏幕上的字和光标的位置不动。
+    /// 鼠标、括号粘贴、焦点、备用屏、键盘协议不归它管（xterm）。自动换行回到默认（开）；LNM 不动。
+    fn soft_reset(&mut self) {
+        self.cursor_visible = true;
+        self.insert = false;
+        self.origin = false;
+        self.autowrap = true;
+        self.app_cursor = false;
+        self.app_keypad = false;
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows() - 1;
+        self.pen = Pen::DEFAULT;
+        self.saved = SavedCursor::HOME;
+        self.mark_cursor();
+    }
+
+    /// DECALN（`ESC # 8`）：整屏填 `E`，边距复位，光标回到左上角。
+    fn alignment_pattern(&mut self) {
+        self.scroll_top = 0;
+        self.scroll_bottom = self.rows() - 1;
+        for y in 0..self.rows() {
+            for x in 0..self.cols() {
+                self.grid.put(x, y, 'E', Pen::DEFAULT, false);
+            }
+        }
+        self.mark_all();
+        self.move_to(0, 0);
+    }
+
+    /// REP：把上一个写下的字再写 n 次（折行、滚动都和连着写一样）。
+    fn repeat(&mut self, n: u16) {
+        let Some(c) = self.last_char else {
+            return;
+        };
+        // 写满整屏之后再重复，屏幕上的内容不再变化：次数封顶，不让一条序列跑很久。
+        let cap = u32::from(self.cols()) * u32::from(self.rows());
+        for _ in 0..u32::from(n).min(cap) {
+            self.print(c);
+        }
     }
 
     /// 切到备用屏（已在备用屏时什么也不做）。`?47`：不清屏；`?1047`：清屏；`?1049`：保存光标并清屏。
@@ -272,6 +379,7 @@ impl Screen {
             self.alt_saved = Some(self.cursor_state());
         }
         std::mem::swap(&mut self.grid, &mut self.other);
+        std::mem::swap(&mut self.saved, &mut self.other_saved);
         self.alt = true;
         if clear {
             self.grid = Grid::new(self.cols(), self.rows());
@@ -288,6 +396,7 @@ impl Screen {
             self.grid = Grid::new(self.cols(), self.rows());
         }
         std::mem::swap(&mut self.grid, &mut self.other);
+        std::mem::swap(&mut self.saved, &mut self.other_saved);
         self.alt = false;
         if restore_cursor && let Some(saved) = self.alt_saved.take() {
             self.restore_cursor(saved);
@@ -377,7 +486,15 @@ impl Screen {
     /// 不取负、不把属性算进去、空白不省略、码点不截成 8 位、组合字符也加。空格与没写过的格都是 0x20；
     /// 宽字符算在头一格，后半格不算。
     fn report_checksum(&mut self, id: u16, (top, left, bottom, right): (u16, u16, u16, u16)) {
-        let (bottom, right) = (bottom.min(self.rows()), right.min(self.cols()));
+        // 原点模式下矩形的行号也从上边距算起，并且出不了区域（xterm）。
+        let (first, last) = if self.origin {
+            (self.scroll_top, self.scroll_bottom + 1)
+        } else {
+            (0, self.rows())
+        };
+        let top = top.saturating_add(first);
+        let bottom = bottom.saturating_add(first).min(last);
+        let right = right.min(self.cols());
         let mut sum: u32 = 0;
         for y in top..=bottom {
             for x in left..=right {
@@ -555,20 +672,30 @@ impl Perform for Screen {
             self.x = 0;
             self.linefeed();
         }
+        self.last_char = Some(c);
         if wide && self.x == cols - 1 {
-            let (x, y, pen) = (self.x, self.y, self.pen);
-            self.grid.erase(y, x, x + 1, pen);
-            self.mark(y);
-            self.x = 0;
-            self.linefeed();
+            if self.autowrap {
+                let (x, y, pen) = (self.x, self.y, self.pen);
+                self.grid.erase(y, x, x + 1, pen);
+                self.mark(y);
+                self.x = 0;
+                self.linefeed();
+            } else {
+                // 不折行：宽字符写在最后两格上。
+                self.x = cols - 2;
+            }
         }
         let (x, y) = (self.x, self.y);
+        let advance = if wide { 2 } else { 1 };
+        if self.insert {
+            self.grid.insert_blanks(x, y, advance, self.pen);
+        }
         self.grid.put(x, y, c, self.pen, wide);
         self.mark(y);
-        let advance = if wide { 2 } else { 1 };
         if x + advance >= cols {
             self.x = cols - 1;
-            self.wrap_pending = true;
+            // 关了自动换行：停在最后一列，下一个字覆盖它。
+            self.wrap_pending = self.autowrap;
         } else {
             self.x = x + advance;
         }
@@ -588,7 +715,13 @@ impl Perform for Screen {
                 let next = (self.x / 8 + 1).saturating_mul(8);
                 self.move_to(next, self.y);
             }
-            0x0A..=0x0C => self.linefeed(),
+            0x0A..=0x0C => {
+                self.linefeed();
+                // LNM：换行同时回到行首。
+                if self.newline {
+                    self.move_to(0, self.y);
+                }
+            }
             0x0D => self.move_to(0, self.y),
             _ => {}
         }
@@ -609,6 +742,14 @@ impl Perform for Screen {
                 let rect = (arg(2, 1), arg(3, 1), arg(4, u16::MAX), arg(5, u16::MAX));
                 self.report_checksum(raw(0), rect);
             }
+            match (private, intermediates, action) {
+                // DECSTR。
+                (None, b"!", b'p') => self.soft_reset(),
+                // DECSCL（设一致性级别）：级别我们不模拟，但它附带的软复位要做——
+                // 程序（和 esctest2 的 reset()）靠它回到已知状态。
+                (None, b"\"", b'p') => self.soft_reset(),
+                _ => {}
+            }
             // DECRQM：`CSI Ps $ p`（ANSI）、`CSI ? Ps $ p`（DEC）→ `CSI [?] Ps ; Pm $ y`。
             if matches!(private, None | Some(b'?')) && (intermediates, action) == (&b"$"[..], b'p')
             {
@@ -621,13 +762,27 @@ impl Perform for Screen {
         }
         let (x, y) = (self.x, self.y);
         match (private, action) {
-            (None, b'A') => self.move_to(x, y.saturating_sub(arg(0, 1))),
-            (None, b'B') => self.move_to(x, y.saturating_add(arg(0, 1))),
-            (None, b'C') => self.move_to(x.saturating_add(arg(0, 1)), y),
+            (None, b'A') => self.up(arg(0, 1)),
+            (None, b'B') | (None, b'e') => self.down(arg(0, 1)),
+            (None, b'C') | (None, b'a') => self.move_to(x.saturating_add(arg(0, 1)), y),
             (None, b'D') => self.move_to(x.saturating_sub(arg(0, 1)), y),
-            (None, b'G') => self.move_to(arg(0, 1) - 1, y),
-            (None, b'd') => self.move_to(x, arg(0, 1) - 1),
-            (None, b'H') | (None, b'f') => self.move_to(arg(1, 1) - 1, arg(0, 1) - 1),
+            // CNL / CPL：下移 / 上移之后回到行首。
+            (None, b'E') => {
+                self.down(arg(0, 1));
+                self.move_to(0, self.y);
+            }
+            (None, b'F') => {
+                self.up(arg(0, 1));
+                self.move_to(0, self.y);
+            }
+            (None, b'G') | (None, b'`') => self.move_to(arg(0, 1) - 1, y),
+            (None, b'd') => self.goto(x, arg(0, 1) - 1),
+            (None, b'H') | (None, b'f') => self.goto(arg(1, 1) - 1, arg(0, 1) - 1),
+            (None, b'b') => self.repeat(arg(0, 1)),
+            // SCOSC / SCORC：和 DECSC / DECRC 是同一个保存位置。
+            // （`CSI u` 带私有标记的几种是 Kitty 键盘协议，在下面。）
+            (None, b's') if params.is_empty() => self.save_cursor(),
+            (None, b'u') if params.is_empty() => self.restore_saved_cursor(),
             (None, b'J') => self.erase_display(raw(0)),
             (None, b'K') => self.erase_line(raw(0)),
             (None, b'X') => {
@@ -653,7 +808,7 @@ impl Perform for Screen {
                 if top < bottom {
                     self.scroll_top = top;
                     self.scroll_bottom = bottom;
-                    self.move_to(0, 0);
+                    self.home();
                 }
             }
             (None, b'm') => self.sgr(params),
@@ -697,12 +852,12 @@ impl Perform for Screen {
             }
             (None, b'n') => match raw(0) {
                 5 => self.reply(b"\x1b[0n"),
-                6 => self.reply(format!("\x1b[{};{}R", y + 1, x + 1).as_bytes()),
+                6 => self.reply(format!("\x1b[{};{}R", self.reported_row(), x + 1).as_bytes()),
                 _ => {}
             },
             // DECXCPR。VT400 起应答的末尾多一个页号；DA2 现在报的级别低于它，所以不带。
             (Some(b'?'), b'n') if raw(0) == 6 => {
-                self.reply(format!("\x1b[?{};{}R", y + 1, x + 1).as_bytes());
+                self.reply(format!("\x1b[?{};{}R", self.reported_row(), x + 1).as_bytes());
             }
             // 窗口操作（XTWINOPS）：只答「文字区有几行几列」。会动窗口的操作一律不做。
             (None, b't') if raw(0) == 18 => {
@@ -710,6 +865,16 @@ impl Perform for Screen {
             }
             (None, b'c') if raw(0) == 0 => self.reply(b"\x1b[?62;22c"),
             (Some(b'>'), b'c') if raw(0) == 0 => self.reply(b"\x1b[>0;0;0c"),
+            // XTSAVE / XTRESTORE：记下、恢复几个 DEC 模式的值（不带 `?` 的 `CSI s` / `CSI r` 是别的东西）。
+            (Some(b'?'), b's' | b'r') => {
+                for group in params.groups() {
+                    if action == b's' {
+                        self.save_mode(group[0]);
+                    } else {
+                        self.restore_mode(group[0]);
+                    }
+                }
+            }
             // SM / RM（ANSI 模式）与 DECSET / DECRST（DEC 私有模式）：都查模式表。
             (None | Some(b'?'), b'h' | b'l') => {
                 for group in params.groups() {
@@ -722,6 +887,9 @@ impl Perform for Screen {
 
     fn esc_dispatch(&mut self, intermediates: &[u8], byte: u8) {
         if !intermediates.is_empty() {
+            if (intermediates, byte) == (&b"#"[..], b'8') {
+                self.alignment_pattern();
+            }
             return;
         }
         match byte {

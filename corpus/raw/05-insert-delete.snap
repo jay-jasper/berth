@@ -77,7 +77,7 @@
 ||
 
 # checkpoint 3 t=1213ms 80x24 cursor=3,0
-|INS 1|
+|INSrow 1|
 |row 2|
 ||
 ||
@@ -103,7 +103,7 @@
 ||
 
 # checkpoint 4 t=1213ms 80x24 cursor=3,9
-|INS 1|
+|INSrow 1|
 |row 2|
 ||
 ||
