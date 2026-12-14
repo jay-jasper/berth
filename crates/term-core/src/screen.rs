@@ -122,6 +122,8 @@ pub(crate) struct Screen {
     pub(crate) mouse_cell: Option<(u16, u16)>,
     /// XTSAVE 记下的鼠标级别：三个鼠标模式（1000 / 1002 / 1003）共用这一个值（xterm）。
     pub(crate) saved_mouse: Option<MouseTracking>,
+    /// 滚动历史：主屏滚出顶部的行。
+    pub(crate) history: crate::history::History,
     /// 超链接表（OSC 8）：两个屏共用。
     pub(crate) links: crate::links::LinkTable,
     /// 颜色表（OSC 4 / 10–12 改的，以及宿主给的默认色）。
@@ -179,6 +181,7 @@ impl Screen {
             saved_modes: Vec::new(),
             saved_mouse: None,
             mouse_cell: None,
+            history: crate::history::History::new(crate::history::DEFAULT_SCROLLBACK_BYTES),
             links: crate::links::LinkTable::default(),
             palette: crate::palette::Palette::default(),
             title: String::new(),
@@ -230,8 +233,15 @@ impl Screen {
     }
 
     /// 把 [top, scroll_bottom] 上滚 n 行（LF、SU、DL 共用）。
-    fn scroll_up(&mut self, top: u16, n: u16) {
+    /// `save`：这是「滚出屏幕」（换行、SU），滚走的行进滚动历史——只有主屏、并且区域从第一行开始时
+    ///（xterm 也是看上边距）。删除行（DL）不算。
+    fn scroll_up(&mut self, top: u16, n: u16, save: bool) {
         let bottom = self.scroll_bottom;
+        if save && !self.alt && top == 0 {
+            for y in 0..n.min(bottom + 1) {
+                self.history.push(self.grid.row(y), self.grid.row_meta(y));
+            }
+        }
         self.grid.scroll_up(top, bottom, n, self.pen);
         self.mark_rows(top, bottom);
     }
@@ -246,7 +256,7 @@ impl Screen {
     fn linefeed(&mut self) {
         self.wrap_pending = false;
         if self.y == self.scroll_bottom {
-            self.scroll_up(self.scroll_top, 1);
+            self.scroll_up(self.scroll_top, 1, true);
         } else if self.y < self.rows() - 1 {
             self.move_to(self.x, self.y + 1);
         }
@@ -276,7 +286,7 @@ impl Screen {
     /// DL：删除光标行起的 n 行；光标回到行首。
     fn delete_lines(&mut self, n: u16) {
         if self.in_scroll_region() {
-            self.scroll_up(self.y, n);
+            self.scroll_up(self.y, n, false);
             self.move_to(0, self.y);
         }
     }
@@ -288,19 +298,16 @@ impl Screen {
         if (cols, rows) == (old_cols, old_rows) {
             return;
         }
-        if !self.alt && self.y >= rows {
-            let n = self.y - rows + 1;
-            self.grid.scroll_up(0, old_rows - 1, n, Pen::DEFAULT);
-            self.y -= n;
-            // 保存的光标指着的那一行也上去了（让出去的行里的，夹在屏幕顶）。
-            self.saved.y = self.saved.y.saturating_sub(n);
-        }
-        // 在备用屏时，后面的主屏按同样的规则保住它的光标行——那就是它保存的光标（`?1049h` 存的）。
-        if self.alt && self.other_saved.y >= rows {
-            let n = self.other_saved.y - rows + 1;
-            let bottom = self.other.rows() - 1;
-            self.other.scroll_up(0, bottom, n, Pen::DEFAULT);
-            self.other_saved.y -= n;
+        // 主屏的行数变化：变矮让出顶上的行（进滚动历史），变高从历史取回。
+        // 主屏的「光标行」：在主屏时就是光标；在备用屏时是 `?1049h` 存下的那个位置。
+        if self.alt {
+            let shift = fit_rows(&mut self.other, &mut self.history, self.other_saved.y, rows);
+            self.other_saved.y = shifted(self.other_saved.y, shift);
+        } else {
+            let shift = fit_rows(&mut self.grid, &mut self.history, self.y, rows);
+            self.y = shifted(self.y, shift);
+            // 保存的光标指着的那一行也跟着动（让出去的行里的，夹在屏幕顶）。
+            self.saved.y = shifted(self.saved.y, shift);
         }
         self.grid.resize(cols, rows);
         self.other.resize(cols, rows);
@@ -443,6 +450,10 @@ impl Screen {
             self.grid.erase(y, x0, x1, self.pen);
         }
         self.mark(y);
+        // 整行擦掉了：它不再是「折到下一行的行」。
+        if x0 == 0 && x1 >= self.cols() {
+            self.grid.row_meta_mut(y).wrapped = false;
+        }
         // 擦除取消「待换行」（见文件头的表）。
         self.wrap_pending = false;
     }
@@ -466,6 +477,7 @@ impl Screen {
                     grid.row(y).iter().for_each(|cell| mark(&cell.pen));
                 }
             }
+            self.history.pens().for_each(&mut mark);
             mark(&self.pen);
             mark(&self.saved.pen);
             mark(&self.other_saved.pen);
@@ -629,6 +641,8 @@ impl Screen {
             replies,
             events,
             cell_px: self.cell_px,
+            // 全复位清空历史，上限照旧。
+            history: crate::history::History::new(self.history.limit()),
             title: std::mem::take(&mut self.title),
             palette: {
                 // 程序改过的颜色都还原；宿主给的默认色留着。
@@ -756,6 +770,8 @@ impl Screen {
                     self.erase_cells(r, 0, cols, selective);
                 }
             }
+            // 清滚动历史；屏幕不动。
+            3 => self.history.clear(),
             _ => {}
         }
     }
@@ -805,6 +821,8 @@ impl Screen {
             return;
         }
         if self.wrap_pending {
+            // 这一行写满了、接着折到下一行：记下来（它和下一行本是一行）。
+            self.grid.row_meta_mut(self.y).wrapped = true;
             self.x = 0;
             self.linefeed();
         }
@@ -814,6 +832,7 @@ impl Screen {
                 let (x, y, pen) = (self.x, self.y, self.pen);
                 self.grid.erase(y, x, x + 1, pen);
                 self.mark(y);
+                self.grid.row_meta_mut(y).wrapped = true;
                 self.x = 0;
                 self.linefeed();
             } else {
@@ -836,6 +855,46 @@ impl Screen {
             self.x = x + advance;
         }
     }
+}
+
+/// 主屏的行数要变成 `rows` 时，行在屏幕与滚动历史之间的进出。返回内容上下移动了几行
+///（负数 = 上移，顶上的行进了历史；正数 = 下移，从历史取回了几行）。之后调用方再把网格改成新尺寸。
+fn fit_rows(
+    grid: &mut Grid,
+    history: &mut crate::history::History,
+    cursor_y: u16,
+    rows: u16,
+) -> i32 {
+    let (cols, old_rows) = (grid.cols(), grid.rows());
+    if cursor_y >= rows {
+        // 变矮到光标所在的行以上：保住光标行，顶上的行让出来。
+        let n = cursor_y - rows + 1;
+        for y in 0..n {
+            history.push(grid.row(y), grid.row_meta(y));
+        }
+        grid.scroll_up(0, old_rows - 1, n, Pen::DEFAULT);
+        return -i32::from(n);
+    }
+    if rows > old_rows {
+        // 变高：历史里最近的行回到屏幕顶上（xterm 的做法），不够就在底下补空行。
+        let n = usize::from(rows - old_rows).min(history.len()) as u16;
+        if n > 0 {
+            grid.resize(cols, rows);
+            grid.scroll_down(0, rows - 1, n, Pen::DEFAULT);
+            for y in (0..n).rev() {
+                if let Some((cells, meta)) = history.pop(cols) {
+                    grid.set_row(y, cells, meta);
+                }
+            }
+            return i32::from(n);
+        }
+    }
+    0
+}
+
+/// 行号跟着内容移动 `shift` 行（不出屏幕顶）。
+fn shifted(y: u16, shift: i32) -> u16 {
+    u16::try_from(i32::from(y) + shift).unwrap_or(0)
 }
 
 impl Perform for Screen {
@@ -964,7 +1023,7 @@ impl Perform for Screen {
             }
             (None, b'L') => self.insert_lines(arg(0, 1)),
             (None, b'M') => self.delete_lines(arg(0, 1)),
-            (None, b'S') => self.scroll_up(self.scroll_top, arg(0, 1)),
+            (None, b'S') => self.scroll_up(self.scroll_top, arg(0, 1), true),
             (None, b'T') => self.scroll_down(self.scroll_top, arg(0, 1)),
             (None, b'r') => {
                 let rows = self.rows();

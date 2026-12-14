@@ -105,6 +105,9 @@ fn row(g: &RenderGrid, y: u16) -> &[term_core::RenderCell] {
 fn check(t: &mut Terminal, prev: &mut RenderGrid, step: usize) {
     let g = t.snapshot();
     assert_eq!((g.cols, g.rows), t.size(), "step {step}");
+    // 滚动历史守住上限。
+    let history = t.scrollback();
+    assert!(history.bytes <= history.limit, "step {step}: {history:?}");
     assert_eq!(g.cells.len(), g.cols as usize * g.rows as usize);
     let (cx, cy) = t.cursor();
     assert!(
@@ -155,7 +158,8 @@ fn check(t: &mut Terminal, prev: &mut RenderGrid, step: usize) {
 #[test]
 fn random_input_keeps_invariants() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    let mut t = Terminal::new(20, 5);
+    // 上限设小一点，让「放不下、丢最旧的」这条路也走到。
+    let mut t = Terminal::with_scrollback(20, 5, 2048);
     let mut events = Vec::new();
     let mut chunk = Vec::new();
     let mut row_buf = Vec::new();

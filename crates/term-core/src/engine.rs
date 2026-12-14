@@ -295,6 +295,10 @@ pub trait TermEngine: Send {
     fn colors(&self) -> &crate::palette::Palette;
     /// 单元格里的链接编号（`RenderCell::link`）对应的超链接；0 与不存在的编号没有。
     fn link(&self, id: u16) -> Option<crate::links::Link<'_>>;
+    /// 滚动历史现在有多少。
+    fn scrollback(&self) -> crate::history::ScrollbackStats;
+    /// 滚动历史里的第 `index` 行（0 = 最旧的），按现在的屏幕宽度给。
+    fn history_row(&self, index: usize) -> Option<crate::history::HistoryRow>;
     /// 当前的 (cols, rows)。
     fn size(&self) -> (u16, u16);
     /// P0a：可见区域全量。

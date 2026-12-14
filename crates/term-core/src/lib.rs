@@ -3,6 +3,7 @@
 mod charset;
 pub mod engine;
 mod grid;
+pub mod history;
 pub mod keys;
 pub mod links;
 mod modes;

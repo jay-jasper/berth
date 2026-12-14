@@ -5,6 +5,7 @@
 //! 不变量：`WideHead` 的右邻一定是 `WideTail`，`WideTail` 的左邻一定是 `WideHead`。
 //! 所有会改动 cell 的方法都负责维持它；被拆开的另一半变成空白（保留原画笔）。
 
+use crate::history::RowMeta;
 use std::fmt;
 
 /// 单个 cell 的字素簇上限（UTF-8 字节数）；放不下的码点整个丢弃。
@@ -193,6 +194,8 @@ pub(crate) struct Grid {
     rows: u16,
     /// 按行存：滚动只移动行（指针），不搬运 cell（`yes` 之类的大量输出每行都要滚一次）。
     lines: Vec<Vec<Cell>>,
+    /// 每行的元数据（软换行、命令标记），和 `lines` 一起滚动。
+    meta: Vec<RowMeta>,
 }
 
 impl Grid {
@@ -202,6 +205,7 @@ impl Grid {
             cols,
             rows,
             lines: vec![vec![Cell::BLANK; cols as usize]; rows as usize],
+            meta: vec![RowMeta::default(); rows as usize],
         }
     }
 
@@ -388,6 +392,24 @@ impl Grid {
         for line in &mut region[len - shift..] {
             line.fill(Cell::erased(pen));
         }
+        let meta = &mut self.meta[top as usize..=bottom as usize];
+        meta.rotate_left(shift);
+        meta[len - shift..].fill(RowMeta::default());
+    }
+
+    pub fn row_meta(&self, y: u16) -> RowMeta {
+        self.meta[y as usize]
+    }
+
+    pub fn row_meta_mut(&mut self, y: u16) -> &mut RowMeta {
+        &mut self.meta[y as usize]
+    }
+
+    /// 把第 y 行整行换成 `cells`（长度要等于列数；从滚动历史取回一行时用）。
+    pub fn set_row(&mut self, y: u16, cells: Vec<Cell>, meta: RowMeta) {
+        debug_assert_eq!(cells.len(), self.cols as usize);
+        self.lines[y as usize] = cells;
+        self.meta[y as usize] = meta;
     }
 
     /// 在 [top, bottom] 行区域内下滚 n 行，顶部补空白行。
@@ -398,6 +420,9 @@ impl Grid {
         for line in &mut region[..shift] {
             line.fill(Cell::erased(pen));
         }
+        let meta = &mut self.meta[top as usize..=bottom as usize];
+        meta.rotate_right(shift);
+        meta[..shift].fill(RowMeta::default());
     }
 
     /// 改变尺寸，保留左上角内容（P0a 不重排，重排见 docs/01 第 5 节）。
@@ -405,6 +430,7 @@ impl Grid {
         assert!(cols > 0 && rows > 0, "grid must be at least 1x1");
         self.lines
             .resize(rows as usize, vec![Cell::BLANK; self.cols as usize]);
+        self.meta.resize(rows as usize, RowMeta::default());
         for line in &mut self.lines {
             line.resize(cols as usize, Cell::BLANK);
         }

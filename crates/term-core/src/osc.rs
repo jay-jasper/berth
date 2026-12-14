@@ -281,6 +281,9 @@ impl Screen {
                     MarkKind::CommandEnd => parts.next().and_then(|p| p.parse::<i32>().ok()),
                     _ => None,
                 };
+                // 标记记在光标所在的行上，跟着行一起滚动、进历史。
+                let y = self.y;
+                self.grid.row_meta_mut(y).marks.insert(kind);
                 self.push_event(TermEvent::Mark { kind, exit });
             }
             "9" => {

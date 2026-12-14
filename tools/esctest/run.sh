@@ -109,18 +109,19 @@ regressed=$(LC_ALL=C comm -23 "$work/baseline.txt" "$work/passed.txt")
 gained=$(LC_ALL=C comm -13 "$work/baseline.txt" "$work/passed.txt")
 
 if [ -n "$gained" ]; then
-    echo "新通过的用例（$(printf '%s\n' "$gained" | wc -l | tr -d ' ') 个）："
-    printf '%s\n' "$gained" | sed 's/^/  /' | head -40
+    count=$(printf '%s\n' "$gained" | wc -l | tr -d ' ')
+    # 先写基线、再打印：输出被管道截断（`| head`）时脚本会被 SIGPIPE 杀掉，不能让更新跟着丢。
     if [ "$update" = 1 ]; then
         {
             sed -n '/^#/p' "$baseline"
             LC_ALL=C sort -u "$work/baseline.txt" "$work/passed.txt"
         } > "$work/baseline.new"
         mv "$work/baseline.new" "$baseline"
-        echo "已写进 baseline.txt"
+        echo "新通过的用例（$count 个），已写进 baseline.txt："
     else
-        echo "（run.sh --update 把它们写进基线）"
+        echo "新通过的用例（$count 个；run.sh --update 把它们写进基线）："
     fi
+    printf '%s\n' "$gained" | sed 's/^/  /' | head -40
 fi
 if [ -n "$regressed" ]; then
     echo "退步了：这些用例在基线里是通过的，现在没过："
