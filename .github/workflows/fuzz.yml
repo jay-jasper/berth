@@ -1,0 +1,40 @@
+name: fuzz
+
+# 模糊测试（docs/11 第 1 节）。和 ci 一样只手动触发：gh workflow run fuzz --ref main
+# 要每晚跑，在 on: 下加 schedule: [{ cron: "17 19 * * *" }]。
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 每个目标跑多少秒
+        default: "600"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [parser, terminal]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup toolchain install nightly --profile minimal
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Fuzz ${{ matrix.target }}
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ inputs.seconds }} -max_len=4096
+      - name: Crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts
