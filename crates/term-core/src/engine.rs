@@ -220,6 +220,8 @@ pub struct Modes {
     pub autowrap_off: bool,
     /// 小键盘的应用模式。
     pub app_keypad: bool,
+    /// 退格键发 BS 而不是 DEL（DECBKM，`?67`）。
+    pub backarrow_bs: bool,
     /// 整屏反显（DECSCNM）。
     pub reverse_video: bool,
     /// 光标闪烁（`?12`，或 DECSCUSR 选了闪烁的样式）。

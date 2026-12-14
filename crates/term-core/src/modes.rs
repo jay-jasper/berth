@@ -142,6 +142,11 @@ static MODES: &[ModeDef] = &[
         ),
     ),
     dec(66, Kind::Flag(|s| s.app_keypad, |s, on| s.app_keypad = on)),
+    // DECBKM：退格键发 BS 还是 DEL。
+    dec(
+        67,
+        Kind::Flag(|s| s.backarrow_bs, |s, on| s.backarrow_bs = on),
+    ),
     // DECLRMM（左右边距）：不做。
     dec(69, OFF),
     dec(

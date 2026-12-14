@@ -191,6 +191,9 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if m.app_keypad {
         out.push_str("\x1b=");
     }
+    if m.backarrow_bs {
+        out.push_str("\x1b[?67h");
+    }
     if m.reverse_video {
         out.push_str("\x1b[?5h");
     }
@@ -271,7 +274,7 @@ pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
     out.push_str("\x1b[?2004l\x1b[?1l");
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
-    out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?5l\x1b[?12l\x1b[0 q");
+    out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?67l\x1b[?5l\x1b[?12l\x1b[0 q");
     out.push_str("\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b[0\"q");
     if m.custom_tabs {
         // 制表位回到每 8 列：屏幕上逐列设一个或清掉那一个（宽度之外的没动过，见 attach）。

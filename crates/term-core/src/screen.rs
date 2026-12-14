@@ -89,6 +89,8 @@ pub(crate) struct Screen {
     pub autowrap: bool,
     /// 小键盘的应用模式（DECKPAM / DECNKM）。
     pub app_keypad: bool,
+    /// 退格键发 BS 而不是 DEL（DECBKM）。
+    pub backarrow_bs: bool,
     /// 整屏反显（DECSCNM）。
     pub reverse_video: bool,
     /// 光标闪烁（`?12`，或 DECSCUSR 选了闪烁的样式）。
@@ -147,6 +149,7 @@ impl Screen {
             origin: false,
             autowrap: true,
             app_keypad: false,
+            backarrow_bs: false,
             reverse_video: false,
             cursor_blink: false,
             cursor_shape: CursorShape::Block,

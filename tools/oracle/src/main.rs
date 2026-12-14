@@ -302,7 +302,10 @@ fn normalize(text: &str) -> String {
                     .split(',')
                     .filter(|m| {
                         !m.starts_with("mok=")
-                            && !matches!(*m, "mouse-enc=urxvt" | "reverse" | "blink")
+                            && !matches!(
+                                *m,
+                                "mouse-enc=urxvt" | "reverse" | "blink" | "backarrow-bs"
+                            )
                     })
                     .collect();
                 (!kept.is_empty()).then(|| format!("modes={}", kept.join(",")))

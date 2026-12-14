@@ -360,10 +360,7 @@ fn snapshot_row_matches_snapshot() {
 #[test]
 fn modes_affect_encoding() {
     let mut t = Terminal::new(5, 2);
-    let up = KeyEvent {
-        key: Key::Up,
-        mods: Modifiers::default(),
-    };
+    let up = KeyEvent::new(Key::Up, Modifiers::default());
     assert_eq!(t.encode_key(&up), b"\x1b[A");
     feed(&mut t, "\x1b[?1h\x1b[?2004h");
     assert_eq!(t.encode_key(&up), b"\x1bOA");

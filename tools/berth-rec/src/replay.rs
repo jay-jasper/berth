@@ -51,6 +51,7 @@ pub fn mode_words(m: &Modes) -> Vec<String> {
         (m.origin, "origin"),
         (m.autowrap_off, "no-wrap"),
         (m.app_keypad, "keypad"),
+        (m.backarrow_bs, "backarrow-bs"),
         (m.reverse_video, "reverse"),
         (m.cursor_blink, "blink"),
     ] {

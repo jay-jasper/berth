@@ -309,14 +309,15 @@ fn to_term_key(k: &KeyInput) -> Option<KeyEvent> {
         NamedKey::Delete => Key::Delete,
         NamedKey::F => Key::F(u8::try_from(k.f).ok()?),
     };
-    Some(KeyEvent {
+    Some(KeyEvent::new(
         key,
-        mods: Modifiers {
+        Modifiers {
             shift: k.shift,
             alt: k.alt,
             ctrl: k.ctrl,
+            ..Modifiers::default()
         },
-    })
+    ))
 }
 
 #[derive(PartialEq, Eq)]

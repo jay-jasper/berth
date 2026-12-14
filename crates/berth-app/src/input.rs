@@ -22,10 +22,7 @@ pub fn to_term_key_with(key: &KeyInput, option_as_alt: bool) -> Option<KeyEvent>
         && key.mods.alt
         && let Some(t) = typed
     {
-        return Some(KeyEvent {
-            key: Key::Char(t),
-            mods: Modifiers::default(),
-        });
+        return Some(KeyEvent::new(Key::Char(t), Modifiers::default()));
     }
     let k = match key.code {
         KeyCode::Char(c) => match typed {
@@ -50,14 +47,15 @@ pub fn to_term_key_with(key: &KeyInput, option_as_alt: bool) -> Option<KeyEvent>
         KeyCode::F(n) => Key::F(n),
         KeyCode::Other(_) => return None,
     };
-    Some(KeyEvent {
-        key: k,
-        mods: Modifiers {
+    Some(KeyEvent::new(
+        k,
+        Modifiers {
             shift: key.mods.shift,
             alt: key.mods.alt,
             ctrl: key.mods.ctrl,
+            ..Modifiers::default()
         },
-    })
+    ))
 }
 
 /// 外壳的按键 → 协议的按键（daemon 再按 pane 当前的键盘模式编码，见 berthd 的 `to_term_key`）。
@@ -82,6 +80,8 @@ pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
         Key::Insert => (NamedKey::Insert, 0, 0),
         Key::Delete => (NamedKey::Delete, 0, 0),
         Key::F(n) => (NamedKey::F, 0, u32::from(n)),
+        // 协议里还没有的键（小键盘、修饰键自己……）：计划 4 加协议字段之前不发。
+        _ => return None,
     };
     Some(term_proto::msg::KeyInput {
         key: named as i32,
