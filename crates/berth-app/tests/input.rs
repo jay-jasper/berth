@@ -27,8 +27,7 @@ fn text_wins_for_plain_and_shifted_chars() {
         k.mods,
         Modifiers {
             shift: true,
-            alt: false,
-            ctrl: false
+            ..Modifiers::default()
         }
     );
     let k = to_term_key(&key(

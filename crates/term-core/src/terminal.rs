@@ -1,5 +1,5 @@
 use crate::engine::{Modes, RenderCell, RenderGrid, ScreenDelta, TermEngine, TermEvent};
-use crate::keys::{KeyEvent, encode_legacy, encode_paste};
+use crate::keys::{KeyEvent, LegacyModes, encode_legacy_with, encode_paste};
 use crate::parser::Parser;
 use crate::screen::Screen;
 
@@ -155,6 +155,7 @@ impl TermEngine for Terminal {
             origin: s.origin,
             autowrap_off: !s.autowrap,
             app_keypad: s.app_keypad,
+            backarrow_bs: s.backarrow_bs,
             reverse_video: s.reverse_video,
             cursor_blink: s.cursor_blink,
             cursor_shape: s.cursor_shape,
@@ -163,7 +164,16 @@ impl TermEngine for Terminal {
     }
 
     fn encode_key(&self, ev: &KeyEvent) -> Vec<u8> {
-        encode_legacy(ev, self.screen.app_cursor)
+        let s = &self.screen;
+        encode_legacy_with(
+            ev,
+            &LegacyModes {
+                app_cursor: s.app_cursor,
+                app_keypad: s.app_keypad,
+                backarrow_bs: s.backarrow_bs,
+                modify_other_keys: s.modify_other_keys,
+            },
+        )
     }
 
     fn encode_paste(&self, text: &str) -> Vec<u8> {

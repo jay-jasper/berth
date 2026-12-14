@@ -100,6 +100,7 @@ const SWITCHABLE: &[(bool, u16, bool)] = &[
     (true, 25, true),   // DECTCEM
     (true, 47, false),
     (true, 66, false), // DECNKM
+    (true, 67, false), // DECBKM
     (true, 1000, false),
     (true, 1002, false),
     (true, 1003, false),

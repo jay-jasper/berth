@@ -83,10 +83,10 @@ fn screen_wide_modes_round_trip() {
     let mut a = Terminal::new(20, 6);
     feed(
         &mut a,
-        "one\r\ntwo\x1b[2;4r\x1b[4h\x1b[20h\x1b[?7l\x1b=\x1b[?5h\x1b[?12h\x1b[2;3H",
+        "one\r\ntwo\x1b[2;4r\x1b[4h\x1b[20h\x1b[?7l\x1b=\x1b[?67h\x1b[?5h\x1b[?12h\x1b[2;3H",
     );
     let m = a.modes();
-    assert!(m.insert && m.newline && m.autowrap_off);
+    assert!(m.insert && m.newline && m.autowrap_off && m.backarrow_bs);
     assert!(m.app_keypad && m.reverse_video && m.cursor_blink);
     assert_same(&a, &replay(&a));
 }
@@ -96,7 +96,7 @@ fn detach_restores_the_screen_wide_modes_too() {
     let mut a = Terminal::new(20, 6);
     feed(
         &mut a,
-        "\x1b[4h\x1b[20h\x1b[?6h\x1b[?7l\x1b=\x1b[?5h\x1b[?12h",
+        "\x1b[4h\x1b[20h\x1b[?6h\x1b[?7l\x1b=\x1b[?67h\x1b[?5h\x1b[?12h",
     );
     let mut b = replay(&a);
     b.feed(&detach_sequence(&a.modes(), a.size().0), &mut Vec::new());
