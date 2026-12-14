@@ -1,0 +1,3 @@
+# esctest2 里 term-core 已经通过的用例（一行一个，按名字排序）。只增不减：
+# `tools/esctest/run.sh` 发现这里的用例没通过就失败；`run.sh --update` 把新通过的加进来。
+# esctest2 的版本固定在 run.sh 的 PIN。
