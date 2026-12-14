@@ -1,0 +1,153 @@
+//! 改尺寸（S4a 规格 6.3）：不重排。变窄截断、变宽补空；主屏变矮时保住光标所在的行；
+//! 备用屏只夹紧光标；滚动区域回到整屏。（变矮时顶上去掉的行进滚动历史、变高时取回，在计划 4。）
+
+use term_core::{TermEngine, Terminal};
+
+fn term(cols: u16, rows: u16, s: &str) -> Terminal {
+    let mut t = Terminal::new(cols, rows);
+    t.feed(s.as_bytes(), &mut Vec::new());
+    t
+}
+
+fn lines(t: &Terminal) -> Vec<String> {
+    let (_, rows) = t.size();
+    (0..rows)
+        .map(|y| t.row_text(y).trim_end().to_string())
+        .collect()
+}
+
+fn feed(t: &mut Terminal, s: &str) {
+    t.feed(s.as_bytes(), &mut Vec::new());
+}
+
+const FIVE: &str = "one\r\ntwo\r\nthree\r\nfour\r\nfive";
+
+#[test]
+fn narrower_truncates_and_wider_pads() {
+    let mut t = term(10, 2, "0123456789\r\nabc");
+    t.resize(4, 2);
+    assert_eq!(lines(&t), ["0123", "abc"]);
+    // 截掉的字回不来（不重排，也不留着）。
+    t.resize(10, 2);
+    assert_eq!(lines(&t), ["0123", "abc"]);
+}
+
+#[test]
+fn shorter_keeps_the_cursor_row_on_the_main_screen() {
+    // 光标在最后一行：顶上的行让出来。
+    let mut t = term(8, 5, FIVE);
+    t.resize(8, 3);
+    assert_eq!(lines(&t), ["three", "four", "five"]);
+    assert_eq!(t.cursor(), (4, 2));
+    // 光标在上面：从底下切，上面的行不动。
+    let mut t = term(8, 5, &format!("{FIVE}\x1b[2;2H"));
+    t.resize(8, 3);
+    assert_eq!(lines(&t), ["one", "two", "three"]);
+    assert_eq!(t.cursor(), (1, 1));
+    // 刚好切到光标那一行。
+    let mut t = term(8, 5, &format!("{FIVE}\x1b[4;1H"));
+    t.resize(8, 3);
+    assert_eq!(lines(&t), ["two", "three", "four"]);
+    assert_eq!(t.cursor(), (0, 2));
+}
+
+#[test]
+fn taller_adds_blank_rows_at_the_bottom() {
+    let mut t = term(8, 3, "one\r\ntwo\r\nthree");
+    t.resize(8, 5);
+    assert_eq!(lines(&t), ["one", "two", "three", "", ""]);
+    assert_eq!(t.cursor(), (5, 2));
+}
+
+#[test]
+fn the_alternate_screen_only_clamps_the_cursor() {
+    // 全屏程序收到尺寸变化会自己重画：内容不动，光标夹进屏幕。
+    let mut t = term(8, 5, &format!("main\x1b[?1049h\x1b[H{FIVE}"));
+    t.resize(8, 3);
+    assert_eq!(lines(&t), ["one", "two", "three"]);
+    assert_eq!(t.cursor(), (4, 2));
+    // 主屏在后面照自己的规则保住（保存的）光标行，回去时还在。
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(lines(&t), ["main", "", ""]);
+    assert_eq!(t.cursor(), (4, 0));
+}
+
+#[test]
+fn the_main_screen_behind_the_alternate_screen_keeps_its_cursor_row() {
+    let mut t = term(8, 5, &format!("{FIVE}\x1b[?1049hfull screen app"));
+    t.resize(8, 3);
+    feed(&mut t, "\x1b[?1049l");
+    assert_eq!(lines(&t), ["three", "four", "five"]);
+    assert_eq!(t.cursor(), (4, 2));
+}
+
+#[test]
+fn the_scroll_region_goes_back_to_the_whole_screen() {
+    let mut t = term(8, 5, "\x1b[2;3r\x1b[?6h");
+    t.resize(8, 4);
+    // 整屏滚动：在最后一行换行，第一行滚走。
+    feed(&mut t, "\x1b[?6l\x1b[1;1Htop\x1b[4;1H\nx");
+    assert_eq!(lines(&t), ["", "", "", "x"]);
+    // 原点模式还开着的话，原点就是屏幕的左上角。
+    let mut t = term(8, 5, "\x1b[2;3r\x1b[?6h");
+    t.resize(8, 4);
+    feed(&mut t, "\x1b[1;1Hx");
+    assert_eq!(lines(&t)[0], "x");
+}
+
+#[test]
+fn pending_wrap_is_reconsidered_at_the_new_width() {
+    // 写满最后一列（待换行），然后变宽：光标落在那个字的后面，接着写不会盖住它。
+    let mut t = term(4, 2, "abcd");
+    t.resize(8, 2);
+    feed(&mut t, "e");
+    assert_eq!(lines(&t), ["abcde", ""]);
+    // 变窄到正好还是最后一列：仍然待换行。
+    let mut t = term(4, 2, "abcd");
+    t.resize(4, 3);
+    feed(&mut t, "e");
+    assert_eq!(lines(&t), ["abcd", "e", ""]);
+    // 变窄把光标挤到新的最后一列上：不再待换行，接着写覆盖那一格。
+    let mut t = term(6, 2, "abcdef");
+    t.resize(3, 2);
+    feed(&mut t, "Z");
+    assert_eq!(lines(&t), ["abZ", ""]);
+}
+
+#[test]
+fn wide_characters_cut_by_the_edge_leave_no_half() {
+    let mut t = term(6, 1, "ab中文");
+    t.resize(5, 1);
+    assert_eq!(lines(&t), ["ab中"]);
+    t.resize(3, 1);
+    // 「中」占第 3、4 列：只剩第 3 列放不下，整个去掉。
+    assert_eq!(lines(&t), ["ab"]);
+    feed(&mut t, "\x1b[1;1H\x1b[6n");
+    assert_eq!(t.take_replies(), b"\x1b[1;1R");
+}
+
+#[test]
+fn saved_cursors_land_inside_the_new_screen() {
+    let mut t = term(10, 6, "\x1b[6;10H\x1b7\x1b[1;1H");
+    t.resize(4, 3);
+    feed(&mut t, "\x1b8\x1b[6n");
+    assert_eq!(t.take_replies(), b"\x1b[3;4R");
+}
+
+#[test]
+fn repeated_resizes_settle() {
+    let mut t = term(8, 5, FIVE);
+    for (c, r) in [(3, 2), (20, 9), (1, 1), (8, 5), (8, 5)] {
+        t.resize(c, r);
+        assert_eq!(t.size(), (c, r));
+        let (x, y) = t.cursor();
+        assert!(x < c && y < r);
+    }
+    feed(&mut t, "\x1b[2J\x1b[Hok");
+    assert_eq!(lines(&t)[0], "ok");
+    // 尺寸没变的 resize 不动任何东西（包括待换行与滚动区域以外的状态）。
+    let mut t = term(4, 2, "abcd");
+    t.resize(4, 2);
+    feed(&mut t, "e");
+    assert_eq!(lines(&t), ["abcd", "e"]);
+}
