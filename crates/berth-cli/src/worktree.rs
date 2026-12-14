@@ -359,6 +359,8 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
                     delete_branch,
                     force_delete_branch,
                     discard_local,
+                    // 命令行的删除不是「看过检查结果后的确认」：参数说了算。
+                    ..Default::default()
                 }),
             )?;
             if !r.output.trim().is_empty() {

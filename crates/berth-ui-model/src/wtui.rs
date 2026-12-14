@@ -94,9 +94,10 @@ pub enum Input {
     ForgetRepo {
         root: String,
     },
-    /// 批准这个 worktree 卡片上列出的命令。
+    /// 批准这个 worktree 的卡片上画着的那几条命令（`hashes`：外壳画卡片时的哈希，原样带回来）。
     Approve {
         id: String,
+        hashes: Vec<String>,
     },
     Skip {
         id: String,
@@ -312,12 +313,23 @@ impl WtUi {
                 force,
                 discard_local,
             } => {
-                let Some(Popup::Remove { id, .. }) = self.popup.clone() else {
+                // 检查结果还没回来时不能删；强制 / 放弃只在检查结果说需要时才发得出去。
+                let Some(Popup::Remove {
+                    id,
+                    info: Some(info),
+                    ..
+                }) = self.popup.clone()
+                else {
                     return out;
                 };
-                if self.busy {
+                if self.busy
+                    || (force && !info.needs_force())
+                    || (discard_local && !info.needs_discard())
+                    || (delete_branch && !info.merged)
+                {
                     return out;
                 }
+                // 带上用户看到的清单：之后又多出来的改动，daemon 不会按这次确认带走。
                 self.submit(
                     Op::Remove(WorktreeRemove {
                         id,
@@ -325,6 +337,10 @@ impl WtUi {
                         delete_branch,
                         force_delete_branch: false,
                         discard_local,
+                        confirmed: true,
+                        seen_dirty: info.dirty,
+                        seen_local: info.local,
+                        seen_unapproved: info.unapproved,
                     }),
                     &mut out,
                 );
@@ -336,18 +352,19 @@ impl WtUi {
                     &mut out,
                 );
             }
-            Input::Approve { id } => {
+            Input::Approve { id, hashes } => {
                 let Some(w) = worktrees.iter().find(|w| w.id == id) else {
                     return out;
                 };
-                if w.pending.is_empty() {
+                if hashes.is_empty() {
                     return out;
                 }
-                // 只批准卡片上这几条（按哈希）：之后文件再变，新的命令不会被顺带批准。
+                // 只批准卡片上画着的这几条（按哈希，外壳原样带回来的）：模型里的命令在画出来之前
+                // 就变了的话，新的命令用户没见过，不会被批准。
                 self.send(
                     Op::Approve(WorktreeApprove {
                         repo: w.repo.clone(),
-                        hashes: w.pending.iter().map(|c| c.hash.clone()).collect(),
+                        hashes,
                         ..Default::default()
                     }),
                     Pending::Approve,
@@ -364,12 +381,13 @@ impl WtUi {
                 let Some(then) = self.pending.remove(&req_id) else {
                     return out;
                 };
-                self.on_reply(then, result);
+                self.on_reply(then, result, &mut out);
             }
             Input::Reconnected => {
-                self.pending.clear();
-                self.busy = false;
-                // 开着的删除确认还在「检查中」：重新检查。
+                // 请求走的是各自的短连接：提交的结果（成功或连不上）仍然会回来，留着等。
+                // 检查是只读的，重新问一遍更准。
+                self.pending
+                    .retain(|_, p| !matches!(p, Pending::Check { .. }));
                 if let Some(Popup::Remove { id, info: None, .. }) = self.popup.clone() {
                     self.check(&id, &mut out);
                 }
@@ -379,7 +397,12 @@ impl WtUi {
         out
     }
 
-    fn on_reply(&mut self, then: Pending, result: Result<WorktreeReply, String>) {
+    fn on_reply(
+        &mut self,
+        then: Pending,
+        result: Result<WorktreeReply, String>,
+        out: &mut Vec<Output>,
+    ) {
         match then {
             Pending::Check { popup } => {
                 // 弹层已经换了（或关了）：这份检查结果没用了。
@@ -406,11 +429,24 @@ impl WtUi {
             Pending::Submit { popup } => {
                 let same = popup == self.popup_seq && self.popup.is_some();
                 match result {
-                    Ok(_) if same => self.close(),
-                    Ok(_) => {}
+                    Ok(r) => {
+                        if same {
+                            self.close();
+                        }
+                        // 做成了但有一部分没做到（worktree 删了、分支没删）：弹层关了也要让用户看到。
+                        if !r.warning.is_empty() {
+                            self.notice(r.warning);
+                        }
+                    }
                     Err(e) if same => {
                         self.error = e;
                         self.busy = false;
+                        // 删除被拒：情况多半变了，重新检查一遍，按钮跟着新的结果走。
+                        if let Some(Popup::Remove { id, info, .. }) = self.popup.as_mut() {
+                            *info = None;
+                            let id = id.clone();
+                            self.check(&id, out);
+                        }
                     }
                     Err(e) => self.notice(e),
                 }
@@ -714,11 +750,27 @@ mod tests {
         ];
         let all = [w, wt("b", false)];
         let mut u = WtUi::new();
-        let r = reqs(&u.handle(Input::Approve { id: "a".into() }, &all));
+        // 卡片上画的是 h1（模型里已经多了 h2）：只批准画出来的
+        let r = reqs(&u.handle(
+            Input::Approve {
+                id: "a".into(),
+                hashes: vec!["h1".into()],
+            },
+            &all,
+        ));
         assert!(matches!(&r[0].1, Op::Approve(a)
-            if a.repo == "/r" && a.hashes == ["h1", "h2"] && !a.list && !a.revoke));
-        // 没有等批准的：不发
-        assert!(reqs(&u.handle(Input::Approve { id: "b".into() }, &all)).is_empty());
+            if a.repo == "/r" && a.hashes == ["h1"] && !a.list && !a.revoke));
+        // 卡片上没有命令：不发
+        assert!(
+            reqs(&u.handle(
+                Input::Approve {
+                    id: "b".into(),
+                    hashes: vec![]
+                },
+                &all
+            ))
+            .is_empty()
+        );
         // 一条都没批准上（看过之后变了）：告诉用户
         u.handle(
             Input::Reply {
@@ -794,12 +846,127 @@ mod tests {
             )
             .is_empty()
         );
-        // 提交在途时断线：按钮恢复可点
+        // 提交在途时主连接断线重连：提交走的是自己的短连接，结果仍然会回来——留着等
         let mut u = WtUi::new();
         u.handle(Input::OpenAddRepo, &all);
-        u.handle(Input::SubmitAddRepo { path: "/x".into() }, &all);
-        assert!(u.busy());
+        let r = reqs(&u.handle(Input::SubmitAddRepo { path: "/x".into() }, &all));
         u.handle(Input::Reconnected, &all);
-        assert!(!u.busy() && u.popup().is_some());
+        assert!(u.busy() && u.popup().is_some());
+        u.handle(
+            Input::Reply {
+                req_id: r[0].0,
+                result: ok(),
+            },
+            &all,
+        );
+        assert!(u.popup().is_none());
+    }
+
+    fn checked(u: &mut WtUi, all: &[WorktreeState], info: WorktreeReply) {
+        let r = reqs(&u.handle(Input::OpenRemove { id: "a".into() }, all));
+        u.handle(
+            Input::Reply {
+                req_id: r[0].0,
+                result: Ok(info),
+            },
+            all,
+        );
+    }
+
+    #[test]
+    fn force_needs_a_check_that_asked_for_it_and_carries_what_was_seen() {
+        // 审查 I3：强制 / 放弃只在检查结果说需要时发得出去，并带上用户看到的清单。
+        let all = [wt("a", false)];
+        let rm = |force, discard_local, delete_branch| Input::Remove {
+            delete_branch,
+            force,
+            discard_local,
+        };
+        // 检查还没回来：什么都发不出去
+        let mut u = WtUi::new();
+        u.handle(Input::OpenRemove { id: "a".into() }, &all);
+        assert!(reqs(&u.handle(rm(false, false, false), &all)).is_empty());
+        // 干净的 worktree：不能强制、不能放弃；没合并不能连同删分支
+        let mut u = WtUi::new();
+        checked(&mut u, &all, WorktreeReply::default());
+        assert!(reqs(&u.handle(rm(true, false, false), &all)).is_empty());
+        assert!(reqs(&u.handle(rm(false, true, false), &all)).is_empty());
+        assert!(reqs(&u.handle(rm(false, false, true), &all)).is_empty());
+        let r = reqs(&u.handle(rm(false, false, false), &all));
+        assert!(
+            matches!(&r[0].1, Op::Remove(x) if x.confirmed && !x.force && x.seen_dirty.is_empty())
+        );
+        // 有未提交的改动：强制，带着看到的清单
+        let mut u = WtUi::new();
+        checked(
+            &mut u,
+            &all,
+            WorktreeReply {
+                dirty: vec!["a.txt".into()],
+                local: vec![".env".into()],
+                unapproved: 2,
+                ..Default::default()
+            },
+        );
+        let r = reqs(&u.handle(rm(true, false, false), &all));
+        assert!(matches!(&r[0].1, Op::Remove(x)
+            if x.confirmed && x.force && x.seen_dirty == ["a.txt"] && x.seen_local == [".env"] && x.seen_unapproved == 2));
+    }
+
+    #[test]
+    fn a_refused_removal_rechecks_and_a_partial_one_is_reported() {
+        let all = [wt("a", false)];
+        let mut u = WtUi::new();
+        checked(&mut u, &all, WorktreeReply::default());
+        let r = reqs(&u.handle(
+            Input::Remove {
+                delete_branch: false,
+                force: false,
+                discard_local: false,
+            },
+            &all,
+        ));
+        // daemon 拒绝（确认之后又有新的改动）：留着原因，重新检查
+        let out = u.handle(
+            Input::Reply {
+                req_id: r[0].0,
+                result: Err("有未提交的改动".into()),
+            },
+            &all,
+        );
+        let again = reqs(&out);
+        assert!(matches!(&again[0].1, Op::RemoveCheck(c) if c.id == "a"));
+        assert!(matches!(u.popup(), Some(Popup::Remove { info: None, .. })));
+        assert_eq!(u.error(), "有未提交的改动");
+        // 审查 I4：删成了但分支没删——弹层关掉，提示留在提示行里
+        let mut u = WtUi::new();
+        checked(
+            &mut u,
+            &all,
+            WorktreeReply {
+                merged: true,
+                ..Default::default()
+            },
+        );
+        let r = reqs(&u.handle(
+            Input::Remove {
+                delete_branch: true,
+                force: false,
+                discard_local: false,
+            },
+            &all,
+        ));
+        u.handle(
+            Input::Reply {
+                req_id: r[0].0,
+                result: Ok(WorktreeReply {
+                    warning: "worktree 删了，但分支 a 没删：not fully merged".into(),
+                    ..Default::default()
+                }),
+            },
+            &all,
+        );
+        assert!(u.popup().is_none());
+        assert_eq!(u.notices().len(), 1);
     }
 }
