@@ -85,6 +85,8 @@ pub struct Engine {
     opened: HashMap<PathBuf, Opened>,
     /// 各工作区的批注与回滚记录（S3b），按工作区根缓存。
     pub(crate) stores: HashMap<PathBuf, crate::review::Store>,
+    /// 各仓库的捕获配置（S3c：`berth.toml` 的 `[capture]`），按仓库 id。
+    captures: HashMap<String, berth_git::Capture>,
 }
 
 fn uncaptured_files(list: &[Uncaptured]) -> Vec<UncapturedFile> {
@@ -121,6 +123,7 @@ impl Engine {
             late: HashSet::new(),
             opened: HashMap::new(),
             stores: HashMap::new(),
+            captures: HashMap::new(),
         }
     }
 
@@ -132,10 +135,37 @@ impl Engine {
             late: HashSet::new(),
             opened: HashMap::new(),
             stores: HashMap::new(),
+            captures: HashMap::new(),
         }
     }
 
-    /// `dir` 所在工作区的影子仓库。
+    /// 可用的 git（不可用时是原因）。
+    pub(crate) fn git_ok(&self) -> Result<Git, String> {
+        self.git.clone()
+    }
+
+    /// 记下一个仓库的捕获配置（之后拍的快照用它）。
+    pub(crate) fn set_capture(&mut self, repo_id: &str, c: berth_git::Capture) {
+        self.captures.insert(repo_id.to_string(), c);
+    }
+
+    /// 一个 worktree 要被删除了（S3c）：清掉影子仓库里属于它的东西与它的批注存储。
+    pub(crate) fn forget_worktree(&mut self, root: &Path) {
+        let Ok(s) = self.shadow(root) else {
+            return;
+        };
+        let wt = s.worktree().clone();
+        s.forget_tree();
+        self.opened.remove(&wt.root);
+        self.stores.remove(&wt.root);
+        let _ = std::fs::remove_file(crate::review::store_path(
+            &self.data_dir,
+            &wt.repo_id,
+            &wt.tree_key,
+        ));
+        self.roots.retain(|_, r| *r != wt.root);
+    }
+
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }
@@ -147,8 +177,9 @@ impl Engine {
             return Err(TurnsError::NotARepo);
         }
         let wt = locate(&git, dir)?;
+        let capture = self.captures.get(&wt.repo_id).cloned().unwrap_or_default();
         if let Some(o) = self.opened.get(&wt.root) {
-            return Ok(o.shadow.clone());
+            return Ok(o.shadow.clone().with_capture(capture));
         }
         let shadow = Shadow::open(&git, &self.data_dir, &wt)?;
         self.opened.insert(
@@ -158,7 +189,7 @@ impl Engine {
                 last_gc: Instant::now(),
             },
         );
-        Ok(shadow)
+        Ok(shadow.with_capture(capture))
     }
 
     /// pane 的回合所在的影子仓库：记住的工作区根优先，否则按 `dir`。

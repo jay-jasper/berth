@@ -3,6 +3,7 @@ use term_proto::msg::{Resume, state_op};
 
 fn rec(id: &str) -> PaneRec {
     PaneRec {
+        worktree: String::new(),
         id: id.into(),
         holder: format!("berthd-x-{id}"),
         argv: vec!["sh".into()],

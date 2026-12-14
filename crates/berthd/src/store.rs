@@ -34,6 +34,17 @@ impl Store {
                  argv TEXT NOT NULL,
                  cwd TEXT NOT NULL,
                  created_unix_ms INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS worktrees (
+                 repo TEXT NOT NULL,
+                 path TEXT NOT NULL,
+                 status TEXT NOT NULL,
+                 comment TEXT NOT NULL,
+                 by_berth INTEGER NOT NULL,
+                 created_ms INTEGER NOT NULL,
+                 stage TEXT NOT NULL,
+                 PRIMARY KEY (repo, path)
              );",
         )?;
         let version: Option<String> = conn
@@ -110,4 +121,95 @@ impl Store {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    // ---- 仓库与 worktree 的元数据（S3c）：新增的表，不动 schema_version（旧版本不读它们）。
+
+    pub fn repos(&self) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self.conn.prepare("SELECT root FROM repos ORDER BY root")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn add_repo(&self, root: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO repos (root) VALUES (?1)",
+            params![root],
+        )?;
+        Ok(())
+    }
+
+    /// 忘掉一个仓库和它的 worktree 元数据。
+    pub fn remove_repo(&self, root: &str) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM repos WHERE root = ?1", params![root])?;
+        self.conn
+            .execute("DELETE FROM worktrees WHERE repo = ?1", params![root])?;
+        Ok(())
+    }
+
+    pub fn worktree_meta(&self) -> Result<Vec<(String, String, WorktreeMeta)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT repo, path, status, comment, by_berth, created_ms, stage FROM worktrees",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                WorktreeMeta {
+                    status: r.get(2)?,
+                    comment: r.get(3)?,
+                    by_berth: r.get::<_, i64>(4)? != 0,
+                    created_ms: r.get::<_, i64>(5)? as u64,
+                    stage: r.get(6)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn save_worktree_meta(
+        &self,
+        repo: &str,
+        path: &str,
+        m: &WorktreeMeta,
+    ) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO worktrees (repo, path, status, comment, by_berth, created_ms, stage)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(repo, path) DO UPDATE SET
+               status = excluded.status, comment = excluded.comment,
+               by_berth = excluded.by_berth, created_ms = excluded.created_ms,
+               stage = excluded.stage",
+            params![
+                repo,
+                path,
+                m.status,
+                m.comment,
+                i64::from(m.by_berth),
+                m.created_ms as i64,
+                m.stage
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_worktree_meta(&self, repo: &str, path: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM worktrees WHERE repo = ?1 AND path = ?2",
+            params![repo, path],
+        )?;
+        Ok(())
+    }
+}
+
+/// Berth 给一个 worktree 记的元数据（S3c 规格 5.1）；清单本身以 git 为准。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeMeta {
+    /// `todo` / `in-progress` / `in-review` / `completed`
+    pub status: String,
+    pub comment: String,
+    pub by_berth: bool,
+    pub created_ms: u64,
+    /// 新建进行到哪一步（`copy` / `approve` / `setup`）；空 = 没有在新建。daemon 重启后据此标「被打断」。
+    pub stage: String,
 }

@@ -145,6 +145,25 @@ impl Shadow {
     }
 
     /// 仓库的默认分支：`origin/HEAD` 指向的，否则 `main`、`master`，都没有就 `main`。
+    /// 删掉影子仓库里属于这个工作区的东西（S3c：worktree 被删除前调用）：专用 index、排除文件、
+    /// 钉住 index 与撤销快照的 ref。回合的 ref 按 pane 记，随 pane 清理。
+    pub fn forget_tree(&self) {
+        let key = &self.wt.tree_key;
+        for name in [
+            format!("index-{key}"),
+            format!("index-{key}.lock"),
+            format!("excludes-{key}"),
+            format!("excludes-base-{key}"),
+        ] {
+            let _ = std::fs::remove_file(self.dir.join(name));
+        }
+        for r in [format!("refs/berth/index/{key}"), self.undo_ref()] {
+            let mut c = self.shadow();
+            c.args(["update-ref", "-d", &r]);
+            let _ = run(c);
+        }
+    }
+
     pub fn default_branch(&self) -> String {
         let mut c = self.user();
         c.args(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);

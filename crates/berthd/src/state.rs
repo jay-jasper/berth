@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use term_proto::msg::{
     AttentionItem, FeedRequest, NotifyEvent, PaneState, RemoveAttention, RemoveFeed, RemovePane,
-    Resume, ReviewChanged, Snapshot, StateOp, StatePatch, state_op,
+    RemoveRepo, RemoveWorktree, RepoState, Resume, ReviewChanged, Snapshot, StateOp, StatePatch,
+    WorktreeState, state_op,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +27,8 @@ pub struct PaneRec {
     pub size_owner: Option<u64>,
     /// agent 状态（S2a；易失，不进 `DurablePane`）。
     pub status: Option<term_proto::msg::PaneStatus>,
+    /// 所属 worktree 的 id（S3c；按 cwd 算出来的，不持久化）。
+    pub worktree: String,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -64,6 +67,7 @@ impl PaneRec {
             attached: false,
             size_owner: None,
             status: None,
+            worktree: String::new(),
         }
     }
 
@@ -83,10 +87,17 @@ impl PaneRec {
             // 运行时的输出计数由 daemon 在发送前填入（S1b 计划 1 Task 3）。
             out_seq: 0,
             status: self.status.clone(),
-            // S3c 计划 1 Task 5 接上。
-            worktree: String::new(),
+            worktree: self.worktree.clone(),
         }
     }
+}
+
+/// 仓库 / worktree 的一个变化（S3c）。
+pub enum WtOp {
+    Repo(RepoState),
+    RemoveRepo(String),
+    Worktree(WorktreeState),
+    RemoveWorktree(String),
 }
 
 pub enum Persist {
@@ -119,6 +130,9 @@ pub struct State {
     attention: BTreeMap<u64, AttentionItem>,
     /// 挂起的 Feed 请求的镜像（S2b；真身在 `feed::Feeds`）。
     feed: BTreeMap<u64, FeedRequest>,
+    /// 已知的仓库（按主 checkout 根）与 worktree（按 id）（S3c）。
+    repos: BTreeMap<String, RepoState>,
+    worktrees: BTreeMap<String, WorktreeState>,
     ring: VecDeque<StatePatch>,
     ring_cap: usize,
 }
@@ -131,6 +145,8 @@ impl State {
             panes: BTreeMap::new(),
             attention: BTreeMap::new(),
             feed: BTreeMap::new(),
+            repos: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
             ring: VecDeque::new(),
             ring_cap: ring_cap.max(1),
         }
@@ -260,6 +276,57 @@ impl State {
         Some(self.commit_ops(ops, Persist::None))
     }
 
+    pub fn repos(&self) -> impl Iterator<Item = &RepoState> {
+        self.repos.values()
+    }
+
+    pub fn repo(&self, root: &str) -> Option<&RepoState> {
+        self.repos.get(root)
+    }
+
+    pub fn worktrees(&self) -> impl Iterator<Item = &WorktreeState> {
+        self.worktrees.values()
+    }
+
+    pub fn worktree(&self, id: &str) -> Option<&WorktreeState> {
+        self.worktrees.get(id)
+    }
+
+    /// 仓库与 worktree 的一组变化作为一个补丁（与现值相同的不算；都没变则 None）。
+    pub fn worktree_ops(&mut self, ops: Vec<WtOp>) -> Option<Change> {
+        let mut out = Vec::new();
+        for op in ops {
+            match op {
+                WtOp::Repo(r) => {
+                    if self.repos.get(&r.root) != Some(&r) {
+                        self.repos.insert(r.root.clone(), r.clone());
+                        out.push(state_op::Op::UpsertRepo(r));
+                    }
+                }
+                WtOp::RemoveRepo(root) => {
+                    if self.repos.remove(&root).is_some() {
+                        out.push(state_op::Op::RemoveRepo(RemoveRepo { root }));
+                    }
+                }
+                WtOp::Worktree(w) => {
+                    if self.worktrees.get(&w.id) != Some(&w) {
+                        self.worktrees.insert(w.id.clone(), w.clone());
+                        out.push(state_op::Op::UpsertWorktree(w));
+                    }
+                }
+                WtOp::RemoveWorktree(id) => {
+                    if self.worktrees.remove(&id).is_some() {
+                        out.push(state_op::Op::RemoveWorktree(RemoveWorktree { id }));
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            return None;
+        }
+        Some(self.commit_ops(out, Persist::None))
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             instance: self.instance.clone(),
@@ -267,9 +334,8 @@ impl State {
             panes: self.panes.values().map(PaneRec::to_proto).collect(),
             attention: self.attention.values().cloned().collect(),
             feed: self.feed.values().cloned().collect(),
-            // S3c 计划 1 Task 5 接上。
-            repos: Vec::new(),
-            worktrees: Vec::new(),
+            repos: self.repos.values().cloned().collect(),
+            worktrees: self.worktrees.values().cloned().collect(),
         }
     }
 
