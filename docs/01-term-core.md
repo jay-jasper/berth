@@ -302,7 +302,11 @@ DECSET/DECRST 全表由 `modes.rs` 的静态表驱动，附 DECRQM（`CSI ? Pm $
 | agent 协议 | OSC 7501（状态）、OSC 7577（resume） |
 | 标题与 cwd | OSC 0/2、OSC 7 |
 
-首版不做：Kitty 图形协议、sixel、连字。
+终端图片（Kitty 图形协议）要做，排在 S4c：内核、协议、渲染三处一起做，画得出来之前不应答图片能力查询（规格见 `docs/superpowers/specs/2026-12-14-s4-term-core-design.md`）。首版图片不做：动画、共享内存传输、Unicode 占位符。
+
+首版不做：sixel、连字。
+
+**落地顺序（S4）**：S4a 协议面（先测试设施，再解析器与屏幕操作、查询与键盘鼠标、OSC 与滚动历史、Unicode）→ S4c 终端图片 → S4b 数据结构（8 字节单元格、Page / PageList）。「对不对」由三样东西回答，入口见 [11](11-testing-perf.md) 第 1 节：回放语料、与对照内核的比对、esctest2。
 
 ## 9. 脏行与 ScreenDelta
 
