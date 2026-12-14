@@ -1490,6 +1490,9 @@ pub struct WorktreeRemove {
     pub delete_branch: bool,
     #[prost(bool, tag = "4")]
     pub force_delete_branch: bool,
+    /// 放弃 worktree 里改过 / 新加的本地文件（`.worktreeinclude` 管着的、被 git 忽略的）。
+    #[prost(bool, tag = "5")]
+    pub discard_local: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1534,6 +1537,11 @@ pub struct RepoForget {
 pub struct WorktreeRequest {
     #[prost(oneof = "worktree_request::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
     pub op: Option<worktree_request::Op>,
+    /// 请求方所在的 pane（`berth` 命令行如实上报它环境里的 `BERTH_PANE_ID`）：在 pane 里的请求方
+    /// 不能批准仓库命令、只能动自己所在的 worktree。daemon 另外按进程树与控制终端判断；这一项补上
+    /// 换了终端又断了父进程链（`script`、`tmux`）的情况。只是护栏：刻意不报的客户端不在防范之内。
+    #[prost(string, tag = "9")]
+    pub from_pane: String,
 }
 
 pub mod worktree_request {

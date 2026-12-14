@@ -140,16 +140,49 @@ fn changed_local_files_are_reported() {
     let dst = default_worktree_path(&root, "l");
     add_worktree(&g, &root, &dst, "l", "main").unwrap();
     let plan = include_plan(&g, &root).unwrap();
-    copy_included(&root, &dst, &plan, &mut |_| {}).unwrap();
-    // 原样复制过来的：没有变化
-    assert!(changed_local_files(&g, &root, &dst, 20).unwrap().is_empty());
-    write(&dst, ".env", "SECRET=changed\n");
+    let copied = copy_included(&root, &dst, &plan, &mut |_| {}).unwrap();
+    let hashes = hash_files(&g, &dst, &copied).unwrap();
+    assert_eq!(hashes.len(), copied.len());
+    let baseline: std::collections::BTreeMap<String, String> = copied
+        .iter()
+        .map(|p| p.display().to_string())
+        .zip(hashes)
+        .collect();
+    // 原样复制过来的：没有变化（两种比法都是）
+    assert!(
+        changed_local_files(&g, &root, &dst, Some(&baseline), 20)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        changed_local_files(&g, &root, &dst, None, 20)
+            .unwrap()
+            .is_empty()
+    );
+    // 主 checkout 那边之后改了：这边没动过，不算（复核：不能让每次删除都要强制）
+    write(&root, ".env", "SECRET=rotated-in-main\n");
+    assert!(
+        changed_local_files(&g, &root, &dst, Some(&baseline), 20)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        changed_local_files(&g, &root, &dst, None, 20).unwrap(),
+        [".env"]
+    );
+    // 这边改过的、新加的
+    write(&dst, ".env", "SECRET=changed-here\n");
     write(&dst, ".env.local", "new\n");
     // 不归 .worktreeinclude 管的被忽略文件（构建产物）不算
     write(&dst, "build/out.bin", "x\n");
-    let changed = changed_local_files(&g, &root, &dst, 20).unwrap();
+    let changed = changed_local_files(&g, &root, &dst, Some(&baseline), 20).unwrap();
     assert_eq!(changed, [".env", ".env.local"], "{changed:?}");
-    assert_eq!(changed_local_files(&g, &root, &dst, 1).unwrap().len(), 1);
+    assert_eq!(
+        changed_local_files(&g, &root, &dst, Some(&baseline), 1)
+            .unwrap()
+            .len(),
+        1
+    );
     // 没有残留的临时文件
     assert!(!dst.join(".env.berth-copying").exists());
 }

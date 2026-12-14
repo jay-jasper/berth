@@ -2245,6 +2245,7 @@ impl Daemon {
         self.end_attach(conn, None);
         self.peer_pids.remove(&conn);
         self.conn_kinds.remove(&conn);
+        self.wt.claimed.remove(&conn);
         self.focus.remove(&conn);
         // 挂着的 `berth hook --wait` 断开了（Claude 自己的提示先被回答、超时杀掉）：卡片收起。
         let gone = self.feeds.take_conn(conn);

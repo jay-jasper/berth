@@ -116,6 +116,31 @@ pub fn foreground_name(_pid: u32) -> Option<String> {
     None
 }
 
+/// 进程环境里 `key` 的值（读不到、没有都是 None）。只有 Linux 读得到。
+/// pane 里起的进程都带着 `BERTH_PANE_ID`，换了终端（`script`、`tmux`）、断了父进程链也还在
+///（S3c 复核：比控制终端更难无意间绕开；刻意清掉环境变量的不在护栏的范围内）。
+#[cfg(target_os = "linux")]
+pub fn env_var(pid: u32, key: &str) -> Option<String> {
+    let raw = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    find_env(raw.split(|b| *b == 0), key)
+}
+
+/// macOS 不让一个进程读另一个进程的环境（`KERN_PROCARGS2` 只给参数，实测连同一用户自己编译的程序
+/// 也一样）；Windows 没有对应的接口。这两个平台靠 `berth` 命令行自己上报（`WorktreeRequest.from_pane`）。
+#[cfg(not(target_os = "linux"))]
+pub fn env_var(_pid: u32, _key: &str) -> Option<String> {
+    None
+}
+
+/// `KEY=value` 列表里 `key` 的（非空）值。
+#[cfg(any(target_os = "linux", test))]
+fn find_env<'a>(vars: impl Iterator<Item = &'a [u8]>, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    vars.filter_map(|v| v.strip_prefix(prefix.as_bytes()))
+        .find(|v| !v.is_empty())
+        .map(|v| String::from_utf8_lossy(v).into_owned())
+}
+
 /// 进程的控制终端（设备号）。`Some(None)`：进程在，但没有控制终端；`None`：查不到这个进程。
 /// 被过继给 init 的后台进程仍然带着原来的控制终端，所以比父进程链更难绕开（S3c 审查 I1）。
 #[cfg(target_os = "linux")]
@@ -255,6 +280,47 @@ pub fn owner_pane(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn env_lookup_in_a_var_list() {
+        let vars: [&[u8]; 3] = [b"A=1", b"BERTH_PANE_ID=p1", b"BERTH_PANE_IDX=no"];
+        assert_eq!(
+            super::find_env(vars.iter().copied(), "BERTH_PANE_ID").as_deref(),
+            Some("p1")
+        );
+        assert_eq!(super::find_env(vars.iter().copied(), "MISSING"), None);
+        let empty: [&[u8]; 1] = [b"BERTH_PANE_ID="];
+        assert_eq!(
+            super::find_env(empty.iter().copied(), "BERTH_PANE_ID"),
+            None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reads_the_environment_of_a_child() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .env("BERTH_TEST_MARK", "hello mark")
+            .spawn()
+            .unwrap();
+        // 等 exec 完成（刚 fork 出来时读到的还是父进程的映像）。
+        let mut got = None;
+        for _ in 0..50 {
+            got = super::env_var(child.id(), "BERTH_TEST_MARK");
+            if got.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(got.as_deref(), Some("hello mark"));
+        assert_eq!(
+            super::env_var(std::process::id(), "BERTH_NO_SUCH_VAR"),
+            None
+        );
+    }
+
     use super::*;
     use std::collections::HashMap;
 

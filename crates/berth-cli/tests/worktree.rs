@@ -716,6 +716,7 @@ fn approval_covers_only_the_commands_that_were_shown() {
                     hashes,
                     ..Default::default()
                 })),
+                from_pane: String::new(),
             }),
             Duration::from_secs(30),
         )
@@ -914,13 +915,14 @@ fn a_failed_removal_keeps_review_data_and_local_edits_are_protected() {
     assert!(path.exists());
     assert_eq!(shadow_indexes(&p), before);
     git(&root, &["worktree", "unlock", s(&path)]);
-    // 审查 I4：改过的本地文件（被忽略的 .env）不会被悄悄删掉
+    // 审查 I4：在这个 worktree 里改过的本地文件（被忽略的 .env）不会被悄悄删掉
     std::fs::write(path.join(".env"), "SECRET=edited\n").unwrap();
     let o = berth(&p, &["worktree", "rm", "a"]);
     assert_eq!(o.status.code(), Some(3), "{o:?}");
     assert!(err(&o).contains(".env"), "{}", err(&o));
     assert!(path.join(".env").exists());
-    ok(berth(&p, &["worktree", "rm", "a", "--force"]));
+    // 不用 --force（那会连未提交的改动也不管）：单独说放弃本地文件
+    ok(berth(&p, &["worktree", "rm", "a", "--discard-local"]));
     assert!(!path.exists());
     assert_eq!(
         shadow_indexes(&p),
@@ -987,7 +989,145 @@ fn retry_refuses_while_a_step_is_running_and_metadata_survives_a_missing_dir() {
         (Some("in-review"), Some("keep")),
         "{w}"
     );
-    // git 不再列它了：才从列表里消失
-    git(&root, &["worktree", "prune"]);
+    // 标出来目录不在了；删除这条记录不需要 --force
+    assert!(
+        w["progress"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("目录"),
+        "{w}"
+    );
+    ok(berth(&p, &["worktree", "rm", "a"]));
     assert!(by_branch(&worktrees(&p, &root), "a").is_null());
+}
+
+#[test]
+fn local_file_check_compares_with_what_was_copied() {
+    // 复核：主 checkout 的 .env 之后改了，不该让没动过的 worktree 删不掉。
+    let p = paths("wt14");
+    let _c = Cleanup(p.clone());
+    let root = repo("14");
+    let path = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "a",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    std::fs::write(root.join(".env"), "SECRET=rotated-in-main\n").unwrap();
+    ok(berth(&p, &["worktree", "rm", "a"]));
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_pane_cannot_approve_through_a_new_terminal() {
+    // 复核：`( script … & )` 换了终端又断了父进程链，但 berth 命令行如实上报自己在 pane 里。
+    let p = paths("wt15");
+    let _c = Cleanup(p.clone());
+    let root = repo("15");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"echo x > ran.out\"]\n",
+    )
+    .unwrap();
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    let rc = root.join("script.rc.out");
+    let inner = format!(
+        "{} worktree approve --yes >/dev/null 2>&1; echo $? > {}",
+        berth_exe(),
+        rc.display()
+    );
+    let wrapped = if cfg!(target_os = "macos") {
+        format!("( script -q /dev/null /bin/sh -c '{inner}' >/dev/null 2>&1 & ); sleep 30")
+    } else {
+        format!("( script -qc '{inner}' /dev/null >/dev/null 2>&1 & ); sleep 30")
+    };
+    pane_in(&p, &root, &wrapped);
+    wait_for("approve through script", 20, || rc.exists());
+    assert_eq!(rc_of(&rc), "3");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!path.join("ran.out").exists());
+    assert_eq!(
+        by_branch(&worktrees(&p, &root), "a")["pending"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn setup_survives_a_daemon_restart() {
+    // 复核：daemon 重启后 setup 的 pane 还在跑——不能再起一个；它跑完后新建照常收尾。
+    let p = paths("wt16");
+    let _c = Cleanup(p.clone());
+    let root = repo("16");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\nsetup = [\"sleep 4\"]\n\n[[worktree.default_tabs]]\ntitle = \"dev\"\ncommand = \"echo tab > tab.out; sleep 30\"\n",
+    )
+    .unwrap();
+    let o = berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "a",
+            "--repo",
+            s(&root),
+            "--wait",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    ok(berth(
+        &p,
+        &["worktree", "approve", "--yes", "--repo", s(&root)],
+    ));
+    wait_for("setup running", 10, || {
+        by_branch(&worktrees(&p, &root), "a")["progress"]["step"] == "运行 setup"
+    });
+    // 等「准备」pane 真的跑起来（刚进入这一步时它的进程还在启动）。
+    wait_for("setup pane alive", 10, || {
+        let ls: Value =
+            serde_json::from_str(&ok(berth(&p, &["ls", "--json", "--worktree", "a"]))).unwrap();
+        ls["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["alive"] == true)
+    });
+    ok(berth(&p, &["daemon", "stop"]));
+    let o = berth(&p, &["worktree", "retry", "a"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(err(&o).contains("进行中"), "{}", err(&o));
+    // setup 跑完：默认 pane 打开，新建结束（没有重跑 setup）
+    wait_for("default tab after restart", 30, || {
+        path.join("tab.out").exists()
+    });
+    wait_for("creation finished", 20, || {
+        by_branch(&worktrees(&p, &root), "a")["progress"].is_null()
+    });
 }

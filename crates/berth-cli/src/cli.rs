@@ -274,6 +274,9 @@ pub enum WorktreeCmd {
         /// 连同分支一起删，哪怕没合并
         #[arg(long)]
         force_delete_branch: bool,
+        /// 放弃这个 worktree 里改过 / 新加的本地文件（.env 之类被 git 忽略的）
+        #[arg(long)]
+        discard_local: bool,
     },
     /// 批准仓库 berth.toml 里的命令：先列出来，确认后只批准列出的这几条（agent 不能批准）
     Approve {
