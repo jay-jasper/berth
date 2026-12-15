@@ -81,6 +81,9 @@ const JUMPS: [(KeyCode, ShortcutId, CommandKey); 2] = [
     (KeyCode::Down, ShortcutId(31), CommandKey::Next),
 ];
 const COPY_OUTPUT: ShortcutId = ShortcutId(32);
+const FIND: ShortcutId = ShortcutId(40);
+/// 查找框里停了这么久没打字才找。
+const FIND_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 /// 链接的地址至少在画面上显示了这么久，点了才打开。
 const LINK_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// 一次最多粘贴多少字节。
@@ -197,6 +200,8 @@ pub struct App {
     gpu: Rc<GpuContext>,
     /// 等用户确认的事（粘贴、剪贴板、链接），每个窗口一件。
     asks: RefCell<HashMap<WindowId, Ask>>,
+    /// 查找框里动过多少次（打字停下来才找）。
+    find_typed: Cell<u64>,
     /// 终端图片：正在取的，与取好的纹理（S4c 计划 3）。换连接时都作废。
     images: RefCell<ImageLoader>,
     textures: RefCell<ImageTextures>,
@@ -582,7 +587,12 @@ impl App {
             let asks = self.asks.borrow();
             let form = match asks.get(w) {
                 Some(ask) => Some(crate::ask::form(ask)),
-                None => ui.and_then(|u| crate::worktree::form_of(u, model.worktrees())),
+                None => ui
+                    .and_then(|u| crate::worktree::form_of(u, model.worktrees()))
+                    .or_else(|| {
+                        let (n, text, status) = model.find_view(*w)?;
+                        Some(crate::ask::find_form(n, text, status))
+                    }),
             };
             berth_shell::nsh::set_form(handle(*w), form);
         }
@@ -961,6 +971,7 @@ impl App {
             SidebarAction::Form(submit) if self.asks.borrow().contains_key(&w) => {
                 self.answer(w, submit.action == crate::ask::YES);
             }
+            SidebarAction::Form(submit) if self.find_shown(w) => self.find_input(w, &submit),
             SidebarAction::Form(submit) => {
                 let input = {
                     let wtui = self.wtui.borrow();
@@ -1086,6 +1097,55 @@ impl App {
     }
 
     /// 弹层关掉后把键盘焦点还给这个窗口的终端画布（下一轮：外壳可能正借着注册表）。
+    /// 窗口 `w` 现在的弹层是不是查找（见 `update_sidebar` 的先后）。
+    fn find_shown(&self, w: WindowId) -> bool {
+        let busy = self
+            .wtui
+            .borrow()
+            .get(&w)
+            .is_some_and(|u| u.popup().is_some());
+        !busy && self.model.borrow().find_view(w).is_some()
+    }
+
+    fn find_input(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
+        use crate::ask::{FIND_DOWN, FIND_TYPE, FIND_UP};
+        let text = submit.text("text");
+        // 每个动作都让还在等停顿的那一次作废。
+        let n = self.find_typed.get() + 1;
+        self.find_typed.set(n);
+        match submit.action.as_str() {
+            FIND_TYPE => {
+                std::thread::spawn(move || {
+                    std::thread::sleep(FIND_SETTLE);
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            if a.find_typed.get() == n {
+                                a.apply(Event::FindText { window: w, text });
+                            }
+                        });
+                    }));
+                });
+            }
+            FIND_UP | FIND_DOWN => {
+                let up = submit.action == FIND_UP;
+                // 停顿还没到就按了回车：先找新的，这一下不再多走一步。
+                let changed = self
+                    .model
+                    .borrow()
+                    .find_view(w)
+                    .is_some_and(|(_, old, _)| old != text);
+                self.apply(match changed {
+                    true => Event::FindText { window: w, text },
+                    false => Event::FindStep { window: w, up },
+                });
+            }
+            _ => {
+                self.apply(Event::FindClose(w));
+                self.focus_canvas(w);
+            }
+        }
+    }
+
     fn focus_canvas(&self, w: WindowId) {
         post_ui(Box::new(move || {
             with_app(|a| a.shell.with_canvas(slot(w), |c| c.request_focus()));
@@ -1601,6 +1661,7 @@ fn draw_app(
     };
     // 光标的形状、整屏反显、程序改过的颜色跟着 pane；闪烁先画成常亮。
     let base = app.settings.borrow().theme.clone();
+    let (found, found_now) = app.model.borrow().found_cells(w);
     let (decor, theme) = match app.model.borrow().mirror(w).filter(|_| from_pane) {
         Some(m) => {
             let colors = m.colors();
@@ -1613,6 +1674,8 @@ fn draw_app(
                     link: app.model.borrow().link_cells(w),
                     failed: app.model.borrow().failed_rows(w),
                     current: app.model.borrow().current_command(w),
+                    found,
+                    found_now,
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )
@@ -1816,6 +1879,7 @@ pub fn setup(shell: &NshShellHost) {
         smoke_review_seen: Cell::new(false),
         smoke_image_started: Cell::new(false),
         asks: RefCell::new(HashMap::new()),
+        find_typed: Cell::new(0),
         images: RefCell::new(ImageLoader::default()),
         textures: RefCell::new(ImageTextures::new(IMAGE_TEXTURES)),
         wtui: RefCell::new(HashMap::new()),
@@ -1836,6 +1900,7 @@ pub fn setup(shell: &NshShellHost) {
         ('n', false, NEW_WINDOW),
         ('v', false, PASTE),
         ('c', false, COPY),
+        ('f', false, FIND),
     ]
     .into_iter()
     .chain(ZOOMS.map(|(c, id, _)| (c, false, id)))
@@ -1888,6 +1953,8 @@ pub fn setup(shell: &NshShellHost) {
                 a.paste(w, false);
             } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
                 a.zoom(w, by);
+            } else if id == FIND {
+                a.apply(Event::FindOpen(w));
             } else if id == COPY {
                 a.apply(Event::Copy(w));
             } else if id == COPY_OUTPUT {

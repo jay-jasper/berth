@@ -25,6 +25,10 @@ pub struct Decor {
     pub failed: Vec<u16>,
     /// 跳到的那条命令的提示符在哪一行：左缘画一条主题色的。也失败了时两条并排。
     pub current: Option<u16>,
+    /// 查找命中的格子 `[行, 起, 止)`，按行排；同一行可以有几段。
+    pub found: Vec<[u16; 3]>,
+    /// 查找的现在这一处：前景与背景对调。
+    pub found_now: Vec<[u16; 3]>,
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。
@@ -153,6 +157,12 @@ pub struct Sections {
     pub text: u32,
 }
 
+/// 按行排好的各段里，第 `y` 行的那些。
+fn on_row(spans: &[[u16; 3]], y: u16) -> &[[u16; 3]] {
+    let from = spans.partition_point(|s| s[0] < y);
+    &spans[from..from + spans[from..].partition_point(|s| s[0] == y)]
+}
+
 /// 同 `build_instances`；有预编辑时不画网格的光标，预编辑的背景与字形排在最后（盖在上面）。
 /// 顺序：背景、方块光标、字形、线（下划线 / 删除线 / 上划线）、竖线或下划线光标。
 pub fn build_instances_decor(
@@ -200,6 +210,7 @@ pub fn build_instances_decor(
             .next_if(|s| s[0] == y)
             .map_or(0..0, |s| s[1]..s[2]);
         let linked = links.next_if(|s| s[0] == y).map_or(0..0, |s| s[1]..s[2]);
+        let (found, now) = (on_row(&decor.found, y), on_row(&decor.found_now, y));
         for x in 0..grid.cols {
             let c = grid.cell(x, y);
             if c.width() == CellWidth::WideTail {
@@ -213,6 +224,13 @@ pub fn build_instances_decor(
             let (mut fg, mut bg) = (resolve(theme, c.fg(), true), resolve(theme, c.bg(), false));
             if c.inverse() {
                 std::mem::swap(&mut fg, &mut bg);
+            }
+            let hit = |spans: &[[u16; 3]]| spans.iter().any(|s| (s[1]..s[2]).contains(&x));
+            if hit(found) {
+                bg = theme.selection;
+            }
+            if hit(now) {
+                (fg, bg) = (theme.bg, theme.fg);
             }
             // 选中的格换背景，字色不变。
             if picked.contains(&x) {

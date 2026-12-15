@@ -46,6 +46,10 @@ pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
 /// shell 报的目录最多多长。
 const MAX_CWD: usize = 4096;
+/// 把目录告诉窗口的最短间隔。
+const CWD_INTERVAL: Duration = Duration::from_millis(200);
+/// 看目录在不在最多等多久。
+const CWD_PATIENCE: Duration = Duration::from_secs(1);
 
 /// OSC 7 里的主机名是不是本机。空的、`localhost` 算本机；别的要和本机的名字一样（不看域名部分与大小写）。
 fn local_host(host: &str) -> bool {
@@ -128,6 +132,12 @@ pub enum ToDaemon {
         ev: PaneEvent,
     },
     /// 持有进程已启动（还没连上）：先把记录写下来，免得连接失败或 daemon 此刻退出时留下没人知道的 shell。
+    /// 目录看过了的新建请求（`new_pane_near`）。
+    NewPane {
+        conn: u64,
+        cmd_id: u64,
+        np: NewPane,
+    },
     HolderStarted {
         id: String,
     },
@@ -283,6 +293,10 @@ pub(crate) struct PaneRt {
     pub(crate) status_sent: Option<Instant>,
     pub(crate) status_pending: bool,
     pub(crate) clipboard: ClipboardQuota,
+    /// shell 报的当前目录（OSC 7）。程序给的，只拿来显示、当新 shell 的起始目录。
+    pub(crate) cwd: String,
+    /// 上次把目录告诉窗口的时刻：程序可以一直换，告诉窗口的有个最短间隔。
+    pub(crate) cwd_sent: Option<Instant>,
 }
 
 pub(crate) struct Daemon {
@@ -588,6 +602,8 @@ impl Daemon {
                     pending: Vec::new(),
                     next_offset: 0,
                     clipboard: ClipboardQuota::default(),
+                    cwd: String::new(),
+                    cwd_sent: None,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -887,6 +903,9 @@ impl Daemon {
                 });
             }
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
+            ToDaemon::NewPane { conn, cmd_id, np } => {
+                let _ = self.new_pane(conn, cmd_id, np);
+            }
             ToDaemon::HolderStarted { id } => {
                 if let Some(rec) = self.pending_recs.get(&id).cloned() {
                     let change = self.state.upsert(rec);
@@ -1257,6 +1276,26 @@ impl Daemon {
         self.update(id, |r| r.status = Some(status));
     }
 
+    /// 目录变了就告诉窗口，最多 `CWD_INTERVAL` 一次；压住的排一个 `Tick`。
+    fn publish_cwd(&mut self, id: &str, now: Instant) {
+        let (Some(rt), Some(rec)) = (self.panes.get_mut(id), self.state.pane(id)) else {
+            return;
+        };
+        if rec.now_in == rt.cwd {
+            return;
+        }
+        if let Some(at) = rt
+            .cwd_sent
+            .map(|last| last + CWD_INTERVAL)
+            .filter(|at| now < *at)
+        {
+            return self.schedule_tick(id, at);
+        }
+        rt.cwd_sent = Some(now);
+        let cwd = rt.cwd.clone();
+        self.update(id, |rec| rec.now_in = cwd);
+    }
+
     /// 定时点到了：状态仲裁的到期处理（Esc 兜底、hook 过期）与被节流压住的状态补丁。
     fn agent_tick(&mut self, id: &str, now: Instant) {
         let Some(rt) = self.panes.get_mut(id) else {
@@ -1294,6 +1333,7 @@ impl Daemon {
             Frame::HistoryFetch(f) => self.on_history_fetch(conn, f),
             Frame::TextFetch(f) => self.on_text_fetch(conn, f),
             Frame::CommandFetch(f) => self.on_command_fetch(conn, f),
+            Frame::FindFetch(f) => self.on_find(conn, f),
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
@@ -1336,7 +1376,7 @@ impl Daemon {
             return Flow::Stop;
         }
         if let Command::NewPane(np) = cmd {
-            let _ = self.new_pane(conn, cmd_id, np);
+            self.new_pane_near(conn, cmd_id, np);
             return Flow::Continue;
         }
         if let Command::Hook(h) = cmd {
@@ -1509,6 +1549,33 @@ impl Daemon {
         self.config.scrollback_mib * 1024 * 1024
     }
 
+    /// 新建 pane，挨着哪个 pane 就落在它的当前目录。目录不在了、进不去、半天没有回音（断了的网络盘）时用请求里给的；
+    /// 指定了 worktree 的不管这个。看目录在不在可能会卡住，不能在这个线程上看。
+    fn new_pane_near(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) {
+        let near = std::mem::take(&mut np.near);
+        let dir = self
+            .state
+            .find(&near)
+            .ok()
+            .filter(|_| np.worktree.is_empty() && !near.is_empty())
+            .and_then(|id| Some(self.panes.get(&id)?.cwd.clone()))
+            .filter(|dir| !dir.is_empty());
+        let Some(dir) = dir else {
+            let _ = self.new_pane(conn, cmd_id, np);
+            return;
+        };
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            // 加上 `.`：目录没有执行权限时也看不了。
+            let inside = PathBuf::from(&dir).join(".");
+            let look = tokio::task::spawn_blocking(move || inside.is_dir());
+            if let Ok(Ok(true)) = tokio::time::timeout(CWD_PATIENCE, look).await {
+                np.cwd = dir;
+            }
+            let _ = tx.send(ToDaemon::NewPane { conn, cmd_id, np });
+        });
+    }
+
     /// 新建一个 pane；返回它的 id（起不来为 None，已经回复过请求方）。
     pub(crate) fn new_pane(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) -> Option<String> {
         self.read_config();
@@ -1541,18 +1608,9 @@ impl Daemon {
         } else {
             np.argv.into_iter().map(OsString::from).collect()
         };
-        // 挨着哪个 pane 就落在它的当前目录；目录已经不在了就用给的。指定了 worktree 的不管这个。
-        let near = self
-            .state
-            .find(&np.near)
-            .ok()
-            .filter(|_| worktree.is_empty() && !np.near.is_empty())
-            .and_then(|id| Some(PathBuf::from(&self.state.pane(&id)?.now_in)))
-            .filter(|p| p.is_dir());
-        let cwd = match near {
-            Some(p) => p.to_string_lossy().into_owned(),
-            None if np.cwd.is_empty() => home(),
-            None => np.cwd,
+        let cwd = match np.cwd.is_empty() {
+            true => home(),
+            false => np.cwd,
         };
         let cols = u16::try_from(np.cols).ok().filter(|&c| c > 0).unwrap_or(80);
         let rows = u16::try_from(np.rows).ok().filter(|&r| r > 0).unwrap_or(24);
@@ -1583,6 +1641,8 @@ impl Daemon {
                 pending: Vec::new(),
                 next_offset: 0,
                 clipboard: ClipboardQuota::default(),
+                cwd: String::new(),
+                cwd_sent: None,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -1789,8 +1849,12 @@ impl Daemon {
                 if let Some((host, path)) = cwd
                     && local_host(&host)
                     && path.len() <= MAX_CWD
+                    // Windows 上这是别的机器上的共享：光是看一眼在不在就会连过去。
+                    && !path.starts_with("//")
+                    && let Some(rt) = self.panes.get_mut(id)
                 {
-                    self.update(id, |rec| rec.now_in = path);
+                    rt.cwd = path;
+                    self.publish_cwd(id, Instant::now());
                 }
                 for (selection, data) in clips {
                     self.on_clipboard(id, selection, data);
@@ -2697,6 +2761,24 @@ impl Daemon {
         self.send_bulk(conn, Frame::TextData(reply));
     }
 
+    fn on_find(&mut self, conn: u64, f: FindFetch) {
+        let term = self
+            .state
+            .find(&f.pane)
+            .ok()
+            .and_then(|id| self.panes.get(&id)?.term.as_ref());
+        let reply = match term {
+            Some(term) => term_proto::screen::find_hits(&f.pane, &term.term, &f),
+            None => FindHits {
+                pane: f.pane,
+                id: f.id,
+                from: f.end,
+                ..Default::default()
+            },
+        };
+        self.send_bulk(conn, Frame::FindHits(reply));
+    }
+
     fn on_command_fetch(&mut self, conn: u64, f: CommandFetch) {
         let term = self
             .state
@@ -2782,6 +2864,7 @@ impl Daemon {
         }
         let now = Instant::now();
         self.agent_tick(id, now);
+        self.publish_cwd(id, now);
         self.on_tick_at(id, now);
     }
 

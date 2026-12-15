@@ -6,6 +6,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 
 use term_core::commands::Which;
+use term_core::find::Needle;
 use term_core::selection::Span;
 use term_core::{
     CellStyle, CellWidth, Color, CursorShape as Shape, MouseTracking, RenderCell, TermEngine,
@@ -13,10 +14,11 @@ use term_core::{
 };
 
 use crate::msg::{
-    Cluster, CommandFetch, CommandInfo, CommandMark, CommandWhich, CursorShape, DeltaOp, GridSize,
-    HistoryFetch, HistoryRange, HistoryRows, ImagePlacement, ImageTable, LinkDef, OutputRange,
-    PaletteColor, RowPatch, RowsOp, Run, ScreenColor, ScreenColors, ScreenCursor, ScreenDelta,
-    ScreenSnapshot, ScreenStyle, TextData, TextFetch, delta_op, screen_color,
+    Cluster, CommandFetch, CommandInfo, CommandMark, CommandWhich, CursorShape, DeltaOp, FindFetch,
+    FindHits, GridSize, HistoryFetch, HistoryRange, HistoryRows, ImagePlacement, ImageTable,
+    LinkDef, OutputRange, PaletteColor, RowPatch, RowsOp, Run, ScreenColor, ScreenColors,
+    ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, TextData, TextFetch, delta_op,
+    screen_color,
 };
 
 /// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
@@ -240,6 +242,44 @@ pub fn selection_text(pane: &str, term: &Terminal, fetch: &TextFetch) -> TextDat
         text,
         truncated,
     }
+}
+
+/// 要找的文字最多多少字节；一条答复最多多少处。
+const MAX_NEEDLE: usize = 4096;
+const MAX_HITS: usize = 10_000;
+
+/// 答一个 `FindFetch`。
+pub fn find_hits(pane: &str, term: &Terminal, fetch: &FindFetch) -> FindHits {
+    let epoch = term.history_range().epoch;
+    let mut out = FindHits {
+        pane: pane.to_string(),
+        id: fetch.id,
+        epoch,
+        from: fetch.end,
+        hits: Vec::new(),
+    };
+    if fetch.epoch != epoch {
+        return out;
+    }
+    let needle = (fetch.text.len() <= MAX_NEEDLE)
+        .then(|| Needle::new(&fetch.text, fetch.match_case))
+        .flatten();
+    let Some(needle) = needle else {
+        out.from = fetch.first;
+        return out;
+    };
+    let (hits, from) = term.find(&needle, fetch.first, fetch.end, MAX_HITS);
+    out.from = from;
+    out.hits = hits
+        .into_iter()
+        .map(|(start, end)| OutputRange {
+            start_row: start.0,
+            start_col: u32::from(start.1),
+            end_row: end.0,
+            end_col: u32::from(end.1),
+        })
+        .collect();
+    out
 }
 
 /// 答一个 `CommandFetch`。

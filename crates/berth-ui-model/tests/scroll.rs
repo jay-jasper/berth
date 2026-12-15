@@ -9,7 +9,7 @@ use term_core::{RenderCell, TermEngine, Terminal};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{HistoryFetch, MouseInput, NamedKey, PaneState, Snapshot, pane_input};
 use term_proto::screen::{
-    Subscription, Update, command_info, history_rows, next_update, selection_text,
+    Subscription, Update, command_info, find_hits, history_rows, next_update, selection_text,
 };
 
 const W: u64 = 1;
@@ -1173,4 +1173,210 @@ fn a_late_answer_does_nothing() {
     r.handle(Event::Disconnected);
     r.handle(Event::Command { window: W, key });
     assert_eq!(asked(&r), 0);
+}
+
+#[test]
+fn messages_do_not_claim_what_did_not_happen() {
+    let mut r = Rig::new(50, 6, 1 << 20);
+    r.write(&(shell_run("echo", "\r\n", 0) + &shell_run("seq", &numbered(0..9), 0) + PROMPT));
+    // 从最上面往下：第一条就在第一行，别跳过它。
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    r.press(CommandKey::Next);
+    assert!(r.lines()[0].starts_with("$ echo"), "{:?}", r.lines());
+    // 输出只有一个换行：没有东西可复制。
+    assert_eq!(r.press(CommandKey::CopyOutput), None);
+    assert!(r.says("echo 没有输出"));
+    // 新的 `epoch` 那一帧先到、按旧 `epoch` 问的答复后到：当作没按。
+    r.handle(Event::ToastExpired { window: W, id: 1 });
+    let key = CommandKey::CopyOutput;
+    r.handle(Event::Command { window: W, key });
+    r.write("\x1b[3J");
+    r.answer_command();
+    assert!(!r.says("没有命令标记"), "{:?}", r.lines());
+}
+
+// ---- 查找（S5c 计划 3） ----
+
+impl Rig {
+    /// 「daemon」答一个查找请求。
+    fn answer_find(&mut self) -> bool {
+        let is = |f: &Frame| matches!(f, Frame::FindFetch(_));
+        assert!(self.sent.iter().filter(|f| is(f)).count() <= 1);
+        let Some(i) = self.sent.iter().position(is) else {
+            return false;
+        };
+        let Frame::FindFetch(f) = self.sent.remove(i) else {
+            unreachable!()
+        };
+        let hits = find_hits(&f.pane, &self.term, &f);
+        self.handle(Event::Found(hits));
+        self.settle();
+        true
+    }
+
+    fn find(&mut self, text: &str) {
+        self.handle(Event::FindText {
+            window: W,
+            text: text.into(),
+        });
+        while self.answer_find() {}
+    }
+
+    fn step(&mut self, up: bool) {
+        self.handle(Event::FindStep { window: W, up });
+        self.settle();
+        while self.answer_find() {}
+    }
+
+    fn status(&self) -> String {
+        self.model.find_view(W).unwrap().2
+    }
+
+    /// 画面上现在这一处的文字。
+    fn now(&self) -> String {
+        let lines = self.model.screen(W).unwrap();
+        let cells = self.model.found_cells(W).1;
+        let mut out = String::new();
+        for s in cells {
+            for x in s[1]..s[2] {
+                out.push_str(lines.cell(x, s[0]).text());
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn finding_walks_through_the_history() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&numbered(0..100));
+    r.handle(Event::FindOpen(W));
+    assert_eq!(r.status(), "");
+    r.find("LINE 1".to_lowercase().as_str());
+    // 「line 1」「line 10」到「line 19」。
+    assert_eq!(r.status(), "第 1 处，共 11 处");
+    assert_eq!(r.now(), "line 1");
+    assert!(r.lines().iter().any(|l| l.starts_with("line 19")));
+    r.step(true);
+    assert_eq!(r.status(), "第 2 处，共 11 处");
+    // 往下到头：绕到最旧的一处。
+    r.step(false);
+    r.step(false);
+    assert_eq!(r.status(), "第 11 处，共 11 处");
+    assert!(r.lines()[1].starts_with("line 1"), "{:?}", r.lines());
+    r.step(true);
+    assert_eq!(r.status(), "第 1 处，共 11 处");
+    // 多打一个字：还是这一处；大写字母才区分大小写。
+    r.find("line 19");
+    assert_eq!(
+        (r.status().as_str(), r.now().as_str()),
+        ("第 1 处，共 1 处", "line 19")
+    );
+    r.find("Line 19");
+    assert_eq!(r.status(), "没有找到");
+    r.step(true);
+    r.find("");
+    assert_eq!(r.status(), "");
+    // 关掉再开：记得上次找的。
+    r.find("line 5");
+    r.handle(Event::FindClose(W));
+    assert!(r.model.find_view(W).is_none());
+    assert!(r.model.found_cells(W).0.is_empty());
+    r.handle(Event::FindOpen(W));
+    while r.answer_find() {}
+    assert_eq!(r.model.find_view(W).unwrap().1, "line 5");
+    assert_eq!(r.status(), "第 1 处，共 11 处");
+}
+
+#[test]
+fn output_while_finding_neither_moves_nor_loses_hits() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&numbered(0..60));
+    r.handle(Event::FindOpen(W));
+    r.find("line 3");
+    assert_eq!(r.status(), "第 1 处，共 11 处");
+    let view = r.lines();
+    // 一边来新的一边找，折行的也来几条。
+    for i in 0..30 {
+        r.write(&format!("........ new line 3{i}\r\n"));
+        r.answer_find();
+    }
+    while r.answer_find() {}
+    assert_eq!(r.status(), "第 31 处，共 41 处");
+    assert_eq!(r.lines()[..4], view[..4], "the view stays put");
+    // 屏幕上的被擦掉：跟着少。
+    r.write("\x1b[2J");
+    while r.answer_find() {}
+    let after = r.status();
+    assert!(
+        after.starts_with("第 2") && after.contains("共 3"),
+        "{after}"
+    );
+    // 备用屏里只找备用屏；回来从头找。
+    r.write("\x1b[?1049h\x1b[Hline 3 in vim");
+    while r.answer_find() {}
+    assert!(r.status().ends_with("共 1 处"), "{}", r.status());
+    r.write("\x1b[?1049l");
+    while r.answer_find() {}
+    assert!(
+        r.status().ends_with(after.split('，').nth(1).unwrap()),
+        "{}",
+        r.status()
+    );
+    // 清空历史。
+    r.write("\x1b[3J\x1b[2J");
+    while r.answer_find() {}
+    assert_eq!(r.status(), "没有找到");
+}
+
+/// 一直有输出时，往上找历史的也往前走。
+#[test]
+fn constant_output_does_not_starve_the_search() {
+    let mut r = Rig::new(20, 5, 64 << 20);
+    r.write("needle\r\n");
+    for _ in 0..80 {
+        r.write(&"hay\r\n".repeat(1000));
+    }
+    r.handle(Event::FindOpen(W));
+    r.handle(Event::FindText {
+        window: W,
+        text: "needle".into(),
+    });
+    for n in 0.. {
+        assert!(n < 30, "{}", r.status());
+        r.write("more\r\n");
+        r.answer_find();
+        if r.status() == "第 1 处，共 1 处" {
+            break;
+        }
+    }
+    assert!(r.model.scrolled(W));
+    assert_eq!(r.now(), "needle");
+}
+
+#[test]
+fn stale_results_are_dropped() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&numbered(0..30));
+    r.handle(Event::FindOpen(W));
+    r.handle(Event::FindText {
+        window: W,
+        text: "line 1".into(),
+    });
+    let Some(Frame::FindFetch(old)) = r.sent.pop() else {
+        panic!()
+    };
+    r.handle(Event::FindText {
+        window: W,
+        text: "line 2".into(),
+    });
+    let late = find_hits("p", &r.term, &old);
+    r.handle(Event::Found(late));
+    assert!(r.model.found_cells(W).0.is_empty());
+    while r.answer_find() {}
+    assert_eq!(r.status(), "第 1 处，共 11 处");
+    // 断线：关掉。
+    r.handle(Event::Disconnected);
+    assert!(r.model.find_view(W).is_none());
 }

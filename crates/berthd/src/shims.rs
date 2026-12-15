@@ -149,11 +149,13 @@ if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
   # 按字节百分号编码，结果在 REPLY 里。
   __berth_encode() {
     emulate -L zsh
-    setopt nomultibyte
+    setopt nomultibyte noxtrace
     local s=$1 c
     local -i i
     REPLY=
-    for (( i = 1; i <= $#s && i <= 4096; i++ )); do
+    for (( i = 1; i <= $#s; i++ )); do
+      # 终端收不下更长的：宁可不说，不给截断的。
+      (( $#REPLY > 3900 )) && { REPLY=; return }
       c=${s[i]}
       if [[ $c == [A-Za-z0-9/._-] ]]; then
         REPLY+=$c
@@ -166,21 +168,26 @@ if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
   __berth_done() {
     local -i s=$?
     emulate -L zsh
+    setopt noxtrace
     [[ -n $__berth_running ]] && builtin print -rn -- $'\e]133;D;'$s$'\a'
     __berth_running=
   }
   __berth_precmd() {
     emulate -L zsh
+    setopt noxtrace
     # 排到最后：用户的 precmd 打印的东西不算进提示符。
     if [[ $precmd_functions[-1] != __berth_precmd ]]; then
       precmd_functions=(${precmd_functions:#__berth_precmd} __berth_precmd)
     fi
     local REPLY
     __berth_encode $PWD
-    builtin print -rn -- $'\e]133;A\a\e]7;file://'$HOST$REPLY$'\a'
+    builtin print -rn -- $'\e]133;A\a\e]7;file://'$REPLY$'\a'
   }
   __berth_preexec() {
     emulate -L zsh
+    setopt noxtrace
+    # 用户的 .zshrc 给 precmd_functions 整个赋了值的话，我们的没了：放回去。
+    (( ${precmd_functions[(I)__berth_done]} )) || precmd_functions=(__berth_done $precmd_functions __berth_precmd)
     local REPLY
     __berth_running=1
     __berth_encode "$1"
@@ -209,13 +216,19 @@ fi
 __berth_shim_first() {
   # 保留上一条命令的退出码：后面的 PROMPT_COMMAND 与提示符要用 $?。
   local s=$?
-  [ -n "${__berth_marks-}" ] && __berth_done "$s"
-  if [ -n "${BERTH_SHIM_DIR-}" ]; then
+  if [ -n "${__berth_marks-}" ]; then
+    __berth_done "$s"
+    [ -n "$__berth_early" ] && __berth_mark
+  fi
+  # 丢掉标准错误：`set -x` 时别刷屏。
+  if [ -n "${BERTH_SHIM_DIR-}" ]; then {
     local p=":$PATH:"
     while [[ "$p" == *":$BERTH_SHIM_DIR:"* ]]; do p="${p//:$BERTH_SHIM_DIR:/:}"; done
     p="${p#:}"; p="${p%:}"
     PATH="$BERTH_SHIM_DIR${p:+:$p}"
-  fi
+  } 2>/dev/null; fi
+  # `set -e` 时返回失败会让 shell 退出。
+  [[ $- == *e* ]] && return 0
   return $s
 }
 case ";${PROMPT_COMMAND-};" in
@@ -228,64 +241,89 @@ if [ -n "${BERTH_SHELL_INTEGRATION-}" ]; then
   __berth_running=
   __berth_seen=
   __berth_ready=
+  __berth_ps0=
+  __berth_early=
   __berth_zero=0
+  # 各段都丢掉标准错误：用户开了 `set -x` 时，逐字编码的那个循环会刷屏。
   # 最近一条历史：「编号 命令」。
   __berth_last() { HISTTIMEFORMAT= builtin history 1; }
-  # 按字节百分号编码。
+  # 改不动时间格式的话，历史里的时间会混进命令文字：那就不说是什么命令。
+  __berth_text=1
+  case "$(readonly -p)" in *" HISTTIMEFORMAT"*) __berth_text= ;; esac
+  # 按字节百分号编码，结果在 __berth_out 里。
   __berth_encode() {
-    local LC_ALL=C s=$1 c i out=
-    for (( i = 0; i < ${#s} && i < 4096; i++ )); do
+    local LC_ALL=C s=$1 c i
+    __berth_out=
+    for (( i = 0; i < ${#s}; i++ )); do
+      # 终端收不下更长的：宁可不说，不给截断的。
+      (( ${#__berth_out} > 3900 )) && { __berth_out=; return; }
       c=${s:i:1}
       case $c in
-        [A-Za-z0-9/._-]) out+=$c ;;
-        *) printf -v c '%%%02X' "'$c"; out+=%${c: -2} ;;
+        [A-Za-z0-9/._-]) __berth_out+=$c ;;
+        *) printf -v c '%%%02X' "'$c"; __berth_out+=%${c: -2} ;;
       esac
     done
-    printf %s "$out"
   }
   # 回车之后、执行之前（PS0，bash 4.4 起）。在子 shell 里跑。
   __berth_started() {
-    local now text=
-    now=$(__berth_last)
-    # 没进历史的（开头有空格之类）：只报开始，不报是什么。
-    if [[ $now != "$1" && $now =~ ^\ *[0-9]+\*?\ +(.*)$ ]]; then
-      text=${BASH_REMATCH[1]}
-    fi
-    # `(.*)` 到第一行为止的话，多行命令补上其余的。
-    [ -n "$text" ] && text="$text${now#*"$text"}"
-    printf '\e]133;C;cmdline_url=%s\a' "$(__berth_encode "$text")"
+    {
+      local now
+      now=$(__berth_last)
+      __berth_out=
+      # 没进历史的（开头有空格、和上一条一样而用户不要重复的）：只报开始，不报是什么。很长的也不报：处理它要很久。
+      if [ -n "$__berth_text" ] && [ "$now" != "$1" ] && (( ${#now} < 4000 )) &&
+        [[ $now =~ ^\ *[0-9]+\*?\ +(.*)$ ]]; then
+        __berth_encode "${BASH_REMATCH[1]}"
+      fi
+      printf '\e]133;C;cmdline_url=%s\a' "$__berth_out"
+    } 2>/dev/null
   }
   # 上一条结束了（`__berth_shim_first` 里调，排在最前）：用户的 PROMPT_COMMAND 打印的东西不算进它的输出。
   __berth_done() {
-    local now
-    now=$(__berth_last)
-    # 没有 PS0 的旧 bash：历史多了一条就是跑过命令。
-    [ -z "$__berth_ps0" ] && [ -n "$__berth_ready" ] && [ "$now" != "$__berth_seen" ] && __berth_running=1
-    __berth_ready=1
-    [ -n "$__berth_running" ] && printf '\e]133;D;%s\a' "$1"
-    __berth_running=
-    __berth_seen=$now
+    {
+      # 没有 PS0（旧 bash，或者用户换掉了我们的）：历史多了一条就是跑过命令。
+      [ -z "$__berth_ps0" ] && [ -n "$__berth_ready" ] && [ "$(__berth_last)" != "$__berth_seen" ] && __berth_running=1
+      [ -n "$__berth_running" ] && printf '\e]133;D;%s\a' "$1"
+      __berth_running=
+    } 2>/dev/null
   }
   # 提示符开始。排在最后。
   __berth_mark() {
-    local s=$?
-    printf '\e]133;A\a\e]7;file://%s%s\a' "$HOSTNAME" "$(__berth_encode "$PWD")"
-    return "$s"
+    {
+      __berth_seen=$(__berth_last)
+      __berth_ready=1
+      # `set -a` 时别把上一条命令带进子进程的环境。
+      export -n __berth_seen __berth_out
+      if ! shopt -q promptvars; then
+        PS0=${PS0-}
+        PS0=${PS0#"$__berth_prefix"}
+      fi
+      case ${PS0-} in *__berth_started*) __berth_ps0=1 ;; *) __berth_ps0= ;; esac
+      __berth_encode "$PWD"
+      printf '\e]133;A\a\e]7;file://%s\a' "$__berth_out"
+    } 2>/dev/null
+    return 0
   }
-  __berth_marks=1
-  __berth_ps0=
+  # 前半段的算术在当前 shell 里求值，所以能记下「在跑了」；它本身展开成空的。
+  __berth_prefix='${__berth_zero:$((__berth_running=1, 0)):0}$(__berth_started "$__berth_seen")'
   if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )) && shopt -q promptvars; then
     __berth_ps0=1
-    # 前半段的算术在当前 shell 里求值，所以能记下「在跑了」；它本身展开成空的。
-    PS0='${__berth_zero:$((__berth_running=1, 0)):0}$(__berth_started "$__berth_seen")'"${PS0-}"
+    PS0=$__berth_prefix${PS0-}
   fi
-  # 排在用户的后面。PROMPT_COMMAND 可能是数组（bash 5.1 起）。
-  if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+  # 用户的 DEBUG trap 多半在给命令计时：排在他们的 PROMPT_COMMAND 后面的任何一条都会让它重新开始计。
+  # 那就在最前面报提示符，不加在后面。
+  if [ -n "$(trap -p DEBUG)" ]; then
+    __berth_early=1
+  elif [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    # bash 5.1 起可以是数组。
     PROMPT_COMMAND+=(__berth_mark)
   else
-    while [[ "${PROMPT_COMMAND-}" == *[\;[:space:]] ]]; do PROMPT_COMMAND="${PROMPT_COMMAND%?}"; done
-    PROMPT_COMMAND="$PROMPT_COMMAND;__berth_mark"
+    # 换行接上：前面可能以 `&`、`;` 或注释结尾。
+    PROMPT_COMMAND+=$'\n'__berth_mark
   fi
+  __berth_marks=1
+  # 导出的话，里面再开的 bash 会找不到这些函数，每次提示符都报错。
+  export -n PROMPT_COMMAND
 fi
 unset BERTH_SHELL_INTEGRATION
 "#;

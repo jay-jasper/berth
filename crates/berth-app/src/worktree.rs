@@ -200,6 +200,8 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
         status,
         buttons,
         submit: submit.to_string(),
+        submit_shift: String::new(),
+        change: String::new(),
     })
 }
 

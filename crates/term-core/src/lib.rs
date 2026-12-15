@@ -5,6 +5,7 @@ mod cell;
 mod charset;
 pub mod commands;
 pub mod engine;
+pub mod find;
 pub mod graphics;
 mod grid;
 pub mod history;

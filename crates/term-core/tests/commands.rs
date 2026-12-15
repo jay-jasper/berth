@@ -187,7 +187,11 @@ fn commands_are_found_from_any_row() {
     assert_eq!(find(&t, Which::Above(0)), None);
     assert_eq!(find(&t, Which::Below(0)), hit(1));
     assert_eq!(find(&t, Which::Below(15)), None);
-    assert_eq!(find(&t, Which::Below(u64::MAX)), None);
+    assert_eq!(
+        find(&t, Which::Below(u64::MAX)),
+        hit(0),
+        "from the very top"
+    );
     assert_eq!(find(&t, Which::At(5)), hit(1));
     for at in [4, 6, end + 4, end + 5, u64::MAX] {
         assert_eq!(find(&t, Which::At(at)), None, "{at}");

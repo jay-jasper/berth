@@ -38,6 +38,8 @@ pub enum Frame {
     ClipboardWrite(ClipboardWrite),
     CommandFetch(CommandFetch),
     CommandInfo(CommandInfo),
+    FindFetch(FindFetch),
+    FindHits(FindHits),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -52,6 +54,7 @@ impl Frame {
             Frame::HistoryRows(r) => r.encoded_len(),
             Frame::TextData(t) => t.text.len(),
             Frame::CommandInfo(c) => c.encoded_len(),
+            Frame::FindHits(h) => h.encoded_len(),
             _ => 0,
         }
     }
@@ -89,6 +92,8 @@ impl Frame {
             Frame::ClipboardWrite(_) => FrameKind::ClipboardWrite,
             Frame::CommandFetch(_) => FrameKind::CommandFetch,
             Frame::CommandInfo(_) => FrameKind::CommandInfo,
+            Frame::FindFetch(_) => FrameKind::FindFetch,
+            Frame::FindHits(_) => FrameKind::FindHits,
         }
     }
 
@@ -125,6 +130,8 @@ impl Frame {
             Frame::ClipboardWrite(m) => m.encode_to_vec(),
             Frame::CommandFetch(m) => m.encode_to_vec(),
             Frame::CommandInfo(m) => m.encode_to_vec(),
+            Frame::FindFetch(m) => m.encode_to_vec(),
+            Frame::FindHits(m) => m.encode_to_vec(),
         }
     }
 
@@ -170,6 +177,8 @@ impl Frame {
             FrameKind::ClipboardWrite => Frame::ClipboardWrite(decode(p)?),
             FrameKind::CommandFetch => Frame::CommandFetch(decode(p)?),
             FrameKind::CommandInfo => Frame::CommandInfo(decode(p)?),
+            FrameKind::FindFetch => Frame::FindFetch(decode(p)?),
+            FrameKind::FindHits => Frame::FindHits(decode(p)?),
             FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq

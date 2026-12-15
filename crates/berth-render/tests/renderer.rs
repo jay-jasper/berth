@@ -638,3 +638,18 @@ fn the_current_command_gets_a_bar_beside_the_red_one() {
     assert_eq!((f.pixel(1, 5), f.pixel(3, 5)), (t.ansi[9], t.cursor));
     assert_eq!(f.pixel(4, 5), t.bg);
 }
+
+#[test]
+fn search_hits_are_highlighted_and_the_current_one_stands_out() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let decor = Decor {
+        found: vec![[0, 0, 1]],
+        found_now: vec![[0, 1, 2]],
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"  ", decor, false);
+    let at = |x: u32| f.pixel(x * 8 + 4, 5);
+    assert_eq!([at(0), at(1)], [t.selection, t.fg]);
+}

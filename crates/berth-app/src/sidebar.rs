@@ -10,8 +10,9 @@ use term_proto::msg::{AgentBlockedKind, AgentState, StatusSource};
 /// 命令名最多显示的字符数（超过截断加「…」）。
 const NAME_MAX: usize = 24;
 /// 行尾消息最多显示的字符数。
-const HINT_MAX: usize = 120;
 const MSG_MAX: usize = 32;
+/// 悬停提示里的目录最多显示的字符数（超过留住末尾）。
+const HINT_MAX: usize = 120;
 
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() > max {

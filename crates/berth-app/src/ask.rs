@@ -58,8 +58,44 @@ pub fn form(ask: &Ask) -> Form {
         status: None,
         buttons: vec![Button::new("取消", CANCEL), yes],
         submit: String::new(),
+        submit_shift: String::new(),
+        change: String::new(),
     }
 }
+
+/// 查找的弹层（S5c）。`n`：第几次打开的；换了就把焦点给输入框。
+pub fn find_form(n: u64, text: &str, status: String) -> Form {
+    Form {
+        id: format!("find-{n}"),
+        title: "查找".into(),
+        items: vec![Item::Input {
+            key: "text".into(),
+            label: "回车往上找，Shift+回车往下；有大写字母时区分大小写".into(),
+            initial: text.into(),
+        }],
+        // 空着也留一行：弹层的高度不跳。
+        status: Some((
+            if status.is_empty() {
+                " ".into()
+            } else {
+                status
+            },
+            false,
+        )),
+        buttons: vec![
+            Button::new("上一处", FIND_UP),
+            Button::new("下一处", FIND_DOWN),
+            Button::new("关闭", CANCEL),
+        ],
+        submit: FIND_UP.into(),
+        submit_shift: FIND_DOWN.into(),
+        change: FIND_TYPE.into(),
+    }
+}
+
+pub const FIND_UP: &str = "find.up";
+pub const FIND_DOWN: &str = "find.down";
+pub const FIND_TYPE: &str = "find.type";
 
 /// 看不见、或者会打乱显示顺序的字符：控制字符、零宽字符、双向文字的控制符。
 fn hidden(c: char) -> bool {

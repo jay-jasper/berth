@@ -11,7 +11,7 @@ use berthd::ids::new_pane_id;
 use berthd::pane::{PaneEvent, PaneIo, PaneSpawn, build_env, spawn};
 use berthd::paths::Paths;
 use berthd::shims;
-use term_core::commands::Command;
+use term_core::commands::{Command, Which};
 use term_core::{TermEngine, TermEvent, Terminal};
 
 struct Shell {
@@ -148,12 +148,13 @@ impl Shell {
         self.commands()[n - 1].1.clone()
     }
 
+    /// 和「复制输出」走同一条路：终点核对过、去掉了 zsh 补的行尾标记。
     fn output(&self, c: &Command) -> Option<String> {
-        let span = term_core::selection::Span {
-            start: c.start?,
-            end: c.end?,
-            block: false,
-        };
+        let row = self.commands().iter().find(|(_, other)| other == c)?.0;
+        let at = self.term.history_range().end + u64::from(row);
+        let (start, end) = self.term.find_command(Which::At(at))?.output?;
+        let block = false;
+        let span = term_core::selection::Span { start, end, block };
         Some(self.term.selection_text(span, 1 << 20).0)
     }
 }
@@ -203,11 +204,12 @@ fn check(mut s: Shell, full: bool) {
     assert_eq!(c.exit, Some(0));
     if full {
         assert_eq!(c.text, "printf '%s' '中 % ;\\'");
-        assert!(
-            s.output(&c).unwrap().starts_with("中 % ;\\"),
-            "{}",
-            s.screen()
-        );
+        // zsh 给没换行的输出补的「%」与空格不算。
+        assert_eq!(s.output(&c).as_deref(), Some("中 % ;\\"), "{}", s.screen());
+        // 太长、终端收不下的命令：不说是什么，输出照样有。
+        let c = s.run(&format!(": {}; echo long", "中".repeat(450)));
+        assert_eq!((c.exit, c.text.as_str()), (Some(0), ""));
+        assert!(s.output(&c).unwrap().ends_with("long\n"), "{}", s.screen());
     }
     // 目录，带空格与非 ASCII。
     s.run("mkdir 'a 中' && cd 'a 中'");
@@ -309,6 +311,91 @@ fn bash_user_prompt_commands_keep_working() {
                 }
             }
         }
+    }
+}
+
+/// 终审找出来的几种：末尾的 `&` 与注释、`set -x`、只读的时间格式、给命令计时的 DEBUG trap、`set -e`。
+#[test]
+fn bash_survives_awkward_configs() {
+    let background = "PROMPT_COMMAND='hooked=1 &'\n";
+    let comment = "PROMPT_COMMAND='hooked=1 # note'\n";
+    let trace = "set -x\n";
+    let stamps = "readonly HISTTIMEFORMAT='%F '\n";
+    let timer = "t0() { : ${began:=$SECONDS}; }\nt1() { took=$((SECONDS - began)); unset began; PS1=\"[last ${took}s] \"; }\n\
+                 trap t0 DEBUG\nPROMPT_COMMAND=t1\n";
+    let strict = "set -e\n";
+    let allexport = "set -a\n";
+    for (i, bash) in shells("bash").iter().enumerate() {
+        let modern = has_ps0(bash);
+        let all = [background, comment, trace, stamps, timer, strict, allexport];
+        for (j, rc) in all.into_iter().enumerate() {
+            let mut s = Shell::start(&format!("d{i}{j}"), bash, &[(".bashrc", rc)]);
+            let cmd = "! true";
+            let c = s.run(cmd);
+            assert_eq!(c.exit, Some(1), "{rc}{}", s.screen());
+            let expect = if modern && rc != stamps { cmd } else { "" };
+            assert_eq!(c.text, expect, "{rc}");
+            if rc == timer {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            let c = s.run("echo out");
+            assert_eq!(c.exit, Some(0), "{rc}{}", s.screen());
+            let text = s.screen();
+            assert!(
+                !text.contains("syntax error") && !text.contains("readonly"),
+                "{text}"
+            );
+            // `set -x` 时我们的 hook 别刷屏：两个提示符之间没有多少行。
+            let rows: Vec<u16> = s.commands().iter().map(|c| c.0).collect();
+            let gap = rows[rows.len() - 1] - rows[rows.len() - 2];
+            assert!(gap < 20, "{gap} rows after {rc}{text}");
+            if rc == timer {
+                assert!(
+                    !text.contains("[last 2s]") && !text.contains("[last 3s]"),
+                    "{text}"
+                );
+            }
+            if rc == allexport {
+                s.run("env | grep -c 'echo out'");
+                assert!(s.screen().contains("\n0\n"), "{}", s.screen());
+            }
+        }
+    }
+}
+
+/// 粘进来的很长的命令：回车之后不能卡住。
+#[test]
+fn a_very_long_command_does_not_stall_the_shell() {
+    for name in ["zsh", "bash"] {
+        for (i, shell) in shells(name).iter().enumerate() {
+            let mut s = Shell::start(&format!("l{name}{i}"), shell, &[]);
+            std::fs::write(
+                s.home.join("long.sh"),
+                format!(": {}\necho done-$((1+1))\n", "ab ".repeat(30_000)),
+            )
+            .unwrap();
+            // 从历史里执行：不必把几万个字敲进行编辑器。
+            let long = "eval \"$(cat long.sh)\"";
+            assert_eq!(s.run(long).exit, Some(0));
+            if name == "bash" {
+                s.run("history -s \"$(cat long.sh)\"");
+                let at = Instant::now();
+                assert_eq!(s.run("echo after").exit, Some(0));
+                assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+            }
+        }
+    }
+}
+
+#[test]
+fn zsh_recovers_when_the_hook_list_is_replaced() {
+    let rc = "mine() { :; }\nprecmd_functions=(mine)\n";
+    for zsh in shells("zsh") {
+        let mut s = Shell::open("z3", &zsh, &[(".zshrc", rc)], true);
+        s.until("a prompt", |s| !s.term.row_text(0).is_empty());
+        s.io.write(b"true\r".to_vec());
+        s.until("marks are back", |s| !s.commands().is_empty());
+        assert_eq!(s.run("(exit 6)").exit, Some(6));
     }
 }
 
