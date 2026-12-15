@@ -678,6 +678,10 @@ impl Grid {
         self.lines
             .resize(rows as usize, vec![Cell::BLANK; self.cols as usize]);
         self.meta.resize(rows as usize, RowMeta::default());
+        // 切掉的格子不再是内容，之后加宽也不会回来。
+        for meta in &mut self.meta {
+            meta.full = meta.full.min(cols);
+        }
         for line in &mut self.lines {
             line.resize(cols as usize, Cell::BLANK);
         }

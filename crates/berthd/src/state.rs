@@ -113,6 +113,8 @@ pub enum Persist {
     Delete(String),
     /// 关掉了，留到什么时候（毫秒；S5d）。
     Close(String, u64),
+    /// 等着恢复的不留了：下次启动时当作过期。
+    CloseNow(String),
 }
 
 pub struct Change {

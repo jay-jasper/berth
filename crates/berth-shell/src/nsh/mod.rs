@@ -1032,7 +1032,6 @@ fn form_for(forms: &Forms, handle: u32) -> AnyElement {
     }
 }
 
-/// 表单弹层：和新建 pane 的弹层同一个位置。输入框的文字存在 `FORM_TEXTS` 里，表单重画时找回。
 /// Shift 是不是按着。macOS 上正在编辑的框不报按键，直接问系统；别处用按键事件里记下的。
 fn shift_held(tracked: bool) -> bool {
     #[cfg(target_os = "macos")]
@@ -1044,6 +1043,7 @@ fn shift_held(tracked: bool) -> bool {
     tracked
 }
 
+/// 表单弹层：和新建 pane 的弹层同一个位置。输入框的文字存在 `FORM_TEXTS` 里，表单重画时找回。
 fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyElement {
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();

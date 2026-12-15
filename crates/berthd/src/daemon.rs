@@ -193,6 +193,13 @@ pub enum ToDaemon {
         id: String,
         generation: u64,
         result: Result<(HolderInfo, PaneIo), String>,
+        /// 连不上时：持有进程确实不在了（不只是没有回音）。
+        gone: bool,
+    },
+    /// 上次没有回音的，再连一次。
+    Reconnect {
+        id: String,
+        generation: u64,
     },
     Spawned {
         conn: u64,
@@ -289,6 +296,8 @@ pub(crate) struct PaneRt {
     pub(crate) term: Option<PaneTerm>,
     pub(crate) generation: u64,
     pub(crate) closing: bool,
+    /// 正在连它的持有进程（刚新建、断线重连）。
+    connecting: bool,
     pub(crate) pending: Vec<PaneEvent>,
     /// 已处理到的输出结尾偏移（断线重连从这里续上）。
     pub(crate) next_offset: u64,
@@ -582,11 +591,16 @@ impl Daemon {
     /// daemon 要停了：关掉、等着恢复的那些没有人会再看见，现在就结束，等它们真的退出。
     async fn end_closed(&mut self, rx: &mut UnboundedReceiver<ToDaemon>) {
         let ids: Vec<String> = self.closed.keys().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        // 开着的先断开：等的时候它们要是退出了，留给下次启动的 daemon 去收，不在这里丢掉。
+        self.panes.retain(|id, _| self.closed.contains_key(id));
         for id in &ids {
             // 万一等不到：下次启动时当作过期的，接着结束。
             if let Err(e) = self
                 .store
-                .apply(&crate::state::Persist::Close(id.clone(), 1))
+                .apply(&crate::state::Persist::CloseNow(id.clone()))
             {
                 log::error!("persist: {e}");
             }
@@ -595,10 +609,12 @@ impl Daemon {
         let deadline = tokio::time::Instant::now() + DEFAULT_GRACE + Duration::from_secs(1);
         while !self.closed.is_empty() {
             match tokio::time::timeout_at(deadline, rx.recv()).await {
-                Ok(Some(ToDaemon::Pane { id, ev, .. })) => {
-                    if matches!(ev, PaneEvent::Exited(_)) && self.closed.contains_key(&id) {
-                        self.remove(&id);
-                    }
+                Ok(Some(
+                    msg @ (ToDaemon::Pane { .. }
+                    | ToDaemon::Reconnected { .. }
+                    | ToDaemon::Reconnect { .. }),
+                )) => {
+                    self.handle(msg);
                 }
                 Ok(Some(_)) => {}
                 Ok(None) | Err(_) => break,
@@ -616,7 +632,7 @@ impl Daemon {
             .get(id)
             .is_some_and(|rt| alive && rt.io.is_some() && !rt.closing);
         // worktree 的「准备」pane：关掉它就是不要接着准备了。
-        if secs == 0 || !running || self.wt.setup_panes.contains_key(id) {
+        if secs == 0 || !running || self.is_setup_pane(id) {
             self.close_pane_now(id, DEFAULT_GRACE);
             return 0;
         }
@@ -664,22 +680,29 @@ impl Daemon {
     }
 
     /// 恢复一个关掉的 pane；`which` 空 = 最近关的。返回它的 id。
-    fn undo_close(&mut self, which: &str) -> Option<String> {
-        let id = self
+    fn undo_close(&mut self, which: &str) -> Result<String, (Reason, String)> {
+        let none = || (Reason::NotFound, "没有可以恢复的 pane".to_string());
+        let mut ids: Vec<(u64, String)> = self
             .closed
             .iter()
             .filter(|(id, _)| which.is_empty() || id.starts_with(which))
             // 已经在结束的救不回来了。
             .filter(|(id, _)| self.panes.get(*id).is_some_and(|rt| !rt.closing))
-            .max_by_key(|(_, c)| c.seq)
-            .map(|(id, _)| id.clone())?;
-        let mut rec = self.closed.remove(&id)?.rec;
+            .map(|(id, c)| (c.seq, id.clone()))
+            .collect();
+        ids.sort();
+        if !which.is_empty() && ids.len() > 1 {
+            let all: Vec<String> = ids.into_iter().map(|i| i.1).collect();
+            return Err((Reason::Invalid, format!("不止一个：{}", all.join("、"))));
+        }
+        let (_, id) = ids.pop().ok_or_else(none)?;
+        let mut rec = self.closed.remove(&id).ok_or_else(none)?.rec;
         if let Some(rt) = self.panes.get(&id) {
             rec.now_in = rt.cwd.clone();
         }
         let change = self.state.upsert(rec);
         self.commit(change);
-        Some(id)
+        Ok(id)
     }
 
     /// 启动时恢复已有的 pane（在开始服务之前调用）。
@@ -724,6 +747,7 @@ impl Daemon {
                     term,
                     generation: r.generation,
                     closing: false,
+                    connecting: false,
                     pending: Vec::new(),
                     next_offset: 0,
                     clipboard: ClipboardQuota::default(),
@@ -747,9 +771,12 @@ impl Daemon {
             let left = Duration::from_millis(r.closed_until_ms.saturating_sub(now_ms()))
                 .min(Duration::from_secs(3600));
             let id = r.rec.id.clone();
+            let connected = self.panes.get(&id).is_some_and(|rt| rt.io.is_some());
             self.keep_closed(r.rec, left);
-            if left.is_zero() || self.panes.get(&id).is_none_or(|rt| rt.io.is_none()) {
+            if left.is_zero() {
                 self.close_pane_now(&id, DEFAULT_GRACE);
+            } else if !connected {
+                self.reconnect(&id);
             }
         }
     }
@@ -818,19 +845,57 @@ impl Daemon {
         self.update(id, |r| r.worktree = worktree);
     }
 
-    /// 关掉一个 pane：活着就结束它的进程树（`grace` 之后强杀），否则直接移除记录。
+    /// 关掉一个 pane：结束它的进程树（`grace` 之后强杀），确认没了再移除记录。
+    /// 只有知道进程已经退出时才直接移除：连接断着不等于进程没了，那样会留下没有人看得见的进程。
     pub(crate) fn close_pane_now(&mut self, id: &str, grace: Duration) {
         let closed = self.closed.get(id).map(|c| &c.rec);
-        let alive = self.state.pane(id).or(closed).is_some_and(|r| r.alive);
-        match self.panes.get_mut(id) {
-            Some(rt) if alive && rt.io.is_some() => {
-                rt.closing = true;
-                if let Some(io) = &rt.io {
-                    io.kill(grace);
-                }
-            }
-            _ => self.remove(id),
+        let rec = self.state.pane(id).or(closed);
+        let exited = rec.is_none_or(|r| r.exit_code.is_some());
+        let Some(rt) = self.panes.get_mut(id).filter(|_| !exited) else {
+            return self.remove(id);
+        };
+        rt.closing = true;
+        match &rt.io {
+            Some(io) => io.kill(grace),
+            // 正在连：连上了再结束（`on_spawned`、`on_reconnected`）。
+            None if rt.connecting => {}
+            None => self.reconnect(id),
         }
+    }
+
+    /// 重新连上一个 pane 的持有进程，结果到 `on_reconnected`。新的代次让旧连接迟到的事件被丢弃。
+    fn reconnect(&mut self, id: &str) {
+        self.next_generation += 1;
+        let generation = self.next_generation;
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        (rt.io, rt.generation, rt.connecting) = (None, generation, true);
+        let resume = match &rt.term {
+            Some(_) => rt.next_offset,
+            None => RESUME_OLDEST,
+        };
+        let sink = self.sink(id, generation);
+        let socket = self.paths.holder_socket(id).map_err(|e| e.to_string());
+        let tx = self.tx.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let (result, gone) = match socket {
+                Ok(s) if PaneIo::holder_gone(&s) => (Err("no such holder".into()), true),
+                Ok(s) => {
+                    let result = PaneIo::connect(&s, resume, RECONNECT_TIMEOUT, sink);
+                    let gone = result.is_err() && PaneIo::holder_gone(&s);
+                    (result, gone)
+                }
+                Err(e) => (Err(e), true),
+            };
+            let _ = tx.send(ToDaemon::Reconnected {
+                id,
+                generation,
+                result,
+                gone,
+            });
+        });
     }
 
     fn remove(&mut self, id: &str) {
@@ -1075,7 +1140,17 @@ impl Daemon {
                 id,
                 generation,
                 result,
-            } => self.on_reconnected(&id, generation, result),
+                gone,
+            } => self.on_reconnected(&id, generation, result, gone),
+            ToDaemon::Reconnect { id, generation } => {
+                if self
+                    .panes
+                    .get(&id)
+                    .is_some_and(|rt| rt.generation == generation)
+                {
+                    self.reconnect(&id);
+                }
+            }
             ToDaemon::Spawned {
                 conn,
                 cmd_id,
@@ -1546,11 +1621,8 @@ impl Daemon {
         }
         if let Command::UndoClose(u) = cmd {
             match self.undo_close(&u.pane) {
-                Some(id) => self.ack(conn, cmd_id, id),
-                None => {
-                    let why = "没有可以恢复的 pane";
-                    self.send(conn, rejected(cmd_id, Reason::NotFound, why, epoch));
-                }
+                Ok(id) => self.ack(conn, cmd_id, id),
+                Err((reason, why)) => self.send(conn, rejected(cmd_id, reason, why, epoch)),
             }
             return Flow::Continue;
         }
@@ -1828,6 +1900,7 @@ impl Daemon {
                 term: None,
                 generation,
                 closing: false,
+                connecting: true,
                 pending: Vec::new(),
                 next_offset: 0,
                 clipboard: ClipboardQuota::default(),
@@ -1918,10 +1991,17 @@ impl Daemon {
             Err(e) => {
                 // 是 worktree 的「准备」pane 的话：setup 没跑成（S3c）。
                 self.wt_pane_exited(id, -1);
+                let closing = self.panes.get_mut(id).is_some_and(|rt| {
+                    rt.connecting = false;
+                    rt.closing
+                });
                 if self.state.pane(id).is_some() {
                     // 持有进程起来了但连不上：保留记录（标为已退出），用户能看到并关闭它。
                     log::warn!("pane {id}: holder started but connect failed: {e}");
                     self.update(id, |r| r.alive = false);
+                    if closing {
+                        self.reconnect(id);
+                    }
                 } else {
                     self.panes.remove(id);
                 }
@@ -1938,6 +2018,11 @@ impl Daemon {
         let scrollback = self.scrollback();
         let pending = match self.panes.get_mut(id) {
             Some(rt) if rt.generation == generation => {
+                rt.connecting = false;
+                // 还没连上就被关掉了。
+                if rt.closing {
+                    io.kill(DEFAULT_GRACE);
+                }
                 rt.io = Some(io);
                 rt.root_pid = Some(info.root_pid);
                 rt.term = Some(PaneTerm::new_fresh(&info, scrollback));
@@ -2101,31 +2186,9 @@ impl Daemon {
             }
             PaneEvent::Lost(msg) => {
                 log::warn!("pane {id}: {msg}");
-                if rt.closing {
-                    self.remove(id);
-                } else {
-                    // 连接断了不等于进程没了（被别的客户端接管、暂时的读错误）：重连一次，
-                    // 连不上才认为它已退出。新的代次让旧连接迟到的事件被丢弃。
-                    rt.io = None;
-                    let resume = rt.next_offset;
-                    self.next_generation += 1;
-                    let generation = self.next_generation;
-                    rt.generation = generation;
-                    let sink = self.sink(id, generation);
-                    let socket = self.paths.holder_socket(id);
-                    let tx = self.tx.clone();
-                    let id = id.to_string();
-                    tokio::task::spawn_blocking(move || {
-                        let result = socket
-                            .map_err(|e| e.to_string())
-                            .and_then(|s| PaneIo::connect(&s, resume, RECONNECT_TIMEOUT, sink));
-                        let _ = tx.send(ToDaemon::Reconnected {
-                            id,
-                            generation,
-                            result,
-                        });
-                    });
-                }
+                // 连接断了不等于进程没了（被别的客户端接管、暂时的读错误）：重连，连不上才认为它已退出。
+                // 正在关的也一样：要么再发一次结束，要么确认它没了。
+                self.reconnect(id);
             }
         }
     }
@@ -2135,15 +2198,19 @@ impl Daemon {
         id: &str,
         generation: u64,
         result: Result<(HolderInfo, PaneIo), String>,
+        gone: bool,
     ) {
+        let scrollback = self.scrollback();
+        let closed = self.closed.contains_key(id);
         let Some(rt) = self.panes.get_mut(id) else {
             return;
         };
         if rt.generation != generation {
             return;
         }
+        rt.connecting = false;
         match result {
-            Ok((_, io)) => {
+            Ok((info, io)) => {
                 log::info!("pane {id}: reconnected");
                 // 断线时知道的单元格大小，持有进程还没听说过。
                 if let (Some(term), None) = (&rt.term, rt.attach)
@@ -2151,8 +2218,36 @@ impl Daemon {
                 {
                     io.set_cell_pixels(term.cell.0, term.cell.1);
                 }
+                rt.root_pid = Some(info.root_pid);
+                if rt.closing {
+                    io.kill(DEFAULT_GRACE);
+                }
                 rt.io = Some(io);
+                // 启动时没连上的：现在才有终端，先到的事件补上。
+                let mut pending = Vec::new();
+                if rt.term.is_none() {
+                    rt.term = Some(PaneTerm::new_resumed(&info, scrollback));
+                    pending = std::mem::take(&mut rt.pending);
+                }
+                self.update(id, |r| {
+                    r.alive = true;
+                    (r.cols, r.rows) = (info.cols, info.rows);
+                });
+                for ev in pending {
+                    self.on_pane(id, generation, ev);
+                }
             }
+            Err(e) if !gone && (rt.closing || closed) => {
+                // 没有人看得见它了，只有我们还记着：隔一阵再试，直到结束了它或者确认它没了。
+                log::warn!("pane {id}: holder does not answer ({e}); trying again");
+                let tx = self.tx.clone();
+                let id = id.to_string();
+                tokio::spawn(async move {
+                    tokio::time::sleep(RECONNECT_TIMEOUT).await;
+                    let _ = tx.send(ToDaemon::Reconnect { id, generation });
+                });
+            }
+            Err(_) if rt.closing || closed => self.remove(id),
             Err(e) => {
                 log::warn!("pane {id}: holder is gone ({e})");
                 if let Some(conn) = rt.attach.take() {

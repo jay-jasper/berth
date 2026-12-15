@@ -74,5 +74,22 @@ fn a_closed_pane_keeps_its_deadline_until_it_is_saved_again() {
     assert_eq!(s.load().unwrap()[0].closed_until_ms, 99);
     s.apply(&Persist::Save(pane("a", 1))).unwrap();
     assert_eq!(s.load().unwrap()[0].closed_until_ms, 0);
+    // 按关掉的先后；两张表里都有的（降级又升级过）以开着的为准。
+    s.apply(&Persist::Save(pane("b", 2))).unwrap();
+    s.apply(&Persist::Close("b".into(), 50)).unwrap();
+    s.apply(&Persist::Close("a".into(), 40)).unwrap();
+    let ids = |s: &Store| -> Vec<(String, u64)> {
+        let all = s.load().unwrap().into_iter();
+        all.map(|p| (p.id, p.closed_until_ms)).collect()
+    };
+    assert_eq!(ids(&s), [("b".into(), 50), ("a".into(), 40)]);
+    s.apply(&Persist::CloseNow("a".into())).unwrap();
+    assert_eq!(ids(&s)[1].1, 1);
+    let old = rusqlite::Connection::open(&dir).unwrap();
+    old.execute("INSERT INTO panes VALUES ('b', 'h', '', '/', 2)", [])
+        .unwrap();
+    assert_eq!(ids(&s), [("b".into(), 0), ("a".into(), 1)]);
+    s.apply(&Persist::Delete("a".into())).unwrap();
+    assert_eq!(ids(&s).len(), 1);
     let _ = std::fs::remove_file(&dir);
 }
