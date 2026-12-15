@@ -250,7 +250,8 @@ fn chunks_are_joined_and_interruptions_drop_them() {
     assert_eq!(t.ask("\x1b_Gm=0;ZGVm\x1b\\"), "i=8;OK");
     // 一条超长的命令被丢掉：拼不成了。
     t.feed("\x1b_Gf=24,s=2,v=1,i=12,m=1;YWJj\x1b\\");
-    t.feed(&format!("\x1b_Gm=1;{}\x1b\\", "A".repeat(1 << 20)));
+    let huge = format!("\x1b_Gm=1;{}\x1b\\", "A".repeat(1 << 20));
+    assert_eq!(t.ask(&huge), "i=12;EFBIG:Image too large");
     assert_eq!(t.ask("\x1b_Gm=0;ZGVm\x1b\\"), "");
 }
 
@@ -425,7 +426,15 @@ fn stacking_order() {
         t.feed(&format!("\x1b_Ga=p,{keys}\x1b\\"));
     }
     let order: Vec<(i32, u32)> = t.t.images().iter().map(|p| (p.z, p.source[2])).collect();
-    assert_eq!(order, [(-1, 1), (0, 1), (0, 2), (5, 2)]);
+    // 图 2 先传：同 z 时它在图 1 下面（按先后，不按编号）。
+    assert_eq!(order, [(-1, 1), (0, 2), (0, 1), (5, 2)]);
+    // 没有编号的、按序号分配编号的：后画的总在上面。
+    let mut t = term();
+    for (keys, size) in [("i=1", "1x1"), ("", "2x2"), ("I=1", "3x3"), ("I=2", "4x4")] {
+        t.feed(&g(&format!("a=T,f=100,C=1,{keys}"), size));
+    }
+    let order: Vec<u32> = t.t.images().iter().map(|p| p.source[2]).collect();
+    assert_eq!(order, [1, 2, 3, 4]);
 }
 
 #[test]
@@ -650,5 +659,105 @@ fn attach_in_the_middle_of_a_long_command_swallows_the_rest() {
     let mut outer = Terminal::new(20, 10);
     outer.feed(&term_core::attach::attach_sequence(&t.t), &mut Vec::new());
     outer.feed(b"AAAA\x1b\\ok", &mut Vec::new());
+    assert_eq!(outer.row_text(0), "hiok");
+}
+
+// ---- 终审的修正 ----
+
+#[test]
+fn rerunning_an_interrupted_upload_starts_over() {
+    // 客户端的后续块只带 m：传到一半被 Ctrl-C，再从头来一遍。
+    for id in ["i=5,", ""] {
+        let mut t = term();
+        let first = format!("\x1b_Ga=T,{id}f=24,s=3,v=1,m=1;YWJj\x1b\\");
+        t.feed(&first).feed("\x1b_Gm=1;ZGVm\x1b\\");
+        t.feed(&first)
+            .feed("\x1b_Gm=1;ZGVm\x1b\\")
+            .feed("\x1b_Gm=0;Z2hp\x1b\\");
+        assert_eq!(t.at().len(), 1, "{id}");
+        assert_eq!(
+            t.host.lock().unwrap().last.as_ref().unwrap().0,
+            b"abcdefghi"
+        );
+    }
+}
+
+#[test]
+fn dropped_and_malformed_chunks_end_the_upload() {
+    let start = "\x1b_Gf=24,s=2,v=1,i=5,m=1;YWJj\x1b\\";
+    // 中间一块被 CAN、或者被别的转义序列打断：拼不成，后面的块不起作用。
+    for cut in ["\x1b_Gm=1;ZG\x18", "\x1b_Gm=1;ZG\x1b[m"] {
+        let mut t = term();
+        t.feed(start).feed(cut);
+        assert_eq!(t.ask("\x1b_Gm=0;ZGVm\x1b\\"), "", "{cut:?}");
+        assert_eq!(t.count(), 0);
+    }
+    // 写错了的后续块、太大的命令：有编号的要答一声。
+    let mut t = term();
+    assert_eq!(
+        t.feed(start).ask("\x1b_Gm=x;ZGVm\x1b\\"),
+        "i=5;EINVAL:Invalid graphics command"
+    );
+    let huge = "A".repeat(1 << 20);
+    assert_eq!(
+        t.ask(&format!("\x1b_Gi=1,f=100;{huge}\x1b\\")),
+        "i=1;EFBIG:Image too large"
+    );
+    assert_eq!(
+        t.feed(start).ask(&format!("\x1b_Gm=1;{huge}\x1b\\")),
+        "i=5;EFBIG:Image too large"
+    );
+    assert_eq!(t.ask(&format!("\x1b_Gq=2,i=1;{huge}\x1b\\")), "");
+}
+
+#[test]
+fn ids_stay_unique_when_the_screen_switches_during_an_upload() {
+    let mut t = term();
+    t.feed("\x1b[?47h")
+        .feed(&g("i=5,f=100", "1x1"))
+        .feed("\x1b[?47l");
+    t.feed("\x1b_Gf=24,s=2,v=1,i=5,m=1;YWJj\x1b\\\x1b[?47h\x1b_Gm=0;ZGVm\x1b\\");
+    assert_eq!(t.count(), 1);
+}
+
+#[test]
+fn images_stay_with_their_lines_when_only_the_bottom_is_reserved() {
+    // 状态行在底下（区域 1–9）：滚出去的行进历史，图片跟着；窗口变高时和它的行一起回来。
+    let mut t = term();
+    t.feed(&format!("{}text", g("a=T,f=100,C=1", "10x40")));
+    t.feed("\x1b[1;9r\x1b[9;1H\n");
+    assert_eq!(t.at(), [(0, -1)]);
+    t.feed("\n\n\n");
+    assert!(t.at().is_empty() && t.count() == 1);
+    t.t.resize(20, 14);
+    assert_eq!(
+        (t.at(), t.t.row_text(0)),
+        (vec![(0, 0)], "text".to_string())
+    );
+    // 跨在区域底边上的不动。
+    let mut t = term();
+    t.feed(&format!("\x1b[9;1H{}", g("a=T,f=100,C=1", "10x40")));
+    t.feed("\x1b[1;9r\x1b[9;1H\n");
+    assert_eq!(t.at(), [(0, 8)]);
+}
+
+#[test]
+fn uploads_do_not_repaint_the_screen() {
+    let mut t = term();
+    t.t.take_delta();
+    t.feed("\x1b_Gf=24,s=2,v=1,i=5,m=1;YWJj\x1b\\\x1b_Gm=0;ZGVm\x1b\\");
+    t.feed("\x1b_Ga=q,i=1,s=1,v=1,f=24;YWJj\x1b\\");
+    assert!(t.t.take_delta().is_none());
+    t.feed("\x1b_Ga=p,i=5,C=1\x1b\\");
+    assert!(t.t.take_delta().is_some());
+}
+
+#[test]
+fn attach_between_the_escape_and_the_backslash() {
+    let mut t = term();
+    t.feed(&format!("hi\x1b_Gf=100,a=T;{}\x1b", "A".repeat(100_000)));
+    let mut outer = Terminal::new(20, 10);
+    outer.feed(&term_core::attach::attach_sequence(&t.t), &mut Vec::new());
+    outer.feed(b"\\ok", &mut Vec::new());
     assert_eq!(outer.row_text(0), "hiok");
 }

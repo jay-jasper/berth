@@ -157,6 +157,9 @@ struct Loading {
     /// 分到的编号（程序用 `I` 时是我们定的）。
     id: u32,
     data: Vec<u8>,
+    /// 收到过只带 `m` / `q` 的后续块：这个客户端不重复全部的键。之后再来一条和第一块一样的命令，
+    /// 就是重新传（上一次被 Ctrl-C 打断了），不是后续块。
+    bare: bool,
 }
 
 /// 载入或放置失败：错误码与说明（都是我们自己的固定文字）。
@@ -188,7 +191,6 @@ pub(crate) struct Outcome {
     pub reply: Option<String>,
     /// 放了一张图、要动光标：它占几列、几行。
     pub advance: Option<(u32, u32)>,
-    pub changed: bool,
 }
 
 pub(crate) struct Graphics {
@@ -198,6 +200,8 @@ pub(crate) struct Graphics {
     next_seq: u64,
     /// 主屏、备用屏。
     stores: [Store; 2],
+    /// 放置增减过、还没告诉屏幕。
+    dirty: bool,
 }
 
 impl Default for Graphics {
@@ -208,6 +212,7 @@ impl Default for Graphics {
             loading: None,
             next_seq: 1,
             stores: Default::default(),
+            dirty: false,
         }
     }
 }
@@ -236,9 +241,26 @@ impl Graphics {
         (images().map(|i| i.bytes).sum(), images().count())
     }
 
-    /// 一条图片命令超长、被丢了：拼到一半的图作废。
-    pub fn abort_load(&mut self) {
-        self.loading = None;
+    /// 放置增减过吗（问过就忘掉）。
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    /// 一条图片命令没收全就丢了（见 `Perform::graphics_dropped`）：拼到一半的图作废。
+    /// 太大的要答一声，等着应答的客户端才不会干等；被打断的不答。
+    pub fn dropped(&mut self, data: &[u8], too_big: bool) -> Option<String> {
+        let loading = self.loading.take();
+        if self.host.is_none() || !too_big {
+            return None;
+        }
+        // 控制键在数据前面，应该收全了。
+        let command = match Command::parse(data).0 {
+            Ok(c) | Err(Malformed(c)) => c,
+        };
+        match loading.filter(|l| command.continues(&l.start)) {
+            Some(l) => Reply::new(&l.start, l.id).text(E_BIG),
+            None => Reply::new(&command, command.num(b'i')).text(E_BIG),
+        }
     }
 
     /// 处理一条图片命令（`data` 是 `G` 之后的内容）。
@@ -249,9 +271,14 @@ impl Graphics {
         let (parsed, payload) = Command::parse(data);
         let command = match parsed {
             Ok(c) => c,
+            // 没有编号的：多半是后续块写错了，答给正在传的那张。
             Err(Malformed(c)) => {
-                self.loading = None;
-                return Outcome::failed(&c, c.num(b'i'), E_INVALID);
+                return match self.loading.take() {
+                    Some(l) if c.num(b'i') == 0 && c.num(b'I') == 0 => {
+                        Outcome::failed(&l.start, l.id, E_INVALID)
+                    }
+                    _ => Outcome::failed(&c, c.num(b'i'), E_INVALID),
+                };
             }
         };
         if command.has(b'i')
@@ -266,7 +293,12 @@ impl Graphics {
         if command.letter(b'a', b't') == b'q' && command.has(b'e') {
             return self.feature_query(&command);
         }
-        if let Some(loading) = self.loading.take_if(|l| command.continues(&l.start)) {
+        let bare = command.is_bare();
+        if let Some(mut loading) = self
+            .loading
+            .take_if(|l| bare || (!l.bare && command.continues(&l.start)))
+        {
+            loading.bare |= bare;
             return self.chunk(loading, &command, payload, ctx);
         }
         // 传到一半来了别的命令：那张图作废。
@@ -287,7 +319,7 @@ impl Graphics {
             return Outcome::default();
         }
         // 只有 `m` / `q`、又没有正在传的图：一张已经作废的图剩下的块。
-        if command.iter().all(|(k, _)| matches!(k, b'm' | b'q')) && command.has(b'm') {
+        if command.is_bare() && command.has(b'm') {
             return Outcome::default();
         }
         if let Err(e) = check_load(&command) {
@@ -306,6 +338,7 @@ impl Graphics {
             start: command.clone(),
             id,
             data: Vec::new(),
+            bare: false,
         };
         self.chunk(loading, &command, payload, ctx)
     }
@@ -333,21 +366,23 @@ impl Graphics {
             crate::base64::decode(payload)
         };
         let Some(decoded) = decoded else {
-            return Outcome::failed(&loading.start, loading.id, E_DATA).and_changed();
+            return Outcome::failed(&loading.start, loading.id, E_DATA);
         };
         if loading.data.len() + decoded.len() > MAX_IMAGE_BYTES {
-            return Outcome::failed(&loading.start, loading.id, E_BIG).and_changed();
+            return Outcome::failed(&loading.start, loading.id, E_BIG);
         }
         loading.data.extend_from_slice(&decoded);
         if command.num(b'm') == 1 {
             self.loading = Some(loading);
-            return Outcome::default().and_changed();
+            return Outcome::default();
         }
-        self.finish_load(loading, ctx).and_changed()
+        self.finish_load(loading, ctx)
     }
 
     fn finish_load(&mut self, loading: Loading, ctx: Context) -> Outcome {
-        let Loading { start, id, data } = loading;
+        let Loading {
+            start, id, data, ..
+        } = loading;
         let action = start.letter(b'a', b't');
         let loaded = match self.load(&start, &data) {
             Ok(l) => l,
@@ -366,6 +401,10 @@ impl Graphics {
         if bytes > self.quota / 4 {
             free(self);
             return Outcome::failed(&start, id, E_SPACE);
+        }
+        // 传的过程中可能切过屏：这个屏上同编号的也要让位。
+        if id != 0 {
+            self.remove_images(ctx.alt, |i| i.id == id);
         }
         let seq = self.seq();
         self.store(ctx.alt).images.push(Image {
@@ -504,7 +543,7 @@ impl Graphics {
         match check_display(command).and_then(|()| self.put(command, seq, ctx)) {
             Ok(advance) => Outcome {
                 advance,
-                ..Outcome::ok(command, id).and_changed()
+                ..Outcome::ok(command, id)
             },
             Err(e) => Outcome::failed(command, id, e),
         }
@@ -602,6 +641,7 @@ impl Graphics {
         {
             self.drop_oldest_placement();
         }
+        self.dirty = true;
         self.stores[usize::from(ctx.alt)]
             .placements
             .push(Placement {
@@ -625,20 +665,18 @@ impl Graphics {
         Ok((command.num(b'C') != 1).then_some((cols, rows)))
     }
 
-    /// 看得见的放置，按画的顺序：z 小的在下面，同 z 的编号小的、旧的在下面。
+    /// 看得见的放置，按画的顺序：z 小的在下面；同 z 的按图片的先后、再按放置的先后。
+    ///
+    /// 规范说同 z 时编号小的在下面；kitty 实际按创建的先后。照编号排的话，没有编号的图（编号 0）和
+    /// 我们从大往小分配的编号都会被压在旧图下面，程序画了却看不见。
     pub fn visible(&self, alt: bool, rows: u16) -> Vec<ImagePlacement> {
-        let store = &self.stores[usize::from(alt)];
-        let mut out: Vec<(&Placement, u32)> = store
+        let mut out: Vec<&Placement> = self.stores[usize::from(alt)]
             .placements
             .iter()
             .filter(|p| p.end() > 0 && p.view.row < i32::from(rows))
-            .map(|p| {
-                let image = store.images.iter().find(|i| i.seq == p.image);
-                (p, image.map_or(0, |i| i.id))
-            })
             .collect();
-        out.sort_by_key(|(p, image)| (p.view.z, *image, p.seq));
-        out.into_iter().map(|(p, _)| p.view).collect()
+        out.sort_by_key(|p| (p.view.z, p.image, p.seq));
+        out.into_iter().map(|p| p.view).collect()
     }
 
     // ---- 删除 ----
@@ -660,7 +698,7 @@ impl Graphics {
             b'r' => i.id != 0 && (x..=y).contains(&i64::from(i.id)),
             _ => false,
         };
-        let images: Vec<u64> = store
+        let images: std::collections::HashSet<u64> = store
             .images
             .iter()
             .filter(|i| by_image(i))
@@ -684,7 +722,7 @@ impl Graphics {
             touched.extend(images);
         }
         self.drop_unplaced(ctx.alt, &touched, purge);
-        Outcome::default().and_changed()
+        Outcome::default()
     }
 
     /// 删掉符合条件的放置，返回它们的图。
@@ -697,6 +735,7 @@ impl Graphics {
             }
             !gone
         });
+        self.dirty |= !touched.is_empty();
         touched
     }
 
@@ -730,7 +769,9 @@ impl Graphics {
             !gone
         });
         if !dead.is_empty() {
+            let before = store.placements.len();
             store.placements.retain(|p| !dead.contains(&p.image));
+            self.dirty |= store.placements.len() != before;
         }
     }
 
@@ -792,18 +833,34 @@ impl Graphics {
         self.stores.iter().all(|s| s.placements.is_empty())
     }
 
-    /// 整屏滚动：`by` 为负 = 上滚。`history` 是现在的历史行数：滚出它之外的放置跟着行一起没了。
-    /// `pulled`：下滚是从历史里取回了行（屏幕变高），历史里的也跟着下来；否则已经全在历史里的不动。
-    /// 滚出屏幕底的没了（那些行也没了）。
-    pub fn scrolled(&mut self, alt: bool, by: i32, pulled: bool, history: usize, rows: u16) {
-        let floor = -i32::try_from(history).unwrap_or(i32::MAX);
+    /// 行上滚、滚出去的进了历史（主屏、整行宽、从第一行开始的滚动；`bottom` 是滚动区域的最后一行，
+    /// 整屏时给 `i32::MAX`）：图片跟着它们的行走，行号变成负的。历史放不下的行没了，上面的图也没了。
+    pub fn scrolled_into_history(&mut self, alt: bool, by: u16, bottom: i32, history: usize) {
         for p in &mut self.store(alt).placements {
-            if by < 0 || pulled || p.end() > 0 {
+            if p.end() - 1 <= bottom || bottom == i32::MAX {
+                p.view.row = p.view.row.saturating_sub(i32::from(by));
+            }
+        }
+        self.drop_lost(alt, history, None);
+    }
+
+    /// 整屏的行下移 `by`。`pulled`：是从历史里取回了行（屏幕变高；`by` 为负 = 变矮让出了行），历史里的
+    /// 也跟着；否则（RI、SD）已经全在历史里的不动。滚出屏幕底的没了（那些行也没了）。
+    pub fn shifted(&mut self, alt: bool, by: i32, pulled: bool, history: usize, rows: u16) {
+        for p in &mut self.store(alt).placements {
+            if pulled || p.end() > 0 {
                 p.view.row = p.view.row.saturating_add(by);
             }
         }
-        let touched =
-            self.remove_placements(alt, |p| p.end() <= floor || p.view.row >= i32::from(rows));
+        self.drop_lost(alt, history, Some(rows));
+    }
+
+    /// 行已经不在了的放置：比最旧的历史还旧，或者在屏幕底下面。
+    fn drop_lost(&mut self, alt: bool, history: usize, rows: Option<u16>) {
+        let floor = -i32::try_from(history).unwrap_or(i32::MAX);
+        let touched = self.remove_placements(alt, |p| {
+            p.end() <= floor || rows.is_some_and(|r| p.view.row >= i32::from(r))
+        });
         self.drop_unplaced(alt, &touched, false);
     }
 
@@ -998,10 +1055,5 @@ impl Outcome {
             reply: Reply::new(command, id).text(why),
             ..Outcome::default()
         }
-    }
-
-    fn and_changed(mut self) -> Outcome {
-        self.changed = true;
-        self
     }
 }

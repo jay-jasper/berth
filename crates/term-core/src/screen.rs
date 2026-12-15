@@ -302,22 +302,34 @@ impl Screen {
         self.mark_rows(top, bottom);
     }
 
-    /// 图片跟着滚动区域滚（`by` 为负 = 上滚）。整屏的上滚把它们带进历史；别的只动边距里面的。
+    /// 图片跟着滚动区域滚（`by` 为负 = 上滚）。行进了历史的跟着进历史；别的只动边距里面的。
     /// 插入、删除行（IL / DL）不带图片（kitty 同）。
     fn scroll_images(&mut self, by: i32) {
         if self.graphics.is_empty() {
             return;
         }
         let rows = self.rows();
-        if self.full_width() && self.scroll_top == 0 && self.scroll_bottom == rows - 1 {
-            // 超过一屏的滚动只算一屏（`Grid::scroll_up` 同）。
-            let by = by.clamp(-i32::from(rows), i32::from(rows));
+        let (top, bottom) = (self.scroll_top, self.scroll_bottom);
+        let whole = self.full_width() && top == 0 && bottom == rows - 1;
+        // 超过区域高度的滚动只算一个区域的高度（`Grid::scroll_up` 同）。
+        let height = i32::from(bottom - top) + 1;
+        let by = by.clamp(-height, height);
+        if by < 0 && self.full_width() && top == 0 && (whole || !self.alt) {
             let history = if self.alt { 0 } else { self.history.len() };
-            self.graphics.scrolled(self.alt, by, false, history, rows);
+            let bottom = if whole { i32::MAX } else { i32::from(bottom) };
+            self.graphics.scrolled_into_history(
+                self.alt,
+                by.unsigned_abs() as u16,
+                bottom,
+                history,
+            );
+        } else if whole {
+            let history = if self.alt { 0 } else { self.history.len() };
+            self.graphics.shifted(self.alt, by, false, history, rows);
         } else {
-            let region = (self.scroll_top, self.scroll_bottom);
             let cols = (self.left, self.right);
-            self.graphics.region_scrolled(self.alt, region, cols, by);
+            self.graphics
+                .region_scrolled(self.alt, (top, bottom), cols, by);
         }
     }
 
@@ -331,7 +343,7 @@ impl Screen {
             cell: self.cell_px,
         };
         let outcome = self.graphics.command(data, ctx);
-        if outcome.changed {
+        if self.graphics.take_dirty() {
             self.mark_all();
         }
         if let Some((cols, rows)) = outcome.advance {
@@ -543,13 +555,13 @@ impl Screen {
         if self.alt {
             let shift = fit_rows(&mut self.other, &mut self.history, self.other_saved.y, rows);
             self.graphics
-                .scrolled(false, shift, true, self.history.len(), rows);
-            self.graphics.scrolled(true, 0, false, 0, rows);
+                .shifted(false, shift, true, self.history.len(), rows);
+            self.graphics.shifted(true, 0, false, 0, rows);
             self.other_saved.y = shifted(self.other_saved.y, shift);
         } else {
             let shift = fit_rows(&mut self.grid, &mut self.history, self.y, rows);
             self.graphics
-                .scrolled(false, shift, true, self.history.len(), rows);
+                .shifted(false, shift, true, self.history.len(), rows);
             self.y = shifted(self.y, shift);
             // 保存的光标指着的那一行也跟着动（让出去的行里的，夹在屏幕顶）。
             self.saved.y = shifted(self.saved.y, shift);
@@ -1672,8 +1684,10 @@ impl Perform for Screen {
         }
     }
 
-    fn graphics_overflow(&mut self) {
-        self.graphics.abort_load();
+    fn graphics_dropped(&mut self, data: &[u8], too_big: bool) {
+        if let Some(reply) = self.graphics.dropped(data, too_big) {
+            self.reply(reply.as_bytes());
+        }
     }
 
     fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
