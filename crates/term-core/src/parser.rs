@@ -117,8 +117,9 @@ pub trait Perform {
     );
     /// 一条完整的 APC 的数据（不含 ST）；超过 `MAX_APC` 的不会到这里。
     fn apc_dispatch(&mut self, data: &[u8]);
-    /// 一条图片命令超过了上限、整条丢了：正在拼的图缺了一块，拼不成了。
-    fn graphics_overflow(&mut self) {}
+    /// 一条图片命令没收全就丢了：`too_big` = 超过了上限，否则是被打断了（CAN、别的转义序列）。
+    /// `data` 是收到的开头部分。正在拼的图缺了一块，拼不成了。
+    fn graphics_dropped(&mut self, _data: &[u8], _too_big: bool) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,10 +282,14 @@ impl Parser {
     /// 免得外层把半截数据当成一条命令。
     pub fn in_flight(&self) -> &[u8] {
         if self.in_flight_overflow {
-            match self.in_flight.get(..2) {
-                Some(b"\x1b_") => b"\x1bX",
-                Some(intro) => intro,
-                None => &[],
+            // 停在字符串里的 ESC 上时也带上它：接下来的 `\` 才能结束这个字符串。
+            match (self.in_flight.get(..2), self.esc_in_string) {
+                (Some(b"\x1b_"), false) => b"\x1bX",
+                (Some(b"\x1b_"), true) => b"\x1bX\x1b",
+                (Some(b"\x1b]"), true) => b"\x1b]\x1b",
+                (Some(b"\x1bP"), true) => b"\x1bP\x1b",
+                (Some(intro), _) => intro,
+                (None, _) => &[],
             }
         } else {
             &self.in_flight
@@ -359,6 +364,7 @@ impl Parser {
     fn advance<P: Perform>(&mut self, p: &mut P, b: u8) {
         // CAN / SUB：任何状态下回到 Ground，未完成的序列或字符串整条丢弃。
         if matches!(b, 0x18 | 0x1A) && self.state != State::Ground {
+            self.drop_graphics(p, false);
             self.esc_in_string = false;
             self.state = State::Ground;
             return;
@@ -528,13 +534,22 @@ impl Parser {
                 ),
                 _ => {}
             }
-        } else if self.state == State::ApcString && self.string.starts_with(b"G") {
-            p.graphics_overflow();
+        } else {
+            self.drop_graphics(p, true);
         }
         if self.string.capacity() > KEEP_STRING {
             self.string = Vec::new();
         }
         self.state = State::Ground;
+    }
+
+    /// 正在收的是图片命令的话，告诉对方它丢了。
+    fn drop_graphics<P: Perform>(&self, p: &mut P, too_big: bool) {
+        if self.state == State::ApcString
+            && let Some(data) = self.string.strip_prefix(b"G")
+        {
+            p.graphics_dropped(data, too_big);
+        }
     }
 
     fn string_byte<P: Perform>(&mut self, p: &mut P, b: u8) {
@@ -543,6 +558,7 @@ impl Parser {
             if b == b'\\' {
                 self.finish_string(p, false);
             } else {
+                self.drop_graphics(p, false);
                 self.enter_escape();
                 self.advance(p, b);
             }

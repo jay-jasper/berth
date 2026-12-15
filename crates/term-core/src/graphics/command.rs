@@ -92,6 +92,11 @@ impl Command {
             .all(|(k, v)| matches!(k, b'm' | b'q') || start.get(*k) == Some(*v))
     }
 
+    /// 只带了 `m` / `q`。
+    pub fn is_bare(&self) -> bool {
+        self.keys.iter().all(|(k, _)| matches!(k, b'm' | b'q'))
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (u8, i64)> {
         self.keys.iter().copied()
     }
