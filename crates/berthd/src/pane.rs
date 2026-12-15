@@ -33,26 +33,36 @@ pub enum PaneEvent {
 /// 一个 pane 读出来、还没处理的输出最多这么多字节。再多就不读了：积压留在持有进程与 PTY 里，程序自己会等。
 /// 不限的话，一个 pane 猛发贵的命令（解压图片）能让别的 pane 等几十秒、daemon 的内存涨到几个 GB。
 const MAX_BACKLOG: usize = 256 * 1024;
-/// 等这么久还没空位，上限就再加一份 `MAX_BACKLOG`，积压消化完了复原。持有进程 5 秒看不到进展会断开我们
+/// 等这么久还没空位，上限就放宽到现在的积压再加一份 `MAX_BACKLOG`；之后积压降多少，上限跟着降多少。持有进程 5 秒看不到进展会断开我们
 ///（`STALL_TIMEOUT`），之后程序接着跑、把没读的输出从它的缓冲里挤掉：状态线程偶尔忙上几秒时，宁可多占
 /// 一点内存。要按字节加、不能一次只放一块：Linux 的 PTY 一块才 4 KiB，而被卡住的写要等 socket 缓冲空出
 /// 一半（一百多 KiB）才醒。
 const MAX_WAIT: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Backlog {
     held: Mutex<Held>,
     drained: Condvar,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Held {
     bytes: usize,
-    /// 等得太久放宽了几份。
-    extra: usize,
+    /// 现在的上限，不低于 `MAX_BACKLOG`。
+    limit: usize,
 }
 
 impl Backlog {
+    fn new() -> Arc<Backlog> {
+        Arc::new(Backlog {
+            held: Mutex::new(Held {
+                bytes: 0,
+                limit: MAX_BACKLOG,
+            }),
+            drained: Condvar::new(),
+        })
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -61,10 +71,10 @@ impl Backlog {
     fn take(self: &Arc<Self>, n: usize) -> Credit {
         let mut held = self.lock();
         let mut deadline = Instant::now() + MAX_WAIT;
-        while held.bytes > 0 && held.bytes + n > MAX_BACKLOG * (1 + held.extra) {
+        while held.bytes > 0 && held.bytes + n > held.limit {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                held.extra += 1;
+                held.limit = held.bytes + MAX_BACKLOG;
                 deadline = Instant::now() + MAX_WAIT;
                 continue;
             }
@@ -93,9 +103,7 @@ impl Drop for Credit {
     fn drop(&mut self) {
         let mut held = self.backlog.lock();
         held.bytes -= self.bytes;
-        if held.bytes <= MAX_BACKLOG {
-            held.extra = 0;
-        }
+        held.limit = held.limit.min(held.bytes).max(MAX_BACKLOG);
         drop(held);
         self.backlog.drained.notify_one();
     }
@@ -193,7 +201,7 @@ impl PaneIo {
         std::thread::Builder::new()
             .name("berthd-pane-read".into())
             .spawn(move || {
-                let backlog = Arc::new(Backlog::default());
+                let backlog = Backlog::new();
                 loop {
                     let (ev, last) = match output.recv() {
                         Ok(HolderEvent::Output { offset, bytes }) => {
@@ -358,7 +366,7 @@ mod tests {
     /// 没人处理时：先到上限为止，之后每秒再放一份——小块（Linux 的 PTY 一次 4 KiB）也一样快。
     #[test]
     fn a_stuck_consumer_still_lets_whole_batches_through() {
-        let backlog = Arc::new(Backlog::default());
+        let backlog = Backlog::new();
         let start = Instant::now();
         let mut held = Vec::new();
         while held.len() * 4096 < 3 * MAX_BACKLOG {
@@ -369,9 +377,21 @@ mod tests {
         }
         let took = start.elapsed();
         assert!(took >= 2 * MAX_WAIT && took < 4 * MAX_WAIT, "{took:?}");
-        // 消化完了，上限复原。
+        // 一边消化、一边一直有新的来：上限照样一路降回去。
+        let mut held = std::collections::VecDeque::from(held);
+        while held.len() * 4096 > MAX_BACKLOG {
+            held.pop_front();
+            held.pop_front();
+            let state = backlog.lock();
+            let (bytes, limit) = (state.bytes, state.limit);
+            drop(state);
+            assert!(limit <= bytes.max(MAX_BACKLOG));
+            if bytes + 4096 <= limit {
+                held.push_back(backlog.take(4096));
+            }
+        }
         held.clear();
         let left = backlog.lock();
-        assert_eq!((left.bytes, left.extra), (0, 0));
+        assert_eq!((left.bytes, left.limit), (0, MAX_BACKLOG));
     }
 }

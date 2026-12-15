@@ -13,7 +13,7 @@
 //!
 //! 同样的内容一定是同样的 8 字节（簇除外），所以空白可以直接按值比较。
 //!
-//! 样式表与簇池只增不减，攒够一批再由 `Grid` 扫一遍整屏回收没人用的——不在每次写、擦、滚时维护引用计数
+//! 样式表与簇池只增不减，攒够一批再由 `Grid` 按整屏的格子重建、没人用的就此丢掉——不在每次写、擦、滚时维护引用计数
 //!（那些是最热的路径；`links` 用的是同一个办法）。编号有 24 位，比一块屏幕的格子数还多，不会用完。
 
 use std::collections::HashMap;
@@ -86,6 +86,10 @@ impl Cell {
 
     fn style(self) -> u32 {
         (self.0 >> STYLE) as u32
+    }
+
+    fn with_style(self, n: u32) -> Cell {
+        Cell(self.0 & !(!0 << STYLE) | u64::from(n) << STYLE)
     }
 
     fn cluster(self) -> Option<u32> {
@@ -183,13 +187,11 @@ impl Hasher for KeyHasher {
 /// 一块网格的样式表与簇池。
 #[derive(Clone, Debug)]
 pub(crate) struct Tables {
-    /// 下标是编号；0 号是默认样式。空着的条目在 `free_styles` 里。
+    /// 下标是编号；0 号是默认样式。
     styles: Vec<Style>,
     index: HashMap<u128, u32, KeyHash>,
-    free_styles: Vec<u32>,
     clusters: Vec<CellText>,
-    free_clusters: Vec<u32>,
-    /// 用着的条目（样式加簇）到了这么多就该扫了。
+    /// 条目（样式加簇）到了这么多就该重建了。
     sweep_at: usize,
     /// 最近用过的画笔：一串字都是同一支。
     last: (Pen, PenBits),
@@ -209,17 +211,15 @@ impl Tables {
         Tables {
             styles: vec![DEFAULT_STYLE],
             index,
-            free_styles: Vec::new(),
             clusters: Vec::new(),
-            free_clusters: Vec::new(),
             sweep_at: sweep_at(0, cells),
             last: (Pen::DEFAULT, PenBits(0)),
         }
     }
 
-    /// 用着的（或者还没扫出来没人用的）条目数，不算默认样式。
+    /// 条目数（包括没人用了的），不算默认样式。
     pub fn len(&self) -> usize {
-        self.index.len() - 1 + self.clusters.len() - self.free_clusters.len()
+        self.styles.len() - 1 + self.clusters.len()
     }
 
     /// 不算默认样式。
@@ -252,7 +252,7 @@ impl Tables {
         let n = match self.index.get(&key) {
             Some(n) => *n,
             None => {
-                let n = store(&mut self.styles, &mut self.free_styles, style);
+                let n = store(&mut self.styles, style);
                 self.index.insert(key, n);
                 n
             }
@@ -305,7 +305,7 @@ impl Tables {
         if !text.push(c) {
             return None;
         }
-        let n = store(&mut self.clusters, &mut self.free_clusters, text);
+        let n = store(&mut self.clusters, text);
         Some(cell.with_cluster(n))
     }
 
@@ -328,54 +328,48 @@ impl Tables {
         if chars.next().is_none() {
             return packed;
         }
-        let n = store(&mut self.clusters, &mut self.free_clusters, cell.text);
+        let n = store(&mut self.clusters, cell.text);
         packed.with_cluster(n)
     }
 
-    /// 只留下 `live` 这些格子用着的条目。
-    pub fn sweep<'a>(&mut self, live: impl Iterator<Item = &'a Cell>) {
-        let mut styles = vec![false; self.styles.len()];
-        let mut clusters = vec![false; self.clusters.len()];
-        styles[0] = true;
-        let mut cells = 0;
-        for cell in live {
-            cells += 1;
-            styles[cell.style() as usize] = true;
+    /// 按 `cells`（整块网格）用着的条目重建两张表，格子里的编号跟着改。之前拿到的 `PenBits` 与 `Cell` 全部作废。
+    ///
+    /// 整个重建而不是留着空条目再用：表的大小（每次重建的代价、占的内存）只跟现在用着的有关，
+    /// 不会一直背着历史上最多的那一次。
+    pub fn rebuild<'a>(&mut self, cells: impl Iterator<Item = &'a mut Cell>) {
+        let old = std::mem::replace(self, Tables::new(0));
+        let mut styles = vec![None; old.styles.len()];
+        styles[0] = Some(0);
+        let mut clusters = vec![None; old.clusters.len()];
+        let mut count = 0;
+        for cell in cells {
+            count += 1;
+            let n = cell.style() as usize;
+            let style = *styles[n].get_or_insert_with(|| {
+                let n_new = store(&mut self.styles, old.styles[n]);
+                self.index.insert(old.styles[n].key(), n_new);
+                n_new
+            });
+            *cell = cell.with_style(style);
             if let Some(n) = cell.cluster() {
-                clusters[n as usize] = true;
+                let n = n as usize;
+                let cluster =
+                    *clusters[n].get_or_insert_with(|| store(&mut self.clusters, old.clusters[n]));
+                *cell = cell.with_cluster(cluster);
             }
         }
-        self.index.retain(|_, n| styles[*n as usize]);
-        let unused = |used: Vec<bool>| {
-            (0..)
-                .zip(used)
-                .filter(|(_, u)| !u)
-                .map(|(n, _)| n)
-                .collect()
-        };
-        self.free_styles = unused(styles);
-        self.free_clusters = unused(clusters);
-        self.last = (Pen::DEFAULT, PenBits(0));
-        self.sweep_at = sweep_at(self.len(), cells);
+        self.sweep_at = sweep_at(self.len(), count);
     }
 }
 
-/// 扫一遍的代价是整屏的格子数：至少攒够格子数的 1/16、并且比现在用着的多一倍，才值得再扫。
+/// 重建一遍的代价是整屏的格子数：至少攒够格子数的 1/16、并且比现在用着的多一倍，才值得再来一遍。
 fn sweep_at(live: usize, cells: usize) -> usize {
     2 * live + (cells / 16).max(256)
 }
 
-fn store<T>(entries: &mut Vec<T>, free: &mut Vec<u32>, value: T) -> u32 {
-    match free.pop() {
-        Some(n) => {
-            entries[n as usize] = value;
-            n
-        }
-        None => {
-            entries.push(value);
-            (entries.len() - 1) as u32
-        }
-    }
+fn store<T>(entries: &mut Vec<T>, value: T) -> u32 {
+    entries.push(value);
+    (entries.len() - 1) as u32
 }
 
 #[cfg(test)]
@@ -471,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn sweeping_frees_what_nobody_uses() {
+    fn rebuilding_drops_what_nobody_uses() {
         let mut t = Tables::new(0);
         let color = |i: u8| Pen {
             fg: Color::Indexed(i),
@@ -486,19 +480,16 @@ mod tests {
             .collect();
         assert_eq!(t.len(), 400);
         assert!(t.wants_sweep());
-        let live = [cells[3], cells[150]];
-        t.sweep(live.iter());
+        // 两格指着同一条簇：重建之后仍然只有一条。
+        let mut live = [cells[3], cells[150], cells[3]];
+        t.rebuild(live.iter_mut());
         assert_eq!(t.len(), 4);
         assert!(!t.wants_sweep());
+        assert_eq!(live[0], live[2]);
         for (cell, i) in live.iter().zip([3, 150]) {
             assert_eq!(t.full(*cell).pen, color(i));
             assert_eq!(t.full(*cell).text.as_str(), "e\u{301}");
+            assert_eq!(t.pen_bits(color(i)), cell.pen());
         }
-        // 空出来的编号再用；还活着的样式仍是原来的编号。
-        assert_eq!(t.pen_bits(color(3)), live[0].pen());
-        for i in 0..100 {
-            t.pen_bits(color(i));
-        }
-        assert!(t.styles.len() <= 201);
     }
 }
