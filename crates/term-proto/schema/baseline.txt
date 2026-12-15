@@ -373,6 +373,7 @@ ScreenDelta 11 len
 ScreenDelta 12 len
 ScreenDelta 13 varint
 ScreenDelta 14 varint
+ScreenDelta 15 len
 ScreenDelta 2 varint
 ScreenDelta 3 len
 ScreenDelta 5 len

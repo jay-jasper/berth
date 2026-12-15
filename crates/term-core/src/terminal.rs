@@ -136,30 +136,24 @@ impl Terminal {
 
     /// 选区里的文本，以及是不是因为超过 `max` 字节截断了。已经淘汰的行跳过。
     pub fn selection_text(&self, span: crate::selection::Span, max: usize) -> (String, bool) {
-        let range = self.history_range();
-        let row = |at: u64| -> Option<(Vec<RenderCell>, bool)> {
-            if at < range.end {
-                let i = at.checked_sub(range.first)?;
-                let r = self.history_row(i as usize)?;
-                return Some((r.cells, r.wrapped));
-            }
-            let y = u16::try_from(at - range.end).ok()?;
-            let mut cells = Vec::new();
-            self.snapshot_row(y, &mut cells);
-            (!cells.is_empty()).then(|| (cells, self.row_wrapped(y)))
-        };
-        let mut out = crate::selection::Builder::new(span, max);
-        let last = span.end.0.min(range.end + u64::from(self.size().1) - 1);
-        let mut next = None;
+        let (range, (cols, rows)) = (self.history_range(), self.size());
+        let mut out = crate::selection::Builder::new(span, cols, max);
+        let last = span.end.0.min(range.end + u64::from(rows) - 1);
         for at in span.start.0.max(range.first)..=last {
-            let Some((cells, wrapped)) = next.take().or_else(|| row(at)) else {
-                continue;
+            let more = if at < range.end {
+                let index = (at - range.first) as usize;
+                let Some((cells, meta)) = self.screen.history.stored_row(index, cols) else {
+                    continue;
+                };
+                let cells: Vec<RenderCell> = cells.into_iter().map(RenderCell::from_cell).collect();
+                out.row(at, &cells, meta)
+            } else {
+                let y = (at - range.end) as u16;
+                let mut cells = Vec::new();
+                self.snapshot_row(y, &mut cells);
+                out.row(at, &cells, self.screen.grid.row_meta(y))
             };
-            next = (at < last).then(|| row(at + 1)).flatten();
-            let wide = next.as_ref().is_some_and(|(cells, _)| {
-                cells.first().map(RenderCell::width) == Some(crate::grid::CellWidth::WideHead)
-            });
-            if !out.row(at, &cells, wrapped, wide) {
+            if !more {
                 break;
             }
         }

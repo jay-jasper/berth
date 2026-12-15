@@ -208,7 +208,7 @@ fn shift_ownership_is_decided_at_press() {
     };
     let left = Some(MouseButton::Left);
     // 没按 Shift 按下 → 归程序；拖动中按了 Shift，拖动与松开仍然归程序（不然程序以为键一直按着）。
-    let mut held = false;
+    let mut held = Vec::new();
     assert!(!mouse_is_local(
         &mut held,
         &ev(MouseKind::Press, left, false),
@@ -266,8 +266,21 @@ fn shift_ownership_is_decided_at_press() {
         &ev(MouseKind::Release, left, false),
         true
     ));
+    // 左键归窗口、按着它点了一下右键：左键的松开仍然归窗口。
+    let mut held = Vec::new();
+    let right = Some(MouseButton::Right);
+    for (kind, button) in [
+        (MouseKind::Press, left),
+        (MouseKind::Press, right),
+        (MouseKind::Release, right),
+        (MouseKind::Move, left),
+        (MouseKind::Release, left),
+    ] {
+        assert!(mouse_is_local(&mut held, &ev(kind, button, false), false));
+    }
+    assert!(held.is_empty());
     // 程序不要鼠标：按下就归窗口，中途程序打开了鼠标也不改。
-    let mut held = false;
+    let mut held = Vec::new();
     assert!(mouse_is_local(
         &mut held,
         &ev(MouseKind::Press, left, false),

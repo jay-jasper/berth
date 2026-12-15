@@ -407,6 +407,25 @@ impl Subscription {
     }
 }
 
+/// 上一帧之后滚进历史的行，哪些和上一帧发出去的样子不一样了。
+fn changed_history(term: &Terminal, sub: &Subscription, now: HistoryRange) -> Vec<u64> {
+    let before = sub.flags.history;
+    if before.epoch != now.epoch {
+        return Vec::new();
+    }
+    (before.end..now.end)
+        .zip(&sub.rows)
+        .filter(|(at, sent)| {
+            let row = at
+                .checked_sub(now.first)
+                .and_then(|i| term.history_row(i as usize));
+            // 已经淘汰的：无从比较，当作变了。
+            row.is_none_or(|r| encode_row(0, &r.cells).runs != sent.runs)
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
 pub enum Update {
     Snapshot(ScreenSnapshot),
     Delta(ScreenDelta),
@@ -499,6 +518,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
                 op: Some(delta_op::Op::Cursor(cursor.clone())),
             });
         }
+        let changed_history = changed_history(term, sub, history);
         if ops.is_empty() && sub.flags == flags && !recolored && !moved {
             return None;
         }
@@ -516,6 +536,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             history: Some(history),
             alternate_scroll,
             bracketed_paste,
+            changed_history,
         })
     };
     sub.seq += 1;

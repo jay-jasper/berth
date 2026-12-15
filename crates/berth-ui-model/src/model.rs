@@ -302,8 +302,8 @@ struct Window {
     top: Option<u64>,
     /// 翻看期间底下有了新输出。
     behind: bool,
-    /// 有一次鼠标按下发给了程序、还没松开。
-    pressed: bool,
+    /// 哪些鼠标键的按下发给了程序、还没松开（第 n 位 = 第 n 个键）。
+    pressed: u8,
     selection: Option<Selection>,
 }
 
@@ -340,8 +340,9 @@ pub struct AppModel {
     focus_told: String,
     /// 窗口的主题色：订阅时告诉 daemon（程序查询颜色时答的就是它们）。
     theme: Option<ThemeColors>,
-    /// 要了还没到的选区文本，按发出的顺序：(pane, 哪个窗口, 是不是主选区)。daemon 按顺序答，每个请求一条。
-    texts: VecDeque<(String, WindowId, bool)>,
+    /// 要复制的选区：(请求, 哪个窗口, 是不是主选区)。最前面的那个已经发出去了，答复到了才发下一个：
+    /// 一条文本最多 8 MiB，按住 Cmd+C 一串发出去会把连接的队列撑满。
+    texts: VecDeque<(TextFetch, WindowId, bool)>,
     /// 选完就写主选区（Linux 的惯例）。
     primary: bool,
     /// 弹过、还没撤的通知（收件箱条目 id）。
@@ -622,8 +623,9 @@ impl AppModel {
             }
             Pointer::Drag => {
                 if let Some(s) = win.selection.as_mut().filter(|s| s.dragging) {
-                    // 拖到上面、下面出去了：选到那一行的头、尾。
+                    // 拖到上面、下面出去了：选到那一行的头、尾。矩形的左右边照旧跟着鼠标。
                     let edge = match over {
+                        _ if s.is_block() => edge,
                         0 => edge,
                         o if o < 0 => 0,
                         _ => u16::MAX,
@@ -659,27 +661,43 @@ impl AppModel {
             return;
         };
         let Some(span) = s.span() else { return };
-        fx.push(Effect::Send(Frame::TextFetch(TextFetch {
-            pane: pane.clone(),
+        let fetch = TextFetch {
+            pane,
             epoch: s.epoch,
             start_row: span.start.0,
             start_col: u32::from(span.start.1),
             end_row: span.end.0,
             end_col: u32::from(span.end.1),
             block: span.block,
-        })));
-        self.texts.push_back((pane, w, primary));
+        };
+        // 还在排队的同一种复制换成新的；发出去了的那个等它的答复。
+        if let Some(waiting) = self
+            .texts
+            .iter_mut()
+            .skip(1)
+            .find(|(_, win, p)| (*win, *p) == (w, primary))
+        {
+            waiting.0 = fetch;
+            return;
+        }
+        if self.texts.is_empty() {
+            fx.push(Effect::Send(Frame::TextFetch(fetch.clone())));
+        }
+        self.texts.push_back((fetch, w, primary));
     }
 
     fn on_text(&mut self, t: TextData, fx: &mut Vec<Effect>) {
         if self.conn != ConnState::Connected {
             return;
         }
-        let Some((pane, window, primary)) = self.texts.pop_front() else {
+        let Some((asked, window, primary)) = self.texts.pop_front() else {
             return;
         };
+        if let Some((next, ..)) = self.texts.front() {
+            fx.push(Effect::Send(Frame::TextFetch(next.clone())));
+        }
         // 空的：请求在路上时历史变了（`epoch` 对不上）。不拿它盖掉剪贴板里的东西。
-        if pane == t.pane && !t.text.is_empty() {
+        if asked.pane == t.pane && !t.text.is_empty() {
             fx.push(Effect::SetClipboard {
                 window,
                 text: t.text,
@@ -719,10 +737,12 @@ impl AppModel {
     }
 
     /// 选中的内容还是原来的吗？不是就取消：复制出来的不能和高亮的不一样。
+    /// `moved`：这一帧滚进历史的行里哪些变过；None（快照）= 不知道，滚走的都当作变了。
     fn check_selections(
         &mut self,
         pane: &str,
         before: Vec<(WindowId, u64, Vec<RenderCell>)>,
+        moved: Option<&[u64]>,
         fx: &mut Vec<Effect>,
     ) {
         let Some(m) = self.mirrors.get(pane) else {
@@ -744,14 +764,14 @@ impl AppModel {
             let valid = range.is_some_and(|r| {
                 r.epoch == s.epoch
                     && span.start.0 >= r.first
-                    && before
-                        .iter()
-                        .filter(|(w, at, _)| w == id && *at >= r.end)
-                        .all(|(_, at, old)| {
-                            m.line(*at).is_some_and(|(cells, _)| {
-                                cells[span.columns(*at, cells.len() as u16)] == old[..]
-                            })
+                    && before.iter().filter(|(w, ..)| w == id).all(|(_, at, old)| {
+                        if *at < r.end {
+                            return moved.is_some_and(|changed| !changed.contains(at));
+                        }
+                        m.line(*at).is_some_and(|(cells, _)| {
+                            cells[span.columns(*at, cells.len() as u16)] == old[..]
                         })
+                    })
             });
             if !valid {
                 w.selection = None;
@@ -1021,7 +1041,7 @@ impl AppModel {
                         cell: (0, 0),
                         top: None,
                         behind: false,
-                        pressed: false,
+                        pressed: 0,
                         selection: None,
                     },
                 );
@@ -1296,8 +1316,14 @@ impl AppModel {
         if let Some(win) = self.windows.get_mut(&w) {
             match mouse.kind {
                 // 松开只在它的按下发给过程序时才给（点「有新输出」的那一下没有给）。
-                1 if !std::mem::take(&mut win.pressed) => return,
-                0 if level > 0 && mouse.button < 4 => win.pressed = true,
+                1 if mouse.button < 4 => {
+                    let bit = 1 << mouse.button;
+                    if win.pressed & bit == 0 {
+                        return;
+                    }
+                    win.pressed &= !bit;
+                }
+                0 if level > 0 && mouse.button < 4 => win.pressed |= 1 << mouse.button,
                 _ => {}
             }
         }
@@ -1374,7 +1400,11 @@ impl AppModel {
                         .iter()
                         .any(|op| matches!(op.op, Some(delta_op::Op::Rows(_)))),
                 };
-                self.check_selections(&pane, picked, fx);
+                let moved = match &frame {
+                    ScreenFrameIn::Snapshot(_) => None,
+                    ScreenFrameIn::Delta(d) => Some(d.changed_history.as_slice()),
+                };
+                self.check_selections(&pane, picked, moved, fx);
                 self.keep_place(&pane, written, fx);
                 for (id, w) in &self.windows {
                     if w.selected.as_deref() == Some(pane.as_str()) {
@@ -1442,7 +1472,9 @@ impl AppModel {
             }
         } else {
             // 新实例：计数从头开始，旧的已看值没有意义，当作都看过。
+            // 终端是重放出来的，行号也从头编：翻看的位置、选区都不作数了。
             for win in self.windows.values_mut() {
+                (win.top, win.behind, win.selection) = (None, false, None);
                 win.seen = panes.iter().map(|p| (p.id.clone(), p.out_seq)).collect();
             }
         }

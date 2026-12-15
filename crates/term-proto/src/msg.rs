@@ -1280,6 +1280,9 @@ pub struct ScreenDelta {
     /// 程序开了括号粘贴（`?2004`）。每一帧都带。S5a 新增。
     #[prost(bool, tag = "14")]
     pub bracketed_paste: bool,
+    /// 这一帧里从屏幕滚进历史的行，哪些滚走之前又变过（绝对行号）：收到的一方手上的旧样子不对了。S5a 新增。
+    #[prost(uint64, repeated, tag = "15")]
+    pub changed_history: Vec<u64>,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。

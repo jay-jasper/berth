@@ -1244,7 +1244,7 @@ impl Screen {
             let cell = self.grid.cell(x, y);
             self.grid.erase(y, x, x + 1, self.pen);
             self.mark(y);
-            self.wrap_line();
+            self.wrap_around_wide();
             let (x, y) = (self.x, self.y);
             let last = self.right_limit();
             let mut chars = cell.text.as_str().chars();
@@ -1275,10 +1275,20 @@ impl Screen {
         cl
     }
 
+    /// 最后一格放不下宽字符：空着它折到下一行。
+    fn wrap_around_wide(&mut self) {
+        self.wrap(true);
+    }
+
     /// 折行：到下一行（到了下边距就滚），回到左边距。整行宽时记下「这一行和下一行本是一行」。
     fn wrap_line(&mut self) {
+        self.wrap(false);
+    }
+
+    fn wrap(&mut self, hole: bool) {
         if self.full_width() {
-            self.grid.row_meta_mut(self.y).wrapped = true;
+            let meta = self.grid.row_meta_mut(self.y);
+            (meta.wrapped, meta.hole) = (true, hole);
         }
         // 先换行再回左边距：滚不滚要按折行之前光标在不在左右边距里算（xterm）。
         self.linefeed();
@@ -1300,7 +1310,7 @@ impl Screen {
                 let (x, y, pen) = (self.x, self.y, self.pen);
                 self.grid.erase(y, x, x + 1, pen);
                 self.mark(y);
-                self.wrap_line();
+                self.wrap_around_wide();
             } else {
                 // 不折行：宽字符写在最后两格上。
                 self.x -= 1;
