@@ -624,6 +624,9 @@ fn quota_evicts_unplaced_then_offscreen_then_old() {
         t.ask(&g("i=8,s=120,v=100", &big)),
         "i=8;ENOSPC:Image exceeds the storage quota"
     );
+    // 正好四分之一的放得下（4096×4096 的 RGBA 对默认配额就是这样）。
+    let mut t = sized(20, 10, 160_000);
+    assert_eq!(t.ask(&g("i=8,s=100,v=100", &data)), "i=8;OK");
 }
 
 #[test]
@@ -760,4 +763,14 @@ fn attach_between_the_escape_and_the_backslash() {
     outer.feed(&term_core::attach::attach_sequence(&t.t), &mut Vec::new());
     outer.feed(b"\\ok", &mut Vec::new());
     assert_eq!(outer.row_text(0), "hiok");
+}
+
+#[test]
+fn a_png_upload_interrupted_after_its_first_chunk_can_be_rerun() {
+    let mut t = term();
+    // PNG 的签名（base64 以它开头）：第二次的第一块不是上一次的后续块。
+    let first = "\x1b_Ga=T,i=5,f=100,m=1;iVBORw0KGgoA\x1b\\";
+    t.feed(first).feed(first).feed("\x1b_Gm=0;YWJj\x1b\\");
+    let sent = t.host.lock().unwrap().last.as_ref().unwrap().0.clone();
+    assert_eq!(sent, b"\x89PNG\r\n\x1a\n\0abc");
 }

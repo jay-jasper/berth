@@ -7,11 +7,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use berth_pty::client::HolderInfo;
 use berth_pty::protocol::RESUME_OLDEST;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use term_core::TermEngine;
 use term_core::TermEvent;
 use term_core::keys::{Key, KeyEvent, Modifiers};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::*;
+
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{Sender, UnboundedReceiver, UnboundedSender};
 
@@ -29,6 +32,8 @@ use berth_client::paths::Paths;
 const MAX_EARLY_HOOKS: usize = 64;
 /// 一条 `ImageData` 最多带这么多字节。
 const IMAGE_CHUNK: usize = 1024 * 1024;
+/// 一条连接上排着没写出去的图片字节最多这么多。
+const MAX_QUEUED_IMAGE_BYTES: usize = 8 * IMAGE_CHUNK;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
@@ -39,6 +44,14 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// 回到状态线程执行的续体（git 线程上的一步做完之后）。
 pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
+/// 一条连接的写端任务。
+pub struct Wire {
+    /// 排在队列里还没写出去的图片字节数：写端写一条减一条。
+    pub image_bytes: Arc<AtomicUsize>,
+    /// 对方不读时写端卡在写里，丢掉队列它也不知道：中止它，连接才真的关上。
+    pub writer: tokio::task::AbortHandle,
+}
+
 pub enum ToDaemon {
     /// git 线程上的一段代码跑完了：在状态线程上接着做（S3c）。
     Continue(Cont),
@@ -46,6 +59,7 @@ pub enum ToDaemon {
         conn: u64,
         hello: Hello,
         out: Sender<Frame>,
+        wire: Wire,
         /// 连接对端的 pid（取不到为 None）：hook 用它归属 pane。
         peer_pid: Option<u32>,
     },
@@ -236,6 +250,7 @@ pub(crate) struct Daemon {
     /// 说过自己能画图片的连接。有一个在，图片就开着（不管它现在看哪个 pane：窗口切走再切回来，
     /// 图得还在；程序在没显示的 pane 里启动时探测也得到「支持」）。
     pub(crate) image_conns: std::collections::HashSet<u64>,
+    pub(crate) wires: HashMap<u64, Wire>,
     /// 最近一次上报的单元格像素大小：还没显示过的 pane 先用它。
     pub(crate) cell: (u16, u16),
     /// 允许程序叫我们读文件（`images::FILES_ENV`）。
@@ -548,6 +563,9 @@ impl Daemon {
         for conn in slow {
             if self.conns.remove(&conn).is_some() {
                 log::warn!("conn {conn}: client too slow, disconnected");
+                if let Some(wire) = self.wires.get(&conn) {
+                    wire.writer.abort();
+                }
                 self.forget_conn(conn);
             }
         }
@@ -755,6 +773,7 @@ impl Daemon {
                 conn,
                 hello,
                 out,
+                wire,
                 peer_pid,
             } => {
                 if let Some(pid) = peer_pid {
@@ -764,6 +783,7 @@ impl Daemon {
                     conn,
                     ClientKind::try_from(hello.client_kind).unwrap_or(ClientKind::Unknown),
                 );
+                self.wires.insert(conn, wire);
                 self.on_hello(conn, hello, out)
             }
             ToDaemon::Frame { conn, frame } => return self.on_frame(conn, frame),
@@ -1590,7 +1610,11 @@ impl Daemon {
             return;
         };
         match ev {
-            PaneEvent::Output { offset, bytes } => {
+            PaneEvent::Output {
+                offset,
+                bytes,
+                credit: _credit,
+            } => {
                 rt.next_offset = rt.next_offset.max(offset + bytes.len() as u64);
                 let (replies, events) = term.feed(offset, &bytes);
                 match rt.attach {
@@ -1747,6 +1771,12 @@ impl Daemon {
         match result {
             Ok((_, io)) => {
                 log::info!("pane {id}: reconnected");
+                // 断线时知道的单元格大小，持有进程还没听说过。
+                if let (Some(term), None) = (&rt.term, rt.attach)
+                    && term.cell != (0, 0)
+                {
+                    io.set_cell_pixels(term.cell.0, term.cell.1);
+                }
                 rt.io = Some(io);
             }
             Err(e) => {
@@ -1823,6 +1853,8 @@ impl Daemon {
             io.resize(cols, if rows > 1 { rows - 1 } else { rows + 1 });
         }
         term.term.resize(cols, rows);
+        // 外层终端的单元格多大不知道：别让程序拿窗口的去算图片该画多大。脱离时恢复。
+        io.set_cell_pixels(0, 0);
         io.resize(cols, rows);
         let screen = term_core::attach::attach_sequence(&term.term);
         rt.attach = Some(conn);
@@ -1854,6 +1886,9 @@ impl Daemon {
         for id in ids {
             if let Some(rt) = self.panes.get_mut(&id) {
                 rt.attach = None;
+                if let (Some(io), Some(term)) = (&rt.io, &rt.term) {
+                    io.set_cell_pixels(term.cell.0, term.cell.1);
+                }
             }
             self.update(&id, |r| {
                 r.attached = false;
@@ -2387,6 +2422,7 @@ impl Daemon {
     fn forget_conn(&mut self, conn: u64) {
         self.end_attach(conn, None);
         self.peer_pids.remove(&conn);
+        self.wires.remove(&conn);
         self.conn_kinds.remove(&conn);
         self.wt.claimed.remove(&conn);
         self.focus.remove(&conn);
@@ -2414,7 +2450,7 @@ impl Daemon {
             if term.cell == (0, 0) && cell != (0, 0) {
                 term.cell = cell;
                 term.term.set_cell_pixels(cell.0, cell.1);
-                if let Some(io) = &rt.io {
+                if let (Some(io), None) = (&rt.io, rt.attach) {
                     io.set_cell_pixels(cell.0, cell.1);
                 }
             }
@@ -2468,6 +2504,16 @@ impl Daemon {
             let end = image.data.len().min(start + IMAGE_CHUNK);
             reply.offset = start as u64;
             reply.bytes = image.data[start..end].to_vec();
+        }
+        // 正常的窗口收到一块才要下一块。只要不读的：断开，别让它把内存占满。
+        if let Some(wire) = self.wires.get(&conn) {
+            let before = wire
+                .image_bytes
+                .fetch_add(reply.bytes.len(), Ordering::Relaxed);
+            if before + reply.bytes.len() > MAX_QUEUED_IMAGE_BYTES {
+                self.slow.borrow_mut().push(conn);
+                return;
+            }
         }
         self.send(conn, Frame::ImageData(reply));
     }

@@ -85,7 +85,7 @@ fn pump_until(live: &mut Live, done: impl Fn(&PaneTerm) -> bool) -> u64 {
             "timed out; screen:\n{}",
             live.term.capture(0)
         );
-        if let Ok(PaneEvent::Output { offset, bytes }) =
+        if let Ok(PaneEvent::Output { offset, bytes, .. }) =
             live.rx.recv_timeout(Duration::from_millis(50))
         {
             end = end.max(offset + bytes.len() as u64);
@@ -143,7 +143,7 @@ fn history_replay_does_not_answer_queries() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut seen = 0;
     while seen < history_end && Instant::now() < deadline {
-        if let Ok(PaneEvent::Output { offset, bytes }) =
+        if let Ok(PaneEvent::Output { offset, bytes, .. }) =
             second.rx.recv_timeout(Duration::from_millis(100))
         {
             let (replies, _) = second.term.feed(offset, &bytes);
@@ -189,7 +189,7 @@ fn dropping_paneio_leaves_the_shell_running() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         assert!(Instant::now() < deadline, "no new output after reconnect");
-        if let Ok(PaneEvent::Output { offset, bytes }) =
+        if let Ok(PaneEvent::Output { offset, bytes, .. }) =
             second.rx.recv_timeout(Duration::from_millis(100))
             && offset + bytes.len() as u64 > seen + 16
         {
@@ -222,4 +222,36 @@ fn new_pane_answers_queries_from_before_the_first_connect() {
     let mut resumed = PaneTerm::new_resumed(&info_with_history(3));
     let (replies, _) = resumed.feed(0, b"\x1b[c");
     assert!(replies.is_empty());
+}
+
+/// 没处理的输出到了上限就不再读；处理掉之后接着来，一个字节不少。
+#[cfg(unix)]
+#[test]
+fn unprocessed_output_is_bounded() {
+    let p = paths("backlog");
+    let total = 3_000_000;
+    let (_, live) = start(
+        &p,
+        sh(&format!(
+            "stty raw; head -c {total} /dev/zero | tr '\\0' x; sleep 30"
+        )),
+    );
+    std::thread::sleep(Duration::from_millis(700));
+    let size = |ev: &PaneEvent| match ev {
+        PaneEvent::Output { bytes, .. } => bytes.len(),
+        _ => 0,
+    };
+    let held: Vec<PaneEvent> = live.rx.try_iter().collect();
+    let mut got: usize = held.iter().map(size).sum();
+    assert!((1..=256 * 1024).contains(&got), "{got}");
+    drop(held);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while got < total {
+        assert!(Instant::now() < deadline, "{got}");
+        if let Ok(ev) = live.rx.recv_timeout(Duration::from_millis(50)) {
+            got += size(&ev);
+        }
+    }
+    assert_eq!(got, total);
+    cleanup(live);
 }

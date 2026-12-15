@@ -55,7 +55,7 @@ impl PaneImages {
 
 impl ImageHost for PaneImages {
     fn load(&mut self, request: &LoadRequest<'_>) -> Result<LoadedImage, ImageError> {
-        let image = match request.source {
+        let mut image = match request.source {
             ImageSource::Direct(data) => decode(request, data.to_vec())?,
             ImageSource::File {
                 path,
@@ -74,6 +74,8 @@ impl ImageHost for PaneImages {
                 })?
             }
         };
+        // 解压、读文件时是翻倍着长的：多占的还回去，配额才和真占的内存对得上。
+        image.data.shrink_to_fit();
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
         let loaded = LoadedImage {
             handle,
@@ -169,81 +171,127 @@ fn inflate(data: &[u8], limit: usize) -> Result<Vec<u8>, ImageError> {
 
 #[cfg(unix)]
 mod file {
-    use std::ffi::OsStr;
+    use std::ffi::{OsStr, OsString};
     use std::fs::File;
     use std::io::{Read, Seek, SeekFrom};
+    use std::os::fd::OwnedFd;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
 
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
     use term_core::graphics::MAX_IMAGE_BYTES;
 
-    /// 规范要求临时文件的完整路径里有这个字样才可以删。
+    /// 名字里有这个字样的临时文件才可以删（规范说的是路径里有；发临时文件的程序都放在文件名里）。
     const TEMP_MARK: &str = "tty-graphics-protocol";
+
+    /// 一个文件：打开着的目录与目录里的名字。从检查、读到删都相对同一个目录，
+    /// 中途把路径上的某一级换成符号链接也指不到别处去。
+    pub struct Located {
+        dir: OwnedFd,
+        /// `dir` 真正的路径（打开之后问系统的）。
+        dir_path: PathBuf,
+        name: OsString,
+    }
 
     /// 读程序指的那个文件。错误的文字只给日志看。
     pub fn read(path: &[u8], offset: u32, size: u32, temporary: bool) -> Result<Vec<u8>, String> {
+        locate(path)?.read(offset, size, temporary)
+    }
+
+    pub fn locate(path: &[u8]) -> Result<Located, String> {
         let path = Path::new(OsStr::from_bytes(path));
         if !path.is_absolute() {
             return Err("not an absolute path".into());
         }
         // 先跟完符号链接，再判断真正的那个文件。
         let real = path.canonicalize().map_err(|e| e.to_string())?;
-        let shm = real.starts_with("/dev/shm");
-        if !shm
-            && ["/proc", "/sys", "/dev"]
-                .iter()
-                .any(|d| real.starts_with(d))
+        let (Some(parent), Some(name)) = (real.parent(), real.file_name()) else {
+            return Err("not a file".into());
+        };
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let dir = rustix::fs::open(parent, flags, Mode::empty())
+            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        let dir_path = path_of(&dir).map_err(|e| e.to_string())?;
+        let found = Located {
+            dir,
+            dir_path,
+            name: name.to_owned(),
+        };
+        let at = found.dir_path.join(name);
+        if !at.starts_with("/dev/shm")
+            && ["/proc", "/sys", "/dev"].iter().any(|d| at.starts_with(d))
         {
-            return Err(format!("{}: sensitive location", real.display()));
+            return Err(format!("{}: sensitive location", at.display()));
         }
-        // 打开之前先看是不是普通文件（打开设备本身就可能有副作用）；打开之后再看一遍，
-        // 免得中间被换成管道之类：不跟符号链接、不阻塞。
-        let regular = |m: std::fs::Metadata| {
-            m.is_file()
-                .then_some(m.len())
-                .ok_or_else(|| format!("{}: not a regular file", real.display()))
-        };
-        regular(std::fs::symlink_metadata(&real).map_err(|e| e.to_string())?)?;
-        let mut f = File::options()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
-            .open(&real)
-            .map_err(|e| format!("{}: {e}", real.display()))?;
-        let len = regular(f.metadata().map_err(|e| e.to_string())?)?;
-        let left = len.checked_sub(u64::from(offset));
-        let want = match (left, u64::from(size)) {
-            (Some(left), 0) => left,
-            (Some(left), size) if size <= left => size,
-            _ => return Err(format!("{}: smaller than claimed", real.display())),
-        };
-        if want > MAX_IMAGE_BYTES as u64 {
-            return Err(format!("{}: {want} bytes is too large", real.display()));
-        }
-        f.seek(SeekFrom::Start(u64::from(offset)))
-            .map_err(|e| e.to_string())?;
-        let mut data = Vec::new();
-        f.take(want)
-            .read_to_end(&mut data)
-            .map_err(|e| e.to_string())?;
-        if data.len() as u64 != want {
-            return Err(format!("{}: truncated while reading", real.display()));
-        }
-        if temporary && may_delete(&real) {
-            let _ = std::fs::remove_file(&real);
-        }
-        Ok(data)
+        Ok(found)
     }
 
-    /// 只删系统临时目录下、名字对得上的：别的照读不误，但不删。
-    fn may_delete(real: &Path) -> bool {
-        let in_temp = ["/tmp", "/var/tmp", "/dev/shm"]
-            .iter()
-            .map(PathBuf::from)
-            .chain([std::env::temp_dir()])
-            .filter_map(|d| d.canonicalize().ok())
-            .any(|d| real.starts_with(d));
-        in_temp && real.to_string_lossy().contains(TEMP_MARK)
+    #[cfg(target_vendor = "apple")]
+    fn path_of(dir: &OwnedFd) -> std::io::Result<PathBuf> {
+        let path = rustix::fs::getpath(dir)?;
+        Ok(OsStr::from_bytes(path.as_bytes()).into())
+    }
+
+    #[cfg(not(target_vendor = "apple"))]
+    fn path_of(dir: &OwnedFd) -> std::io::Result<PathBuf> {
+        use std::os::fd::AsRawFd;
+        std::fs::read_link(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+    }
+
+    impl Located {
+        pub fn read(&self, offset: u32, size: u32, temporary: bool) -> Result<Vec<u8>, String> {
+            let shown = self.dir_path.join(&self.name);
+            let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", shown.display());
+            // 打开之前先看是不是普通文件（打开设备本身就可能有副作用）；打开之后再看一遍，
+            // 免得中间被换成管道之类：不跟符号链接、不阻塞。
+            let stat = rustix::fs::statat(&self.dir, &self.name, AtFlags::SYMLINK_NOFOLLOW)
+                .map_err(|e| fail(&e))?;
+            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                return Err(fail(&"not a regular file"));
+            }
+            let flags = OFlags::RDONLY
+                | OFlags::NOFOLLOW
+                | OFlags::NONBLOCK
+                | OFlags::NOCTTY
+                | OFlags::CLOEXEC;
+            let mut f: File = rustix::fs::openat(&self.dir, &self.name, flags, Mode::empty())
+                .map_err(|e| fail(&e))?
+                .into();
+            let meta = f.metadata().map_err(|e| fail(&e))?;
+            if !meta.is_file() {
+                return Err(fail(&"not a regular file"));
+            }
+            let want = match (meta.len().checked_sub(u64::from(offset)), u64::from(size)) {
+                (Some(left), 0) => left,
+                (Some(left), size) if size <= left => size,
+                _ => return Err(fail(&"smaller than claimed")),
+            };
+            if want > MAX_IMAGE_BYTES as u64 {
+                return Err(fail(&format_args!("{want} bytes is too large")));
+            }
+            f.seek(SeekFrom::Start(u64::from(offset)))
+                .map_err(|e| fail(&e))?;
+            let mut data = Vec::new();
+            f.take(want).read_to_end(&mut data).map_err(|e| fail(&e))?;
+            if data.len() as u64 != want {
+                return Err(fail(&"truncated while reading"));
+            }
+            if temporary && self.may_delete() {
+                let _ = rustix::fs::unlinkat(&self.dir, &self.name, AtFlags::empty());
+            }
+            Ok(data)
+        }
+
+        /// 只删系统临时目录下、名字对得上的：别的照读不误，但不删。
+        fn may_delete(&self) -> bool {
+            let in_temp = ["/tmp", "/var/tmp", "/dev/shm"]
+                .iter()
+                .map(PathBuf::from)
+                .chain([std::env::temp_dir()])
+                .filter_map(|d| d.canonicalize().ok())
+                .any(|d| self.dir_path.starts_with(d));
+            in_temp && self.name.to_string_lossy().contains(TEMP_MARK)
+        }
     }
 }
 
@@ -357,7 +405,7 @@ mod tests {
     fn files_follow_the_rules_and_fail_alike() {
         use std::os::unix::ffi::OsStrExt;
         let dir = std::env::temp_dir().join(format!("berth-img-{}", std::process::id()));
-        let marked = dir.join("tty-graphics-protocol");
+        let marked = dir.join("sub");
         std::fs::create_dir_all(&marked).unwrap();
         let write = |p: &std::path::Path| std::fs::write(p, b"xxabcdef").unwrap();
         let read = |p: &std::path::Path, offset, size, temporary| {
@@ -382,10 +430,22 @@ mod tests {
         assert_eq!(read(&link, 2, 0, false).unwrap(), b"abcdef");
         // 临时文件：名字对得上才删。
         assert!(read(&plain, 2, 0, true).is_ok() && plain.exists());
-        let temp = marked.join("a");
+        let temp = marked.join("tty-graphics-protocol-a");
         write(&temp);
         assert!(read(&temp, 2, 0, false).is_ok() && temp.exists());
         assert!(read(&temp, 2, 0, true).is_ok() && !temp.exists());
+        // 找到文件之后目录被换成指向别处的符号链接：读的、删的仍是原来那个，别处的同名文件没事。
+        write(&temp);
+        let victim = dir.join("victim");
+        std::fs::create_dir_all(&victim).unwrap();
+        let precious = victim.join("tty-graphics-protocol-a");
+        std::fs::write(&precious, b"precious").unwrap();
+        let found = file::locate(temp.as_os_str().as_bytes()).unwrap();
+        let moved = dir.join("moved");
+        std::fs::rename(&marked, &moved).unwrap();
+        std::os::unix::fs::symlink(&victim, &marked).unwrap();
+        assert_eq!(found.read(0, 0, true).unwrap(), b"xxabcdef");
+        assert!(precious.exists() && !moved.join("tty-graphics-protocol-a").exists());
         // 各种失败都是同一个错误：不存在、目录、管道、设备、相对路径、比说的小、内容不是图。
         let fifo = dir.join("fifo");
         let c = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();

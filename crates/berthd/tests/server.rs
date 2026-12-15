@@ -513,8 +513,61 @@ fn images_are_claimed_only_while_a_capable_client_is_connected() {
     assert!(answer(&mut c, &hidden, 1).contains("OK"));
     // 断开：不再支持。
     drop(w);
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(!answer(&mut c, &id, 4).contains("OK"));
+    // daemon 要过一会儿才知道断开了：多问几遍。
+    let gone = (4..40).any(|n| {
+        std::thread::sleep(Duration::from_millis(50));
+        !answer(&mut c, &id, n).contains("OK")
+    });
+    assert!(gone);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_client_that_asks_for_images_without_reading_is_dropped() {
+    use std::io::Write;
+    let d = start_in_process("img4");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    // 1024×1024 的 RGBA，4 MiB：一次取 1 MiB。
+    let script = r#"
+use MIME::Base64; my $d = encode_base64("\0" x (4 << 20), ''); my $first = 1;
+while (length $d) {
+  my $p = substr($d, 0, 4096, ''); my $m = length($d) ? 1 : 0;
+  print $first ? "\e_Ga=T,f=32,s=1024,v=1024,i=7,m=$m;$p\e\\" : "\e_Gm=$m;$p\e\\"; $first = 0;
+}
+my $r = ''; while ($r !~ /\\/) { sysread(STDIN, my $b, 100) or last; $r .= $b; }
+$r =~ s/\e/^/g; print "\r\n$r end\n";
+"#;
+    let argv = perl_on_key(&d, script);
+    let id = new_pane(&mut c, argv);
+    wait_capture(&mut c, &id, "ready");
+    let w = Window::open(&d, &id);
+    assert!(answer(&mut c, &id, 1).contains("OK"));
+    let handle = w.next(|f| match f {
+        Frame::ScreenDelta(d) => d.images?.placements.first().map(|p| p.handle),
+        Frame::ScreenSnapshot(s) => s.images?.placements.first().map(|p| p.handle),
+        _ => None,
+    });
+    // 另一条连接：握手之后只发取图请求，什么也不读。很快被断开（写失败）。
+    let mut raw =
+        std::os::unix::net::UnixStream::connect(d.paths.daemon_socket().unwrap()).unwrap();
+    let hello = Frame::Hello(Hello {
+        proto_major: term_proto::msg::PROTO_MAJOR,
+        ..Default::default()
+    });
+    raw.write_all(&hello.encode().unwrap()).unwrap();
+    let fetch = Frame::ImageFetch(ImageFetch {
+        pane: id.clone(),
+        handle,
+        offset: 0,
+    });
+    let fetch = fetch.encode().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while raw.write_all(&fetch).is_ok() {
+        assert!(std::time::Instant::now() < deadline, "never dropped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // 一块一块读的那个不受影响。
+    assert_eq!(w.fetch(&id, handle, 3 << 20).bytes.len(), 1 << 20);
 }
 
 #[cfg(unix)]

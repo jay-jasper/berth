@@ -294,9 +294,11 @@ impl Graphics {
             return self.feature_query(&command);
         }
         let bare = command.is_bare();
+        // 又是一个 PNG 的开头：上一次传了一块就被打断，现在从头来。别的格式分不出来。
+        let new_png = command.num(b'f') == 100 && payload.starts_with(b"iVBORw0KGgo");
         if let Some(mut loading) = self
             .loading
-            .take_if(|l| bare || (!l.bare && command.continues(&l.start)))
+            .take_if(|l| bare || (!l.bare && !new_png && command.continues(&l.start)))
         {
             loading.bare |= bare;
             return self.chunk(loading, &command, payload, ctx);
@@ -398,7 +400,7 @@ impl Graphics {
             return Outcome::ok(&start, id);
         }
         let bytes = loaded.bytes.saturating_add(OVERHEAD);
-        if bytes > self.quota / 4 {
+        if loaded.bytes > self.quota / 4 {
             free(self);
             return Outcome::failed(&start, id, E_SPACE);
         }
