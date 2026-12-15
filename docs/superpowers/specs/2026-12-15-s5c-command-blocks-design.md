@@ -1,7 +1,7 @@
 # S5c：命令块与查找 设计
 
 - 日期：2026-12-15
-- 状态：已批准（2026-12-15，第 9 节三项都按建议）
+- 状态：已完成（2026-12-15；第 9 节三项都按建议）。真机验收未做：`docs/spike-report.md` 第 51–57 项
 - 上游：[S5 规格](2026-12-15-s5-daily-terminal-design.md) 第 2 节；[ADR-0015](../../decisions/ADR-0015-command-blocks-row-marks.md)；[docs/02](../../02-protocols.md) 第 1 节；[docs/09](../../09-ui-blocks.md) 第 2 节。
 - 顺序：S5a（已完成）→ **S5c** → S5d → S5b。S5b 要 Windows / Linux 真机，暂时没有（负责人，2026-12-15），所以往后放。
 
