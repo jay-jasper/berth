@@ -857,3 +857,74 @@ fn programs_write_the_clipboard_only_by_the_rules() {
     r.handle(Event::WindowBlurred(W));
     assert!(!wrote(&ask(&mut r, "p")));
 }
+
+/// 程序想让用户看不到真实地址的几种办法。
+#[test]
+fn the_real_address_cannot_be_hidden() {
+    let link = |uri: &str| format!("\x1b]8;;{uri}\x1b\\here\x1b]8;;\x1b\\");
+    // 主机名画不全：看着像另一个网站。
+    let mut r = Rig::new(40, 4, 1 << 20);
+    let fake = format!("https://accounts.google.com.{}.evil.com/", "a".repeat(40));
+    r.write(&link(&fake));
+    hover(&mut r, Some((0, 1)));
+    assert!(!r.model.link_is_readable(W));
+    r.write(&format!(
+        "\x1b[H{}",
+        link(&format!("https://a.com/{}", "b".repeat(90)))
+    ));
+    assert!(r.model.link_is_readable(W));
+    // 「有新输出」与写剪贴板的提示让位。
+    r.write(&numbered(0..20));
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    r.write(&numbered(20..22));
+    hover(&mut r, Some((0, 1)));
+    assert!(r.lines()[3].starts_with("https://a.com/bbb") && !r.lines()[3].contains("新输出"));
+    r.scroll(ScrollBy::Bottom);
+    r.write(&format!(
+        "\x1b[4;1H{}",
+        link("https://google.com.evil.example/x")
+    ));
+    hover(&mut r, Some((3, 1)));
+    r.handle(Event::ProgramClipboard(term_proto::msg::ClipboardWrite {
+        pane: "p".into(),
+        text: "x".into(),
+        primary: false,
+    }));
+    assert!(r.lines()[0].starts_with("https://google.com.evil.example/x"));
+    // 前景、背景改成同色：提示的颜色是写死的。
+    let grid = r.model.screen(W).unwrap();
+    let cell = grid.cell(0, 0);
+    assert!(matches!(
+        (cell.fg(), cell.bg()),
+        (term_core::Color::Rgb(..), term_core::Color::Rgb(..))
+    ));
+    assert_ne!(cell.fg(), cell.bg());
+}
+
+/// 显示地址的那一行不画图片：不然可以拿一张图盖住它。
+#[test]
+fn images_do_not_cover_the_address() {
+    use term_core::graphics::{ImageError, ImageHost, LoadRequest, LoadedImage};
+    struct Host;
+    impl ImageHost for Host {
+        fn load(&mut self, r: &LoadRequest<'_>) -> Result<LoadedImage, ImageError> {
+            Ok(LoadedImage {
+                handle: 5,
+                width: r.width,
+                height: r.height,
+                bytes: 1,
+            })
+        }
+        fn free(&mut self, _: u64) {}
+    }
+    let mut r = Rig::new(40, 4, 1 << 20);
+    r.term.set_cell_pixels(10, 20);
+    r.term.set_image_host(Some(Box::new(Host)), 1 << 20);
+    r.write("https://a.com\x1b[2;1H\x1b_Ga=T,s=10,v=60,f=24,C=1;\x1b\\");
+    assert_eq!(r.model.screen_images(W).len(), 1);
+    hover(&mut r, Some((0, 1)));
+    assert!(r.model.screen_images(W).is_empty());
+    hover(&mut r, None);
+    assert_eq!(r.model.screen_images(W).len(), 1);
+}

@@ -16,7 +16,7 @@ use term_proto::msg::{
     delta_op, pane_input, state_op,
 };
 
-use crate::links::{Hit, link_at, shown};
+use crate::links::{Hit, link_at, origin_len, shown};
 use crate::mirror::{Applied, ScreenMirror};
 use crate::selection::{Selection, Unit};
 
@@ -397,11 +397,21 @@ pub struct AppModel {
     worktrees: Vec<WorktreeState>,
 }
 
-/// 画面边上一句话的各格（反显、加粗）。
+/// 显示链接地址的那一行：底行；鼠标就在底行时是顶行，别盖住链接。
+fn link_row(win: &Window, rows: u16) -> u16 {
+    let last = rows - 1;
+    if win.hover.is_some_and(|(y, _)| y == last) {
+        0
+    } else {
+        last
+    }
+}
+
+/// 画面边上一句话的各格。颜色是写死的：程序能改默认的前景与背景，改成同色就把提示藏起来了。
 fn label_cells(text: &str) -> Vec<RenderCell> {
     let cell = |text: &str, width| {
-        let (fg, bg) = (Color::Default, Color::Default);
-        RenderCell::new(text, fg, bg, true, true, width)
+        let (fg, bg) = (Color::Rgb(0x1e, 0x1e, 0x1e), Color::Rgb(0xd8, 0xd8, 0xd8));
+        RenderCell::new(text, fg, bg, true, false, width)
     };
     let mut out = Vec::new();
     for c in text.chars() {
@@ -416,15 +426,11 @@ fn label_cells(text: &str) -> Vec<RenderCell> {
     out
 }
 
-/// 把一句话画在第 `y` 行的左边或右边。左边的放不下就截断、末尾加「…」（网址要紧的是开头）；
-/// 右边的放不下就不画。盖住了半个宽字符的，另一半换成空白。
+/// 把一句话画在第 `y` 行的左边或右边。放不下就截断、末尾加「…」。盖住了半个宽字符的，另一半换成空白。
 fn put_label(grid: &mut RenderGrid, y: u16, right: bool, text: &str) {
     let mut label = label_cells(text);
     let cols = usize::from(grid.cols);
     if label.len() > cols {
-        if right {
-            return;
-        }
         label.truncate(cols - 1);
         if label.last().map(RenderCell::width) == Some(CellWidth::WideHead) {
             label.pop();
@@ -518,22 +524,17 @@ impl AppModel {
             Some(top) => mirror.view(top)?,
             None => mirror.grid()?.clone(),
         };
-        let last = grid.rows - 1;
-        if let Some(link) = &win.link {
-            // 真正要打开的地址：程序可以让链接的文字写着另一个。像浏览器那样画在左下角；
-            // 鼠标就在底行时画到顶行去，别盖住链接。
-            let y = if win.hover.is_some_and(|(y, _)| y == last) {
-                0
-            } else {
-                last
-            };
-            put_label(&mut grid, y, false, &shown(&link.uri));
-        }
         if win.behind {
+            let last = grid.rows - 1;
             put_label(&mut grid, last, true, NEW_OUTPUT);
         }
         if let Some((_, text)) = &win.toast {
             put_label(&mut grid, 0, true, text);
+        }
+        // 最后画：真正要打开的地址不能被别的提示盖住。
+        if let Some(link) = &win.link {
+            let y = link_row(win, grid.rows);
+            put_label(&mut grid, y, false, &shown(&link.uri));
         }
         Some(grid)
     }
@@ -543,10 +544,19 @@ impl AppModel {
         let (Some(win), Some(mirror)) = (self.windows.get(&w), self.mirror(w)) else {
             return Vec::new();
         };
-        match win.top {
+        let mut images = match win.top {
             Some(top) => mirror.view_images(top),
             None => mirror.images().to_vec(),
+        };
+        // 显示地址的那一行不画图片：程序可以拿一张图盖上去，冒充另一个地址。
+        if let (Some(_), Some(grid)) = (&win.link, mirror.grid()) {
+            let y = f64::from(link_row(win, grid.rows));
+            images.retain(|p| {
+                let top = f64::from(p.row) + f64::from(p.y);
+                top >= y + 1.0 || top + f64::from(p.height) <= y
+            });
         }
+        images
     }
 
     /// 在翻看历史（不是跟着底部）。
@@ -599,6 +609,16 @@ impl AppModel {
         if self.scrolled(w) {
             self.scroll(w, ScrollBy::Bottom, fx);
         }
+    }
+
+    /// 那个链接的协议与主机名在画面上画得全吗？画不全的不能直接打开：用户看到的可能只是仿冒的开头。
+    pub fn link_is_readable(&self, w: WindowId) -> bool {
+        let cols = self.mirror(w).and_then(|m| m.grid()).map(|g| g.cols);
+        self.link(w).zip(cols).is_some_and(|(uri, cols)| {
+            // 放不下时最后一格是「…」。
+            let room = usize::from(cols);
+            shown(uri).len() <= room || origin_len(uri) < room
+        })
     }
 
     /// 鼠标底下的链接要打开的地址。

@@ -61,7 +61,15 @@ pub fn form(ask: &Ask) -> Form {
     }
 }
 
-/// 前几行。控制字符显示成「·」。
+/// 看不见、或者会打乱显示顺序的字符：控制字符、零宽字符、双向文字的控制符。
+fn hidden(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(c, '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}')
+}
+
+/// 前几行。看不见的字符显示成「·」。
 fn preview(text: &str) -> Vec<Item> {
     let mut items = Vec::new();
     let count = text.lines().count();
@@ -69,10 +77,11 @@ fn preview(text: &str) -> Vec<Item> {
         let mut shown: String = line
             .chars()
             .take(WIDTH)
-            .map(|c| if c.is_control() && c != '\t' { '·' } else { c })
+            .map(|c| if hidden(c) { '·' } else { c })
             .collect();
-        if line.chars().nth(WIDTH).is_some() {
-            shown.push('…');
+        let more = line.chars().count().saturating_sub(WIDTH);
+        if more > 0 {
+            shown.push_str(&format!("…（后面还有 {more} 个字）"));
         }
         items.push(Item::Text(shown));
     }
@@ -91,14 +100,14 @@ mod tests {
         let long = "x".repeat(100);
         let f = form(&Ask::Paste {
             pane: "p".into(),
-            text: format!("ls\x1b[A\n{long}\n3\n4\n5\n6\n7\n"),
+            text: format!("ls\x1b[A\u{202E}\n{long}\n3\n4\n5\n6\n7\n"),
         });
         assert_eq!(f.title, "粘贴 7 行？");
-        assert!(f.items.contains(&Item::Text("ls·[A".into())));
-        assert!(
-            f.items
-                .contains(&Item::Text(format!("{}…", "x".repeat(60))))
-        );
+        assert!(f.items.contains(&Item::Text("ls·[A·".into())));
+        assert!(f.items.contains(&Item::Text(format!(
+            "{}…（后面还有 40 个字）",
+            "x".repeat(60)
+        ))));
         assert!(f.items.contains(&Item::Muted("……还有 2 行".into())));
         assert!(!f.items.contains(&Item::Text("6".into())));
     }

@@ -335,6 +335,21 @@ fn deliver_mouse(
     with_handler(widget, |h| h.mouse(&ev));
 }
 
+/// 按下、松开了 Ctrl：鼠标没动，也让它底下的链接亮起来、暗下去。`state` 是这个键生效之后的状态
+///（事件自己带的是之前的）。
+fn control_changed(widget: &CanvasWidget, keyval: gdk::Key, state: gdk::ModifierType) {
+    if !matches!(keyval, gdk::Key::Control_L | gdk::Key::Control_R) {
+        return;
+    }
+    let at = state_of(widget).and_then(|st| {
+        let shared = st.shared.borrow();
+        shared.held.is_none().then_some(shared.pointer)
+    });
+    if let Some(at) = at {
+        deliver_mouse(widget, MouseKind::Move, None, at, state);
+    }
+}
+
 /// GDK 的键号：1 左、2 中、3 右；其余不认。
 fn button_of(n: u32) -> Option<MouseButton> {
     match n {
@@ -565,6 +580,7 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
     let weak = widget.downgrade();
     keys.connect_key_pressed(move |ctrl, keyval, keycode, state| match weak.upgrade() {
         Some(w) => {
+            control_changed(&w, keyval, state | gdk::ModifierType::CONTROL_MASK);
             let layout = ctrl
                 .current_event()
                 .and_then(|e| e.downcast::<gdk::KeyEvent>().ok())
@@ -583,6 +599,7 @@ pub fn new_canvas(gpu: Rc<GpuContext>) -> Result<Box<dyn CanvasHost>, GpuError> 
                 .map_or(0, |e| e.layout());
             let base = base_keyval(&w, keyval, keycode, layout);
             key_released(&w, keyval, base, state);
+            control_changed(&w, keyval, state - gdk::ModifierType::CONTROL_MASK);
         }
     });
     widget.add_controller(keys);
@@ -677,7 +694,9 @@ impl CanvasHost for LinuxCanvas {
 
     /// 打开它所在的目录（不同的文件管理器选中文件的办法不一样）。
     fn reveal(&self, path: &str) {
-        if let Some(dir) = std::path::Path::new(path).parent() {
+        // 父路径得真的是目录：`x.jar/y` 的「父目录」是个文件，交出去就成了打开它。
+        let dir = std::path::Path::new(path).parent();
+        if let Some(dir) = dir.filter(|d| d.is_dir()) {
             launch(&gtk::gio::File::for_path(dir).uri());
         }
     }
