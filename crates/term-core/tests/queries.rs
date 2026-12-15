@@ -122,8 +122,9 @@ fn checksum_of_an_empty_or_inverted_rectangle_is_zero() {
     // 上 > 下、左 > 右：没有格子。
     assert_eq!(ask(&mut t, "\x1b[1;1;3;1;2;4*y"), "\x1bP1!~0000\x1b\\");
     assert_eq!(ask(&mut t, "\x1b[1;1;1;3;3;2*y"), "\x1bP1!~0000\x1b\\");
-    // 整个在屏幕外。
-    assert_eq!(ask(&mut t, "\x1b[1;1;10;10;12;12*y"), "\x1bP1!~0000\x1b\\");
+    // 整个在屏幕外：坐标一个个夹回屏幕（xterm 的 xtermParseRect；esctest2 的
+    // DECFRA_outsideMarginsInOriginMode 靠这一条），落在右下角那一格上——一个空格。
+    assert_eq!(ask(&mut t, "\x1b[1;1;10;10;12;12*y"), "\x1bP1!~0020\x1b\\");
 }
 
 #[test]
