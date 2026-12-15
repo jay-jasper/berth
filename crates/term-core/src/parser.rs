@@ -9,8 +9,12 @@ pub const MAX_OSC: usize = 4096;
 pub const MAX_OSC_CLIPBOARD: usize = 137 * 1024;
 /// DCS 的数据（不含头与 ST）。S4a 里的 DCS（DECRQSS、XTGETTCAP）都很短。
 pub const MAX_DCS: usize = 4096;
-/// APC 的数据。S4c 的终端图片会放宽它。
+/// APC 的数据；终端图片的命令（以 `G` 开头）另有上限。
 pub const MAX_APC: usize = 4096;
+/// 一条图片命令。规范要客户端按 4096 字节分块，但不分块的脚本很常见。
+pub const MAX_APC_GRAPHICS: usize = 1024 * 1024;
+/// 字符串的缓冲用完之后最多留这么大：收过一张大图的 pane 不一直占着 1 MiB。
+const KEEP_STRING: usize = 64 * 1024;
 
 /// CSI 参数：扁平存储，位掩码标记「与前一个值同组」的子参数。
 /// 空参数记为 0；超过 `MAX_PARAMS` 的值丢弃并置 `overflowed`。
@@ -113,6 +117,8 @@ pub trait Perform {
     );
     /// 一条完整的 APC 的数据（不含 ST）；超过 `MAX_APC` 的不会到这里。
     fn apc_dispatch(&mut self, data: &[u8]);
+    /// 一条图片命令超过了上限、整条丢了：正在拼的图缺了一块，拼不成了。
+    fn graphics_overflow(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,10 +276,16 @@ impl Parser {
         }
     }
 
-    /// 还没走完的序列的字节；超过上限时为空。
+    /// 还没走完的序列的字节。太长、没全记下来的：只给开头的两个字节，让接着来的数据在外层终端里
+    /// 仍然被当成一个字符串吞掉（不给的话整张图的 base64 会当文字打出来）。图片命令（APC）换成 SOS，
+    /// 免得外层把半截数据当成一条命令。
     pub fn in_flight(&self) -> &[u8] {
         if self.in_flight_overflow {
-            &[]
+            match self.in_flight.get(..2) {
+                Some(b"\x1b_") => b"\x1bX",
+                Some(intro) => intro,
+                None => &[],
+            }
         } else {
             &self.in_flight
         }
@@ -516,6 +528,11 @@ impl Parser {
                 ),
                 _ => {}
             }
+        } else if self.state == State::ApcString && self.string.starts_with(b"G") {
+            p.graphics_overflow();
+        }
+        if self.string.capacity() > KEEP_STRING {
+            self.string = Vec::new();
         }
         self.state = State::Ground;
     }
@@ -536,6 +553,7 @@ impl Parser {
             State::OscString if self.string.starts_with(b"52;") => MAX_OSC_CLIPBOARD,
             State::OscString => MAX_OSC,
             State::DcsPassthrough => MAX_DCS,
+            State::ApcString if self.string.starts_with(b"G") => MAX_APC_GRAPHICS,
             State::ApcString => MAX_APC,
             // 不收数据的字符串。
             _ => 0,

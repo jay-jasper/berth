@@ -47,36 +47,6 @@ fn percent_decode(text: &str) -> Option<String> {
 /// 剪贴板内容解码之后的上限。
 const MAX_CLIPBOARD: usize = 100 * 1024;
 
-/// base64（标准字母表；末尾的 `=` 可有可无）。有别的字符、长度不对：`None`。
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let digits = text.trim_end_matches('=');
-    if text.len() - digits.len() > 2 || digits.len() % 4 == 1 {
-        return None;
-    }
-    let value = |b: u8| -> Option<u32> {
-        Some(u32::from(match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        }))
-    };
-    let mut out = Vec::with_capacity(digits.len() / 4 * 3 + 2);
-    for chunk in digits.as_bytes().chunks(4) {
-        let mut n = 0u32;
-        for &b in chunk {
-            n = n << 6 | value(b)?;
-        }
-        // 不足四个字符的一组：补齐位数，只取完整的字节。
-        n <<= 6 * (4 - chunk.len());
-        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-        out.extend_from_slice(&bytes[..chunk.len() - 1]);
-    }
-    Some(out)
-}
-
 /// OSC 52 的内容 `选哪个 ; base64` → (写哪一个, 解码后的字节)。读请求（`?`）、解不出来的、太长的：`None`。
 fn parse_clipboard(text: &str) -> Option<(ClipboardSelection, Vec<u8>)> {
     let (which, encoded) = text.split_once(';')?;
@@ -92,7 +62,7 @@ fn parse_clipboard(text: &str) -> Option<(ClipboardSelection, Vec<u8>)> {
             _ => None,
         })
         .unwrap_or(ClipboardSelection::Clipboard);
-    let data = base64(encoded)?;
+    let data = crate::base64::decode(encoded.as_bytes())?;
     (data.len() <= MAX_CLIPBOARD).then_some((selection, data))
 }
 
