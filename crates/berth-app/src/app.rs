@@ -103,10 +103,12 @@ struct CanvasState {
     /// 上一次发出去的鼠标移动：(列, 行, 按着的键)。没换格子的移动不重发。
     last_move: Option<(u32, u32, u32)>,
     /// 现在按着的那次鼠标按下归窗口自己（按下时按着 Shift）：它的拖动与松开也不发给程序。
-    mouse_local: bool,
+    mouse_local: Vec<MouseButton>,
     clicks: Clicks,
     /// 正在拖选区时最后的位置：(行, 格, 缝)。拖出画面停着不动时按它继续滚。
     drag: Option<(i32, u16, u16)>,
+    /// 自动滚动的下一次已经排好了：同时只有一条。
+    drag_timer: bool,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -126,9 +128,10 @@ impl CanvasState {
             grid_size: None,
             cell: (0, 0),
             last_move: None,
-            mouse_local: false,
+            mouse_local: Vec::new(),
             clicks: Clicks::default(),
             drag: None,
+            drag_timer: false,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -618,7 +621,8 @@ impl App {
 
     /// 拖选区拖到了画面外面：只要还按着、还在外面，就隔一会儿接着滚。
     fn keep_dragging(self: &Rc<App>, w: WindowId) {
-        let at = self.canvases.borrow().get(&w).and_then(|c| {
+        let at = self.canvases.borrow_mut().get_mut(&w).and_then(|c| {
+            c.drag_timer = false;
             let rows = i32::from(c.grid_size?.1);
             c.drag.filter(|(y, ..)| *y < 0 || *y >= rows)
         });
@@ -634,6 +638,10 @@ impl App {
     }
 
     fn drag_later(&self, w: WindowId) {
+        match self.canvases.borrow_mut().get_mut(&w) {
+            Some(c) if !c.drag_timer => c.drag_timer = true,
+            _ => return,
+        }
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(50));
             post_ui(Box::new(move || with_app(|a| a.keep_dragging(w))));
@@ -1025,8 +1033,27 @@ impl CanvasInput {
     }
 }
 
+impl CanvasInput {
+    fn asking_paste(&self) -> bool {
+        let mut asking = false;
+        with_app(|a| asking = a.paste_ask.borrow().contains_key(&self.w));
+        asking
+    }
+}
+
 impl InputHandler for CanvasInput {
     fn key(&mut self, key: &KeyInput) -> bool {
+        // 粘贴确认开着：键盘还在画布上，但这时按的键不能落到底下的程序里。Esc 取消，别的都吞掉。
+        if self.asking_paste() {
+            if key.code == KeyCode::Escape && !key.release {
+                let w = self.w;
+                with_app(|a| {
+                    a.paste_ask.borrow_mut().remove(&w);
+                    a.update_sidebar();
+                });
+            }
+            return false;
+        }
         // 备用屏没有历史可翻：这几个键照样给程序。
         if let Some(by) = scroll_key(key) {
             let mut taken = false;
@@ -1068,6 +1095,9 @@ impl InputHandler for CanvasInput {
                     return;
                 };
                 let local = mouse_is_local(&mut c.mouse_local, ev, wanted);
+                if ev.button == Some(MouseButton::Left) && ev.kind != MouseKind::Move {
+                    c.drag = None;
+                }
                 let wheel = wheel_step(ev);
                 if local && wheel.is_none() {
                     let Some(grid) = c.grid_size else { return };
@@ -1091,12 +1121,14 @@ impl InputHandler for CanvasInput {
                         _ => return,
                     };
                     let was = c.drag;
-                    c.drag = (what == Pointer::Drag).then_some(at);
+                    if what == Pointer::Drag {
+                        c.drag = Some(at);
+                    }
                     if what == Pointer::Drag && was == c.drag {
                         return;
                     }
                     let out = |at: (i32, u16, u16)| at.0 < 0 || at.0 >= i32::from(grid.1);
-                    outside = c.drag.is_some_and(out) && !was.is_some_and(out);
+                    outside = c.drag.is_some_and(out);
                     Event::Pointer {
                         window: w,
                         what,
@@ -1149,6 +1181,9 @@ impl InputHandler for CanvasInput {
 
     fn text(&mut self, text: &str) -> bool {
         let w = self.w;
+        if self.asking_paste() {
+            return false;
+        }
         CanvasInput::pressed(w);
         let text = text.to_owned();
         with_app(|a| {

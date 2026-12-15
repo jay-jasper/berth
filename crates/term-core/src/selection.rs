@@ -2,6 +2,7 @@
 
 use crate::engine::RenderCell;
 use crate::grid::CellWidth;
+use crate::history::RowMeta;
 
 /// 一块选区：从 (行, 缝) 到 (行, 缝)。行是绝对行号（见 `history::HistoryRange`，屏幕第一行是 `end`），
 /// 缝 `n` 在第 `n` 格的左边。`start` 不在 `end` 后面；矩形选区两个缝是左右两边。
@@ -54,6 +55,7 @@ fn blank(c: &RenderCell) -> bool {
 #[derive(Debug)]
 pub(crate) struct Builder {
     span: Span,
+    cols: u16,
     max: usize,
     out: String,
     /// 上一行折到这一行：直接接上。
@@ -63,9 +65,10 @@ pub(crate) struct Builder {
 }
 
 impl Builder {
-    pub fn new(span: Span, max: usize) -> Builder {
+    pub fn new(span: Span, cols: u16, max: usize) -> Builder {
         Builder {
             span,
+            cols,
             max,
             out: String::new(),
             joined: false,
@@ -74,20 +77,26 @@ impl Builder {
         }
     }
 
-    /// 接上第 `row` 行；放不下了返回 false。`next_wide`：下一行以宽字符开头。
-    pub fn row(&mut self, row: u64, cells: &[RenderCell], wrapped: bool, next_wide: bool) -> bool {
-        let range = snap(cells, self.span.columns(row, cells.len() as u16));
-        let picked = &cells[range.clone()];
-        let flows = wrapped && !self.span.block && row < self.span.end.0;
-        // 行尾的空白是没写过的，不是内容。范围停在行中间、后面还有字时，选到的空格是内容。
-        let keep = if flows {
-            let hole = next_wide && picked.last().is_some_and(blank);
-            picked.len() - usize::from(hole)
-        } else if self.span.block || cells[range.end..].iter().all(blank) {
-            picked.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1)
-        } else {
-            picked.len()
-        };
+    /// 接上第 `row` 行；放不下了返回 false。`cells` 可以比屏幕窄：没给的是行尾的空白。
+    pub fn row(&mut self, row: u64, cells: &[RenderCell], meta: RowMeta) -> bool {
+        let columns = self.span.columns(row, self.cols);
+        let end = columns.end;
+        let range = snap(cells, columns.clone());
+        let picked = cells.get(range.clone()).unwrap_or(&[]);
+        let flows = meta.wrapped && !self.span.block && row < self.span.end.0;
+        // 行尾的空白是没写过的，不是内容。范围停在行中间、后面还有字时，选到的空格是内容；
+        // 折到下一行的行，写满了的空格也是内容，只有为宽字符空出来的那一格不是。
+        let (mut keep, mut pad) = (picked.len(), 0);
+        if flows {
+            pad = end.saturating_sub(cells.len().max(columns.start));
+            if meta.hole && pad > 0 {
+                pad -= 1;
+            } else if meta.hole && picked.last().is_some_and(blank) {
+                keep -= 1;
+            }
+        } else if self.span.block || cells.iter().skip(range.end).all(blank) {
+            keep = picked.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
+        }
         if self.started && !self.joined {
             self.out.push('\n');
         }
@@ -98,6 +107,7 @@ impl Builder {
                 text => self.out.push_str(text),
             }
         }
+        self.out.extend(std::iter::repeat_n(' ', pad));
         (self.started, self.joined) = (true, flows);
         if self.out.len() > self.max {
             let mut at = self.max;

@@ -500,6 +500,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 history: Some(history_range()),
                 alternate_scroll: true,
                 bracketed_paste: true,
+                changed_history: vec![1998, 1999],
             }),
         ),
         // S4c 计划 2：取图片的字节。

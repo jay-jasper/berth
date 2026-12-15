@@ -76,6 +76,8 @@ impl RowMarks {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RowMeta {
     pub wrapped: bool,
+    /// 折行是因为最后一格放不下一个宽字符：那一格空着，不是内容。
+    pub hole: bool,
     pub marks: RowMarks,
 }
 
@@ -357,6 +359,17 @@ impl History {
         let chunk = &self.chunks[i];
         let row = at - chunk.first;
         (row < chunk.rows.len()).then(|| chunk.expand(row, cols))
+    }
+
+    /// 第 `index` 行存着的那些格（行尾的空白没有存，所以可能比屏幕窄；最多 `cols` 格）。
+    /// 拼选区的文本用：不为每一行展开一整行的空白。
+    pub fn stored_row(&self, index: usize, cols: u16) -> Option<(Vec<FullCell>, RowMeta)> {
+        let at = self.chunks.front()?.first + index;
+        let i = self.chunks.partition_point(|c| c.first <= at) - 1;
+        let chunk = &self.chunks[i];
+        let row = at - chunk.first;
+        let used = chunk.rows.get(row)?.used;
+        Some(chunk.expand(row, used.min(cols)))
     }
 
     /// 历史里用到的超链接编号（回收时要知道哪些还有人用）。

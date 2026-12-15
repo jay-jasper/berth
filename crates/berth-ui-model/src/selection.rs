@@ -59,6 +59,10 @@ impl Selection {
         }
     }
 
+    pub fn is_block(&self) -> bool {
+        self.block
+    }
+
     pub fn drag(&mut self, lines: Lines<'_>, row: u64, cell: u16, edge: u16) {
         self.head = expand(lines, row, cell, edge, self.unit);
     }
@@ -134,8 +138,12 @@ fn word(lines: Lines<'_>, row: u64, cell: u16) -> Range<Point> {
         // 到了行首：上一行是折过来的就接着找。
         let before = start.0.checked_sub(1).and_then(|r| Some((r, lines(r)?)));
         match before {
-            Some((r, (cells, true))) if start.1 == 0 && same(cells, cells.len() - 1) => {
-                start = (r, cells.len());
+            Some((r, (above, true))) if start.1 == 0 => {
+                let len = above.len() - hole(above, cells);
+                if len == 0 || !same(above, len - 1) {
+                    break;
+                }
+                start = (r, len);
             }
             _ => break,
         }
@@ -148,13 +156,22 @@ fn word(lines: Lines<'_>, row: u64, cell: u16) -> Range<Point> {
             .find(|x| !same(cells, *x))
             .unwrap_or(cells.len());
         match lines(end.0 + 1) {
-            Some((next, _)) if wrapped && end.1 == cells.len() && same(next, 0) => {
+            Some((next, _))
+                if wrapped && end.1 >= cells.len() - hole(cells, next) && same(next, 0) =>
+            {
                 end = (end.0 + 1, 0);
             }
             _ => break,
         }
     }
     (start.0, start.1 as u16)..(end.0, end.1 as u16)
+}
+
+/// 折行处最后一格是不是为下一行开头的宽字符空出来的（是的话 1）。
+fn hole(cells: &[RenderCell], next: &[RenderCell]) -> usize {
+    let wide = next.first().map(RenderCell::width) == Some(CellWidth::WideHead);
+    let blank = cells.len() > 1 && class(cells, cells.len() - 1) == Class::Blank;
+    usize::from(wide && blank)
 }
 
 fn line(lines: Lines<'_>, row: u64) -> Range<Point> {
@@ -206,6 +223,9 @@ mod tests {
         // 折成三行的网址，从中间点。
         let url = "see https://example.com/some/long/path ok";
         assert_eq!(pick(15, url, 1, 3, Unit::Word), (0, 4)..(2, 8));
+        // 折行处为宽字符空出来的一格不打断词。
+        assert_eq!(pick(5, "中文汉字词语", 0, 1, Unit::Word), (0, 0)..(2, 4));
+        assert_eq!(pick(5, "中文汉字词语", 2, 1, Unit::Word), (0, 0)..(2, 4));
         // 真的换行不接。
         assert_eq!(pick(3, "abc\r\ndef", 0, 1, Unit::Word), (0, 0)..(0, 3));
     }

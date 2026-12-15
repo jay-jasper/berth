@@ -666,3 +666,98 @@ fn what_is_highlighted_is_what_is_copied() {
         }
     }
 }
+
+#[test]
+fn a_row_that_changes_and_scrolls_away_in_one_frame_ends_the_selection() {
+    let start = || {
+        let mut r = Rig::new(20, 5, 1 << 20);
+        r.write("progress 10%\r\nother");
+        r.select((0, 0), (12, 0));
+        r
+    };
+    let mut r = start();
+    r.write(&format!(
+        "\x1b[H\x1b[2Kprogress 99%\x1b[5;1H{}",
+        numbered(0..8)
+    ));
+    assert!(!r.model.has_selection(W));
+    // 只是滚走了：留着。
+    let mut r = start();
+    r.write(&format!("\x1b[5;1H{}", numbered(0..8)));
+    assert_eq!(r.copy(), clip("progress 10%"));
+}
+
+#[test]
+fn a_new_daemon_ends_browsing_and_selections() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&numbered(0..20));
+    r.select((0, 0), (4, 0));
+    r.scroll(ScrollBy::Lines(3));
+    r.handle(Event::Disconnected);
+    assert!(r.model.has_selection(W) && r.model.scrolled(W));
+    r.handle(Event::Connected(Snapshot {
+        instance: "another".into(),
+        epoch: 1,
+        panes: vec![PaneState {
+            id: "p".into(),
+            alive: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    assert!(!r.model.has_selection(W) && !r.model.scrolled(W));
+}
+
+#[test]
+fn copies_go_out_one_at_a_time() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write("hello world");
+    let fetches = |r: &Rig| {
+        let is = |f: &&Frame| matches!(f, Frame::TextFetch(_));
+        r.sent.iter().filter(is).count()
+    };
+    r.select((0, 0), (5, 0));
+    for _ in 0..10 {
+        r.handle(Event::Copy(W));
+    }
+    assert_eq!(fetches(&r), 1);
+    // 等着的时候换了选区再复制：排队的换成最新的。
+    r.select((6, 0), (11, 0));
+    r.handle(Event::Copy(W));
+    assert_eq!(r.answer_text(), clip("hello"));
+    assert_eq!(r.answer_text(), clip("world"));
+    assert_eq!((fetches(&r), r.answer_text()), (0, None));
+}
+
+#[test]
+fn a_block_keeps_its_columns_outside_the_canvas() {
+    let mut r = Rig::new(10, 3, 1 << 20);
+    r.write("abcdef\r\nghijkl");
+    let press = Pointer::Press {
+        clicks: 1,
+        block: true,
+    };
+    r.point(press, 1, 0);
+    r.point(Pointer::Drag, 3, 5);
+    assert_eq!(r.copy(), clip("bc\nhi\n"));
+}
+
+#[test]
+fn every_button_sent_down_is_sent_up() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write("\x1b[?1000h");
+    r.sent.clear();
+    for (kind, button) in [(0, 1), (0, 3), (1, 1), (1, 3), (1, 2)] {
+        r.handle(Event::Mouse {
+            window: W,
+            mouse: MouseInput {
+                kind,
+                button,
+                ..Default::default()
+            },
+        });
+    }
+    // 中键的松开没有对应的按下：不发。
+    let sent = r.sent.iter().filter(|f| matches!(f, Frame::PaneInput(_)));
+    assert_eq!(sent.count(), 4);
+}

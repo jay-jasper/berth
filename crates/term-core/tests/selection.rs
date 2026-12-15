@@ -90,3 +90,23 @@ fn snapping_stays_inside_the_row() {
     assert_eq!(snap(&cells("ab"), 0..99), 0..4);
     assert_eq!(snap(&[], 0..3), 0..0);
 }
+
+#[test]
+fn real_spaces_at_a_wrap_are_kept() {
+    // 最后一格是真的空格，下一行以宽字符开头；空格多到整行尾都是，也一样。
+    let t = term(6, 4, "hello 中文");
+    assert_eq!(text(&t, (0, 0), (1, 6), false), "hello 中文");
+    let t = term(6, 4, "ab    cd");
+    assert_eq!(text(&t, (0, 0), (1, 6), false), "ab    cd");
+    // 同样的内容滚进历史（行尾的空白没有存）也一样。
+    for (cols, s) in [
+        (6, "hello 中文"),
+        (6, "ab    cd"),
+        (6, "ab中c文d"),
+        (5, "a中文b"),
+    ] {
+        let t = term(cols, 2, &format!("{s}\r\n\r\n\r\n\r\n"));
+        assert!(t.history_range().end >= 2);
+        assert_eq!(text(&t, (0, 0), (1, cols), false), s, "{s}");
+    }
+}

@@ -144,26 +144,38 @@ pub fn pointer_at(ev: &MouseInput, cell: (u32, u32), grid: (u16, u16)) -> Option
 
 /// 这次鼠标事件归窗口自己（不发给程序）吗？按着 Shift 的、程序不要鼠标时（`wanted` 为假）的归窗口（选择文字）。
 /// 归属在按下时定，拖动与松开跟着那次按下：按下发给了程序，松开就一定也发（哪怕中途按了 Shift），
-/// 否则程序会以为键一直按着。`held_local` 是「现在按着的那次按下归窗口」，由调用方按窗口保存。
-pub fn mouse_is_local(held_local: &mut bool, ev: &MouseInput, wanted: bool) -> bool {
+/// 否则程序会以为键一直按着。`held` 记着现在按着的哪些键归窗口，由调用方按窗口保存：
+/// 几个键可能同时按着，一个松开了不影响另一个的归属。
+pub fn mouse_is_local(held: &mut Vec<MouseButton>, ev: &MouseInput, wanted: bool) -> bool {
+    let Some(button) = ev.button else {
+        return ev.mods.shift;
+    };
     let wheel = matches!(
-        ev.button,
-        Some(
-            MouseButton::WheelUp
-                | MouseButton::WheelDown
-                | MouseButton::WheelLeft
-                | MouseButton::WheelRight
-        )
+        button,
+        MouseButton::WheelUp
+            | MouseButton::WheelDown
+            | MouseButton::WheelLeft
+            | MouseButton::WheelRight
     );
+    if wheel {
+        return ev.mods.shift;
+    }
+    let before = held.len();
+    let mut was_held = || {
+        held.retain(|b| *b != button);
+        held.len() < before
+    };
     match ev.kind {
-        MouseKind::Press if !wheel => {
-            *held_local = ev.mods.shift || !wanted;
-            *held_local
+        MouseKind::Press => {
+            was_held();
+            let local = ev.mods.shift || !wanted;
+            if local {
+                held.push(button);
+            }
+            local
         }
-        MouseKind::Release => std::mem::take(held_local),
-        MouseKind::Move if ev.button.is_some() => *held_local,
-        // 滚轮、没按键的移动：各看各的。
-        _ => ev.mods.shift,
+        MouseKind::Release => was_held(),
+        MouseKind::Move => held.contains(&button),
     }
 }
 
