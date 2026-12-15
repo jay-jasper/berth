@@ -219,11 +219,11 @@ pub(crate) fn params_of(pen: &Pen, dialect: Dialect) -> String {
 }
 
 /// 几支画笔共有的属性（XTREPORTSGR 报的是一个矩形里所有格子都有的那些）。一支都没有时是默认画笔。
-pub(crate) fn common<'a>(pens: impl Iterator<Item = &'a Pen>) -> Pen {
+pub(crate) fn common(pens: impl Iterator<Item = Pen>) -> Pen {
     let mut all: Option<Pen> = None;
     for pen in pens {
         let Some(acc) = all.as_mut() else {
-            all = Some(*pen);
+            all = Some(pen);
             continue;
         };
         acc.attrs = acc.attrs.intersect(pen.attrs);
@@ -299,9 +299,12 @@ mod tests {
     #[test]
     fn common_attributes() {
         let (a, b) = (pen_of("1;3;31;4"), pen_of("1;31;21"));
-        assert_eq!(params_of(&common([a, b].iter()), Dialect::Report), "0;1;31");
         assert_eq!(
-            params_of(&common([a].iter()), Dialect::Report),
+            params_of(&common([a, b].into_iter()), Dialect::Report),
+            "0;1;31"
+        );
+        assert_eq!(
+            params_of(&common([a].into_iter()), Dialect::Report),
             "0;1;3;4;31"
         );
         assert_eq!(params_of(&common(std::iter::empty()), Dialect::Report), "0");

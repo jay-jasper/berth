@@ -1,7 +1,7 @@
 //! TermEngine：把持有终端状态的一方（S1 起是 daemon，P0a 是客户端进程）与具体内核隔开。
 //! P0a 子集，完整形态见 docs/01 第 1 节。
 
-use crate::grid::{Attrs, Cell, CellText, CellWidth, Color, Underline};
+use crate::grid::{Attrs, CellText, CellWidth, Color, FullCell, Underline};
 use crate::keys::KeyEvent;
 
 /// 以后还会加事件，别的 crate 匹配时要留兜底分支。
@@ -149,7 +149,7 @@ impl RenderCell {
         }
     }
 
-    pub(crate) fn from_cell(cell: &Cell) -> RenderCell {
+    pub(crate) fn from_cell(cell: FullCell) -> RenderCell {
         RenderCell {
             text: cell.text,
             fg: cell.pen.fg,

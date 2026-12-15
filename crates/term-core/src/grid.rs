@@ -1,10 +1,10 @@
-//! P0a 的网格（crate 内部）：每个 cell 直接存字素簇文本与画笔。
-//! 8 字节 Cell 与每页 style 表在 S4 实现（docs/01 第 3 节），届时本模块整体替换，
-//! 所以 crate 之外只导出 `Color` 与 `CellWidth`。
+//! 网格（crate 内部）：屏幕上的格子，按行存。一格 8 字节（`cell.rs`），样式与多码点的簇在旁路表里；
+//! 外面拿到的是展开的 `FullCell`。
 //!
 //! 不变量：`WideHead` 的右邻一定是 `WideTail`，`WideTail` 的左邻一定是 `WideHead`。
 //! 所有会改动 cell 的方法都负责维持它；被拆开的另一半变成空白（保留原画笔）。
 
+use crate::cell::{Cell, PenBits, Tables};
 use crate::history::RowMeta;
 use std::fmt;
 
@@ -54,6 +54,11 @@ impl Attrs {
         bits: 0,
         underline: Underline::None,
     };
+
+    /// 全部内容写成一个整数（12 位以内）：开关在低 9 位，下划线样式在上面。
+    pub fn to_bits(self) -> u16 {
+        self.bits | (self.underline as u16) << 9
+    }
 
     pub fn has(self, flag: u16) -> bool {
         self.bits & flag != 0
@@ -162,30 +167,83 @@ impl fmt::Debug for CellText {
     }
 }
 
+/// 展开的一格：文字、画笔、宽度。`Grid` 里存的是它的 8 字节形式。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Cell {
+pub(crate) struct FullCell {
     pub text: CellText,
     pub pen: Pen,
     pub width: CellWidth,
 }
 
-impl Cell {
-    pub const BLANK: Cell = Cell {
+impl FullCell {
+    pub const BLANK: FullCell = FullCell {
         text: CellText::SPACE,
         pen: Pen::DEFAULT,
         width: CellWidth::Narrow,
     };
 
-    /// 擦除后的空白 cell：保留当前背景色（BCE），其余属性复位。
-    pub fn erased(pen: Pen) -> Cell {
-        Cell {
+    /// 擦除后的空白格：保留当前背景色（BCE），其余属性复位。
+    pub fn erased(pen: Pen) -> FullCell {
+        FullCell {
             text: CellText::SPACE,
-            pen: Pen {
-                bg: pen.bg,
-                ..Pen::DEFAULT
-            },
+            pen: erased(pen),
             width: CellWidth::Narrow,
         }
+    }
+}
+
+/// 擦除用的画笔：只留背景色（BCE），其余复位。
+fn erased(pen: Pen) -> Pen {
+    Pen {
+        bg: pen.bg,
+        ..Pen::DEFAULT
+    }
+}
+
+/// 网格里的一行。
+#[derive(Clone, Copy)]
+pub(crate) struct Row<'a> {
+    cells: &'a [Cell],
+    tables: &'a Tables,
+}
+
+impl<'a> Row<'a> {
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = FullCell> + ExactSizeIterator + 'a {
+        self.cells.iter().map(move |c| self.tables.full(*c))
+    }
+
+    pub fn get(self, x: usize) -> Option<FullCell> {
+        self.cells.get(x).map(|c| self.tables.full(*c))
+    }
+
+    /// 去掉行尾的空白（默认属性的空格）。
+    pub fn trimmed(self) -> Row<'a> {
+        let used = self.cells.iter().rposition(|c| *c != Cell::BLANK);
+        Row {
+            cells: &self.cells[..used.map_or(0, |i| i + 1)],
+            tables: self.tables,
+        }
+    }
+
+    pub fn len(self) -> usize {
+        self.cells.len()
+    }
+
+    /// 每格的文字接到 `text` 后面、字节数记进 `lens`；`pen` 在画笔变了的那些列调用。
+    pub fn encode(self, text: &mut String, lens: &mut Vec<u8>, mut pen: impl FnMut(u16, Pen)) {
+        let mut last = Cell::BLANK.pen();
+        for (x, cell) in self.cells.iter().enumerate() {
+            if cell.pen() != last {
+                last = cell.pen();
+                pen(x as u16, self.tables.pen(last));
+            }
+            lens.push(self.tables.push_text(*cell, text) as u8);
+        }
+    }
+
+    /// 用到的超链接编号（0 = 没有）。
+    pub fn links(self) -> impl Iterator<Item = u16> + 'a {
+        self.cells.iter().map(|c| c.link())
     }
 }
 
@@ -197,6 +255,7 @@ pub(crate) struct Grid {
     lines: Vec<Vec<Cell>>,
     /// 每行的元数据（软换行、命令标记），和 `lines` 一起滚动。
     meta: Vec<RowMeta>,
+    tables: Tables,
 }
 
 impl Grid {
@@ -207,6 +266,7 @@ impl Grid {
             rows,
             lines: vec![vec![Cell::BLANK; cols as usize]; rows as usize],
             meta: vec![RowMeta::default(); rows as usize],
+            tables: Tables::new(usize::from(cols) * usize::from(rows)),
         }
     }
 
@@ -225,42 +285,79 @@ impl Grid {
         );
     }
 
-    pub fn cell(&self, x: u16, y: u16) -> &Cell {
-        self.check(x, y);
-        &self.lines[y as usize][x as usize]
+    pub fn cell(&self, x: u16, y: u16) -> FullCell {
+        self.tables.full(self.raw(x, y))
     }
 
-    fn cell_mut(&mut self, x: u16, y: u16) -> &mut Cell {
+    fn raw(&self, x: u16, y: u16) -> Cell {
+        self.check(x, y);
+        self.lines[y as usize][x as usize]
+    }
+
+    fn raw_mut(&mut self, x: u16, y: u16) -> &mut Cell {
         self.check(x, y);
         &mut self.lines[y as usize][x as usize]
     }
 
-    /// 改 (x, y) 这一格的画笔（矩形的属性修改用）。
-    pub fn edit_pen(&mut self, x: u16, y: u16, f: impl FnOnce(&mut Pen)) {
-        f(&mut self.cell_mut(x, y).pen);
+    /// 画笔在格子里的写法。表攒多了的话先回收一遍没人用的：所以拿到之后要马上写进格子，
+    /// 中间不能再要别的画笔或者追加码点。
+    #[inline]
+    fn pen_bits(&mut self, pen: Pen) -> PenBits {
+        if let Some(bits) = self.tables.cached(pen) {
+            return bits;
+        }
+        if self.tables.wants_sweep() {
+            self.sweep();
+        }
+        self.tables.pen_bits(pen)
     }
 
-    pub fn row(&self, y: u16) -> &[Cell] {
+    fn sweep(&mut self) {
+        self.tables.sweep(self.lines.iter().flatten());
+    }
+
+    /// 擦出来的空白格。
+    fn erased(&mut self, pen: Pen) -> Cell {
+        // 默认背景最常见，不动「上次用的画笔」。
+        if pen.bg == Color::Default {
+            return Cell::BLANK;
+        }
+        Cell::blank(self.pen_bits(erased(pen)))
+    }
+
+    /// 改 (x, y) 这一格的画笔（矩形的属性修改用）。
+    pub fn edit_pen(&mut self, x: u16, y: u16, f: impl FnOnce(&mut Pen)) {
+        let mut pen = self.tables.pen(self.raw(x, y).pen());
+        f(&mut pen);
+        let bits = self.pen_bits(pen);
+        let cell = self.raw_mut(x, y);
+        *cell = cell.with_pen(bits);
+    }
+
+    pub fn row(&self, y: u16) -> Row<'_> {
         self.check(0, y);
-        &self.lines[y as usize]
+        Row {
+            cells: &self.lines[y as usize],
+            tables: &self.tables,
+        }
     }
 
     /// 一行的可见文本：宽字符尾部占位的文本为空，行尾空白被裁掉。
     pub fn row_text(&self, y: u16) -> String {
-        let s: String = self.row(y).iter().map(|c| c.text.as_str()).collect();
+        let mut s = String::new();
+        self.row(y).encode(&mut s, &mut Vec::new(), |_, _| {});
         s.trim_end().to_string()
     }
 
     /// 把一个 cell 变成空白，保留它的画笔。
     fn blank(&mut self, x: u16, y: u16) {
-        let cell = self.cell_mut(x, y);
-        cell.text = CellText::SPACE;
-        cell.width = CellWidth::Narrow;
+        let cell = self.raw_mut(x, y);
+        *cell = Cell::blank(cell.pen());
     }
 
     /// 若 (x, y) 是宽字符的一半，把两半都变成空白。
     fn split_wide(&mut self, x: u16, y: u16) {
-        match self.cell(x, y).width {
+        match self.raw(x, y).width() {
             CellWidth::Narrow => {}
             CellWidth::WideHead => {
                 self.blank(x, y);
@@ -280,7 +377,7 @@ impl Grid {
     /// 在第 `x` 列的左边切一刀：切到宽字符中间（这一列是它的后半格）时把它整个清掉。
     /// 宽字符正好从这一列开始的不算切到。`x` 等于列数时没有东西可切。
     fn cut_wide(&mut self, x: u16, y: u16) {
-        if x < self.cols && self.cell(x, y).width == CellWidth::WideTail {
+        if x < self.cols && self.raw(x, y).width() == CellWidth::WideTail {
             self.split_wide(x, y);
         }
     }
@@ -289,10 +386,10 @@ impl Grid {
     fn repair_row(&mut self, y: u16) {
         let mut x = 0;
         while x < self.cols {
-            match self.cell(x, y).width {
+            match self.raw(x, y).width() {
                 CellWidth::Narrow => {}
                 CellWidth::WideHead
-                    if x + 1 < self.cols && self.cell(x + 1, y).width == CellWidth::WideTail =>
+                    if x + 1 < self.cols && self.raw(x + 1, y).width() == CellWidth::WideTail =>
                 {
                     x += 1;
                 }
@@ -305,44 +402,33 @@ impl Grid {
     /// 在 (x, y) 写入一个字符；`wide` 时占 x 与 x + 1 两格（调用方保证 x + 1 < cols）。
     /// 被覆盖到的宽字符先整体清掉。
     pub fn put(&mut self, x: u16, y: u16, c: char, pen: Pen, wide: bool) {
+        let pen = self.pen_bits(pen);
         self.split_wide(x, y);
         let width = if wide {
             self.split_wide(x + 1, y);
-            *self.cell_mut(x + 1, y) = Cell {
-                text: CellText::EMPTY,
-                pen,
-                width: CellWidth::WideTail,
-            };
+            *self.raw_mut(x + 1, y) = Cell::tail(pen);
             CellWidth::WideHead
         } else {
             CellWidth::Narrow
         };
-        *self.cell_mut(x, y) = Cell {
-            text: CellText::from_char(c),
-            pen,
-            width,
-        };
+        *self.raw_mut(x, y) = Cell::new(c, pen, width);
     }
 
     /// 把 (x, y) 的窄格改成宽字符的头，(x + 1, y) 成为它的尾（调用方保证 x + 1 < cols）。
     /// 右边那一格原来的内容被盖掉（是宽字符的话整个清掉）。已经是宽的就什么都不做。
     pub fn widen(&mut self, x: u16, y: u16) {
-        if self.cell(x, y).width != CellWidth::Narrow {
+        let cell = self.raw(x, y);
+        if cell.width() != CellWidth::Narrow {
             return;
         }
         self.split_wide(x + 1, y);
-        let pen = self.cell(x, y).pen;
-        *self.cell_mut(x + 1, y) = Cell {
-            text: CellText::EMPTY,
-            pen,
-            width: CellWidth::WideTail,
-        };
-        self.cell_mut(x, y).width = CellWidth::WideHead;
+        *self.raw_mut(x + 1, y) = Cell::tail(cell.pen());
+        *self.raw_mut(x, y) = cell.with_width(CellWidth::WideHead);
     }
 
     /// (x, y) 所属字素簇的起始列：宽字符尾部归到头部。
     fn cluster_x(&self, x: u16, y: u16) -> u16 {
-        if self.cell(x, y).width == CellWidth::WideTail && x > 0 {
+        if self.raw(x, y).width() == CellWidth::WideTail && x > 0 {
             x - 1
         } else {
             x
@@ -352,7 +438,16 @@ impl Grid {
     /// 把一个码点并入 (x, y) 所在 cell 的字素簇；超过 `MAX_CLUSTER_BYTES` 时丢弃并返回 false。
     pub fn append(&mut self, x: u16, y: u16, c: char) -> bool {
         let x = self.cluster_x(x, y);
-        self.cell_mut(x, y).text.push(c)
+        if self.tables.wants_sweep() {
+            self.sweep();
+        }
+        match self.tables.append(self.raw(x, y), c) {
+            Some(cell) => {
+                *self.raw_mut(x, y) = cell;
+                true
+            }
+            None => false,
+        }
     }
 
     /// 把第 y 行的 [x0, x1) 擦成空白；边界上被切开的宽字符整体清掉。
@@ -363,9 +458,8 @@ impl Grid {
         }
         self.split_wide(x0, y);
         self.split_wide(x1 - 1, y);
-        for x in x0..x1 {
-            *self.cell_mut(x, y) = Cell::erased(pen);
-        }
+        let blank = self.erased(pen);
+        self.lines[y as usize][x0 as usize..x1 as usize].fill(blank);
     }
 
     /// 和 `erase` 一样，但带保护属性的格子不动。
@@ -374,12 +468,12 @@ impl Grid {
         let mut x = x0;
         while x < x1 {
             // 连着的一段没保护的格子一起擦（宽字符在段的两头被切开时由 `erase` 修好）。
-            if self.cell(x, y).pen.attrs.has(Attrs::PROTECTED) {
+            if self.raw(x, y).protected() {
                 x += 1;
                 continue;
             }
             let mut end = x + 1;
-            while end < x1 && !self.cell(end, y).pen.attrs.has(Attrs::PROTECTED) {
+            while end < x1 && !self.raw(end, y).protected() {
                 end += 1;
             }
             self.erase(y, x, end, pen);
@@ -399,11 +493,10 @@ impl Grid {
         self.cut_wide(x, y);
         self.cut_wide(end, y);
         self.check(x, y);
+        let blank = self.erased(pen);
         let line = &mut self.lines[y as usize][x as usize..end as usize];
         line.rotate_right(n);
-        for c in &mut line[..n] {
-            *c = Cell::erased(pen);
-        }
+        line[..n].fill(blank);
         self.repair_row(y);
     }
 
@@ -417,23 +510,23 @@ impl Grid {
         self.cut_wide(x, y);
         self.cut_wide(end, y);
         self.check(x, y);
+        let blank = self.erased(pen);
         let line = &mut self.lines[y as usize][x as usize..end as usize];
         line.rotate_left(n);
         let len = line.len();
-        for c in &mut line[len - n..] {
-            *c = Cell::erased(pen);
-        }
+        line[len - n..].fill(blank);
         self.repair_row(y);
     }
 
     /// 在 [top, bottom] 行区域内上滚 n 行，底部补空白行。
     pub fn scroll_up(&mut self, top: u16, bottom: u16, n: u16, pen: Pen) {
+        let blank = self.erased(pen);
         let region = &mut self.lines[top as usize..=bottom as usize];
         let shift = (n as usize).min(region.len());
         region.rotate_left(shift);
         let len = region.len();
         for line in &mut region[len - shift..] {
-            line.fill(Cell::erased(pen));
+            line.fill(blank);
         }
         let meta = &mut self.meta[top as usize..=bottom as usize];
         meta.rotate_left(shift);
@@ -462,6 +555,7 @@ impl Grid {
         let height = usize::from(bottom - top) + 1;
         let shift = usize::from(n).min(height);
         let (a, b) = (usize::from(x0), usize::from(x1));
+        let blank = self.erased(pen);
         let rows = &mut self.lines[usize::from(top)..=usize::from(bottom)];
         // 逐行把那一段换到目的行：先把整块旋转等价于逐行搬（行数不多，段也短）。
         if up {
@@ -470,7 +564,7 @@ impl Grid {
                 dst[i][a..b].clone_from_slice(&src[0][a..b]);
             }
             for row in &mut rows[height - shift..] {
-                row[a..b].fill(Cell::erased(pen));
+                row[a..b].fill(blank);
             }
         } else {
             for i in (shift..height).rev() {
@@ -478,7 +572,7 @@ impl Grid {
                 dst[0][a..b].clone_from_slice(&src[i - shift][a..b]);
             }
             for row in &mut rows[..shift] {
-                row[a..b].fill(Cell::erased(pen));
+                row[a..b].fill(blank);
             }
         }
     }
@@ -513,7 +607,7 @@ impl Grid {
                 if x >= max_x {
                     break;
                 }
-                *self.cell_mut(x, y) = *cell;
+                *self.raw_mut(x, y) = *cell;
             }
             self.repair_row(y);
         }
@@ -528,19 +622,25 @@ impl Grid {
     }
 
     /// 把第 y 行整行换成 `cells`（长度要等于列数；从滚动历史取回一行时用）。
-    pub fn set_row(&mut self, y: u16, cells: Vec<Cell>, meta: RowMeta) {
+    pub fn set_row(&mut self, y: u16, cells: &[FullCell], meta: RowMeta) {
         debug_assert_eq!(cells.len(), self.cols as usize);
-        self.lines[y as usize] = cells;
+        if self.tables.wants_sweep() {
+            self.sweep();
+        }
+        for (x, cell) in cells.iter().enumerate() {
+            self.lines[y as usize][x] = self.tables.pack(cell);
+        }
         self.meta[y as usize] = meta;
     }
 
     /// 在 [top, bottom] 行区域内下滚 n 行，顶部补空白行。
     pub fn scroll_down(&mut self, top: u16, bottom: u16, n: u16, pen: Pen) {
+        let blank = self.erased(pen);
         let region = &mut self.lines[top as usize..=bottom as usize];
         let shift = (n as usize).min(region.len());
         region.rotate_right(shift);
         for line in &mut region[..shift] {
-            line.fill(Cell::erased(pen));
+            line.fill(blank);
         }
         let meta = &mut self.meta[top as usize..=bottom as usize];
         meta.rotate_right(shift);
@@ -602,7 +702,7 @@ mod tests {
         let g = Grid::new(4, 2);
         assert_eq!((g.cols(), g.rows()), (4, 2));
         assert_eq!(g.row_text(0), "");
-        assert_eq!(*g.cell(3, 1), Cell::BLANK);
+        assert_eq!(g.cell(3, 1), FullCell::BLANK);
     }
 
     #[test]
@@ -740,5 +840,88 @@ mod tests {
         assert!(g.append(1, 0, '\u{200D}'));
         assert_eq!(g.cell(0, 0).text.as_str(), "中\u{200D}");
         assert_eq!(g.cell(1, 0).text.as_str(), "");
+    }
+
+    /// 随便写、擦、滚、搬、改尺寸，和一份不压缩的模型逐格比；表里没有比用着的多太多，扫过之后正好。
+    #[test]
+    fn packed_cells_behave_like_plain_ones() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut rand = move |n: u16| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % u64::from(n)) as u16
+        };
+        let mut g = Grid::new(20, 8);
+        let mut pens = std::collections::HashSet::new();
+        for step in 0..60_000u32 {
+            let (cols, rows) = (g.cols(), g.rows());
+            let mut pen = Pen::DEFAULT;
+            if rand(3) > 0 {
+                pen.fg = Color::Rgb(rand(256) as u8, rand(4) as u8, 0);
+                pen.bg = Color::Indexed(rand(3) as u8);
+                pen.link = rand(4);
+                pen.attrs.set(Attrs::PROTECTED, rand(2) == 0);
+            }
+            let (x, y) = (rand(cols), rand(rows));
+            let (x1, y1) = (x + 1 + rand(cols - x), y + rand(rows - y));
+            match rand(12) {
+                0..=3 => {
+                    let wide = x + 1 < cols && rand(3) == 0;
+                    g.put(x, y, if wide { '中' } else { 'a' }, pen, wide);
+                    let cell = g.cell(x, y);
+                    assert_eq!((cell.pen, cell.width == CellWidth::WideHead), (pen, wide));
+                }
+                4 | 5 => {
+                    let before = g.cell(g.cluster_x(x, y), y);
+                    let mut want = before;
+                    let fits = want.text.push('\u{301}');
+                    assert_eq!(g.append(x, y, '\u{301}'), fits);
+                    assert_eq!(g.cell(g.cluster_x(x, y), y), want);
+                }
+                6 => g.erase(y, x, x1, pen),
+                7 => g.scroll_up(y, y1, 1 + rand(3), pen),
+                8 => g.scroll_rect((y, y1), (x, x1), 1 + rand(3), rand(2) == 0, pen),
+                9 => {
+                    // 拷一块：两处的簇指着同一条，改一处不能动另一处。
+                    let to = (rand(cols), rand(rows));
+                    g.copy_rect(y..y1 + 1, x..x1, to, (cols, rows));
+                }
+                10 => g.edit_pen(x, y, |p| p.fg = Color::Indexed(rand(200) as u8)),
+                _ => {
+                    let cells: Vec<FullCell> = g.row(y).iter().collect();
+                    g.set_row(y1, &cells, RowMeta::default());
+                    assert!(g.row(y1).iter().eq(cells));
+                }
+            }
+            assert!(g.tables.len() <= 2 * 160 * 2 + 256 + 20);
+            if step % 64 == 0 {
+                let before: Vec<Vec<FullCell>> =
+                    (0..rows).map(|y| g.row(y).iter().collect()).collect();
+                g.sweep();
+                for (y, row) in before.iter().enumerate() {
+                    assert!(g.row(y as u16).iter().eq(row.iter().copied()));
+                }
+                // 没有泄漏、也没有提前回收：样式条目正好是屏幕上用到的种类数。
+                pens.clear();
+                pens.extend(before.iter().flatten().map(|c| {
+                    let a = c.pen.attrs.visible().to_bits();
+                    (
+                        format!("{:?}{:?}{:?}", c.pen.fg, c.pen.bg, c.pen.underline_color),
+                        a,
+                    )
+                }));
+                let default = before.iter().flatten().any(|c| {
+                    let p = c.pen;
+                    (p.fg, p.bg, p.underline_color)
+                        == (Color::Default, Color::Default, Color::Default)
+                        && p.attrs.visible() == Attrs::NONE
+                });
+                assert_eq!(g.tables.style_count(), pens.len() - usize::from(default));
+            }
+            if step % 5000 == 4999 {
+                g.resize(10 + rand(20), 4 + rand(8));
+            }
+        }
     }
 }

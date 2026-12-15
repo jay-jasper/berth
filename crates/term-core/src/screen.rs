@@ -750,16 +750,16 @@ impl Screen {
         }
         if self.links.wants_sweep() {
             let mut used = vec![false; crate::links::MAX_LINKS + 1];
-            let mut mark = |pen: &Pen| used[usize::from(pen.link)] = true;
+            let mut mark = |link: u16| used[usize::from(link)] = true;
             for grid in [&self.grid, &self.other] {
                 for y in 0..grid.rows() {
-                    grid.row(y).iter().for_each(|cell| mark(&cell.pen));
+                    grid.row(y).links().for_each(&mut mark);
                 }
             }
-            self.history.pens().for_each(&mut mark);
-            mark(&self.pen);
-            mark(&self.saved.pen);
-            mark(&self.other_saved.pen);
+            self.history.links().for_each(&mut mark);
+            mark(self.pen.link);
+            mark(self.saved.pen.link);
+            mark(self.other_saved.pen.link);
             self.links.retain(&used);
         }
         self.pen.link = self.links.insert(id, uri);
@@ -1040,7 +1040,7 @@ impl Screen {
     fn report_rendition(&mut self, rect: (u16, u16, u16, u16)) {
         let (ys, xs) = self.rect(rect);
         let grid = &self.grid;
-        let pens = ys.flat_map(|y| xs.clone().map(move |x| &grid.cell(x, y).pen));
+        let pens = ys.flat_map(|y| xs.clone().map(move |x| grid.cell(x, y).pen));
         let params = crate::sgr::params_of(&crate::sgr::common(pens), crate::sgr::Dialect::Report);
         self.reply(format!("\x1b[{params}m").as_bytes());
     }
@@ -1227,7 +1227,7 @@ impl Screen {
             cl.wide = true;
         } else if self.autowrap && self.cols() >= 2 {
             // 在最后一列、放不下：整个簇搬到下一行行首（和写一个放不下的宽字符一样）。
-            let cell = *self.grid.cell(x, y);
+            let cell = self.grid.cell(x, y);
             self.grid.erase(y, x, x + 1, self.pen);
             self.mark(y);
             self.wrap_line();
@@ -1349,7 +1349,7 @@ fn fit_rows(
             grid.scroll_down(0, rows - 1, n, Pen::DEFAULT);
             for y in (0..n).rev() {
                 if let Some((cells, meta)) = history.pop(cols) {
-                    grid.set_row(y, cells, meta);
+                    grid.set_row(y, &cells, meta);
                 }
             }
             return i32::from(n);

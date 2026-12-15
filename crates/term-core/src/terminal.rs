@@ -146,7 +146,7 @@ impl TermEngine for Terminal {
         let cols = self.screen.grid.cols();
         let (cells, meta) = self.screen.history.row(index, cols)?;
         Some(crate::history::HistoryRow {
-            cells: cells.iter().map(RenderCell::from_cell).collect(),
+            cells: cells.into_iter().map(RenderCell::from_cell).collect(),
             wrapped: meta.wrapped,
             marks: meta.marks,
         })
