@@ -464,13 +464,13 @@ impl Screen {
     /// 备用屏只夹紧光标（全屏程序会自己重画）；滚动区域回到整屏。尺寸没变时什么都不动。
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.cluster = None;
-        // 左右边距回到整行（模式留着；程序收到 SIGWINCH 会重新设）。
-        self.left = 0;
-        self.right = cols.max(1) - 1;
         let (old_cols, old_rows) = (self.cols(), self.rows());
         if (cols, rows) == (old_cols, old_rows) {
             return;
         }
+        // 左右边距回到整行（模式留着；程序收到 SIGWINCH 会重新设）。
+        self.left = 0;
+        self.right = cols - 1;
         // 主屏的行数变化：变矮让出顶上的行（进滚动历史），变高从历史取回。
         // 主屏的「光标行」：在主屏时就是光标；在备用屏时是 `?1049h` 存下的那个位置。
         if self.alt {
@@ -486,6 +486,9 @@ impl Screen {
         self.other.resize(cols, rows);
         self.tabs.resize(cols);
         self.y = self.y.min(rows - 1);
+        // 保存的位置也夹进屏幕：下次改尺寸时要拿它当主屏的光标行（`fit_rows`）。
+        self.saved.y = self.saved.y.min(rows - 1);
+        self.other_saved.y = self.other_saved.y.min(rows - 1);
         // 「待换行」按新的宽度重新看：变宽了，光标落在刚写的那个字后面（接着写不会盖住它）；
         // 宽度没变，状态照旧；变窄了，光标夹在新的最后一列上，不再待换行。
         if self.wrap_pending && cols > old_cols {
@@ -540,8 +543,8 @@ impl Screen {
         self.origin = saved.origin;
         self.charsets = saved.charsets;
         self.move_to(saved.x, saved.y);
-        // 待折行状态只在光标仍落在最后一列、并且还开着自动换行时才有意义。
-        self.wrap_pending = saved.wrap_pending && self.autowrap && self.x == self.cols() - 1;
+        // 待折行状态只在光标仍落在写字的最后一列（屏幕边或右边距）、并且还开着自动换行时才有意义。
+        self.wrap_pending = saved.wrap_pending && self.autowrap && self.x == self.right_limit();
     }
 
     /// 原点：原点模式下是滚动区域的左上角，否则是屏幕的左上角。
@@ -730,9 +733,21 @@ impl Screen {
         let Some(c) = self.last_char else {
             return;
         };
-        // 写满整屏之后再重复，屏幕上的内容不再变化：次数封顶，不让一条序列跑很久。
-        let cap = u32::from(self.cols()) * u32::from(self.rows());
-        for _ in 0..u32::from(n).min(cap) {
+        // 写满一遍之后再重复，每写满一行就滚一行、画面不再变化：封顶在写满一遍，外加零头（最后一行写到
+        // 哪一列要对）。收窄了左右边距时只算边距里的格子——每折一行就滚一次，按整屏算会滚几千次——
+        // 外加从边距右边出发时的一行。
+        let width = u32::from(self.right - self.left + 1);
+        let mut cap = width * u32::from(self.rows());
+        if !self.full_width() {
+            cap += u32::from(self.cols());
+        }
+        // 一行写几个字。
+        let per_line = (width / if is_wide(c) { 2 } else { 1 }).max(1);
+        let mut n = u32::from(n);
+        if n > cap {
+            n = cap + (n - cap) % per_line;
+        }
+        for _ in 0..n {
             // 每一个都是单独的字：重复出来的不和前一个拼成簇（两个区域指示符不该变成一面旗）。
             self.cluster = None;
             self.write_char(c);
@@ -1323,8 +1338,13 @@ impl Perform for Screen {
                 (None, b"$", b't') => self.change_rect_attrs(params, true),
                 (None, b"*", b'x') if raw(0) <= 2 => self.rect_extent = raw(0) as u8,
                 // SL / SR：边距围出的矩形整个左 / 右挪 n 列。
-                (None, b" ", b'@') => self.shift_columns(self.left, arg(0, 1), true),
-                (None, b" ", b'A') => self.shift_columns(self.left, arg(0, 1), false),
+                // 光标在边距之外时不做（xterm 的 xtermColScroll）。
+                (None, b" ", b'@') if self.in_scroll_region() => {
+                    self.shift_columns(self.left, arg(0, 1), true);
+                }
+                (None, b" ", b'A') if self.in_scroll_region() => {
+                    self.shift_columns(self.left, arg(0, 1), false);
+                }
                 _ => {}
             }
             // DECRQM：`CSI Ps $ p`（ANSI）、`CSI ? Ps $ p`（DEC）→ `CSI [?] Ps ; Pm $ y`。

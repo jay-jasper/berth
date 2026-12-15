@@ -271,9 +271,9 @@ fn forward_and_back_index_move_or_scroll_sideways() {
     let t = term(5, 2, "x\x1b[1;1H\x1b6");
     assert_eq!(lines(&t)[0], " x");
     // SL / SR：矩形整个挪。
-    let t = term(10, 2, &format!("abcdefg{}\x1b[2 @", lr(2, 5)));
+    let t = term(10, 2, &format!("abcdefg{}\x1b[1;2H\x1b[2 @", lr(2, 5)));
     assert_eq!(lines(&t)[0], "ade  fg");
-    let t = term(10, 2, &format!("abcdefg{}\x1b[1 A", lr(2, 5)));
+    let t = term(10, 2, &format!("abcdefg{}\x1b[1;2H\x1b[1 A", lr(2, 5)));
     assert_eq!(lines(&t)[0], "a bcdfg");
 }
 
@@ -329,4 +329,58 @@ fn extended_reverse_wrap_goes_around() {
         ask(&mut t, "\x1b[?45$p\x1b[?1045$p"),
         "\x1b[?45;1$y\x1b[?1045;2$y"
     );
+}
+
+// ---- 终审的修正 ----
+
+#[test]
+fn wide_characters_flush_with_the_box_edges_survive() {
+    // 宽字符正好从左边距开始、或正好从右边距外面开始：没被切到，跟着滚或原样不动。
+    let text = "\x1b[1;7H中文\x1b[2;7H汉字\x1b[3;7H终端\x1b[4;7H结束";
+    let t = term(12, 4, &format!("{text}{}\x1b[4;7H\n", lr(7, 12)));
+    assert_eq!(lines(&t), ["      汉字", "      终端", "      结束", ""]);
+    let t = term(8, 2, &format!("abcd中{}\x1b[2;1H\n", lr(1, 4)));
+    assert_eq!(lines(&t)[0], "    中");
+    for (op, want) in [("\x1b[@", " abc中"), ("\x1b[P", "bcd 中")] {
+        let t = term(8, 1, &format!("abcd中{}\x1b[1;1H{op}", lr(1, 4)));
+        assert_eq!(lines(&t)[0], want, "{op:?}");
+    }
+    // 右移一列：左边距上的宽字符跟着移。（SR、DECBI）
+    for op in ["\x1b[1 A", "\x1b6"] {
+        let t = term(8, 1, &format!("a中b{}\x1b[1;2H{op}", lr(2, 6)));
+        assert_eq!(lines(&t)[0], "a 中b", "{op:?}");
+    }
+}
+
+#[test]
+fn margins_survive_a_no_op_resize() {
+    let mut t = term(10, 4, &lr(2, 5));
+    t.resize(10, 4);
+    assert_eq!(t.modes().lr_margins, Some((1, 4)));
+}
+
+#[test]
+fn pending_wrap_at_the_right_margin_is_saved_and_restored() {
+    let t = term(8, 2, &format!("{}abcd\x1b7\x1b8X", lr(1, 4)));
+    assert_eq!(lines(&t), ["abcd", "X"]);
+}
+
+#[test]
+fn repeat_inside_narrow_margins_is_bounded() {
+    // 次数按边距里的格子封顶：结果和多写几遍一样。光标在边距右边出发也写得满。
+    let t = term(6, 3, &format!("{}x\x1b[65535b", lr(1, 2)));
+    assert_eq!(lines(&t), ["xx", "xx", "xx"]);
+    let t = term(6, 3, &format!("{}\x1b[1;4Hx\x1b[65535b", lr(1, 2)));
+    // 先在第一行用掉 3 个，剩下奇数个：最后一行只有一个。
+    assert_eq!(lines(&t), ["xx xxx", "xx", "x"]);
+}
+
+#[test]
+fn sideways_scrolls_need_the_cursor_inside() {
+    let t = term(
+        10,
+        1,
+        &format!("abcdefg{}\x1b[1;8H\x1b[2 @\x1b[2 A", lr(2, 5)),
+    );
+    assert_eq!(lines(&t)[0], "abcdefg");
 }

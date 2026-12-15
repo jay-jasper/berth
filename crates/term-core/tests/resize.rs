@@ -178,3 +178,15 @@ fn the_saved_cursor_moves_up_with_the_rows_that_make_room() {
     feed(&mut t, "\x1b8X");
     assert_eq!(lines(&t), ["2", "3X", "4", "5"]);
 }
+
+#[test]
+fn saved_cursors_are_clamped_so_a_later_resize_cannot_panic() {
+    // 终审 C2：主屏变矮时保存的光标没夹进屏幕，切到备用屏（`?47`）再变矮就拿它当行号越界。
+    let mut t = Terminal::new(10, 6);
+    t.feed(b"\x1b[6;1H\x1b7\x1b[1;1H", &mut Vec::new());
+    t.resize(10, 4);
+    t.feed(b"\x1b[?47h", &mut Vec::new());
+    t.resize(10, 1);
+    t.feed(b"\x1b[?47l\x1b8x", &mut Vec::new());
+    assert_eq!(t.cursor(), (1, 0));
+}
