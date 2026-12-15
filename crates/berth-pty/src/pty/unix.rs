@@ -62,16 +62,19 @@ pub struct Pty {
     exit: OnceLock<i32>,
     /// 根进程环境里的 `BERTH_HOLDER` 值。
     tag: String,
+    /// 一个单元格的像素大小（高 16 位是宽）；0 = 不知道。
+    cell: std::sync::atomic::AtomicU32,
 }
 
-fn set_winsize(fd: &OwnedFd, cols: u16, rows: u16) -> io::Result<()> {
+/// `cell` 是一个单元格的像素大小；(0, 0) = 不知道（窗口大小里的像素就是 0）。
+fn set_winsize(fd: &OwnedFd, cols: u16, rows: u16, cell: (u16, u16)) -> io::Result<()> {
     tcsetwinsize(
         fd,
         Winsize {
             ws_row: rows,
             ws_col: cols,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
+            ws_xpixel: cols.saturating_mul(cell.0),
+            ws_ypixel: rows.saturating_mul(cell.1),
         },
     )?;
     Ok(())
@@ -112,7 +115,7 @@ impl Pty {
             OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
             Mode::empty(),
         )?;
-        set_winsize(&master, spec.cols, spec.rows)?;
+        set_winsize(&master, spec.cols, spec.rows, (0, 0))?;
 
         let mut cmd = Command::new(prog);
         cmd.args(args)
@@ -152,6 +155,7 @@ impl Pty {
             pid,
             exit: OnceLock::new(),
             tag,
+            cell: Default::default(),
         })
     }
 
@@ -164,7 +168,16 @@ impl Pty {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
-        set_winsize(&self.master, cols, rows)
+        let cell = self.cell.load(Ordering::Relaxed);
+        set_winsize(&self.master, cols, rows, ((cell >> 16) as u16, cell as u16))
+    }
+
+    /// 记下单元格的像素大小；下一次 `resize` 起窗口大小带上像素。
+    pub fn set_cell_pixels(&self, width: u16, height: u16) {
+        self.cell.store(
+            u32::from(width) << 16 | u32::from(height),
+            Ordering::Relaxed,
+        );
     }
 
     /// 根进程环境里的标签值（`BERTH_HOLDER=<tag>`）。

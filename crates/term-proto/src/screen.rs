@@ -11,9 +11,9 @@ use term_core::{
 };
 
 use crate::msg::{
-    Cluster, CursorShape, DeltaOp, GridSize, LinkDef, PaletteColor, RowPatch, RowsOp, Run,
-    ScreenColor, ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op,
-    screen_color,
+    Cluster, CursorShape, DeltaOp, GridSize, ImagePlacement, ImageTable, LinkDef, PaletteColor,
+    RowPatch, RowsOp, Run, ScreenColor, ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot,
+    ScreenStyle, delta_op, screen_color,
 };
 
 /// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
@@ -175,6 +175,32 @@ fn links_of(
         .collect()
 }
 
+/// 屏幕上的图片。
+fn images_of(term: &Terminal) -> ImageTable {
+    let placements = term
+        .images()
+        .into_iter()
+        .map(|p| {
+            let [source_x, source_y, source_width, source_height] = p.source;
+            ImagePlacement {
+                handle: p.handle,
+                col: u32::from(p.col),
+                row: p.row,
+                x: p.x,
+                y: p.y,
+                width: p.width,
+                height: p.height,
+                source_x,
+                source_y,
+                source_width,
+                source_height,
+                z: p.z,
+            }
+        })
+        .collect();
+    ImageTable { placements }
+}
+
 /// 程序改过的颜色（OSC 4 / 10–12）。
 fn colors_of(term: &Terminal) -> ScreenColors {
     let palette = term.colors();
@@ -256,6 +282,8 @@ pub struct Subscription {
     flags: (bool, u32, bool),
     /// 上一帧时程序改过的颜色。
     colors: ScreenColors,
+    /// 上一帧时屏幕上的图片。
+    images: ImageTable,
     /// 这个订阅收到过的超链接：编号 → 内容的指纹（快照时重来）。
     links_sent: HashMap<u32, u64>,
     /// 算指纹用的密钥（每个订阅随机）。
@@ -279,6 +307,7 @@ impl Subscription {
             size: None,
             flags: (false, 0, false),
             colors: ScreenColors::default(),
+            images: ImageTable::default(),
             links_sent: HashMap::new(),
             link_keys: RandomState::new(),
             need_snapshot: true,
@@ -320,6 +349,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     let key_release = modes.kitty_flags & 2 != 0;
     let flags = (reverse_video, mouse, key_release);
     let colors = colors_of(term);
+    let images = images_of(term);
     let size = Some(GridSize {
         cols: u32::from(cols),
         rows: u32::from(rows),
@@ -338,6 +368,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             mouse,
             key_release,
             colors: (colors != ScreenColors::default()).then(|| colors.clone()),
+            images: (!images.placements.is_empty()).then(|| images.clone()),
         })
     } else {
         let changed: Vec<RowPatch> = current
@@ -348,6 +379,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             .collect();
         let links = links_of(term, &changed, &mut sub.links_sent, &sub.link_keys);
         let recolored = sub.colors != colors;
+        let moved = sub.images != images;
         let mut ops = Vec::new();
         if !changed.is_empty() {
             ops.push(DeltaOp {
@@ -359,7 +391,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
                 op: Some(delta_op::Op::Cursor(cursor.clone())),
             });
         }
-        if ops.is_empty() && sub.flags == flags && !recolored {
+        if ops.is_empty() && sub.flags == flags && !recolored && !moved {
             return None;
         }
         Update::Delta(ScreenDelta {
@@ -372,6 +404,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             mouse,
             key_release,
             colors: recolored.then(|| colors_diff(&sub.colors, &colors)),
+            images: moved.then(|| images.clone()),
         })
     };
     sub.seq += 1;
@@ -379,6 +412,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     sub.cursor = Some(cursor);
     sub.flags = flags;
     sub.colors = colors;
+    sub.images = images;
     sub.size = Some((cols, rows));
     sub.need_snapshot = false;
     Some(update)

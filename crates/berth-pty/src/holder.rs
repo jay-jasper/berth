@@ -686,6 +686,14 @@ fn serve_connection(shared: &Arc<Shared>, stream: Stream) {
                     (st.cols, st.rows) = (cols, rows);
                 }
             }
+            Ok(Frame::CellPixels { width, height }) => {
+                let (cols, rows) = {
+                    let st = shared.lock();
+                    (st.cols, st.rows)
+                };
+                shared.pty.set_cell_pixels(width, height);
+                let _ = shared.pty.resize(cols, rows);
+            }
             Ok(Frame::Kill { grace_ms }) => {
                 shared.request_kill(Duration::from_millis(grace_ms.into()))
             }

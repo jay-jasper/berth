@@ -458,3 +458,55 @@ fn a_color_delta_carries_only_what_changed() {
             .all(|w| w[0].index < w[1].index)
     );
 }
+
+// ---- S4c：图片 ----
+
+#[test]
+fn image_placements_follow_the_terminal_and_are_not_repeated() {
+    use term_core::graphics::{ImageError, ImageHost, LoadRequest, LoadedImage};
+    struct Host;
+    impl ImageHost for Host {
+        fn load(&mut self, r: &LoadRequest<'_>) -> Result<LoadedImage, ImageError> {
+            Ok(LoadedImage {
+                handle: 5,
+                width: r.width,
+                height: r.height,
+                bytes: 1,
+            })
+        }
+        fn free(&mut self, _: u64) {}
+    }
+    let mut t = Terminal::new(10, 4);
+    t.set_cell_pixels(10, 20);
+    t.set_image_host(Some(Box::new(Host)), 1 << 20);
+    let mut sub = Subscription::new();
+    let mut m = ScreenMirror::new();
+    let mut step = |t: &mut Terminal, m: &mut ScreenMirror, bytes: &[u8]| {
+        t.feed(bytes, &mut Vec::new());
+        let u = next_update("p", t, &mut sub).expect("a frame");
+        assert_eq!(apply(m, &u), Applied::Ok);
+        match u {
+            Update::Snapshot(s) => s.images.is_some(),
+            Update::Delta(d) => d.images.is_some(),
+        }
+    };
+    assert!(!step(&mut t, &mut m, b""));
+    assert!(step(
+        &mut t,
+        &mut m,
+        b"\x1b[2;3H\x1b_Ga=T,s=10,v=40,f=24;\x1b\\"
+    ));
+    let at = |m: &ScreenMirror| {
+        m.images()
+            .iter()
+            .map(|p| (p.handle, p.col, p.row))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at(&m), [(5, 2, 1)]);
+    // 没动的不重发；滚动之后发新的位置；清掉之后发空的一份。
+    assert!(!step(&mut t, &mut m, b"x"));
+    assert!(step(&mut t, &mut m, b"\x1b[4;1H\n\n"));
+    assert_eq!(at(&m), [(5, 2, -1)]);
+    assert!(step(&mut t, &mut m, b"\x1b[2J"));
+    assert!(m.images().is_empty());
+}

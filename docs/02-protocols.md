@@ -244,6 +244,20 @@ pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> Sma
   读请求（`?`）在内核里就丢了，不应答。
 - 粘贴：bracketed paste 的包裹与 `ESC [ 201 ~` 的剥除在 daemon（S1b 起就有）；多行粘贴的提示没有。
 
+### 6.1 终端图片（Kitty 图形协议）的安全约束
+
+图片命令由 pane 里的程序发来，全都不可信。落地在 `berthd/src/images.rs` 与 `term-core/src/graphics/`（S4c）：
+
+- **读文件默认关**（`t=f` / `t=t`；负责人 2026-12-15 定）：它让程序——包括沙箱里的 agent——能叫 daemon 去读用户读得到的
+  文件并显示出来。关着时答的和读不到一样。`berthd` 的环境变量 `BERTH_IMAGE_FILES=1` 打开；设置界面在 S5。
+- 打开时只读普通文件：要绝对路径；先跟完符号链接再判断；拒绝 `/proc`、`/sys`、`/dev`（`/dev/shm` 除外）；打开前后各核对一次
+  是不是普通文件，打开时不跟链接、不阻塞。临时文件读完只有在系统临时目录下、路径里含 `tty-graphics-protocol` 才删。
+- **失败只有一种说法** `EBADF:Failed to read image file`（不存在、没权限、不是普通文件、内容不是图……）：程序不能靠应答
+  打听它读不到的文件。真实原因只在 daemon 的日志里。
+- 应答里只有编号（数字）与固定的文字，不带程序给的路径、键值。
+- 上限：一条命令 1 MiB；单张图解压后 64 MiB、边长 10000；解 zlib 边解边限；每个 pane 256 MiB、4096 张、1024 个放置。
+- daemon 不解码 PNG，只看签名与头；解码在窗口进程里。
+
 ## 7. 脱敏（redaction）
 
 **不放在解析热路径上。** 原方案「Aho-Corasick + 正则 + 熵检测，流式打 REDACTED 位」被判存疑（已确认）：密钥会跨读取块、跨折行；熵检测对 git SHA 和各种哈希误报高；热路径上会拖慢吞吐。

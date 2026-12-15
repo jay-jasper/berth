@@ -27,6 +27,8 @@ use berth_client::paths::Paths;
 
 /// 最多存这么多个早到的 hook（见 `Daemon::early_hooks`）；超过的按「不在任何 pane 里」处理。
 const MAX_EARLY_HOOKS: usize = 64;
+/// 一条 `ImageData` 最多带这么多字节。
+const IMAGE_CHUNK: usize = 1024 * 1024;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
@@ -231,6 +233,13 @@ pub(crate) struct Daemon {
     pub(crate) next_generation: u64,
     /// 正在拉起的 pane 的记录（`Spawned` 到达后才进状态）。
     pub(crate) pending_recs: HashMap<String, PaneRec>,
+    /// 说过自己能画图片的连接。有一个在，图片就开着（不管它现在看哪个 pane：窗口切走再切回来，
+    /// 图得还在；程序在没显示的 pane 里启动时探测也得到「支持」）。
+    pub(crate) image_conns: std::collections::HashSet<u64>,
+    /// 最近一次上报的单元格像素大小：还没显示过的 pane 先用它。
+    pub(crate) cell: (u16, u16),
+    /// 允许程序叫我们读文件（`images::FILES_ENV`）。
+    pub(crate) image_files: bool,
     /// 来得比 `Spawned` 早的 hook（pane 的程序已经在跑，我们还不知道它的 pid）：(连接, 命令编号, 事件)。
     pub(crate) early_hooks: Vec<(u64, u64, Hook)>,
     /// 连接 → 对端 pid（S2a）。
@@ -1203,6 +1212,7 @@ impl Daemon {
             Frame::Request(req) => self.on_request(conn, req),
             Frame::PaneInput(input) => self.on_input(input),
             Frame::PaneResize(r) => self.on_resize(conn, r),
+            Frame::ImageFetch(f) => self.on_image_fetch(conn, f),
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
@@ -1561,6 +1571,8 @@ impl Daemon {
         let change = self.state.upsert(rec);
         self.commit(change);
         self.ack(conn, cmd_id, id.to_string());
+        // 在喂第一块输出之前：程序的第一个查询就要答对。
+        self.refresh_images();
         for ev in pending {
             self.on_pane(id, generation, ev);
         }
@@ -2384,6 +2396,80 @@ impl Daemon {
         for rt in self.panes.values_mut() {
             rt.screen.subs.remove(&conn);
         }
+        if self.image_conns.remove(&conn) {
+            self.refresh_images();
+        }
+    }
+
+    /// 图片该不该开着：有能画图的客户端连着、并且知道单元格多大。状态变了就开关，关的时候图都清掉。
+    /// Windows 上不开：ConPTY 会不会把图片命令原样送过来还没有验证过。
+    fn refresh_images(&mut self) {
+        let wanted = cfg!(unix) && !self.image_conns.is_empty();
+        let (cell, files) = (self.cell, self.image_files);
+        let mut changed = Vec::new();
+        for (id, rt) in &mut self.panes {
+            let Some(term) = rt.term.as_mut() else {
+                continue;
+            };
+            if term.cell == (0, 0) && cell != (0, 0) {
+                term.cell = cell;
+                term.term.set_cell_pixels(cell.0, cell.1);
+                if let Some(io) = &rt.io {
+                    io.set_cell_pixels(cell.0, cell.1);
+                }
+            }
+            let on = wanted && term.cell != (0, 0);
+            if on == term.images.is_some() {
+                continue;
+            }
+            term.images = on.then(|| crate::images::PaneImages::new(files));
+            let host = term
+                .images
+                .clone()
+                .map(|i| Box::new(i) as Box<dyn term_core::graphics::ImageHost>);
+            term.term
+                .set_image_host(host, term_core::graphics::DEFAULT_IMAGE_QUOTA);
+            changed.push(id.clone());
+        }
+        for id in changed {
+            self.flush_pane(&id);
+        }
+    }
+
+    /// 窗口取一张图的一块字节。图已经不在了也要答：窗口在等。
+    fn on_image_fetch(&mut self, conn: u64, f: ImageFetch) {
+        let image = self.state.find(&f.pane).ok().and_then(|id| {
+            self.panes
+                .get(&id)?
+                .term
+                .as_ref()?
+                .images
+                .as_ref()?
+                .get(f.handle)
+        });
+        let mut reply = ImageData {
+            pane: f.pane,
+            handle: f.handle,
+            ..Default::default()
+        };
+        if let Some(image) = image {
+            use term_core::graphics::ImageFormat as Kernel;
+            reply.format = match image.format {
+                Kernel::Rgb => ImageFormat::Rgb,
+                Kernel::Rgba => ImageFormat::Rgba,
+                Kernel::Png => ImageFormat::Png,
+            } as i32;
+            (reply.width, reply.height) = (image.width, image.height);
+            reply.total = image.data.len() as u64;
+            // 越界的偏移：从末尾起，就是没有字节。
+            let start = usize::try_from(f.offset)
+                .unwrap_or(usize::MAX)
+                .min(image.data.len());
+            let end = image.data.len().min(start + IMAGE_CHUNK);
+            reply.offset = start as u64;
+            reply.bytes = image.data[start..end].to_vec();
+        }
+        self.send(conn, Frame::ImageData(reply));
     }
 
     fn on_subscribe(&mut self, conn: u64, s: Subscribe) {
@@ -2397,6 +2483,12 @@ impl Daemon {
             rt.screen.subs.remove(&conn);
             return;
         }
+        if s.images && self.image_conns.insert(conn) {
+            self.refresh_images();
+        }
+        let Some(rt) = self.panes.get_mut(&id) else {
+            return;
+        };
         // 订阅的一方说了它的主题色：程序查询颜色（OSC 10 / 11 / 12）时答用户实际看到的。
         // 几个订阅者主题不同时以最后说的为准。
         if let (Some(theme), Some(term)) = (&s.theme, rt.term.as_mut()) {
@@ -2601,10 +2693,16 @@ impl Daemon {
                 && w > 0
                 && h > 0
             {
-                term.term.set_cell_pixels(w, h);
+                self.cell = (w, h);
+                if term.cell != (w, h) {
+                    term.cell = (w, h);
+                    term.term.set_cell_pixels(w, h);
+                    io.set_cell_pixels(w, h);
+                }
             }
             io.resize(cols, rows);
         }
+        self.refresh_images();
         // 尺寸变了：订阅端下一帧是新尺寸的快照。
         self.flush_pane(&id);
         self.update(&id, |rec| {

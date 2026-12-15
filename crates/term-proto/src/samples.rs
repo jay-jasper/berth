@@ -289,9 +289,11 @@ fn variant(f: &Frame) -> usize {
         Frame::ScreenDelta(_) => 19,
         Frame::Subscribe(_) => 20,
         Frame::PaneActivity(_) => 21,
+        Frame::ImageFetch(_) => 22,
+        Frame::ImageData(_) => 23,
     }
 }
-const VARIANTS: usize = 22;
+const VARIANTS: usize = 24;
 
 fn repo_command() -> RepoCommand {
     RepoCommand {
@@ -449,6 +451,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 mouse: 3,
                 key_release: true,
                 colors: Some(screen_colors()),
+                images: Some(image_table()),
             }),
         ),
         (
@@ -478,6 +481,29 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 mouse: 3,
                 key_release: true,
                 colors: Some(screen_colors()),
+                images: Some(image_table()),
+            }),
+        ),
+        // S4c 计划 2：取图片的字节。
+        (
+            "ImageFetch",
+            Frame::ImageFetch(ImageFetch {
+                pane: s("p1"),
+                handle: 9,
+                offset: 1 << 20,
+            }),
+        ),
+        (
+            "ImageData",
+            Frame::ImageData(ImageData {
+                pane: s("p1"),
+                handle: 9,
+                format: ImageFormat::Png as i32,
+                width: 640,
+                height: 480,
+                total: 3 << 20,
+                offset: 1 << 20,
+                bytes: b(b"abc"),
             }),
         ),
         (
@@ -490,6 +516,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     bg: 0x1E_1E_1E,
                     cursor: 0xE0_A0_30,
                 }),
+                images: true,
             }),
         ),
         (
@@ -498,6 +525,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 unsubscribe: true,
                 theme: None,
+                images: false,
             }),
         ),
         (
@@ -1152,6 +1180,25 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
     ]
+}
+
+fn image_table() -> ImageTable {
+    ImageTable {
+        placements: vec![ImagePlacement {
+            handle: 9,
+            col: 3,
+            row: -2,
+            x: 0.5,
+            y: 0.25,
+            width: 10.0,
+            height: 4.5,
+            source_x: 1,
+            source_y: 2,
+            source_width: 100,
+            source_height: 90,
+            z: -1,
+        }],
+    }
 }
 
 fn screen_colors() -> ScreenColors {

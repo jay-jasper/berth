@@ -39,10 +39,12 @@ pub enum FrameKind {
     Detached = 23,
     Pong = 24,
     PaneActivity = 25,
+    ImageFetch = 26,
+    ImageData = 27,
 }
 
 impl FrameKind {
-    const ALL: [FrameKind; 26] = [
+    const ALL: [FrameKind; 28] = [
         FrameKind::Hello,
         FrameKind::HelloAck,
         FrameKind::Command,
@@ -69,6 +71,8 @@ impl FrameKind {
         FrameKind::Detached,
         FrameKind::Pong,
         FrameKind::PaneActivity,
+        FrameKind::ImageFetch,
+        FrameKind::ImageData,
     ];
 
     pub fn from_u8(v: u8) -> Option<FrameKind> {
@@ -87,6 +91,8 @@ impl FrameKind {
                 | FrameKind::Rows
                 | FrameKind::Subscribe
                 | FrameKind::PaneActivity
+                | FrameKind::ImageFetch
+                | FrameKind::ImageData
         )
     }
 }

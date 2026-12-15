@@ -765,6 +765,8 @@ impl AppModel {
             pane: pane.into(),
             unsubscribe: false,
             theme: self.theme.clone(),
+            // 窗口还不会画图片（S4c 计划 3）。
+            images: false,
         })));
         if let Some(m) = self.mirrors.get_mut(pane) {
             m.mark_requested();
@@ -1179,6 +1181,7 @@ impl AppModel {
                     pane: old,
                     unsubscribe: true,
                     theme: None,
+                    images: false,
                 })));
             }
         }

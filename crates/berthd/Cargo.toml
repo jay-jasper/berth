@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 sha2.workspace = true
+miniz_oxide.workspace = true
 toml.workspace = true
 term-proto = { path = "../term-proto" }
 berth-git = { path = "../berth-git" }

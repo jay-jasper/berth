@@ -307,6 +307,9 @@ impl Pty {
         Ok(Box::new(self.input.try_clone()?))
     }
 
+    /// ConPTY 的窗口大小里没有像素。
+    pub fn set_cell_pixels(&self, _width: u16, _height: u16) {}
+
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
         let size = coord(cols, rows)?;
         let guard = self.hpc.lock().expect("hpc mutex poisoned");
