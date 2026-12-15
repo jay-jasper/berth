@@ -188,6 +188,7 @@ fn name(m: &ConnMsg) -> &'static str {
     match m {
         ConnMsg::Connected { .. } => "Connected",
         ConnMsg::Event(_) => "Event",
+        ConnMsg::Image(_) => "Image",
         ConnMsg::Lost => "Lost",
         ConnMsg::Failed(_) => "Failed",
     }

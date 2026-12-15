@@ -11,7 +11,11 @@ fn main() -> ExitCode {
     if std::env::args().any(|a| a == "--smoke") {
         smoke::isolate();
         // 主窗口与冒烟开的第二个窗口（S1b 计划 4）。
-        smoke::start_watchdog(&[SlotId(1), SlotId(2)], Duration::from_secs(30));
+        let mut slots = vec![SlotId(1), SlotId(2)];
+        if cfg!(unix) {
+            slots.push(smoke::IMAGE);
+        }
+        smoke::start_watchdog(&slots, Duration::from_secs(30));
     }
     berth_shell::nsh::run(
         WindowSpec {

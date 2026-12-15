@@ -1,21 +1,24 @@
 //! 渲染器：把 `RenderGrid` 画进一个 `FrameTarget`（docs/05 第 2 节，P0a 形态）。
 //!
-//! 一条管线、一次 draw：先清成主题背景色，再按「背景矩形 → 字形矩形」画实例（见 `batch`）。
+//! 一条管线：先清成主题背景色，再按「背景矩形 → 字形矩形」画实例（见 `batch`），一次 draw。
+//! 有终端图片时分成几次，图片按层插在中间（见 `images`），只换绑定组。
 //! 图集写满时整张清空，重建本帧一次。
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use term_core::graphics::ImagePlacement;
 use term_core::{MAX_COLS, MAX_ROWS, RenderGrid};
 
 use crate::atlas::GlyphAtlas;
 use crate::batch::{
-    Decor, GlyphLookup, Instance, PlacedGlyph, PreeditOverlay, build_instances_decor,
+    Decor, GlyphLookup, Instance, PlacedGlyph, PreeditOverlay, Sections, build_instances_decor,
 };
 use crate::font::{
     CellMetrics, FontBackend, FontError, FontId, FontQuery, FontStyle, GlyphFormat, GlyphId,
 };
 use crate::gpu::GpuContext;
+use crate::images::{Draw, ImageTextures, Layers, build_images};
 use crate::palette::Theme;
 use crate::sink::FrameTarget;
 use crate::sprite::sprite;
@@ -169,11 +172,14 @@ pub struct Renderer {
     uniform: wgpu::Buffer,
     bind_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// 图片要缩放，用线性的。
+    image_sampler: wgpu::Sampler,
     bind_group: wgpu::BindGroup,
     /// 图集已经长到设备上限仍装不下一帧时只警告一次。
     warned_full: bool,
     vertices: Option<(wgpu::Buffer, u64)>,
     instances: Vec<Instance>,
+    sections: Sections,
     /// 这一帧的光标形状与整屏反显（`render_decor` 设）。
     decor: Decor,
 }
@@ -196,6 +202,7 @@ fn bind_group(
     layout: &wgpu::BindGroupLayout,
     uniform: &wgpu::Buffer,
     atlas: &GlyphAtlas,
+    color: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -212,7 +219,7 @@ fn bind_group(
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::TextureView(atlas.color_view()),
+                resource: wgpu::BindingResource::TextureView(color),
             },
             wgpu::BindGroupEntry {
                 binding: 3,
@@ -281,7 +288,13 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
-        let bind_group = bind_group(device, &bgl, &uniform, &atlas, &sampler);
+        let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("berth image"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let bind_group = bind_group(device, &bgl, &uniform, &atlas, atlas.color_view(), &sampler);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("berth grid"),
             bind_group_layouts: &[Some(&bgl)],
@@ -299,10 +312,12 @@ impl Renderer {
             uniform,
             bind_layout: bgl,
             sampler,
+            image_sampler,
             bind_group,
             warned_full: false,
             vertices: None,
             instances: Vec::new(),
+            sections: Sections::default(),
             decor: Decor::default(),
             gpu,
         })
@@ -398,7 +413,7 @@ impl Renderer {
             overflow: false,
         };
         let cell = lookup.fonts.cell;
-        build_instances_decor(
+        self.sections = build_instances_decor(
             grid,
             cell,
             &self.cfg.theme,
@@ -436,6 +451,7 @@ impl Renderer {
                 &self.bind_layout,
                 &self.uniform,
                 &self.atlas,
+                self.atlas.color_view(),
                 &self.sampler,
             );
         }
@@ -464,8 +480,48 @@ impl Renderer {
         decor: Decor,
         target: &FrameTarget,
     ) -> wgpu::CommandBuffer {
+        self.render_images(grid, overlay, decor, None, target)
+    }
+
+    /// 同 `render_decor`，另画终端图片：`images` 是纹理与放置（按画的顺序排好）。
+    pub fn render_images(
+        &mut self,
+        grid: &RenderGrid,
+        overlay: Option<&PreeditOverlay>,
+        decor: Decor,
+        images: Option<(&mut ImageTextures, &[ImagePlacement])>,
+        target: &FrameTarget,
+    ) -> wgpu::CommandBuffer {
         self.decor = decor;
         self.build_with_room(grid, overlay);
+        let text_end = self.instances.len() as u32;
+        let mut bind_groups = HashMap::new();
+        let mut layers = Layers::default();
+        if let Some((textures, placements)) = images {
+            layers = build_images(
+                placements,
+                textures,
+                (grid.cols, grid.rows),
+                self.fonts.cell,
+                self.atlas.size() as f32,
+                &mut self.instances,
+            );
+            for handle in layers.iter().flatten().filter_map(|d| d.image) {
+                if let Some(view) = textures.view(handle) {
+                    bind_groups.entry(handle).or_insert_with(|| {
+                        bind_group(
+                            &self.gpu.device,
+                            &self.bind_layout,
+                            &self.uniform,
+                            &self.atlas,
+                            view,
+                            &self.image_sampler,
+                        )
+                    });
+                }
+            }
+        }
+        let draws = self.draws(layers, text_end);
         let srgb = target.format.is_srgb();
         let globals = Globals {
             viewport: [target.size_px.0 as f32, target.size_px.1 as f32],
@@ -506,7 +562,6 @@ impl Renderer {
             b: channel(bg[2]),
             a: f64::from(bg[3]) / 255.0,
         };
-        let count = self.instances.len() as u32;
         self.pipeline(target.format);
         let pipeline = &self.pipelines[&target.format];
         let mut encoder = self
@@ -529,13 +584,42 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            if let (Some((buffer, _)), true) = (&self.vertices, count > 0) {
+            if let (Some((buffer, _)), false) = (&self.vertices, draws.is_empty()) {
                 pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..4, 0..count);
+                for d in &draws {
+                    let group = d.image.and_then(|h| bind_groups.get(&h));
+                    pass.set_bind_group(0, group.unwrap_or(&self.bind_group), &[]);
+                    pass.draw(0..4, d.first..d.first + d.count);
+                }
             }
         }
         encoder.finish()
+    }
+
+    /// 一帧的 draw，按顺序：最底层的图、背景、文字下面的图、文字、上面的图、预编辑。没有图片时只有一次。
+    fn draws(&self, [under, below, above]: Layers, end: u32) -> Vec<Draw> {
+        let grid = |first: u32, last: u32| Draw {
+            image: None,
+            first,
+            count: last - first,
+        };
+        let Sections { backgrounds, text } = self.sections;
+        let mut out = under;
+        out.push(grid(0, backgrounds));
+        out.extend(below);
+        out.push(grid(backgrounds, text));
+        out.extend(above);
+        out.push(grid(text, end));
+        // 挨着的、同一张纹理的并成一次。
+        out.retain(|d| d.count > 0);
+        out.dedup_by(|b, a| {
+            let joined = a.image == b.image && a.first + a.count == b.first;
+            if joined {
+                a.count += b.count;
+            }
+            joined
+        });
+        out
     }
 }

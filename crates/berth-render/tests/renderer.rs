@@ -1,12 +1,16 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
+use berth_render::batch::Decor;
 use berth_render::font::CellMetrics;
 use berth_render::gpu::{GpuContext, GpuOptions};
+use berth_render::images::{DecodedImage, ImageTextures};
 use berth_render::palette::Theme;
 use berth_render::readback::{CpuFrame, OFFSCREEN_FORMAT, Readback};
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::FrameTarget;
 use berth_render::testing::TestFont;
+use term_core::graphics::ImagePlacement;
 use term_core::{TermEngine, Terminal};
 
 fn gpu() -> Option<Rc<GpuContext>> {
@@ -365,4 +369,175 @@ fn reverse_video_and_cursor_shapes_reach_the_screen() {
     assert_eq!(f.pixel(1, 15), t.cursor);
     assert_eq!(f.pixel(2, 0), t.bg);
     assert_eq!(f.pixel(3, 6), t.fg);
+}
+
+// ---- 终端图片（S4c 计划 3） ----
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+const MIB: u64 = 1 << 20;
+
+fn image(width: u32, height: u32, pixels: &[[u8; 4]]) -> DecodedImage {
+    DecodedImage {
+        width,
+        height,
+        source: (width, height),
+        rgba: pixels.concat(),
+    }
+}
+
+/// 一格 8×16：从 (col, row) 起画 `w`×`h` 格，用整张 `source` 大小的图。
+fn place(
+    handle: u64,
+    at: (u16, i32),
+    (w, h): (f32, f32),
+    source: (u32, u32),
+    z: i32,
+) -> ImagePlacement {
+    ImagePlacement {
+        handle,
+        col: at.0,
+        row: at.1,
+        x: 0.0,
+        y: 0.0,
+        width: w,
+        height: h,
+        source: [0, 0, source.0, source.1],
+        z,
+    }
+}
+
+/// 4×2 格（32×32 像素）。
+fn draw_images(
+    gpu: &Rc<GpuContext>,
+    bytes: &[u8],
+    textures: &mut ImageTextures,
+    placements: &[ImagePlacement],
+) -> CpuFrame {
+    let mut r = renderer(gpu, 1024);
+    let mut t = Terminal::new(4, 2);
+    t.feed(bytes, &mut Vec::new());
+    let mut grid = t.snapshot();
+    grid.cursor = None;
+    let size = (40, 40);
+    let mut rb = Readback::new(gpu, size);
+    let target = FrameTarget::offscreen(rb.view().clone(), size, OFFSCREEN_FORMAT);
+    let images = Some((textures, placements));
+    let cmd = r.render_images(&grid, None, Decor::default(), images, &target);
+    gpu.queue.submit([cmd]);
+    let enc = gpu.device.create_command_encoder(&Default::default());
+    rb.read_blocking(gpu, enc)
+}
+
+#[test]
+fn images_are_drawn_in_three_layers() {
+    let Some(gpu) = gpu() else { return };
+    let mut textures = ImageTextures::new(MIB);
+    let none = HashSet::new();
+    textures.insert(&gpu, 1, Some(&image(1, 1, &[RED])), &none);
+    let t = Theme::default();
+    // 第一格：有背景的字；第二格：没有背景的字。图盖住前三格。
+    let text = b"\x1b[37;44mA\x1b[0;37mA";
+    let mut at = |z| {
+        draw_images(
+            &gpu,
+            text,
+            &mut textures,
+            &[place(1, (0, 0), (3.0, 1.0), (1, 1), z)],
+        )
+    };
+    // 字形占 x 1..7、y 2..12。
+    let top = at(0);
+    for x in [0, 3, 11, 20] {
+        assert_eq!(top.pixel(x, 5), RED);
+    }
+    let below_text = at(-1);
+    assert_eq!(below_text.pixel(0, 5), RED);
+    assert_eq!(below_text.pixel(3, 5), t.ansi[7]);
+    let below_background = at(i32::MIN / 2 - 1);
+    assert_eq!(below_background.pixel(0, 5), t.ansi[4]);
+    assert_eq!(below_background.pixel(8, 5), RED);
+    assert_eq!(below_background.pixel(11, 5), t.ansi[7]);
+    // 分界上的那个还在背景上面。
+    assert_eq!(at(i32::MIN / 2).pixel(0, 5), RED);
+}
+
+#[test]
+fn images_are_clipped_cropped_and_stacked() {
+    let Some(gpu) = gpu() else { return };
+    let mut textures = ImageTextures::new(MIB);
+    let none = HashSet::new();
+    // 上红下绿，8×32，正好一格宽、两行高。
+    let pixels: Vec<_> = (0..8 * 32)
+        .map(|i| if i < 8 * 16 { RED } else { GREEN })
+        .collect();
+    textures.insert(&gpu, 1, Some(&image(8, 32, &pixels)), &none);
+    textures.insert(&gpu, 2, Some(&image(1, 1, &[BLUE])), &none);
+    let bg = Theme::default().bg;
+    let mut crop = place(1, (2, 0), (1.0, 1.0), (8, 32), 0);
+    crop.source = [0, 16, 8, 16];
+    let f = draw_images(
+        &gpu,
+        b"",
+        &mut textures,
+        &[
+            // 上半截滚出去了：看见的是绿的。
+            place(1, (0, -1), (1.0, 2.0), (8, 32), 0),
+            // 只画下半张。
+            crop,
+            // 超出网格右边与底边的不画到网格外面；盖在先画的上面。
+            place(2, (3, 1), (9.0, 9.0), (1, 1), 0),
+            place(1, (3, 1), (0.5, 1.0), (8, 32), 0),
+            // 还没取到的、完全在外面的：不画。
+            place(9, (1, 0), (1.0, 1.0), (1, 1), 0),
+            place(2, (1, -5), (1.0, 1.0), (1, 1), 0),
+        ],
+    );
+    assert_eq!(
+        (f.pixel(0, 0), f.pixel(7, 15), f.pixel(0, 16)),
+        (GREEN, GREEN, bg)
+    );
+    assert_eq!((f.pixel(16, 0), f.pixel(23, 15)), (GREEN, GREEN));
+    assert_eq!((f.pixel(24, 16), f.pixel(28, 31)), (RED, BLUE));
+    assert_eq!(
+        (f.pixel(32, 20), f.pixel(28, 32), f.pixel(10, 5)),
+        (bg, bg, bg)
+    );
+}
+
+#[test]
+fn the_texture_budget_evicts_only_what_is_out_of_sight() {
+    let Some(gpu) = gpu() else { return };
+    // 放得下两张 4×4。
+    let mut textures = ImageTextures::new(2 * 64);
+    let img = image(4, 4, &[RED; 16]);
+    let visible = HashSet::from([1, 3]);
+    textures.insert(&gpu, 1, Some(&img), &visible);
+    textures.insert(&gpu, 2, Some(&img), &visible);
+    textures.insert(&gpu, 3, Some(&img), &visible);
+    assert!(textures.drawable(1) && !textures.contains(2) && textures.drawable(3));
+    // 看得见的已经占满：新来的、解不开的都画成占位。
+    let visible = HashSet::from([1, 3, 4]);
+    textures.insert(&gpu, 4, Some(&img), &visible);
+    textures.insert(&gpu, 5, None, &visible);
+    assert!(textures.contains(4) && !textures.drawable(4));
+    let cell = |h, col| place(h, (col, 0), (1.0, 1.0), (4, 4), 0);
+    let f = draw_images(
+        &gpu,
+        b"",
+        &mut textures,
+        &[cell(1, 0), cell(4, 1), cell(5, 2)],
+    );
+    assert_eq!(f.pixel(4, 4), RED);
+    assert_eq!(
+        (f.pixel(8, 0), f.pixel(12, 8)),
+        (f.pixel(16, 0), f.pixel(20, 8))
+    );
+    assert_ne!(f.pixel(8, 0), f.pixel(12, 8), "a framed box");
+    // 看不见之后忘掉，下次再取；解不开的不再取。
+    textures.forget_full(&HashSet::from([1]));
+    assert!(!textures.contains(4) && textures.contains(5));
+    textures.clear();
+    assert!(!textures.contains(1));
 }

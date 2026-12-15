@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 use berth_shell::nsh::post_ui;
 use berth_shell::types::SlotId;
 
+/// 不是真的 slot：画出过一张终端图片（Windows 上 daemon 不开图片，不等它）。
+pub const IMAGE: SlotId = SlotId(31);
+
 static PRESENTED: AtomicU32 = AtomicU32::new(0);
 /// 冒烟的 pane 已经关掉、daemon 已经要求退出。
 static CLEANED: AtomicBool = AtomicBool::new(false);
@@ -49,6 +52,10 @@ pub fn all_presented(bits: u32, slots: &[SlotId]) -> bool {
 /// 记录该 slot 至少成功上屏过一帧。
 pub fn presented(slot: SlotId) {
     PRESENTED.fetch_or(1 << slot.0, Ordering::Relaxed);
+}
+
+pub fn seen(slot: SlotId) -> bool {
+    all_presented(PRESENTED.load(Ordering::Relaxed), &[slot])
 }
 
 /// 冒烟只报告结果：刷新输出后立即结束进程，不跑退出处理函数。

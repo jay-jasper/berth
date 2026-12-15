@@ -5,6 +5,7 @@ pub mod batch;
 pub mod clear;
 pub mod font;
 pub mod gpu;
+pub mod images;
 pub mod palette;
 pub mod readback;
 pub mod renderer;
