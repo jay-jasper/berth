@@ -55,10 +55,16 @@ pub fn mode_words(m: &Modes) -> Vec<String> {
         (m.reverse_video, "reverse"),
         (m.cursor_blink, "blink"),
         (m.grapheme_clusters, "graphemes"),
+        (m.reverse_wrap, "rev-wrap"),
+        (m.reverse_wrap_ext, "rev-wrap-ext"),
     ] {
         if on {
             out.push(word.to_string());
         }
+    }
+    // 1 起；用短横隔开（逗号是词之间的分隔符）。
+    if let Some((left, right)) = m.lr_margins {
+        out.push(format!("lr={}-{}", left + 1, right + 1));
     }
     out
 }

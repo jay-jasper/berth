@@ -198,6 +198,9 @@ impl TermEngine for Terminal {
             cursor_blink: s.cursor_blink,
             cursor_shape: s.cursor_shape,
             custom_tabs: !s.tabs.is_default(),
+            lr_margins: s.lr_margins(),
+            reverse_wrap: s.reverse_wrap,
+            reverse_wrap_ext: s.reverse_wrap_ext,
             grapheme_clusters: s.graphemes,
         }
     }

@@ -334,6 +334,11 @@ pub struct Modes {
     pub cursor_shape: CursorShape,
     /// 制表位不是默认的每 8 列（程序自己设过）。
     pub custom_tabs: bool,
+    /// 左右边距模式（`?69`）开着时的左右边距（0 起，闭区间）。
+    pub lr_margins: Option<(u16, u16)>,
+    /// 反向折行（`?45`）与它的扩展版（`?1045`）。
+    pub reverse_wrap: bool,
+    pub reverse_wrap_ext: bool,
     /// 模式 2027：按字素簇算宽度。
     pub grapheme_clusters: bool,
 }

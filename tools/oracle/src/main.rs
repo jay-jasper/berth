@@ -302,6 +302,7 @@ fn normalize(text: &str) -> String {
                     .split(',')
                     .filter(|m| {
                         !m.starts_with("mok=")
+                            && !m.starts_with("lr=")
                             && !matches!(
                                 *m,
                                 "mouse-enc=urxvt"
@@ -309,6 +310,8 @@ fn normalize(text: &str) -> String {
                                     | "blink"
                                     | "backarrow-bs"
                                     | "graphemes"
+                                    | "rev-wrap"
+                                    | "rev-wrap-ext"
                             )
                     })
                     .collect();
