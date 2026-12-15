@@ -41,6 +41,8 @@ pub struct DurablePane {
     pub argv: Vec<String>,
     pub cwd: String,
     pub created_unix_ms: u64,
+    /// 关掉了、留到什么时候（S5d；0 = 没关）。
+    pub closed_until_ms: u64,
 }
 
 impl PaneRec {
@@ -51,6 +53,7 @@ impl PaneRec {
             argv: self.argv.clone(),
             cwd: self.cwd.clone(),
             created_unix_ms: self.created_unix_ms,
+            closed_until_ms: 0,
         }
     }
 
@@ -108,6 +111,8 @@ pub enum Persist {
     None,
     Save(DurablePane),
     Delete(String),
+    /// 关掉了，留到什么时候（毫秒；S5d）。
+    Close(String, u64),
 }
 
 pub struct Change {
@@ -217,6 +222,16 @@ impl State {
         let proto = rec.to_proto();
         self.panes.insert(rec.id.clone(), rec);
         Some(self.commit(state_op::Op::UpsertPane(proto), persist))
+    }
+
+    /// 关掉、但先留到 `until_ms`（S5d）：对客户端来说没有了，记录还在库里。
+    pub fn close(&mut self, id: &str, until_ms: u64) -> Option<(PaneRec, Change)> {
+        let rec = self.panes.remove(id)?;
+        let change = self.commit(
+            state_op::Op::RemovePane(RemovePane { id: id.to_string() }),
+            Persist::Close(id.to_string(), until_ms),
+        );
+        Some((rec, change))
     }
 
     pub fn remove(&mut self, id: &str) -> Option<Change> {

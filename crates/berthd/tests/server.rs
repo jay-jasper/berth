@@ -53,6 +53,7 @@ fn new_pane_capture_close() {
     wait_capture(&mut c, &id, "ready");
     let r = c
         .command(Command::ClosePane(ClosePane {
+            undo: false,
             pane: id.clone(),
             grace_ms: 500,
         }))
@@ -184,6 +185,7 @@ fn close_dead_pane_removes_it() {
     })
     .unwrap();
     c.command(Command::ClosePane(ClosePane {
+        undo: false,
         pane: id.clone(),
         grace_ms: 0,
     }))

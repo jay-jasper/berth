@@ -177,7 +177,12 @@ pub enum PaneCmd {
         /// 宽限时间，如 500ms、2s
         #[arg(long, default_value = "2s")]
         grace: String,
+        /// 先留一阵（配置 [pane] undo_close_secs），期间可以用 `berth pane undo-close` 恢复
+        #[arg(long, conflicts_with = "grace")]
+        undo: bool,
     },
+    /// 恢复刚关掉的 pane（在窗口里关的、`close --undo` 关的）；不写是哪个就恢复最近的
+    UndoClose { pane: Option<String> },
     /// 向 pane 输入
     Send {
         pane: String,

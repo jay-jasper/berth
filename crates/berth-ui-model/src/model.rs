@@ -14,7 +14,8 @@ use term_proto::msg::{
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState,
     ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, TextData,
-    TextFetch, ThemeColors, WorktreeState, command_envelope, delta_op, pane_input, state_op,
+    TextFetch, ThemeColors, UndoClose, WorktreeState, command_envelope, delta_op, pane_input,
+    state_op,
 };
 
 use crate::find::Find;
@@ -57,6 +58,13 @@ pub enum Pointer {
     Drag,
     Release,
 }
+
+/// 恢复关掉的 pane 按什么（写在提示里；真正的快捷键在 `berth-app`）。
+const UNDO_KEYS: &str = if cfg!(target_os = "macos") {
+    "Cmd+Shift+T"
+} else {
+    "Ctrl+Shift+Z"
+};
 
 /// 提示里的命令最多写多少个字。
 const MAX_LABEL: usize = 30;
@@ -317,7 +325,15 @@ pub enum Event {
     CommandAck {
         cmd_id: u64,
         pane: String,
+        /// 关 pane 的应答：这么多秒之内能恢复。
+        undo_secs: u32,
     },
+    CommandRejected {
+        cmd_id: u64,
+        message: String,
+    },
+    /// 恢复最近关掉的 pane。
+    UndoClose(WindowId),
     ReconnectFailed,
 }
 
@@ -416,6 +432,10 @@ pub struct AppModel {
     next_cmd: u64,
     /// 新建命令 id → 发起的窗口。
     pending_new: HashMap<u64, WindowId>,
+    /// 关 pane 的命令 id → (在哪个窗口提示, 那个 pane 叫什么)。
+    pending_close: HashMap<u64, (WindowId, String)>,
+    /// 恢复 pane 的命令（新建的也在 `pending_new` 里，这里分得出是恢复）。
+    pending_undo: std::collections::HashSet<u64>,
     /// 确认已到、但 pane 还没出现在列表里：出现时在那个窗口选中它。
     awaiting: Vec<(WindowId, String)>,
     /// 为哪个 turn 发过 MarkSeen，以及 daemon 的补丁是否已经体现（`seen_turn` 追上）。
@@ -557,6 +577,8 @@ impl AppModel {
             backoff: BACKOFF_START,
             next_cmd: 1,
             pending_new: HashMap::new(),
+            pending_close: HashMap::new(),
+            pending_undo: Default::default(),
             awaiting: Vec::new(),
             marked: HashMap::new(),
             cleared: Default::default(),
@@ -798,6 +820,11 @@ impl AppModel {
                 });
             }
         }
+    }
+
+    /// 现在的那句短暂的提示（没有 pane 的窗口自己画它）。
+    pub fn toast_text(&self, w: WindowId) -> Option<&str> {
+        Some(&self.windows.get(&w)?.toast.as_ref()?.1)
     }
 
     /// 在窗口右上角短暂地显示一句话。
@@ -1581,6 +1608,8 @@ impl AppModel {
                 self.conn = ConnState::Disconnected;
                 self.texts.clear();
                 self.finding = None;
+                self.pending_close.clear();
+                self.pending_undo.clear();
                 for w in self.windows.values_mut() {
                     w.find = None;
                 }
@@ -1892,10 +1921,44 @@ impl AppModel {
                 }
             }
             Event::ClosePane(pane) => {
-                let cmd = command_envelope::Command::ClosePane(ClosePane { pane, grace_ms: 0 });
-                self.command(cmd, &mut fx);
+                let name = self.pane(&pane).map_or(String::new(), |p| p.name.clone());
+                let cmd = command_envelope::Command::ClosePane(ClosePane {
+                    pane,
+                    grace_ms: 0,
+                    undo: true,
+                });
+                if let (Some(cmd_id), Some(w)) = (self.command(cmd, &mut fx), self.focused) {
+                    self.pending_close.insert(cmd_id, (w, name));
+                }
             }
-            Event::CommandAck { cmd_id, pane } => {
+            Event::UndoClose(window) => {
+                let cmd = command_envelope::Command::UndoClose(UndoClose {
+                    pane: String::new(),
+                });
+                if let Some(cmd_id) = self.command(cmd, &mut fx) {
+                    self.pending_new.insert(cmd_id, window);
+                    self.pending_undo.insert(cmd_id);
+                }
+            }
+            Event::CommandRejected { cmd_id, message } => {
+                let window = self.pending_new.remove(&cmd_id);
+                self.pending_close.remove(&cmd_id);
+                if let Some(window) = window.filter(|_| self.pending_undo.remove(&cmd_id)) {
+                    self.toast(window, message, &mut fx);
+                }
+            }
+            Event::CommandAck {
+                cmd_id,
+                pane,
+                undo_secs,
+            } => {
+                self.pending_undo.remove(&cmd_id);
+                if let Some((window, name)) = self.pending_close.remove(&cmd_id)
+                    && undo_secs > 0
+                {
+                    let text = format!("已关闭 {name}（{undo_secs} 秒内可恢复：{UNDO_KEYS}）");
+                    self.toast(window, text, &mut fx);
+                }
                 if let Some(window) = self.pending_new.remove(&cmd_id) {
                     if self.pane(&pane).is_some() {
                         self.set_selection(window, Some(pane), &mut fx);

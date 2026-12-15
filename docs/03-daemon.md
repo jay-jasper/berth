@@ -147,6 +147,9 @@ daemon 重启后的屏幕恢复（设计）：P2 先做「空屏 + 抖动一次 
 ### 4.2 Undo Close 与 agent 休眠（设计）
 
 - **Undo Close**（P2，参考 Rex，已确认）：用户关闭 pane、tab 或 worktree 视图时，`berth-pty` 不立即回收进程，保留一段时间（默认 600 s）。期间可以 `UndoClose` 恢复（[08](08-protocol-transport.md)），过期后再按第 5 节回收。关闭 worktree 时这段时间内不删目录。
+  - **落地（S5d 计划 1）**：默认 60 秒（不是 600：这段时间进程真的在跑，占端口、改文件、花 token），配置 `[pane] undo_close_secs`。
+    由 daemon 记着，不是 `berth-pty`：记录从状态里拿掉（客户端看到的就是没了），终端照收输出；到期时刻存在 SQLite。到期、daemon 停止、删 worktree
+    时结束；daemon 崩溃后重启，没到期的接着等、过期的结束。最多留 20 个。`berth pane close` 仍是立刻结束，`--undo` 才留。
 - **Agent 休眠**（P3，默认关闭，[ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md)）：后台空闲且可 resume 的 agent 超过阈值时，结束最久未用的那个，pane 显示占位符；用户回到该 pane 时按原生 resume 拉起。
 
 ### 4.3 ConPTY 在 v1，以及它和透传的关系

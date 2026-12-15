@@ -176,6 +176,7 @@ impl InProcess {
         let ids: Vec<String> = c.snapshot().panes.iter().map(|p| p.id.clone()).collect();
         for id in ids {
             let _ = c.command(Command::ClosePane(ClosePane {
+                undo: false,
                 pane: id,
                 grace_ms: 500,
             }));

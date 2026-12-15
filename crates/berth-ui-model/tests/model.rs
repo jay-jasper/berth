@@ -426,6 +426,7 @@ fn new_pane_uses_canvas_size_and_ack_selects_it() {
     );
     m.handle(Event::Patch(upsert("p9")));
     m.handle(Event::CommandAck {
+        undo_secs: 0,
         cmd_id,
         pane: "p9".into(),
     });
@@ -438,6 +439,55 @@ fn close_pane_sends_the_command() {
     let fx = m.handle(Event::ClosePane("p1".into()));
     assert!(sent(&fx).iter().any(|f| matches!(f,
         Frame::Command(c) if matches!(&c.command, Some(command_envelope::Command::ClosePane(p)) if p.pane == "p1"))));
+}
+
+/// 关掉之后说能恢复多久、按什么；恢复回来的选中它；没有可恢复的也说一声。
+#[test]
+fn a_closed_pane_can_be_brought_back() {
+    let cmd_id = |fx: &[Effect]| {
+        sent(fx)
+            .iter()
+            .find_map(|f| match f {
+                Frame::Command(c) => Some(c.cmd_id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut m = connected(&["p1", "p2"]);
+    open(&mut m, 1);
+    let closed = cmd_id(&m.handle(Event::ClosePane("p1".into())));
+    m.handle(Event::CommandAck {
+        cmd_id: closed,
+        pane: "p1".into(),
+        undo_secs: 60,
+    });
+    let text = m.toast_text(1).unwrap().to_string();
+    assert!(
+        text.starts_with("已关闭 ") && text.contains("60 秒"),
+        "{text}"
+    );
+    let undo = cmd_id(&m.handle(Event::UndoClose(1)));
+    m.handle(Event::CommandAck {
+        cmd_id: undo,
+        pane: "p7".into(),
+        undo_secs: 0,
+    });
+    m.handle(Event::Patch(upsert("p7")));
+    assert_eq!(m.selected(1), Some("p7"));
+    let undo = cmd_id(&m.handle(Event::UndoClose(1)));
+    m.handle(Event::CommandRejected {
+        cmd_id: undo,
+        message: "没有可以恢复的 pane".into(),
+    });
+    assert_eq!(m.toast_text(1), Some("没有可以恢复的 pane"));
+    // 本来就退出了的：直接没了，不提示。
+    let dead = cmd_id(&m.handle(Event::ClosePane("p2".into())));
+    m.handle(Event::CommandAck {
+        cmd_id: dead,
+        pane: "p2".into(),
+        undo_secs: 0,
+    });
+    assert_eq!(m.toast_text(1), Some("没有可以恢复的 pane"));
 }
 
 #[test]

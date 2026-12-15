@@ -35,6 +35,8 @@ const IMAGE_CHUNK: usize = 1024 * 1024;
 /// 一条连接上排着没写出去的大块数据（图片、历史、选区文本）最多这么多字节。一条选区文本最多 8 MiB。
 const MAX_QUEUED_BULK_BYTES: usize = 12 * IMAGE_CHUNK;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
+/// 最多留多少个关掉的 pane（S5d）。
+const MAX_CLOSED: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
 /// 等它追上后发一份新画面（像 tmux 对落后的客户端那样重画），daemon 内存因此有上限。
@@ -131,13 +133,18 @@ pub enum ToDaemon {
         generation: u64,
         ev: PaneEvent,
     },
-    /// 持有进程已启动（还没连上）：先把记录写下来，免得连接失败或 daemon 此刻退出时留下没人知道的 shell。
+    /// 关掉的 pane 留到头了（S5d）。
+    CloseExpire {
+        id: String,
+        seq: u64,
+    },
     /// 目录看过了的新建请求（`new_pane_near`）。
     NewPane {
         conn: u64,
         cmd_id: u64,
         np: NewPane,
     },
+    /// 持有进程已启动（还没连上）：先把记录写下来，免得连接失败或 daemon 此刻退出时留下没人知道的 shell。
     HolderStarted {
         id: String,
     },
@@ -299,7 +306,16 @@ pub(crate) struct PaneRt {
     pub(crate) cwd_sent: Option<Instant>,
 }
 
+/// 界面上关掉、还能恢复的 pane（S5d）。`PaneRt` 照旧留着：输出照收。
+pub(crate) struct Closed {
+    pub(crate) rec: PaneRec,
+    /// 第几个关的。
+    seq: u64,
+}
+
 pub(crate) struct Daemon {
+    pub(crate) closed: HashMap<String, Closed>,
+    pub(crate) next_closed: u64,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -553,8 +569,112 @@ impl Daemon {
         for (_, out) in self.conns.drain() {
             let _ = out.try_send(Frame::Bye(Bye {}));
         }
+        self.end_closed(&mut rx).await;
         // 丢弃连接（发 Bye）；持有进程继续运行（ADR-0009）。
         self.panes.clear();
+    }
+
+    /// daemon 要停了：关掉、等着恢复的那些没有人会再看见，现在就结束，等它们真的退出。
+    async fn end_closed(&mut self, rx: &mut UnboundedReceiver<ToDaemon>) {
+        let ids: Vec<String> = self.closed.keys().cloned().collect();
+        for id in &ids {
+            // 万一等不到：下次启动时当作过期的，接着结束。
+            if let Err(e) = self
+                .store
+                .apply(&crate::state::Persist::Close(id.clone(), 1))
+            {
+                log::error!("persist: {e}");
+            }
+            self.close_pane_now(id, DEFAULT_GRACE);
+        }
+        let deadline = tokio::time::Instant::now() + DEFAULT_GRACE + Duration::from_secs(1);
+        while !self.closed.is_empty() {
+            match tokio::time::timeout_at(deadline, rx.recv()).await {
+                Ok(Some(ToDaemon::Pane { id, ev, .. })) => {
+                    if matches!(ev, PaneEvent::Exited(_)) && self.closed.contains_key(&id) {
+                        self.remove(&id);
+                    }
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+    }
+
+    /// 界面上关掉一个 pane：留一阵，期间可以恢复。返回留多少秒；0 = 没什么可留的，已经在结束了。
+    fn close_with_undo(&mut self, id: &str) -> u32 {
+        self.read_config();
+        let secs = self.config.undo_close_secs;
+        let alive = self.state.pane(id).is_some_and(|r| r.alive);
+        let running = self
+            .panes
+            .get(id)
+            .is_some_and(|rt| alive && rt.io.is_some() && !rt.closing);
+        // worktree 的「准备」pane：关掉它就是不要接着准备了。
+        if secs == 0 || !running || self.wt.setup_panes.contains_key(id) {
+            self.close_pane_now(id, DEFAULT_GRACE);
+            return 0;
+        }
+        if let Some(conn) = self.panes.get(id).and_then(|rt| rt.attach) {
+            self.end_attach(conn, Some(DetachReason::PaneExited));
+        }
+        if let Some(rt) = self.panes.get_mut(id) {
+            rt.screen.subs.clear();
+        }
+        let until = now_ms() + u64::from(secs) * 1000;
+        let Some((mut rec, change)) = self.state.close(id, until) else {
+            return 0;
+        };
+        self.commit(Some(change));
+        rec.size_owner = None;
+        self.forget_attention(id);
+        self.keep_closed(rec, Duration::from_secs(u64::from(secs)));
+        secs
+    }
+
+    /// 记下一个关掉的 pane，到时候结束它。留得太多就先结束最早关的。
+    fn keep_closed(&mut self, rec: PaneRec, left: Duration) {
+        self.next_closed += 1;
+        let (id, seq) = (rec.id.clone(), self.next_closed);
+        self.closed.insert(id.clone(), Closed { rec, seq });
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(left).await;
+            let _ = tx.send(ToDaemon::CloseExpire { id, seq });
+        });
+        let waiting = |d: &Daemon| {
+            let mut ids: Vec<(u64, String)> = d
+                .closed
+                .iter()
+                .filter(|(id, _)| d.panes.get(*id).is_some_and(|rt| !rt.closing))
+                .map(|(id, c)| (c.seq, id.clone()))
+                .collect();
+            ids.sort();
+            ids
+        };
+        let ids = waiting(self);
+        for (_, id) in ids.iter().take(ids.len().saturating_sub(MAX_CLOSED)) {
+            self.close_pane_now(id, DEFAULT_GRACE);
+        }
+    }
+
+    /// 恢复一个关掉的 pane；`which` 空 = 最近关的。返回它的 id。
+    fn undo_close(&mut self, which: &str) -> Option<String> {
+        let id = self
+            .closed
+            .iter()
+            .filter(|(id, _)| which.is_empty() || id.starts_with(which))
+            // 已经在结束的救不回来了。
+            .filter(|(id, _)| self.panes.get(*id).is_some_and(|rt| !rt.closing))
+            .max_by_key(|(_, c)| c.seq)
+            .map(|(id, _)| id.clone())?;
+        let mut rec = self.closed.remove(&id)?.rec;
+        if let Some(rt) = self.panes.get(&id) {
+            rec.now_in = rt.cwd.clone();
+        }
+        let change = self.state.upsert(rec);
+        self.commit(change);
+        Some(id)
     }
 
     /// 启动时恢复已有的 pane（在开始服务之前调用）。
@@ -613,8 +733,19 @@ impl Daemon {
                     status_pending: false,
                 },
             );
-            let change = self.state.upsert(r.rec);
-            self.commit(change);
+            if r.closed_until_ms == 0 {
+                let change = self.state.upsert(r.rec);
+                self.commit(change);
+                continue;
+            }
+            // 关掉了、daemon 没来得及结束它就没了：没到期的接着等，过期的现在结束。时钟可能被调过：最多等配置里的上限。
+            let left = Duration::from_millis(r.closed_until_ms.saturating_sub(now_ms()))
+                .min(Duration::from_secs(3600));
+            let id = r.rec.id.clone();
+            self.keep_closed(r.rec, left);
+            if left.is_zero() || self.panes.get(&id).is_none_or(|rt| rt.io.is_none()) {
+                self.close_pane_now(&id, DEFAULT_GRACE);
+            }
         }
     }
 
@@ -664,6 +795,11 @@ impl Daemon {
     }
 
     fn update(&mut self, id: &str, f: impl FnOnce(&mut PaneRec)) {
+        // 关掉了、还能恢复的：改留着的那份，不告诉谁。
+        if let Some(c) = self.closed.get_mut(id) {
+            f(&mut c.rec);
+            return;
+        }
         if let Some(rec) = self.state.pane(id) {
             let mut rec = rec.clone();
             f(&mut rec);
@@ -679,7 +815,8 @@ impl Daemon {
 
     /// 关掉一个 pane：活着就结束它的进程树（`grace` 之后强杀），否则直接移除记录。
     pub(crate) fn close_pane_now(&mut self, id: &str, grace: Duration) {
-        let alive = self.state.pane(id).is_some_and(|r| r.alive);
+        let closed = self.closed.get(id).map(|c| &c.rec);
+        let alive = self.state.pane(id).or(closed).is_some_and(|r| r.alive);
         match self.panes.get_mut(id) {
             Some(rt) if alive && rt.io.is_some() => {
                 rt.closing = true;
@@ -693,15 +830,27 @@ impl Daemon {
 
     fn remove(&mut self, id: &str) {
         self.panes.remove(id);
+        if self.closed.remove(id).is_some()
+            && let Err(e) = self
+                .store
+                .apply(&crate::state::Persist::Delete(id.to_string()))
+        {
+            log::error!("persist: {e}");
+        }
         let change = self.state.remove(id);
         self.commit(change);
+        self.forget_attention(id);
+        self.git_job(crate::gitwork::GitJob::Forget {
+            pane: id.to_string(),
+        });
+    }
+
+    /// 这个 pane 不在了：收件箱的条目、挂着的 Feed 请求、排着队的发送都收掉。
+    fn forget_attention(&mut self, id: &str) {
         let gone = self.inbox.remove_pane(id);
         self.inbox_commit(gone);
         let feeds = self.feeds.take_pane(id);
         self.feed_close(feeds, "withdrawn");
-        self.git_job(crate::gitwork::GitJob::Forget {
-            pane: id.to_string(),
-        });
         self.pending_sends.remove(id);
     }
 
@@ -827,7 +976,7 @@ impl Daemon {
         let Some(rt) = self.panes.get(id) else {
             return;
         };
-        if rt.agent.hooked(Instant::now()) {
+        if rt.agent.hooked(Instant::now()) || self.closed.contains_key(id) {
             return;
         }
         let turn = rt.agent.status().turn;
@@ -903,6 +1052,11 @@ impl Daemon {
                 });
             }
             ToDaemon::Pane { id, generation, ev } => self.on_pane(&id, generation, ev),
+            ToDaemon::CloseExpire { id, seq } => {
+                if self.closed.get(&id).is_some_and(|c| c.seq == seq) {
+                    self.close_pane_now(&id, DEFAULT_GRACE);
+                }
+            }
             ToDaemon::NewPane { conn, cmd_id, np } => {
                 let _ = self.new_pane(conn, cmd_id, np);
             }
@@ -988,6 +1142,7 @@ impl Daemon {
                     epoch: self.state.epoch(),
                     pane,
                     output,
+                    undo_secs: 0,
                 })),
             }),
         );
@@ -1043,6 +1198,10 @@ impl Daemon {
             },
         );
         if h.wait && h.agent == "claude" {
+            // 关掉的 pane：没有人会在卡片上答，交还给 agent 自己的界面。
+            if self.closed.contains_key(&id) {
+                return Some(String::new());
+            }
             return self.feed_open(conn, cmd_id, &id, h);
         }
         let output = crate::agent::hook_output(&h.agent, &h.event, &id);
@@ -1237,7 +1396,8 @@ impl Daemon {
                 after.seen_turn,
             );
             self.publish_status(id, important);
-            if important {
+            // 关掉的 pane 不打扰人（S5d）。
+            if important && !self.closed.contains_key(id) {
                 self.maybe_deliver(id);
                 let name = self.command_name(id);
                 let ev = crate::inbox::from_status(id, &name, &before, &after);
@@ -1379,6 +1539,16 @@ impl Daemon {
             self.new_pane_near(conn, cmd_id, np);
             return Flow::Continue;
         }
+        if let Command::UndoClose(u) = cmd {
+            match self.undo_close(&u.pane) {
+                Some(id) => self.ack(conn, cmd_id, id),
+                None => {
+                    let why = "没有可以恢复的 pane";
+                    self.send(conn, rejected(cmd_id, Reason::NotFound, why, epoch));
+                }
+            }
+            return Flow::Continue;
+        }
         if let Command::Hook(h) = cmd {
             // 挂起的 Feed 请求在回答、超时或撤回时才回复。
             self.handle_hook(conn, cmd_id, &h);
@@ -1491,7 +1661,8 @@ impl Daemon {
             | Command::MarkRead(_)
             | Command::Notify(_)
             | Command::AnswerFeed(_)
-            | Command::SetFocus(_) => unreachable!(),
+            | Command::SetFocus(_)
+            | Command::UndoClose(_) => unreachable!(),
         };
         let id = match self.find(pane) {
             Ok(id) => id,
@@ -1501,6 +1672,19 @@ impl Daemon {
             }
         };
         match cmd {
+            Command::ClosePane(c) if c.undo => {
+                let undo_secs = self.close_with_undo(&id);
+                let ack = Ack {
+                    cmd_id,
+                    epoch: self.state.epoch(),
+                    pane: id,
+                    undo_secs,
+                    ..Default::default()
+                };
+                let reply = Some(command_reply::Reply::Ack(ack));
+                self.send(conn, Frame::CommandReply(CommandReply { reply }));
+                return Flow::Continue;
+            }
             Command::ClosePane(c) => {
                 let grace = match c.grace_ms {
                     0 => DEFAULT_GRACE,
@@ -1517,7 +1701,8 @@ impl Daemon {
             | Command::MarkRead(_)
             | Command::Notify(_)
             | Command::AnswerFeed(_)
-            | Command::SetFocus(_) => unreachable!(),
+            | Command::SetFocus(_)
+            | Command::UndoClose(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
         Flow::Continue

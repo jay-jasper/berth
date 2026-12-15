@@ -31,6 +31,7 @@ fn stop(p: &Paths, mut child: Child) {
     let ids: Vec<String> = c.snapshot().panes.iter().map(|x| x.id.clone()).collect();
     for id in ids {
         let _ = c.command(Command::ClosePane(ClosePane {
+            undo: false,
             pane: id,
             grace_ms: 500,
         }));
@@ -41,6 +42,7 @@ fn stop(p: &Paths, mut child: Child) {
     let ids: Vec<String> = c.snapshot().panes.iter().map(|x| x.id.clone()).collect();
     for id in ids {
         let _ = c.command(Command::ClosePane(ClosePane {
+            undo: false,
             pane: id,
             grace_ms: 500,
         }));
@@ -200,6 +202,7 @@ fn dead_records_do_not_slow_startup() {
                     argv: vec!["sh".into()],
                     cwd: "/".into(),
                     created_unix_ms: 1,
+                    closed_until_ms: 0,
                 }))
                 .unwrap();
         }

@@ -1663,6 +1663,8 @@ impl Daemon {
                     let panes: Vec<String> = d
                         .state
                         .panes()
+                        // 关掉、等着恢复的也一起结束：目录要没了（S5d）。
+                        .chain(d.closed.values().map(|c| &c.rec))
                         .filter(|p| p.worktree == wt.id)
                         .map(|p| p.id.clone())
                         .collect();
@@ -1698,7 +1700,8 @@ impl Daemon {
         deadline: Instant,
         output: String,
     ) {
-        let busy = self.state.panes().any(|p| p.worktree == w.id);
+        let closed = self.closed.values().map(|c| &c.rec);
+        let busy = self.state.panes().chain(closed).any(|p| p.worktree == w.id);
         if busy && Instant::now() < deadline {
             let tx = self.tx.clone();
             tokio::spawn(async move {

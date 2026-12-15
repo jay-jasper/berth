@@ -56,6 +56,7 @@ fn stop(p: &Paths) {
     if let Ok(mut c) = Client::connect(p, ClientKind::Cli) {
         for pane in c.snapshot().panes.clone() {
             let _ = c.command(Command::ClosePane(term_proto::msg::ClosePane {
+                undo: false,
                 pane: pane.id,
                 grace_ms: 0,
             }));

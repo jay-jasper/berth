@@ -82,6 +82,7 @@ const JUMPS: [(KeyCode, ShortcutId, CommandKey); 2] = [
 ];
 const COPY_OUTPUT: ShortcutId = ShortcutId(32);
 const FIND: ShortcutId = ShortcutId(40);
+const UNDO_CLOSE: ShortcutId = ShortcutId(41);
 /// 查找框里停了这么久没打字才找。
 const FIND_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 /// 链接的地址至少在画面上显示了这么久，点了才打开。
@@ -1096,7 +1097,6 @@ impl App {
         });
     }
 
-    /// 弹层关掉后把键盘焦点还给这个窗口的终端画布（下一轮：外壳可能正借着注册表）。
     /// 窗口 `w` 现在的弹层是不是查找（见 `update_sidebar` 的先后）。
     fn find_shown(&self, w: WindowId) -> bool {
         let busy = self
@@ -1146,6 +1146,7 @@ impl App {
         }
     }
 
+    /// 弹层关掉后把键盘焦点还给这个窗口的终端画布（下一轮：外壳可能正借着注册表）。
     fn focus_canvas(&self, w: WindowId) {
         post_ui(Box::new(move || {
             with_app(|a| a.shell.with_canvas(slot(w), |c| c.request_focus()));
@@ -1270,6 +1271,7 @@ impl App {
         if close {
             for pane in panes {
                 send(command_envelope::Command::ClosePane(ClosePane {
+                    undo: false,
                     pane,
                     grace_ms: 0,
                 }));
@@ -1562,7 +1564,9 @@ fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool
         ConnState::Disconnected => message_grid(cols, rows, &["daemon 已断开，正在重连…"]),
         ConnState::Connecting => message_grid(cols, rows, &["正在连接 daemon…"]),
         ConnState::Connected if model.panes().is_empty() => {
-            message_grid(cols, rows, &[new_pane_hint()])
+            let mut lines = vec![new_pane_hint()];
+            lines.extend(model.toast_text(w));
+            message_grid(cols, rows, &lines)
         }
         ConnState::Connected => message_grid(cols, rows, &[]),
     };
@@ -1921,16 +1925,16 @@ pub fn setup(shell: &NshShellHost) {
             }
         }
     }
-    // Ctrl+Shift+C 已经是复制选区：别的平台用 O。
-    let output = match ShortcutStyle::current() {
-        ShortcutStyle::MacCmd => chord('c', true),
-        ShortcutStyle::CtrlShift => chord('o', true),
+    // Ctrl+Shift+C 已经是复制选区、Ctrl+Shift+T 是新建：别的平台用 O、Z。
+    let (output, undo) = match ShortcutStyle::current() {
+        ShortcutStyle::MacCmd => (chord('c', true), chord('t', true)),
+        ShortcutStyle::CtrlShift => (chord('o', true), chord('z', true)),
     };
     let mods = output.mods;
     for (chord, id) in JUMPS
         .map(|(code, id, _)| (Chord { code, mods }, id))
         .into_iter()
-        .chain([(output, COPY_OUTPUT)])
+        .chain([(output, COPY_OUTPUT), (undo, UNDO_CLOSE)])
     {
         if let Err(e) = table.insert(chord, id) {
             eprintln!("berth: shortcut {chord:?}: {e}");
@@ -1953,6 +1957,8 @@ pub fn setup(shell: &NshShellHost) {
                 a.paste(w, false);
             } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
                 a.zoom(w, by);
+            } else if id == UNDO_CLOSE {
+                a.apply(Event::UndoClose(w));
             } else if id == FIND {
                 a.apply(Event::FindOpen(w));
             } else if id == COPY {

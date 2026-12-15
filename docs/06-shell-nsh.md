@@ -238,6 +238,9 @@ copy_on_select = false
 
 [shell]
 integration = true      # 让 zsh / bash 报告命令的边界与当前目录（docs/02 第 1 节）
+
+[pane]
+undo_close_secs = 60    # 界面上关掉的 pane 留多少秒可以恢复（0–3600；0 = 立刻结束）
 ```
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
