@@ -243,8 +243,8 @@ fn unprocessed_output_is_bounded() {
     };
     let held: Vec<PaneEvent> = live.rx.try_iter().collect();
     let mut got: usize = held.iter().map(size).sum();
-    // 上限之外，每等半秒会照收一块（最多 64 KiB）。
-    assert!((1..=(256 + 2 * 64) * 1024).contains(&got), "{got}");
+    // 每等一秒上限会加一份：机器慢、睡过头时多一份。
+    assert!((1..=2 * 256 * 1024).contains(&got), "{got}");
     drop(held);
     let deadline = Instant::now() + Duration::from_secs(10);
     while got < total {
