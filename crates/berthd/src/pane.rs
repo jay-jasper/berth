@@ -33,7 +33,7 @@ pub enum PaneEvent {
 /// 一个 pane 读出来、还没处理的输出最多这么多字节。再多就不读了：积压留在持有进程与 PTY 里，程序自己会等。
 /// 不限的话，一个 pane 猛发贵的命令（解压图片）能让别的 pane 等几十秒、daemon 的内存涨到几个 GB。
 const MAX_BACKLOG: usize = 256 * 1024;
-/// 等这么久还没空位，上限就放宽到现在的积压再加一份 `MAX_BACKLOG`；之后消化掉多少，上限就降多少，直到复原。持有进程 5 秒看不到进展会断开我们
+/// 等这么久还没空位，上限就放宽到现在的积压再加一份 `MAX_BACKLOG`；之后每消化一些，上限就降它的一半，直到复原。持有进程 5 秒看不到进展会断开我们
 ///（`STALL_TIMEOUT`），之后程序接着跑、把没读的输出从它的缓冲里挤掉：状态线程偶尔忙上几秒时，宁可多占
 /// 一点内存。要按字节加、不能一次只放一块：Linux 的 PTY 一块才 4 KiB，而被卡住的写要等 socket 缓冲空出
 /// 一半（一百多 KiB）才醒。
@@ -103,7 +103,9 @@ impl Drop for Credit {
     fn drop(&mut self) {
         let mut held = self.backlog.lock();
         held.bytes -= self.bytes;
-        held.limit = held.limit.saturating_sub(self.bytes).max(MAX_BACKLOG);
+        // 只降一半，另一半是腾出来的空位：全降的话消化多少都收不进新的，又会等到超时、再放宽，
+        // 消化得慢的时候积压就一直涨。
+        held.limit = held.limit.saturating_sub(self.bytes / 2).max(MAX_BACKLOG);
         drop(held);
         self.backlog.drained.notify_one();
     }
@@ -362,6 +364,24 @@ impl PaneTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 停顿过一次、之后消化得慢（每秒约 200 KiB）而输出源源不断：积压不再涨，慢慢降回上限。
+    #[test]
+    fn a_slow_consumer_does_not_grow_the_backlog() {
+        let backlog = Backlog::new();
+        let (tx, rx) = channel();
+        let producer = backlog.clone();
+        std::thread::spawn(move || while tx.send(producer.take(4096)).is_ok() {});
+        std::thread::sleep(MAX_WAIT + MAX_WAIT / 2);
+        let stalled = backlog.lock().bytes;
+        assert!(stalled > MAX_BACKLOG);
+        for _ in 0..200 {
+            drop(rx.recv().unwrap());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let now = backlog.lock().bytes;
+        assert!(now < stalled, "{stalled} -> {now}");
+    }
 
     /// 没人处理时：先到上限为止，之后每秒再放一份——小块（Linux 的 PTY 一次 4 KiB）也一样快。
     #[test]
