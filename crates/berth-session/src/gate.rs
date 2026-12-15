@@ -18,6 +18,7 @@ impl ReplyGate {
     }
 
     /// 同 `feed`，另把终端事件（标题、响铃）追加到 `events`。历史部分的事件也保留：标题按最后一次为准。
+    /// 只有写剪贴板（OSC 52）的不要：那是当时的事，重放一遍会盖掉用户现在剪贴板里的东西。
     pub fn feed_events(
         &mut self,
         term: &mut dyn TermEngine,
@@ -29,7 +30,14 @@ impl ReplyGate {
         let history = (self.history_end.saturating_sub(offset)).min(bytes.len() as u64) as usize;
         let (old, live) = bytes.split_at(history);
         if !old.is_empty() {
+            let before = events.len();
             term.feed(old, events);
+            let replayed = events.split_off(before);
+            events.extend(
+                replayed
+                    .into_iter()
+                    .filter(|e| !matches!(e, TermEvent::Clipboard { .. })),
+            );
             let _ = term.take_replies();
         }
         if live.is_empty() {

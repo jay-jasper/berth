@@ -295,9 +295,10 @@ fn variant(f: &Frame) -> usize {
         Frame::HistoryRows(_) => 25,
         Frame::TextFetch(_) => 26,
         Frame::TextData(_) => 27,
+        Frame::ClipboardWrite(_) => 28,
     }
 }
-const VARIANTS: usize = 28;
+const VARIANTS: usize = 29;
 
 fn history_range() -> HistoryRange {
     HistoryRange {
@@ -578,6 +579,15 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 text: s("a\nb"),
                 truncated: true,
+            }),
+        ),
+        // S5a 计划 3：程序写剪贴板。
+        (
+            "ClipboardWrite",
+            Frame::ClipboardWrite(ClipboardWrite {
+                pane: s("p1"),
+                text: s("copied"),
+                primary: true,
             }),
         ),
         (

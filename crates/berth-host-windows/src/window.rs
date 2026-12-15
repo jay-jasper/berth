@@ -37,15 +37,16 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_F4, VK_LWIN,
     VK_MENU, VK_PROCESSKEY, VK_RWIN, VK_SHIFT,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW,
-    RegisterClassExW, SetWindowLongPtrW, WM_CAPTURECHANGED, WM_CHAR, WM_DEADCHAR,
-    WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND, WM_IME_CHAR, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
-    WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
+    GetWindowLongPtrW, HTCLIENT, IDC_ARROW, IDC_HAND, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE,
+    PeekMessageW, RegisterClassExW, SW_SHOWNORMAL, SetCursor, SetWindowLongPtrW, WM_CAPTURECHANGED,
+    WM_CHAR, WM_DEADCHAR, WM_DPICHANGED_AFTERPARENT, WM_ERASEBKGND, WM_IME_CHAR,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
+    WM_SIZE, WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_POPUP,
 };
 
 use crate::keymap::map_vk;
@@ -60,6 +61,8 @@ fn wide(s: &str) -> Vec<u16> {
 struct CanvasShared {
     handler: Option<Box<dyn InputHandler>>,
     fallback: Option<ShortcutFallback>,
+    /// 鼠标底下是链接。
+    link: bool,
     /// 输入法组合中（WM_IME_STARTCOMPOSITION 到 WM_IME_ENDCOMPOSITION）。
     composing: bool,
     /// 光标格的客户区像素矩形，组合窗与候选窗定位用。
@@ -545,6 +548,12 @@ unsafe extern "system" fn window_proc(
             );
             0
         }
+        // 客户区里鼠标底下是链接：手形指针；其余照窗口类的。
+        WM_SETCURSOR if lparam as u16 == HTCLIENT as u16 && st.shared.borrow().link => {
+            // SAFETY: 系统自带的指针。
+            unsafe { SetCursor(LoadCursorW(null_mut(), IDC_HAND)) };
+            1
+        }
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
             handle_wheel(hwnd, st, wparam, lparam, msg == WM_MOUSEHWHEEL);
             0
@@ -796,6 +805,53 @@ impl CanvasHost for WinCanvas {
 
     fn write_clipboard(&self, text: &str) {
         set_clipboard_text(self.hwnd, text);
+    }
+
+    fn set_link_pointer(&mut self, on: bool) {
+        self.shared.borrow_mut().link = on;
+        // SAFETY: 系统自带的指针。
+        unsafe {
+            SetCursor(LoadCursorW(
+                null_mut(),
+                if on { IDC_HAND } else { IDC_ARROW },
+            ))
+        };
+    }
+
+    fn open_url(&self, uri: &str) {
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
+        let (verb, uri) = (wide("open"), wide(uri));
+        // SAFETY: 两个字符串都以 0 结尾、活到调用结束。返回值大于 32 是成功。
+        let code = unsafe {
+            ShellExecuteW(
+                self.hwnd,
+                verb.as_ptr(),
+                uri.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if code as isize <= 32 {
+            log::warn!("cannot open the link ({})", code as isize);
+        }
+    }
+
+    /// `path` 是 `/C:/…` 的样子。不是盘符开头的不理。
+    fn reveal(&self, path: &str) {
+        use std::os::windows::process::CommandExt;
+        let path = path.trim_start_matches('/').replace('/', "\\");
+        let drive = path.as_bytes().get(1) == Some(&b':');
+        if !drive || path.contains('"') {
+            return;
+        }
+        let arg = format!("/select,\"{path}\"");
+        if let Err(e) = std::process::Command::new("explorer.exe")
+            .raw_arg(arg)
+            .spawn()
+        {
+            log::warn!("cannot show the file: {e}");
+        }
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

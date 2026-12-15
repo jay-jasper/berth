@@ -45,10 +45,11 @@ pub enum FrameKind {
     HistoryRows = 29,
     TextFetch = 30,
     TextData = 31,
+    ClipboardWrite = 32,
 }
 
 impl FrameKind {
-    const ALL: [FrameKind; 32] = [
+    const ALL: [FrameKind; 33] = [
         FrameKind::Hello,
         FrameKind::HelloAck,
         FrameKind::Command,
@@ -81,6 +82,7 @@ impl FrameKind {
         FrameKind::HistoryRows,
         FrameKind::TextFetch,
         FrameKind::TextData,
+        FrameKind::ClipboardWrite,
     ];
 
     pub fn from_u8(v: u8) -> Option<FrameKind> {
@@ -105,6 +107,7 @@ impl FrameKind {
                 | FrameKind::HistoryRows
                 | FrameKind::TextFetch
                 | FrameKind::TextData
+                | FrameKind::ClipboardWrite
         )
     }
 }

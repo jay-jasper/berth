@@ -44,6 +44,33 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// 回到状态线程执行的续体（git 线程上的一步做完之后）。
 pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
+/// 写剪贴板的配额：最多连着几次，之后每秒一次。只看「离上次多久」的话，在编辑器里连着复制两次，
+/// 第二次会被丢掉，剪贴板里留下的是旧的。
+#[derive(Debug, Default)]
+pub(crate) struct ClipboardQuota {
+    /// 用掉的次数与上次结算的时刻。
+    used: u32,
+    since: Option<Instant>,
+}
+
+impl ClipboardQuota {
+    const BURST: u32 = 5;
+
+    fn take(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        let earned = now.saturating_duration_since(since).as_secs();
+        if earned > 0 {
+            self.used = self
+                .used
+                .saturating_sub(u32::try_from(earned).unwrap_or(u32::MAX));
+            self.since = Some(since + Duration::from_secs(earned));
+        }
+        let ok = self.used < Self::BURST;
+        self.used += u32::from(ok);
+        ok
+    }
+}
+
 /// 一条连接的写端任务。
 pub struct Wire {
     /// 排在队列里还没写出去的大块数据的字节数（`Frame::bulk_bytes`）：写端写一条减一条。
@@ -230,6 +257,7 @@ pub(crate) struct PaneRt {
     /// 上次推送状态补丁的时刻与是否有被节流压住的更新（只有 msg / progress 变化时每秒至多一次）。
     pub(crate) status_sent: Option<Instant>,
     pub(crate) status_pending: bool,
+    pub(crate) clipboard: ClipboardQuota,
 }
 
 pub(crate) struct Daemon {
@@ -530,6 +558,7 @@ impl Daemon {
                     closing: false,
                     pending: Vec::new(),
                     next_offset: 0,
+                    clipboard: ClipboardQuota::default(),
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -1480,6 +1509,7 @@ impl Daemon {
                 closing: false,
                 pending: Vec::new(),
                 next_offset: 0,
+                clipboard: ClipboardQuota::default(),
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -1653,6 +1683,7 @@ impl Daemon {
                 let mut status_changed = false;
                 let mut osc9 = Vec::new();
                 let mut notes = Vec::new();
+                let mut clips = Vec::new();
                 let mut title = None;
                 for e in events {
                     match e {
@@ -1661,9 +1692,10 @@ impl Daemon {
                         TermEvent::Osc9(s) => osc9.push(s),
                         TermEvent::Notify { title, body } => notes.push((title, body)),
                         TermEvent::Bell => {}
-                        // 目录（OSC 7）、剪贴板写入（OSC 52）、命令标记（OSC 133）：内核给了事件，
-                        // 这里还不用。它们的内容是程序给的：拿来改 pane 的目录或系统剪贴板之前
-                        // 要先有信任策略（S5）。
+                        TermEvent::Clipboard { selection, data } => {
+                            clips.push((selection, data));
+                        }
+                        // 目录（OSC 7）、命令标记（OSC 133）：内核给了事件，这里还不用（S5c）。
                         _ => {}
                     }
                 }
@@ -1676,6 +1708,9 @@ impl Daemon {
                 for s in osc9 {
                     self.terminal_notification(id, String::new(), s.clone());
                     self.agent_signal(id, AgentInput::Osc9(s));
+                }
+                for (selection, data) in clips {
+                    self.on_clipboard(id, selection, data);
                 }
                 for (title, body) in notes {
                     self.terminal_notification(id, title, body);
@@ -2527,6 +2562,40 @@ impl Daemon {
         self.send_bulk(conn, Frame::HistoryRows(reply));
     }
 
+    /// pane 里的程序要写剪贴板（OSC 52）。只有它正显示在有焦点的窗口里才转过去：后台的 pane 不能悄悄改
+    /// 用户的剪贴板。太频繁的丢掉。丢掉的只记一句，不记内容。
+    fn on_clipboard(&mut self, id: &str, selection: term_core::ClipboardSelection, data: Vec<u8>) {
+        // 空的是「清空剪贴板」的请求；不是文字的没法写。
+        let Some(text) = String::from_utf8(data).ok().filter(|t| !t.is_empty()) else {
+            return;
+        };
+        let viewers: Vec<u64> = self
+            .focus
+            .iter()
+            .filter(|(conn, pane)| {
+                pane.as_str() == id && self.conn_kinds.get(conn) == Some(&ClientKind::App)
+            })
+            .map(|(conn, _)| *conn)
+            .collect();
+        let allowed = !viewers.is_empty()
+            && self
+                .panes
+                .get_mut(id)
+                .is_some_and(|rt| rt.clipboard.take(Instant::now()));
+        if !allowed {
+            log::info!("pane {id}: clipboard write refused");
+            return;
+        }
+        for conn in viewers {
+            let f = Frame::ClipboardWrite(ClipboardWrite {
+                pane: id.to_string(),
+                text: text.clone(),
+                primary: selection == term_core::ClipboardSelection::Primary,
+            });
+            self.send(conn, f);
+        }
+    }
+
     /// 窗口要复制一块选区。每个请求都要答一条。
     fn on_text_fetch(&mut self, conn: u64, f: TextFetch) {
         let term = self
@@ -2794,5 +2863,22 @@ impl Daemon {
             rec.cols = cols;
             rec.rows = rows;
         });
+    }
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn a_few_writes_in_a_row_then_one_a_second() {
+        let (mut q, t) = (ClipboardQuota::default(), Instant::now());
+        let ms = |n| t + Duration::from_millis(n);
+        let taken = (0..20).filter(|n| q.take(ms(n * 10))).count();
+        assert_eq!(taken, 5);
+        assert!(!q.take(ms(900)) && q.take(ms(1100)) && !q.take(ms(1200)));
+        // 歇久了：又能连着几次，不会越攒越多。
+        let taken = (0..20).filter(|n| q.take(ms(60_000 + n))).count();
+        assert_eq!(taken, 5);
     }
 }

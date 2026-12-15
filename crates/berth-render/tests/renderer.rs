@@ -576,3 +576,17 @@ fn the_selection_changes_the_background_and_keeps_the_text() {
     assert_eq!((f.pixel(0, 0), f.pixel(8, 0)), (t.ansi[4], t.selection));
     assert_eq!((f.pixel(11, 5), f.pixel(15, 15)), (t.ansi[1], t.selection));
 }
+
+#[test]
+fn links_under_the_mouse_are_underlined() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let decor = Decor {
+        link: vec![[0, 1, 2]],
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"\x1b[31m  ", decor, false);
+    // 基线 12，线粗 1：画在 y 13。
+    assert_eq!((f.pixel(3, 13), f.pixel(11, 13)), (t.bg, t.ansi[1]));
+}

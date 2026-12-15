@@ -41,3 +41,24 @@ fn history_still_reaches_the_screen() {
     assert_eq!(grid.cell(0, 0).text(), "h");
     assert_eq!(grid.cell(1, 0).text(), "i");
 }
+
+/// 重放历史时不再写一遍剪贴板：那会盖掉用户现在的内容。标题之类的照旧留着。
+#[test]
+fn replayed_clipboard_writes_are_dropped() {
+    use term_core::TermEvent;
+    let bytes = b"\x1b]2;title\x07\x1b]52;c;b2xk\x07\x1b]52;c;bmV3\x07";
+    // 只有最后一条是新的（它有 12 个字节）。
+    let mut gate = ReplyGate::new(bytes.len() as u64 - 12);
+    let mut term = term_core::Terminal::new(20, 3);
+    let mut events = Vec::new();
+    gate.feed_events(&mut term, 0, bytes, &mut events);
+    let clips: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            TermEvent::Clipboard { data, .. } => Some(data.as_slice()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clips, [b"new"]);
+    assert!(events.contains(&TermEvent::Title("title".into())));
+}

@@ -1,6 +1,7 @@
 //! Berth 窗口的组装（供 main 与测试使用）。
 
 pub mod app;
+pub mod ask;
 pub mod command;
 pub mod conn;
 pub mod fonts;
@@ -8,7 +9,6 @@ pub mod images;
 pub mod input;
 pub mod message;
 pub mod notice;
-pub mod paste;
 pub mod review;
 pub mod sidebar;
 pub mod smoke;

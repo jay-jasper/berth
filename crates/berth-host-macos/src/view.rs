@@ -27,11 +27,11 @@ use objc2_app_kit::{
     NSApplicationDidResignActiveNotification, NSCursor, NSEvent, NSEventModifierFlags, NSEventType,
     NSPasteboard, NSPasteboardTypeString, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions,
     NSView, NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification,
-    NSWindowDidResignKeyNotification,
+    NSWindowDidResignKeyNotification, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect,
-    NSSize, NSString,
+    NSSize, NSString, NSURL,
 };
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
@@ -46,6 +46,8 @@ const MAX_RETRIES: u32 = 20;
 struct CanvasShared {
     handler: Option<Box<dyn InputHandler>>,
     fallback: Option<ShortcutFallback>,
+    /// 鼠标底下是链接。
+    link: bool,
     /// 输入法的预编辑串与光标（char 下标）；Some 表示组合中。
     marked: Option<(String, usize)>,
     /// 光标格的像素矩形（左上原点），候选窗定位用。
@@ -130,7 +132,7 @@ define_class!(
         /// AppKit 不一定判定为进入了画布的 rect，左右箭头会留着。所以鼠标在画布上移动时也设一次。
         #[unsafe(method(resetCursorRects))]
         fn reset_cursor_rects(&self) {
-            self.addCursorRect_cursor(self.bounds(), &NSCursor::IBeamCursor());
+            self.addCursorRect_cursor(self.bounds(), &self.pointer());
         }
 
         #[unsafe(method(cursorUpdate:))]
@@ -597,9 +599,17 @@ impl CanvasView {
             && p.x < b.origin.x + b.size.width - SPLITTER_MARGIN
             && p.y < b.origin.y + b.size.height;
         if inside {
-            NSCursor::IBeamCursor().set();
+            self.pointer().set();
         }
         inside
+    }
+
+    fn pointer(&self) -> Retained<NSCursor> {
+        if self.ivars().shared.borrow().link {
+            NSCursor::pointingHandCursor()
+        } else {
+            NSCursor::IBeamCursor()
+        }
     }
 
     /// 鼠标事件交给输入处理器：坐标换成画布的物理像素、左上原点。
@@ -835,6 +845,29 @@ impl CanvasHost for MacCanvas {
         if !board.setString_forType(&NSString::from_str(text), kind) {
             log::warn!("cannot write the clipboard");
         }
+    }
+
+    fn set_link_pointer(&mut self, on: bool) {
+        self.shared.borrow_mut().link = on;
+        self.view.pointer().set();
+        if let Some(window) = self.view.window() {
+            window.invalidateCursorRectsForView(&self.view);
+        }
+    }
+
+    fn open_url(&self, uri: &str) {
+        let opened = NSURL::URLWithString(&NSString::from_str(uri))
+            .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url));
+        if !opened {
+            log::warn!("cannot open the link");
+        }
+    }
+
+    fn reveal(&self, path: &str) {
+        NSWorkspace::sharedWorkspace().selectFile_inFileViewerRootedAtPath(
+            Some(&NSString::from_str(path)),
+            &NSString::from_str(""),
+        );
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

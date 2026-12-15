@@ -3,6 +3,7 @@
 pub mod diffview;
 mod history;
 pub mod images;
+pub mod links;
 pub mod mirror;
 pub mod model;
 pub mod review;

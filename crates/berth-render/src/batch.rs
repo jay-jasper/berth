@@ -19,6 +19,8 @@ pub struct Decor {
     pub reverse_video: bool,
     /// 选中的格：(行, 从第几格, 到第几格)，按行排好，一行最多一段。
     pub selection: Vec<[u16; 3]>,
+    /// 鼠标底下的链接：加下划线。格式同上。
+    pub link: Vec<[u16; 3]>,
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。
@@ -188,10 +190,12 @@ pub fn build_instances_decor(
     let mut cursor_block = None;
     let mut fronts = Vec::new();
     let mut selection = decor.selection.iter().peekable();
+    let mut links = decor.link.iter().peekable();
     for y in 0..grid.rows {
         let picked = selection
             .next_if(|s| s[0] == y)
             .map_or(0..0, |s| s[1]..s[2]);
+        let linked = links.next_if(|s| s[0] == y).map_or(0..0, |s| s[1]..s[2]);
         for x in 0..grid.cols {
             let c = grid.cell(x, y);
             if c.width() == CellWidth::WideTail {
@@ -247,6 +251,9 @@ pub fn build_instances_decor(
                 under,
                 &mut lines,
             );
+            if linked.contains(&x) && c.underline() == Underline::None {
+                lines.push(solid(px, py + under_y, cw * span, thick, fg));
+            }
             if c.strike() {
                 lines.push(solid(px, py + strike_y, cw * span, thick, fg));
             }

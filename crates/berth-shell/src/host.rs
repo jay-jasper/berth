@@ -58,6 +58,12 @@ pub trait CanvasHost {
     /// Linux 的主选区（选中即有、中键粘贴）；别的平台没有。
     fn read_primary(&self, _done: Box<dyn FnOnce(String)>) {}
     fn write_primary(&self, _text: &str) {}
+    /// 鼠标底下是链接：换成手形指针；`false` 换回来。
+    fn set_link_pointer(&mut self, _on: bool) {}
+    /// 用系统里对应的程序打开一个地址。调用方已经判过它能不能打开（`berth_ui_model::links::judge`）。
+    fn open_url(&self, _uri: &str) {}
+    /// 在文件管理器里显示这个文件；不打开它。
+    fn reveal(&self, _path: &str) {}
     fn native_view(&self) -> NativeView;
 }
 
