@@ -141,6 +141,8 @@ pub(crate) struct Screen {
     pub(crate) saved_mouse: Option<MouseTracking>,
     /// 滚动历史：主屏滚出顶部的行。
     pub(crate) history: crate::history::History,
+    /// 终端图片（Kitty 图形协议）的账本。
+    pub(crate) graphics: crate::graphics::Graphics,
     /// 超链接表（OSC 8）：两个屏共用。
     pub(crate) links: crate::links::LinkTable,
     /// 颜色表（OSC 4 / 10–12 改的，以及宿主给的默认色）。
@@ -207,6 +209,7 @@ impl Screen {
             saved_mouse: None,
             mouse_cell: None,
             history: crate::history::History::new(crate::history::DEFAULT_SCROLLBACK_BYTES),
+            graphics: crate::graphics::Graphics::default(),
             links: crate::links::LinkTable::default(),
             palette: crate::palette::Palette::default(),
             title: String::new(),
@@ -268,6 +271,9 @@ impl Screen {
             self.grid
                 .scroll_rect((top, bottom), (x0, x1), n, true, self.pen);
             self.mark_rows(top, bottom);
+            if save {
+                self.scroll_images(-i32::from(n));
+            }
             return;
         }
         if save && !self.alt && top == 0 {
@@ -276,6 +282,9 @@ impl Screen {
             }
         }
         self.grid.scroll_up(top, bottom, n, self.pen);
+        if save {
+            self.scroll_images(-i32::from(n));
+        }
         self.mark_rows(top, bottom);
     }
 
@@ -291,6 +300,63 @@ impl Screen {
         }
         self.grid.scroll_down(top, bottom, n, self.pen);
         self.mark_rows(top, bottom);
+    }
+
+    /// 图片跟着滚动区域滚（`by` 为负 = 上滚）。整屏的上滚把它们带进历史；别的只动边距里面的。
+    /// 插入、删除行（IL / DL）不带图片（kitty 同）。
+    fn scroll_images(&mut self, by: i32) {
+        if self.graphics.is_empty() {
+            return;
+        }
+        let rows = self.rows();
+        if self.full_width() && self.scroll_top == 0 && self.scroll_bottom == rows - 1 {
+            // 超过一屏的滚动只算一屏（`Grid::scroll_up` 同）。
+            let by = by.clamp(-i32::from(rows), i32::from(rows));
+            let history = if self.alt { 0 } else { self.history.len() };
+            self.graphics.scrolled(self.alt, by, false, history, rows);
+        } else {
+            let region = (self.scroll_top, self.scroll_bottom);
+            let cols = (self.left, self.right);
+            self.graphics.region_scrolled(self.alt, region, cols, by);
+        }
+    }
+
+    /// 一条图片命令。放了图、要动光标时：右移它占的列数、下移行数减一；过了最后一列就到下一行行首；
+    /// 过了下边距就上滚（照 kitty）。
+    fn graphics_command(&mut self, data: &[u8]) {
+        let ctx = crate::graphics::Context {
+            alt: self.alt,
+            x: self.x,
+            y: self.y,
+            cell: self.cell_px,
+        };
+        let outcome = self.graphics.command(data, ctx);
+        if outcome.changed {
+            self.mark_all();
+        }
+        if let Some((cols, rows)) = outcome.advance {
+            let mut x = u32::from(self.x) + cols;
+            let mut y = u32::from(self.y) + rows - 1;
+            if x >= u32::from(self.cols()) {
+                x = 0;
+                y += 1;
+            }
+            // 光标本来在滚动区域下面时不滚，夹在最后一行。
+            let bottom = u32::from(self.scroll_bottom);
+            if y > bottom && u32::from(self.y) <= bottom {
+                let mut over = y - bottom;
+                while over > 0 {
+                    let n = over.min(u32::from(self.rows()));
+                    self.scroll_up(self.scroll_top, n as u16, true);
+                    over -= n;
+                }
+                y = bottom;
+            }
+            self.move_to(x as u16, y.min(u32::from(self.rows() - 1)) as u16);
+        }
+        if let Some(reply) = outcome.reply {
+            self.reply(reply.as_bytes());
+        }
     }
 
     fn linefeed(&mut self) {
@@ -310,6 +376,7 @@ impl Screen {
         if self.y == self.scroll_top {
             if self.in_lr() {
                 self.scroll_down(self.scroll_top, 1);
+                self.scroll_images(1);
             }
         } else if self.y > 0 {
             self.move_to(self.x, self.y - 1);
@@ -475,9 +542,14 @@ impl Screen {
         // 主屏的「光标行」：在主屏时就是光标；在备用屏时是 `?1049h` 存下的那个位置。
         if self.alt {
             let shift = fit_rows(&mut self.other, &mut self.history, self.other_saved.y, rows);
+            self.graphics
+                .scrolled(false, shift, true, self.history.len(), rows);
+            self.graphics.scrolled(true, 0, false, 0, rows);
             self.other_saved.y = shifted(self.other_saved.y, shift);
         } else {
             let shift = fit_rows(&mut self.grid, &mut self.history, self.y, rows);
+            self.graphics
+                .scrolled(false, shift, true, self.history.len(), rows);
             self.y = shifted(self.y, shift);
             // 保存的光标指着的那一行也跟着动（让出去的行里的，夹在屏幕顶）。
             self.saved.y = shifted(self.saved.y, shift);
@@ -762,6 +834,9 @@ impl Screen {
         if save_cursor {
             self.save_cursor();
         }
+        if clear {
+            self.graphics.clear_store(true);
+        }
         if !self.alt {
             std::mem::swap(&mut self.grid, &mut self.other);
             std::mem::swap(&mut self.saved, &mut self.other_saved);
@@ -777,6 +852,10 @@ impl Screen {
     pub(crate) fn leave_alt(&mut self, clear: bool, restore_cursor: bool) {
         if !self.alt {
             return;
+        }
+        // `?1047` / `?1049` 离开备用屏：下次进来总是先清屏，它的图片不用留着占配额。
+        if clear || restore_cursor {
+            self.graphics.clear_store(true);
         }
         if clear {
             self.grid = Grid::new(self.cols(), self.rows());
@@ -863,6 +942,12 @@ impl Screen {
             events,
             cell_px: self.cell_px,
             // 全复位清空历史，上限照旧。
+            // 图片都清掉，宿主留着。
+            graphics: {
+                let mut graphics = std::mem::take(&mut self.graphics);
+                graphics.clear_all();
+                graphics
+            },
             history: crate::history::History::new(self.history.limit()),
             title: std::mem::take(&mut self.title),
             palette: {
@@ -1002,9 +1087,16 @@ impl Screen {
                 for r in 0..rows {
                     self.erase_cells(r, 0, cols, selective);
                 }
+                // 别的擦除不碰图片（规范）；清屏要清，`clear` 才管用。
+                if !selective {
+                    self.graphics.clear_screen(self.alt);
+                }
             }
             // 清滚动历史；屏幕不动。
-            3 => self.history.clear(),
+            3 => {
+                self.history.clear();
+                self.graphics.clear_history(false);
+            }
             _ => {}
         }
     }
@@ -1419,7 +1511,10 @@ impl Perform for Screen {
             (None, b'L') => self.insert_lines(arg(0, 1)),
             (None, b'M') => self.delete_lines(arg(0, 1)),
             (None, b'S') => self.scroll_up(self.scroll_top, arg(0, 1), true),
-            (None, b'T') => self.scroll_down(self.scroll_top, arg(0, 1)),
+            (None, b'T') => {
+                self.scroll_down(self.scroll_top, arg(0, 1));
+                self.scroll_images(i32::from(arg(0, 1)));
+            }
             (None, b'r') => {
                 let rows = self.rows();
                 let top = arg(0, 1) - 1;
@@ -1570,8 +1665,16 @@ impl Perform for Screen {
         self.dcs_request(params, private, intermediates, action, data);
     }
 
-    // APC（终端图片）在 S4c。
-    fn apc_dispatch(&mut self, _: &[u8]) {}
+    fn apc_dispatch(&mut self, data: &[u8]) {
+        self.cluster = None;
+        if let Some(data) = data.strip_prefix(b"G") {
+            self.graphics_command(data);
+        }
+    }
+
+    fn graphics_overflow(&mut self) {
+        self.graphics.abort_load();
+    }
 
     fn osc_dispatch(&mut self, data: &[u8], bell: bool) {
         self.cluster = None;

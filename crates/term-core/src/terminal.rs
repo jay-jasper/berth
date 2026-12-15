@@ -74,6 +74,32 @@ impl Terminal {
         self.screen.links.len()
     }
 
+    /// 打开终端图片：`host` 负责存图（见 `graphics::ImageHost`），`quota` 是两个屏合计的字节数。
+    /// `None` = 不支持图片（默认）：图片命令忽略、不应答。换宿主时原来的图都清掉。
+    pub fn set_image_host(
+        &mut self,
+        host: Option<Box<dyn crate::graphics::ImageHost>>,
+        quota: usize,
+    ) {
+        self.screen.graphics.set_host(host, quota);
+        self.screen.mark_all();
+    }
+
+    pub fn images_enabled(&self) -> bool {
+        self.screen.graphics.enabled()
+    }
+
+    /// 屏幕上看得见的图片，按画的顺序（先画的在下面）。
+    pub fn images(&self) -> Vec<crate::graphics::ImagePlacement> {
+        let s = &self.screen;
+        s.graphics.visible(s.alt, s.grid.rows())
+    }
+
+    /// 图片现在占多少账：(字节, 张数)。
+    pub fn image_usage(&self) -> (usize, usize) {
+        self.screen.graphics.usage()
+    }
+
     pub fn cursor(&self) -> (u16, u16) {
         (self.screen.x, self.screen.y)
     }
