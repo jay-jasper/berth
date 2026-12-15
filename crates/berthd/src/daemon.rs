@@ -25,6 +25,8 @@ use crate::store::Store;
 use berth_client::ids::new_pane_id;
 use berth_client::paths::Paths;
 
+/// 最多存这么多个早到的 hook（见 `Daemon::early_hooks`）；超过的按「不在任何 pane 里」处理。
+const MAX_EARLY_HOOKS: usize = 64;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
@@ -229,6 +231,8 @@ pub(crate) struct Daemon {
     pub(crate) next_generation: u64,
     /// 正在拉起的 pane 的记录（`Spawned` 到达后才进状态）。
     pub(crate) pending_recs: HashMap<String, PaneRec>,
+    /// 来得比 `Spawned` 早的 hook（pane 的程序已经在跑，我们还不知道它的 pid）：(连接, 命令编号, 事件)。
+    pub(crate) early_hooks: Vec<(u64, u64, Hook)>,
     /// 连接 → 对端 pid（S2a）。
     pub(crate) peer_pids: HashMap<u64, u32>,
     /// 每个连接的客户端种类（「有客户端在线」用）与它报告的正在看的 pane（S2b Feed）。
@@ -813,7 +817,13 @@ impl Daemon {
                 id,
                 generation,
                 result,
-            } => self.on_spawned(conn, cmd_id, &id, generation, result),
+            } => {
+                self.on_spawned(conn, cmd_id, &id, generation, result);
+                // 早到的 hook 再认一遍：还有别的 pane 在拉起、仍认不出来的会重新存下。
+                for (conn, cmd_id, h) in std::mem::take(&mut self.early_hooks) {
+                    self.handle_hook(conn, cmd_id, &h);
+                }
+            }
         }
         Flow::Continue
     }
@@ -877,9 +887,16 @@ impl Daemon {
         );
     }
 
+    /// 处理一个 hook 并回复；挂起的（见 `on_hook`）以后再回复。
+    fn handle_hook(&mut self, conn: u64, cmd_id: u64, h: &Hook) {
+        if let Some(output) = self.on_hook(conn, cmd_id, h) {
+            self.ack_with(conn, cmd_id, String::new(), output);
+        }
+    }
+
     /// hook 事件：按连接的对端 pid 沿父进程链找到 pane；找不到就什么都不做（不是 pane 里的
     /// agent 调的）。返回要写到 hook stdout 的内容。
-    /// 返回 None：Feed 请求挂起，回答、超时或撤回时再回复（S2b）。
+    /// 返回 None：Feed 请求挂起，回答、超时或撤回时再回复（S2b）；或者 pane 还在拉起，先存着。
     fn on_hook(&mut self, conn: u64, cmd_id: u64, h: &Hook) -> Option<String> {
         let Some(&pid) = self.peer_pids.get(&conn) else {
             return Some(String::new());
@@ -891,6 +908,11 @@ impl Daemon {
             .collect();
         let Some(id) = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid).cloned()
         else {
+            // 有 pane 正在拉起：可能就是它的程序调的，等 `Spawned` 到了再认。存的个数有上限。
+            if !self.pending_recs.is_empty() && self.early_hooks.len() < MAX_EARLY_HOOKS {
+                self.early_hooks.push((conn, cmd_id, h.clone()));
+                return None;
+            }
             log::debug!("hook {} from pid {pid}: not in any pane", h.event);
             return Some(String::new());
         };
@@ -1228,9 +1250,7 @@ impl Daemon {
         }
         if let Command::Hook(h) = cmd {
             // 挂起的 Feed 请求在回答、超时或撤回时才回复。
-            if let Some(output) = self.on_hook(conn, cmd_id, &h) {
-                self.ack_with(conn, cmd_id, String::new(), output);
-            }
+            self.handle_hook(conn, cmd_id, &h);
             return Flow::Continue;
         }
         if let Command::SetFocus(f) = cmd {

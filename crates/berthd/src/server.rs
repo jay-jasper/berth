@@ -114,6 +114,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         tx: tx.clone(),
         next_generation: 0,
         pending_recs: HashMap::new(),
+        early_hooks: Vec::new(),
         slow: std::cell::RefCell::new(Vec::new()),
         peer_pids: HashMap::new(),
         integration,
