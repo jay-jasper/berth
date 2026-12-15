@@ -255,6 +255,22 @@ define_class!(
             self.handle_key(event);
         }
 
+        /// 按下、松开了 Cmd 之类：鼠标没动，也让它底下的链接亮起来、暗下去。
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            let Some(window) = self.window() else { return };
+            let at = window.mouseLocationOutsideOfEventStream();
+            let p = self.convertPoint_fromView(at, None);
+            let b = self.bounds();
+            let inside = p.x >= b.origin.x
+                && p.y >= b.origin.y
+                && p.x < b.origin.x + b.size.width
+                && p.y < b.origin.y + b.size.height;
+            if inside && NSEvent::pressedMouseButtons() == 0 {
+                self.deliver_mouse_at(event, at, MouseKind::Move, None);
+            }
+        }
+
         /// 松开：不经过输入法、不触发快捷键。组合中的松开属于输入法，不送。
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
@@ -614,7 +630,18 @@ impl CanvasView {
 
     /// 鼠标事件交给输入处理器：坐标换成画布的物理像素、左上原点。
     fn deliver_mouse(&self, event: &NSEvent, kind: MouseKind, button: Option<MouseButton>) {
-        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        self.deliver_mouse_at(event, event.locationInWindow(), kind, button);
+    }
+
+    /// `at`：窗口坐标。键盘事件自己的位置不可靠，所以由调用方给。
+    fn deliver_mouse_at(
+        &self,
+        event: &NSEvent,
+        at: NSPoint,
+        kind: MouseKind,
+        button: Option<MouseButton>,
+    ) {
+        let p = self.convertPoint_fromView(at, None);
         let scale = self.window().map_or(1.0, |w| w.backingScaleFactor());
         let b = self.bounds();
         let ev = MouseInput {

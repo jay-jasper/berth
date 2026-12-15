@@ -207,15 +207,19 @@ pub fn judge(uri: &str) -> Verdict {
             let Some(rest) = rest.strip_prefix("//") else {
                 return Verdict::Refuse("不是一个完整的地址");
             };
-            let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+            // 反斜杠：有的解析器当作斜杠，有的不当，主机名因此会不一样。
+            if rest.contains('\\') {
+                return Verdict::Refuse("地址里有反斜杠");
+            }
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
             if authority.is_empty() {
                 Verdict::Refuse("没有主机名")
-            } else if !authority.is_ascii() || authority.to_ascii_lowercase().contains("xn--") {
-                Verdict::Confirm("主机名里有非英文字符，可能是仿冒的网站")
             } else if authority.contains('@') {
                 Verdict::Confirm("地址里带着用户名，真正的主机名在 @ 后面")
-            } else {
+            } else if plain_host(authority) {
                 Verdict::Open
+            } else {
+                Verdict::Confirm("主机名不寻常，可能是仿冒的网站")
             }
         }
         "file" => {
@@ -238,8 +242,51 @@ pub fn judge(uri: &str) -> Verdict {
                 _ => Verdict::Refuse("文件路径不对"),
             }
         }
+        // 会直接运行程序、连到别的机器（把登录凭据交出去）、或者出过这类漏洞的：确认也不给。
+        "shell" | "smb" | "cifs" | "nfs" | "afp" | "search" | "search-ms" | "ms-search"
+        | "ms-msdt" | "ms-officecmd" | "javascript" | "vbscript" | "data" | "jar" => {
+            Verdict::Refuse("不打开这种地址")
+        }
         _ => Verdict::Confirm("这个地址会交给别的程序打开"),
     }
+}
+
+/// 一眼看得明白的主机名：只有英文字母、数字、点、短横（或方括号里的 IPv6），可以带数字端口。
+/// 列出允许的而不是禁止的：百分号编码、`xn--`、怪端口在各家解析器里各有各的解释。
+fn plain_host(authority: &str) -> bool {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(rest) => {
+            let Some((host, port)) = rest.split_once(']') else {
+                return false;
+            };
+            let v6 = |c: char| c.is_ascii_hexdigit() || matches!(c, ':' | '.');
+            if host.is_empty() || !host.chars().all(v6) {
+                return false;
+            }
+            (None, port)
+        }
+        None => {
+            let at = authority.find(':').unwrap_or(authority.len());
+            (Some(&authority[..at]), &authority[at..])
+        }
+    };
+    let named = host.is_none_or(|h| {
+        !h.is_empty()
+            && h.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+            && !h.to_ascii_lowercase().contains("xn--")
+    });
+    let number = |p: &str| p.parse::<u16>().is_ok() && p.bytes().all(|b| b.is_ascii_digit());
+    named && (port.is_empty() || port.strip_prefix(':').is_some_and(number))
+}
+
+/// 「协议://主机名」在 `shown` 里占多少个字符：这一段画不全的地址不能直接打开。
+pub fn origin_len(uri: &str) -> usize {
+    let start = uri.find("://").map_or(0, |i| i + 3);
+    let end = uri[start..]
+        .find(['/', '?', '#'])
+        .map_or(uri.len(), |i| start + i);
+    shown(&uri[..end]).len()
 }
 
 /// 解百分号编码。编码坏了、解出来有控制字符的不要。
@@ -343,13 +390,23 @@ mod tests {
     fn only_plain_web_addresses_open_without_asking() {
         let ok = |u: &str| judge(u) == Verdict::Open;
         assert!(ok("https://a.com") && ok("HTTP://a.com:8080/x?y#z"));
+        assert!(ok("http://[::1]:3000/") && ok("http://localhost:5173"));
+        assert_eq!(origin_len("https://a.com/b/c"), 13);
+        assert_eq!(origin_len("https://а.com?x"), 18);
         for u in [
             "https://аpple.com", // 西里尔字母的 а
             "https://xn--pple-43d.com/",
             "https://google.com@evil.com/",
             "vscode://file/x",
             "mailto:a@b.c",
-            "ms-msdt:/id",
+            "https://%D0%B0pple.com/",
+            "https://%78n--pple-43d.com/",
+            "https://a.com:b/",
+            "https://a.com:99999/",
+            "https://a.com:+80/",
+            "https://[::1/",
+            "https://[x]/",
+            "https://a_b.com/",
         ] {
             assert!(matches!(judge(u), Verdict::Confirm(_)), "{u}");
         }
@@ -362,6 +419,12 @@ mod tests {
             "https:",
             "https:///x",
             "https:a.com",
+            "https://good.com\\@evil.com/x",
+            "https://good.com/\\evil.com",
+            "ms-msdt:/id",
+            "shell:Downloads",
+            "SMB://evil/share",
+            "javascript:alert(1)",
             "https://a.com/\u{7}x",
             "https://a.com/ x",
             "file://other/share/x",

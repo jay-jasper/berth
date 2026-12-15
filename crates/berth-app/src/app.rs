@@ -68,6 +68,8 @@ const SCROLLS: [(KeyCode, ShortcutId, ScrollBy); 4] = [
     (KeyCode::Home, ShortcutId(12), ScrollBy::Top),
     (KeyCode::End, ShortcutId(13), ScrollBy::Bottom),
 ];
+/// 链接的地址至少在画面上显示了这么久，点了才打开。
+const LINK_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// 一次最多粘贴多少字节。
 const MAX_PASTE: usize = 8 * 1024 * 1024;
 
@@ -114,6 +116,8 @@ struct CanvasState {
     hover: Option<(u16, u16)>,
     /// 这一次左键按下点的是链接：它的拖动与松开都不算。
     link_press: bool,
+    /// 画面上现在显示着的链接地址，从什么时候起。
+    link_shown: Option<(String, Instant)>,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -139,6 +143,7 @@ impl CanvasState {
             drag_timer: false,
             hover: None,
             link_press: false,
+            link_shown: None,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -494,7 +499,14 @@ impl App {
                     text,
                     primary,
                 } => {
-                    if !self.asks.borrow().contains_key(&window) {
+                    // worktree 的表单开着也一样。
+                    let busy = self.asks.borrow().contains_key(&window)
+                        || self
+                            .wtui
+                            .borrow()
+                            .get(&window)
+                            .is_some_and(|u| u.popup().is_some());
+                    if !busy {
                         self.ask(window, Ask::Clipboard { text, primary });
                     }
                 }
@@ -704,7 +716,8 @@ impl App {
             let Some(c) = canvases.get_mut(&w) else {
                 return false;
             };
-            if c.link_press && left {
+            // 又一次按下：上次的松开丢了（弹层开着时没收到），不算数。
+            if c.link_press && left && ev.kind != MouseKind::Press {
                 c.link_press = ev.kind != MouseKind::Release;
                 return true;
             }
@@ -729,10 +742,21 @@ impl App {
             return false;
         };
         if left {
-            if let Some(c) = self.canvases.borrow_mut().get_mut(&w) {
+            // 这个地址要已经在画面上摆了一会儿：没看到就点下去的（鼠标停着才按 Cmd）、
+            // 程序在点击前一刻换掉的，这一下只显示地址。
+            let seen = {
+                let mut canvases = self.canvases.borrow_mut();
+                let Some(c) = canvases.get_mut(&w) else {
+                    return true;
+                };
                 c.link_press = true;
+                c.link_shown
+                    .as_ref()
+                    .is_some_and(|(shown, since)| *shown == uri && since.elapsed() >= LINK_SETTLE)
+            };
+            if seen {
+                self.open_link(w, uri);
             }
-            self.open_link(w, uri);
         }
         true
     }
@@ -741,6 +765,14 @@ impl App {
     fn open_link(&self, w: WindowId, uri: String) {
         use berth_ui_model::links::{Verdict, judge};
         match judge(&uri) {
+            Verdict::Open if !self.model.borrow().link_is_readable(w) => self.ask(
+                w,
+                Ask::Link {
+                    uri,
+                    why: "窗口太窄，地址没有显示全。",
+                    reveal: None,
+                },
+            ),
             Verdict::Open => {
                 // 鼠标事件正借着画布表：下一轮再打开。
                 post_ui(Box::new(move || {
@@ -1218,6 +1250,10 @@ impl InputHandler for CanvasInput {
 
     fn mouse(&mut self, ev: &MouseInput) -> bool {
         let w = self.w;
+        // 有事在等确认：点击不落到底下的程序里，也不再点开别的链接。松开照送：它的按下可能已经给出去了。
+        if ev.kind != MouseKind::Release && self.asking() {
+            return false;
+        }
         with_app(|a| {
             if a.link_mouse(w, ev) {
                 return;
@@ -1550,6 +1586,15 @@ fn draw_app(
     gpu.queue.submit([cmd]);
     sink.present(frame);
     c.last_skip = None;
+    let link = app
+        .model
+        .borrow()
+        .link(w)
+        .filter(|_| from_pane)
+        .map(str::to_owned);
+    if c.link_shown.as_ref().map(|(uri, _)| uri) != link.as_ref() {
+        c.link_shown = link.map(|uri| (uri, Instant::now()));
+    }
     if from_pane && app.smoke {
         smoke::presented(slot(w));
         if placements.iter().any(|p| textures.drawable(p.handle)) {

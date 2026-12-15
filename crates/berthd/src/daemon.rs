@@ -2583,7 +2583,8 @@ impl Daemon {
                 .get_mut(id)
                 .is_some_and(|rt| rt.clipboard.take(Instant::now()));
         if !allowed {
-            log::info!("pane {id}: clipboard write refused");
+            // 用 debug：程序可以一直发，默认级别的话日志会被它写满磁盘。
+            log::debug!("pane {id}: clipboard write refused");
             return;
         }
         for conn in viewers {

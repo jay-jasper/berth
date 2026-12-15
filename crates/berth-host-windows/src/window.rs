@@ -20,6 +20,9 @@ use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient};
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
@@ -300,6 +303,17 @@ fn deliver_mouse(
     }
 }
 
+/// 按下、松开了 Ctrl：鼠标没动，也让它底下的链接亮起来、暗下去。
+fn control_changed(hwnd: HWND, st: &WindowState, vk: u16) {
+    let at = {
+        let shared = st.shared.borrow();
+        (vk == VK_CONTROL && shared.held.is_empty()).then_some(shared.pointer)
+    };
+    if let Some(at) = at {
+        deliver_mouse(hwnd, st, MouseKind::Move, None, at);
+    }
+}
+
 /// 移动时按着的键：`wparam` 的 MK_LBUTTON (1) / MK_RBUTTON (2) / MK_MBUTTON (0x10)。
 fn held_button(wparam: WPARAM) -> Option<MouseButton> {
     if wparam & 0x01 != 0 {
@@ -574,12 +588,14 @@ unsafe extern "system" fn window_proc(
         // 输入法正在处理这个按键。
         WM_KEYDOWN if wparam as u16 == VK_PROCESSKEY => 0,
         WM_KEYDOWN | WM_SYSKEYDOWN => {
+            control_changed(hwnd, st, wparam as u16);
             handle_key(hwnd, st, wparam as u16, lparam);
             0
         }
         // 不交给 DefWindowProcW：否则单按 Alt / F10 会激活菜单。
         WM_KEYUP | WM_SYSKEYUP => {
             handle_key_up(hwnd, st, wparam as u16);
+            control_changed(hwnd, st, wparam as u16);
             0
         }
         WM_CHAR => {
@@ -818,23 +834,31 @@ impl CanvasHost for WinCanvas {
         };
     }
 
+    /// 在另一个线程上：`ShellExecuteW` 可能弹出系统对话框、自己跑消息循环，这时外壳的画布表还借着，
+    /// 再进来一条重画消息就会重复借用。
     fn open_url(&self, uri: &str) {
-        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
         let (verb, uri) = (wide("open"), wide(uri));
-        // SAFETY: 两个字符串都以 0 结尾、活到调用结束。返回值大于 32 是成功。
-        let code = unsafe {
-            ShellExecuteW(
-                self.hwnd,
-                verb.as_ptr(),
-                uri.as_ptr(),
-                null(),
-                null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if code as isize <= 32 {
-            log::warn!("cannot open the link ({})", code as isize);
-        }
+        std::thread::spawn(move || {
+            // SAFETY: 这个线程只用来打开一次；两个字符串都以 0 结尾、活到调用结束。返回值大于 32 是成功。
+            unsafe {
+                CoInitializeEx(
+                    null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                );
+                let code = ShellExecuteW(
+                    null_mut(),
+                    verb.as_ptr(),
+                    uri.as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
+                if code as isize <= 32 {
+                    log::warn!("cannot open the link ({})", code as isize);
+                }
+                CoUninitialize();
+            }
+        });
     }
 
     /// `path` 是 `/C:/…` 的样子。不是盘符开头的不理。
