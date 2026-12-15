@@ -1,7 +1,7 @@
 # S5d：撤销关闭、Compose 框、状态解释 设计
 
 - 日期：2026-12-15
-- 状态：已批准（2026-12-15，第 9 节四项都按建议）
+- 状态：已完成（2026-12-15；第 9 节四项都按建议）。真机验收未做：`docs/spike-report.md` 第 58–62 项
 - 上游：[S5 规格](2026-12-15-s5-daily-terminal-design.md) 第 2 节；[docs/03](../../03-daemon.md) 4.2；[docs/09](../../09-ui-blocks.md) 第 2 节；[docs/15](../../15-agent-signals.md) 第 5 节。
 - 顺序：S5c → **S5d** → S5b（等 Windows / Linux 真机）。实机验收先不做（负责人，2026-12-15），验收项照旧记进 `docs/spike-report.md`。
 
