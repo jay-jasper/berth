@@ -18,6 +18,7 @@ pub fn frame_to_event(f: Frame) -> Option<Event> {
         Frame::HistoryRows(h) => Some(Event::History(h)),
         Frame::TextData(t) => Some(Event::SelectionText(t)),
         Frame::CommandInfo(c) => Some(Event::CommandFound(c)),
+        Frame::FindHits(h) => Some(Event::Found(h)),
         Frame::ClipboardWrite(c) => Some(Event::ProgramClipboard(c)),
         Frame::CommandReply(r) => match r.reply {
             Some(command_reply::Reply::Ack(a)) => Some(Event::CommandAck {

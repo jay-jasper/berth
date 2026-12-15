@@ -174,7 +174,7 @@ pub trait CanvasHost {
 1. **终端视图自己做第一道分发。** 按键先交给 IME；IME 没消费的，查 `ShortcutTable`（由 `ShellHost` 外壳定义）；命中就通过 `raw_shortcut_fallback` 回调给外壳执行；没命中才用 `encode_key` 编码写入 PTY。这样组合输入期间外壳快捷键天然不会误触发，三平台行为一致。（macOS 上 nsh 的本地事件监听实际先于视图运行，但因为只绑 Cmd 组合，效果相同。）
 2. **保留给终端的键**：在终端有焦点时，Esc、Tab、Shift+Tab、所有不带平台主修饰键的组合、Ctrl/Alt 组合（macOS 上的 Ctrl、Option，Windows/Linux 上的 Ctrl、Alt）一律送 PTY。
 3. **外壳快捷键的修饰键**：macOS 只用带 Cmd 的组合；Windows、Linux 用 Ctrl+Shift+字母（沿用多数终端的习惯）。取舍：用了 Kitty 键盘协议的程序收不到这些组合；可在设置里改键，tmux 式前缀键作为可选项。Windows 上 Kitty 键盘协议预计穿不过 ConPTY（[03](03-daemon.md) 第 4.3 节），所以快捷键约定不依赖它，spike 证明能通再放开。
-4. **移动焦点出终端**：Tab 属于 PTY，所以用专门的组合（如 macOS Cmd+Option+方向键，Windows/Linux Ctrl+Shift+方向键，设计）在 pane 之间和面板之间移动焦点。
+4. **移动焦点出终端**：Tab 属于 PTY，所以用专门的组合（如 macOS Cmd+Option+方向键，Windows/Linux Ctrl+Shift+方向键，设计；其中上下键已经给了「跳到上一条命令」，S5c，到时另选）在 pane 之间和面板之间移动焦点。
 5. **nsh 无法绑定的键**：Windows 的 Alt+F4、F11、Ctrl+Q；Linux 的 Ctrl+Q、F11（已确认）。不要给它们分配 Berth 功能。
 6. 契约测试（三平台各一份）：终端有焦点时，命中外壳快捷键、未命中、IME 组合中三种情形的行为（[11](11-testing-perf.md)）。
 

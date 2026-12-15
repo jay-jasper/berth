@@ -72,6 +72,10 @@ pub struct Form {
     pub buttons: Vec<Button>,
     /// 输入框里按回车时的动作（空 = 不处理）。
     pub submit: String,
+    /// 按 Shift+回车时的动作（空 = 和回车一样）。
+    pub submit_shift: String,
+    /// 输入框里的字变了时的动作（空 = 不说）。
+    pub change: String,
 }
 
 /// 取消（Esc、「取消」按钮）的动作名。
@@ -157,6 +161,8 @@ mod tests {
             status: None,
             buttons: vec![Button::new("新建", "submit"), Button::new("取消", CANCEL)],
             submit: "submit".into(),
+            submit_shift: String::new(),
+            change: String::new(),
         }
     }
 

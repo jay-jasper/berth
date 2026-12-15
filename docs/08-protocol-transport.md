@@ -185,6 +185,8 @@ pub enum StateOp {
 >   历史行上。`NewPane.near`：落在那个 pane 的当前目录（OSC 7 报的，是本机、还存在才算）。
 > - 找命令（S5c 计划 2）：`CommandFetch`（kind 33；某一行上面、下面、就在那一行、最近跑完的）→ `CommandInfo`（kind 34；提示符行、命令行、
 >   退出码、输出起止）。每个请求正好一条答复，找不到时没有 `mark`。`PaneState.now_in`：shell 报的当前目录，只用来显示。
+> - 查找（S5c 计划 3）：`FindFetch`（kind 35）给一段行，daemon 从下往上找，`FindHits`（kind 36）给出全部命中的位置与找到了哪一行；
+>   没找完窗口接着要。一批最多 2 万行或 1 MiB 文字，不占住 daemon。
 > - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。

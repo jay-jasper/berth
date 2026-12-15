@@ -309,9 +309,11 @@ fn variant(f: &Frame) -> usize {
         Frame::ClipboardWrite(_) => 28,
         Frame::CommandFetch(_) => 29,
         Frame::CommandInfo(_) => 30,
+        Frame::FindFetch(_) => 31,
+        Frame::FindHits(_) => 32,
     }
 }
-const VARIANTS: usize = 31;
+const VARIANTS: usize = 33;
 
 fn command_mark() -> CommandMark {
     CommandMark {
@@ -640,6 +642,33 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     end_row: 2010,
                     end_col: 7,
                 }),
+            }),
+        ),
+        (
+            "FindFetch",
+            Frame::FindFetch(FindFetch {
+                pane: s("p1"),
+                id: 9,
+                epoch: 3,
+                text: s("错误"),
+                match_case: true,
+                first: 100,
+                end: u64::MAX,
+            }),
+        ),
+        (
+            "FindHits",
+            Frame::FindHits(FindHits {
+                pane: s("p1"),
+                id: 9,
+                epoch: 3,
+                from: 100,
+                hits: vec![OutputRange {
+                    start_row: 120,
+                    start_col: 4,
+                    end_row: 121,
+                    end_col: 2,
+                }],
             }),
         ),
         (

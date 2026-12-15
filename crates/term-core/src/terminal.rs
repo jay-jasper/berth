@@ -161,7 +161,7 @@ impl Terminal {
         let ran = |at: &u64| s.commands.get(id(*at)).is_some_and(|c| c.ran());
         let row = match which {
             Which::Above(at) => (range.first..at.min(last)).rev().find(ran),
-            Which::Below(at) => (at.saturating_add(1).max(range.first)..last).find(ran),
+            Which::Below(at) => (at.wrapping_add(1).max(range.first)..last).find(ran),
             Which::At(at) => Some(at).filter(|at| (range.first..last).contains(at) && ran(at)),
             Which::Last => (range.first..last)
                 .rev()
@@ -171,7 +171,7 @@ impl Terminal {
         let c = s.commands.get(id_here)?;
         let end = match c.running {
             true => Some((range.end + u64::from(s.y), s.x)),
-            false => c.end,
+            false => c.end.map(|end| self.before_eol_mark(end, c.start)),
         };
         // 清过屏、局部滚动过的话记下的行号和内容对不上：起点得在提示符之后，终点不能越过下一条的提示符。
         let output = c.start.zip(end).filter(|(start, end)| {
@@ -188,6 +188,45 @@ impl Terminal {
             text: c.text.clone(),
             output,
         })
+    }
+
+    /// 输出没有换行结尾时，zsh 先印一个反显的 `%`（root 是 `#`）和一串折到下一行的空格，再轮到我们的标记：
+    /// 这些不是输出，终点退回到它们前面。
+    fn before_eol_mark(
+        &self,
+        end: crate::commands::Point,
+        start: Option<crate::commands::Point>,
+    ) -> crate::commands::Point {
+        let range = self.history_range();
+        let Some(row) = end
+            .0
+            .checked_sub(1)
+            .filter(|row| end.1 == 0 && *row >= range.first && start.is_some_and(|s| *row >= s.0))
+        else {
+            return end;
+        };
+        let mut cells = Vec::new();
+        let wrapped = match row.checked_sub(range.end) {
+            Some(y) if y < u64::from(self.screen.grid.rows()) => {
+                self.snapshot_row(y as u16, &mut cells);
+                self.screen.grid.row_meta(y as u16).wrapped
+            }
+            Some(_) => false,
+            None => match self.history_row((row - range.first) as usize) {
+                Some(r) => {
+                    cells = r.cells;
+                    r.wrapped
+                }
+                None => false,
+            },
+        };
+        let last = cells.iter().rposition(|c| !matches!(c.text(), "" | " "));
+        match last {
+            Some(x) if wrapped && cells[x].inverse() && matches!(cells[x].text(), "%" | "#") => {
+                (row, x as u16).max(start.unwrap_or_default())
+            }
+            _ => end,
+        }
     }
 
     /// 一共结束过多少条命令。
@@ -230,6 +269,60 @@ impl Terminal {
             }
         }
         out.finish()
+    }
+
+    /// 在 `[first, end)` 这些行里从下往上找。返回找到的（一段逻辑行之内从前往后）与找到了哪一行为止：
+    /// 没到 `first` 就是这一批的量够了，从那里接着找。起点落在折行的中间时往上取整。
+    pub fn find(
+        &self,
+        needle: &crate::find::Needle,
+        first: u64,
+        end: u64,
+        max: usize,
+    ) -> (Vec<crate::find::Hit>, u64) {
+        use crate::find::{Line, MAX_JOIN, find_in_row};
+        /// 一批最多找多少行、多少字节。
+        const ROWS: u64 = 20_000;
+        const BYTES: usize = 1 << 20;
+        let (range, (cols, rows)) = (self.history_range(), self.size());
+        let first = first.max(range.first);
+        let end = end.min(range.end + u64::from(rows));
+        let grid = &self.screen.grid;
+        let stored = |at: u64| self.screen.history.text((at - range.first) as usize);
+        let wrapped = |at: u64| match at.checked_sub(range.end) {
+            Some(y) => grid.row_meta(y as u16).wrapped,
+            None => stored(at).is_some_and(|r| r.3.wrapped),
+        };
+        let (mut hits, mut line, mut cells) = (Vec::new(), Line::default(), Vec::new());
+        let (mut at, mut bytes) = (end, 0);
+        while at > first && hits.len() < max && end - at < ROWS && bytes < BYTES {
+            let last = at - 1;
+            at = last;
+            while at > range.first && last - at + 1 < MAX_JOIN && wrapped(at - 1) {
+                at -= 1;
+            }
+            if at == last && at < range.end {
+                if let Some((text, lens, ..)) = stored(at) {
+                    bytes += text.len();
+                    find_in_row(at, text, lens, needle, &mut hits);
+                }
+                continue;
+            }
+            line.clear();
+            for row in at..=last {
+                if let Some(y) = row.checked_sub(range.end) {
+                    cells.clear();
+                    self.snapshot_row(y as u16, &mut cells);
+                    line.push_cells(row, &cells, grid.row_meta(y as u16));
+                } else if let Some((text, lens, used, meta)) = stored(row) {
+                    let pad = usize::from(cols.saturating_sub(used));
+                    line.push_stored(row, text, lens, meta, pad);
+                }
+            }
+            bytes += line.len();
+            line.find(needle, &mut hits);
+        }
+        (hits, at.min(end))
     }
 
     /// 图片现在占多少账：(字节, 张数)。

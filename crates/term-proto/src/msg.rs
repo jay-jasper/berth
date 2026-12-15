@@ -1420,7 +1420,7 @@ pub struct CommandFetch {
 pub enum CommandWhich {
     /// `row` 上面最近的一条。
     Above = 0,
-    /// `row` 下面最近的一条。
+    /// `row` 下面最近的一条；`row` 是 `u64::MAX` 时从头找。
     Below = 1,
     /// 提示符就在 `row` 的那条。
     At = 2,
@@ -1449,7 +1449,7 @@ pub struct CommandInfo {
     pub output: Option<OutputRange>,
 }
 
-/// 列是格子之间的缝，同 `TextFetch`。
+/// 一段文字从哪到哪（命令的输出、查找的一处）。列是格子之间的缝，同 `TextFetch`。
 #[derive(Clone, Copy, PartialEq, prost::Message)]
 pub struct OutputRange {
     #[prost(uint64, tag = "1")]
@@ -1460,6 +1460,43 @@ pub struct OutputRange {
     pub end_row: u64,
     #[prost(uint32, tag = "4")]
     pub end_col: u32,
+}
+
+/// 窗口 → daemon：在 `[first, end)` 这些行里从下往上找文字（S5c）。行是绝对行号。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FindFetch {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 原样带回来：认出过期的答复。
+    #[prost(uint64, tag = "2")]
+    pub id: u64,
+    #[prost(uint64, tag = "3")]
+    pub epoch: u64,
+    #[prost(string, tag = "4")]
+    pub text: String,
+    #[prost(bool, tag = "5")]
+    pub match_case: bool,
+    #[prost(uint64, tag = "6")]
+    pub first: u64,
+    /// 到屏幕底为止的给 `u64::MAX`。
+    #[prost(uint64, tag = "7")]
+    pub end: u64,
+}
+
+/// daemon → 窗口：`FindFetch` 的应答，每个请求正好一条。`[from, end)` 找完了；`from` 比 `first` 大就从那里接着要，
+/// 也可能更小（起点落在折行的中间）。`epoch` 对不上时没有 `hits`，`from` 是请求的 `end`。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FindHits {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub id: u64,
+    #[prost(uint64, tag = "3")]
+    pub epoch: u64,
+    #[prost(uint64, tag = "4")]
+    pub from: u64,
+    #[prost(message, repeated, tag = "5")]
+    pub hits: Vec<OutputRange>,
 }
 
 /// daemon → 窗口：pane 里的程序要写系统剪贴板（OSC 52）。只发给正显示着它、并且有焦点的窗口；

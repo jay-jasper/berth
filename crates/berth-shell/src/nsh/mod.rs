@@ -1029,6 +1029,7 @@ fn form_for(forms: &Forms, handle: u32) -> AnyElement {
 fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyElement {
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
+    let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
     let mut col = view()
         .absolute()
         .top(px(40.0))
@@ -1061,6 +1062,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         .get(&handle)
                         .and_then(|m| m.get(&key).cloned());
                     let (k1, submit) = (key.clone(), submit.clone());
+                    let (submit_shift, change) = (submit_shift.clone(), change.clone());
+                    // 提交的事件不带修饰键：记着 Shift 是不是按着。
+                    let shift = std::rc::Rc::new(std::cell::Cell::new(false));
+                    let (down, up) = (shift.clone(), shift.clone());
                     let field = nsh_core::element::input()
                         .default_value(stored.unwrap_or(initial))
                         .auto_focus(std::mem::take(&mut first_input))
@@ -1071,13 +1076,24 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                                 .entry(handle)
                                 .or_default()
                                 .insert(k1.clone(), t.to_owned());
-                        })
-                        .on_submit(move |_: &str| {
-                            if !submit.is_empty() {
-                                form_submit(handle, &submit);
+                            if !change.is_empty() {
+                                form_submit(handle, &change);
                             }
                         })
+                        .on_submit(move |_: &str| {
+                            let action = match shift.get() && !submit_shift.is_empty() {
+                                true => &submit_shift,
+                                false => &submit,
+                            };
+                            if !action.is_empty() {
+                                form_submit(handle, action);
+                            }
+                        })
+                        .on_key_up(move |e: &nsh_core::keyboard::KeyEvent| {
+                            up.set(e.modifiers.shift);
+                        })
                         .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+                            down.set(e.modifiers.shift);
                             if e.key.as_ref() == "Escape" {
                                 form_submit(handle, CANCEL);
                             }

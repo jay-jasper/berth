@@ -356,6 +356,21 @@ impl History {
         Some(row)
     }
 
+    /// 第 `index` 行存着的文字与各格的字节数（空 = 每格一个字节），不展开内容。行尾的空白没有存。
+    pub fn text(&self, index: usize) -> Option<(&str, &[u8], u16, RowMeta)> {
+        let at = self.chunks.front()?.first + index;
+        let i = self.chunks.partition_point(|c| c.first <= at) - 1;
+        let chunk = &self.chunks[i];
+        let to = chunk.rows.get(at - chunk.first)?;
+        let from = chunk.before(at - chunk.first);
+        Some((
+            &chunk.text[from.text as usize..to.text as usize],
+            &chunk.lens[from.lens as usize..to.lens as usize],
+            to.used,
+            to.meta,
+        ))
+    }
+
     /// 第 `index` 行的标记（0 = 最旧的），不展开内容。
     pub fn meta(&self, index: usize) -> Option<RowMeta> {
         let at = self.chunks.front()?.first + index;
