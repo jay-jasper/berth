@@ -4,7 +4,7 @@
 //! 算起并且出不了边距；否则是屏幕坐标，越过屏幕的部分裁掉，边距不起作用。右下小于左上的矩形什么都不做。
 //! 光标不动。
 
-use crate::grid::{Attrs, Pen, Underline};
+use crate::grid::{Attrs, CellWidth, Pen, Underline};
 use crate::parser::Params;
 use crate::screen::Screen;
 
@@ -43,13 +43,18 @@ impl Screen {
     }
 
     /// DECERA（`$ z`）/ DECSERA（`$ {`）：把矩形擦成空白。`selective` 是选择性擦除——
-    /// 带 DECSCA 保护的格子不动（和 DECSED / DECSEL 同一套规则）。
+    /// 带 DECSCA 保护的格子不动（和 DECSED / DECSEL 同一套规则）；DECERA 什么保护都不管（xterm）。
     pub(crate) fn erase_rect(&mut self, params: &Params, selective: bool) {
         let (rows, cols) = self.rect_at(params, 0);
         // 擦除会取消「待换行」；矩形操作不该动光标的状态。
         let pending = self.wrap_pending;
         for y in rows {
-            self.erase_cells(y, cols.start, cols.end, selective);
+            if selective {
+                self.erase_cells(y, cols.start, cols.end, true);
+            } else {
+                self.grid.erase(y, cols.start, cols.end, self.pen);
+                self.mark(y);
+            }
         }
         self.wrap_pending = pending;
     }
@@ -168,7 +173,12 @@ impl Screen {
             };
             // shortcut: DEC STD 070 说流模式不碰「未占用」的格子（从没写过字的），我们的单元格分不出
             // 没写过的格子与空格，都改；S4b 的 8 字节单元格有这个信息时补上。
-            for x in span {
+            // 范围的边切到宽字符时整个字一起改：两半的属性不一样没法画，也没法回放。
+            let half =
+                |x: u16| x < self.grid.cols() && self.grid.cell(x, y).width == CellWidth::WideTail;
+            let start = span.start - u16::from(half(span.start));
+            let end = span.end + u16::from(half(span.end));
+            for x in start..end {
                 self.grid.edit_pen(x, y, apply);
             }
             self.mark(y);

@@ -277,6 +277,14 @@ impl Grid {
         }
     }
 
+    /// 在第 `x` 列的左边切一刀：切到宽字符中间（这一列是它的后半格）时把它整个清掉。
+    /// 宽字符正好从这一列开始的不算切到。`x` 等于列数时没有东西可切。
+    fn cut_wide(&mut self, x: u16, y: u16) {
+        if x < self.cols && self.cell(x, y).width == CellWidth::WideTail {
+            self.split_wide(x, y);
+        }
+    }
+
     /// 清掉一行里落单的宽字符半边（整行移位、改变列数之后调用）。
     fn repair_row(&mut self, y: u16) {
         let mut x = 0;
@@ -387,11 +395,9 @@ impl Grid {
             return;
         }
         let n = n.min(end - x) as usize;
-        self.split_wide(x, y);
-        // 区间的右边界切到宽字符时，先把它整个清掉（不然会留下半个）。
-        if end < self.cols {
-            self.split_wide(end, y);
-        }
+        // 区间的边界切到宽字符时，先把它整个清掉（不然会留下半个）。
+        self.cut_wide(x, y);
+        self.cut_wide(end, y);
         self.check(x, y);
         let line = &mut self.lines[y as usize][x as usize..end as usize];
         line.rotate_right(n);
@@ -408,10 +414,8 @@ impl Grid {
             return;
         }
         let n = n.min(end - x) as usize;
-        self.split_wide(x, y);
-        if end < self.cols {
-            self.split_wide(end, y);
-        }
+        self.cut_wide(x, y);
+        self.cut_wide(end, y);
         self.check(x, y);
         let line = &mut self.lines[y as usize][x as usize..end as usize];
         line.rotate_left(n);
@@ -452,10 +456,8 @@ impl Grid {
             return;
         }
         for y in top..=bottom {
-            self.split_wide(x0, y);
-            if x1 < self.cols {
-                self.split_wide(x1, y);
-            }
+            self.cut_wide(x0, y);
+            self.cut_wide(x1, y);
         }
         let height = usize::from(bottom - top) + 1;
         let shift = usize::from(n).min(height);

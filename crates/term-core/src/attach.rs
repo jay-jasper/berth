@@ -34,18 +34,19 @@ fn charsets(out: &mut String, (slots, active): ([Charset; 4], u8)) {
 
 /// 把终端摆成一份保存的光标当时的样子——字符集、原点模式、位置、画笔、保护——
 /// 好让紧接着的 `ESC 7`（或 `?1049h`）把它原样存下来。之后用 `unpose` 收拾。
-/// 前提：边距已经设好（原点模式下的定位相对它们），左、上边距是 (`left`, `top`)。
-fn pose(out: &mut String, saved: &SavedCursor, (left, top): (u16, u16)) {
+/// 前提：滚动区域已经设好（原点模式下的定位相对它），上边距是 `top`；左右边距还没设
+///（保存的位置可能在现在的边距之外，设了就到不了）。
+fn pose(out: &mut String, saved: &SavedCursor, top: u16) {
     charsets(out, saved.charsets.state());
     if saved.origin {
         out.push_str("\x1b[?6h");
     }
-    let (x, y) = if saved.origin {
-        (saved.x.saturating_sub(left), saved.y.saturating_sub(top))
+    let row = if saved.origin {
+        saved.y.saturating_sub(top)
     } else {
-        (saved.x, saved.y)
+        saved.y
     };
-    cup(out, x, y);
+    cup(out, saved.x, row);
     out.push_str(&sgr(saved.pen));
     if saved.pen.attrs.has(Attrs::PROTECTED) {
         protect(out, true);
@@ -69,13 +70,6 @@ fn unpose(out: &mut String, saved: &SavedCursor) {
 ///（两种保护只在「哪一类擦除跳过它」上不同，attach 不区分）。
 fn protect(out: &mut String, on: bool) {
     out.push_str(if on { "\x1b[1\"q" } else { "\x1b[0\"q" });
-}
-
-/// 左右边距（pane 没开 `?69` 时什么都不写）。设边距会把光标移到原点。
-fn lr_margins(out: &mut String, margins: Option<(u16, u16)>) {
-    if let Some((left, right)) = margins {
-        let _ = write!(out, "\x1b[?69h\x1b[{};{}s", left + 1, right + 1);
-    }
 }
 
 fn cup(out: &mut String, x: u16, y: u16) {
@@ -180,24 +174,16 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if top != 0 || bottom != rows - 1 {
         let _ = write!(out, "\x1b[{};{}r", top + 1, bottom + 1);
     }
-    // 左右边距也是两个屏共用的。只在摆光标时开着：重画从行首往右写，开着时会停在右边距上。
-    let margins = s.lr_margins();
-    lr_margins(&mut out, margins);
-    let origin = (margins.map_or(0, |(left, _)| left), top);
     // DECSC 保存的光标，主屏、备用屏各一份。进度条之类的程序靠它在原处刷新；
     // 在备用屏时，主屏的那份还是 `?1049l` 要回到的位置。
     let (main_saved, alt_saved) = s.saved_cursors();
     if s.alt {
         // `?1049h` 自己会保存光标（存进主屏的那一份）：先摆成那份的样子再进去。
-        pose(&mut out, &main_saved, origin);
+        pose(&mut out, &main_saved, top);
         out.push_str("\x1b[?1049h");
         unpose(&mut out, &main_saved);
-        if margins.is_some() {
-            out.push_str("\x1b[?69l");
-        }
         out.push_str("\x1b[H\x1b[2J");
         paint(&mut out, &s.grid, &s.links);
-        lr_margins(&mut out, margins);
         if kitty_alt != 0 {
             let _ = write!(out, "\x1b[>{kitty_alt}u");
         }
@@ -206,11 +192,16 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     // 当前屏的那一份。（不在备用屏时，备用屏的那份不恢复：进备用屏的程序几乎都会重新保存。）
     let current = if s.alt { alt_saved } else { main_saved };
     if current != SavedCursor::HOME {
-        pose(&mut out, &current, origin);
+        pose(&mut out, &current, top);
         out.push_str("\x1b7");
         unpose(&mut out, &current);
     }
     let m = t.modes();
+    // 左右边距：放在所有重画与保存的光标之后（重画从行首往右写，开着时会停在右边距上），
+    // 最后的光标定位之前（设边距会把光标移到原点）。
+    if let Some((left, right)) = m.lr_margins {
+        let _ = write!(out, "\x1b[?69h\x1b[{};{}s", left + 1, right + 1);
+    }
     if m.app_cursor {
         out.push_str("\x1b[?1h");
     }
@@ -262,7 +253,8 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     }
     let place = |out: &mut String, x: u16, y: u16| {
         if m.origin {
-            cup(out, x.saturating_sub(origin.0), y.saturating_sub(origin.1));
+            let left = m.lr_margins.map_or(0, |(left, _)| left);
+            cup(out, x.saturating_sub(left), y.saturating_sub(top));
         } else {
             cup(out, x, y);
         }

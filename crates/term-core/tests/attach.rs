@@ -314,3 +314,16 @@ fn left_right_margins_survive_attach_and_are_cleared_on_detach() {
     b.feed(&detach_sequence(&a.modes(), 12), &mut Vec::new());
     assert_eq!(b.modes(), Terminal::new(12, 4).modes());
 }
+
+#[test]
+fn a_cursor_saved_outside_the_margins_is_replayed_where_it_was() {
+    // 终审 M4：原点模式下保存的位置在后来设的左右边距之外。
+    let mut a = Terminal::new(8, 2);
+    a.feed(b"\x1b[?6h\x1b7\x1b[?69h\x1b[3;6s", &mut Vec::new());
+    let mut b = Terminal::new(8, 2);
+    b.feed(&attach_sequence(&a), &mut Vec::new());
+    for t in [&mut a, &mut b] {
+        t.feed(b"\x1b8X", &mut Vec::new());
+    }
+    assert_eq!((b.row_text(0), b.cursor()), (a.row_text(0), a.cursor()));
+}

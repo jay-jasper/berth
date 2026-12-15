@@ -276,3 +276,25 @@ fn the_new_settings_are_reported() {
     // DA1 带上 21（水平滚动）与 28（矩形编辑）。
     assert_eq!(ask("\x1b[c"), "\x1b[?62;6;21;22;28c");
 }
+
+// ---- 终审的修正 ----
+
+#[test]
+fn erase_rect_ignores_every_kind_of_protection() {
+    let mut t = Terminal::new(6, 1);
+    t.feed(b"\x1bVabc\x1bWd\x1b[$z", &mut Vec::new());
+    assert_eq!(t.row_text(0).trim_end(), "");
+}
+
+#[test]
+fn attribute_changes_never_split_a_wide_character() {
+    for cols in ["2;2", "3;3"] {
+        let (l, r) = cols.split_once(';').unwrap();
+        let mut t = Terminal::new(6, 1);
+        t.feed(
+            format!("a中b\x1b[2*x\x1b[1;{l};1;{r};7$t").as_bytes(),
+            &mut Vec::new(),
+        );
+        assert_eq!(attrs(&t, 0..1, 0..4), ["0880"], "{cols}");
+    }
+}
