@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::cmd::{Git, GitError, line, plain, run};
+use crate::cmd::{Git, GitError, line, plain, run, run_bounded};
 
 /// `git worktree list` 的一项。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +153,9 @@ pub fn add_worktree(
     run(c).map(drop)
 }
 
+/// 列文件最多等多久。
+const LIST_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
+
 /// `dir` 底下的文件（跟踪的、和没跟踪也没忽略的），相对 `dir`。只读。第二个值：太多，只给了一部分。
 pub fn list_files(
     git: &Git,
@@ -162,13 +165,13 @@ pub fn list_files(
 ) -> Result<(Vec<String>, bool), GitError> {
     let mut c = in_repo(git, dir);
     c.args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .args([
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--deduplicate",
-        ]);
-    let out = run(c)?;
+        .args(["--cached", "--others", "--exclude-standard"]);
+    // 多读一点才知道是不是还有；最后那个名字可能只有半截。
+    let (out, cut) = run_bounded(c, max_bytes + 1, LIST_PATIENCE)?;
+    let out = match cut {
+        true => &out[..out.iter().rposition(|b| *b == 0).unwrap_or(0)],
+        false => &out[..],
+    };
     let (mut files, mut bytes) = (Vec::new(), 0);
     for raw in out.split(|b| *b == 0).filter(|p| !p.is_empty()) {
         bytes += raw.len();
@@ -180,7 +183,10 @@ pub fn list_files(
             files.push(path.to_string());
         }
     }
-    Ok((files, false))
+    // 合并冲突中的文件列好几遍。
+    files.sort_unstable();
+    files.dedup();
+    Ok((files, cut))
 }
 
 /// 未提交的改动与未跟踪的文件（不含被忽略的），最多 `limit` 个路径。

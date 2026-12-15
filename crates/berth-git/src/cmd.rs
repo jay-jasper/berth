@@ -139,6 +139,48 @@ pub(crate) fn run(mut c: Command) -> Result<Vec<u8>, GitError> {
     Ok(out.stdout)
 }
 
+/// 同上，最多读 `max` 字节、最多等 `patience`：到了就结束它。第二个值：没读完。
+pub(crate) fn run_bounded(
+    mut c: Command,
+    max: usize,
+    patience: std::time::Duration,
+) -> Result<(Vec<u8>, bool), GitError> {
+    use std::io::Read;
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = c.spawn()?;
+    let out = child.stdout.take().expect("piped stdout");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = out.take(max as u64).read_to_end(&mut bytes);
+        let _ = tx.send(read.map(|_| bytes));
+    });
+    let failed = |c: &Command, code, why: &str| GitError::Failed {
+        cmd: describe(c),
+        code,
+        stderr: why.into(),
+    };
+    let Ok(read) = rx.recv_timeout(patience) else {
+        let _ = child.kill();
+        // 卡在内核里的杀不掉：不等它。
+        std::thread::spawn(move || child.wait());
+        return Err(failed(&c, None, "太久没有结果"));
+    };
+    let bytes = read?;
+    if bytes.len() >= max {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok((bytes, true));
+    }
+    let status = child.wait()?;
+    match status.success() {
+        true => Ok((bytes, false)),
+        false => Err(failed(&c, status.code(), "")),
+    }
+}
+
 /// 同上，把 `input` 写进 stdin。
 pub(crate) fn run_stdin(mut c: Command, input: &[u8]) -> Result<Vec<u8>, GitError> {
     c.stdin(Stdio::piped())

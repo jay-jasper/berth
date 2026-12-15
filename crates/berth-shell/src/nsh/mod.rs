@@ -529,6 +529,9 @@ fn form_submit(handle: u32, action: &str) {
     );
 }
 
+/// `FORM_PICKS` 里的保留名：现在哪个多行框有焦点（空 = 没有）。
+const FOCUS: &str = "\0focus";
+
 fn form_pick(handle: u32, key: &str, value: String) {
     FORM_PICKS
         .lock()
@@ -1058,7 +1061,9 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         false => panel.top(px(40.0)).w(px(460.0)),
     };
     let mut col = panel.child(text(form.title.clone()));
-    for (stroke, action) in form.keys.clone() {
+    // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
+    let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
+    for (stroke, action) in form.keys.clone().into_iter().filter(|_| typing) {
         // 在输入框里也归弹层：比如候选开着时的上下键。输入法拼字时平台不把键交过来。
         let options = nsh_core::element::KeyOptions {
             when: nsh_core::keymap::When::Always,
@@ -1181,7 +1186,16 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         .get(&handle)
                         .and_then(|m| m.get(&key).cloned());
                     let k = key.clone();
+                    let (gained, lost) = (key.clone(), key.clone());
                     let field = nsh_core::element::input()
+                        .on_focus(move |_: &()| form_pick(handle, FOCUS, gained.clone()))
+                        // 换框时新的可能先得到焦点：只收回自己的。
+                        .on_blur(move |_: &()| {
+                            let now = FORM_PICKS.lock().expect("form lock").get(&handle).cloned();
+                            if now.is_some_and(|p| p.get(FOCUS) == Some(&lost)) {
+                                form_pick(handle, FOCUS, String::new());
+                            }
+                        })
                         .key(key)
                         .multiline(true)
                         .submit_behavior(nsh_core::element::SubmitBehavior::Newline)

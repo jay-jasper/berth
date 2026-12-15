@@ -40,6 +40,8 @@ const MAX_PROMPT: usize = 256 * 1024;
 /// 文件名单最多多少个、多少字节。
 const MAX_FILES: usize = 50_000;
 const MAX_FILES_BYTES: usize = 4 << 20;
+/// 同时最多取几份文件名单。
+const MAX_LISTING: usize = 4;
 /// 最多留多少个关掉的 pane（S5d）。
 const MAX_CLOSED: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -224,6 +226,30 @@ pub(crate) struct PendingSend {
 }
 
 /// 常见的交互式 shell：前台是它们时不往 pane 里粘多行文字。
+/// 把终端接到别处去的程序。
+fn is_gateway(name: &str) -> bool {
+    let n = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let n = n.strip_suffix(".exe").unwrap_or(n);
+    matches!(
+        n,
+        "ssh"
+            | "mosh-client"
+            | "et"
+            | "telnet"
+            | "docker"
+            | "podman"
+            | "kubectl"
+            | "tmux"
+            | "screen"
+            | "zellij"
+            | "wsl"
+            | "sudo"
+            | "su"
+            | "doas"
+            | "script"
+    )
+}
+
 fn is_shell(name: &str) -> bool {
     let n = name.trim_start_matches('-');
     let n = n.rsplit(['/', '\\']).next().unwrap_or(n);
@@ -318,6 +344,8 @@ pub(crate) struct PaneRt {
     pub(crate) cwd: String,
     /// 上次把目录告诉窗口的时刻：程序可以一直换，告诉窗口的有个最短间隔。
     pub(crate) cwd_sent: Option<Instant>,
+    /// 程序上次报状态（OSC 7501）之后，又出来过 shell 提示符（OSC 133 A）。
+    prompted: bool,
 }
 
 /// 界面上关掉、还能恢复的 pane（S5d）。`PaneRt` 照旧留着：输出照收。
@@ -330,6 +358,8 @@ pub(crate) struct Closed {
 pub(crate) struct Daemon {
     pub(crate) closed: HashMap<String, Closed>,
     pub(crate) next_closed: u64,
+    /// 正在取几份文件名单（S5d）。
+    pub(crate) listing: usize,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -753,6 +783,7 @@ impl Daemon {
                     clipboard: ClipboardQuota::default(),
                     cwd: String::new(),
                     cwd_sent: None,
+                    prompted: false,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -1906,6 +1937,7 @@ impl Daemon {
                 clipboard: ClipboardQuota::default(),
                 cwd: String::new(),
                 cwd_sent: None,
+                prompted: false,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -2095,11 +2127,12 @@ impl Daemon {
                 let mut notes = Vec::new();
                 let mut clips = Vec::new();
                 let mut cwd = None;
+                let mut prompted = None;
                 let mut title = None;
                 for e in events {
                     match e {
                         TermEvent::Title(t) => title = Some(t),
-                        TermEvent::Status => status_changed = true,
+                        TermEvent::Status => (status_changed, prompted) = (true, Some(false)),
                         TermEvent::Osc9(s) => osc9.push(s),
                         TermEvent::Notify { title, body } => notes.push((title, body)),
                         TermEvent::Bell => {}
@@ -2108,13 +2141,31 @@ impl Daemon {
                         }
                         TermEvent::Cwd { host, path } => cwd = Some((host, path)),
                         // 命令标记（OSC 133）：记在内核的命令表里，随屏幕帧走。
+                        TermEvent::Mark {
+                            kind: term_core::MarkKind::PromptStart,
+                            ..
+                        } => prompted = Some(true),
                         _ => {}
                     }
                 }
                 if let Some(t) = title {
                     self.update(id, |r| r.title = t);
                 }
+                if let (Some(p), Some(rt)) = (prompted, self.panes.get_mut(id)) {
+                    rt.prompted = p;
+                }
                 if status_changed {
+                    // 撤回了记录（歇着的程序报 idle，不撤回）：会话结束了，再报才算又有了。
+                    let reports = self
+                        .panes
+                        .get(id)
+                        .and_then(|rt| rt.term.as_ref())
+                        .is_some_and(|t| t.term.status().is_some());
+                    if reports {
+                        self.sessions_ended.remove(id);
+                    } else {
+                        self.sessions_ended.insert(id.to_string());
+                    }
                     self.agent_signal(id, AgentInput::Osc7501);
                 }
                 for s in osc9 {
@@ -2619,12 +2670,20 @@ impl Daemon {
     }
 
     /// `dir` 底下的文件名单。不占 git 线程（那里还有 agent 在等快照）：自己一个线程，git 卡住也只耽误这一个请求。
-    fn list_files(&self, conn: u64, req_id: u64, dir: PathBuf) {
+    fn list_files(&mut self, conn: u64, req_id: u64, dir: PathBuf) {
+        // 断了的网络盘上 git 会卡到时限：别攒出一堆。
+        if self.listing >= MAX_LISTING {
+            let resp = self.reject(req_id, Reason::Busy, "还有几份文件名单没取完");
+            let resp = Some(resp);
+            return self.send(conn, Frame::Response(Response { req_id, resp }));
+        }
+        self.listing += 1;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let found = berth_git::Git::probe()
                 .and_then(|git| berth_git::list_files(&git, &dir, MAX_FILES, MAX_FILES_BYTES));
             let cont: Cont = Box::new(move |d: &mut Daemon| {
+                d.listing -= 1;
                 let resp = match found {
                     Ok((paths, truncated)) => {
                         response::Resp::Files(term_proto::msg::FilesReply { paths, truncated })
@@ -2656,12 +2715,15 @@ impl Daemon {
             return Err("这个 pane 里没有检测到 agent".into());
         }
         // 前台是 shell（agent 崩了没发 SessionEnd、或已经退出）：粘进去会被当成命令执行。
-        if let Some(name) = rt.root_pid.and_then(crate::procs::foreground_name)
-            && is_shell(&name)
-        {
+        let name = rt.root_pid.and_then(crate::procs::foreground_name);
+        if let Some(name) = name.as_deref().filter(|n| is_shell(n)) {
             return Err(format!(
                 "pane 的前台是 shell（{name}），不是 agent：不发送，免得被当成命令执行"
             ));
+        }
+        // 连到别处的程序：前台一直是它，里面是 agent 还是 shell 只能看对面说的。报完状态之后又出来了提示符，就是 shell。
+        if rt.prompted && name.as_deref().is_some_and(is_gateway) {
+            return Err("那边的 agent 已经退出，前台是 shell：不发送，免得被当成命令执行".into());
         }
         let bracketed = rt
             .term
@@ -2670,7 +2732,7 @@ impl Daemon {
         if !bracketed {
             return Err("这个程序没有开启括号粘贴，没法安全地粘贴多行文字".into());
         }
-        if state == AgentState::Blocked {
+        if state == AgentState::Blocked || self.feeds.waiting(pane) {
             return Err("agent 正在等你回答，先处理它".into());
         }
         Ok(state)

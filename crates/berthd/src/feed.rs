@@ -297,6 +297,11 @@ impl Feeds {
         self.pending.get(&id)
     }
 
+    /// 这个 pane 还有没答的请求。
+    pub fn waiting(&self, pane: &str) -> bool {
+        self.pending.values().any(|p| p.pane == pane)
+    }
+
     /// `PostToolUse` 的载荷对应的那次调用（同一 pane、同一工具、同样的输入）。
     pub fn take_matching(&mut self, pane: &str, payload: &str) -> Vec<Pending> {
         let Ok(v) = serde_json::from_str::<Value>(payload) else {

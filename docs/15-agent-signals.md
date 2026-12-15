@@ -16,6 +16,13 @@
 - OSC 7501 没有 prompt 与 session id 字段，替代不了 hook（Orca 文档的结论，已确认）。
 - **S2a 的实现**（`berthd/src/agent.rs`）：hook 状态 120 秒内优先，期间 OSC 7501 只更新消息与进度；hook 说在跑而 OSC 7501 离开在跑后 3 秒内没有新 hook，按 OSC 7501（Esc 中断）；超过 120 秒没有 hook，OSC 7501 接管。pane 上从没收到过 hook 与 OSC 7501 时，OSC 9 当作一轮完成（没装 hook 的 Codex）。hook 按连接对端 pid 沿父进程链归属 pane。字段名对照 Warp 的 claude-code-warp 插件：`notification_type`（`idle_prompt` 忽略，`agent_needs_input` 置等待回答）、`Stop` 的 `background_tasks` / `session_crons` 非空不算一轮完成、`StopFailure` 的 `error`。
 
+- **能不能往 agent 里发文字**（批注回传、Compose 框；S5d 计划 2 终审后收紧）：发错了等于替用户点「同意」，或者在 shell 里执行，所以宁可不发。
+  - 等用户回答时不发。并行的工具里，别的工具的 `PostToolUse` 不算答过：要么是同一次调用做完了，要么程序之后自己报了在跑（答了「不」的调用没有
+    `PostToolUse`）。还有没答的 Feed 请求也不发。
+  - OSC 7501 的记录被撤回（`clear`，或提示符出来时丢弃）当作会话结束，再报才算又有了；歇着的程序报 `idle`，不受影响。
+  - 前台是 `ssh`、`docker`、`tmux` 这类把终端接到别处的程序时，报完状态之后又出现提示符（OSC 133 A）就不发。对面既不撤回状态、shell 也不发 OSC 133
+    的话，认不出来。
+
 ## 2. 调研方法（P0，3–5 天，可与渲染 spike 并行）
 
 1. 写一个最小录制器：PTY 透传 + 落盘（复用 `berth-pty` 原型），格式同 [11](11-testing-perf.md) 的 `.berthrec`。
