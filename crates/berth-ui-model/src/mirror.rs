@@ -47,6 +47,8 @@ pub struct ScreenMirror {
     colors: ScreenColors,
     /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
     links: HashMap<u16, (String, String)>,
+    /// 屏幕各行是不是折到下一行。
+    wrapped: Vec<bool>,
     /// 滚动历史的范围；None = 对方不支持翻看。
     history: Option<HistoryRange>,
     alternate_scroll: bool,
@@ -130,13 +132,25 @@ impl ScreenMirror {
         for (at, line) in (top..).zip(out.cells.chunks_mut(cols)) {
             let from = match at.checked_sub(end) {
                 Some(y) => grid.cells.get(y as usize * cols..(y as usize + 1) * cols),
-                None => self.cache.row(at),
+                None => self.cache.row(at).map(|(cells, _)| cells),
             };
             if let Some(from) = from.filter(|f| f.len() == cols) {
                 line.clone_from_slice(from);
             }
         }
         Some(out)
+    }
+
+    /// 绝对行号 `at` 那一行：格子，以及是不是折到下一行。手上没有的是 None。
+    pub(crate) fn line(&self, at: u64) -> Option<(&[RenderCell], bool)> {
+        let (grid, end) = (self.grid.as_ref()?, self.history?.end);
+        let Some(y) = at.checked_sub(end) else {
+            return self.cache.row(at);
+        };
+        let (y, cols) = (usize::try_from(y).ok()?, usize::from(grid.cols));
+        let from = y.checked_mul(cols)?;
+        let cells = grid.cells.get(from..from + cols)?;
+        Some((cells, self.wrapped.get(y).copied().unwrap_or(false)))
     }
 
     /// 那一屏上的图片。
@@ -182,7 +196,7 @@ impl ScreenMirror {
                         ..row.clone()
                     },
                 );
-                line.cells.clone()
+                (line.cells.clone(), row.wrapped)
             })
             .collect();
         self.learn_links(&h.links);
@@ -211,10 +225,12 @@ impl ScreenMirror {
         }
         let gone = new.end.saturating_sub(old.end).min(u64::from(grid.rows)) as usize;
         let lines = grid.cells.chunks(usize::from(grid.cols)).take(gone);
-        for (at, line) in (old.end..).zip(lines) {
+        for (y, line) in lines.enumerate() {
+            let at = old.end + y as u64;
             // 停在很上面时，底下滚走的行用不着：都记的话窗口的内存会一直涨。
             if self.keep.iter().any(|r| r.contains(&at)) {
-                self.cache.guess(at, line.to_vec());
+                let wrapped = self.wrapped.get(y).copied().unwrap_or(false);
+                self.cache.guess(at, line.to_vec(), wrapped);
             }
         }
     }
@@ -249,8 +265,10 @@ impl ScreenMirror {
             cells: vec![blank(); usize::from(cols) * usize::from(rows)],
             cursor: None,
         };
+        self.wrapped = vec![false; usize::from(rows)];
         for row in &s.rows {
             write_row(&mut grid, row);
+            note_wrapped(&mut self.wrapped, row);
         }
         grid.cursor = cursor(&grid, s.cursor.as_ref());
         // 快照是完整的：链接表整个换掉。
@@ -314,6 +332,7 @@ impl ScreenMirror {
                 Some(delta_op::Op::Rows(r)) => {
                     for row in &r.rows {
                         write_row(grid, row);
+                        note_wrapped(&mut self.wrapped, row);
                     }
                 }
                 Some(delta_op::Op::Cursor(c)) => grid.cursor = cursor(grid, Some(c)),
@@ -434,6 +453,12 @@ fn cursor(grid: &RenderGrid, c: Option<&ScreenCursor>) -> Option<(u16, u16)> {
     let c = c.filter(|c| c.visible)?;
     let (x, y) = (u16::try_from(c.x).ok()?, u16::try_from(c.y).ok()?);
     (x < grid.cols && y < grid.rows).then_some((x, y))
+}
+
+fn note_wrapped(wrapped: &mut [bool], row: &RowPatch) {
+    if let Some(w) = wrapped.get_mut(row.y as usize) {
+        *w = row.wrapped;
+    }
 }
 
 /// 整行替换：先清成默认空白，再按 run 写；越界的格与放不下的宽字符不写。

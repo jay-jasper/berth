@@ -354,6 +354,7 @@ fn reverse_video_and_cursor_shapes_reach_the_screen() {
     let reversed = Decor {
         cursor: CursorShape::Block,
         reverse_video: true,
+        ..Decor::default()
     };
     let f = draw_decor(&gpu, &mut r, b"A", reversed, false);
     assert_eq!(f.pixel(0, 0), t.fg, "background is the old foreground");
@@ -363,6 +364,7 @@ fn reverse_video_and_cursor_shapes_reach_the_screen() {
     let bar = Decor {
         cursor: CursorShape::Bar,
         reverse_video: false,
+        ..Decor::default()
     };
     let f = draw_decor(&gpu, &mut r, b"A\x1b[H", bar, true);
     assert_eq!(f.pixel(0, 0), t.cursor);
@@ -558,4 +560,19 @@ fn enlarged_crops_do_not_bleed() {
     p.source = [0, 0, 1, 1];
     let f = draw_images(&gpu, b"", &mut textures, &[p]);
     assert_eq!((f.pixel(0, 5), f.pixel(15, 5)), (RED, RED));
+}
+
+#[test]
+fn the_selection_changes_the_background_and_keeps_the_text() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let decor = Decor {
+        selection: vec![[0, 1, 2]],
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"\x1b[31;44mAA", decor, false);
+    // 字形占 x 1..7、y 2..12；第二格选中。
+    assert_eq!((f.pixel(0, 0), f.pixel(8, 0)), (t.ansi[4], t.selection));
+    assert_eq!((f.pixel(11, 5), f.pixel(15, 15)), (t.ansi[1], t.selection));
 }

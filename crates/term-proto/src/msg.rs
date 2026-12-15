@@ -1343,6 +1343,38 @@ pub struct HistoryRows {
     pub images: Vec<ImagePlacement>,
 }
 
+/// 窗口 → daemon：要一块选区的文本。行是绝对行号（屏幕第一行是 `HistoryRange.end`），列是格子之间的缝。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TextFetch {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    #[prost(uint64, tag = "3")]
+    pub start_row: u64,
+    #[prost(uint32, tag = "4")]
+    pub start_col: u32,
+    #[prost(uint64, tag = "5")]
+    pub end_row: u64,
+    #[prost(uint32, tag = "6")]
+    pub end_col: u32,
+    /// 矩形选区。
+    #[prost(bool, tag = "7")]
+    pub block: bool,
+}
+
+/// daemon → 窗口：`TextFetch` 的应答，每个请求正好一条。`epoch` 对不上、pane 没了时 `text` 是空的。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TextData {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+    /// 太长，只给了开头。
+    #[prost(bool, tag = "3")]
+    pub truncated: bool,
+}
+
 /// 屏幕上的图片，按画的顺序（先画的在下面）。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct ImageTable {

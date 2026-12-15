@@ -178,7 +178,8 @@ pub enum StateOp {
 > - 翻看历史（S5a 计划 1）：每一帧带 `history { first, end, epoch }`（屏幕第一行的绝对行号就是 `end`，所以同一帧里的行与范围对得上）、
 >   `alternate_scroll`（滚轮该变成方向键）、`bracketed_paste`。窗口发 `HistoryFetch { pane, epoch, from, count }`（帧种类 28），
 >   daemon 每个请求答一条 `HistoryRows`（29）：最多 512 行、约 1 MiB，带这些行用到的链接与整个在历史里的图片；`epoch` 对不上或行已淘汰时是空的。
->   图片与历史的字节合在一起算每连接 8 MiB 的排队上限。旧 daemon 不带 `history`：窗口不提供翻看。
+>   图片、历史、选区文本的字节合在一起算每连接 12 MiB 的排队上限。复制选区发 `TextFetch`（30：`epoch`、起止的绝对行号与格缝、是不是矩形），
+>   每个请求答一条 `TextData`（31，最多 8 MiB，截断了会说）；`epoch` 对不上时是空的。`RowPatch.wrapped` 从 S5a 计划 2 起如实填。旧 daemon 不带 `history`：窗口不提供翻看。
 > - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。

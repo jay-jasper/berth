@@ -293,9 +293,11 @@ fn variant(f: &Frame) -> usize {
         Frame::ImageData(_) => 23,
         Frame::HistoryFetch(_) => 24,
         Frame::HistoryRows(_) => 25,
+        Frame::TextFetch(_) => 26,
+        Frame::TextData(_) => 27,
     }
 }
-const VARIANTS: usize = 26;
+const VARIANTS: usize = 28;
 
 fn history_range() -> HistoryRange {
     HistoryRange {
@@ -554,6 +556,27 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     name: s(""),
                 }],
                 images: image_table().placements,
+            }),
+        ),
+        // S5a 计划 2：选区的文本。
+        (
+            "TextFetch",
+            Frame::TextFetch(TextFetch {
+                pane: s("p1"),
+                epoch: 2,
+                start_row: 1000,
+                start_col: 3,
+                end_row: 1200,
+                end_col: 80,
+                block: true,
+            }),
+        ),
+        (
+            "TextData",
+            Frame::TextData(TextData {
+                pane: s("p1"),
+                text: s("a\nb"),
+                truncated: true,
             }),
         ),
         (

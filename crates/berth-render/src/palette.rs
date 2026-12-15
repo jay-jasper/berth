@@ -9,6 +9,8 @@ pub struct Theme {
     pub fg: Rgba8,
     pub bg: Rgba8,
     pub cursor: Rgba8,
+    /// 选区的背景。
+    pub selection: Rgba8,
     pub ansi: [Rgba8; 16],
     /// 16–255 号里被改过的（程序用 OSC 4 设的）；没列的按 xterm 的 256 色公式算。
     pub extra: Vec<(u8, Rgba8)>,
@@ -24,6 +26,7 @@ impl Default for Theme {
             fg: rgb(0xd8d8d8),
             bg: rgb(0x1e1e1e),
             cursor: rgb(0xe0a030),
+            selection: rgb(0x3a5a8a),
             ansi: [
                 rgb(0x000000),
                 rgb(0xcd0000),

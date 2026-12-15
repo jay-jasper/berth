@@ -315,6 +315,7 @@ fn bar_and_underline_cursors_keep_the_glyph_color() {
             Decor {
                 cursor: shape,
                 reverse_video: false,
+                ..Decor::default()
             },
         );
         // 字在前、光标在最后，字的颜色不变。
@@ -332,6 +333,7 @@ fn reverse_video_swaps_the_default_colors_only() {
         Decor {
             cursor: CursorShape::Block,
             reverse_video: true,
+            ..Decor::default()
         },
     );
     // 三格都有背景：默认的两格是原来的前景色，设了颜色的那格不变。

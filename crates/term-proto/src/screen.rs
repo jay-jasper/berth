@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 
+use term_core::selection::Span;
 use term_core::{
     CellStyle, CellWidth, Color, CursorShape as Shape, MouseTracking, RenderCell, TermEngine,
     Terminal, Underline,
@@ -13,7 +14,8 @@ use term_core::{
 use crate::msg::{
     Cluster, CursorShape, DeltaOp, GridSize, HistoryFetch, HistoryRange, HistoryRows,
     ImagePlacement, ImageTable, LinkDef, PaletteColor, RowPatch, RowsOp, Run, ScreenColor,
-    ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+    ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, TextData, TextFetch,
+    delta_op, screen_color,
 };
 
 /// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
@@ -108,7 +110,7 @@ pub fn encode_row(y: u16, cells: &[RenderCell]) -> RowPatch {
     }
     RowPatch {
         y: u32::from(y),
-        // term-core 还不跟踪折行与行尾占位格（S4）。
+        // 调用方填：这里只看得到格子。
         wrapped: false,
         runs,
         trailing_spacer: false,
@@ -206,6 +208,29 @@ const MAX_HISTORY_ROWS: u64 = 512;
 const MAX_HISTORY_CELLS: u64 = 64 * 1024;
 /// 一次最多给多少字节，行与链接合计（每格都换颜色、换链接的行一行就很大）。至少给一行。
 const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+
+/// 选区文本最多多少字节。
+pub const MAX_SELECTION_BYTES: usize = 8 * 1024 * 1024;
+
+/// 答一个 `TextFetch`。
+pub fn selection_text(pane: &str, term: &Terminal, fetch: &TextFetch) -> TextData {
+    let col = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+    let span = Span {
+        start: (fetch.start_row, col(fetch.start_col)),
+        end: (fetch.end_row, col(fetch.end_col)),
+        block: fetch.block,
+    };
+    let (text, truncated) = if fetch.epoch == term.history_range().epoch {
+        term.selection_text(span, MAX_SELECTION_BYTES)
+    } else {
+        Default::default()
+    };
+    TextData {
+        pane: pane.to_string(),
+        text,
+        truncated,
+    }
+}
 
 /// 答一个 `HistoryFetch`。
 pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> HistoryRows {
@@ -395,7 +420,10 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     let current: Vec<RowPatch> = (0..rows)
         .map(|y| {
             term.snapshot_row(y, &mut cells);
-            encode_row(y, &cells)
+            RowPatch {
+                wrapped: term.row_wrapped(y),
+                ..encode_row(y, &cells)
+            }
         })
         .collect();
     let cursor = cursor_of(term);

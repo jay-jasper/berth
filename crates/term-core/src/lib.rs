@@ -17,6 +17,7 @@ pub mod parser;
 mod rect;
 mod reports;
 mod screen;
+pub mod selection;
 mod sgr;
 pub mod status;
 mod tabs;

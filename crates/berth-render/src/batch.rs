@@ -12,11 +12,13 @@ pub const KIND_COLOR: u32 = 2;
 /// 种类上的标志位：斜体（着色器把矩形切成平行四边形；字体没有斜体变体也能画）。
 pub const KIND_ITALIC: u32 = 0x100;
 
-/// 网格之外的画法：光标的形状、整屏反显（`?5`）。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 网格之外的画法：光标的形状、整屏反显（`?5`）、选区。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Decor {
     pub cursor: CursorShape,
     pub reverse_video: bool,
+    /// 选中的格：(行, 从第几格, 到第几格)，按行排好，一行最多一段。
+    pub selection: Vec<[u16; 3]>,
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。
@@ -185,7 +187,11 @@ pub fn build_instances_decor(
     let mut backgrounds = Vec::new();
     let mut cursor_block = None;
     let mut fronts = Vec::new();
+    let mut selection = decor.selection.iter().peekable();
     for y in 0..grid.rows {
+        let picked = selection
+            .next_if(|s| s[0] == y)
+            .map_or(0..0, |s| s[1]..s[2]);
         for x in 0..grid.cols {
             let c = grid.cell(x, y);
             if c.width() == CellWidth::WideTail {
@@ -199,6 +205,10 @@ pub fn build_instances_decor(
             let (mut fg, mut bg) = (resolve(theme, c.fg(), true), resolve(theme, c.bg(), false));
             if c.inverse() {
                 std::mem::swap(&mut fg, &mut bg);
+            }
+            // 选中的格换背景，字色不变。
+            if picked.contains(&x) {
+                bg = theme.selection;
             }
             let (px, py) = (f32::from(x) * cw, f32::from(y) * ch);
             if bg != clear {

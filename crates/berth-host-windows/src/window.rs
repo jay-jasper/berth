@@ -18,11 +18,15 @@ use berth_shell::keys::{
 };
 use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient};
-use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_CURSORPOS,
@@ -681,34 +685,82 @@ impl Drop for WinCanvas {
     }
 }
 
-/// 剪贴板里的文字（`CF_UNICODETEXT`）。别的程序（剪贴板管理器）常常短暂占着它：隔一会儿再试几次。
-fn clipboard_text(hwnd: HWND) -> Option<String> {
-    const CF_UNICODETEXT: u32 = 13;
-    // SAFETY: 打开成功后一定关上；数据的句柄归剪贴板所有，只在关上之前、锁着的时候读；
-    // 长度以内存块的大小为限，不依赖对方写了结尾的 0。
-    unsafe {
-        let mut tries = 0;
-        while OpenClipboard(hwnd) == 0 {
-            tries += 1;
-            if tries == 5 {
-                log::warn!("clipboard is held by another program");
-                return None;
+const CF_UNICODETEXT: u32 = 13;
+
+/// 打开着的剪贴板；丢弃时关上。
+struct Clipboard;
+
+impl Clipboard {
+    /// 别的程序（剪贴板管理器）常常短暂占着它：隔一会儿再试几次。
+    fn open(hwnd: HWND) -> Option<Clipboard> {
+        for _ in 0..5 {
+            // SAFETY: 本线程的窗口。
+            if unsafe { OpenClipboard(hwnd) } != 0 {
+                return Some(Clipboard);
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        log::warn!("clipboard is held by another program");
+        None
+    }
+}
+
+impl Drop for Clipboard {
+    fn drop(&mut self) {
+        // SAFETY: `open` 成功过。
+        unsafe { CloseClipboard() };
+    }
+}
+
+fn clipboard_text(hwnd: HWND) -> Option<String> {
+    let _open = Clipboard::open(hwnd)?;
+    // SAFETY: 数据的句柄归剪贴板所有，只在关上之前、锁着的时候读；长度以内存块的大小为限，
+    // 不依赖对方写了结尾的 0。
+    unsafe {
         let handle = GetClipboardData(CF_UNICODETEXT);
-        let mut text = None;
-        if !handle.is_null() {
-            let data = GlobalLock(handle).cast::<u16>();
-            if !data.is_null() {
-                let units = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
-                let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
-                text = Some(String::from_utf16_lossy(&units[..end]));
-                GlobalUnlock(handle);
-            }
+        if handle.is_null() {
+            return None;
         }
-        CloseClipboard();
-        text
+        let data = GlobalLock(handle).cast::<u16>();
+        if data.is_null() {
+            return None;
+        }
+        let units = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
+        let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+        let text = String::from_utf16_lossy(&units[..end]);
+        GlobalUnlock(handle);
+        Some(text)
+    }
+}
+
+/// 换行写成 CRLF（Windows 程序的约定）。
+fn set_clipboard_text(hwnd: HWND, text: &str) {
+    let units: Vec<u16> = text
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let Some(_open) = Clipboard::open(hwnd) else {
+        return;
+    };
+    // SAFETY: 内存块正好这么大，锁着的时候写满；交给剪贴板成功后归它所有，失败时自己释放。
+    unsafe {
+        let handle = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+        if handle.is_null() {
+            return;
+        }
+        let data = GlobalLock(handle).cast::<u16>();
+        if data.is_null() {
+            GlobalFree(handle);
+            return;
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr(), data, units.len());
+        GlobalUnlock(handle);
+        if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, handle).is_null() {
+            GlobalFree(handle);
+            log::warn!("cannot write the clipboard");
+        }
     }
 }
 
@@ -740,6 +792,10 @@ impl CanvasHost for WinCanvas {
         if let Some(text) = clipboard_text(self.hwnd) {
             done(text);
         }
+    }
+
+    fn write_clipboard(&self, text: &str) {
+        set_clipboard_text(self.hwnd, text);
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

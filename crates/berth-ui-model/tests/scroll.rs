@@ -2,11 +2,11 @@
 
 use std::collections::VecDeque;
 
-use berth_ui_model::model::{AppModel, Effect, Event, ScreenFrameIn, ScrollBy};
+use berth_ui_model::model::{AppModel, Effect, Event, Pointer, ScreenFrameIn, ScrollBy};
 use term_core::{RenderCell, TermEngine, Terminal};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{HistoryFetch, MouseInput, NamedKey, PaneState, Snapshot, pane_input};
-use term_proto::screen::{Subscription, Update, history_rows, next_update};
+use term_proto::screen::{Subscription, Update, history_rows, next_update, selection_text};
 
 const W: u64 = 1;
 
@@ -217,6 +217,7 @@ fn typing_and_pasting_go_back_to_the_bottom() {
             window: W,
             pane: "p".into(),
             text: "a".into(),
+            confirmed: true,
         },
         Event::Key {
             window: W,
@@ -420,6 +421,248 @@ fn a_paste_that_arrives_after_switching_panes_is_dropped() {
         window: W,
         pane: "other".into(),
         text: "rm -rf /".into(),
+        confirmed: true,
     });
     assert!(r.sent.is_empty());
+}
+
+// ---- 选区（S5a 计划 2） ----
+
+impl Rig {
+    fn point(&mut self, what: Pointer, x: u16, y: i32) {
+        self.handle(Event::Pointer {
+            window: W,
+            what,
+            y,
+            cell: x,
+            edge: x,
+        });
+    }
+
+    fn select(&mut self, from: (u16, i32), to: (u16, i32)) {
+        let press = Pointer::Press {
+            clicks: 1,
+            block: false,
+        };
+        self.point(press, from.0, from.1);
+        self.point(Pointer::Drag, to.0, to.1);
+        self.point(Pointer::Release, to.0, to.1);
+    }
+
+    /// 复制：把请求交给「daemon」答，返回要写进剪贴板的 (文本, 是不是主选区)。
+    fn copy(&mut self) -> Option<(String, bool)> {
+        self.handle(Event::Copy(W));
+        self.answer_text()
+    }
+
+    fn answer_text(&mut self) -> Option<(String, bool)> {
+        let i = self
+            .sent
+            .iter()
+            .position(|f| matches!(f, Frame::TextFetch(_)))?;
+        let Frame::TextFetch(f) = self.sent.remove(i) else {
+            unreachable!()
+        };
+        let data = selection_text(&f.pane, &self.term, &f);
+        self.handle(Event::SelectionText(data))
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::SetClipboard { text, primary, .. } => Some((text, primary)),
+                _ => None,
+            })
+    }
+}
+
+fn clip(s: &str) -> Option<(String, bool)> {
+    Some((s.to_string(), false))
+}
+
+#[test]
+fn a_selection_follows_its_text_and_can_reach_into_history() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&numbered(0..20));
+    assert_eq!(r.copy(), None, "nothing selected");
+    // 屏幕是 16–19 与空行。
+    r.select((5, 1), (4, 2));
+    assert_eq!(r.model.selected_cells(W), [[1, 5, 20], [2, 0, 4]]);
+    assert_eq!(r.copy(), clip("17\nline"));
+    // 新输出把它往上推、推进历史：选的还是那些字。
+    r.write(&numbered(20..22));
+    assert_eq!(r.model.selected_cells(W), [[0, 0, 4]]);
+    r.write(&numbered(22..30));
+    assert!(r.model.selected_cells(W).is_empty());
+    assert_eq!(r.copy(), clip("17\nline"));
+    // 往上拖出画面：跟着滚，选进历史里。
+    let press = Pointer::Press {
+        clicks: 1,
+        block: false,
+    };
+    r.point(press, 6, 0);
+    for _ in 0..4 {
+        r.point(Pointer::Drag, 3, -2);
+        r.settle();
+    }
+    assert_eq!(r.lines()[0], "line 18");
+    r.point(Pointer::Release, 3, -2);
+    let (text, _) = r.copy().unwrap();
+    assert!(
+        text.starts_with("line 18\nline 19\n") && text.ends_with("\nline 2"),
+        "{text}"
+    );
+    // 单击取消。
+    r.point(press, 0, 0);
+    r.point(Pointer::Release, 0, 0);
+    assert!(!r.model.has_selection(W));
+}
+
+#[test]
+fn double_and_triple_clicks_and_blocks() {
+    let mut r = Rig::new(10, 5, 1 << 20);
+    r.write("cd /a/b-c/def x\r\nzz\r\n");
+    let click = |r: &mut Rig, clicks, x, y| {
+        r.point(
+            Pointer::Press {
+                clicks,
+                block: false,
+            },
+            x,
+            y,
+        );
+        r.point(Pointer::Release, x, y);
+    };
+    click(&mut r, 2, 5, 0);
+    assert_eq!(r.copy(), clip("/a/b-c/def"));
+    click(&mut r, 3, 1, 1);
+    assert_eq!(r.copy(), clip("cd /a/b-c/def x"));
+    // 按着 Alt 拖一块。
+    let press = Pointer::Press {
+        clicks: 1,
+        block: true,
+    };
+    r.point(press, 0, 0);
+    r.point(Pointer::Drag, 2, 2);
+    assert_eq!(r.copy(), clip("cd\nde\nzz"));
+}
+
+#[test]
+fn a_selection_ends_when_its_text_changes() {
+    let start = || {
+        let mut r = Rig::new(20, 5, 1 << 20);
+        r.write(&(numbered(0..20) + "tail"));
+        r.select((0, 1), (7, 1));
+        assert!(r.model.has_selection(W));
+        r
+    };
+    // 别的地方变了：留着。同一行没选中的部分也算别的地方。
+    let mut r = start();
+    r.write("\x1b[4;1HXX\x1b[2;12HYY");
+    assert!(r.model.has_selection(W));
+    for change in [
+        "\x1b[2;3HX",
+        "\x1b[2J",
+        "\x1b[3J",
+        "\x1b[?1049h\x1b[2J",
+        "\x1b[2;1H\x1b[L",
+    ] {
+        let mut r = start();
+        r.write(change);
+        assert!(!r.model.has_selection(W), "{change:?}");
+    }
+    // 断线时要了还没到的文本不会落到下一个请求头上。
+    let mut r = start();
+    r.handle(Event::Copy(W));
+    r.handle(Event::Disconnected);
+    r.sent.clear();
+    assert_eq!(r.answer_text(), None);
+}
+
+#[test]
+fn releasing_the_button_fills_the_primary_selection_where_there_is_one() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write("hello");
+    r.select((0, 0), (4, 0));
+    assert_eq!(r.answer_text(), None);
+    r.model.set_primary(true);
+    r.select((0, 0), (4, 0));
+    assert_eq!(r.answer_text(), Some(("hell".into(), true)));
+}
+
+#[test]
+fn multi_line_pastes_are_confirmed_unless_the_program_brackets_them() {
+    let paste = |r: &mut Rig, text: &str, confirmed| {
+        r.sent.clear();
+        let fx = r.handle(Event::Paste {
+            window: W,
+            pane: "p".into(),
+            text: text.into(),
+            confirmed,
+        });
+        let asked = fx.iter().any(|e| matches!(e, Effect::ConfirmPaste { .. }));
+        let sent = r.sent.iter().any(|f| matches!(f, Frame::PaneInput(_)));
+        (asked, sent)
+    };
+    let mut r = Rig::new(20, 5, 1 << 20);
+    assert_eq!(paste(&mut r, "one line", false), (false, true));
+    assert_eq!(paste(&mut r, "a\nb", false), (true, false));
+    assert_eq!(paste(&mut r, "a\r", false), (true, false));
+    assert_eq!(paste(&mut r, "a\nb", true), (false, true));
+    r.write("\x1b[?2004h");
+    assert_eq!(paste(&mut r, "a\nb", false), (false, true));
+}
+
+/// 高亮的格子和复制出来的文本是同一批字（不算空白与换行）。
+#[test]
+fn what_is_highlighted_is_what_is_copied() {
+    let mut seed = 0xA5A5_1234_9876_0F0F_u64;
+    let mut rand = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut r = Rig::new(13, 6, 1 << 20);
+    for _ in 0..3000 {
+        let n = rand(30) as usize;
+        let mut s: String = (0..n)
+            .map(|_| ['a', '中', ' ', '-', 'é', '文'][rand(6) as usize])
+            .collect();
+        if rand(3) > 0 {
+            s += "\r\n";
+        }
+        r.write(&s);
+        if rand(4) == 0 {
+            r.scroll(ScrollBy::Lines(rand(12) as i64 - 4));
+            r.settle();
+        }
+        let press = Pointer::Press {
+            clicks: 1 + rand(3) as u8,
+            block: rand(3) == 0,
+        };
+        let scrolled = r.model.scrolled(W);
+        r.point(press, rand(13) as u16, rand(6) as i32);
+        if scrolled != r.model.scrolled(W) {
+            continue; // 正好点在「有新输出」上：回到底部，不动选区
+        }
+        r.point(Pointer::Drag, rand(13) as u16, rand(6) as i32);
+        r.point(Pointer::Release, 0, 0);
+        let grid = r.model.screen(W).unwrap();
+        // 右下角的提示盖住了几格内容，这一轮不比。
+        if r.lines()[5].ends_with("新输出") {
+            continue;
+        }
+        let shown: String = r
+            .model
+            .selected_cells(W)
+            .iter()
+            .flat_map(|[y, from, to]| (*from..*to).map(|x| (x, *y)).collect::<Vec<_>>())
+            .map(|(x, y)| grid.cell(x, y).text().to_string())
+            .collect();
+        let got = r.copy().map_or(String::new(), |(text, _)| text);
+        let plain = |s: &str| -> String { s.chars().filter(|c| !c.is_whitespace()).collect() };
+        // 词、逻辑行可能伸到画面外面：那时画面上的是复制出来的一段。
+        assert!(plain(&got).contains(&plain(&shown)), "{shown:?} vs {got:?}");
+        if matches!(press, Pointer::Press { clicks: 1, .. }) {
+            assert_eq!(plain(&shown), plain(&got));
+        }
+    }
 }

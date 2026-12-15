@@ -15,6 +15,8 @@ const FETCH_ROWS: u64 = 512;
 #[derive(Debug)]
 struct Cached {
     cells: Vec<RenderCell>,
+    /// 写满之后折到下一行的。
+    wrapped: bool,
     /// daemon 给的。否则是从旧画面上抄下来顶着的（刚滚走、还没取到），仍然要取。
     sure: bool,
 }
@@ -46,8 +48,8 @@ impl HistoryCache {
         self.rows.len()
     }
 
-    pub fn row(&self, at: u64) -> Option<&[RenderCell]> {
-        self.rows.get(&at).map(|r| r.cells.as_slice())
+    pub fn row(&self, at: u64) -> Option<(&[RenderCell], bool)> {
+        self.rows.get(&at).map(|r| (r.cells.as_slice(), r.wrapped))
     }
 
     pub fn images(&self) -> &[(i64, ImagePlacement)] {
@@ -55,8 +57,12 @@ impl HistoryCache {
     }
 
     /// 刚从屏幕上滚走的一行：先顶着。
-    pub fn guess(&mut self, at: u64, cells: Vec<RenderCell>) {
-        self.rows.entry(at).or_insert(Cached { cells, sure: false });
+    pub fn guess(&mut self, at: u64, cells: Vec<RenderCell>, wrapped: bool) {
+        self.rows.entry(at).or_insert(Cached {
+            cells,
+            wrapped,
+            sure: false,
+        });
     }
 
     /// `range`：窗口现在知道的范围。答复在路上时范围已经变了的，是问得过时了，可以立刻重新问。
@@ -76,11 +82,16 @@ impl HistoryCache {
     pub fn insert(
         &mut self,
         from: u64,
-        rows: Vec<Vec<RenderCell>>,
+        rows: Vec<(Vec<RenderCell>, bool)>,
         images: impl Iterator<Item = ImagePlacement>,
     ) {
-        for (at, cells) in (from..).zip(rows) {
-            self.rows.insert(at, Cached { cells, sure: true });
+        for (at, (cells, wrapped)) in (from..).zip(rows) {
+            let row = Cached {
+                cells,
+                wrapped,
+                sure: true,
+            };
+            self.rows.insert(at, row);
         }
         for mut image in images {
             let at = from as i64 + i64::from(image.row);
@@ -159,15 +170,15 @@ mod tests {
         assert_eq!(ask(&mut c, r, 500..510), Some(500..530));
         assert_eq!(ask(&mut c, r, 500..510), None, "one in flight");
         c.answered(false, None);
-        c.insert(500, vec![Vec::new(); 30], std::iter::empty());
+        c.insert(500, vec![(Vec::new(), false); 30], std::iter::empty());
         assert_eq!(ask(&mut c, r, 500..510), Some(480..500));
         c.answered(false, None);
-        c.insert(480, vec![Vec::new(); 20], std::iter::empty());
+        c.insert(480, vec![(Vec::new(), false); 20], std::iter::empty());
         assert_eq!(ask(&mut c, r, 500..510), None, "nothing missing");
         // 不出范围；顶着的行仍然去取。
         assert_eq!(ask(&mut c, r, 95..105), Some(100..125));
         c.answered(false, None);
-        c.guess(999, Vec::new());
+        c.guess(999, Vec::new(), false);
         assert_eq!(ask(&mut c, r, 995..1005), Some(995..1000));
         c.answered(false, None);
         let keep = 490..505;

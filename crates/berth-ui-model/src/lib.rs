@@ -6,5 +6,6 @@ pub mod images;
 pub mod mirror;
 pub mod model;
 pub mod review;
+pub mod selection;
 pub mod wtree;
 pub mod wtui;

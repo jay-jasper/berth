@@ -417,7 +417,7 @@ impl Renderer {
             grid,
             cell,
             &self.cfg.theme,
-            self.decor,
+            self.decor.clone(),
             &mut lookup,
             overlay,
             &mut self.instances,
