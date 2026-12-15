@@ -1286,7 +1286,8 @@ fn finding_walks_through_the_history() {
     r.handle(Event::FindOpen(W));
     while r.answer_find() {}
     assert_eq!(r.model.find_view(W).unwrap().1, "line 5");
-    assert_eq!(r.status(), "第 1 处，共 11 处");
+    // 从画面底部往上找：画面还停在最上面，最近的是最旧的那一处。
+    assert_eq!(r.status(), "第 11 处，共 11 处");
 }
 
 #[test]
