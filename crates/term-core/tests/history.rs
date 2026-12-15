@@ -266,3 +266,66 @@ fn links_in_history_are_not_reclaimed() {
     let row = t.history_row(0).unwrap();
     assert_eq!(t.link(row.cells[0].link()).unwrap().uri, "http://keep/");
 }
+
+/// 同一个 `epoch` 里，一个绝对行号的内容永远不变；范围只会按规矩动。
+#[test]
+fn absolute_row_numbers_never_change_meaning() {
+    let mut seed = 0x1234_5678_9ABC_DEF1_u64;
+    let mut rand = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut t = Terminal::with_scrollback(12, 5, 3000);
+    let mut seen: std::collections::HashMap<(u64, u64), String> = Default::default();
+    let mut before = t.history_range();
+    let mut line = 0;
+    for _ in 0..6000 {
+        match rand(40) {
+            0 => feed(&mut t, "\x1b[3J"),
+            1 => feed(&mut t, "\x1bc"),
+            2 => feed(&mut t, "\x1b[?1049h"),
+            3 => feed(&mut t, "\x1b[?1049l"),
+            // 宽度不变：内容按现在的宽度给，变窄会截断。
+            4 | 5 => t.resize(12, 3 + rand(6) as u16),
+            _ => {
+                line += 1;
+                feed(&mut t, &format!("l{line}\r\n"));
+            }
+        }
+        let range = t.history_range();
+        assert!(range.first <= range.end);
+        assert!(range.epoch >= before.epoch);
+        if range.epoch == before.epoch {
+            assert!(range.end >= before.end);
+        }
+        before = range;
+        if t.modes().alt_screen {
+            assert_eq!(range.first, range.end);
+            continue;
+        }
+        assert_eq!(range.end - range.first, t.scrollback().rows as u64);
+        for at in range.first..range.end {
+            let row = t.history_row((at - range.first) as usize).unwrap();
+            let text: String = row.cells.iter().map(|c| c.text()).collect();
+            let known = seen
+                .entry((range.epoch, at))
+                .or_insert_with(|| text.clone());
+            assert_eq!(*known, text, "row {at} of epoch {}", range.epoch);
+        }
+    }
+    assert!(seen.len() > 1000);
+}
+
+#[test]
+fn alternate_scroll_is_on_by_default_and_only_matters_on_the_alternate_screen() {
+    let mut t = Terminal::new(10, 3);
+    assert!(!t.modes().alternate_scroll);
+    feed(&mut t, "\x1b[?1049h");
+    assert!(t.modes().alternate_scroll);
+    feed(&mut t, "\x1b[?1007l");
+    assert!(!t.modes().alternate_scroll);
+    feed(&mut t, "\x1b[?1007$p");
+    assert_eq!(t.take_replies(), b"\x1b[?1007;2$y");
+}

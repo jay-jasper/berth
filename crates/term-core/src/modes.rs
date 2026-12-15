@@ -185,6 +185,10 @@ static MODES: &[ModeDef] = &[
         Kind::Flag(|s| s.focus_reporting, |s, on| s.focus_reporting = on),
     ),
     dec(
+        1007,
+        Kind::Flag(|s| s.alternate_scroll, |s, on| s.alternate_scroll = on),
+    ),
+    dec(
         1006,
         Kind::Flag(
             |s| s.mouse_encoding == MouseEncoding::Sgr,

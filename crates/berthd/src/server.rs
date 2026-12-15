@@ -227,13 +227,11 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     let stream = std::sync::Arc::new(stream);
     let wr = stream.clone();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Frame>(crate::daemon::CONN_QUEUE);
-    let image_bytes = std::sync::Arc::new(AtomicUsize::new(0));
-    let queued = image_bytes.clone();
+    let bulk_bytes = std::sync::Arc::new(AtomicUsize::new(0));
+    let queued = bulk_bytes.clone();
     let mut writer = tokio::spawn(async move {
         while let Some(f) = out_rx.recv().await {
-            if let Frame::ImageData(d) = &f {
-                queued.fetch_sub(d.bytes.len(), Ordering::Relaxed);
-            }
+            queued.fetch_sub(f.bulk_bytes(), Ordering::Relaxed);
             match f.encode() {
                 Ok(bytes) => {
                     if (&*wr).write_all(&bytes).await.is_err() {
@@ -293,7 +291,7 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
                     hello,
                     out: o,
                     wire: crate::daemon::Wire {
-                        image_bytes: image_bytes.clone(),
+                        bulk_bytes: bulk_bytes.clone(),
                         writer: writer.abort_handle(),
                     },
                     peer_pid,

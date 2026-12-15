@@ -11,9 +11,9 @@ use term_core::{
 };
 
 use crate::msg::{
-    Cluster, CursorShape, DeltaOp, GridSize, ImagePlacement, ImageTable, LinkDef, PaletteColor,
-    RowPatch, RowsOp, Run, ScreenColor, ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot,
-    ScreenStyle, delta_op, screen_color,
+    Cluster, CursorShape, DeltaOp, GridSize, HistoryFetch, HistoryRange, HistoryRows,
+    ImagePlacement, ImageTable, LinkDef, PaletteColor, RowPatch, RowsOp, Run, ScreenColor,
+    ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
 };
 
 /// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
@@ -177,28 +177,72 @@ fn links_of(
 
 /// 屏幕上的图片。
 fn images_of(term: &Terminal) -> ImageTable {
-    let placements = term
-        .images()
+    ImageTable {
+        placements: term.images().into_iter().map(placement).collect(),
+    }
+}
+
+fn placement(p: term_core::graphics::ImagePlacement) -> ImagePlacement {
+    let [source_x, source_y, source_width, source_height] = p.source;
+    ImagePlacement {
+        handle: p.handle,
+        col: u32::from(p.col),
+        row: p.row,
+        x: p.x,
+        y: p.y,
+        width: p.width,
+        height: p.height,
+        source_x,
+        source_y,
+        source_width,
+        source_height,
+        z: p.z,
+    }
+}
+
+/// 一次最多给多少行历史。
+const MAX_HISTORY_ROWS: u64 = 512;
+/// 一次最多给多少字节（每格都换颜色的行一行就有几十 KiB）。至少给一行。
+const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+
+/// 答一个 `HistoryFetch`。
+pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> HistoryRows {
+    let range = term.history_range();
+    let from = fetch.from.max(range.first);
+    let mut out = HistoryRows {
+        pane: pane.to_string(),
+        epoch: range.epoch,
+        from,
+        ..Default::default()
+    };
+    if fetch.epoch != range.epoch {
+        return out;
+    }
+    let end = fetch
+        .from
+        .saturating_add(u64::from(fetch.count).min(MAX_HISTORY_ROWS))
+        .min(range.end);
+    let mut bytes = 0;
+    for at in from..end {
+        let Some(row) = term.history_row((at - range.first) as usize) else {
+            break;
+        };
+        let mut patch = encode_row((at - from) as u16, &row.cells);
+        patch.wrapped = row.wrapped;
+        bytes += prost::Message::encoded_len(&patch);
+        if bytes > MAX_HISTORY_BYTES && !out.rows.is_empty() {
+            break;
+        }
+        out.rows.push(patch);
+    }
+    out.links = links_of(term, &out.rows, &mut HashMap::new(), &RandomState::new());
+    let given = from..from + out.rows.len() as u64;
+    out.images = term
+        .history_images(given)
         .into_iter()
-        .map(|p| {
-            let [source_x, source_y, source_width, source_height] = p.source;
-            ImagePlacement {
-                handle: p.handle,
-                col: u32::from(p.col),
-                row: p.row,
-                x: p.x,
-                y: p.y,
-                width: p.width,
-                height: p.height,
-                source_x,
-                source_y,
-                source_width,
-                source_height,
-                z: p.z,
-            }
-        })
+        .map(placement)
         .collect();
-    ImageTable { placements }
+    out
 }
 
 /// 程序改过的颜色（OSC 4 / 10–12）。
@@ -268,6 +312,17 @@ fn colors_diff(before: &ScreenColors, now: &ScreenColors) -> ScreenColors {
     diff
 }
 
+/// 每一帧都带的整屏状态；有一样变了就要发一帧。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Flags {
+    reverse_video: bool,
+    mouse: u32,
+    key_release: bool,
+    alternate_scroll: bool,
+    bracketed_paste: bool,
+    history: HistoryRange,
+}
+
 /// 一个订阅（客户端 × pane）记住的状态：下一帧的 seq、上次发出去的屏幕。
 #[derive(Debug)]
 pub struct Subscription {
@@ -278,8 +333,8 @@ pub struct Subscription {
     rows: Vec<RowPatch>,
     cursor: Option<ScreenCursor>,
     size: Option<(u16, u16)>,
-    /// 上一帧的整屏状态：(整屏反显, 鼠标上报的级别, 要不要松开事件)。
-    flags: (bool, u32, bool),
+    /// 上一帧的整屏状态（见 `next_update`）。
+    flags: Flags,
     /// 上一帧时程序改过的颜色。
     colors: ScreenColors,
     /// 上一帧时屏幕上的图片。
@@ -305,7 +360,7 @@ impl Subscription {
             rows: Vec::new(),
             cursor: None,
             size: None,
-            flags: (false, 0, false),
+            flags: Flags::default(),
             colors: ScreenColors::default(),
             images: ImageTable::default(),
             links_sent: HashMap::new(),
@@ -347,7 +402,22 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     };
     // Kitty 键盘协议的「上报事件类型」（标志 2）：程序要松开事件。
     let key_release = modes.kitty_flags & 2 != 0;
-    let flags = (reverse_video, mouse, key_release);
+    let range = term.history_range();
+    let history = HistoryRange {
+        first: range.first,
+        end: range.end,
+        epoch: range.epoch,
+    };
+    let alternate_scroll = modes.alternate_scroll;
+    let bracketed_paste = modes.bracketed_paste;
+    let flags = Flags {
+        reverse_video,
+        mouse,
+        key_release,
+        alternate_scroll,
+        bracketed_paste,
+        history,
+    };
     let colors = colors_of(term);
     let images = images_of(term);
     let size = Some(GridSize {
@@ -369,6 +439,9 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             key_release,
             colors: (colors != ScreenColors::default()).then(|| colors.clone()),
             images: (!images.placements.is_empty()).then(|| images.clone()),
+            history: Some(history),
+            alternate_scroll,
+            bracketed_paste,
         })
     } else {
         let changed: Vec<RowPatch> = current
@@ -405,6 +478,9 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             key_release,
             colors: recolored.then(|| colors_diff(&sub.colors, &colors)),
             images: moved.then(|| images.clone()),
+            history: Some(history),
+            alternate_scroll,
+            bracketed_paste,
         })
     };
     sub.seq += 1;

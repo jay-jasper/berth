@@ -25,6 +25,16 @@ pub struct ScrollbackStats {
     pub limit: usize,
 }
 
+/// 历史的范围，用**绝对行号**：从开始记历史以来滚走的第几行。屏幕第一行的绝对行号就是 `end`。
+///
+/// 同一个 `epoch` 里，一个行号的内容永远不变（只会因为淘汰而没有了）。取回行、清空历史之后 `epoch` 加一。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistoryRange {
+    pub first: u64,
+    pub end: u64,
+    pub epoch: u64,
+}
+
 /// 导出的一行历史：按现在的屏幕宽度给（短了补空、长了截断）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryRow {
@@ -220,6 +230,9 @@ pub(crate) struct History {
     /// 除了最后一块，别的一共占多少字节。
     closed: usize,
     limit: usize,
+    /// 一块都没有时，下一行是第几行。
+    next: usize,
+    epoch: u64,
 }
 
 impl History {
@@ -228,6 +241,8 @@ impl History {
             chunks: VecDeque::new(),
             closed: 0,
             limit,
+            next: 0,
+            epoch: 0,
         }
     }
 
@@ -250,11 +265,25 @@ impl History {
         }
     }
 
-    pub fn limit(&self) -> usize {
-        self.limit
+    pub fn range(&self) -> HistoryRange {
+        let end = self.end();
+        HistoryRange {
+            first: (end - self.len()) as u64,
+            end: end as u64,
+            epoch: self.epoch,
+        }
     }
 
+    fn end(&self) -> usize {
+        self.chunks
+            .back()
+            .map_or(self.next, |c| c.first + c.rows.len())
+    }
+
+    /// 全丢掉。行号接着往下数，不归零。
     pub fn clear(&mut self) {
+        self.next = self.end();
+        self.epoch += 1;
         self.chunks.clear();
         self.closed = 0;
     }
@@ -266,11 +295,10 @@ impl History {
         }
         let target = CHUNK_BYTES.min(self.limit / 8);
         if self.chunks.back().is_none_or(|c| c.full(target)) {
-            let mut first = 0;
+            let first = self.end();
             if let Some(last) = self.chunks.back_mut() {
                 last.close();
                 self.closed += last.bytes();
-                first = last.first + last.rows.len();
             }
             self.chunks.push_back(Chunk {
                 first,
@@ -307,7 +335,10 @@ impl History {
         let last = self.chunks.back_mut()?;
         let row = last.expand(last.rows.len() - 1, cols);
         last.pop();
+        // 编号退回去了，之后滚走的行会重用它。
+        self.epoch += 1;
         if last.rows.is_empty() {
+            self.next = last.first;
             self.chunks.pop_back();
             self.closed -= self.chunks.back().map_or(0, Chunk::bytes);
         }

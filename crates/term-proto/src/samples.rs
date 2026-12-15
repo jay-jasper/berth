@@ -291,9 +291,19 @@ fn variant(f: &Frame) -> usize {
         Frame::PaneActivity(_) => 21,
         Frame::ImageFetch(_) => 22,
         Frame::ImageData(_) => 23,
+        Frame::HistoryFetch(_) => 24,
+        Frame::HistoryRows(_) => 25,
     }
 }
-const VARIANTS: usize = 24;
+const VARIANTS: usize = 26;
+
+fn history_range() -> HistoryRange {
+    HistoryRange {
+        first: 10,
+        end: 2000,
+        epoch: 2,
+    }
+}
 
 fn repo_command() -> RepoCommand {
     RepoCommand {
@@ -452,6 +462,9 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 key_release: true,
                 colors: Some(screen_colors()),
                 images: Some(image_table()),
+                history: Some(history_range()),
+                alternate_scroll: true,
+                bracketed_paste: true,
             }),
         ),
         (
@@ -482,6 +495,9 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 key_release: true,
                 colors: Some(screen_colors()),
                 images: Some(image_table()),
+                history: Some(history_range()),
+                alternate_scroll: true,
+                bracketed_paste: true,
             }),
         ),
         // S4c 计划 2：取图片的字节。
@@ -504,6 +520,40 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 total: 3 << 20,
                 offset: 1 << 20,
                 bytes: b(b"abc"),
+            }),
+        ),
+        // S5a 计划 1：翻看历史。
+        (
+            "HistoryFetch",
+            Frame::HistoryFetch(HistoryFetch {
+                pane: s("p1"),
+                epoch: 2,
+                from: 1000,
+                count: 120,
+            }),
+        ),
+        (
+            "HistoryRows",
+            Frame::HistoryRows(HistoryRows {
+                pane: s("p1"),
+                epoch: 2,
+                from: 1000,
+                rows: vec![RowPatch {
+                    y: 0,
+                    wrapped: true,
+                    runs: vec![Run {
+                        text: s("old"),
+                        link: 3,
+                        ..Default::default()
+                    }],
+                    trailing_spacer: false,
+                }],
+                links: vec![LinkDef {
+                    id: 3,
+                    uri: s("https://example.com"),
+                    name: s(""),
+                }],
+                images: image_table().placements,
             }),
         ),
         (

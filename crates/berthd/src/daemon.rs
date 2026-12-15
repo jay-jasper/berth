@@ -32,8 +32,8 @@ use berth_client::paths::Paths;
 const MAX_EARLY_HOOKS: usize = 64;
 /// 一条 `ImageData` 最多带这么多字节。
 const IMAGE_CHUNK: usize = 1024 * 1024;
-/// 一条连接上排着没写出去的图片字节最多这么多。
-const MAX_QUEUED_IMAGE_BYTES: usize = 8 * IMAGE_CHUNK;
+/// 一条连接上排着没写出去的大块数据（图片、历史）最多这么多字节。
+const MAX_QUEUED_BULK_BYTES: usize = 8 * IMAGE_CHUNK;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
@@ -46,8 +46,8 @@ pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
 /// 一条连接的写端任务。
 pub struct Wire {
-    /// 排在队列里还没写出去的图片字节数：写端写一条减一条。
-    pub image_bytes: Arc<AtomicUsize>,
+    /// 排在队列里还没写出去的大块数据的字节数（`Frame::bulk_bytes`）：写端写一条减一条。
+    pub bulk_bytes: Arc<AtomicUsize>,
     /// 对方不读时写端卡在写里，丢掉队列它也不知道：中止它，连接才真的关上。
     pub writer: tokio::task::AbortHandle,
 }
@@ -1233,6 +1233,7 @@ impl Daemon {
             Frame::PaneInput(input) => self.on_input(input),
             Frame::PaneResize(r) => self.on_resize(conn, r),
             Frame::ImageFetch(f) => self.on_image_fetch(conn, f),
+            Frame::HistoryFetch(f) => self.on_history_fetch(conn, f),
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
@@ -2505,17 +2506,37 @@ impl Daemon {
             reply.offset = start as u64;
             reply.bytes = image.data[start..end].to_vec();
         }
-        // 正常的窗口收到一块才要下一块。只要不读的：断开，别让它把内存占满。
-        if let Some(wire) = self.wires.get(&conn) {
-            let before = wire
-                .image_bytes
-                .fetch_add(reply.bytes.len(), Ordering::Relaxed);
-            if before + reply.bytes.len() > MAX_QUEUED_IMAGE_BYTES {
-                self.slow.borrow_mut().push(conn);
-                return;
-            }
+        self.send_bulk(conn, Frame::ImageData(reply));
+    }
+
+    /// 窗口翻看历史。每个请求都要答一条：窗口在等。
+    fn on_history_fetch(&mut self, conn: u64, f: HistoryFetch) {
+        let term = self
+            .state
+            .find(&f.pane)
+            .ok()
+            .and_then(|id| self.panes.get(&id)?.term.as_ref());
+        let reply = match term {
+            Some(term) => term_proto::screen::history_rows(&f.pane, &term.term, &f),
+            None => HistoryRows {
+                pane: f.pane,
+                ..Default::default()
+            },
+        };
+        self.send_bulk(conn, Frame::HistoryRows(reply));
+    }
+
+    /// 发一条窗口要来的大块数据（图片、历史）。正常的窗口收到一块才要下一块；只要不读的断开，
+    /// 别让它把内存占满。
+    fn send_bulk(&mut self, conn: u64, f: Frame) {
+        let n = f.bulk_bytes();
+        if let Some(wire) = self.wires.get(&conn)
+            && wire.bulk_bytes.fetch_add(n, Ordering::Relaxed) + n > MAX_QUEUED_BULK_BYTES
+        {
+            self.slow.borrow_mut().push(conn);
+            return;
         }
-        self.send(conn, Frame::ImageData(reply));
+        self.send(conn, f);
     }
 
     fn on_subscribe(&mut self, conn: u64, s: Subscribe) {

@@ -792,3 +792,23 @@ fn a_png_upload_interrupted_after_its_first_chunk_can_be_rerun() {
     let sent = t.host.lock().unwrap().last.as_ref().unwrap().0.clone();
     assert_eq!(sent, b"\x89PNG\r\n\x1a\n\0abc");
 }
+
+#[test]
+fn history_hands_out_the_images_that_left_the_screen() {
+    let mut t = term();
+    // 三行高的图；滚走 4 行：整个在历史里。再放一张只滚走一半的。
+    t.feed(&g("a=T,f=100,C=1,i=1", "10x60"))
+        .feed("\x1b[10;1H\n\n\n\n");
+    t.feed(&format!("\x1b[1;1H{}", g("a=T,f=100,C=1,i=2", "10x60")));
+    t.feed("\x1b[10;1H\n");
+    let range = t.t.history_range();
+    assert_eq!((range.first, range.end), (0, 5));
+    let rows = |a: u64, b: u64| -> Vec<(i32, u32)> {
+        let images = t.t.history_images(a..b);
+        images.iter().map(|p| (p.row, p.source[3])).collect()
+    };
+    assert_eq!(rows(0, 5), [(0, 60)]);
+    // 相对要的那一段；只要重叠一行也给。
+    assert_eq!(rows(2, 5), [(-2, 60)]);
+    assert!(rows(3, 5).is_empty());
+}

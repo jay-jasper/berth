@@ -9,11 +9,13 @@
 //! 显示它直到新快照到来。
 
 use std::collections::HashMap;
+use std::ops::Range;
 
+use crate::history::HistoryCache;
 use term_core::{CellStyle, CellWidth, Color, CursorShape, RenderCell, RenderGrid, Underline};
 use term_proto::msg::{
-    self, GridSize, ImagePlacement, LinkDef, RowPatch, ScreenColor, ScreenColors, ScreenCursor,
-    ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+    self, GridSize, HistoryRange, HistoryRows, ImagePlacement, LinkDef, RowPatch, ScreenColor,
+    ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +47,14 @@ pub struct ScreenMirror {
     colors: ScreenColors,
     /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
     links: HashMap<u16, (String, String)>,
+    /// 滚动历史的范围；None = 对方不支持翻看。
+    history: Option<HistoryRange>,
+    alternate_scroll: bool,
+    bracketed_paste: bool,
+    /// 翻看时用的历史行。没人翻看时是空的。
+    pub(crate) cache: HistoryCache,
+    /// 有窗口在翻看：滚走的行先记下来顶着。
+    pub(crate) browsing: bool,
 }
 
 impl ScreenMirror {
@@ -87,6 +97,120 @@ impl ScreenMirror {
         &self.colors
     }
 
+    /// 滚动历史的范围：屏幕第一行的绝对行号是 `end`。
+    pub fn history(&self) -> Option<HistoryRange> {
+        self.history
+    }
+
+    /// 滚轮该变成方向键（备用屏、程序没要鼠标、没关 `?1007`）。
+    pub fn alternate_scroll(&self) -> bool {
+        self.alternate_scroll
+    }
+
+    /// 程序开了括号粘贴。
+    pub fn bracketed_paste(&self) -> bool {
+        self.bracketed_paste
+    }
+
+    /// 从绝对行号 `top` 起的一屏：历史里的行加屏幕上的行。还没取到的行是空的。没有光标。
+    pub fn view(&self, top: u64) -> Option<RenderGrid> {
+        let (grid, end) = (self.grid.as_ref()?, self.history?.end);
+        let cols = usize::from(grid.cols);
+        let mut out = RenderGrid {
+            cols: grid.cols,
+            rows: grid.rows,
+            cells: vec![blank(); grid.cells.len()],
+            cursor: None,
+        };
+        for (at, line) in (top..).zip(out.cells.chunks_mut(cols)) {
+            let from = match at.checked_sub(end) {
+                Some(y) => grid.cells.get(y as usize * cols..(y as usize + 1) * cols),
+                None => self.cache.row(at),
+            };
+            if let Some(from) = from.filter(|f| f.len() == cols) {
+                line.clone_from_slice(from);
+            }
+        }
+        Some(out)
+    }
+
+    /// 那一屏上的图片。
+    pub fn view_images(&self, top: u64) -> Vec<ImagePlacement> {
+        let Some(range) = self.history else {
+            return Vec::new();
+        };
+        let place = |at: i64, p: &ImagePlacement| {
+            let row = i32::try_from(at - top as i64).ok()?;
+            Some(ImagePlacement { row, ..*p })
+        };
+        let old = self.cache.images().iter().map(|(at, p)| place(*at, p));
+        let now = self
+            .images
+            .iter()
+            .map(|p| place(range.end as i64 + i64::from(p.row), p));
+        old.chain(now).flatten().collect()
+    }
+
+    /// 历史行到了。返回画面可能变了没有。
+    pub(crate) fn apply_history(&mut self, h: &HistoryRows, keep: &[Range<u64>]) -> bool {
+        self.cache.answered(h.rows.is_empty());
+        let (Some(range), Some(grid)) = (self.history, &self.grid) else {
+            return false;
+        };
+        if h.epoch != range.epoch || h.rows.is_empty() {
+            return false;
+        }
+        let mut line = RenderGrid {
+            cols: grid.cols,
+            rows: 1,
+            cells: vec![blank(); usize::from(grid.cols)],
+            cursor: None,
+        };
+        let rows = h
+            .rows
+            .iter()
+            .map(|row| {
+                write_row(
+                    &mut line,
+                    &RowPatch {
+                        y: 0,
+                        ..row.clone()
+                    },
+                );
+                line.cells.clone()
+            })
+            .collect();
+        self.learn_links(&h.links);
+        self.cache.insert(h.from, rows, h.images.iter().copied());
+        self.cache.prune(keep);
+        true
+    }
+
+    /// 每一帧都带的那些。`epoch` 变了：缓存的历史行作废。
+    fn note_history(&mut self, history: Option<HistoryRange>, scroll: bool, paste: bool) {
+        if self.history.map(|h| h.epoch) != history.map(|h| h.epoch) {
+            self.cache.clear();
+        }
+        self.history = history;
+        self.alternate_scroll = scroll;
+        self.bracketed_paste = paste;
+    }
+
+    /// 这一帧把屏幕顶上的几行滚进了历史：有人在翻看的话，先拿旧画面上的顶着。
+    fn keep_scrolled(&mut self, next: Option<HistoryRange>) {
+        let (Some(old), Some(new), Some(grid)) = (self.history, next, &self.grid) else {
+            return;
+        };
+        if !self.browsing || old.epoch != new.epoch {
+            return;
+        }
+        let gone = new.end.saturating_sub(old.end).min(u64::from(grid.rows)) as usize;
+        let lines = grid.cells.chunks(usize::from(grid.cols)).take(gone);
+        for (at, line) in (old.end..).zip(lines) {
+            self.cache.guess(at, line.to_vec());
+        }
+    }
+
     /// 单元格的链接编号（`RenderCell::link`）对应的地址；0 与不认识的编号没有。
     pub fn link(&self, id: u16) -> Option<&str> {
         self.links.get(&id).map(|(uri, _)| uri.as_str())
@@ -101,6 +225,7 @@ impl ScreenMirror {
     pub fn reset(&mut self) {
         self.synced = false;
         self.requested = false;
+        self.cache.disconnected();
     }
 
     /// 调用方已经发出订阅（要快照）：之后接不上的增量安静地忽略。
@@ -123,6 +248,9 @@ impl ScreenMirror {
         // 快照是完整的：链接表整个换掉。
         self.links.clear();
         self.learn_links(&s.links);
+        // 缓存的历史行用的是旧链接表里的编号、旧的宽度。
+        self.cache.clear();
+        self.note_history(s.history, s.alternate_scroll, s.bracketed_paste);
         self.note_cursor(s.cursor.as_ref());
         self.reverse_video = s.reverse_video;
         self.mouse = s.mouse;
@@ -155,6 +283,8 @@ impl ScreenMirror {
             self.requested = true;
             return Applied::NeedSnapshot;
         }
+        self.keep_scrolled(d.history);
+        self.note_history(d.history, d.alternate_scroll, d.bracketed_paste);
         self.learn_links(&d.links);
         self.reverse_video = d.reverse_video;
         self.mouse = d.mouse;
