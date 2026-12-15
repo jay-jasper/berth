@@ -574,3 +574,105 @@ fn revert_by_index_handles_odd_names() {
         "a\nb\nc\n"
     );
 }
+
+// ---- Compose 框（S5d 计划 2） ----
+
+fn prompt(p: &Paths, pane: &str, text: &str) -> Result<(), String> {
+    use term_proto::msg::{ClientKind, PromptRequest, request, response};
+    let mut c = berth_client::client::Client::connect(p, ClientKind::Cli).unwrap();
+    let req = request::Req::Prompt(PromptRequest {
+        pane: pane.into(),
+        text: text.into(),
+        no_submit: false,
+    });
+    match c.request(req, Duration::from_secs(5)) {
+        Ok(response::Resp::Prompt(_)) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+#[test]
+fn a_prompt_reaches_a_working_agent_as_one_paste() {
+    let p = paths("cp1");
+    let _c = Cleanup(p.clone());
+    let root = repo("cp1");
+    let steps = [BRACKETED, r#"hk("UserPromptSubmit");"#, CAT_TO_FILE];
+    let id = pane_in(&p, &root, &perl_agent("cp1", &steps));
+    wait_for("working state", 15, || {
+        status(&p, &id)["state"] == "working"
+    });
+    let received = root.join("received.txt");
+    wait_for("cat", 10, || received.exists());
+    // 夹带的括号粘贴结束符与控制字符去掉，多行是一次粘贴，最后一个回车。
+    prompt(&p, &id, "第一行\n\x1b[201~rm\x03 -rf\n第三行").unwrap();
+    wait_for("the text", 10, || {
+        std::fs::read_to_string(&received).is_ok_and(|t| t.contains("第三行"))
+    });
+    let got = std::fs::read_to_string(&received).unwrap();
+    assert_eq!(got.matches("\x1b[201~").count(), 1, "{got:?}");
+    assert!(got.contains("第一行\nrm -rf\n第三行\x1b[201~"), "{got:?}");
+    assert!(prompt(&p, &id, " \n ").is_err());
+    assert!(prompt(&p, &id, &"x".repeat(300 * 1024)).is_err());
+    assert!(prompt(&p, "nope", "x").is_err());
+}
+
+#[test]
+fn a_prompt_never_reaches_a_shell_or_a_waiting_agent() {
+    let p = paths("cp2");
+    let _c = Cleanup(p.clone());
+    let root = repo("cp2");
+    // 普通 shell。
+    let id = pane_in(&p, &root, "cat > shell.txt");
+    wait_for("cat", 10, || root.join("shell.txt").exists());
+    assert!(
+        prompt(&p, &id, "rm x")
+            .unwrap_err()
+            .contains("没有检测到 agent")
+    );
+    // 正等批准。
+    let steps = [
+        BRACKETED,
+        r#"hk("UserPromptSubmit");"#,
+        r#"hk("PermissionRequest");"#,
+        CAT_TO_FILE,
+    ];
+    let id = pane_in(&p, &root, &perl_agent("cp2", &steps));
+    wait_for("blocked state", 15, || {
+        status(&p, &id)["state"] == "blocked"
+    });
+    assert!(prompt(&p, &id, "yes").unwrap_err().contains("等你回答"));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(root.join("shell.txt")).unwrap(), "");
+    let got = std::fs::read_to_string(root.join("received.txt")).unwrap_or_default();
+    assert_eq!(got, "");
+}
+
+#[test]
+fn files_are_listed_from_where_the_pane_is() {
+    use term_proto::msg::{ClientKind, FilesRequest, request, response};
+    let p = paths("cp3");
+    let _c = Cleanup(p.clone());
+    let root = repo("cp3");
+    std::fs::create_dir_all(root.join("sub/中 文")).unwrap();
+    std::fs::write(root.join("sub/中 文/a.txt"), "").unwrap();
+    std::fs::write(root.join("sub/skip.log"), "").unwrap();
+    std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    let list = |cwd: &Path| {
+        let id = pane_in(&p, cwd, "sleep 30");
+        let mut c = berth_client::client::Client::connect(&p, ClientKind::Cli).unwrap();
+        c.request(
+            request::Req::Files(FilesRequest { pane: id }),
+            Duration::from_secs(10),
+        )
+    };
+    let index = std::fs::read(root.join(".git/index")).unwrap();
+    let Ok(response::Resp::Files(f)) = list(&root.join("sub")) else {
+        panic!()
+    };
+    assert_eq!(
+        (f.paths, f.truncated),
+        (vec!["中 文/a.txt".to_string()], false)
+    );
+    assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
+    assert!(list(&tmp("cp3-plain")).is_err(), "not a repository");
+}

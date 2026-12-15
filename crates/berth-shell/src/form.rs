@@ -16,6 +16,19 @@ pub enum Item {
         label: String,
         initial: String,
     },
+    /// 多行输入框：回车换行，关掉自动更正。从 `initial` 开始，光标在 `caret`（UTF-16）；`key` 换了就是一个新的框。
+    /// 交回的值里另有 `CARET`：光标在哪。
+    Area {
+        key: String,
+        initial: String,
+        caret: usize,
+    },
+    /// 可以点的一行；`current`：现在选中的。
+    Pick {
+        label: String,
+        action: String,
+        current: bool,
+    },
     /// 开关。
     Toggle {
         key: String,
@@ -76,7 +89,14 @@ pub struct Form {
     pub submit_shift: String,
     /// 输入框里的字变了时的动作（空 = 不说）。
     pub change: String,
+    /// 弹层开着时归它的键：(`nsh` 的写法, 动作)。输入法正在拼字时仍归输入法。
+    pub keys: Vec<(String, String)>,
+    /// 贴着窗口底边画、宽一些（Compose 框）。
+    pub bottom: bool,
 }
+
+/// `Item::Area` 的光标在哪（UTF-16）。
+pub const CARET: &str = "caret";
 
 /// 取消（Esc、「取消」按钮）的动作名。
 pub const CANCEL: &str = "cancel";
@@ -114,7 +134,15 @@ impl Form {
                 Item::Choice { key, selected, .. } => {
                     out.insert(key.clone(), selected.clone());
                 }
-                Item::Text(_) | Item::Muted(_) | Item::Danger(_) => {}
+                Item::Area {
+                    key,
+                    initial,
+                    caret,
+                } => {
+                    out.insert(key.clone(), initial.clone());
+                    out.insert(CARET.into(), caret.to_string());
+                }
+                Item::Text(_) | Item::Muted(_) | Item::Danger(_) | Item::Pick { .. } => {}
             }
         }
         out
@@ -163,6 +191,8 @@ mod tests {
             submit: "submit".into(),
             submit_shift: String::new(),
             change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
         }
     }
 

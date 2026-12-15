@@ -153,6 +153,36 @@ pub fn add_worktree(
     run(c).map(drop)
 }
 
+/// `dir` 底下的文件（跟踪的、和没跟踪也没忽略的），相对 `dir`。只读。第二个值：太多，只给了一部分。
+pub fn list_files(
+    git: &Git,
+    dir: &Path,
+    max_files: usize,
+    max_bytes: usize,
+) -> Result<(Vec<String>, bool), GitError> {
+    let mut c = in_repo(git, dir);
+    c.args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
+        .args([
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--deduplicate",
+        ]);
+    let out = run(c)?;
+    let (mut files, mut bytes) = (Vec::new(), 0);
+    for raw in out.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        bytes += raw.len();
+        if files.len() >= max_files || bytes > max_bytes {
+            return Ok((files, true));
+        }
+        // 名字不是 UTF-8 的插进提示里也没用。
+        if let Ok(path) = std::str::from_utf8(raw) {
+            files.push(path.to_string());
+        }
+    }
+    Ok((files, false))
+}
+
 /// 未提交的改动与未跟踪的文件（不含被忽略的），最多 `limit` 个路径。
 pub fn dirty_files(git: &Git, worktree: &Path, limit: usize) -> Result<Vec<String>, GitError> {
     let mut c = in_repo(git, worktree);

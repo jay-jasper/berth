@@ -23,6 +23,6 @@ pub use snapshot::{Capture, MAX_FILE, Reason, SECRET_PATTERNS, Snapshot, Uncaptu
 pub use turns::{KEEP_TURNS, Turn, TurnMeta, overlapping};
 pub use worktrees::{
     WorktreeInfo, add_worktree, branch_exists, check_branch_name, default_branch,
-    default_worktree_path, delete_branch, dirty_files, head_short, is_merged, list_worktrees,
-    main_root, remove_worktree,
+    default_worktree_path, delete_branch, dirty_files, head_short, is_merged, list_files,
+    list_worktrees, main_root, remove_worktree,
 };

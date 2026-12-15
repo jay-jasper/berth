@@ -554,7 +554,7 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14")]
+    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14, 15, 16")]
     pub req: Option<request::Req>,
 }
 
@@ -575,6 +575,12 @@ pub mod request {
         /// 仓库与 worktree（S3c）。
         #[prost(message, tag = "14")]
         Worktree(super::WorktreeRequest),
+        /// 把一段文字交给 pane 里的 agent（S5d）。
+        #[prost(message, tag = "15")]
+        Prompt(super::PromptRequest),
+        /// pane 的当前目录底下有哪些文件（S5d）。
+        #[prost(message, tag = "16")]
+        Files(super::FilesRequest),
     }
 }
 
@@ -582,7 +588,7 @@ pub mod request {
 pub struct Response {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14, 15")]
+    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14, 15, 16, 17")]
     pub resp: Option<response::Resp>,
 }
 
@@ -601,7 +607,43 @@ pub mod response {
         Review(super::ReviewReply),
         #[prost(message, tag = "15")]
         Worktree(super::WorktreeReply),
+        #[prost(message, tag = "16")]
+        Prompt(super::PromptReply),
+        #[prost(message, tag = "17")]
+        Files(super::FilesReply),
     }
+}
+
+/// 交给 agent 一段文字（当作粘贴）。前台是 shell、没检测到 agent、没开括号粘贴、agent 正等用户回答时拒绝。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PromptRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+    /// 只填进输入框，不按回车。
+    #[prost(bool, tag = "3")]
+    pub no_submit: bool,
+}
+
+/// 写进去了。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PromptReply {}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FilesRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FilesReply {
+    /// 相对 pane 的当前目录；被 git 忽略的不在里面。
+    #[prost(string, repeated, tag = "1")]
+    pub paths: Vec<String>,
+    /// 太多，只给了一部分。
+    #[prost(bool, tag = "2")]
+    pub truncated: bool,
 }
 
 // ---- 回合与 diff（S3a 规格 5.5） ----

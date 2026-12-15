@@ -97,6 +97,42 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 rejected: s("too old"),
             }),
         ),
+        // S5d 计划 2：Compose 框。
+        (
+            "Request.Prompt",
+            Frame::Request(Request {
+                req_id: 5,
+                req: Some(request::Req::Prompt(PromptRequest {
+                    pane: s("p1"),
+                    text: s("做\n这个"),
+                    no_submit: true,
+                })),
+            }),
+        ),
+        (
+            "Request.Files",
+            Frame::Request(Request {
+                req_id: 6,
+                req: Some(request::Req::Files(FilesRequest { pane: s("p1") })),
+            }),
+        ),
+        (
+            "Response.Prompt",
+            Frame::Response(Response {
+                req_id: 5,
+                resp: Some(response::Resp::Prompt(PromptReply {})),
+            }),
+        ),
+        (
+            "Response.Files",
+            Frame::Response(Response {
+                req_id: 6,
+                resp: Some(response::Resp::Files(FilesReply {
+                    paths: vec![s("src/a b.rs")],
+                    truncated: true,
+                })),
+            }),
+        ),
         // S5d 计划 1：撤销关闭。
         (
             "Command.ClosePane.undo",

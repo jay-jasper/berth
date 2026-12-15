@@ -121,3 +121,18 @@ fn external_worktrees_are_listed() {
     );
     assert!(head_short(&g, &root).unwrap().len() >= 4);
 }
+
+#[test]
+fn file_lists_are_relative_and_bounded() {
+    let root = repo("lf1");
+    let g = isolated();
+    write(&root, "a/one.txt", "1");
+    write(&root, "a/b/two.txt", "2");
+    let (files, more) = list_files(&g, &root.join("a"), 10, 1000).unwrap();
+    assert_eq!(
+        (files, more),
+        (vec!["b/two.txt".into(), "one.txt".into()], false)
+    );
+    assert!(list_files(&g, &root, 1, 1000).unwrap().1);
+    assert!(list_files(&g, &root, 10, 3).unwrap().1);
+}
