@@ -1378,6 +1378,19 @@ pub struct TextData {
     pub truncated: bool,
 }
 
+/// daemon → 窗口：pane 里的程序要写系统剪贴板（OSC 52）。只发给正显示着它、并且有焦点的窗口；
+/// 写不写由窗口按用户的设置定。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ClipboardWrite {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+    /// 写主选区（只有 Linux 有；别的平台当普通剪贴板）。
+    #[prost(bool, tag = "3")]
+    pub primary: bool,
+}
+
 /// 屏幕上的图片，按画的顺序（先画的在下面）。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct ImageTable {

@@ -44,6 +44,7 @@ use term_proto::msg::{
     ClosePane, CommandEnvelope, ImageData, ImageFetch, Snapshot, StopDaemon, command_envelope,
 };
 
+use crate::ask::Ask;
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
 use crate::input::{
@@ -109,6 +110,10 @@ struct CanvasState {
     drag: Option<(i32, u16, u16)>,
     /// 自动滚动的下一次已经排好了：同时只有一条。
     drag_timer: bool,
+    /// 按着 Cmd / Ctrl 的鼠标在哪一格。
+    hover: Option<(u16, u16)>,
+    /// 这一次左键按下点的是链接：它的拖动与松开都不算。
+    link_press: bool,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -132,6 +137,8 @@ impl CanvasState {
             clicks: Clicks::default(),
             drag: None,
             drag_timer: false,
+            hover: None,
+            link_press: false,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -166,8 +173,8 @@ pub struct App {
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
-    /// 等用户确认的粘贴（多行、程序没开括号粘贴）：窗口 → (pane, 内容)。
-    paste_ask: RefCell<HashMap<WindowId, (String, String)>>,
+    /// 等用户确认的事（粘贴、剪贴板、链接），每个窗口一件。
+    asks: RefCell<HashMap<WindowId, Ask>>,
     /// 终端图片：正在取的，与取好的纹理（S4c 计划 3）。换连接时都作废。
     images: RefCell<ImageLoader>,
     textures: RefCell<ImageTextures>,
@@ -472,16 +479,43 @@ impl App {
                     }
                     post_ui(Box::new(move || {
                         with_app(|a| {
-                            a.shell.with_canvas(slot(window), |c| match primary {
-                                true => c.write_primary(&text),
-                                false => c.write_clipboard(&text),
+                            a.shell.with_canvas(slot(window), |c| {
+                                match primary && cfg!(target_os = "linux") {
+                                    true => c.write_primary(&text),
+                                    false => c.write_clipboard(&text),
+                                }
                             })
                         });
                     }));
                 }
+                // 程序引起的：有别的在等确认时不换掉它（免得用户要点的按钮突然变成别的意思）。
+                Effect::ConfirmClipboard {
+                    window,
+                    text,
+                    primary,
+                } => {
+                    if !self.asks.borrow().contains_key(&window) {
+                        self.ask(window, Ask::Clipboard { text, primary });
+                    }
+                }
+                Effect::Toast { window, id } => {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.apply(Event::ToastExpired { window, id }));
+                        }));
+                    });
+                }
+                Effect::LinkPointer { window, on } => {
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            a.shell
+                                .with_canvas(slot(window), |c| c.set_link_pointer(on))
+                        });
+                    }));
+                }
                 Effect::ConfirmPaste { window, pane, text } => {
-                    self.paste_ask.borrow_mut().insert(window, (pane, text));
-                    self.update_sidebar();
+                    self.ask(window, Ask::Paste { pane, text });
                 }
                 Effect::Unnotice(id) => berth_shell::nsh::close_notice(id),
                 Effect::RaiseWindow(w) => {
@@ -516,9 +550,9 @@ impl App {
                 ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
             // worktree 的弹层（S3c）。
-            let asking = self.paste_ask.borrow();
-            let form = match asking.get(w) {
-                Some((_, text)) => Some(crate::paste::form(text)),
+            let asks = self.asks.borrow();
+            let form = match asks.get(w) {
+                Some(ask) => Some(crate::ask::form(ask)),
                 None => ui.and_then(|u| crate::worktree::form_of(u, model.worktrees())),
             };
             berth_shell::nsh::set_form(handle(*w), form);
@@ -617,6 +651,120 @@ impl App {
                 c.read_clipboard(done);
             }
         });
+    }
+
+    fn ask(&self, w: WindowId, ask: Ask) {
+        self.asks.borrow_mut().insert(w, ask);
+        self.update_sidebar();
+    }
+
+    /// 用户答了（或者按了 Esc、点了取消）。
+    fn answer(self: &Rc<App>, w: WindowId, yes: bool) {
+        let asked = self.asks.borrow_mut().remove(&w);
+        self.update_sidebar();
+        self.focus_canvas(w);
+        match asked.filter(|_| yes) {
+            None => {}
+            Some(Ask::Paste { pane, text }) => self.apply(Event::Paste {
+                window: w,
+                pane,
+                text,
+                confirmed: true,
+            }),
+            Some(Ask::Clipboard { text, primary }) => {
+                post_ui(Box::new(move || {
+                    with_app(|a| {
+                        a.shell.with_canvas(slot(w), |c| {
+                            match primary && cfg!(target_os = "linux") {
+                                true => c.write_primary(&text),
+                                false => c.write_clipboard(&text),
+                            }
+                        });
+                    });
+                }));
+            }
+            Some(Ask::Link { uri, reveal, .. }) => {
+                self.shell.with_canvas(slot(w), |c| match &reveal {
+                    Some(path) => c.reveal(path),
+                    None => c.open_url(&uri),
+                });
+            }
+        }
+    }
+
+    /// 按着 Cmd / Ctrl 的鼠标找链接、点链接。返回 true = 这个事件用掉了。
+    fn link_mouse(self: &Rc<App>, w: WindowId, ev: &MouseInput) -> bool {
+        let left = ev.button == Some(MouseButton::Left);
+        let held = match ShortcutStyle::current() {
+            ShortcutStyle::MacCmd => ev.mods.logo,
+            ShortcutStyle::CtrlShift => ev.mods.ctrl,
+        };
+        let (at, moved) = {
+            let mut canvases = self.canvases.borrow_mut();
+            let Some(c) = canvases.get_mut(&w) else {
+                return false;
+            };
+            if c.link_press && left {
+                c.link_press = ev.kind != MouseKind::Release;
+                return true;
+            }
+            let looking = ev.button.is_none() || (left && ev.kind == MouseKind::Press);
+            if !looking {
+                return false;
+            }
+            let at = c
+                .grid_size
+                .filter(|_| held)
+                .and_then(|grid| Some((pointer_at(ev, c.cell, grid)?, grid.1)))
+                .and_then(|((y, cell, _), rows)| {
+                    Some((u16::try_from(y).ok().filter(|y| *y < rows)?, cell))
+                });
+            (at, std::mem::replace(&mut c.hover, at) != at)
+        };
+        if moved {
+            self.apply(Event::Hover { window: w, at });
+        }
+        let uri = self.model.borrow().link(w).map(str::to_owned);
+        let Some(uri) = uri.filter(|_| at.is_some()) else {
+            return false;
+        };
+        if left {
+            if let Some(c) = self.canvases.borrow_mut().get_mut(&w) {
+                c.link_press = true;
+            }
+            self.open_link(w, uri);
+        }
+        true
+    }
+
+    /// 用户点了一个链接。
+    fn open_link(&self, w: WindowId, uri: String) {
+        use berth_ui_model::links::{Verdict, judge};
+        match judge(&uri) {
+            Verdict::Open => {
+                // 鼠标事件正借着画布表：下一轮再打开。
+                post_ui(Box::new(move || {
+                    with_app(|a| a.shell.with_canvas(slot(w), |c| c.open_url(&uri)));
+                }));
+            }
+            Verdict::Confirm(why) => self.ask(
+                w,
+                Ask::Link {
+                    uri,
+                    why,
+                    reveal: None,
+                },
+            ),
+            Verdict::Reveal(path) => self.ask(
+                w,
+                Ask::Link {
+                    uri,
+                    why: "这是本机上的一个文件。",
+                    reveal: Some(path),
+                },
+            ),
+            Verdict::Refuse(why) => set_status(&format!("没有打开链接：{why}")),
+        }
     }
 
     /// 拖选区拖到了画面外面：只要还按着、还在外面，就隔一会儿接着滚。
@@ -732,20 +880,8 @@ impl App {
                 });
                 self.focus_canvas(w);
             }
-            SidebarAction::Form(submit) if self.paste_ask.borrow().contains_key(&w) => {
-                let asked = self.paste_ask.borrow_mut().remove(&w);
-                self.update_sidebar();
-                self.focus_canvas(w);
-                if let Some((pane, text)) = asked
-                    && submit.action == crate::paste::PASTE
-                {
-                    self.apply(Event::Paste {
-                        window: w,
-                        pane,
-                        text,
-                        confirmed: true,
-                    });
-                }
+            SidebarAction::Form(submit) if self.asks.borrow().contains_key(&w) => {
+                self.answer(w, submit.action == crate::ask::YES);
             }
             SidebarAction::Form(submit) => {
                 let input = {
@@ -938,7 +1074,7 @@ impl App {
     fn window_closed(self: &Rc<App>, w: WindowId) {
         self.shell.unmount_canvas(handle(w), slot(w));
         self.canvases.borrow_mut().remove(&w);
-        self.paste_ask.borrow_mut().remove(&w);
+        self.asks.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
         self.wtui.borrow_mut().remove(&w);
         if self.current.get() == w {
@@ -1034,23 +1170,20 @@ impl CanvasInput {
 }
 
 impl CanvasInput {
-    fn asking_paste(&self) -> bool {
+    fn asking(&self) -> bool {
         let mut asking = false;
-        with_app(|a| asking = a.paste_ask.borrow().contains_key(&self.w));
+        with_app(|a| asking = a.asks.borrow().contains_key(&self.w));
         asking
     }
 }
 
 impl InputHandler for CanvasInput {
     fn key(&mut self, key: &KeyInput) -> bool {
-        // 粘贴确认开着：键盘还在画布上，但这时按的键不能落到底下的程序里。Esc 取消，别的都吞掉。
-        if self.asking_paste() {
+        // 有事在等确认：键盘还在画布上，但这时按的键不能落到底下的程序里。Esc 取消，别的都吞掉。
+        if self.asking() {
             if key.code == KeyCode::Escape && !key.release {
                 let w = self.w;
-                with_app(|a| {
-                    a.paste_ask.borrow_mut().remove(&w);
-                    a.update_sidebar();
-                });
+                with_app(|a| a.answer(w, false));
             }
             return false;
         }
@@ -1086,6 +1219,9 @@ impl InputHandler for CanvasInput {
     fn mouse(&mut self, ev: &MouseInput) -> bool {
         let w = self.w;
         with_app(|a| {
+            if a.link_mouse(w, ev) {
+                return;
+            }
             let wanted = a.model.borrow().program_wants_mouse(w);
             let mut paste = false;
             let mut outside = false;
@@ -1181,7 +1317,7 @@ impl InputHandler for CanvasInput {
 
     fn text(&mut self, text: &str) -> bool {
         let w = self.w;
-        if self.asking_paste() {
+        if self.asking() {
             return false;
         }
         CanvasInput::pressed(w);
@@ -1224,6 +1360,14 @@ impl InputHandler for CanvasInput {
             } else {
                 // 画布失焦（切到别的应用、别的窗口、最小化、弹层拿走键盘）：不再算「正在看」。
                 a.apply(Event::WindowBlurred(w));
+                // 松开 Cmd / Ctrl 的那一下到不了这里：别留着下划线与手形指针。
+                if let Some(c) = a.canvases.borrow_mut().get_mut(&w) {
+                    c.hover = None;
+                }
+                a.apply(Event::Hover {
+                    window: w,
+                    at: None,
+                });
             }
         });
         true
@@ -1376,6 +1520,7 @@ fn draw_app(
                     cursor: m.cursor_style().0,
                     reverse_video: m.reverse_video(),
                     selection: app.model.borrow().selected_cells(w),
+                    link: app.model.borrow().link_cells(w),
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )
@@ -1567,7 +1712,7 @@ pub fn setup(shell: &NshShellHost) {
         reviews: RefCell::new(HashMap::new()),
         smoke_review_seen: Cell::new(false),
         smoke_image_started: Cell::new(false),
-        paste_ask: RefCell::new(HashMap::new()),
+        asks: RefCell::new(HashMap::new()),
         images: RefCell::new(ImageLoader::default()),
         textures: RefCell::new(ImageTextures::new(IMAGE_TEXTURES)),
         wtui: RefCell::new(HashMap::new()),

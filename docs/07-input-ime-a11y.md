@@ -51,6 +51,8 @@ pub trait InputHandler {
 双击选词、三击选逻辑行、按着 Alt 拖选矩形；拖出上下边自动滚。复制 `Cmd+C` / `Ctrl+Shift+C`；Linux 选完写主选区、中键粘贴它。
 选中的内容变了就取消选区。文本由 daemon 拼（`Terminal::selection_text`），高亮与它用同一条宽字符取整规则。
 
+**链接（S5a 计划 3）**：按着 `Cmd` / `Ctrl` 点链接优先于程序的鼠标与选区；那次按下的拖动与松开也不给程序。规则见 [02](02-protocols.md) 第 6 节。
+
 ## 3. 三平台 IME
 
 | 项 | macOS | Windows | Linux |

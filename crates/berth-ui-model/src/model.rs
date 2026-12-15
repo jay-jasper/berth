@@ -8,14 +8,15 @@ use term_core::width::is_wide;
 use term_core::{CellWidth, Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClosePane, CommandEnvelope,
-    FeedAnswer, FeedDecision, FeedRequest, HistoryRows, ImagePlacement, KeyInput, MarkRead,
-    MarkSeen, MouseInput, NamedKey, NewPane, PaneActivity, PaneInput, PaneResize, PaneState,
-    PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch,
+    AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClipboardWrite, ClosePane,
+    CommandEnvelope, FeedAnswer, FeedDecision, FeedRequest, HistoryRows, ImagePlacement, KeyInput,
+    MarkRead, MarkSeen, MouseInput, NamedKey, NewPane, PaneActivity, PaneInput, PaneResize,
+    PaneState, PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch,
     StatusSource, Subscribe, TextData, TextFetch, ThemeColors, WorktreeState, command_envelope,
     delta_op, pane_input, state_op,
 };
 
+use crate::links::{Hit, link_at, shown};
 use crate::mirror::{Applied, ScreenMirror};
 use crate::selection::{Selection, Unit};
 
@@ -34,6 +35,15 @@ pub enum ScreenFrameIn {
 }
 
 pub type WindowId = u64;
+
+/// 程序写系统剪贴板（OSC 52）时怎么办。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProgramClipboard {
+    #[default]
+    Allow,
+    Ask,
+    Deny,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pointer {
@@ -195,6 +205,18 @@ pub enum Event {
         cell: u16,
         edge: u16,
     },
+    /// 按着 Cmd / Ctrl 的鼠标在画面的哪一格（找链接用）；None = 松开了、移出去了。
+    Hover {
+        window: WindowId,
+        at: Option<(u16, u16)>,
+    },
+    /// pane 里的程序要写系统剪贴板。
+    ProgramClipboard(ClipboardWrite),
+    /// `Effect::Toast` 的时间到了。
+    ToastExpired {
+        window: WindowId,
+        id: u64,
+    },
     /// 复制选区。
     Copy(WindowId),
     /// 选区的文本到了。
@@ -267,6 +289,22 @@ pub enum Effect {
         primary: bool,
         truncated: bool,
     },
+    /// 程序要写剪贴板，用户设了「每次问」。
+    ConfirmClipboard {
+        window: WindowId,
+        text: String,
+        primary: bool,
+    },
+    /// 画面上多了一句短暂的提示：过一会儿发 `Event::ToastExpired`。
+    Toast {
+        window: WindowId,
+        id: u64,
+    },
+    /// 鼠标底下是（不再是）链接：换指针的形状。
+    LinkPointer {
+        window: WindowId,
+        on: bool,
+    },
     /// 程序没开括号粘贴、内容又有多行：先让用户确认，确认后再发一次 `Event::Paste`（`confirmed`）。
     ConfirmPaste {
         window: WindowId,
@@ -305,6 +343,11 @@ struct Window {
     /// 哪些鼠标键的按下发给了程序、还没松开（第 n 位 = 第 n 个键）。
     pressed: u8,
     selection: Option<Selection>,
+    /// 按着 Cmd / Ctrl 的鼠标在画面的哪一格，与那里的链接。
+    hover: Option<(u16, u16)>,
+    link: Option<Hit>,
+    /// 短暂的提示：(编号, 文字)。
+    toast: Option<(u64, String)>,
 }
 
 pub struct AppModel {
@@ -345,6 +388,8 @@ pub struct AppModel {
     texts: VecDeque<(TextFetch, WindowId, bool)>,
     /// 选完就写主选区（Linux 的惯例）。
     primary: bool,
+    program_clipboard: ProgramClipboard,
+    next_toast: u64,
     /// 弹过、还没撤的通知（收件箱条目 id）。
     noticed: std::collections::BTreeSet<u64>,
     /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
@@ -352,14 +397,14 @@ pub struct AppModel {
     worktrees: Vec<WorktreeState>,
 }
 
-/// 提示的各格。
-fn hint_cells() -> Vec<RenderCell> {
+/// 画面边上一句话的各格（反显、加粗）。
+fn label_cells(text: &str) -> Vec<RenderCell> {
     let cell = |text: &str, width| {
         let (fg, bg) = (Color::Default, Color::Default);
         RenderCell::new(text, fg, bg, true, true, width)
     };
     let mut out = Vec::new();
-    for c in NEW_OUTPUT.chars() {
+    for c in text.chars() {
         let text = c.to_string();
         if is_wide(c) {
             out.push(cell(&text, CellWidth::WideHead));
@@ -371,25 +416,38 @@ fn hint_cells() -> Vec<RenderCell> {
     out
 }
 
-/// 把提示画在右下角（放得下的话）。切到的宽字符换成空白。
-fn put_hint(grid: &mut RenderGrid) {
-    let hint = hint_cells();
+/// 把一句话画在第 `y` 行的左边或右边。左边的放不下就截断、末尾加「…」（网址要紧的是开头）；
+/// 右边的放不下就不画。盖住了半个宽字符的，另一半换成空白。
+fn put_label(grid: &mut RenderGrid, y: u16, right: bool, text: &str) {
+    let mut label = label_cells(text);
     let cols = usize::from(grid.cols);
-    if hint.len() > cols {
-        return;
+    if label.len() > cols {
+        if right {
+            return;
+        }
+        label.truncate(cols - 1);
+        if label.last().map(RenderCell::width) == Some(CellWidth::WideHead) {
+            label.pop();
+        }
+        label.extend(label_cells("…"));
     }
-    let at = grid.cells.len() - hint.len();
-    if hint.len() < cols && grid.cells[at - 1].width() == CellWidth::WideHead {
-        grid.cells[at - 1] = RenderCell::new(
-            " ",
-            Color::Default,
-            Color::Default,
-            false,
-            false,
-            CellWidth::Narrow,
-        );
+    let row = usize::from(y) * cols;
+    let from = if right { cols - label.len() } else { 0 };
+    let to = from + label.len();
+    let line = &mut grid.cells[row..row + cols];
+    let blank = label_blank();
+    if from > 0 && line[from - 1].width() == CellWidth::WideHead {
+        line[from - 1] = blank;
     }
-    grid.cells[at..].clone_from_slice(&hint);
+    if line.get(to).map(RenderCell::width) == Some(CellWidth::WideTail) {
+        line[to] = blank;
+    }
+    line[from..to].clone_from_slice(&label);
+}
+
+fn label_blank() -> RenderCell {
+    let (fg, bg) = (Color::Default, Color::Default);
+    RenderCell::new(" ", fg, bg, false, false, CellWidth::Narrow)
 }
 
 impl Default for AppModel {
@@ -422,6 +480,8 @@ impl AppModel {
             theme: None,
             texts: VecDeque::new(),
             primary: false,
+            program_clipboard: ProgramClipboard::default(),
+            next_toast: 0,
             noticed: Default::default(),
             repos: Vec::new(),
             worktrees: Vec::new(),
@@ -454,12 +514,26 @@ impl AppModel {
     /// 窗口现在该画的画面：跟着底部时是屏幕本身，翻看时是历史与屏幕拼起来的一屏（没有光标）。
     pub fn screen(&self, w: WindowId) -> Option<RenderGrid> {
         let (win, mirror) = (self.windows.get(&w)?, self.mirror(w)?);
-        let Some(top) = win.top else {
-            return mirror.grid().cloned();
+        let mut grid = match win.top {
+            Some(top) => mirror.view(top)?,
+            None => mirror.grid()?.clone(),
         };
-        let mut grid = mirror.view(top)?;
+        let last = grid.rows - 1;
+        if let Some(link) = &win.link {
+            // 真正要打开的地址：程序可以让链接的文字写着另一个。像浏览器那样画在左下角；
+            // 鼠标就在底行时画到顶行去，别盖住链接。
+            let y = if win.hover.is_some_and(|(y, _)| y == last) {
+                0
+            } else {
+                last
+            };
+            put_label(&mut grid, y, false, &shown(&link.uri));
+        }
         if win.behind {
-            put_hint(&mut grid);
+            put_label(&mut grid, last, true, NEW_OUTPUT);
+        }
+        if let Some((_, text)) = &win.toast {
+            put_label(&mut grid, 0, true, text);
         }
         Some(grid)
     }
@@ -513,6 +587,7 @@ impl AppModel {
             win.top = top;
             win.behind &= top.is_some();
             fx.push(Effect::RedrawCanvas(w));
+            self.find_link(w, fx);
         }
         if let Some(pane) = self.windows[&w].selected.clone() {
             self.fetch_history(&pane, fx);
@@ -523,6 +598,97 @@ impl AppModel {
     fn follow(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
         if self.scrolled(w) {
             self.scroll(w, ScrollBy::Bottom, fx);
+        }
+    }
+
+    /// 鼠标底下的链接要打开的地址。
+    pub fn link(&self, w: WindowId) -> Option<&str> {
+        Some(self.windows.get(&w)?.link.as_ref()?.uri.as_str())
+    }
+
+    /// 那个链接在画面上的哪些格（加下划线）。
+    pub fn link_cells(&self, w: WindowId) -> Vec<[u16; 3]> {
+        let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
+            return Vec::new();
+        };
+        let (Some(hit), Some(grid), Some(range)) = (&win.link, m.grid(), m.history()) else {
+            return Vec::new();
+        };
+        let top = win.top.unwrap_or(range.end);
+        (0..grid.rows)
+            .filter_map(|y| {
+                let cells = hit.columns(top + u64::from(y), grid.cols);
+                (!cells.is_empty()).then_some([y, cells.start as u16, cells.end as u16])
+            })
+            .collect()
+    }
+
+    /// 重新看鼠标底下是不是链接（鼠标动了、画面变了）。
+    fn find_link(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        let found = self.windows.get(&w).and_then(|win| {
+            let (y, cell) = win.hover?;
+            let m = self.mirrors.get(win.selected.as_deref()?)?;
+            let top = win.top.unwrap_or(m.history()?.end);
+            link_at(&|at| m.line(at), |id| m.link(id), top + u64::from(y), cell)
+        });
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        if win.link == found {
+            return;
+        }
+        if win.link.is_some() != found.is_some() {
+            fx.push(Effect::LinkPointer {
+                window: w,
+                on: found.is_some(),
+            });
+        }
+        win.link = found;
+        fx.push(Effect::RedrawCanvas(w));
+    }
+
+    /// 程序写剪贴板时怎么办（用户的设置）。
+    pub fn set_program_clipboard(&mut self, policy: ProgramClipboard) {
+        self.program_clipboard = policy;
+    }
+
+    fn on_program_clipboard(&mut self, c: ClipboardWrite, fx: &mut Vec<Effect>) {
+        // daemon 已经按焦点判过；帧在路上时用户可能换了 pane、切走了窗口，再判一次。
+        let Some(window) = self.focused else { return };
+        if self.selected(window) != Some(c.pane.as_str()) || c.text.is_empty() {
+            return;
+        }
+        match self.program_clipboard {
+            ProgramClipboard::Deny => {}
+            ProgramClipboard::Ask => fx.push(Effect::ConfirmClipboard {
+                window,
+                text: c.text,
+                primary: c.primary,
+            }),
+            ProgramClipboard::Allow => {
+                self.toast(
+                    window,
+                    format!(" 程序写入了剪贴板（{} 字节） ", c.text.len()),
+                    fx,
+                );
+                fx.push(Effect::SetClipboard {
+                    window,
+                    text: c.text,
+                    primary: c.primary,
+                    truncated: false,
+                });
+            }
+        }
+    }
+
+    /// 在窗口右上角短暂地显示一句话。
+    pub fn toast(&mut self, window: WindowId, text: String, fx: &mut Vec<Effect>) {
+        self.next_toast += 1;
+        let id = self.next_toast;
+        if let Some(win) = self.windows.get_mut(&window) {
+            win.toast = Some((id, text));
+            fx.push(Effect::RedrawCanvas(window));
+            fx.push(Effect::Toast { window, id });
         }
     }
 
@@ -1043,6 +1209,9 @@ impl AppModel {
                         behind: false,
                         pressed: 0,
                         selection: None,
+                        hover: None,
+                        link: None,
+                        toast: None,
                     },
                 );
                 self.focused = Some(window);
@@ -1157,6 +1326,21 @@ impl AppModel {
                 cell,
                 edge,
             } => self.pointer(window, what, y, (cell, edge), &mut fx),
+            Event::Hover { window, at } => {
+                if let Some(win) = self.windows.get_mut(&window) {
+                    win.hover = at;
+                    self.find_link(window, &mut fx);
+                }
+            }
+            Event::ProgramClipboard(c) => self.on_program_clipboard(c, &mut fx),
+            Event::ToastExpired { window, id } => {
+                if let Some(win) = self.windows.get_mut(&window)
+                    && win.toast.as_ref().is_some_and(|(i, _)| *i == id)
+                {
+                    win.toast = None;
+                    fx.push(Effect::RedrawCanvas(window));
+                }
+            }
             Event::Copy(window) => self.copy(window, false, &mut fx),
             Event::SelectionText(t) => self.on_text(t, &mut fx),
             Event::Scroll { window, by } => self.scroll(window, by, &mut fx),
@@ -1352,7 +1536,7 @@ impl AppModel {
         else {
             return false;
         };
-        let width = hint_cells().len() as u32;
+        let width = label_cells(NEW_OUTPUT).len() as u32;
         self.windows[&w].behind && mouse.y + 1 == rows && width <= cols && mouse.x >= cols - width
     }
 
@@ -1406,6 +1590,15 @@ impl AppModel {
                 };
                 self.check_selections(&pane, picked, moved, fx);
                 self.keep_place(&pane, written, fx);
+                let hovering: Vec<WindowId> = self
+                    .windows
+                    .iter()
+                    .filter(|(_, w)| w.hover.is_some() && w.selected.as_deref() == Some(&pane))
+                    .map(|(id, _)| *id)
+                    .collect();
+                for w in hovering {
+                    self.find_link(w, fx);
+                }
                 for (id, w) in &self.windows {
                     if w.selected.as_deref() == Some(pane.as_str()) {
                         fx.push(Effect::RedrawCanvas(*id));
@@ -1831,6 +2024,14 @@ impl AppModel {
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
         (win.top, win.behind, win.selection) = (None, false, None);
+        let pointed = win.link.take().is_some();
+        win.hover = None;
+        if pointed {
+            fx.push(Effect::LinkPointer {
+                window: w,
+                on: false,
+            });
+        }
         // 这个窗口不再翻看旧 pane：它的缓存跟着收。
         if let Some(old) = &old {
             self.fetch_history(old, fx);

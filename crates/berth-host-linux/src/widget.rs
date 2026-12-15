@@ -605,6 +605,13 @@ impl Drop for LinuxCanvas {
     }
 }
 
+fn launch(uri: &str) {
+    let context = None::<&gtk::gio::AppLaunchContext>;
+    if let Err(e) = gtk::gio::AppInfo::launch_default_for_uri(uri, context) {
+        eprintln!("berth: cannot open the link: {e}");
+    }
+}
+
 fn read_text(clipboard: &gdk::Clipboard, done: Box<dyn FnOnce(String)>) {
     clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
         if let Ok(Some(text)) = text {
@@ -657,6 +664,22 @@ impl CanvasHost for LinuxCanvas {
 
     fn write_primary(&self, text: &str) {
         self.widget.primary_clipboard().set_text(text);
+    }
+
+    fn set_link_pointer(&mut self, on: bool) {
+        self.widget
+            .set_cursor_from_name(if on { Some("pointer") } else { None });
+    }
+
+    fn open_url(&self, uri: &str) {
+        launch(uri);
+    }
+
+    /// 打开它所在的目录（不同的文件管理器选中文件的办法不一样）。
+    fn reveal(&self, path: &str) {
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            launch(&gtk::gio::File::for_path(dir).uri());
+        }
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

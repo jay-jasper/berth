@@ -6,6 +6,9 @@ AttachOutput 1 len
 AttachReply 1 varint
 AttachReply 2 varint
 AttachReply 3 len
+ClipboardWrite 1 len
+ClipboardWrite 2 len
+ClipboardWrite 3 varint
 Command 1 varint
 Command 10 len
 Command 11 len

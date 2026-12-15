@@ -35,6 +35,7 @@ pub enum Frame {
     HistoryRows(HistoryRows),
     TextFetch(TextFetch),
     TextData(TextData),
+    ClipboardWrite(ClipboardWrite),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -82,6 +83,7 @@ impl Frame {
             Frame::HistoryRows(_) => FrameKind::HistoryRows,
             Frame::TextFetch(_) => FrameKind::TextFetch,
             Frame::TextData(_) => FrameKind::TextData,
+            Frame::ClipboardWrite(_) => FrameKind::ClipboardWrite,
         }
     }
 
@@ -115,6 +117,7 @@ impl Frame {
             Frame::HistoryRows(m) => m.encode_to_vec(),
             Frame::TextFetch(m) => m.encode_to_vec(),
             Frame::TextData(m) => m.encode_to_vec(),
+            Frame::ClipboardWrite(m) => m.encode_to_vec(),
         }
     }
 
@@ -157,6 +160,7 @@ impl Frame {
             FrameKind::HistoryRows => Frame::HistoryRows(decode(p)?),
             FrameKind::TextFetch => Frame::TextFetch(decode(p)?),
             FrameKind::TextData => Frame::TextData(decode(p)?),
+            FrameKind::ClipboardWrite => Frame::ClipboardWrite(decode(p)?),
             FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq

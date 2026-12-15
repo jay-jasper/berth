@@ -761,3 +761,99 @@ fn every_button_sent_down_is_sent_up() {
     let sent = r.sent.iter().filter(|f| matches!(f, Frame::PaneInput(_)));
     assert_eq!(sent.count(), 4);
 }
+
+// ---- 链接与程序写剪贴板（S5a 计划 3） ----
+
+fn hover(r: &mut Rig, at: Option<(u16, u16)>) -> Vec<Effect> {
+    r.handle(Event::Hover { window: W, at })
+}
+
+#[test]
+fn hovering_a_link_shows_where_it_really_goes() {
+    let mut r = Rig::new(40, 4, 1 << 20);
+    r.write("\x1b]8;;https://real.example/x\x1b\\https://fake.com\x1b]8;;\x1b\\ text");
+    let fx = hover(&mut r, Some((0, 3)));
+    assert!(fx.contains(&Effect::LinkPointer {
+        window: W,
+        on: true
+    }));
+    assert_eq!(r.model.link(W), Some("https://real.example/x"));
+    assert_eq!(r.model.link_cells(W), [[0, 0, 16]]);
+    assert_eq!(r.lines()[3], "https://real.example/x");
+    // 画面变了：底下不再是链接。
+    let fx = {
+        r.term.feed(b"\x1b[2J", &mut Vec::new());
+        let Some(Update::Delta(d)) = next_update("p", &r.term, &mut r.sub) else {
+            panic!()
+        };
+        r.handle(Event::Screen(ScreenFrameIn::Delta(d)))
+    };
+    assert!(fx.contains(&Effect::LinkPointer {
+        window: W,
+        on: false
+    }));
+    assert_eq!(r.model.link(W), None);
+    // 链接就在底行：地址画到顶行去。太长的截断，留开头。
+    let long = format!("https://a.com/{}", "y".repeat(60));
+    r.write(&format!("\x1b[4;1H\x1b]8;;{long}\x1b\\here\x1b]8;;\x1b\\"));
+    hover(&mut r, Some((3, 1)));
+    assert_eq!(r.lines()[0], format!("{}…", &long[..39]));
+    assert_eq!(r.lines()[3], "here");
+    hover(&mut r, None);
+    assert_eq!((r.model.link(W), r.lines()[0].as_str()), (None, ""));
+    // 翻看历史时也认得。
+    r.write(&format!(
+        "\x1b[2J\x1b[Hsee https://old.com/a\r\n{}",
+        numbered(0..20)
+    ));
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    hover(&mut r, Some((0, 6)));
+    assert_eq!(r.model.link(W), Some("https://old.com/a"));
+}
+
+#[test]
+fn programs_write_the_clipboard_only_by_the_rules() {
+    use berth_ui_model::model::ProgramClipboard;
+    use term_proto::msg::ClipboardWrite;
+    let ask = |r: &mut Rig, pane: &str| {
+        r.handle(Event::ProgramClipboard(ClipboardWrite {
+            pane: pane.into(),
+            text: "new".into(),
+            primary: false,
+        }))
+    };
+    let wrote = |fx: &[Effect]| fx.iter().any(|e| matches!(e, Effect::SetClipboard { .. }));
+    let mut r = Rig::new(40, 4, 1 << 20);
+    let fx = ask(&mut r, "p");
+    assert!(wrote(&fx));
+    // 写了要让用户看见，过一会儿自己消失；过期的是旧的那条时不动新的。
+    assert!(
+        r.lines()[0].ends_with("程序写入了剪贴板（3 字节）"),
+        "{:?}",
+        r.lines()
+    );
+    let id = |fx: &[Effect]| {
+        fx.iter()
+            .find_map(|e| match e {
+                Effect::Toast { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (old, new) = (id(&fx), id(&ask(&mut r, "p")));
+    r.handle(Event::ToastExpired { window: W, id: old });
+    assert!(!r.lines()[0].is_empty());
+    r.handle(Event::ToastExpired { window: W, id: new });
+    assert!(r.lines()[0].is_empty());
+    // 别的 pane、窗口失去焦点之后才到的、用户禁了的：都不写。
+    assert!(!wrote(&ask(&mut r, "other")));
+    r.model.set_program_clipboard(ProgramClipboard::Deny);
+    assert!(ask(&mut r, "p").is_empty());
+    r.model.set_program_clipboard(ProgramClipboard::Ask);
+    let fx = ask(&mut r, "p");
+    assert!(!wrote(&fx) && matches!(fx[..], [Effect::ConfirmClipboard { .. }]));
+    r.model.set_program_clipboard(ProgramClipboard::Allow);
+    r.handle(Event::WindowBlurred(W));
+    assert!(!wrote(&ask(&mut r, "p")));
+}

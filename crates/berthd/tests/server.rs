@@ -667,3 +667,50 @@ fn history_is_fetched_by_absolute_row() {
     assert_eq!(copy(&id, range.epoch + 1, 0, 5), "");
     assert_eq!(copy("nope", 0, 0, 5), "");
 }
+
+#[cfg(unix)]
+#[test]
+fn clipboard_writes_reach_only_the_focused_window() {
+    let d = start_in_process("clip1");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    // 每来一个键写一次剪贴板（序号的 base64），再打印一行。
+    let script = r#"
+use MIME::Base64; our $n; $n++;
+print "\e]52;c;", encode_base64("clip $n", ''), "\e\\", "$n end\n";
+"#;
+    let argv = perl_on_key(&d, script);
+    let id = new_pane(&mut c, argv);
+    wait_capture(&mut c, &id, "ready");
+    let w = Window::open(&d, &id);
+    let focus = |pane: &str| {
+        w.send(Frame::Command(CommandEnvelope {
+            cmd_id: 77,
+            base_epoch: 0,
+            command: Some(command_envelope::Command::SetFocus(SetFocus {
+                pane: pane.into(),
+            })),
+        }));
+        w.next(|f| matches!(f, Frame::CommandReply(_)).then_some(()));
+    };
+    let clip = || {
+        w.next(|f| match f {
+            Frame::ClipboardWrite(c) => Some((c.pane, c.text, c.primary)),
+            _ => None,
+        })
+    };
+    // 没有焦点：不发。有了焦点：只收到之后的那次。
+    answer(&mut c, &id, 1);
+    focus(&id);
+    answer(&mut c, &id, 2);
+    assert_eq!(clip(), (id.clone(), "clip 2".into(), false));
+    for n in 3..=6 {
+        answer(&mut c, &id, n);
+        assert_eq!(clip().1, format!("clip {n}"));
+    }
+    focus("");
+    // 失去焦点之后：不发。
+    answer(&mut c, &id, 7);
+    std::thread::sleep(Duration::from_millis(200));
+    let leaked = |f: Result<Frame, _>| matches!(f, Ok(Frame::ClipboardWrite(_)));
+    assert!(!w.frames.try_iter().any(leaked));
+}
