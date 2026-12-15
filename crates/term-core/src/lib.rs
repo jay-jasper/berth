@@ -11,6 +11,7 @@ pub mod mouse;
 mod osc;
 pub mod palette;
 pub mod parser;
+mod rect;
 mod reports;
 mod screen;
 mod sgr;

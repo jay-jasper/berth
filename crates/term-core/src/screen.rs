@@ -121,8 +121,8 @@ pub(crate) struct Screen {
     /// OSC 7501 记录表（属于终端，不属于屏幕：主 / 备用屏切换不影响）。
     pub status: crate::status::StatusTable,
     pub dirty: Vec<bool>,
-    wrap_pending: bool,
-    pen: Pen,
+    pub(crate) wrap_pending: bool,
+    pub(crate) pen: Pen,
     /// DECSC 保存的光标：主屏、备用屏各一份（xterm）。这是当前屏的，`other_saved` 是另一屏的。
     saved: SavedCursor,
     other_saved: SavedCursor,
@@ -220,13 +220,13 @@ impl Screen {
         self.grid.rows()
     }
 
-    fn mark(&mut self, y: u16) {
+    pub(crate) fn mark(&mut self, y: u16) {
         if let Some(d) = self.dirty.get_mut(y as usize) {
             *d = true;
         }
     }
 
-    fn mark_rows(&mut self, top: u16, bottom: u16) {
+    pub(crate) fn mark_rows(&mut self, top: u16, bottom: u16) {
         for y in top..=bottom {
             self.mark(y);
         }
@@ -573,7 +573,7 @@ impl Screen {
     /// 擦掉第 y 行的 [x0, x1)。`selective` 是选择性擦除（DECSED / DECSEL）。
     /// 哪一类擦除会跳过带保护属性的格子，看最近打开的是哪一种保护（xterm）：
     /// SPA 的保护区挡住普通擦除，DECSCA 的保护挡住选择性擦除。
-    fn erase_cells(&mut self, y: u16, x0: u16, x1: u16, selective: bool) {
+    pub(crate) fn erase_cells(&mut self, y: u16, x0: u16, x1: u16, selective: bool) {
         let guarded = match self.protection {
             Protection::Off => false,
             Protection::Iso => !selective,
@@ -810,7 +810,7 @@ impl Screen {
     /// 把序列里的矩形（1 起的闭区间：上、左、下、右）变成屏幕上的行、列范围（0 起，半开）。
     /// 原点模式下行号从上边距算起，并且出不了区域（xterm）；超出屏幕的边夹到屏幕上。
     /// 夹完没有格子时两个范围是空的。
-    fn rect(
+    pub(crate) fn rect(
         &self,
         (top, left, bottom, right): (u16, u16, u16, u16),
     ) -> (std::ops::Range<u16>, std::ops::Range<u16>) {
@@ -819,7 +819,9 @@ impl Screen {
         } else {
             (0, self.rows())
         };
-        let y0 = top.saturating_sub(1).saturating_add(first);
+        // 越界的坐标一个个夹回范围里（xterm 的 xtermParseRect）：左上角越界时落在最后一格上，
+        // 不是变成空矩形。只有夹完之后右下仍然小于左上才什么都不做。
+        let y0 = top.saturating_sub(1).saturating_add(first).min(last - 1);
         let y1 = bottom.saturating_add(first).min(last);
         // 原点模式下列也从左边距算起、出不了右边距。
         let (x_first, x_last) = if self.origin {
@@ -827,7 +829,10 @@ impl Screen {
         } else {
             (0, self.cols())
         };
-        let x0 = left.saturating_sub(1).saturating_add(x_first);
+        let x0 = left
+            .saturating_sub(1)
+            .saturating_add(x_first)
+            .min(x_last - 1);
         let x1 = right.saturating_add(x_first).min(x_last);
         if y0 >= y1 || x0 >= x1 {
             return (0..0, 0..0);
@@ -1253,6 +1258,11 @@ impl Perform for Screen {
                 (None, b"'", b'~') if self.in_scroll_region() => {
                     self.shift_columns(self.x, arg(0, 1), true);
                 }
+                // 矩形操作（`rect.rs`）：填充、擦除、选择性擦除、复制。
+                (None, b"$", b'x') => self.fill_rect(params),
+                (None, b"$", b'z') => self.erase_rect(params, false),
+                (None, b"$", b'{') => self.erase_rect(params, true),
+                (None, b"$", b'v') => self.copy_rect(params),
                 // SL / SR：边距围出的矩形整个左 / 右挪 n 列。
                 (None, b" ", b'@') => self.shift_columns(self.left, arg(0, 1), true),
                 (None, b" ", b'A') => self.shift_columns(self.left, arg(0, 1), false),

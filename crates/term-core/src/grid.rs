@@ -476,6 +476,42 @@ impl Grid {
         }
     }
 
+    /// 把矩形（行 `rows`、列 `cols`）里的格子原样拷到以 (dst_x, dst_y) 为左上角的地方，
+    /// 目的出了 (max_x, max_y)（不含）的部分裁掉。源与目的可以重叠（先取出来再写）。
+    /// 拷完之后目的各行里落单的宽字符半边清掉。
+    pub fn copy_rect(
+        &mut self,
+        rows: std::ops::Range<u16>,
+        cols: std::ops::Range<u16>,
+        (dst_x, dst_y): (u16, u16),
+        (max_x, max_y): (u16, u16),
+    ) {
+        let (max_x, max_y) = (max_x.min(self.cols), max_y.min(self.rows));
+        let block: Vec<Vec<Cell>> = rows
+            .map(|y| {
+                self.lines[usize::from(y)][usize::from(cols.start)..usize::from(cols.end)].to_vec()
+            })
+            .collect();
+        for (dy, row) in block.iter().enumerate() {
+            let Some(y) = u16::try_from(dy).ok().and_then(|dy| dst_y.checked_add(dy)) else {
+                break;
+            };
+            if y >= max_y {
+                break;
+            }
+            for (dx, cell) in row.iter().enumerate() {
+                let Some(x) = u16::try_from(dx).ok().and_then(|dx| dst_x.checked_add(dx)) else {
+                    break;
+                };
+                if x >= max_x {
+                    break;
+                }
+                *self.cell_mut(x, y) = *cell;
+            }
+            self.repair_row(y);
+        }
+    }
+
     pub fn row_meta(&self, y: u16) -> RowMeta {
         self.meta[y as usize]
     }
