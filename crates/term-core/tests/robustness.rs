@@ -215,3 +215,62 @@ fn random_input_keeps_invariants() {
         assert_eq!(row_buf, row(&prev, y), "step {step}");
     }
 }
+
+/// 整串 ASCII 的快路径与逐个字符的慢路径结果相同：一个终端整段喂，另一个逐字节喂
+///（只有一个字符的串走慢路径）。
+#[test]
+fn runs_of_ascii_behave_like_single_characters() {
+    const EXTRA: &[&[u8]] = &[
+        b"hello, world",
+        b"a line that is longer than any of the screens used here",
+        b"xy",
+        b"\x1b[4h",
+        b"\x1b[4l",
+        b"\x1b[?7l",
+        b"\x1b[?7h",
+        b"\x1b[?2027h",
+        b"\x1b[?2027l",
+        b"\x1b(0",
+        b"\x1b(B",
+        b"\x1b*0\x1bN",
+        b"\x1b[?69h\x1b[3;9s",
+        b"\x1b[?69l",
+        b"\x1b[3b",
+        b"\x1b[2;12H",
+        "\u{4E2D}\u{6587}".as_bytes(),
+        "e\u{301}".as_bytes(),
+    ];
+    let mut rng = Rng(0x51_7C_C1_B7_27_22_0A_95);
+    for round in 0..400 {
+        let (cols, rows) = (rng.pick(COLS), rng.pick(ROWS));
+        let mut fast = Terminal::new(cols, rows);
+        let mut slow = Terminal::new(cols, rows);
+        let mut events = Vec::new();
+        for step in 0..40 {
+            let mut chunk = Vec::new();
+            for _ in 0..1 + rng.below(8) {
+                chunk.extend_from_slice(match rng.below(3) {
+                    0 => rng.pick(FRAGMENTS),
+                    _ => rng.pick(EXTRA),
+                });
+            }
+            fast.feed(&chunk, &mut events);
+            chunk.iter().for_each(|b| slow.feed(&[*b], &mut events));
+            let at = format!(
+                "round {round} step {step}: {:?}",
+                String::from_utf8_lossy(&chunk)
+            );
+            assert_eq!(fast.snapshot(), slow.snapshot(), "{at}");
+            assert_eq!(fast.take_replies(), slow.take_replies(), "{at}");
+            assert_eq!(fast.take_delta(), slow.take_delta(), "{at}");
+            assert_eq!(
+                term_core::attach::attach_sequence(&fast),
+                term_core::attach::attach_sequence(&slow),
+                "{at}"
+            );
+        }
+        let rows = fast.scrollback().rows;
+        assert_eq!(rows, slow.scrollback().rows);
+        assert!((0..rows).all(|i| fast.history_row(i) == slow.history_row(i)));
+    }
+}

@@ -426,6 +426,19 @@ impl Grid {
         *self.raw_mut(x, y) = Cell::new(c, pen, width);
     }
 
+    /// 从 (x, y) 起写一串可打印的 ASCII（调用方保证放得下、不空）。和逐个 `put` 一样。
+    pub fn put_ascii(&mut self, x: u16, y: u16, text: &[u8], pen: Pen) {
+        let pen = self.pen_bits(pen);
+        let end = x + text.len() as u16;
+        // 两头切到的宽字符整个清掉；中间的整个被盖住。
+        self.split_wide(x, y);
+        self.split_wide(end - 1, y);
+        let cells = &mut self.lines[usize::from(y)][usize::from(x)..usize::from(end)];
+        for (cell, b) in cells.iter_mut().zip(text) {
+            *cell = Cell::ascii(*b, pen);
+        }
+    }
+
     /// 把 (x, y) 的窄格改成宽字符的头，(x + 1, y) 成为它的尾（调用方保证 x + 1 < cols）。
     /// 右边那一格原来的内容被盖掉（是宽字符的话整个清掉）。已经是宽的就什么都不做。
     pub fn widen(&mut self, x: u16, y: u16) {
