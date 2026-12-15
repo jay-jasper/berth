@@ -27,7 +27,7 @@ impl Terminal {
         }
     }
 
-    /// 同 `new`，滚动历史的上限用 `limit` 字节（默认是 8 MiB；0 = 不留历史）。
+    /// 同 `new`，滚动历史的上限用 `limit` 字节（默认是 16 MiB；0 = 不留历史）。
     pub fn with_scrollback(cols: u16, rows: u16, limit: usize) -> Terminal {
         let mut t = Terminal::new(cols, rows);
         t.screen.history = crate::history::History::new(limit);

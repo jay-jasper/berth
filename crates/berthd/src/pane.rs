@@ -33,7 +33,7 @@ pub enum PaneEvent {
 /// 一个 pane 读出来、还没处理的输出最多这么多字节。再多就不读了：积压留在持有进程与 PTY 里，程序自己会等。
 /// 不限的话，一个 pane 猛发贵的命令（解压图片）能让别的 pane 等几十秒、daemon 的内存涨到几个 GB。
 const MAX_BACKLOG: usize = 256 * 1024;
-/// 等这么久还没空位，上限就放宽到现在的积压再加一份 `MAX_BACKLOG`；之后积压降多少，上限跟着降多少。持有进程 5 秒看不到进展会断开我们
+/// 等这么久还没空位，上限就放宽到现在的积压再加一份 `MAX_BACKLOG`；之后消化掉多少，上限就降多少，直到复原。持有进程 5 秒看不到进展会断开我们
 ///（`STALL_TIMEOUT`），之后程序接着跑、把没读的输出从它的缓冲里挤掉：状态线程偶尔忙上几秒时，宁可多占
 /// 一点内存。要按字节加、不能一次只放一块：Linux 的 PTY 一块才 4 KiB，而被卡住的写要等 socket 缓冲空出
 /// 一半（一百多 KiB）才醒。
@@ -103,7 +103,7 @@ impl Drop for Credit {
     fn drop(&mut self) {
         let mut held = self.backlog.lock();
         held.bytes -= self.bytes;
-        held.limit = held.limit.min(held.bytes).max(MAX_BACKLOG);
+        held.limit = held.limit.saturating_sub(self.bytes).max(MAX_BACKLOG);
         drop(held);
         self.backlog.drained.notify_one();
     }
@@ -379,13 +379,15 @@ mod tests {
         assert!(took >= 2 * MAX_WAIT && took < 4 * MAX_WAIT, "{took:?}");
         // 一边消化、一边一直有新的来：上限照样一路降回去。
         let mut held = std::collections::VecDeque::from(held);
+        let mut before = usize::MAX;
         while held.len() * 4096 > MAX_BACKLOG {
             held.pop_front();
             held.pop_front();
             let state = backlog.lock();
             let (bytes, limit) = (state.bytes, state.limit);
             drop(state);
-            assert!(limit <= bytes.max(MAX_BACKLOG));
+            assert!(limit < before || limit == MAX_BACKLOG);
+            before = limit;
             if bytes + 4096 <= limit {
                 held.push_back(backlog.take(4096));
             }
