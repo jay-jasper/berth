@@ -60,6 +60,11 @@ impl Charsets {
         }
     }
 
+    /// 接下来的 ASCII 字符原样写下。
+    pub fn is_ascii(&self) -> bool {
+        self.single.is_none() && self.slots[usize::from(self.active)] == Charset::Ascii
+    }
+
     /// 槽里是什么、锁定在哪个槽（attach 恢复用）。
     pub fn state(&self) -> ([Charset; 4], u8) {
         (self.slots, self.active)

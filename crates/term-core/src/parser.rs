@@ -94,6 +94,12 @@ impl<'a> Iterator for Groups<'a> {
 
 pub trait Perform {
     fn print(&mut self, c: char);
+    /// 一串可打印的 ASCII（0x20–0x7E，不空）。和逐个调 `print` 是一回事，只是可以做得更快。
+    fn print_ascii(&mut self, text: &[u8]) {
+        for &b in text {
+            self.print(char::from(b));
+        }
+    }
     fn execute(&mut self, byte: u8);
     fn csi_dispatch(
         &mut self,
@@ -120,6 +126,24 @@ pub trait Perform {
     /// 一条图片命令没收全就丢了：`too_big` = 超过了上限，否则是被打断了（CAN、别的转义序列）。
     /// `data` 是收到的开头部分。正在拼的图缺了一块，拼不成了。
     fn graphics_dropped(&mut self, _data: &[u8], _too_big: bool) {}
+}
+
+fn printable(b: u8) -> bool {
+    (0x20..=0x7E).contains(&b)
+}
+
+/// 开头有多少个可打印的 ASCII 字节。
+fn printable_run(bytes: &[u8]) -> usize {
+    // 十六个一组一起看（不提前退出，编译器能用上向量指令），最后不满的、断在中间的再逐个数。
+    let whole = bytes
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .take_while(|chunk| chunk.iter().fold(true, |ok, b| ok & printable(*b)))
+        .count()
+        * 16;
+    let tail = bytes[whole..].iter().take_while(|b| printable(**b)).count();
+    whole + tail
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,7 +288,16 @@ impl Parser {
     }
 
     pub fn feed<P: Perform>(&mut self, p: &mut P, bytes: &[u8]) {
-        for &b in bytes {
+        let mut rest = bytes;
+        while let Some((&b, tail)) = rest.split_first() {
+            // 最常见的一段：一串普通的字。这时没有走到一半的序列，`in_flight` 是空的。
+            if self.state == State::Ground && printable(b) && !self.utf8.pending() {
+                let (text, after) = rest.split_at(printable_run(rest));
+                p.print_ascii(text);
+                rest = after;
+                continue;
+            }
+            rest = tail;
             self.advance(p, b);
             if matches!(self.state, State::Ground) && !self.utf8.pending() {
                 self.in_flight.clear();

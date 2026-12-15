@@ -1369,6 +1369,35 @@ impl Perform for Screen {
         self.write_char(c);
     }
 
+    /// 一段一段写到行尾，折行走原来的逻辑。只有一个字符的走 `print`：逐字节喂进来就是对照用的慢路径。
+    fn print_ascii(&mut self, mut text: &[u8]) {
+        if text.len() == 1 || self.insert || self.graphemes || !self.charsets.is_ascii() {
+            for &b in text {
+                self.print(char::from(b));
+            }
+            return;
+        }
+        self.last_char = text.last().map(|b| char::from(*b));
+        while !text.is_empty() {
+            if self.wrap_pending {
+                self.wrap_line();
+            }
+            let (x, y, last) = (self.x, self.y, self.right_limit());
+            let room = usize::from(last - x) + 1;
+            let (now, later) = text.split_at(room.min(text.len()));
+            self.grid.put_ascii(x, y, now, self.pen);
+            self.mark(y);
+            if now.len() == room {
+                self.x = last;
+                // 关了自动换行：停在最后一列，后面的字一个个覆盖它。
+                self.wrap_pending = self.autowrap;
+            } else {
+                self.x = x + now.len() as u16;
+            }
+            text = later;
+        }
+    }
+
     fn execute(&mut self, byte: u8) {
         self.cluster = None;
         match byte {

@@ -1,6 +1,7 @@
 # cargo-fuzz 的目标（docs/11 第 1 节）。独立的工程：要 nightly 与 libFuzzer，不进工作区。
 #   cargo +nightly fuzz run parser   -- -max_total_time=600
 #   cargo +nightly fuzz run terminal -- -max_total_time=600
+#   cargo +nightly fuzz run fastpath -- -max_total_time=600
 [package]
 name = "berth-fuzz"
 version = "0.0.0"
@@ -24,6 +25,13 @@ bench = false
 [[bin]]
 name = "terminal"
 path = "fuzz_targets/terminal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fastpath"
+path = "fuzz_targets/fastpath.rs"
 test = false
 doc = false
 bench = false

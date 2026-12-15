@@ -47,6 +47,11 @@ impl Cell {
         Cell(u64::from(u32::from(c)) | width << WIDTH | pen.0)
     }
 
+    /// 一个可打印的 ASCII 字符。
+    pub fn ascii(b: u8, pen: PenBits) -> Cell {
+        Cell(u64::from(b) | pen.0)
+    }
+
     pub fn blank(pen: PenBits) -> Cell {
         Cell(Cell::BLANK.0 | pen.0)
     }

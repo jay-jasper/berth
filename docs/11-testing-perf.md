@@ -33,7 +33,7 @@
 | 差分对照 | `cd tools/oracle && cargo run -- compare ../../corpus`；结论在 [`corpus/verdicts.toml`](../corpus/verdicts.toml) | CI 的 `conformance` 任务里跑；有没看过的差异、或结论已经过时，都失败 |
 | esctest2 | [`tools/esctest/run.sh`](../tools/esctest/README.md)；棘轮 `tools/esctest/baseline.txt` | 640 个用例，通过 518（80.9%，S4a 计划 6 结束时）。期望按 xterm 413 及以后的行为。没过的 80 个都在有意不做的几类里，另有 42 个 xterm 自己也不过；明细见 `tools/esctest/README.md` |
 | Unicode 表 | `sh tools/gen-unicode/fetch.sh target/ucd && cargo run -p gen-unicode -- --check target/ucd`；`cargo test -p term-core --test grapheme` | 表可复现（CI 的 `conformance` 任务核对）；UCD 的 GraphemeBreakTest 全过；模式 2027 有固定种子的随机用例检查网格的不变量（宽字符头尾配对、光标在屏幕里） |
-| 模糊测试 | `cd fuzz && cargo +nightly fuzz run parser`（或 `terminal`）；工作流 `.github/workflows/fuzz.yml`（和 ci 一样只手动触发，还没有开定时） | 解析器的目标还检查「怎么分块都得到同一串动作」；`Terminal` 的目标与 `crates/term-core/tests/robustness.rs` 用同一组不变量 |
+| 模糊测试 | `cd fuzz && cargo +nightly fuzz run parser`（或 `terminal`、`fastpath`：整串写与逐个写结果相同）；工作流 `.github/workflows/fuzz.yml`（和 ci 一样只手动触发，还没有开定时） | 解析器的目标还检查「怎么分块都得到同一串动作」；`Terminal` 的目标与 `crates/term-core/tests/robustness.rs` 用同一组不变量 |
 
 ### 1.1 回放录制格式（设计）
 
@@ -100,7 +100,7 @@ steps:
 
 | 指标 | 原方案 | 问题 | 修正后的口径与目标（估算） |
 |---|---|---|---|
-| 解析吞吐 | SIMD 快路径，解析 >400–500 MB/s | 只测解析器的微基准可以做到，`cat` 端到端受 PTY 和网格写入限制；瓶颈通常在样式应用和宽度查表，不在扫描 ESC（已确认） | **分开定义两个数**：解析微基准 ASCII ≥ 400 MB/s（目标）；端到端 `cat` 另设目标，P1 实测后定。**实测（2026-12-15，M3 Pro，`cargo bench -p term-core`）**：解析器单独 417 MiB/s，已达到；`Terminal::feed` 48 MiB/s，目标 ≥ 150（S4b 规格 5.1） |
+| 解析吞吐 | SIMD 快路径，解析 >400–500 MB/s | 只测解析器的微基准可以做到，`cat` 端到端受 PTY 和网格写入限制；瓶颈通常在样式应用和宽度查表，不在扫描 ESC（已确认） | **分开定义两个数**：解析微基准 ASCII ≥ 400 MB/s（目标）；端到端 `cat` 另设目标，P1 实测后定。**实测（2026-12-15，M3 Pro，`cargo bench -p term-core`）**：S4b 做完后解析器单独约 2300 MiB/s，`Terminal::feed` 纯 ASCII 245–270（之前 48，目标 150）；各种流见 S4b 规格 5.5 |
 | 延迟 | 输入到光子 < 8 ms | 做不到：高速摄像实测 macOS 上最快的终端约 29 ms（lkhrs，2022）；显示器扫描和合成器占一帧以上；daemon 往返（已确认） | **只承诺软件内部指标**：按键事件到帧提交 p99 — macOS 8 ms、Windows 10 ms、Linux 12 ms；不承诺光子延迟 |
 | 冷启动内存 | 单会话 < 35 MB | 很紧：nsh 实测 AppKit 空窗口约 17 MB，再加 GPU 上下文、字形图集、daemon 与客户端两个进程、每个 pane 一个 `berth-pty`；第三方测的空闲内存 Alacritty 约 75 MB、Ghostty 约 174 MB（旧版本，已确认来源） | **不设绝对数**；P0/P1 实测三平台的客户端 + daemon + 持有进程 RSS 基线，P1 结束时定相对目标（待验证） |
 | 帧率 | 稳定 120 FPS | 做得到，前提是 ProMotion 屏且主线程不做塑形和 IO（Zed/GPUI 公开宣称 120 FPS，已确认） | 滚动输出时跟上显示器刷新率；空闲 0 帧 |
@@ -130,4 +130,6 @@ steps:
   └─ berth-pty × 10                                   ≈ 10–20 MB
 ```
 
-每 pane 16 MiB 压缩后上限，按 5 倍压缩与行尾裁剪，大致能容纳 10 万行量级的典型输出（估算，强依赖输出内容）；上限按字节而非行数，因为宽终端和高密度输出（每行都满列、样式多变）单行体积差异很大。`ScrollbackStats` 对用户可见，用户可按 pane 调高。以上全部数字待 P1 实测后修订。
+每 pane 16 MiB 压缩后上限，按 5 倍压缩与行尾裁剪，大致能容纳 10 万行量级的典型输出（估算，强依赖输出内容）；上限按字节而非行数，因为宽终端和高密度输出（每行都满列、样式多变）单行体积差异很大。`ScrollbackStats` 对用户可见，用户可按 pane 调高。以上是当初的估算。
+
+**实测（S4b，2026-12-15）**：没有用 LZ4 / zstd，只靠裁行尾、样式成段、省长度表，5 万行 × 120 列：普通文本 6.8 MiB、带颜色的日志 5.2、中文 15.4，都在每 pane 16 MiB 之内；10 个 pane × 5 万行普通文本约 68 MiB。
