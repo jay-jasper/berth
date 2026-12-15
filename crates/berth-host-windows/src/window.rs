@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_F4, VK_LWIN,
     VK_MENU, VK_PROCESSKEY, VK_RWIN, VK_SHIFT,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CS_OWNDC, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
     GetWindowLongPtrW, HTCLIENT, IDC_ARROW, IDC_HAND, LoadCursorW, MSG, PM_NOREMOVE, PM_REMOVE,
@@ -839,22 +839,23 @@ impl CanvasHost for WinCanvas {
     fn open_url(&self, uri: &str) {
         let (verb, uri) = (wide("open"), wide(uri));
         std::thread::spawn(move || {
-            // SAFETY: 这个线程只用来打开一次；两个字符串都以 0 结尾、活到调用结束。返回值大于 32 是成功。
+            // SAFETY: 这个线程只用来打开一次；两个字符串都以 0 结尾、活到调用结束。
             unsafe {
                 CoInitializeEx(
                     null(),
                     (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
                 );
-                let code = ShellExecuteW(
-                    null_mut(),
-                    verb.as_ptr(),
-                    uri.as_ptr(),
-                    null(),
-                    null(),
-                    SW_SHOWNORMAL,
-                );
-                if code as isize <= 32 {
-                    log::warn!("cannot open the link ({})", code as isize);
+                let mut info = SHELLEXECUTEINFOW {
+                    cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                    // 等它真的交出去再返回：这个线程马上就结束了，也不替它跑消息循环。
+                    fMask: SEE_MASK_NOASYNC,
+                    lpVerb: verb.as_ptr(),
+                    lpFile: uri.as_ptr(),
+                    nShow: SW_SHOWNORMAL,
+                    ..Default::default()
+                };
+                if ShellExecuteExW(&mut info) == 0 {
+                    log::warn!("cannot open the link: {}", std::io::Error::last_os_error());
                 }
                 CoUninitialize();
             }

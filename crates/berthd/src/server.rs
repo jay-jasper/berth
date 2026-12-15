@@ -126,6 +126,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         image_files: false,
         config_path: opts.config,
         config: Default::default(),
+        config_warnings: Vec::new(),
         slow: std::cell::RefCell::new(Vec::new()),
         peer_pids: HashMap::new(),
         integration,

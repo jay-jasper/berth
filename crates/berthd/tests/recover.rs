@@ -14,6 +14,8 @@ fn spawn_daemon(p: &Paths) -> Child {
         .arg("--foreground")
         .env("BERTH_RUN_DIR", &p.run_dir)
         .env("BERTH_DATA_DIR", &p.data_dir)
+        // 不读开发者自己的配置。
+        .env("BERTH_CONFIG", p.data_dir.join("config.toml"))
         .env("BERTH_PTY_EXE", holder_src())
         .spawn()
         .unwrap()

@@ -212,7 +212,8 @@ nsh 的 `Window` 支持主窗口加应用自己的窗口（normal、dialog、pan
 ## 配置文件（S5a 计划 4，`berth-client/src/config.rs`）
 
 `$XDG_CONFIG_HOME/berth/config.toml`（缺省 `~/.config/berth/`；Windows `%APPDATA%\berth\`）。没有这个文件就全用默认值；**Berth 只读它，
-从不写**。一项写错了只丢那一项，侧栏状态行说明是哪一项；语法错误给行号、全部用默认值。
+从不写**。一项写错了只丢那一项，侧栏状态行说明是哪一项；语法错误给行号，接着用上次读到的设置；
+一启动就读不出来时用默认值，但程序写剪贴板改成每次问（别处的一个错字不该把「禁止」变成「放行」）。
 
 ```toml
 [font]
@@ -237,4 +238,4 @@ copy_on_select = false
 ```
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
-`image_files`）对之后新建的 pane。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。
+`image_files`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。

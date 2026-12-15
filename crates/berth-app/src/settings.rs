@@ -1,17 +1,19 @@
 //! 窗口用的设置：配置文件（`berth_client::config`）加上平台的默认字体、内置主题。
 
 use std::path::PathBuf;
-use std::time::SystemTime;
 
-use berth_client::config::{Config, FONT_SIZES, ProgramWrite, load};
+use berth_client::config::{Config, DEFAULT_FONT_SIZE, FONT_SIZES, ProgramWrite, parse, read};
 use berth_render::palette::Theme;
 use berth_ui_model::model::{AppModel, ProgramClipboard};
 
 pub struct Settings {
     path: Option<PathBuf>,
-    /// 上次读的时候文件的修改时间与大小；None = 没有这个文件。
-    stamp: Option<(SystemTime, u64)>,
-    config: Config,
+    /// 上次读到的内容；Ok(None) = 没有这个文件。比内容而不比修改时间：有的工具改了内容、时间却不变。
+    last: Result<Option<String>, String>,
+    /// 读到过能用的配置。
+    config: Option<Config>,
+    /// 给用户看的一句话；没有问题时是空的。
+    pub problem: String,
     /// 依次尝试的字体：用户写的在前，平台默认的在后（写错了名字也有字可画）。
     pub families: Vec<String>,
     pub theme: Theme,
@@ -21,57 +23,67 @@ impl Settings {
     pub fn new(path: Option<PathBuf>) -> Settings {
         Settings {
             path,
-            stamp: None,
-            config: Config::default(),
+            last: Ok(None),
+            config: None,
+            problem: String::new(),
             families: default_families(),
             theme: Theme::default(),
         }
     }
 
-    fn stat(&self) -> Option<(SystemTime, u64)> {
-        let m = std::fs::metadata(self.path.as_ref()?).ok()?;
-        Some((m.modified().ok()?, m.len()))
+    fn file(&self) -> Result<Option<String>, String> {
+        self.path.as_deref().map_or(Ok(None), read)
     }
 
     pub fn changed(&self) -> bool {
-        self.stat() != self.stamp
+        self.file() != self.last
     }
 
-    /// 重读。有问题时返回一句给用户看的话。
-    pub fn reload(&mut self) -> Option<String> {
-        // 先记时间再读：读的同时又被改了的话，下次还会看出来。
-        self.stamp = self.stat();
-        let (config, warnings) = match &self.path {
-            Some(path) => load(path),
-            None => Default::default(),
+    /// 重读。文件用不了（读不了、语法错误）时接着用上次的；从来没有读到过能用的，用谨慎的默认值。
+    pub fn reload(&mut self) {
+        self.last = self.file();
+        let (config, warnings) = match &self.last {
+            Ok(Some(text)) => parse(text),
+            Ok(None) => (Some(Config::default()), Vec::new()),
+            Err(why) => (None, vec![why.clone()]),
         };
+        if config.is_some() {
+            self.config = config;
+        }
+        let config = self.config();
         self.theme = theme(&config);
         self.families = config.font_family.clone();
         self.families.extend(default_families());
-        self.config = config;
         for w in &warnings {
             log::warn!("config: {w}");
         }
-        let more = match warnings.len() {
-            0 => return None,
-            1 => String::new(),
-            n => format!("（共 {n} 处）"),
+        self.problem = match &warnings[..] {
+            [] => String::new(),
+            [one] => format!("配置：{one}"),
+            [first, ..] => format!("配置：{first}（共 {} 处）", warnings.len()),
         };
-        Some(format!("配置：{}{more}", warnings[0]))
+    }
+
+    fn config(&self) -> Config {
+        self.config.clone().unwrap_or_else(Config::cautious)
     }
 
     /// 字号：设置里的加上这个窗口的增量。
     pub fn size(&self, zoom: f32) -> f32 {
-        (self.config.font_size + zoom).clamp(*FONT_SIZES.start(), *FONT_SIZES.end())
+        let size = self
+            .config
+            .as_ref()
+            .map_or(DEFAULT_FONT_SIZE, |c| c.font_size);
+        (size + zoom).clamp(*FONT_SIZES.start(), *FONT_SIZES.end())
     }
 
     pub fn apply(&self, model: &mut AppModel) {
         let rgb = |c: [u8; 4]| u32::from_be_bytes([0, c[0], c[1], c[2]]);
-        let t = &self.theme;
+        let (t, config) = (&self.theme, self.config());
         model.set_theme(rgb(t.fg), rgb(t.bg), rgb(t.cursor));
-        model.set_word_chars(&self.config.word_chars);
-        model.set_copy_on_select(self.config.copy_on_select);
-        model.set_program_clipboard(match self.config.program_write {
+        model.set_word_chars(&config.word_chars);
+        model.set_copy_on_select(config.copy_on_select);
+        model.set_program_clipboard(match config.program_write {
             ProgramWrite::Allow => ProgramClipboard::Allow,
             ProgramWrite::Ask => ProgramClipboard::Ask,
             ProgramWrite::Deny => ProgramClipboard::Deny,
@@ -104,14 +116,16 @@ mod tests {
         let file = dir.join("config.toml");
         let mut s = Settings::new(Some(file.clone()));
         assert!(!s.changed());
-        assert_eq!((s.reload(), s.size(0.0)), (None, 14.0));
+        s.reload();
+        assert_eq!((s.problem.as_str(), s.size(0.0)), ("", 14.0));
         std::fs::write(
             &file,
-            "[font]\nfamily = 'Mine'\nsize = 20\n[colors]\nbackground = '#102030'\nselection = '#010203'\npalette = ['#0a0b0c']",
+            "[font]\nfamily = 'Mine'\nsize = 20\n[colors]\nbackground = '#102030'\nselection = '#010203'\npalette = ['#0a0b0c']\n[clipboard]\nprogram_write = 'deny'",
         )
         .unwrap();
         assert!(s.changed());
-        assert_eq!(s.reload(), None);
+        s.reload();
+        assert_eq!(s.problem, "");
         assert!(!s.changed());
         assert_eq!(s.families[0], "Mine");
         assert!(s.families.len() > 1, "platform fonts come after");
@@ -124,17 +138,26 @@ mod tests {
             (s.size(3.0), s.size(500.0), s.size(-500.0)),
             (23.0, 72.0, 6.0)
         );
+        // 改坏了（或者正存到一半）：接着用上次的，禁了的还是禁着。
+        std::fs::write(&file, "[clipboard]\nprogram_write = 'deny'\n[font").unwrap();
+        s.reload();
+        assert!(s.problem.contains("第 3 行"), "{}", s.problem);
+        assert_eq!(s.size(0.0), 20.0);
+        assert_eq!(s.config().program_write, ProgramWrite::Deny);
+        // 一启动就是坏的：谨慎的默认值。
+        let mut fresh = Settings::new(Some(file.clone()));
+        fresh.reload();
+        assert_eq!(fresh.config().program_write, ProgramWrite::Ask);
+        // 某一项写错：只丢那一项。
         std::fs::write(&file, "[font]\nsize = 1\nx = 2").unwrap();
-        let said = s.reload().unwrap();
-        assert!(
-            said.starts_with("配置：font.") && said.ends_with("（共 2 处）"),
-            "{said}"
-        );
+        s.reload();
+        assert!(s.problem.starts_with("配置：font.") && s.problem.ends_with("（共 2 处）"));
         assert_eq!(s.size(0.0), 14.0);
         // 删掉文件：回到默认。
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(s.changed());
         s.reload();
         assert_eq!(s.theme, Theme::default());
+        assert_eq!(s.config().program_write, ProgramWrite::Allow);
     }
 }

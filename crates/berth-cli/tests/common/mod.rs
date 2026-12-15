@@ -37,6 +37,8 @@ pub fn envs(p: &Paths) -> Vec<(&'static str, std::ffi::OsString)> {
     vec![
         ("BERTH_RUN_DIR", p.run_dir.clone().into()),
         ("BERTH_DATA_DIR", p.data_dir.clone().into()),
+        // 不读开发者自己的配置。
+        ("BERTH_CONFIG", p.data_dir.join("config.toml").into()),
         ("BERTH_PTY_EXE", holder_exe().into()),
         ("BERTHD_EXE", berthd_exe().into()),
         // CI 的 Windows 运行机不允许脱离作业对象：测试允许留在作业里启动。

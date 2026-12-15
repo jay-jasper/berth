@@ -51,3 +51,18 @@ fn unknown_keys_are_other() {
         KeyCode::Other(0xAD)
     );
 }
+
+/// 放大、缩小字号的键：主键盘与小键盘。
+#[test]
+fn plus_and_minus_are_characters() {
+    let code = |vk| map_vk(vk, Mods::default(), None).unwrap().code;
+    for (vk, c) in [
+        (0xBB, '='),
+        (0xBD, '-'),
+        (0x6B, '+'),
+        (0x6D, '-'),
+        (0x30, '0'),
+    ] {
+        assert_eq!(code(vk), KeyCode::Char(c), "{vk:#x}");
+    }
+}

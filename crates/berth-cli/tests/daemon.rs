@@ -123,6 +123,7 @@ fn breakaway_refusal_is_reported() {
         .args(["daemon", "start"])
         .env("BERTH_RUN_DIR", &p.run_dir)
         .env("BERTH_DATA_DIR", &p.data_dir)
+        .env("BERTH_CONFIG", p.data_dir.join("config.toml"))
         .env("BERTH_PTY_EXE", holder_exe())
         .env("BERTHD_EXE", berthd_exe())
         .env_remove("BERTH_ALLOW_NO_BREAKAWAY")
