@@ -26,13 +26,15 @@ enum Slot {
     Texture {
         view: wgpu::TextureView,
         source: (u32, u32),
+        /// 一个纹素是原图的几个像素（缩小过的大于 1）。
+        texel: (f32, f32),
         bytes: u64,
         used: u64,
     },
     /// 解不开。
     Bad,
-    /// 看得见的图已经占满了。
-    Full,
+    /// 看得见的图已经占满了；它要这么多字节。
+    Full(u64),
 }
 
 pub struct ImageTextures {
@@ -69,10 +71,22 @@ impl ImageTextures {
         self.bytes = 0;
     }
 
-    /// 因为放不下画成占位的，看不见之后忘掉：下次看见时再试。
+    /// 因为放不下画成占位的，看不见了、或者现在放得下了就忘掉：会重新去取。
     pub fn forget_full(&mut self, visible: &HashSet<u64>) {
-        self.slots
-            .retain(|h, s| !matches!(s, Slot::Full) || visible.contains(h));
+        let kept: u64 = self
+            .slots
+            .iter()
+            .filter(|(h, _)| visible.contains(h))
+            .map(|(_, s)| match s {
+                Slot::Texture { bytes, .. } => *bytes,
+                _ => 0,
+            })
+            .sum();
+        let limit = self.limit;
+        self.slots.retain(|h, s| match s {
+            Slot::Full(bytes) => visible.contains(h) && kept + *bytes > limit,
+            _ => true,
+        });
     }
 
     /// 放进一张解码好的图（`None` = 解不开）。超了总量先丢最久没画的；`visible` 里的不丢，
@@ -110,7 +124,7 @@ impl ImageTextures {
                 .min();
             let Some((_, oldest)) = oldest else {
                 log::warn!("images on screen fill the texture budget; drawing a placeholder");
-                self.slots.insert(handle, Slot::Full);
+                self.slots.insert(handle, Slot::Full(bytes));
                 return;
             };
             self.remove(oldest);
@@ -122,6 +136,10 @@ impl ImageTextures {
             Slot::Texture {
                 view: upload(gpu, image),
                 source: image.source,
+                texel: (
+                    image.source.0 as f32 / image.width as f32,
+                    image.source.1 as f32 / image.height as f32,
+                ),
                 bytes,
                 used: self.clock,
             },
@@ -184,6 +202,16 @@ pub(crate) struct Draw {
 /// 三层图片各自的 draw：背景下面、文字下面、最上面。
 pub(crate) type Layers = [Vec<Draw>; 3];
 
+/// 只画图的一部分又放大时，线性采样会混进旁边的像素：两头各收半个纹素。
+/// `start` / `len`：源矩形在这个方向上的起点与长度；`whole`：整张图；`drawn`：画成多少像素。
+fn inset(start: f32, len: f32, whole: f32, drawn: f32, texel: f32) -> (f32, f32) {
+    if len >= whole || drawn <= len / texel {
+        return (start, len);
+    }
+    let cut = (texel / 2.0).min(len / 2.0);
+    (start + cut, len - 2.0 * cut)
+}
+
 /// 把放置变成实例（追加到 `out`）。`placements` 已经按画的顺序排好；裁到 `cols`×`rows` 的网格里。
 /// 还没取到的图不画。`atlas` 是着色器拿来除纹理坐标的图集边长。
 pub(crate) fn build_images(
@@ -216,10 +244,17 @@ pub(crate) fn build_images(
         }
         let first = out.len() as u32;
         let image = match slot {
-            Slot::Texture { source, used, .. } => {
+            Slot::Texture {
+                source,
+                texel,
+                used,
+                ..
+            } => {
                 *used = clock;
                 let [sx, sy, sw, sh] = p.source.map(|v| v as f32);
                 let (iw, ih) = (source.0 as f32, source.1 as f32);
+                let (sx, sw) = inset(sx, sw, iw, x1 - x0, texel.0);
+                let (sy, sh) = inset(sy, sh, ih, y1 - y0, texel.1);
                 let u = |x: f32| (sx + sw * (x - x0) / (x1 - x0)) / iw * atlas;
                 let v = |y: f32| (sy + sh * (y - y0) / (y1 - y0)) / ih * atlas;
                 out.push(Instance {
@@ -230,7 +265,7 @@ pub(crate) fn build_images(
                 });
                 Some(p.handle)
             }
-            Slot::Bad | Slot::Full => {
+            Slot::Bad | Slot::Full(_) => {
                 out.push(solid(cx0, cy0, w, h, PLACEHOLDER));
                 if w > 2.0 && h > 2.0 {
                     let inside = PLACEHOLDER_INSIDE;
