@@ -20,7 +20,7 @@ use nsh_base::{h_resizable, resizable_panel, v_resizable};
 use nsh_core::element::desktop::window;
 use nsh_core::prelude::*;
 
-use crate::form::{CANCEL, Form, Item as FormItem, Submit};
+use crate::form::{CANCEL, CARET, Form, Item as FormItem, Submit};
 use crate::host::{CanvasHost, ShellHost};
 use crate::keys::{KeyRoute, ShortcutId, ShortcutStyle, ShortcutTable, route_key};
 use crate::layout::{Axis, Layout, LayoutTree};
@@ -460,6 +460,13 @@ static FORM_TEXTS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(B
 static FORM_FOCUSED: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
 /// 表单里开关与选项的值：窗口 → (key → 值)。进信号：点了要重画高亮。
 static FORM_PICKS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
+
+/// `Form::keys` 里的写法对不对（写错了 nsh 会 panic）。
+pub fn valid_keystroke(stroke: &str) -> bool {
+    [true, false]
+        .iter()
+        .all(|apple| nsh_core::keymap::Keystroke::parse_with(stroke, *apple).is_ok())
+}
 
 /// 任意线程：在窗口 `w` 里显示（或换掉、关掉）表单弹层。换了一个表单（`id` 不同）时清掉上一个里输入的东西。
 pub fn set_form(w: WindowHandle, form: Option<Form>) {
@@ -1041,19 +1048,35 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
-    let mut col = view()
+    let panel = view()
         .absolute()
-        .top(px(40.0))
         .left(px(left))
-        .w(px(460.0))
         .flex_col()
-        .bg(rgb(0xffffff))
-        .child(text(form.title.clone()));
+        .bg(rgb(0xffffff));
+    let panel = match form.bottom {
+        true => panel.right(px(12.0)).bottom(px(12.0)),
+        false => panel.top(px(40.0)).w(px(460.0)),
+    };
+    let mut col = panel.child(text(form.title.clone()));
+    for (stroke, action) in form.keys.clone() {
+        // 在输入框里也归弹层：比如候选开着时的上下键。输入法拼字时平台不把键交过来。
+        let options = nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            over_focused: nsh_core::keymap::OverFocused::Always,
+            repeat: true,
+            ..Default::default()
+        };
+        nsh_core::element::on_key_with(&stroke, options, move |_| form_submit(handle, &action));
+    }
     // 只在这个表单第一次画出来时把焦点给第一个输入框。
     let mut first_input = {
         let mut focused = FORM_FOCUSED.lock().expect("form lock");
+        // 多行输入框自己记焦点（见 `FormItem::Area`）。
+        let area = |i: &FormItem| matches!(i, FormItem::Area { .. });
         let first = focused.get(&handle) != Some(&form.id);
-        focused.insert(handle, form.id.clone());
+        if !form.items.iter().any(area) {
+            focused.insert(handle, form.id.clone());
+        }
         first
     };
     for item in form.items {
@@ -1088,6 +1111,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                     let pressed = cancel.clone();
                     let field = nsh_core::element::input()
                         .default_value(stored.unwrap_or(initial))
+                        // 分支名、要找的文字：别把引号、连字符换成花样的。
+                        .auto_correct(false)
                         .auto_focus(std::mem::take(&mut first_input))
                         .on_change(move |t: &str| {
                             FORM_TEXTS
@@ -1129,6 +1154,62 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                             }
                         });
                     col.child(text(label).text_color(rgb(GRAY))).child(field)
+                }
+                FormItem::Area {
+                    key,
+                    initial,
+                    caret,
+                } => {
+                    // 每换一个新框都要焦点（翻了历史、插了路径、切了 pane）。
+                    let seen = format!("{}/{key}", form.id);
+                    let first = {
+                        let mut focused = FORM_FOCUSED.lock().expect("form lock");
+                        focused.insert(handle, seen.clone()) != Some(seen)
+                    };
+                    let note = move |key: String, value: String| {
+                        let mut texts = FORM_TEXTS.lock().expect("form lock");
+                        texts.entry(handle).or_default().insert(key, value);
+                    };
+                    let (on_text, on_caret) = (change.clone(), change.clone());
+                    let at = u32::try_from(caret).unwrap_or(u32::MAX);
+                    if first {
+                        note(CARET.into(), caret.to_string());
+                    }
+                    let stored = FORM_TEXTS
+                        .lock()
+                        .expect("form lock")
+                        .get(&handle)
+                        .and_then(|m| m.get(&key).cloned());
+                    let k = key.clone();
+                    let field = nsh_core::element::input()
+                        .key(key)
+                        .multiline(true)
+                        .submit_behavior(nsh_core::element::SubmitBehavior::Newline)
+                        .auto_correct(false)
+                        .default_value(stored.unwrap_or(initial))
+                        .selected_range((at, at))
+                        .auto_focus(first)
+                        .h(px(140.0))
+                        .on_change(move |t: &str| {
+                            note(k.clone(), t.to_owned());
+                            form_submit(handle, &on_text);
+                        })
+                        .on_selection_change(move |s: &nsh_core::element::Selection| {
+                            note(CARET.into(), s.end.to_string());
+                            form_submit(handle, &on_caret);
+                        });
+                    col.child(field)
+                }
+                FormItem::Pick {
+                    label,
+                    action,
+                    current,
+                } => {
+                    let mut row = view().child(text(format!(" {label} ")));
+                    if current {
+                        row = row.bg(rgb(0xcfd8e6));
+                    }
+                    col.child(row.on_press(move |_: &()| form_submit(handle, &action)))
                 }
                 FormItem::Toggle { key, label, on } => {
                     let on = picks.get(&key).map_or(on, |v| v == "1");

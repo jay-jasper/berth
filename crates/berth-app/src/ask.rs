@@ -1,6 +1,7 @@
 //! 画布要用户确认的几件事（S5a 规格 6.5–6.7），都用侧栏的表单弹层：多行粘贴、程序写剪贴板、打开不寻常的链接。
 
-use berth_shell::form::{Button, CANCEL, Form, Item};
+use crate::sidebar;
+use berth_shell::form::{Button, CANCEL, CARET, Form, Item, Submit};
 
 /// 一个窗口同时只有一件在等确认。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +61,8 @@ pub fn form(ask: &Ask) -> Form {
         submit: String::new(),
         submit_shift: String::new(),
         change: String::new(),
+        keys: Vec::new(),
+        bottom: false,
     }
 }
 
@@ -90,12 +93,94 @@ pub fn find_form(n: u64, text: &str, status: String) -> Form {
         submit: FIND_UP.into(),
         submit_shift: FIND_DOWN.into(),
         change: FIND_TYPE.into(),
+        keys: Vec::new(),
+        bottom: false,
     }
 }
 
 pub const FIND_UP: &str = "find.up";
 pub const FIND_DOWN: &str = "find.down";
 pub const FIND_TYPE: &str = "find.type";
+
+/// Compose 框（S5d）。`name`：pane 叫什么。
+pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View) -> Form {
+    let mac = cfg!(target_os = "macos");
+    let mut items: Vec<Item> = Vec::new();
+    for (i, path) in v.picks.iter().enumerate() {
+        items.push(Item::Pick {
+            label: sidebar::clean(path),
+            action: format!("{COMPOSE_PICK}{i}"),
+            current: i == v.current,
+        });
+    }
+    items.push(Item::Area {
+        key: format!("text-{}", v.rev),
+        initial: v.text,
+        caret: v.caret,
+    });
+    let key = |stroke: &str, action: &str| (stroke.to_string(), action.to_string());
+    let mut keys = vec![key("mod+enter", COMPOSE_SEND), key("escape", CANCEL)];
+    if v.arrows {
+        keys.extend([key("up", COMPOSE_UP), key("down", COMPOSE_DOWN)]);
+    }
+    if !v.picks.is_empty() {
+        keys.extend([key("enter", COMPOSE_ACCEPT), key("tab", COMPOSE_ACCEPT)]);
+    }
+    let (status, bad) = v.status;
+    let hint = match mac {
+        true => "Cmd+回车 发送，回车换行；@ 引用文件；空着时按 ↑ 找回发过的",
+        false => "Ctrl+回车 发送，回车换行；@ 引用文件；空着时按 ↑ 找回发过的",
+    };
+    Form {
+        id: format!("compose-{pane}"),
+        title: format!("写给 {name}"),
+        items,
+        status: Some(match status.is_empty() {
+            true => (hint.into(), false),
+            false => (status, bad),
+        }),
+        buttons: vec![
+            Button::new("发送", COMPOSE_SEND),
+            Button::new("收起", COMPOSE_CLOSE),
+        ],
+        submit: String::new(),
+        submit_shift: String::new(),
+        change: COMPOSE_TYPE.into(),
+        keys,
+        bottom: true,
+    }
+}
+
+/// 表单的一个动作对 Compose 框意味着什么。
+pub fn compose_input(s: &Submit) -> Option<berth_ui_model::compose::Input> {
+    use berth_ui_model::compose::Input;
+    Some(match s.action.as_str() {
+        COMPOSE_SEND => Input::Send,
+        COMPOSE_UP => Input::Up,
+        COMPOSE_DOWN => Input::Down,
+        COMPOSE_ACCEPT => Input::Accept,
+        COMPOSE_CLOSE => Input::Close,
+        CANCEL => Input::Escape,
+        COMPOSE_TYPE => Input::Typed {
+            text: s
+                .values
+                .iter()
+                .find(|v| v.0.starts_with("text-"))?
+                .1
+                .clone(),
+            caret: s.text(CARET).parse().unwrap_or(usize::MAX),
+        },
+        other => Input::Pick(other.strip_prefix(COMPOSE_PICK)?.parse().ok()?),
+    })
+}
+
+const COMPOSE_SEND: &str = "compose.send";
+const COMPOSE_UP: &str = "compose.up";
+const COMPOSE_DOWN: &str = "compose.down";
+const COMPOSE_ACCEPT: &str = "compose.accept";
+const COMPOSE_CLOSE: &str = "compose.close";
+const COMPOSE_TYPE: &str = "compose.type";
+const COMPOSE_PICK: &str = "compose.pick.";
 
 /// 看不见、或者会打乱显示顺序的字符：控制字符、零宽字符、双向文字的控制符。
 fn hidden(c: char) -> bool {
@@ -146,5 +231,40 @@ mod tests {
         ))));
         assert!(f.items.contains(&Item::Muted("……还有 2 行".into())));
         assert!(!f.items.contains(&Item::Text("6".into())));
+    }
+
+    #[test]
+    fn the_compose_form_round_trips() {
+        use berth_ui_model::compose::{Compose, Input};
+        let mut c = Compose::new();
+        c.handle(Input::Open("p1".into()));
+        let shown = |c: &Compose| compose_form("p1", "claude", c.view().unwrap());
+        let f = shown(&c);
+        let has = |f: &Form, stroke: &str| f.keys.iter().any(|k| k.0 == stroke);
+        assert!(has(&f, "mod+enter") && has(&f, "escape"));
+        // 没有候选、没有历史：上下键、回车归输入框。
+        assert!(!has(&f, "up") && !has(&f, "enter"));
+        let edited = [
+            ("text-1".to_string(), "看 @a".to_string()),
+            (CARET.into(), "4".into()),
+        ];
+        let submit = |action: &str| Submit {
+            action: action.into(),
+            values: f.values(&edited.clone().into_iter().collect()),
+        };
+        c.handle(compose_input(&submit(COMPOSE_TYPE)).unwrap());
+        c.handle(Input::Files {
+            pane: "p1".into(),
+            paths: vec!["a.rs".into()],
+        });
+        let f = shown(&c);
+        assert!(has(&f, "up") && has(&f, "enter"));
+        c.handle(compose_input(&submit("compose.pick.0")).unwrap());
+        assert_eq!(c.view().unwrap().text, "看 @a.rs ");
+        assert!(compose_input(&submit("nope")).is_none());
+        for (stroke, _) in shown(&c).keys.iter().chain(&f.keys) {
+            let parsed = berth_shell::nsh::valid_keystroke(stroke);
+            assert!(parsed, "{stroke}");
+        }
     }
 }

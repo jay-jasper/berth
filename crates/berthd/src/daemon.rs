@@ -35,6 +35,11 @@ const IMAGE_CHUNK: usize = 1024 * 1024;
 /// 一条连接上排着没写出去的大块数据（图片、历史、选区文本）最多这么多字节。一条选区文本最多 8 MiB。
 const MAX_QUEUED_BULK_BYTES: usize = 12 * IMAGE_CHUNK;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
+/// Compose 框一次最多发多少字节。
+const MAX_PROMPT: usize = 256 * 1024;
+/// 文件名单最多多少个、多少字节。
+const MAX_FILES: usize = 50_000;
+const MAX_FILES_BYTES: usize = 4 << 20;
 /// 最多留多少个关掉的 pane（S5d）。
 const MAX_CLOSED: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -2324,6 +2329,14 @@ impl Daemon {
                     }),
                 }
             }
+            Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
+            Some(request::Req::Files(f)) => match self.find(&f.pane) {
+                Ok(id) => {
+                    self.list_files(conn, req.req_id, self.pane_dir(&id, None));
+                    return;
+                }
+                Err((reason, message)) => self.reject(req.req_id, reason, message),
+            },
             Some(request::Req::Turns(t)) => match self.git_target(&t.pane, &t.dir) {
                 Ok((Some(pane), dir)) => {
                     self.git_job(crate::gitwork::GitJob::Turns {
@@ -2487,6 +2500,52 @@ impl Daemon {
             intent: ReviewIntent::Reply { message: None },
         });
         None
+    }
+
+    /// Compose 框（S5d）：检查与写入在这一步里做完，中间状态不会变。agent 正在干活时也发：它自己会排队或插进这一轮。
+    fn on_prompt(&self, req_id: u64, p: &term_proto::msg::PromptRequest) -> response::Resp {
+        if p.text.len() > MAX_PROMPT {
+            return self.reject(req_id, Reason::Invalid, "文字太长（最多 256 KiB）");
+        }
+        if p.text.trim().is_empty() {
+            return self.reject(req_id, Reason::Invalid, "没有内容");
+        }
+        let id = match self.find(&p.pane) {
+            Ok(id) => id,
+            Err((reason, message)) => return self.reject(req_id, reason, message),
+        };
+        if let Err(why) = self.deliverable(&id) {
+            return self.reject(req_id, Reason::Busy, why);
+        }
+        if !self.write_paste(&id, &p.text, !p.no_submit) {
+            return self.reject(req_id, Reason::Busy, "pane 还没有接上");
+        }
+        response::Resp::Prompt(term_proto::msg::PromptReply {})
+    }
+
+    /// `dir` 底下的文件名单。不占 git 线程（那里还有 agent 在等快照）：自己一个线程，git 卡住也只耽误这一个请求。
+    fn list_files(&self, conn: u64, req_id: u64, dir: PathBuf) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let found = berth_git::Git::probe()
+                .and_then(|git| berth_git::list_files(&git, &dir, MAX_FILES, MAX_FILES_BYTES));
+            let cont: Cont = Box::new(move |d: &mut Daemon| {
+                let resp = match found {
+                    Ok((paths, truncated)) => {
+                        response::Resp::Files(term_proto::msg::FilesReply { paths, truncated })
+                    }
+                    Err(e) => d.reject(req_id, Reason::Unsupported, e.to_string()),
+                };
+                d.send(
+                    conn,
+                    Frame::Response(Response {
+                        req_id,
+                        resp: Some(resp),
+                    }),
+                );
+            });
+            let _ = tx.send(ToDaemon::Continue(cont));
+        });
     }
 
     /// 能不能现在把多行文字安全地交给这个 pane（规格 5.4）：Err 是给用户看的原因。

@@ -83,6 +83,7 @@ const JUMPS: [(KeyCode, ShortcutId, CommandKey); 2] = [
 const COPY_OUTPUT: ShortcutId = ShortcutId(32);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
+const COMPOSE: ShortcutId = ShortcutId(42);
 /// 查找框里停了这么久没打字才找。
 const FIND_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 /// 链接的地址至少在画面上显示了这么久，点了才打开。
@@ -201,6 +202,10 @@ pub struct App {
     gpu: Rc<GpuContext>,
     /// 等用户确认的事（粘贴、剪贴板、链接），每个窗口一件。
     asks: RefCell<HashMap<WindowId, Ask>>,
+    /// 各窗口的 Compose 框（S5d）。
+    composes: RefCell<HashMap<WindowId, berth_ui_model::compose::Compose>>,
+    /// 各窗口现在的弹层的 id（空 = 没有）。
+    form_shown: RefCell<HashMap<WindowId, String>>,
     /// 查找框里动过多少次（打字停下来才找）。
     find_typed: Cell<u64>,
     /// 终端图片：正在取的，与取好的纹理（S4c 计划 3）。换连接时都作废。
@@ -478,7 +483,10 @@ impl App {
                 Effect::RedrawCanvas(w) => {
                     post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(w)))));
                 }
-                Effect::RedrawSidebar => self.update_sidebar(),
+                Effect::RedrawSidebar => {
+                    self.follow_compose();
+                    self.update_sidebar();
+                }
                 Effect::Reconnect { .. } if self.shutting_down.get() => {}
                 Effect::Reconnect { after } => {
                     std::thread::spawn(move || {
@@ -594,7 +602,26 @@ impl App {
                         let (n, text, status) = model.find_view(*w)?;
                         Some(crate::ask::find_form(n, text, status))
                     }),
-            };
+            }
+            .or_else(|| {
+                let mut all = self.composes.borrow_mut();
+                let c = all.get_mut(w)?;
+                let pane = c.pane()?.to_string();
+                let id = format!("compose-{pane}");
+                // 别的弹层盖过它：输入框是新的，从草稿开始。
+                if self
+                    .form_shown
+                    .borrow()
+                    .get(w)
+                    .is_some_and(|old| *old != id)
+                {
+                    c.remount();
+                }
+                let name = model.panes().iter().find(|p| p.id == pane)?.name.clone();
+                Some(crate::ask::compose_form(&pane, &name, c.view()?))
+            });
+            let id = form.as_ref().map_or(String::new(), |f| f.id.clone());
+            self.form_shown.borrow_mut().insert(*w, id);
             berth_shell::nsh::set_form(handle(*w), form);
         }
         if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
@@ -973,6 +1000,11 @@ impl App {
                 self.answer(w, submit.action == crate::ask::YES);
             }
             SidebarAction::Form(submit) if self.find_shown(w) => self.find_input(w, &submit),
+            SidebarAction::Form(submit) if self.compose_shown(w) => {
+                if let Some(input) = crate::ask::compose_input(&submit) {
+                    self.compose(w, input);
+                }
+            }
             SidebarAction::Form(submit) => {
                 let input = {
                     let wtui = self.wtui.borrow();
@@ -1097,6 +1129,69 @@ impl App {
         });
     }
 
+    /// 窗口 `w` 现在的弹层是不是 Compose 框。
+    fn compose_shown(&self, w: WindowId) -> bool {
+        let shown = self.form_shown.borrow();
+        shown.get(&w).is_some_and(|id| id.starts_with("compose-"))
+    }
+
+    /// 打开着的 Compose 框跟着窗口选中的 pane 走；pane 没了就收起。
+    fn follow_compose(self: &Rc<App>) {
+        use berth_ui_model::compose::Input;
+        let todo: Vec<(WindowId, Input)> = {
+            let model = self.model.borrow();
+            let mut all = self.composes.borrow_mut();
+            let mut todo = Vec::new();
+            for (w, c) in all.iter_mut() {
+                // 断线时列表还在；重连后不在了的才忘掉。
+                c.keep_only(&|pane| model.panes().iter().any(|p| p.id == pane));
+                let Some(pane) = c.pane() else { continue };
+                match model.selected(*w) {
+                    Some(now) if now == pane => {}
+                    Some(now) => todo.push((*w, Input::Open(now.to_string()))),
+                    None => todo.push((*w, Input::Close)),
+                }
+            }
+            todo
+        };
+        for (w, input) in todo {
+            self.compose(w, input);
+        }
+    }
+
+    fn compose(self: &Rc<App>, w: WindowId, input: berth_ui_model::compose::Input) {
+        use berth_ui_model::compose::{Input, Output};
+        let outputs = self
+            .composes
+            .borrow_mut()
+            .entry(w)
+            .or_default()
+            .handle(input);
+        for o in outputs {
+            let paths = self.paths.clone();
+            match o {
+                Output::Send { pane, text } => {
+                    std::thread::spawn(move || {
+                        let sent = crate::worktree::send_prompt(&paths, pane, text);
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.compose(w, Input::Sent(sent)));
+                        }));
+                    });
+                }
+                Output::Files(pane) => {
+                    std::thread::spawn(move || {
+                        let files = crate::worktree::list_files(&paths, pane.clone());
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.compose(w, Input::Files { pane, paths: files }));
+                        }));
+                    });
+                }
+                Output::Redraw => self.update_sidebar(),
+                Output::Closed => self.focus_canvas(w),
+            }
+        }
+    }
+
     /// 窗口 `w` 现在的弹层是不是查找（见 `update_sidebar` 的先后）。
     fn find_shown(&self, w: WindowId) -> bool {
         let busy = self
@@ -1216,6 +1311,8 @@ impl App {
         self.asks.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
         self.wtui.borrow_mut().remove(&w);
+        self.composes.borrow_mut().remove(&w);
+        self.form_shown.borrow_mut().remove(&w);
         if self.current.get() == w {
             self.current.set(MAIN);
         }
@@ -1883,6 +1980,8 @@ pub fn setup(shell: &NshShellHost) {
         smoke_review_seen: Cell::new(false),
         smoke_image_started: Cell::new(false),
         asks: RefCell::new(HashMap::new()),
+        composes: RefCell::new(HashMap::new()),
+        form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),
         images: RefCell::new(ImageLoader::default()),
         textures: RefCell::new(ImageTextures::new(IMAGE_TEXTURES)),
@@ -1934,7 +2033,11 @@ pub fn setup(shell: &NshShellHost) {
     for (chord, id) in JUMPS
         .map(|(code, id, _)| (Chord { code, mods }, id))
         .into_iter()
-        .chain([(output, COPY_OUTPUT), (undo, UNDO_CLOSE)])
+        .chain([
+            (output, COPY_OUTPUT),
+            (undo, UNDO_CLOSE),
+            (chord('e', true), COMPOSE),
+        ])
     {
         if let Err(e) = table.insert(chord, id) {
             eprintln!("berth: shortcut {chord:?}: {e}");
@@ -1957,6 +2060,11 @@ pub fn setup(shell: &NshShellHost) {
                 a.paste(w, false);
             } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
                 a.zoom(w, by);
+            } else if id == COMPOSE {
+                let pane = a.model.borrow().selected(w).map(str::to_owned);
+                if let Some(pane) = pane {
+                    a.compose(w, berth_ui_model::compose::Input::Open(pane));
+                }
             } else if id == UNDO_CLOSE {
                 a.apply(Event::UndoClose(w));
             } else if id == FIND {

@@ -187,6 +187,8 @@ pub enum StateOp {
 >   退出码、输出起止）。每个请求正好一条答复，找不到时没有 `mark`。`PaneState.now_in`：shell 报的当前目录，只用来显示。
 > - 查找（S5c 计划 3）：`FindFetch`（kind 35）给一段行，daemon 从下往上找，`FindHits`（kind 36）给出全部命中的位置与找到了哪一行；
 >   没找完窗口接着要。一批最多 2 万行或 1 MiB 文字，不占住 daemon。
+> - Compose 框（S5d 计划 2）：请求 `Prompt`（把文字当作粘贴交给 pane 里的 agent；检查与写入在一步里做完，不能发时 `Error` 带原因）与
+>   `Files`（pane 当前目录底下的文件，`git ls-files` 取，只读）。关 pane 的撤销（计划 1）：`ClosePane.undo`、`Ack.undo_secs`、`UndoClose`。
 > - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。

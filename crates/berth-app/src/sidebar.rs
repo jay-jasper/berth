@@ -182,13 +182,17 @@ pub fn label(p: &PaneView) -> String {
     format!("{short} {name}")
 }
 
+/// 去掉控制字符（包括改变书写方向的）。
+pub fn clean(text: &str) -> String {
+    let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars()
+        .filter(|c| !c.is_control() && !bidi(*c))
+        .collect()
+}
+
 /// 当前目录。是程序给的：控制字符（包括改变书写方向的）去掉，太长的留住末尾。
 fn hint(dir: &str) -> String {
-    let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    let clean: Vec<char> = dir
-        .chars()
-        .filter(|c| !c.is_control() && !bidi(*c))
-        .collect();
+    let clean: Vec<char> = clean(dir).chars().collect();
     match clean.len().checked_sub(HINT_MAX) {
         Some(extra) if extra > 0 => format!("…{}", clean[extra..].iter().collect::<String>()),
         _ => clean.into_iter().collect(),

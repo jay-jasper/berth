@@ -202,6 +202,8 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
         submit: submit.to_string(),
         submit_shift: String::new(),
         change: String::new(),
+        keys: Vec::new(),
+        bottom: false,
     })
 }
 
@@ -250,6 +252,35 @@ fn request_once(paths: &Paths, req: WorktreeRequest) -> Result<WorktreeReply, St
         Ok(response::Resp::Worktree(r)) => Ok(r),
         Ok(_) => Err("意外的响应".into()),
         Err(e) => Err(error_text(&e)),
+    }
+}
+
+/// 把一段文字交给 pane 里的 agent（S5d）；Err 是给用户看的原因。
+pub fn send_prompt(paths: &Paths, pane: String, text: String) -> Result<(), String> {
+    let mut c = Client::connect(paths, ClientKind::App).map_err(|e| error_text(&e))?;
+    let req = request::Req::Prompt(term_proto::msg::PromptRequest {
+        pane,
+        text,
+        no_submit: false,
+    });
+    match c.request(req, TIMEOUT) {
+        Ok(response::Resp::Prompt(_)) => Ok(()),
+        Ok(_) => Err("意外的响应".into()),
+        Err(e) => Err(error_text(&e)),
+    }
+}
+
+/// pane 的当前目录底下的文件；取不到（不在仓库里、没有 git）时是空的。
+pub fn list_files(paths: &Paths, pane: String) -> Vec<String> {
+    let req = request::Req::Files(term_proto::msg::FilesRequest { pane });
+    let reply = Client::connect(paths, ClientKind::App).and_then(|mut c| c.request(req, TIMEOUT));
+    match reply {
+        Ok(response::Resp::Files(f)) => f.paths,
+        Ok(_) => Vec::new(),
+        Err(e) => {
+            log::info!("file list: {}", error_text(&e));
+            Vec::new()
+        }
     }
 }
 
