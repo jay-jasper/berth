@@ -1190,6 +1190,9 @@ pub struct ScreenSnapshot {
     /// 程序改过的颜色（OSC 4 / 10–12）；缺省 = 没改过。S4a 新增。
     #[prost(message, optional, tag = "10")]
     pub colors: Option<ScreenColors>,
+    /// 屏幕上的图片；缺省 = 没有。S4c 新增。
+    #[prost(message, optional, tag = "11")]
+    pub images: Option<ImageTable>,
 }
 
 /// 程序改过的颜色：盖在窗口的主题上面。颜色是 `0xRRGGBB`。
@@ -1256,6 +1259,9 @@ pub struct ScreenDelta {
     /// 还原了的在 `cleared` 里）；缺省 = 没变。快照里的那一份是完整的。S4a 新增。
     #[prost(message, optional, tag = "10")]
     pub colors: Option<ScreenColors>,
+    /// 屏幕上的图片变了：新的一整份（可能是空的）；缺省 = 没变。S4c 新增。
+    #[prost(message, optional, tag = "11")]
+    pub images: Option<ImageTable>,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。
@@ -1268,6 +1274,93 @@ pub struct Subscribe {
     /// 订阅的一方的主题色（S4a 新增）；缺省 = 没说，daemon 用上一次知道的（都没有时是内置的黑底浅字）。
     #[prost(message, optional, tag = "3")]
     pub theme: Option<ThemeColors>,
+    /// 订阅的一方能画图片（S4c 新增）。有这样的客户端连着时 daemon 才替程序存图、应答图片查询。
+    #[prost(bool, tag = "4")]
+    pub images: bool,
+}
+
+/// 屏幕上的图片，按画的顺序（先画的在下面）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ImageTable {
+    #[prost(message, repeated, tag = "1")]
+    pub placements: Vec<ImagePlacement>,
+}
+
+/// 屏幕上的一个图片放置。`x` / `y` / `width` / `height` 以单元格为单位（可以是小数）。
+#[derive(Clone, Copy, PartialEq, prost::Message)]
+pub struct ImagePlacement {
+    /// 图片的句柄：用 `ImageFetch` 取它的字节。
+    #[prost(uint64, tag = "1")]
+    pub handle: u64,
+    /// 左上角的单元格；行可以是负的（上半截滚出了屏幕）。
+    #[prost(uint32, tag = "2")]
+    pub col: u32,
+    #[prost(sint32, tag = "3")]
+    pub row: i32,
+    /// 相对那个单元格左上角的偏移，与画多大。
+    #[prost(float, tag = "4")]
+    pub x: f32,
+    #[prost(float, tag = "5")]
+    pub y: f32,
+    #[prost(float, tag = "6")]
+    pub width: f32,
+    #[prost(float, tag = "7")]
+    pub height: f32,
+    /// 画图片的哪一块（像素）。
+    #[prost(uint32, tag = "8")]
+    pub source_x: u32,
+    #[prost(uint32, tag = "9")]
+    pub source_y: u32,
+    #[prost(uint32, tag = "10")]
+    pub source_width: u32,
+    #[prost(uint32, tag = "11")]
+    pub source_height: u32,
+    /// 层次：负的在文字下面，低于 -2³⁰ 的连单元格的背景也盖在它上面。
+    #[prost(sint32, tag = "12")]
+    pub z: i32,
+}
+
+/// 窗口 → daemon：要一张图从 `offset` 起的字节。一次要一块，收到了再要下一块。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ImageFetch {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub handle: u64,
+    #[prost(uint64, tag = "3")]
+    pub offset: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum ImageFormat {
+    /// 图片已经不在了（被删除、淘汰）：别的字段都是 0，没有字节。
+    Missing = 0,
+    Rgb = 1,
+    Rgba = 2,
+    Png = 3,
+}
+
+/// daemon → 窗口：一张图的一块字节。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ImageData {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub handle: u64,
+    #[prost(enumeration = "ImageFormat", tag = "3")]
+    pub format: i32,
+    #[prost(uint32, tag = "4")]
+    pub width: u32,
+    #[prost(uint32, tag = "5")]
+    pub height: u32,
+    /// 整张图多少字节；`offset + bytes.len()` 到了它就取完了。
+    #[prost(uint64, tag = "6")]
+    pub total: u64,
+    #[prost(uint64, tag = "7")]
+    pub offset: u64,
+    #[prost(bytes = "vec", tag = "8")]
+    pub bytes: Vec<u8>,
 }
 
 /// pane 有了新输出（按 pane 节流广播给所有客户端，不占 epoch）。

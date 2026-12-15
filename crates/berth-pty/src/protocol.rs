@@ -47,6 +47,12 @@ pub enum Frame {
     Kill {
         grace_ms: u32,
     },
+    /// 客户端 → 持有进程：一个单元格多少像素。PTY 的窗口大小据此带上像素（程序用 `TIOCGWINSZ` 算图片
+    /// 该画多大）。旧的持有进程跳过它。
+    CellPixels {
+        width: u16,
+        height: u16,
+    },
     /// 客户端主动断开：持有进程收到后关闭这条连接，进程继续运行。
     Bye,
     /// 客户端 → 持有进程：连接上的第一帧。`resume_from` 是希望收到的第一个输出字节的绝对偏移，
@@ -99,6 +105,7 @@ mod kind {
     pub const KILL: u8 = 0x03;
     pub const BYE: u8 = 0x04;
     pub const CLIENT_HELLO: u8 = 0x05;
+    pub const CELL_PIXELS: u8 = 0x06;
     pub const HELLO: u8 = 0x81;
     pub const OUTPUT: u8 = 0x82;
     pub const EXITED: u8 = 0x83;
@@ -180,6 +187,7 @@ impl Frame {
             Frame::Input(_) => kind::INPUT,
             Frame::Resize { .. } => kind::RESIZE,
             Frame::Kill { .. } => kind::KILL,
+            Frame::CellPixels { .. } => kind::CELL_PIXELS,
             Frame::Bye => kind::BYE,
             Frame::ClientHello { .. } => kind::CLIENT_HELLO,
             Frame::Hello { .. } => kind::HELLO,
@@ -201,6 +209,10 @@ impl Frame {
                 p.extend_from_slice(&rows.to_le_bytes());
             }
             Frame::Kill { grace_ms } => p.extend_from_slice(&grace_ms.to_le_bytes()),
+            Frame::CellPixels { width, height } => {
+                p.extend_from_slice(&width.to_le_bytes());
+                p.extend_from_slice(&height.to_le_bytes());
+            }
             Frame::ClientHello {
                 min_version,
                 max_version,
@@ -270,6 +282,13 @@ impl Frame {
             }
             kind::KILL => {
                 let frame = Frame::Kill { grace_ms: f.u32()? };
+                f.end(frame)
+            }
+            kind::CELL_PIXELS => {
+                let frame = Frame::CellPixels {
+                    width: f.u16()?,
+                    height: f.u16()?,
+                };
                 f.end(frame)
             }
             kind::BYE => f.end(Frame::Bye),

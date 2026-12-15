@@ -85,6 +85,7 @@ pub fn spawn(paths: &Paths, pane_id: &str, holder_src: &Path, s: PaneSpawn) -> R
 enum WriteOp {
     Input(Vec<u8>),
     Resize(u16, u16),
+    CellPixels(u16, u16),
     Kill(Duration),
 }
 
@@ -150,6 +151,7 @@ impl PaneIo {
                     let result = match op {
                         WriteOp::Input(bytes) => input.send_input(&bytes),
                         WriteOp::Resize(cols, rows) => input.resize(cols, rows),
+                        WriteOp::CellPixels(w, h) => input.set_cell_pixels(w, h),
                         WriteOp::Kill(grace) => input.kill_tree(grace),
                     };
                     if let Err(e) = result {
@@ -172,6 +174,11 @@ impl PaneIo {
         let _ = self.tx.send(WriteOp::Resize(cols, rows));
     }
 
+    /// 单元格的像素大小变了：PTY 的窗口大小跟着带上像素。
+    pub fn set_cell_pixels(&self, width: u16, height: u16) {
+        let _ = self.tx.send(WriteOp::CellPixels(width, height));
+    }
+
     /// 结束进程树（宽限后强制）。连接保留，好让持有进程把 Exited 送达后立即退出。
     pub fn kill(&self, grace: Duration) {
         let _ = self.tx.send(WriteOp::Kill(grace));
@@ -188,6 +195,10 @@ impl Drop for PaneIo {
 pub struct PaneTerm {
     pub term: Terminal,
     gate: ReplyGate,
+    /// 图片的字节：和终端内核里的宿主是同一份。没打开图片时是 None。
+    pub images: Option<crate::images::PaneImages>,
+    /// 一个单元格的像素大小；(0, 0) = 不知道。
+    pub cell: (u16, u16),
 }
 
 impl PaneTerm {
@@ -195,6 +206,8 @@ impl PaneTerm {
         PaneTerm {
             term: Terminal::new(info.cols.max(1), info.rows.max(1)),
             gate: ReplyGate::new(history_end),
+            images: None,
+            cell: (0, 0),
         }
     }
 

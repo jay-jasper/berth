@@ -197,6 +197,10 @@ impl HolderInput {
         write_frame(&mut &*self.stream, &Frame::Resize { cols, rows })
     }
 
+    pub fn set_cell_pixels(&mut self, width: u16, height: u16) -> io::Result<()> {
+        write_frame(&mut &*self.stream, &Frame::CellPixels { width, height })
+    }
+
     /// 请求结束整棵进程树：先温和结束，`grace` 之后强制结束。不等待结果，结果以 `Exited` 事件到达。
     /// 再发一次宽限期更短的请求会提前强制结束。
     pub fn kill_tree(&mut self, grace: Duration) -> io::Result<()> {

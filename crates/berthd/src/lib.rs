@@ -6,6 +6,7 @@ mod daemon;
 pub mod feed;
 mod gitwork;
 pub mod holder_exe;
+pub mod images;
 pub mod inbox;
 pub mod lock;
 pub mod pane;

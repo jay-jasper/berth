@@ -29,6 +29,8 @@ pub enum Frame {
     ScreenDelta(ScreenDelta),
     Subscribe(Subscribe),
     PaneActivity(PaneActivity),
+    ImageFetch(ImageFetch),
+    ImageData(ImageData),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -60,6 +62,8 @@ impl Frame {
             Frame::ScreenDelta(_) => FrameKind::ScreenDelta,
             Frame::Subscribe(_) => FrameKind::Subscribe,
             Frame::PaneActivity(_) => FrameKind::PaneActivity,
+            Frame::ImageFetch(_) => FrameKind::ImageFetch,
+            Frame::ImageData(_) => FrameKind::ImageData,
         }
     }
 
@@ -87,6 +91,8 @@ impl Frame {
             Frame::ScreenDelta(m) => m.encode_to_vec(),
             Frame::Subscribe(m) => m.encode_to_vec(),
             Frame::PaneActivity(m) => m.encode_to_vec(),
+            Frame::ImageFetch(m) => m.encode_to_vec(),
+            Frame::ImageData(m) => m.encode_to_vec(),
         }
     }
 
@@ -123,6 +129,8 @@ impl Frame {
             FrameKind::ScreenDelta => Frame::ScreenDelta(decode(p)?),
             FrameKind::Subscribe => Frame::Subscribe(decode(p)?),
             FrameKind::PaneActivity => Frame::PaneActivity(decode(p)?),
+            FrameKind::ImageFetch => Frame::ImageFetch(decode(p)?),
+            FrameKind::ImageData => Frame::ImageData(decode(p)?),
             FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq

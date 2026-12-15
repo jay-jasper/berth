@@ -340,6 +340,7 @@ fn subscriber_theme_answers_color_queries() {
                 bg: 0x1E_2E_3E,
                 cursor: 0xE0_A0_30,
             }),
+            ..Default::default()
         }))
         .unwrap();
     writer
@@ -350,4 +351,197 @@ fn subscriber_theme_answers_color_queries() {
         .unwrap();
     let text = wait_capture(&mut a, &id, "rgb:");
     assert!(text.contains("^[]11;rgb:1e1e/2e2e/3e3e^[\\"), "{text}");
+}
+
+// ---- S4c：终端图片 ----
+
+/// 一个能画图片的「窗口」：自己的一条连接，直接收发帧。
+#[cfg(unix)]
+struct Window {
+    writer: berthd::client::ClientWriter,
+    frames: std::sync::mpsc::Receiver<Result<Frame, berthd::client::ClientError>>,
+}
+
+#[cfg(unix)]
+impl Window {
+    /// 连上，上报 40×10、一格 10×20 像素，声明能画图片并订阅，等到第一份快照
+    ///（它在图片打开之后才发）。
+    fn open(d: &InProcess, id: &str) -> Window {
+        let (_, writer, frames) = Client::connect(&d.paths, ClientKind::App).unwrap().split();
+        let w = Window { writer, frames };
+        w.send(Frame::PaneResize(PaneResize {
+            pane: id.into(),
+            cols: 40,
+            rows: 10,
+            cell_width: 10,
+            cell_height: 20,
+        }));
+        w.send(Frame::Subscribe(Subscribe {
+            pane: id.into(),
+            images: true,
+            ..Default::default()
+        }));
+        w.next(|f| matches!(f, Frame::ScreenSnapshot(_)).then_some(()));
+        w
+    }
+
+    fn send(&self, f: Frame) {
+        self.writer.send(&f).unwrap();
+    }
+
+    fn next<T>(&self, mut pick: impl FnMut(Frame) -> Option<T>) -> T {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if let Some(v) = pick(self.frames.recv_timeout(left).unwrap().unwrap()) {
+                return v;
+            }
+        }
+    }
+
+    fn fetch(&self, id: &str, handle: u64, offset: u64) -> ImageData {
+        self.send(Frame::ImageFetch(ImageFetch {
+            pane: id.into(),
+            handle,
+            offset,
+        }));
+        self.next(|f| match f {
+            Frame::ImageData(d) => Some(d),
+            _ => None,
+        })
+    }
+}
+
+/// 每收到一个键就跑一遍 `perl`（里面把结果打印成以 ` end` 结尾的一行）。
+#[cfg(unix)]
+fn perl_on_key(d: &InProcess, perl: &str) -> Vec<String> {
+    let file = d.paths.data_dir.join("on_key.pl");
+    let src = format!(
+        "$| = 1; system 'stty -icanon -echo min 1'; print \"ready\\n\";\n\
+         while (sysread(STDIN, my $k, 1)) {{\n{perl}\n}}\n"
+    );
+    std::fs::write(&file, src).unwrap();
+    vec!["perl".into(), file.to_string_lossy().into_owned()]
+}
+
+/// 按一个键，等第 `n` 行结果。
+#[cfg(unix)]
+fn answer(c: &mut Client, id: &str, n: usize) -> String {
+    c.input(id, pane_input::Event::Text("x".into())).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let text = c.capture(id, 0).unwrap();
+        if let Some(line) = text.lines().filter(|l| l.ends_with(" end")).nth(n - 1) {
+            return line.to_string();
+        }
+        assert!(std::time::Instant::now() < deadline, "{text}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// 发一条图片查询加 DA1，读到 DA1 的应答为止，把应答显示出来。
+#[cfg(unix)]
+const PROBE: &str = r#"
+print "\e_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\e\\\e[c";
+my $r = ''; while ($r !~ /\e\[\?[\d;]*c/) { sysread(STDIN, my $b, 100) or last; $r .= $b; }
+$r =~ s/\e/^/g; print "$r end\n";
+"#;
+
+#[cfg(unix)]
+#[test]
+fn a_printed_image_reaches_a_window_that_can_draw() {
+    let d = start_in_process("img1");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    // 2×1 的 RGB：abcdef。
+    let script = r#"
+print "\e_Ga=T,f=24,s=2,v=1,i=7;YWJjZGVm\e\\";
+my $r = ''; while ($r !~ /\\/) { sysread(STDIN, my $b, 100) or last; $r .= $b; }
+$r =~ s/\e/^/g; print "$r end\n";
+"#;
+    let argv = perl_on_key(&d, script);
+    let id = new_pane(&mut c, argv);
+    wait_capture(&mut c, &id, "ready");
+    let w = Window::open(&d, &id);
+    assert!(answer(&mut c, &id, 1).contains("^_Gi=7;OK^\\"));
+    // 放置在屏幕帧里。
+    let placed = w.next(|f| {
+        let images = match f {
+            Frame::ScreenSnapshot(s) => s.images,
+            Frame::ScreenDelta(d) => d.images,
+            _ => None,
+        }?;
+        images.placements.first().copied()
+    });
+    assert_eq!((placed.source_width, placed.source_height), (2, 1));
+    assert!((placed.width - 0.2).abs() < 1e-6 && (placed.height - 0.05).abs() < 1e-6);
+    // 取字节；越界的偏移没有字节；不在的图答「没有」。
+    let got = w.fetch(&id, placed.handle, 2);
+    assert_eq!((got.width, got.height, got.total, got.offset), (2, 1, 6, 2));
+    assert_eq!(
+        (got.format, &got.bytes[..]),
+        (ImageFormat::Rgb as i32, &b"cdef"[..])
+    );
+    assert!(w.fetch(&id, placed.handle, 99).bytes.is_empty());
+    let missing = w.fetch(&id, placed.handle + 1000, 0);
+    assert_eq!(missing.format, ImageFormat::Missing as i32);
+}
+
+#[cfg(unix)]
+#[test]
+fn images_are_claimed_only_while_a_capable_client_is_connected() {
+    let d = start_in_process("img2");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let argv = perl_on_key(&d, PROBE);
+    let id = new_pane(&mut c, argv.clone());
+    wait_capture(&mut c, &id, "ready");
+    // 没有能画图的窗口：只有 DA1。
+    let no = answer(&mut c, &id, 1);
+    assert!(no.contains("^[?62") && !no.contains("OK"), "{no}");
+    let w = Window::open(&d, &id);
+    let yes = answer(&mut c, &id, 2);
+    assert!(yes.contains("^_Gi=31;OK^\\^[?62"), "{yes}");
+    // 窗口切到别的 pane（退订）：仍然支持。没显示过的新 pane 也支持。
+    w.send(Frame::Subscribe(Subscribe {
+        pane: id.clone(),
+        unsubscribe: true,
+        ..Default::default()
+    }));
+    w.fetch(&id, 0, 0); // 上一条已经处理过了
+    assert!(answer(&mut c, &id, 3).contains("OK"));
+    let hidden = new_pane(&mut c, argv);
+    wait_capture(&mut c, &hidden, "ready");
+    assert!(answer(&mut c, &hidden, 1).contains("OK"));
+    // 断开：不再支持。
+    drop(w);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!answer(&mut c, &id, 4).contains("OK"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_pty_window_size_carries_pixels() {
+    let d = start_in_process("img3");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let request = if cfg!(target_os = "macos") {
+        "0x40087468"
+    } else {
+        "0x5413"
+    };
+    let script = format!(
+        r#"my $w = "\0" x 8; ioctl(STDIN, {request}, $w) or die "ioctl: $!"; print join("x", unpack("S4", $w)), " end\n";"#
+    );
+    let argv = perl_on_key(&d, &script);
+    let id = new_pane(&mut c, argv);
+    wait_capture(&mut c, &id, "ready");
+    let _w = Window::open(&d, &id);
+    // 尺寸经持有进程到 PTY，比快照晚一点：多问几遍。
+    let mut last = String::new();
+    for n in 1..=6 {
+        last = answer(&mut c, &id, n);
+        if last == "10x40x400x200 end" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("{last}");
 }

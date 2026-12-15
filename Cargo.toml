@@ -53,6 +53,7 @@ yeslogic-fontconfig-sys = "6"
 freetype-rs = "0.38"
 libc = "0.2"
 png = "0.18"
+miniz_oxide = { version = "0.8.9", default-features = false, features = ["with-alloc"] }
 rustix = "1.1.6"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 berth-pty = { path = "crates/berth-pty" }

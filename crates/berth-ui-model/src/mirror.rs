@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use term_core::{CellStyle, CellWidth, Color, CursorShape, RenderCell, RenderGrid, Underline};
 use term_proto::msg::{
-    self, GridSize, LinkDef, RowPatch, ScreenColor, ScreenColors, ScreenCursor, ScreenDelta,
-    ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+    self, GridSize, ImagePlacement, LinkDef, RowPatch, ScreenColor, ScreenColors, ScreenCursor,
+    ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,8 @@ pub struct ScreenMirror {
     reverse_video: bool,
     mouse: u32,
     key_release: bool,
+    /// 屏幕上的图片，按画的顺序。
+    images: Vec<ImagePlacement>,
     /// 程序改过的颜色（盖在主题上面）。
     colors: ScreenColors,
     /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
@@ -73,6 +75,11 @@ impl ScreenMirror {
     /// 程序要不要按键的松开事件。旧的 daemon 不会设它：对它们不发松开（会被当成又按了一次）。
     pub fn key_release(&self) -> bool {
         self.key_release
+    }
+
+    /// 屏幕上的图片，按画的顺序（先画的在下面）。
+    pub fn images(&self) -> &[ImagePlacement] {
+        &self.images
     }
 
     /// 程序改过的颜色；都没改过时各项是空的。
@@ -120,6 +127,7 @@ impl ScreenMirror {
         self.reverse_video = s.reverse_video;
         self.mouse = s.mouse;
         self.key_release = s.key_release;
+        self.images = s.images.clone().unwrap_or_default().placements;
         // 快照里的是完整的一份：从空的开始并（顺便把坏掉的对端给的越界项、乱序项理好）。
         self.colors = ScreenColors::default();
         if let Some(full) = &s.colors {
@@ -151,6 +159,9 @@ impl ScreenMirror {
         self.reverse_video = d.reverse_video;
         self.mouse = d.mouse;
         self.key_release = d.key_release;
+        if let Some(images) = &d.images {
+            self.images.clone_from(&images.placements);
+        }
         if let Some(diff) = &d.colors {
             apply_colors(&mut self.colors, diff);
         }
