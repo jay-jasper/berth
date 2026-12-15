@@ -299,8 +299,8 @@ impl Grid {
         &mut self.lines[y as usize][x as usize]
     }
 
-    /// 画笔在格子里的写法。表攒多了的话先回收一遍没人用的：所以拿到之后要马上写进格子，
-    /// 中间不能再要别的画笔或者追加码点。
+    /// 画笔在格子里的写法。表攒多了的话先重建一遍，格子里的编号会变：所以调用之前拿到的 `Cell` 与
+    /// `PenBits` 不能再用，拿到的这个要在下一次调用之前写进格子。
     #[inline]
     fn pen_bits(&mut self, pen: Pen) -> PenBits {
         if let Some(bits) = self.tables.cached(pen) {
@@ -313,7 +313,7 @@ impl Grid {
     }
 
     fn sweep(&mut self) {
-        self.tables.sweep(self.lines.iter().flatten());
+        self.tables.rebuild(self.lines.iter_mut().flatten());
     }
 
     /// 擦出来的空白格。
@@ -661,6 +661,8 @@ impl Grid {
         for y in 0..rows {
             self.repair_row(y);
         }
+        // 变小了的话旧的表可能大得多：还回去。
+        self.sweep();
     }
 }
 
