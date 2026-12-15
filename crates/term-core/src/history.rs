@@ -75,6 +75,7 @@ struct Entry {
     text: u32,
     lens: u32,
     runs: u32,
+    pens: u32,
     /// 存了多少格（行尾的空白不算）。
     used: u16,
     meta: RowMeta,
@@ -151,6 +152,7 @@ impl Chunk {
             text: self.text.len() as u32,
             lens: self.lens.len() as u32,
             runs: self.runs.len() as u32,
+            pens: self.pens.len() as u32,
             used: row.len() as u16,
             meta,
         });
@@ -160,13 +162,14 @@ impl Chunk {
         i.checked_sub(1).map_or(Entry::default(), |i| self.rows[i])
     }
 
-    /// 去掉最后一行。画笔留着（别的行可能在用）。
+    /// 去掉最后一行，连同它带来的画笔（前面的行不会用到后来才有的）：留着的话，画笔里的超链接一直算有人用。
     fn pop(&mut self) {
         self.rows.pop();
         let end = self.before(self.rows.len());
         self.text.truncate(end.text as usize);
         self.lens.truncate(end.lens as usize);
         self.runs.truncate(end.runs as usize);
+        self.pens.truncate(end.pens as usize);
     }
 
     /// 把第 `i` 行展开成 `cols` 格宽：短了补空白，长了截断（切到宽字符中间的整个去掉）。
@@ -279,7 +282,8 @@ impl History {
         }
         while self.bytes() > self.limit {
             if self.chunks.len() == 1 {
-                // 只剩正在写的这一块还超：这一行自己太大，或者缓冲翻倍时多要了。
+                // 只剩正在写的这一块还超：缓冲翻倍时多要了，或者这一行自己比上限还大（上限很小时才会，
+                // 这时前面的也已经丢了）。
                 self.squeeze();
                 break;
             }
@@ -428,6 +432,24 @@ mod tests {
         assert!(h.len() > 200);
         while h.pop(30).is_some() {}
         assert_eq!((h.bytes(), h.len()), (0, 0));
+    }
+
+    /// 取回的行带走它的画笔：不然里面的超链接一直算有人用，表满了新链接就记不下。
+    #[test]
+    fn popped_rows_release_their_links() {
+        let mut h = History::new(1 << 20);
+        let push = |h: &mut History, link| {
+            let mut g = grid(10, "x");
+            g.edit_pen(0, 0, |pen| pen.link = link);
+            h.push(g.row(0), RowMeta::default());
+        };
+        (1..=3).for_each(|n| push(&mut h, n));
+        h.pop(10);
+        h.pop(10);
+        assert_eq!(h.links().collect::<Vec<_>>(), [1]);
+        push(&mut h, 9);
+        assert_eq!(h.row(1, 10).unwrap().0[0].pen.link, 9);
+        assert_eq!(h.row(0, 10).unwrap().0[0].pen.link, 1);
     }
 
     #[test]
