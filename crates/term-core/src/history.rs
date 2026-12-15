@@ -78,8 +78,8 @@ impl RowMarks {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RowMeta {
     pub wrapped: bool,
-    /// 折行是因为最后一格放不下一个宽字符：那一格空着，不是内容。
-    pub hole: bool,
+    /// 折行时这一行写满了多少格（最后一格放不下宽字符、空着的不算）。之后改过宽度的话，后面的格子不是内容。
+    pub full: u16,
     pub marks: RowMarks,
     /// 这一行是哪条命令的提示符（`commands` 的编号）；0 = 不是。
     pub command: u32,

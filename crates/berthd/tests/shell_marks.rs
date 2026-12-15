@@ -288,12 +288,10 @@ fn bash_user_prompt_commands_keep_working() {
     for (i, bash) in shells("bash").iter().enumerate() {
         let modern = has_ps0(bash);
         for (j, rc) in [string, array, trap].into_iter().enumerate() {
-            if !modern && j == 1 {
-                continue; // 旧 bash 不支持数组的 PROMPT_COMMAND 与 PS0
-            }
             let mut s = Shell::start(&format!("c{i}{j}"), bash, &[(".bashrc", rc)]);
             assert_eq!(s.run("(exit 4)").exit, Some(4), "{}", s.screen());
-            if j < 2 {
+            // 旧 bash 只跑数组的第一个：标记照样有，用户的第二个本来就不跑。
+            if j == 0 || (j == 1 && modern) {
                 let text = s.screen();
                 assert!(text.contains("mine 4") && text.contains("[4]"), "{text}");
             }

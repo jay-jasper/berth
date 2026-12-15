@@ -314,8 +314,9 @@ if [ -n "${BERTH_SHELL_INTEGRATION-}" ]; then
   # 那就在最前面报提示符，不加在后面。
   if [ -n "$(trap -p DEBUG)" ]; then
     __berth_early=1
-  elif [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
-    # bash 5.1 起可以是数组。
+  elif (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )) &&
+    [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    # bash 5.1 起可以是数组；更早的只跑第一个，走下面那条（`+=` 加在第一个上）。
     PROMPT_COMMAND+=(__berth_mark)
   else
     # 换行接上：前面可能以 `&`、`;` 或注释结尾。

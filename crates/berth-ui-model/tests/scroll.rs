@@ -1381,3 +1381,56 @@ fn stale_results_are_dropped() {
     r.handle(Event::Disconnected);
     assert!(r.model.find_view(W).is_none());
 }
+
+/// 新开的 pane 还没有历史：第一处照样选中，没找完之前不说没有。
+#[test]
+fn the_first_hit_is_selected_without_any_history() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write("needle\r\nneedle\r\n");
+    r.handle(Event::FindOpen(W));
+    r.handle(Event::FindText {
+        window: W,
+        text: "needle".into(),
+    });
+    assert_eq!(r.status(), "正在找");
+    while r.answer_find() {}
+    assert_eq!(r.status(), "第 1 处，共 2 处");
+    r.find(&"x".repeat(300));
+    assert_eq!(r.status(), "要找的文字太长");
+}
+
+#[test]
+fn searching_again_does_not_move_the_view() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&("needle\r\n".to_string() + &numbered(0..50)));
+    r.handle(Event::FindOpen(W));
+    r.find("needle");
+    assert!(r.model.scrolled(W));
+    r.scroll(ScrollBy::Bottom);
+    // 进出备用屏之后从头找：人已经回到底部了，别把画面拽走。
+    for s in ["\x1b[?1049h", "\x1b[?1049l"] {
+        r.write(s);
+        while r.answer_find() {}
+    }
+    assert!(!r.model.scrolled(W));
+    assert!(r.status().ends_with("共 1 处"), "{}", r.status());
+}
+
+/// 行号对不上时等下一帧，不一直重发。
+#[test]
+fn a_stale_epoch_waits_for_the_next_frame() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&("needle\r\n".to_string() + &numbered(0..50)));
+    r.handle(Event::FindOpen(W));
+    // daemon 那边清了历史，那一帧还没到。
+    r.term.feed(b"\x1b[3J", &mut Vec::new());
+    r.handle(Event::FindText {
+        window: W,
+        text: "line".into(),
+    });
+    assert!(r.answer_find());
+    assert!(!r.answer_find(), "asked again without a new frame");
+    r.frame();
+    while r.answer_find() {}
+    assert!(r.status().starts_with("第 1 处"), "{}", r.status());
+}

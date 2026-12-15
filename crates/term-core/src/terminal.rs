@@ -284,7 +284,7 @@ impl Terminal {
         /// 一批最多找多少行、多少字节。
         const ROWS: u64 = 20_000;
         const BYTES: usize = 1 << 20;
-        let (range, (cols, rows)) = (self.history_range(), self.size());
+        let (range, (_, rows)) = (self.history_range(), self.size());
         let first = first.max(range.first);
         let end = end.min(range.end + u64::from(rows));
         let grid = &self.screen.grid;
@@ -315,8 +315,7 @@ impl Terminal {
                     self.snapshot_row(y as u16, &mut cells);
                     line.push_cells(row, &cells, grid.row_meta(y as u16));
                 } else if let Some((text, lens, used, meta)) = stored(row) {
-                    let pad = usize::from(cols.saturating_sub(used));
-                    line.push_stored(row, text, lens, meta, pad);
+                    line.push_stored(row, text, lens, used, meta);
                 }
             }
             bytes += line.len();

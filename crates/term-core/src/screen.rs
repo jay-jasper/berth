@@ -1314,8 +1314,9 @@ impl Screen {
 
     fn wrap(&mut self, hole: bool) {
         if self.full_width() {
+            let full = self.cols() - u16::from(hole);
             let meta = self.grid.row_meta_mut(self.y);
-            (meta.wrapped, meta.hole) = (true, hole);
+            (meta.wrapped, meta.full) = (true, full);
         }
         // 先换行再回左边距：滚不滚要按折行之前光标在不在左右边距里算（xterm）。
         self.linefeed();

@@ -7,6 +7,8 @@ use crate::history::RowMeta;
 
 /// 折行的逻辑行最多拼多少行：再长的在那里断开，横跨断口的找不到。
 pub(crate) const MAX_JOIN: u64 = 1000;
+/// 要找的文字最多多少字节：很长、自己重复的文字在很长的重复内容里找起来太慢，会占住 daemon。
+pub const MAX_NEEDLE: usize = 256;
 
 /// 要找的文字。
 #[derive(Clone, Debug)]
@@ -33,9 +35,9 @@ fn fold(c: char) -> char {
 }
 
 impl Needle {
-    /// 空的没法找：返回 None。
+    /// 空的、太长的没法找：返回 None。
     pub fn new(text: &str, match_case: bool) -> Option<Needle> {
-        if text.is_empty() {
+        if text.is_empty() || text.len() > MAX_NEEDLE {
             return None;
         }
         let cased = |c: char| fold(c) != c || c.to_uppercase().next() != Some(c);
@@ -127,14 +129,13 @@ impl Line {
     }
 
     /// 接上历史里的一行。行尾的空白没有存：折到下一行的要补上，文字才接得对。
-    pub fn push_stored(&mut self, at: u64, text: &str, lens: &[u8], meta: RowMeta, pad: usize) {
+    pub fn push_stored(&mut self, at: u64, text: &str, lens: &[u8], used: u16, meta: RowMeta) {
         let mut lens = lens.to_vec();
         let from = self.text.len();
         self.text.push_str(text);
-        let pad = match (meta.wrapped, meta.hole) {
-            (true, false) => pad,
-            (true, true) => pad.saturating_sub(1),
-            _ => 0,
+        let pad = match meta.wrapped {
+            true => usize::from(meta.full.saturating_sub(used)),
+            false => 0,
         };
         self.text.extend(std::iter::repeat_n(' ', pad));
         if !lens.is_empty() {
@@ -147,10 +148,8 @@ impl Line {
     pub fn push_cells(&mut self, at: u64, cells: &[RenderCell], meta: RowMeta) {
         let from = self.text.len();
         let mut lens = Vec::with_capacity(cells.len());
-        let cells = match meta.wrapped && meta.hole {
-            true => &cells[..cells.len().saturating_sub(1)],
-            false => cells,
-        };
+        // 行尾没写过的空白不是内容（历史里也没有存）。
+        let cells = &cells[..crate::selection::content(cells, meta).min(cells.len())];
         for c in cells {
             let text = match (c.width(), c.text()) {
                 (crate::grid::CellWidth::WideTail, _) => "",

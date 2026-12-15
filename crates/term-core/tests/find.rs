@@ -133,3 +133,36 @@ fn a_batch_is_bounded_and_quick() {
     let (hits, from) = t.find(&Needle::new("x", false).unwrap(), 0, u64::MAX, 10);
     assert!(hits.len() <= 10_000 && from > 0);
 }
+
+/// 折行之后改了宽度：折行处不多出空格，找得到、复制的也对。
+#[test]
+fn resizing_does_not_tear_wrapped_words() {
+    let mut t = term(10, 4, "abcdefghijKLMNO\r\nab 中中中中Z\r\n1\r\n2\r\n3\r\n");
+    let mut check = |cols: u16| {
+        t.resize(cols, 4);
+        for what in ["ijKL", "中中中中Z"] {
+            let hits = all(&t, what, false);
+            assert_eq!(hits.len(), 1, "{what} at {cols}");
+            assert_eq!(text(&t, hits[0]), what, "at {cols}");
+        }
+    };
+    check(10);
+    check(20);
+    // 屏幕上的也一样。
+    let mut t = term(10, 6, "abcdefghijKLMNO");
+    t.resize(20, 6);
+    let hits = all(&t, "ijKL", false);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(text(&t, hits[0]), "ijKL");
+    // 加宽之后又在折过的那一行后面写了字：写的不能丢。
+    t.feed(b"\x1b[1;15Hmore", &mut Vec::new());
+    assert_eq!(all(&t, "more", false).len(), 1);
+}
+
+#[test]
+fn trailing_blanks_are_not_content() {
+    let t = term(10, 3, "foo\r\nbar\r\n");
+    assert!(all(&t, "foo ", false).is_empty());
+    assert!(all(&t, " ", false).is_empty());
+    assert!(Needle::new(&"a".repeat(257), false).is_none());
+}
