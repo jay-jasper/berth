@@ -34,6 +34,37 @@ pub struct Command {
     pub end: Option<Point>,
 }
 
+/// 找哪条命令。行是绝对行号。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// 提示符在这一行上面的最近一条。
+    Above(u64),
+    /// 提示符在这一行下面的最近一条。
+    Below(u64),
+    /// 提示符就在这一行。
+    At(u64),
+    /// 最近跑完的。
+    Last,
+}
+
+/// 找到的命令：提示符在哪一行，输出的起止（核对过，对不上的没有）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub id: u32,
+    pub row: u64,
+    pub exit: Option<i32>,
+    pub running: bool,
+    pub text: String,
+    pub output: Option<(Point, Point)>,
+}
+
+impl Command {
+    /// 跑过（空回车、还没按回车的不算）。
+    pub(crate) fn ran(&self) -> bool {
+        self.running || self.exit.is_some() || self.start.is_some()
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Commands {
     map: BTreeMap<u32, Command>,

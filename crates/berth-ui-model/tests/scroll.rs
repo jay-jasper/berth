@@ -2,11 +2,15 @@
 
 use std::collections::VecDeque;
 
-use berth_ui_model::model::{AppModel, Effect, Event, Pointer, ScreenFrameIn, ScrollBy};
+use berth_ui_model::model::{
+    AppModel, CommandKey, Effect, Event, Pointer, ScreenFrameIn, ScrollBy,
+};
 use term_core::{RenderCell, TermEngine, Terminal};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{HistoryFetch, MouseInput, NamedKey, PaneState, Snapshot, pane_input};
-use term_proto::screen::{Subscription, Update, history_rows, next_update, selection_text};
+use term_proto::screen::{
+    Subscription, Update, command_info, history_rows, next_update, selection_text,
+};
 
 const W: u64 = 1;
 
@@ -1013,4 +1017,160 @@ fn failed_commands_are_marked_even_after_scrolling_away() {
     r.scroll(ScrollBy::Top);
     r.settle();
     assert_eq!(r.model.failed_rows(W), [2, 3]);
+}
+
+// ---- 跳转与复制（S5c 计划 2） ----
+
+impl Rig {
+    /// 按一下，「daemon」当场答。返回写进剪贴板的。
+    fn press(&mut self, key: CommandKey) -> Option<String> {
+        let mut fx = self.handle(Event::Command { window: W, key });
+        if let Some(c) = self.answer_command() {
+            fx = c;
+        }
+        let direct = fx.into_iter().find_map(|e| match e {
+            Effect::SetClipboard { text, .. } => Some(text),
+            _ => None,
+        });
+        direct.or_else(|| Some(self.answer_text()?.0))
+    }
+
+    fn answer_command(&mut self) -> Option<Vec<Effect>> {
+        let is = |f: &Frame| matches!(f, Frame::CommandFetch(_));
+        let i = self.sent.iter().position(is)?;
+        let Frame::CommandFetch(f) = self.sent.remove(i) else {
+            unreachable!()
+        };
+        let info = command_info(&f.pane, &self.term, &f);
+        let fx = self.handle(Event::CommandFound(info));
+        self.settle();
+        Some(fx)
+    }
+
+    fn says(&self, what: &str) -> bool {
+        self.lines()[0].contains(what)
+    }
+}
+
+fn shell_run(cmd: &str, output: &str, exit: i32) -> String {
+    format!(
+        "\x1b]133;A\x07$ {cmd}\r\n\x1b]133;C;cmdline_url={}\x07{output}\x1b]133;D;{exit}\x07",
+        cmd.replace(' ', "%20")
+    )
+}
+
+const PROMPT: &str = "\x1b]133;A\x07$ ";
+
+#[test]
+fn jumping_goes_from_command_to_command() {
+    let mut r = Rig::new(50, 6, 1 << 20);
+    r.press(CommandKey::Previous);
+    assert!(r.says("没有命令标记"), "{:?}", r.lines());
+    let cmds: String = (0..4)
+        .map(|i| shell_run(&format!("cmd {i}"), &numbered(0..10), 0))
+        .collect();
+    r.write(&(cmds + PROMPT));
+    let first = |r: &Rig| r.lines()[0].split("  ").next().unwrap().to_string();
+    for i in (0..4).rev() {
+        r.press(CommandKey::Previous);
+        assert!(
+            first(&r).starts_with(&format!("$ cmd {i}")),
+            "{:?}",
+            r.lines()
+        );
+        assert_eq!(r.model.current_command(W), Some(0));
+    }
+    r.press(CommandKey::Previous);
+    assert!(r.says("上面没有命令了"));
+    r.press(CommandKey::Next);
+    assert!(first(&r).starts_with("$ cmd 1"));
+    // 自己翻到别处：从画面边上接着找。
+    r.scroll(ScrollBy::HalfPageDown);
+    r.scroll(ScrollBy::HalfPageDown);
+    r.scroll(ScrollBy::HalfPageDown);
+    r.settle();
+    assert_eq!(r.model.current_command(W), None);
+    r.press(CommandKey::Previous);
+    assert!(first(&r).starts_with("$ cmd 1"), "{:?}", r.lines());
+    // 往下跳过最后一条：回到底部。
+    for _ in 0..3 {
+        r.press(CommandKey::Next);
+    }
+    assert!(!r.model.scrolled(W) && r.model.current_command(W).is_none());
+}
+
+#[test]
+fn a_command_near_the_bottom_is_marked_in_place() {
+    let mut r = Rig::new(30, 8, 1 << 20);
+    let cmds = shell_run("a", "1\r\n", 0) + &shell_run("b", "2\r\n", 0);
+    r.write(&(cmds + PROMPT));
+    r.press(CommandKey::Previous);
+    assert_eq!(
+        (r.model.current_command(W), r.model.scrolled(W)),
+        (Some(2), false)
+    );
+    r.press(CommandKey::Previous);
+    assert_eq!(r.model.current_command(W), Some(0));
+    // 打字：不再指着它。
+    r.handle(Event::Text {
+        window: W,
+        text: "x".into(),
+    });
+    assert_eq!(r.model.current_command(W), None);
+}
+
+#[test]
+fn copying_gives_the_output_then_the_command() {
+    let mut r = Rig::new(50, 6, 1 << 20);
+    r.write(&(shell_run("make test", &numbered(0..9), 2) + &shell_run("true", "", 0) + PROMPT));
+    // 最近跑完的那条没有输出：剪贴板不动。
+    assert_eq!(r.press(CommandKey::CopyOutput), None);
+    assert!(r.says("true 没有输出"));
+    r.press(CommandKey::Previous);
+    r.press(CommandKey::Previous);
+    let output = numbered(0..9).replace("\r\n", "\n");
+    let got = r.press(CommandKey::CopyOutput);
+    assert_eq!(got.as_deref(), Some(output.trim_end()));
+    assert!(r.says("已复制 make test 的输出（9 行）"), "{:?}", r.lines());
+    assert!(r.model.has_selection(W));
+    // 再按复制命令，第三次又是输出。
+    assert_eq!(
+        r.press(CommandKey::CopyOutput).as_deref(),
+        Some("make test")
+    );
+    assert!(
+        r.press(CommandKey::CopyOutput)
+            .unwrap()
+            .starts_with("line 0")
+    );
+    // 跳到别的命令之后，不会把那条当成「再按一次」。
+    r.write(&format!("\r\n{}{PROMPT}", shell_run("ls", "x\r\ny\r\n", 0)));
+    r.scroll(ScrollBy::Bottom);
+    assert_eq!(r.press(CommandKey::CopyOutput).as_deref(), Some("x\ny"));
+}
+
+#[test]
+fn a_late_answer_does_nothing() {
+    let mut r = Rig::new(30, 5, 1 << 20);
+    r.write(&(shell_run("a", &numbered(0..9), 0) + PROMPT));
+    let key = CommandKey::CopyOutput;
+    // 没答之前再按不算。
+    r.handle(Event::Command { window: W, key });
+    r.handle(Event::Command { window: W, key });
+    let asked = |r: &Rig| {
+        let is = |f: &&Frame| matches!(f, Frame::CommandFetch(_));
+        r.sent.iter().filter(is).count()
+    };
+    assert_eq!(asked(&r), 1);
+    // 答复在路上时历史清空了：行号作废。
+    r.write("\x1b[3J");
+    let fx = r.answer_command().unwrap();
+    assert!(!fx.iter().any(|e| matches!(e, Effect::SetClipboard { .. })));
+    assert!(!r.model.has_selection(W));
+    // 断线时在路上的不会再答了：重连后照样能用。
+    r.handle(Event::Command { window: W, key });
+    r.sent.clear();
+    r.handle(Event::Disconnected);
+    r.handle(Event::Command { window: W, key });
+    assert_eq!(asked(&r), 0);
 }

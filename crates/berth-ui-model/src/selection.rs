@@ -58,6 +58,18 @@ impl Selection {
         }
     }
 
+    /// 正好选中 `span`（不是拖出来的）。
+    pub fn of(span: Span, epoch: u64) -> Selection {
+        Selection {
+            anchor: span.start..span.start,
+            head: span.end..span.end,
+            unit: Unit::Cell,
+            block: span.block,
+            epoch,
+            dragging: false,
+        }
+    }
+
     pub fn is_block(&self) -> bool {
         self.block
     }

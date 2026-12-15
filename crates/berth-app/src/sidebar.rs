@@ -10,6 +10,7 @@ use term_proto::msg::{AgentBlockedKind, AgentState, StatusSource};
 /// 命令名最多显示的字符数（超过截断加「…」）。
 const NAME_MAX: usize = 24;
 /// 行尾消息最多显示的字符数。
+const HINT_MAX: usize = 120;
 const MSG_MAX: usize = 32;
 
 fn truncate(s: &str, max: usize) -> String {
@@ -180,6 +181,19 @@ pub fn label(p: &PaneView) -> String {
     format!("{short} {name}")
 }
 
+/// 当前目录。是程序给的：控制字符（包括改变书写方向的）去掉，太长的留住末尾。
+fn hint(dir: &str) -> String {
+    let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let clean: Vec<char> = dir
+        .chars()
+        .filter(|c| !c.is_control() && !bidi(*c))
+        .collect();
+    match clean.len().checked_sub(HINT_MAX) {
+        Some(extra) if extra > 0 => format!("…{}", clean[extra..].iter().collect::<String>()),
+        _ => clean.into_iter().collect(),
+    }
+}
+
 pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
     let selected = model.selected(window);
     model
@@ -201,6 +215,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                     .as_ref()
                     .map(|s| truncate(&s.msg, MSG_MAX))
                     .unwrap_or_default(),
+                hint: hint(&p.dir),
                 unread: model.is_unread(window, &p.id),
                 selected: selected == Some(p.id.as_str()),
                 cards: feed_cards(model, &p.id),
@@ -379,6 +394,15 @@ mod tests {
         assert!(matches!(&e[2], SidebarEntry::Pane { row, indent: true } if row.id == "p1"));
         assert_eq!(e[3], SidebarEntry::Others);
         assert!(matches!(&e[4], SidebarEntry::Pane { row, .. } if row.id == "p2"));
+    }
+
+    #[test]
+    fn the_hint_is_a_clean_directory() {
+        assert_eq!(hint("/tmp/a b"), "/tmp/a b");
+        assert_eq!(hint("/a\n\u{202e}b"), "/ab");
+        let long = hint(&format!("/{}/end", "x".repeat(500)));
+        assert!(long.starts_with('…') && long.ends_with("/end"));
+        assert_eq!(long.chars().count(), HINT_MAX + 1);
     }
 
     #[test]

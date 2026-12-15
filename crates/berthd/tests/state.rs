@@ -17,6 +17,7 @@ fn rec(id: &str) -> PaneRec {
         attached: false,
         size_owner: None,
         status: None,
+        now_in: String::new(),
     }
 }
 

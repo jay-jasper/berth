@@ -4,16 +4,17 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
+use term_core::selection::Span;
 use term_core::width::is_wide;
 use term_core::{CellWidth, Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClipboardWrite, ClosePane,
-    CommandEnvelope, FeedAnswer, FeedDecision, FeedRequest, HistoryRows, ImagePlacement, KeyInput,
-    MarkRead, MarkSeen, MouseInput, NamedKey, NewPane, PaneActivity, PaneInput, PaneResize,
-    PaneState, PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch,
-    StatusSource, Subscribe, TextData, TextFetch, ThemeColors, WorktreeState, command_envelope,
-    delta_op, pane_input, state_op,
+    CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
+    FeedRequest, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput, NamedKey,
+    NewPane, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState, ScreenDelta,
+    ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, TextData, TextFetch,
+    ThemeColors, WorktreeState, command_envelope, delta_op, pane_input, state_op,
 };
 
 use crate::links::{Hit, link_at, origin_len, shown};
@@ -56,6 +57,9 @@ pub enum Pointer {
     Release,
 }
 
+/// 提示里的命令最多写多少个字。
+const MAX_LABEL: usize = 30;
+
 /// 翻看历史往哪走。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollBy {
@@ -66,6 +70,18 @@ pub enum ScrollBy {
     HalfPageDown,
     Top,
     Bottom,
+    /// 这个绝对行号放在画面第一行。
+    To(u64),
+}
+
+/// 按命令走的快捷键（S5c）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandKey {
+    /// 跳到上一条、下一条。
+    Previous,
+    Next,
+    /// 复制输出；再按一次复制命令本身。
+    CopyOutput,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +144,8 @@ pub struct PaneView {
     pub status: Option<AgentView>,
     /// 所属 worktree 的 id（S3c；空 = 不属于已知的 worktree）。
     pub worktree: String,
+    /// 现在在哪个目录（shell 报的；空 = 没报过）。
+    pub dir: String,
     created: u64,
 }
 
@@ -149,6 +167,7 @@ impl PaneView {
             rows: u16::try_from(p.rows).unwrap_or(u16::MAX),
             status: p.status.as_ref().and_then(AgentView::from_status),
             worktree: p.worktree.clone(),
+            dir: p.now_in.clone(),
             created: p.created_unix_ms,
         }
     }
@@ -223,6 +242,13 @@ pub enum Event {
     Copy(WindowId),
     /// 选区的文本到了。
     SelectionText(TextData),
+    /// 跳到一条命令、复制它的输出。
+    Command {
+        window: WindowId,
+        key: CommandKey,
+    },
+    /// 要找的命令找到了（或者没有）。
+    CommandFound(CommandInfo),
     /// 竖直滚轮走了一格。`lines`：这一格算几行（触控板 1，鼠标滚轮 3）；`local`：用户要它归窗口（按着 Shift）。
     Wheel {
         window: WindowId,
@@ -350,6 +376,10 @@ struct Window {
     link: Option<Hit>,
     /// 短暂的提示：(编号, 文字)。
     toast: Option<(u64, String)>,
+    /// 跳到的那条命令的提示符：(绝对行号, 属于哪个 `epoch`)。
+    current: Option<(u64, u64)>,
+    /// 刚复制过输出的那条命令：(编号, 选中的那一段)。
+    copied: Option<(u32, Span)>,
 }
 
 pub struct AppModel {
@@ -385,9 +415,12 @@ pub struct AppModel {
     focus_told: String,
     /// 窗口的主题色：订阅时告诉 daemon（程序查询颜色时答的就是它们）。
     theme: Option<ThemeColors>,
+    /// 在路上的 `CommandFetch`：(哪个窗口, 哪个 pane, 为了什么)。一次只有一个。
+    finding: Option<(WindowId, String, CommandKey)>,
     /// 要复制的选区：(请求, 哪个窗口, 是不是主选区)。最前面的那个已经发出去了，答复到了才发下一个：
     /// 一条文本最多 8 MiB，按住 Cmd+C 一串发出去会把连接的队列撑满。
-    texts: VecDeque<(TextFetch, WindowId, bool)>,
+    /// 复制的是一条命令的输出时，最后是那条命令的叫法。
+    texts: VecDeque<(TextFetch, WindowId, bool, Option<String>)>,
     /// 选完就写主选区（Linux 的惯例）。
     primary: bool,
     /// 选完就复制到剪贴板（用户的设置）。
@@ -400,6 +433,19 @@ pub struct AppModel {
     /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
     repos: Vec<RepoState>,
     worktrees: Vec<WorktreeState>,
+}
+
+/// 提示里怎么叫一条命令：第一行，太长的截断。
+fn command_label(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("").trim();
+    if line.is_empty() {
+        return "这条命令".into();
+    }
+    let mut out: String = line.chars().take(MAX_LABEL).collect();
+    if out.len() < text.trim().len() {
+        out.push('…');
+    }
+    out
 }
 
 impl Window {
@@ -499,6 +545,7 @@ impl AppModel {
             focus_sent: None,
             focus_told: String::new(),
             theme: None,
+            finding: None,
             texts: VecDeque::new(),
             primary: false,
             copy_on_select: false,
@@ -611,9 +658,13 @@ impl AppModel {
             ScrollBy::HalfPageDown => up(-half),
             ScrollBy::Top => range.first,
             ScrollBy::Bottom => range.end,
+            ScrollBy::To(row) => row,
         }
         .clamp(range.first, range.end);
         let top = (top < range.end).then_some(top);
+        if by == ScrollBy::Bottom && win.current.take().is_some() {
+            fx.push(Effect::RedrawCanvas(w));
+        }
         if win.top != top {
             win.top = top;
             win.behind &= top.is_some();
@@ -627,7 +678,7 @@ impl AppModel {
 
     /// 回到底部（用户打了字、粘贴了、点了提示）。
     fn follow(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
-        if self.scrolled(w) {
+        if self.scrolled(w) || self.windows.get(&w).is_some_and(|w| w.current.is_some()) {
             self.scroll(w, ScrollBy::Bottom, fx);
         }
     }
@@ -920,31 +971,50 @@ impl AppModel {
             end_col: u32::from(span.end.1),
             block: span.block,
         };
+        self.ask_text(fetch, w, primary, None, fx);
+    }
+
+    /// 排队要一段文本。`label`：是哪条命令的输出。
+    fn ask_text(
+        &mut self,
+        fetch: TextFetch,
+        w: WindowId,
+        primary: bool,
+        label: Option<String>,
+        fx: &mut Vec<Effect>,
+    ) {
         // 还在排队的同一种复制换成新的；发出去了的那个等它的答复。
         if let Some(waiting) = self
             .texts
             .iter_mut()
             .skip(1)
-            .find(|(_, win, p)| (*win, *p) == (w, primary))
+            .find(|(_, win, p, _)| (*win, *p) == (w, primary))
         {
-            waiting.0 = fetch;
+            (waiting.0, waiting.3) = (fetch, label);
             return;
         }
         if self.texts.is_empty() {
             fx.push(Effect::Send(Frame::TextFetch(fetch.clone())));
         }
-        self.texts.push_back((fetch, w, primary));
+        self.texts.push_back((fetch, w, primary, label));
     }
 
-    fn on_text(&mut self, t: TextData, fx: &mut Vec<Effect>) {
+    fn on_text(&mut self, mut t: TextData, fx: &mut Vec<Effect>) {
         if self.conn != ConnState::Connected {
             return;
         }
-        let Some((asked, window, primary)) = self.texts.pop_front() else {
+        let Some((asked, window, primary, label)) = self.texts.pop_front() else {
             return;
         };
         if let Some((next, ..)) = self.texts.front() {
             fx.push(Effect::Send(Frame::TextFetch(next.clone())));
+        }
+        if let Some(label) = label.filter(|_| asked.pane == t.pane && !t.text.is_empty()) {
+            if !t.truncated && t.text.ends_with('\n') {
+                t.text.pop();
+            }
+            let lines = t.text.split('\n').count();
+            self.toast(window, format!("已复制 {label} 的输出（{lines} 行）"), fx);
         }
         // 空的：请求在路上时历史变了（`epoch` 对不上）。不拿它盖掉剪贴板里的东西。
         if asked.pane == t.pane && !t.text.is_empty() {
@@ -955,6 +1025,137 @@ impl AppModel {
                 truncated: t.truncated,
             });
         }
+    }
+
+    /// 跳到的那条命令的提示符在哪一行（还作数的话）。
+    fn current_row(&self, w: WindowId) -> Option<u64> {
+        let range = self.mirror(w)?.history()?;
+        let (row, epoch) = self.windows.get(&w)?.current?;
+        (epoch == range.epoch && row >= range.first).then_some(row)
+    }
+
+    /// 跳到的那条命令在画面的第几行（画竖条）。
+    pub fn current_command(&self, w: WindowId) -> Option<u16> {
+        let m = self.mirror(w)?;
+        let top = self.windows.get(&w)?.top.unwrap_or(m.history()?.end);
+        let y = u16::try_from(self.current_row(w)?.checked_sub(top)?).ok()?;
+        (y < m.grid()?.rows).then_some(y)
+    }
+
+    fn find_command(&mut self, w: WindowId, key: CommandKey, fx: &mut Vec<Effect>) {
+        // 上一个还没答：这一下不算。
+        if self.conn != ConnState::Connected || self.finding.is_some() {
+            return;
+        }
+        let Some((range, rows)) = self
+            .mirror(w)
+            .and_then(|m| Some((m.history()?, u64::from(m.grid()?.rows))))
+        else {
+            return;
+        };
+        let Some((pane, top)) = self
+            .windows
+            .get(&w)
+            .and_then(|w| Some((w.selected.clone()?, w.top)))
+        else {
+            return;
+        };
+        // 当前那条滚出画面了：从画面的边上找起。
+        let shown = self.current_command(w).and_then(|_| self.current_row(w));
+        let (which, row) = match key {
+            CommandKey::Previous => (
+                CommandWhich::Above,
+                shown.or(top).unwrap_or(range.end + rows),
+            ),
+            CommandKey::Next => (
+                CommandWhich::Below,
+                shown
+                    .or(top.map(|top| top.saturating_sub(1)))
+                    .unwrap_or(range.end + rows),
+            ),
+            CommandKey::CopyOutput => match self.current_row(w) {
+                Some(row) => (CommandWhich::At, row),
+                None => (CommandWhich::Last, 0),
+            },
+        };
+        fx.push(Effect::Send(Frame::CommandFetch(CommandFetch {
+            pane: pane.clone(),
+            epoch: range.epoch,
+            row,
+            which: which as i32,
+        })));
+        self.finding = Some((w, pane, key));
+    }
+
+    fn on_command(&mut self, c: CommandInfo, fx: &mut Vec<Effect>) {
+        let Some((w, pane, key)) = self.finding.take() else {
+            return;
+        };
+        // 请求在路上时换了 pane、行号作废了：当作没按。
+        let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
+        if self.selected(w) != Some(pane.as_str()) || c.pane != pane || epoch != Some(c.epoch) {
+            return;
+        }
+        let Some(mark) = c.mark else {
+            let first = self.current_row(w).is_some() || self.scrolled(w);
+            match key {
+                CommandKey::Next if first => self.scroll(w, ScrollBy::Bottom, fx),
+                CommandKey::Next => self.toast(w, "下面没有命令了".into(), fx),
+                CommandKey::Previous if first => self.toast(w, "上面没有命令了".into(), fx),
+                _ => self.toast(w, "这个 pane 没有命令标记".into(), fx),
+            }
+            return;
+        };
+        if key != CommandKey::CopyOutput {
+            self.scroll(w, ScrollBy::To(c.row), fx);
+            if let Some(win) = self.windows.get_mut(&w) {
+                win.current = Some((c.row, c.epoch));
+            }
+            fx.push(Effect::RedrawCanvas(w));
+            return;
+        }
+        let label = command_label(&c.text);
+        let col = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+        let Some(span) = c.output.map(|o| Span {
+            start: (o.start_row, col(o.start_col)),
+            end: (o.end_row, col(o.end_col)),
+            block: false,
+        }) else {
+            return self.toast(w, format!("不知道 {label} 的输出是哪一段"), fx);
+        };
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        // 还选着那一段时再按一次：复制命令本身。
+        let selected = win.selection.as_ref().and_then(Selection::span);
+        if selected == Some(span) && win.copied.take() == Some((mark.id, span)) {
+            if c.text.is_empty() {
+                return self.toast(w, "shell 没有说这条命令是什么".into(), fx);
+            }
+            fx.push(Effect::SetClipboard {
+                window: w,
+                text: c.text,
+                primary: false,
+                truncated: false,
+            });
+            return self.toast(w, format!("已复制命令 {label}"), fx);
+        }
+        if span.start == span.end {
+            return self.toast(w, format!("{label} 没有输出"), fx);
+        }
+        win.selection = Some(Selection::of(span, c.epoch));
+        win.copied = Some((mark.id, span));
+        fx.push(Effect::RedrawCanvas(w));
+        let fetch = TextFetch {
+            pane,
+            epoch: c.epoch,
+            start_row: span.start.0,
+            start_col: u32::from(span.start.1),
+            end_row: span.end.0,
+            end_col: u32::from(span.end.1),
+            block: false,
+        };
+        self.ask_text(fetch, w, false, Some(label), fx);
     }
 
     /// 各窗口选中的、还在屏幕上的格子现在是什么样（一帧前后各看一次，变了就取消选区）。
@@ -1254,6 +1455,7 @@ impl AppModel {
             Event::Disconnected => {
                 self.conn = ConnState::Disconnected;
                 self.texts.clear();
+                self.finding = None;
                 // 旧流的 seq 作废：重连后只接受新快照。
                 for m in self.mirrors.values_mut() {
                     m.reset();
@@ -1296,6 +1498,8 @@ impl AppModel {
                         hover: None,
                         link: None,
                         toast: None,
+                        current: None,
+                        copied: None,
                     },
                 );
                 self.focused = Some(window);
@@ -1433,6 +1637,8 @@ impl AppModel {
             }
             Event::Copy(window) => self.copy(window, false, &mut fx),
             Event::SelectionText(t) => self.on_text(t, &mut fx),
+            Event::Command { window, key } => self.find_command(window, key, &mut fx),
+            Event::CommandFound(c) => self.on_command(c, &mut fx),
             Event::Scroll { window, by } => self.scroll(window, by, &mut fx),
             Event::Wheel {
                 window,
@@ -1761,6 +1967,7 @@ impl AppModel {
             // 终端是重放出来的，行号也从头编：翻看的位置、选区都不作数了。
             for win in self.windows.values_mut() {
                 (win.top, win.behind, win.selection) = (None, false, None);
+                (win.current, win.copied) = (None, None);
                 win.seen = panes.iter().map(|p| (p.id.clone(), p.out_seq)).collect();
             }
         }
@@ -2117,6 +2324,7 @@ impl AppModel {
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
         (win.top, win.behind, win.selection) = (None, false, None);
+        (win.current, win.copied) = (None, None);
         let pointed = win.link.take().is_some();
         win.hover = None;
         if pointed {

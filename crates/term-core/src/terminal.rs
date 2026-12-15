@@ -142,6 +142,54 @@ impl Terminal {
         self.screen.commands.get(id)
     }
 
+    /// 找一条跑过的命令。只看行上的编号，不碰内容。备用屏里没有命令。
+    pub fn find_command(&self, which: crate::commands::Which) -> Option<crate::commands::Found> {
+        use crate::commands::{Found, Which};
+        let s = &self.screen;
+        if s.alt {
+            return None;
+        }
+        let range = s.history.range();
+        let last = range.end + u64::from(s.grid.rows());
+        let id = |at: u64| match at.checked_sub(range.end) {
+            Some(y) => s.grid.row_meta(y as u16).command,
+            None => {
+                let index = (at - range.first) as usize;
+                s.history.meta(index).map_or(0, |m| m.command)
+            }
+        };
+        let ran = |at: &u64| s.commands.get(id(*at)).is_some_and(|c| c.ran());
+        let row = match which {
+            Which::Above(at) => (range.first..at.min(last)).rev().find(ran),
+            Which::Below(at) => (at.saturating_add(1).max(range.first)..last).find(ran),
+            Which::At(at) => Some(at).filter(|at| (range.first..last).contains(at) && ran(at)),
+            Which::Last => (range.first..last)
+                .rev()
+                .find(|at| ran(at) && s.commands.get(id(*at)).is_some_and(|c| !c.running)),
+        }?;
+        let id_here = id(row);
+        let c = s.commands.get(id_here)?;
+        let end = match c.running {
+            true => Some((range.end + u64::from(s.y), s.x)),
+            false => c.end,
+        };
+        // 清过屏、局部滚动过的话记下的行号和内容对不上：起点得在提示符之后，终点不能越过下一条的提示符。
+        let output = c.start.zip(end).filter(|(start, end)| {
+            *start <= *end
+                && start.0 >= row
+                && end.0 < last
+                && !(row + 1..end.0).any(|at| id(at) != 0)
+        });
+        Some(Found {
+            id: id_here,
+            row,
+            exit: c.exit,
+            running: c.running,
+            text: c.text.clone(),
+            output,
+        })
+    }
+
     /// 一共结束过多少条命令。
     pub fn finished_commands(&self) -> u64 {
         self.screen.commands.finished()

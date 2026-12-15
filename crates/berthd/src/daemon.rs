@@ -44,6 +44,9 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// 回到状态线程执行的续体（git 线程上的一步做完之后）。
 pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
+/// shell 报的目录最多多长。
+const MAX_CWD: usize = 4096;
+
 /// OSC 7 里的主机名是不是本机。空的、`localhost` 算本机；别的要和本机的名字一样（不看域名部分与大小写）。
 fn local_host(host: &str) -> bool {
     if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
@@ -280,8 +283,6 @@ pub(crate) struct PaneRt {
     pub(crate) status_sent: Option<Instant>,
     pub(crate) status_pending: bool,
     pub(crate) clipboard: ClipboardQuota,
-    /// shell 报的当前目录（OSC 7）。程序给的，只拿来当新 shell 的起始目录。
-    pub(crate) cwd: Option<PathBuf>,
 }
 
 pub(crate) struct Daemon {
@@ -587,7 +588,6 @@ impl Daemon {
                     pending: Vec::new(),
                     next_offset: 0,
                     clipboard: ClipboardQuota::default(),
-                    cwd: None,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -1293,6 +1293,7 @@ impl Daemon {
             Frame::ImageFetch(f) => self.on_image_fetch(conn, f),
             Frame::HistoryFetch(f) => self.on_history_fetch(conn, f),
             Frame::TextFetch(f) => self.on_text_fetch(conn, f),
+            Frame::CommandFetch(f) => self.on_command_fetch(conn, f),
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
@@ -1546,7 +1547,7 @@ impl Daemon {
             .find(&np.near)
             .ok()
             .filter(|_| worktree.is_empty() && !np.near.is_empty())
-            .and_then(|id| self.panes.get(&id)?.cwd.clone())
+            .and_then(|id| Some(PathBuf::from(&self.state.pane(&id)?.now_in)))
             .filter(|p| p.is_dir());
         let cwd = match near {
             Some(p) => p.to_string_lossy().into_owned(),
@@ -1582,7 +1583,6 @@ impl Daemon {
                 pending: Vec::new(),
                 next_offset: 0,
                 clipboard: ClipboardQuota::default(),
-                cwd: None,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -1614,6 +1614,7 @@ impl Daemon {
             } else {
                 worktree
             },
+            now_in: String::new(),
         };
         // cwd 在一个还不认识的仓库里：把它加进来（S3c 规格 5.1），pane 的归属随后补上。
         if rec.worktree.is_empty() && std::path::Path::new(&cwd).is_absolute() {
@@ -1787,9 +1788,9 @@ impl Daemon {
                 }
                 if let Some((host, path)) = cwd
                     && local_host(&host)
-                    && let Some(rt) = self.panes.get_mut(id)
+                    && path.len() <= MAX_CWD
                 {
-                    rt.cwd = Some(PathBuf::from(path));
+                    self.update(id, |rec| rec.now_in = path);
                 }
                 for (selection, data) in clips {
                     self.on_clipboard(id, selection, data);
@@ -2694,6 +2695,22 @@ impl Daemon {
             },
         };
         self.send_bulk(conn, Frame::TextData(reply));
+    }
+
+    fn on_command_fetch(&mut self, conn: u64, f: CommandFetch) {
+        let term = self
+            .state
+            .find(&f.pane)
+            .ok()
+            .and_then(|id| self.panes.get(&id)?.term.as_ref());
+        let reply = match term {
+            Some(term) => term_proto::screen::command_info(&f.pane, &term.term, &f),
+            None => CommandInfo {
+                pane: f.pane,
+                ..Default::default()
+            },
+        };
+        self.send_bulk(conn, Frame::CommandInfo(reply));
     }
 
     /// 发一条窗口要来的大块数据（图片、历史、选区文本）。正常的窗口收到一块才要下一块；只要不读的断开，

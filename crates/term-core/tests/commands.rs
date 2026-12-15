@@ -1,6 +1,7 @@
 //! shell 集成标出的命令（S5c 计划 1）。
 
-use term_core::commands::CommandMark;
+use term_core::commands::{CommandMark, Which};
+use term_core::selection::Span;
 use term_core::{TermEngine, Terminal};
 
 fn feed(t: &mut Terminal, s: &str) {
@@ -150,4 +151,86 @@ fn the_table_is_bounded() {
         .map(|c| c.text.len())
         .sum();
     assert!(kept <= 1 << 20, "{kept}");
+}
+
+/// (提示符行, 文字, 输出)。
+fn find(t: &Terminal, which: Which) -> Option<(u64, String, Option<String>)> {
+    let c = t.find_command(which)?;
+    let output = c.output.map(|(start, end)| {
+        let block = false;
+        t.selection_text(Span { start, end, block }, 1 << 20).0
+    });
+    Some((c.row, c.text, output))
+}
+
+#[test]
+fn commands_are_found_from_any_row() {
+    let mut t = Terminal::new(20, 5);
+    assert_eq!(t.find_command(Which::Last), None);
+    let mut s = prompt(None);
+    for i in 0..4 {
+        s += &run(&format!("c{i}"), &format!("out {i}\r\n").repeat(3));
+        s += &prompt(Some(i));
+        // 空回车留下的提示符：跳过。
+        s += &format!("\r\n{}", prompt(None));
+    }
+    feed(&mut t, &s);
+    // 每条占 5 行：提示符、三行输出、空提示符。
+    let hit = |i: u64| {
+        let output = Some(format!("out {i}\n").repeat(3));
+        Some((i * 5, format!("c{i}"), output))
+    };
+    let end = t.history_range().end;
+    assert_eq!(find(&t, Which::Above(u64::MAX)), hit(3));
+    assert_eq!(find(&t, Which::Last), hit(3));
+    assert_eq!(find(&t, Which::Above(15)), hit(2));
+    assert_eq!(find(&t, Which::Above(0)), None);
+    assert_eq!(find(&t, Which::Below(0)), hit(1));
+    assert_eq!(find(&t, Which::Below(15)), None);
+    assert_eq!(find(&t, Which::Below(u64::MAX)), None);
+    assert_eq!(find(&t, Which::At(5)), hit(1));
+    for at in [4, 6, end + 4, end + 5, u64::MAX] {
+        assert_eq!(find(&t, Which::At(at)), None, "{at}");
+    }
+    // 正在跑的：到光标为止；「最近跑完的」不是它。
+    feed(&mut t, &run("top", "x\r\nyy"));
+    let running = Some((20, "top".to_string(), Some("x\nyy".to_string())));
+    assert_eq!(find(&t, Which::Above(u64::MAX)), running);
+    assert_eq!(find(&t, Which::Last), hit(3));
+    // 备用屏里没有命令。
+    feed(&mut t, "\x1b[?1049h");
+    assert_eq!(t.find_command(Which::Last), None);
+}
+
+#[test]
+fn an_output_that_no_longer_lines_up_is_not_offered() {
+    let mut t = Terminal::new(20, 8);
+    let cmds = prompt(None) + &run("a", "1\r\n2\r\n") + &prompt(Some(0)) + &run("b", "3\r\n");
+    feed(&mut t, &(cmds + &prompt(Some(0))));
+    assert_eq!(find(&t, Which::At(0)).unwrap().2.as_deref(), Some("1\n2\n"));
+    // 在上面插进两行：提示符跟着往下走，记下的起止还是老的。
+    feed(&mut t, "\x1b[H\x1b[2L");
+    let a = find(&t, Which::At(2)).unwrap();
+    assert_eq!((a.1.as_str(), a.2), ("a", None));
+}
+
+#[test]
+fn looking_through_a_long_history_is_quick() {
+    let mut t = Terminal::new(80, 24);
+    feed(
+        &mut t,
+        &(prompt(None) + &run("a", "") + &prompt(Some(0)) + "\r\n"),
+    );
+    for _ in 0..100 {
+        feed(&mut t, &"some output\r\n".repeat(1000));
+    }
+    let at = std::time::Instant::now();
+    assert!(t.find_command(Which::Last).is_some());
+    // 发布版是毫秒级；调试版、忙的 CI 上放宽。
+    assert!(
+        at.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        at.elapsed()
+    );
+    eprintln!("100k rows: {:?}", at.elapsed());
 }
