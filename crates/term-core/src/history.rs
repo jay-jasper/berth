@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 
 use crate::engine::{MarkKind, RenderCell};
-use crate::grid::{Cell, CellText, CellWidth, Pen};
+use crate::grid::{CellText, CellWidth, FullCell, Pen, Row};
 
 /// 默认的上限：8 MiB。
 pub const DEFAULT_SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
@@ -78,29 +78,12 @@ struct Stored {
 }
 
 impl Stored {
-    fn new(cells: &[Cell], meta: RowMeta) -> Stored {
-        // 行尾的空白（默认属性的空格）不存。
-        let used = cells
-            .iter()
-            .rposition(|c| *c != Cell::BLANK)
-            .map_or(0, |i| i + 1);
+    fn new(row: Row<'_>, meta: RowMeta) -> Stored {
+        let row = row.trimmed();
         let mut text = String::new();
-        let mut lens = Vec::with_capacity(used);
+        let mut lens = Vec::with_capacity(row.len());
         let mut runs: Vec<(u16, Pen)> = Vec::new();
-        let mut pen = Pen::DEFAULT;
-        for (x, cell) in cells[..used].iter().enumerate() {
-            if cell.pen != pen {
-                pen = cell.pen;
-                runs.push((x as u16, pen));
-            }
-            let s = if cell.width == CellWidth::WideTail {
-                ""
-            } else {
-                cell.text.as_str()
-            };
-            text.push_str(s);
-            lens.push(s.len() as u8);
-        }
+        row.encode(&mut text, &mut lens, |x, pen| runs.push((x, pen)));
         text.shrink_to_fit();
         runs.shrink_to_fit();
         Stored {
@@ -120,9 +103,9 @@ impl Stored {
     }
 
     /// 展开成 `cols` 格宽的一行：短了补空白，长了截断（切到宽字符中间的整个去掉）。
-    fn expand(&self, cols: u16) -> Vec<Cell> {
+    fn expand(&self, cols: u16) -> Vec<FullCell> {
         let cols = usize::from(cols);
-        let mut out = vec![Cell::BLANK; cols];
+        let mut out = vec![FullCell::BLANK; cols];
         let mut offset = 0;
         let mut runs = self.runs.iter().peekable();
         let mut pen = Pen::DEFAULT;
@@ -141,7 +124,7 @@ impl Stored {
             for c in s.chars() {
                 text.push(c);
             }
-            out[x] = Cell {
+            out[x] = FullCell {
                 text,
                 pen,
                 width: if tail {
@@ -157,7 +140,7 @@ impl Stored {
         if let Some(last) = out.last_mut()
             && last.width == CellWidth::WideHead
         {
-            *last = Cell::erased(last.pen);
+            *last = FullCell::erased(last.pen);
         }
         out
     }
@@ -201,11 +184,11 @@ impl History {
     }
 
     /// 一行滚出了屏幕。放不下就从最旧的一端丢；一行自己就比上限大的不留。
-    pub fn push(&mut self, cells: &[Cell], meta: RowMeta) {
+    pub fn push(&mut self, row: Row<'_>, meta: RowMeta) {
         if self.limit == 0 {
             return;
         }
-        let row = Stored::new(cells, meta);
+        let row = Stored::new(row, meta);
         let size = row.bytes();
         if size > self.limit {
             return;
@@ -221,66 +204,69 @@ impl History {
     }
 
     /// 取回最新的一行（屏幕变高时用）。
-    pub fn pop(&mut self, cols: u16) -> Option<(Vec<Cell>, RowMeta)> {
+    pub fn pop(&mut self, cols: u16) -> Option<(Vec<FullCell>, RowMeta)> {
         let row = self.rows.pop_back()?;
         self.bytes -= row.bytes();
         Some((row.expand(cols), row.meta))
     }
 
     /// 第 `index` 行（0 = 最旧的）。
-    pub fn row(&self, index: usize, cols: u16) -> Option<(Vec<Cell>, RowMeta)> {
+    pub fn row(&self, index: usize, cols: u16) -> Option<(Vec<FullCell>, RowMeta)> {
         let row = self.rows.get(index)?;
         Some((row.expand(cols), row.meta))
     }
 
-    /// 历史里用到的所有画笔（回收超链接时要知道哪些链接还有人用）。
-    pub fn pens(&self) -> impl Iterator<Item = &Pen> {
-        self.rows.iter().flat_map(|r| r.runs.iter().map(|(_, p)| p))
+    /// 历史里用到的超链接编号（回收时要知道哪些还有人用）。
+    pub fn links(&self) -> impl Iterator<Item = u16> {
+        self.rows
+            .iter()
+            .flat_map(|r| r.runs.iter().map(|(_, p)| p.link))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::grid::{Attrs, Color};
+    use crate::grid::{Attrs, Color, Grid};
 
-    fn cells(s: &str) -> Vec<Cell> {
-        s.chars()
-            .map(|c| Cell {
-                text: CellText::from_char(c),
-                pen: Pen::DEFAULT,
-                width: CellWidth::Narrow,
-            })
-            .collect()
+    /// 一行的网格，从头写着 `s`。
+    fn grid(cols: u16, s: &str) -> Grid {
+        let mut g = Grid::new(cols, 1);
+        for (x, c) in s.chars().enumerate() {
+            g.put(x as u16, 0, c, Pen::DEFAULT, false);
+        }
+        g
     }
 
     #[test]
     fn round_trip_keeps_cells_and_trims_trailing_blanks() {
-        let mut row = cells("ab  cd    ");
-        let mut red = Pen::DEFAULT;
-        red.fg = Color::Indexed(1);
-        red.attrs.set(Attrs::BOLD, true);
-        row[1].pen = red;
-        row[4].pen = red;
-        let stored = Stored::new(&row, RowMeta::default());
+        let mut g = grid(10, "ab  cd    ");
+        for x in [1, 4] {
+            g.edit_pen(x, 0, |pen| {
+                pen.fg = Color::Indexed(1);
+                pen.attrs.set(Attrs::BOLD, true);
+            });
+        }
+        let row: Vec<FullCell> = g.row(0).iter().collect();
+        let stored = Stored::new(g.row(0), RowMeta::default());
         assert_eq!(stored.text, "ab  cd");
         assert_eq!(stored.runs.len(), 4);
         assert_eq!(stored.expand(10), row);
         // 窄了截断，宽了补空白。
         assert_eq!(stored.expand(3), row[..3]);
         assert_eq!(stored.expand(12)[..10], row[..]);
-        assert_eq!(stored.expand(12)[11], Cell::BLANK);
+        assert_eq!(stored.expand(12)[11], FullCell::BLANK);
         // 带背景色的行尾空格不是「空白」，要留着。
-        let mut tail = cells("a ");
-        tail[1].pen.bg = Color::Indexed(4);
-        assert_eq!(Stored::new(&tail, RowMeta::default()).lens.len(), 2);
+        let mut tail = grid(2, "a ");
+        tail.edit_pen(1, 0, |pen| pen.bg = Color::Indexed(4));
+        assert_eq!(Stored::new(tail.row(0), RowMeta::default()).lens.len(), 2);
     }
 
     #[test]
     fn accounting_matches_what_is_stored() {
         let mut h = History::new(10_000);
         for i in 0..50 {
-            h.push(&cells(&format!("row {i}")), RowMeta::default());
+            h.push(grid(10, &format!("row {i}")).row(0), RowMeta::default());
         }
         let sum: usize = h.rows.iter().map(Stored::bytes).sum();
         assert_eq!(h.bytes, sum);

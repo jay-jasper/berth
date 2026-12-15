@@ -1,6 +1,7 @@
 //! Berth 终端内核：输入字节，输出网格状态与事件；不做 IO，不依赖任何 crate（docs/01）。
 
 mod base64;
+mod cell;
 mod charset;
 pub mod engine;
 pub mod graphics;

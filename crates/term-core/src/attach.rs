@@ -95,15 +95,12 @@ fn hyperlink(out: &mut String, links: &LinkTable, link: u16) {
 fn paint(out: &mut String, grid: &Grid, links: &LinkTable) {
     let mut cur = Pen::DEFAULT;
     for y in 0..grid.rows() {
-        let row = grid.row(y);
-        let blank = |c: &crate::grid::Cell| {
-            c.width == CellWidth::Narrow && c.text.as_str() == " " && c.pen == Pen::DEFAULT
-        };
-        let Some(last) = row.iter().rposition(|c| !blank(c)) else {
+        let row = grid.row(y).trimmed();
+        let Some(last) = row.len().checked_sub(1) else {
             continue;
         };
         cup(out, 0, y);
-        for (x, cell) in row[..=last].iter().enumerate() {
+        for (x, cell) in row.iter().enumerate() {
             if cell.width == CellWidth::WideTail {
                 continue;
             }
@@ -265,9 +262,9 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     let row = s.grid.row(y);
     let rewrite = if s.wrap_pending() && x == s.right_limit() {
         match row.get(usize::from(x)) {
-            Some(c) if c.width == CellWidth::Narrow => Some((x, *c)),
+            Some(c) if c.width == CellWidth::Narrow => Some((x, c)),
             Some(c) if c.width == CellWidth::WideTail && x >= 1 => {
-                row.get(usize::from(x - 1)).map(|head| (x - 1, *head))
+                row.get(usize::from(x - 1)).map(|head| (x - 1, head))
             }
             _ => None,
         }
