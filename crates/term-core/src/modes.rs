@@ -151,8 +151,8 @@ static MODES: &[ModeDef] = &[
         67,
         Kind::Flag(|s| s.backarrow_bs, |s, on| s.backarrow_bs = on),
     ),
-    // DECLRMM（左右边距）：不做。
-    dec(69, OFF),
+    // DECLRMM（左右边距）。关掉时边距回到整行。
+    dec(69, Kind::Flag(|s| s.lr_mode, |s, on| s.set_lr_mode(on))),
     dec(
         1000,
         Kind::Flag(

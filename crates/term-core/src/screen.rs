@@ -79,6 +79,11 @@ pub(crate) struct Screen {
     pub cursor_visible: bool,
     pub app_cursor: bool,
     pub bracketed_paste: bool,
+    /// 左右边距模式（DECLRMM，`?69`）。关着时 `left` / `right` 恒为整行。
+    pub lr_mode: bool,
+    /// 左、右边距（闭区间，0 起）。
+    left: u16,
+    right: u16,
     /// 模式 2027：按字素簇算宽度（两个屏共用：它是终端的属性）。
     pub graphemes: bool,
     /// 模式 2027 下刚写下的那个簇。只在「紧接着写字」时有效：任何别的操作都让它作废。
@@ -159,6 +164,9 @@ impl Screen {
             cursor_visible: true,
             app_cursor: false,
             bracketed_paste: false,
+            lr_mode: false,
+            left: 0,
+            right: cols - 1,
             graphemes: false,
             cluster: None,
             mouse: MouseTracking::Off,
@@ -246,6 +254,14 @@ impl Screen {
     ///（xterm 也是看上边距）。删除行（DL）不算。
     fn scroll_up(&mut self, top: u16, n: u16, save: bool) {
         let bottom = self.scroll_bottom;
+        if !self.full_width() {
+            // 左右边距不是整行：只滚那一块，滚出去的不进历史（它不是完整的行）。
+            let (x0, x1) = (self.left, self.right + 1);
+            self.grid
+                .scroll_rect((top, bottom), (x0, x1), n, true, self.pen);
+            self.mark_rows(top, bottom);
+            return;
+        }
         if save && !self.alt && top == 0 {
             for y in 0..n.min(bottom + 1) {
                 self.history.push(self.grid.row(y), self.grid.row_meta(y));
@@ -258,6 +274,13 @@ impl Screen {
     /// 把 [top, scroll_bottom] 下滚 n 行（RI、SD、IL 共用）。
     fn scroll_down(&mut self, top: u16, n: u16) {
         let bottom = self.scroll_bottom;
+        if !self.full_width() {
+            let (x0, x1) = (self.left, self.right + 1);
+            self.grid
+                .scroll_rect((top, bottom), (x0, x1), n, false, self.pen);
+            self.mark_rows(top, bottom);
+            return;
+        }
         self.grid.scroll_down(top, bottom, n, self.pen);
         self.mark_rows(top, bottom);
     }
@@ -265,7 +288,10 @@ impl Screen {
     fn linefeed(&mut self) {
         self.wrap_pending = false;
         if self.y == self.scroll_bottom {
-            self.scroll_up(self.scroll_top, 1, true);
+            // 在左右边距之外：到了下边距不滚也不动（xterm）。
+            if self.in_lr() {
+                self.scroll_up(self.scroll_top, 1, true);
+            }
         } else if self.y < self.rows() - 1 {
             self.move_to(self.x, self.y + 1);
         }
@@ -274,29 +300,95 @@ impl Screen {
     fn reverse_index(&mut self) {
         self.wrap_pending = false;
         if self.y == self.scroll_top {
-            self.scroll_down(self.scroll_top, 1);
+            if self.in_lr() {
+                self.scroll_down(self.scroll_top, 1);
+            }
         } else if self.y > 0 {
             self.move_to(self.x, self.y - 1);
         }
     }
 
+    /// 光标在上下边距之内，并且在左右边距之内（没开左右边距时后一条恒真）。
     fn in_scroll_region(&self) -> bool {
-        (self.scroll_top..=self.scroll_bottom).contains(&self.y)
+        (self.scroll_top..=self.scroll_bottom).contains(&self.y) && self.in_lr()
     }
 
-    /// IL：在光标行插入 n 个空行；光标回到行首（DEC STD 070，xterm 同）。
-    fn insert_lines(&mut self, n: u16) {
-        if self.in_scroll_region() {
-            self.scroll_down(self.y, n);
-            self.move_to(0, self.y);
+    /// 光标在左右边距之内。
+    fn in_lr(&self) -> bool {
+        (self.left..=self.right).contains(&self.x)
+    }
+
+    /// 左右边距就是整行（没开左右边距模式，或者开了但没收窄）。
+    fn full_width(&self) -> bool {
+        self.left == 0 && self.right == self.cols() - 1
+    }
+
+    /// 光标往右走能到的最后一列：从右边距以内出发的停在右边距，已经在它右边的到屏幕边（xterm）。
+    fn right_limit(&self) -> u16 {
+        if self.x <= self.right {
+            self.right
+        } else {
+            self.cols() - 1
         }
     }
 
-    /// DL：删除光标行起的 n 行；光标回到行首。
+    /// 光标往左走能到的第一列：从左边距以内出发的停在左边距，已经在它左边的到屏幕边。
+    fn left_limit(&self) -> u16 {
+        if self.x >= self.left { self.left } else { 0 }
+    }
+
+    /// 回车：回到第一列；原点模式下回到左边距。xterm 默认如此（`cursor.c` 的 CarriageReturn，
+    /// `marginOpts` 为 0 时）：不在原点模式时光标本来就能走到边距外面，回车也不受左边距约束。
+    /// 折行不走这里——折行总是回到左边距（见 `wrap_line`）。
+    fn carriage_return(&mut self) {
+        let x = if self.origin { self.left } else { 0 };
+        self.move_to(x, self.y);
+    }
+
+    /// CHA / HPA 的列定位：原点模式下从左边距算起、出不了右边距，否则是屏幕上的绝对列。
+    fn goto_col(&mut self, col: u16) {
+        let x = if self.origin {
+            self.left.saturating_add(col).min(self.right)
+        } else {
+            col
+        };
+        self.move_to(x, self.y);
+    }
+
+    /// 开关左右边距模式（`?69`）。关掉时边距回到整行。
+    pub(crate) fn set_lr_mode(&mut self, on: bool) {
+        self.lr_mode = on;
+        if !on {
+            self.left = 0;
+            self.right = self.cols() - 1;
+        }
+    }
+
+    /// DECSLRM（`CSI Pl ; Pr s`，开着左右边距模式时）：设左右边距，光标回到原点。至少两列宽。
+    fn set_lr_margins(&mut self, left: u16, right: u16) {
+        let cols = self.cols();
+        let left = left.max(1) - 1;
+        let right = if right == 0 { cols } else { right.min(cols) } - 1;
+        if left < right {
+            self.left = left;
+            self.right = right;
+            self.home();
+        }
+    }
+
+    /// IL：在光标行插入 n 个空行；光标回到左边距（DEC STD 070，xterm 同）。
+    fn insert_lines(&mut self, n: u16) {
+        if self.in_scroll_region() {
+            self.scroll_down(self.y, n);
+            self.move_to(self.left, self.y);
+        }
+    }
+
+    /// DL：删除光标行起的 n 行；光标回到左边距。
     fn delete_lines(&mut self, n: u16) {
         if self.in_scroll_region() {
             self.scroll_up(self.y, n, false);
-            self.move_to(0, self.y);
+            self.move_to(self.left, self.y);
         }
     }
 
@@ -304,6 +396,9 @@ impl Screen {
     /// 备用屏只夹紧光标（全屏程序会自己重画）；滚动区域回到整屏。尺寸没变时什么都不动。
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.cluster = None;
+        // 左右边距回到整行（模式留着；程序收到 SIGWINCH 会重新设）。
+        self.left = 0;
+        self.right = cols.max(1) - 1;
         let (old_cols, old_rows) = (self.cols(), self.rows());
         if (cols, rows) == (old_cols, old_rows) {
             return;
@@ -383,14 +478,19 @@ impl Screen {
 
     /// 原点：原点模式下是滚动区域的左上角，否则是屏幕的左上角。
     fn home(&mut self) {
-        let top = if self.origin { self.scroll_top } else { 0 };
-        self.move_to(0, top);
+        let (left, top) = if self.origin {
+            (self.left, self.scroll_top)
+        } else {
+            (0, 0)
+        };
+        self.move_to(left, top);
     }
 
     /// CUP / HVP / VPA 的定位：`row` 是 0 起的行参数。原点模式下它从上边距算起，并且出不了区域。
     fn goto(&mut self, x: u16, row: u16) {
         if self.origin {
             let y = self.scroll_top.saturating_add(row).min(self.scroll_bottom);
+            let x = self.left.saturating_add(x).min(self.right);
             self.move_to(x, y);
         } else {
             self.move_to(x, row);
@@ -423,11 +523,19 @@ impl Screen {
         self.y.saturating_sub(top) + 1
     }
 
+    /// 光标位置报告里的列（1 起）：原点模式下从左边距算起。
+    pub(crate) fn reported_col(&self) -> u16 {
+        let left = if self.origin { self.left } else { 0 };
+        self.x.saturating_sub(left) + 1
+    }
+
     /// 软复位（DECSTR，`CSI ! p`）：模式、边距、画笔、保存的光标回到默认；屏幕上的字和光标的位置不动。
     /// 鼠标、括号粘贴、焦点、备用屏、键盘协议不归它管（xterm）。自动换行回到默认（开）；LNM 不动。
     fn soft_reset(&mut self) {
         // terminal-unicode-core：软复位与全复位都关掉按字素簇算宽度。
         self.graphemes = false;
+        // DEC STD 070：软复位关掉左右边距模式，边距回到整行。
+        self.set_lr_mode(false);
         self.cursor_visible = true;
         self.insert = false;
         self.origin = false;
@@ -509,8 +617,10 @@ impl Screen {
     /// CHT / HT：往右跳 n 个制表位。
     fn tab_forward(&mut self, n: u16) {
         let mut x = self.x;
+        // 制表停在右边距上（光标已经在它右边时到屏幕边）。
+        let limit = self.right_limit();
         for _ in 0..n.min(self.cols()) {
-            x = self.tabs.next(x);
+            x = self.tabs.next(x).min(limit);
         }
         // 已经在最后一列：光标不动，「待换行」也留着（xterm）。
         if x != self.x {
@@ -520,6 +630,7 @@ impl Screen {
 
     /// CBT：往左跳 n 个制表位。
     fn tab_backward(&mut self, n: u16) {
+        // 反向制表不看左边距（xterm；esctest2 的 CBT_IgnoresRegion）。
         let mut x = self.x;
         for _ in 0..n.min(self.cols()) {
             x = self.tabs.prev(x);
@@ -531,6 +642,8 @@ impl Screen {
     fn alignment_pattern(&mut self) {
         self.scroll_top = 0;
         self.scroll_bottom = self.rows() - 1;
+        self.left = 0;
+        self.right = self.cols() - 1;
         for y in 0..self.rows() {
             for x in 0..self.cols() {
                 self.grid.put(x, y, 'E', Pen::DEFAULT, false);
@@ -693,7 +806,14 @@ impl Screen {
         };
         let y0 = top.saturating_sub(1).saturating_add(first);
         let y1 = bottom.saturating_add(first).min(last);
-        let (x0, x1) = (left.saturating_sub(1), right.min(self.cols()));
+        // 原点模式下列也从左边距算起、出不了右边距。
+        let (x_first, x_last) = if self.origin {
+            (self.left, self.right + 1)
+        } else {
+            (0, self.cols())
+        };
+        let x0 = left.saturating_sub(1).saturating_add(x_first);
+        let x1 = right.saturating_add(x_first).min(x_last);
         if y0 >= y1 || x0 >= x1 {
             return (0..0, 0..0);
         }
@@ -882,51 +1002,55 @@ impl Screen {
 
     /// 把簇所在的窄格改成宽的。这时光标一定紧跟在它后面（簇只在紧接着写字时有效）。
     fn widen_cluster(&mut self, mut cl: ClusterAt) -> ClusterAt {
-        let cols = self.cols();
         let (x, y) = (cl.x, cl.y);
-        if x + 1 < cols {
+        // 这个簇能用到的最后一列：在右边距以内的是右边距，否则是屏幕边（和写字一样）。
+        let last = if x <= self.right {
+            self.right
+        } else {
+            self.cols() - 1
+        };
+        if x < last {
             // 多占右边一格：插入模式下把后面的内容推开，否则盖掉（和直接写一个宽字符一样）。
             if self.insert {
-                self.grid.insert_blanks(x + 1, y, 1, self.pen);
+                self.grid
+                    .insert_blanks_until(x + 1, y, 1, last + 1, self.pen);
             }
             self.grid.widen(x, y);
             self.mark(y);
-            if x + 2 >= cols {
-                self.x = cols - 1;
+            if x + 2 > last {
+                self.x = last;
                 self.wrap_pending = self.autowrap;
             } else {
                 self.x = x + 2;
             }
             cl.wide = true;
-        } else if self.autowrap && cols >= 2 {
+        } else if self.autowrap && self.cols() >= 2 {
             // 在最后一列、放不下：整个簇搬到下一行行首（和写一个放不下的宽字符一样）。
             let cell = *self.grid.cell(x, y);
             self.grid.erase(y, x, x + 1, self.pen);
             self.mark(y);
-            self.grid.row_meta_mut(y).wrapped = true;
-            self.wrap_pending = false;
-            self.x = 0;
-            self.linefeed();
-            let y = self.y;
+            self.wrap_line();
+            let (x, y) = (self.x, self.y);
+            let last = self.right_limit();
             let mut chars = cell.text.as_str().chars();
             if let Some(base) = chars.next() {
                 if self.insert {
-                    self.grid.insert_blanks(0, y, 2, self.pen);
+                    self.grid.insert_blanks_until(x, y, 2, last + 1, self.pen);
                 }
-                self.grid.put(0, y, base, cell.pen, true);
+                self.grid.put(x, y, base, cell.pen, true);
                 for extra in chars {
-                    self.grid.append(0, y, extra);
+                    self.grid.append(x, y, extra);
                 }
             }
             self.mark(y);
-            if cols == 2 {
-                self.x = 1;
+            if x + 2 > last {
+                self.x = last;
                 self.wrap_pending = true;
             } else {
-                self.x = 2;
+                self.x = x + 2;
             }
             cl = ClusterAt {
-                x: 0,
+                x,
                 y,
                 wide: true,
                 ..cl
@@ -936,42 +1060,49 @@ impl Screen {
         cl
     }
 
+    /// 折行：到下一行（到了下边距就滚），回到左边距。整行宽时记下「这一行和下一行本是一行」。
+    fn wrap_line(&mut self) {
+        if self.full_width() {
+            self.grid.row_meta_mut(self.y).wrapped = true;
+        }
+        // 先换行再回左边距：滚不滚要按折行之前光标在不在左右边距里算（xterm）。
+        self.linefeed();
+        self.move_to(self.left, self.y);
+    }
+
     /// 把一个占 1 格或 2 格的字放在光标处并前进：折行、插入模式、宽字符都在这里。
     /// 返回它落在哪一格；放不下（一列宽的屏幕上的宽字符）时什么都不做。
     fn place(&mut self, c: char, wide: bool) -> Option<(u16, u16)> {
-        let cols = self.cols();
-        if wide && cols < 2 {
+        if wide && self.cols() < 2 {
             return None;
         }
         if self.wrap_pending {
-            // 这一行写满了、接着折到下一行：记下来（它和下一行本是一行）。
-            self.grid.row_meta_mut(self.y).wrapped = true;
-            self.x = 0;
-            self.linefeed();
+            self.wrap_line();
         }
         self.last_char = Some(c);
-        if wide && self.x == cols - 1 {
+        if wide && self.x == self.right_limit() {
             if self.autowrap {
                 let (x, y, pen) = (self.x, self.y, self.pen);
                 self.grid.erase(y, x, x + 1, pen);
                 self.mark(y);
-                self.grid.row_meta_mut(y).wrapped = true;
-                self.x = 0;
-                self.linefeed();
+                self.wrap_line();
             } else {
                 // 不折行：宽字符写在最后两格上。
-                self.x = cols - 2;
+                self.x -= 1;
             }
         }
         let (x, y) = (self.x, self.y);
+        // 写到哪一列为止：在右边距以内的到右边距，已经在它右边的到屏幕边。
+        let last = self.right_limit();
         let advance = if wide { 2 } else { 1 };
         if self.insert {
-            self.grid.insert_blanks(x, y, advance, self.pen);
+            self.grid
+                .insert_blanks_until(x, y, advance, last + 1, self.pen);
         }
         self.grid.put(x, y, c, self.pen, wide);
         self.mark(y);
-        if x + advance >= cols {
-            self.x = cols - 1;
+        if x + advance > last {
+            self.x = last;
             // 关了自动换行：停在最后一列，下一个字覆盖它。
             self.wrap_pending = self.autowrap;
         } else {
@@ -1042,7 +1173,8 @@ impl Perform for Screen {
         match byte {
             0x07 => self.push_event(TermEvent::Bell),
             0x08 => {
-                if self.x > 0 {
+                // 停在左边距上（光标本来就在它左边时停在第一列）。
+                if self.x > self.left_limit() {
                     self.move_to(self.x - 1, self.y);
                 } else {
                     self.wrap_pending = false;
@@ -1056,10 +1188,10 @@ impl Perform for Screen {
                 self.linefeed();
                 // LNM：换行同时回到行首。
                 if self.newline {
-                    self.move_to(0, self.y);
+                    self.carriage_return();
                 }
             }
-            0x0D => self.move_to(0, self.y),
+            0x0D => self.carriage_return(),
             _ => {}
         }
     }
@@ -1114,23 +1246,29 @@ impl Perform for Screen {
         match (private, action) {
             (None, b'A') => self.up(arg(0, 1)),
             (None, b'B') | (None, b'e') => self.down(arg(0, 1)),
-            (None, b'C') | (None, b'a') => self.move_to(x.saturating_add(arg(0, 1)), y),
-            (None, b'D') => self.move_to(x.saturating_sub(arg(0, 1)), y),
+            (None, b'C') | (None, b'a') => {
+                self.move_to(x.saturating_add(arg(0, 1)).min(self.right_limit()), y);
+            }
+            (None, b'D') => {
+                self.move_to(x.saturating_sub(arg(0, 1)).max(self.left_limit()), y);
+            }
             // CNL / CPL：下移 / 上移之后回到行首。
             (None, b'E') => {
                 self.down(arg(0, 1));
-                self.move_to(0, self.y);
+                self.carriage_return();
             }
             (None, b'F') => {
                 self.up(arg(0, 1));
-                self.move_to(0, self.y);
+                self.carriage_return();
             }
-            (None, b'G') | (None, b'`') => self.move_to(arg(0, 1) - 1, y),
+            (None, b'G') | (None, b'`') => self.goto_col(arg(0, 1) - 1),
             (None, b'd') => self.goto(x, arg(0, 1) - 1),
             (None, b'H') | (None, b'f') => self.goto(arg(1, 1) - 1, arg(0, 1) - 1),
             (None, b'b') => self.repeat(arg(0, 1)),
             // SCOSC / SCORC：和 DECSC / DECRC 是同一个保存位置。
             // （`CSI u` 带私有标记的几种是 Kitty 键盘协议，在下面。）
+            // 开着左右边距模式时 `CSI s` 是 DECSLRM（设左右边距）；关着时不带参数的才是保存光标。
+            (None, b's') if self.lr_mode => self.set_lr_margins(raw(0), raw(1)),
             (None, b's') if params.is_empty() => self.save_cursor(),
             (None, b'u') if params.is_empty() => self.restore_saved_cursor(),
             (None, b'J') => self.erase_display(raw(0), false),
@@ -1147,14 +1285,22 @@ impl Perform for Screen {
                 3 => self.tabs.clear_all(),
                 _ => {}
             },
+            // ICH / DCH：只在左右边距之内做，只挪到右边距为止。
             (None, b'@') => {
-                self.grid.insert_blanks(x, y, arg(0, 1), self.pen);
-                self.mark(y);
+                if self.in_lr() {
+                    let end = self.right + 1;
+                    self.grid
+                        .insert_blanks_until(x, y, arg(0, 1), end, self.pen);
+                    self.mark(y);
+                }
                 self.wrap_pending = false;
             }
             (None, b'P') => {
-                self.grid.delete_chars(x, y, arg(0, 1), self.pen);
-                self.mark(y);
+                if self.in_lr() {
+                    let end = self.right + 1;
+                    self.grid.delete_chars_until(x, y, arg(0, 1), end, self.pen);
+                    self.mark(y);
+                }
                 self.wrap_pending = false;
             }
             (None, b'L') => self.insert_lines(arg(0, 1)),

@@ -374,12 +374,21 @@ impl Grid {
         }
     }
 
-    /// ICH：在 (x, y) 处插入 n 个空白，右侧内容右移，移出行尾的丢弃。
-    pub fn insert_blanks(&mut self, x: u16, y: u16, n: u16, pen: Pen) {
-        let n = n.min(self.cols - x) as usize;
+    /// ICH：在 (x, y) 处插入 n 个空白，右侧内容右移，移出第 `end` 列的丢弃
+    /// （`end` 是右边距的下一列；右边距之外的内容不动）。
+    pub fn insert_blanks_until(&mut self, x: u16, y: u16, n: u16, end: u16, pen: Pen) {
+        let end = end.min(self.cols);
+        if x >= end {
+            return;
+        }
+        let n = n.min(end - x) as usize;
         self.split_wide(x, y);
+        // 区间的右边界切到宽字符时，先把它整个清掉（不然会留下半个）。
+        if end < self.cols {
+            self.split_wide(end, y);
+        }
         self.check(x, y);
-        let line = &mut self.lines[y as usize][x as usize..];
+        let line = &mut self.lines[y as usize][x as usize..end as usize];
         line.rotate_right(n);
         for c in &mut line[..n] {
             *c = Cell::erased(pen);
@@ -387,11 +396,19 @@ impl Grid {
         self.repair_row(y);
     }
 
-    /// DCH：删除 (x, y) 起的 n 个 cell，右侧内容左移，行尾补空白。
-    pub fn delete_chars(&mut self, x: u16, y: u16, n: u16, pen: Pen) {
-        let n = n.min(self.cols - x) as usize;
+    /// DCH：删除 (x, y) 起的 n 个 cell，第 `end` 列之前的内容左移，空白补在那里。
+    pub fn delete_chars_until(&mut self, x: u16, y: u16, n: u16, end: u16, pen: Pen) {
+        let end = end.min(self.cols);
+        if x >= end {
+            return;
+        }
+        let n = n.min(end - x) as usize;
+        self.split_wide(x, y);
+        if end < self.cols {
+            self.split_wide(end, y);
+        }
         self.check(x, y);
-        let line = &mut self.lines[y as usize][x as usize..];
+        let line = &mut self.lines[y as usize][x as usize..end as usize];
         line.rotate_left(n);
         let len = line.len();
         for c in &mut line[len - n..] {
@@ -412,6 +429,51 @@ impl Grid {
         let meta = &mut self.meta[top as usize..=bottom as usize];
         meta.rotate_left(shift);
         meta[len - shift..].fill(RowMeta::default());
+    }
+
+    /// 把矩形（行 [top, bottom]、列 [x0, x1)）里的内容上滚（`up`）或下滚 n 行，空出来的行段用 `pen` 擦掉。
+    /// 矩形之外的格子不动；矩形左右边界上被切开的宽字符先整个清掉。行的元数据（折行标记）不跟着走：
+    /// 它是整行的属性，而这里动的只是一段。
+    pub fn scroll_rect(
+        &mut self,
+        (top, bottom): (u16, u16),
+        (x0, x1): (u16, u16),
+        n: u16,
+        up: bool,
+        pen: Pen,
+    ) {
+        let x1 = x1.min(self.cols);
+        if top > bottom || bottom >= self.rows || x0 >= x1 {
+            return;
+        }
+        for y in top..=bottom {
+            self.split_wide(x0, y);
+            if x1 < self.cols {
+                self.split_wide(x1, y);
+            }
+        }
+        let height = usize::from(bottom - top) + 1;
+        let shift = usize::from(n).min(height);
+        let (a, b) = (usize::from(x0), usize::from(x1));
+        let rows = &mut self.lines[usize::from(top)..=usize::from(bottom)];
+        // 逐行把那一段换到目的行：先把整块旋转等价于逐行搬（行数不多，段也短）。
+        if up {
+            for i in 0..height - shift {
+                let (dst, src) = rows.split_at_mut(i + shift);
+                dst[i][a..b].clone_from_slice(&src[0][a..b]);
+            }
+            for row in &mut rows[height - shift..] {
+                row[a..b].fill(Cell::erased(pen));
+            }
+        } else {
+            for i in (shift..height).rev() {
+                let (src, dst) = rows.split_at_mut(i);
+                dst[0][a..b].clone_from_slice(&src[i - shift][a..b]);
+            }
+            for row in &mut rows[..shift] {
+                row[a..b].fill(Cell::erased(pen));
+            }
+        }
     }
 
     pub fn row_meta(&self, y: u16) -> RowMeta {
@@ -590,14 +652,14 @@ mod tests {
     fn insert_and_delete_never_leave_orphans() {
         let mut g = Grid::new(4, 3);
         put_str(&mut g, 0, 0, "ab中");
-        g.insert_blanks(0, 0, 1, PEN);
+        g.insert_blanks_until(0, 0, 1, u16::MAX, PEN);
         assert_eq!(widths(&g, 0), "nnnn");
         assert_eq!(g.row_text(0), " ab");
         put_str(&mut g, 0, 1, "中b");
-        g.insert_blanks(1, 1, 1, PEN);
+        g.insert_blanks_until(1, 1, 1, u16::MAX, PEN);
         assert_eq!(g.row_text(1), "   b");
         put_str(&mut g, 0, 2, "中b");
-        g.delete_chars(0, 2, 1, PEN);
+        g.delete_chars_until(0, 2, 1, u16::MAX, PEN);
         assert_eq!(widths(&g, 2), "nnnn");
         assert_eq!(g.row_text(2), " b");
         assert_no_orphans(&g);

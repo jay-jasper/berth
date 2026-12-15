@@ -159,7 +159,7 @@ impl Screen {
         match what {
             5 => self.reply(b"\x1b[0n"),
             6 => {
-                let reply = format!("\x1b[{};{}R", self.reported_row(), self.x + 1);
+                let reply = format!("\x1b[{};{}R", self.reported_row(), self.reported_col());
                 self.reply(reply.as_bytes());
             }
             _ => {}
@@ -172,7 +172,7 @@ impl Screen {
         match what {
             // DECXCPR。VT400 起应答的末尾多一个页号；我们报的类别低于它（见 SECONDARY_ATTRIBUTES）。
             6 => {
-                let reply = format!("\x1b[?{};{}R", self.reported_row(), self.x + 1);
+                let reply = format!("\x1b[?{};{}R", self.reported_row(), self.reported_col());
                 self.reply(reply.as_bytes());
             }
             // 打印机：没有。
