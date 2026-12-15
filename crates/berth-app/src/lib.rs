@@ -4,6 +4,7 @@ pub mod app;
 pub mod command;
 pub mod conn;
 pub mod fonts;
+pub mod images;
 pub mod input;
 pub mod message;
 pub mod notice;

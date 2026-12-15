@@ -93,7 +93,7 @@ pub trait GlyphLookup {
     fn lookup(&mut self, text: &str, style: FontStyle) -> Option<PlacedGlyph>;
 }
 
-fn solid(x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) -> Instance {
+pub(crate) fn solid(x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) -> Instance {
     Instance {
         rect: [x, y, w, h],
         uv: [0.0; 4],
@@ -136,6 +136,15 @@ pub fn build_instances_with(
     build_instances_decor(grid, cell, theme, Decor::default(), glyphs, overlay, out);
 }
 
+/// 实例里的分界：图片画在哪几段之间。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sections {
+    /// 单元格的背景到这里为止。
+    pub backgrounds: u32,
+    /// 光标、文字、线到这里为止；后面是预编辑。
+    pub text: u32,
+}
+
 /// 同 `build_instances`；有预编辑时不画网格的光标，预编辑的背景与字形排在最后（盖在上面）。
 /// 顺序：背景、方块光标、字形、线（下划线 / 删除线 / 上划线）、竖线或下划线光标。
 pub fn build_instances_decor(
@@ -146,7 +155,7 @@ pub fn build_instances_decor(
     glyphs: &mut dyn GlyphLookup,
     overlay: Option<&PreeditOverlay>,
     out: &mut Vec<Instance>,
-) {
+) -> Sections {
     // 清屏色是主题的背景；整屏反显时默认的前景与背景对调（每一格的背景都要画）。
     let clear = theme.bg;
     let swapped;
@@ -261,13 +270,19 @@ pub fn build_instances_decor(
         }
     }
     out.extend(backgrounds);
+    let mut sections = Sections {
+        backgrounds: out.len() as u32,
+        text: 0,
+    };
     out.extend(cursor_block);
     out.extend(fronts);
     out.extend(lines);
     out.extend(cursor_line);
+    sections.text = out.len() as u32;
     if let Some(o) = overlay {
         push_preedit(o, grid.cols, cell, theme, glyphs, out);
     }
+    sections
 }
 
 fn push_preedit(

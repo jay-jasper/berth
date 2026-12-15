@@ -6,7 +6,7 @@ use berth_client::launch::ensure_daemon;
 use berth_client::paths::Paths;
 use berth_ui_model::model::{Event, ScreenFrameIn};
 use term_proto::frame_msg::Frame;
-use term_proto::msg::{ClientKind, Snapshot, command_reply};
+use term_proto::msg::{ClientKind, ImageData, Snapshot, command_reply};
 
 /// daemon 发来的一帧对界面模型意味着什么；与模型无关的帧是 None。
 pub fn frame_to_event(f: Frame) -> Option<Event> {
@@ -37,6 +37,8 @@ pub enum ConnMsg {
         writer: ClientWriter,
     },
     Event(Event),
+    /// 一块图片的字节。
+    Image(ImageData),
     /// 连接断了（只投递一次）。
     Lost,
     /// 没连上。
@@ -72,6 +74,7 @@ pub fn spawn_connect(
         deliver(generation, ConnMsg::Connected { snapshot, writer });
         for item in frames {
             match item {
+                Ok(Frame::ImageData(d)) => deliver(generation, ConnMsg::Image(d)),
                 Ok(f) => {
                     if let Some(ev) = frame_to_event(f) {
                         deliver(generation, ConnMsg::Event(ev));

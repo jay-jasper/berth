@@ -4,7 +4,7 @@
 //! `post_ui` 送回来，按连接代次过滤后交给模型；模型吐出的效果在这里落地。
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -13,6 +13,7 @@ use berth_client::client::apply_patch;
 use berth_client::paths::Paths;
 use berth_render::batch::{Decor, PreeditOverlay};
 use berth_render::gpu::{GpuContext, GpuError, GpuOptions};
+use berth_render::images::{DecodedImage, ImageTextures};
 use berth_render::palette::Theme;
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::{FrameError, FrameSink, SkipReason};
@@ -29,12 +30,16 @@ use berth_shell::nsh::{
     set_status, set_window_closed_handler,
 };
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
+use berth_ui_model::images::{Got, ImageLoader};
 use berth_ui_model::model::{AppModel, ConnState, Effect, Event, ScreenFrameIn, WindowId};
 use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
 use berth_ui_model::wtui::Input as WtInput;
+use term_core::graphics::ImagePlacement;
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
-use term_proto::msg::{ClosePane, CommandEnvelope, Snapshot, StopDaemon, command_envelope};
+use term_proto::msg::{
+    ClosePane, CommandEnvelope, ImageData, ImageFetch, Snapshot, StopDaemon, command_envelope,
+};
 
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
@@ -60,6 +65,8 @@ fn handle(w: WindowId) -> WindowHandle {
 fn window_of(h: WindowHandle) -> WindowId {
     u64::from(h.0) + 1
 }
+/// 图片纹理总共多少字节（各窗口合计）。
+const IMAGE_TEXTURES: u64 = 256 << 20;
 /// 每攒这么多个按键到上屏的样本打印一行。
 const LATENCY_EVERY: usize = 50;
 /// 过期画面（断线中）的前景色：暗灰。
@@ -135,8 +142,13 @@ pub struct App {
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
+    /// 终端图片：正在取的，与取好的纹理（S4c 计划 3）。换连接时都作废。
+    images: RefCell<ImageLoader>,
+    textures: RefCell<ImageTextures>,
     smoke: bool,
     smoke_created: Cell<bool>,
+    /// 冒烟：已经开始往 pane 里打印图片。
+    smoke_image_started: Cell<bool>,
     /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
     shutting_down: Cell<bool>,
     /// 上次显示的连接错误（同样的错误不重复刷新状态行）。
@@ -182,6 +194,8 @@ impl App {
                     set_status("");
                 }
                 *self.link.borrow_mut() = Some(Link::new(writer));
+                *self.images.borrow_mut() = ImageLoader::default();
+                self.textures.borrow_mut().clear();
                 *self.snapshot.borrow_mut() = Some(snapshot.clone());
                 let empty = snapshot.panes.is_empty();
                 self.apply(Event::Connected(snapshot));
@@ -223,6 +237,7 @@ impl App {
                 }
                 self.apply(ev);
             }
+            ConnMsg::Image(d) => self.image_arrived(d),
             ConnMsg::Lost => self.lost(),
             ConnMsg::Failed(e) => {
                 log::warn!("connect: {e}");
@@ -242,6 +257,111 @@ impl App {
                 });
             }
         }
+    }
+
+    /// 各窗口现在看得见的图片。
+    fn visible_images(&self) -> HashSet<u64> {
+        let model = self.model.borrow();
+        let canvases = self.canvases.borrow();
+        canvases
+            .keys()
+            .filter_map(|w| model.mirror(*w))
+            .flat_map(|m| m.images().iter().map(|p| p.handle))
+            .collect()
+    }
+
+    /// 窗口 `w` 画面上的图片里还没有的：向 daemon 要。画帧时调，所以看不见的窗口不取。
+    fn fetch_images(self: &Rc<App>, w: WindowId) {
+        let fetches = {
+            let model = self.model.borrow();
+            // 快照还没来：手上的放置是旧的，句柄可能已经不是那张图。
+            if model.conn() != ConnState::Connected || model.is_stale(w) {
+                return;
+            }
+            let (Some(pane), Some(m)) = (model.selected(w), model.mirror(w)) else {
+                return;
+            };
+            if m.images().is_empty() {
+                return;
+            }
+            let mut textures = self.textures.borrow_mut();
+            textures.forget_full(&self.visible_images());
+            let handles = m.images().iter().map(|p| p.handle);
+            self.images
+                .borrow_mut()
+                .want(pane, handles, |h| textures.contains(h))
+        };
+        for f in fetches {
+            self.send_fetch(f);
+        }
+    }
+
+    fn send_fetch(self: &Rc<App>, f: ImageFetch) {
+        let sent = self
+            .link
+            .borrow_mut()
+            .as_mut()
+            .is_none_or(|l| l.send(&Frame::ImageFetch(f)));
+        if !sent {
+            self.lost();
+        }
+    }
+
+    fn image_arrived(self: &Rc<App>, d: ImageData) {
+        let got = self.images.borrow_mut().data(d);
+        match got {
+            Got::Ignored => {}
+            Got::More(f) => self.send_fetch(f),
+            // 腾出了位置：画一帧，接着取别的。
+            Got::Gone => self.redraw_all(),
+            Got::Done(raw) => {
+                let generation = self.generation.get();
+                let max = self.gpu.device.limits().max_texture_dimension_2d;
+                std::thread::spawn(move || {
+                    let handle = raw.handle;
+                    let image = crate::images::decode(raw, max)
+                        .inspect_err(|e| log::warn!("image {handle}: {e}"))
+                        .ok();
+                    post_ui(Box::new(move || {
+                        with_app(|a| a.image_decoded(generation, handle, image))
+                    }));
+                });
+            }
+        }
+    }
+
+    fn image_decoded(&self, generation: u64, handle: u64, image: Option<DecodedImage>) {
+        if generation != self.generation.get() {
+            return; // 上一条连接的图
+        }
+        self.images.borrow_mut().decoded(handle);
+        let visible = self.visible_images();
+        self.textures
+            .borrow_mut()
+            .insert(&self.gpu, handle, image.as_ref(), &visible);
+        self.redraw_all();
+    }
+
+    fn redraw_all(&self) {
+        let windows: Vec<WindowId> = self.canvases.borrow().keys().copied().collect();
+        for w in windows {
+            post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(w)))));
+        }
+    }
+
+    /// 冒烟：在第一个窗口的 shell 里打印一张 2×2 的图，直到它画出来（shell 可能还没准备好，隔一会儿再试）。
+    fn smoke_image(self: &Rc<App>) {
+        if smoke::seen(smoke::IMAGE) || self.shutting_down.get() {
+            return;
+        }
+        self.apply(Event::Text {
+            window: MAIN,
+            text: "printf '\\033_Ga=T,q=2,f=24,s=2,v=2,c=4,r=2;////////////////\\033\\\\'\r".into(),
+        });
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            post_ui(Box::new(|| with_app(|a| a.smoke_image())));
+        });
     }
 
     /// 连接断了（读到结尾或写失败）：作废这一代，交给模型排重连。
@@ -961,6 +1081,7 @@ fn draw_app(
             });
         }
     }
+    app.fetch_images(w);
     let before_acquire = Instant::now();
     let frame = match sink.acquire(size, scale) {
         Ok(frame) => frame,
@@ -1013,12 +1134,27 @@ fn draw_app(
         None => (Decor::default(), base),
     };
     renderer.set_theme(&theme);
-    let cmd = renderer.render_decor(&grid, overlay.as_ref(), decor, &frame);
+    // 断线中照旧画手上的；重连了、快照还没来时不画（句柄可能已经不是那张图）。
+    let placements: Vec<ImagePlacement> = {
+        let model = app.model.borrow();
+        let usable = from_pane || model.conn() != ConnState::Connected;
+        let mirror = model.mirror(w).filter(|_| usable);
+        mirror.map_or_else(Vec::new, |m| m.images().iter().map(placement).collect())
+    };
+    let mut textures = app.textures.borrow_mut();
+    let images = (!placements.is_empty()).then_some((&mut *textures, &placements[..]));
+    let cmd = renderer.render_images(&grid, overlay.as_ref(), decor, images, &frame);
     gpu.queue.submit([cmd]);
     sink.present(frame);
     c.last_skip = None;
     if from_pane && app.smoke {
         smoke::presented(slot(w));
+        if placements.iter().any(|p| textures.drawable(p.handle)) {
+            smoke::presented(smoke::IMAGE);
+        }
+        if cfg!(unix) && w == MAIN && !app.smoke_image_started.replace(true) {
+            post_ui(Box::new(|| with_app(|a| a.smoke_image())));
+        }
     }
     if let Some(sample) = c.latency.presented(Instant::now()) {
         if let Some((key, Some(got))) = c.stage.take() {
@@ -1071,6 +1207,20 @@ fn draw_app(
                 });
             }));
         }
+    }
+}
+
+fn placement(p: &term_proto::msg::ImagePlacement) -> ImagePlacement {
+    ImagePlacement {
+        handle: p.handle,
+        col: u16::try_from(p.col).unwrap_or(u16::MAX),
+        row: p.row,
+        x: p.x,
+        y: p.y,
+        width: p.width,
+        height: p.height,
+        source: [p.source_x, p.source_y, p.source_width, p.source_height],
+        z: p.z,
     }
 }
 
@@ -1157,6 +1307,9 @@ pub fn setup(shell: &NshShellHost) {
         inbox_open: RefCell::new(std::collections::HashSet::new()),
         reviews: RefCell::new(HashMap::new()),
         smoke_review_seen: Cell::new(false),
+        smoke_image_started: Cell::new(false),
+        images: RefCell::new(ImageLoader::default()),
+        textures: RefCell::new(ImageTextures::new(IMAGE_TEXTURES)),
         wtui: RefCell::new(HashMap::new()),
         smoke_tree_seen: Cell::new(false),
         current: Cell::new(MAIN),
