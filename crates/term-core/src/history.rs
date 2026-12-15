@@ -1,21 +1,25 @@
-//! 滚动历史（S4a 规格 6.9）：主屏滚出顶部的行。按估算的字节数封顶，超了从最旧的一端丢。
+//! 滚动历史（S4a 规格 6.9、S4b 规格 5.4）：主屏滚出顶部的行。按实际占用的字节封顶，超了从最旧的一端整块丢。
 //!
-//! 行用紧凑的办法存：文字连成一串、每格的字节数、属性变化的位置，行尾的空白去掉——一行通常
-//! 一两百字节（屏幕上的单元格一格就有几十字节）。真正的 8 字节单元格与分页在 S4b。
+//! 行一块一块地存（每块约 64 KiB）：一块里所有行的文字连成一串，样式存成「从哪一列起是哪支画笔」，画笔在
+//! 块里去重；行尾的空白不存，整行都是单字节字符时不存每格的长度。滚走一行就是往最后一块的几个缓冲后面接
+//! 一段，不为每一行单独分配内存。
 
 use std::collections::VecDeque;
 
 use crate::engine::{MarkKind, RenderCell};
 use crate::grid::{CellText, CellWidth, FullCell, Pen, Row};
 
-/// 默认的上限：8 MiB。
-pub const DEFAULT_SCROLLBACK_BYTES: usize = 8 * 1024 * 1024;
+/// 默认的上限：16 MiB（120 列的普通文本约十二万行）。
+pub const DEFAULT_SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
+
+/// 一块大约多少字节。上限很小时块也跟着小，免得一丢就丢掉大半。
+const CHUNK_BYTES: usize = 64 * 1024;
 
 /// 历史现在有多少。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollbackStats {
     pub rows: usize,
-    /// 估算的占用（字节）。
+    /// 占用（字节，按缓冲的容量算）。
     pub bytes: usize,
     /// 上限（字节）；0 = 不留历史。
     pub limit: usize,
@@ -65,71 +69,131 @@ pub(crate) struct RowMeta {
     pub marks: RowMarks,
 }
 
-/// 存着的一行。
-#[derive(Clone, Debug)]
-struct Stored {
-    /// 各格的文字连在一起。
-    text: String,
-    /// 每格文字的字节数；0 = 宽字符的后半格。
-    lens: Vec<u8>,
-    /// 属性从哪一列起变成什么；第一段之前是默认属性。
-    runs: Vec<(u16, Pen)>,
+/// 一行在块里的位置：各个缓冲到哪里为止（从上一行的结尾开始）。
+#[derive(Clone, Copy, Debug, Default)]
+struct Entry {
+    text: u32,
+    lens: u32,
+    runs: u32,
+    /// 存了多少格（行尾的空白不算）。
+    used: u16,
     meta: RowMeta,
 }
 
-impl Stored {
-    fn new(row: Row<'_>, meta: RowMeta) -> Stored {
-        let row = row.trimmed();
-        let mut text = String::new();
-        let mut lens = Vec::with_capacity(row.len());
-        let mut runs: Vec<(u16, Pen)> = Vec::new();
-        row.encode(&mut text, &mut lens, |x, pen| runs.push((x, pen)));
-        text.shrink_to_fit();
-        runs.shrink_to_fit();
-        Stored {
-            text,
-            lens,
-            runs,
-            meta,
-        }
-    }
+#[derive(Clone, Debug, Default)]
+struct Chunk {
+    /// 第一行是从开始记历史以来的第几行（清空之后不归零）。
+    first: usize,
+    rows: Vec<Entry>,
+    /// 各行各格的文字连在一起。
+    text: String,
+    /// 每格文字的字节数；0 = 宽字符的后半格。整行都是单字节的行不存。
+    lens: Vec<u8>,
+    /// 画笔从哪一列起变成 `pens` 里的哪一支；第一段之前是默认画笔。
+    runs: Vec<(u16, u16)>,
+    pens: Vec<Pen>,
+}
 
-    /// 估算的占用。
+/// 找重复的画笔时往回看几支：日志之类的输出来回用的就是那么几支。
+const PEN_WINDOW: usize = 16;
+
+impl Chunk {
     fn bytes(&self) -> usize {
-        std::mem::size_of::<Stored>()
+        size_of::<Chunk>()
+            + self.rows.capacity() * size_of::<Entry>()
             + self.text.capacity()
             + self.lens.capacity()
-            + self.runs.capacity() * std::mem::size_of::<(u16, Pen)>()
+            + self.runs.capacity() * size_of::<(u16, u16)>()
+            + self.pens.capacity() * size_of::<Pen>()
     }
 
-    /// 展开成 `cols` 格宽的一行：短了补空白，长了截断（切到宽字符中间的整个去掉）。
-    fn expand(&self, cols: u16) -> Vec<FullCell> {
+    /// 该换新的一块了。
+    fn full(&self, target: usize) -> bool {
+        let len = self.rows.len() * size_of::<Entry>()
+            + self.text.len()
+            + self.lens.len()
+            + self.runs.len() * size_of::<(u16, u16)>()
+            + self.pens.len() * size_of::<Pen>();
+        // 画笔的编号是 16 位；一行最多用 `MAX_COLS` 支新的。
+        len >= target || self.pens.len() + usize::from(crate::MAX_COLS) > usize::from(u16::MAX)
+    }
+
+    /// 不会再往里加了：多占的还回去。
+    fn close(&mut self) {
+        self.rows.shrink_to_fit();
+        self.text.shrink_to_fit();
+        self.lens.shrink_to_fit();
+        self.runs.shrink_to_fit();
+        self.pens.shrink_to_fit();
+    }
+
+    fn push(&mut self, row: Row<'_>, meta: RowMeta) {
+        let row = row.trimmed();
+        let (text, lens) = (self.text.len(), self.lens.len());
+        let (runs, pens) = (&mut self.runs, &mut self.pens);
+        row.encode(&mut self.text, &mut self.lens, |x, pen| {
+            let recent = pens.len().saturating_sub(PEN_WINDOW);
+            let n = match pens[recent..].iter().rposition(|p| *p == pen) {
+                Some(i) => recent + i,
+                None => {
+                    pens.push(pen);
+                    pens.len() - 1
+                }
+            };
+            runs.push((x, n as u16));
+        });
+        // 每格正好一个字节：长度表是多余的。（宽字符的头至少两个字节，不会凑巧相等又混着别的长度：
+        // 那样的行一定有 0 或大于 1 的长度。）
+        if self.text.len() - text == row.len() && self.lens[lens..].iter().all(|n| *n == 1) {
+            self.lens.truncate(lens);
+        }
+        self.rows.push(Entry {
+            text: self.text.len() as u32,
+            lens: self.lens.len() as u32,
+            runs: self.runs.len() as u32,
+            used: row.len() as u16,
+            meta,
+        });
+    }
+
+    fn before(&self, i: usize) -> Entry {
+        i.checked_sub(1).map_or(Entry::default(), |i| self.rows[i])
+    }
+
+    /// 去掉最后一行。画笔留着（别的行可能在用）。
+    fn pop(&mut self) {
+        self.rows.pop();
+        let end = self.before(self.rows.len());
+        self.text.truncate(end.text as usize);
+        self.lens.truncate(end.lens as usize);
+        self.runs.truncate(end.runs as usize);
+    }
+
+    /// 把第 `i` 行展开成 `cols` 格宽：短了补空白，长了截断（切到宽字符中间的整个去掉）。
+    fn expand(&self, i: usize, cols: u16) -> (Vec<FullCell>, RowMeta) {
+        let (from, to) = (self.before(i), self.rows[i]);
+        let mut text = &self.text[from.text as usize..to.text as usize];
+        let lens = &self.lens[from.lens as usize..to.lens as usize];
+        let mut runs = self.runs[from.runs as usize..to.runs as usize]
+            .iter()
+            .peekable();
+        let len_at = |x: usize| usize::from(lens.get(x).copied().unwrap_or(1));
         let cols = usize::from(cols);
+        let used = usize::from(to.used);
         let mut out = vec![FullCell::BLANK; cols];
-        let mut offset = 0;
-        let mut runs = self.runs.iter().peekable();
         let mut pen = Pen::DEFAULT;
-        for (x, &len) in self.lens.iter().enumerate() {
-            while let Some((_, p)) = runs.next_if(|(start, _)| usize::from(*start) <= x) {
-                pen = *p;
+        for (x, cell) in out.iter_mut().enumerate().take(used) {
+            while let Some((_, n)) = runs.next_if(|(start, _)| usize::from(*start) <= x) {
+                pen = self.pens[usize::from(*n)];
             }
-            let s = &self.text[offset..offset + usize::from(len)];
-            offset += usize::from(len);
-            if x >= cols {
-                continue;
-            }
-            let tail = len == 0;
-            let head = self.lens.get(x + 1) == Some(&0);
-            let mut text = CellText::EMPTY;
-            for c in s.chars() {
-                text.push(c);
-            }
-            out[x] = FullCell {
-                text,
+            let (s, rest) = text.split_at(len_at(x));
+            text = rest;
+            *cell = FullCell {
+                text: CellText::from_str(s),
                 pen,
-                width: if tail {
+                width: if s.is_empty() {
                     CellWidth::WideTail
-                } else if head {
+                } else if x + 1 < used && len_at(x + 1) == 0 {
                     CellWidth::WideHead
                 } else {
                     CellWidth::Narrow
@@ -142,36 +206,45 @@ impl Stored {
         {
             *last = FullCell::erased(last.pen);
         }
-        out
+        (out, to.meta)
     }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct History {
-    rows: VecDeque<Stored>,
-    bytes: usize,
+    /// 最旧的在前；最后一块还在往里加。没有空的块。
+    chunks: VecDeque<Chunk>,
+    /// 除了最后一块，别的一共占多少字节。
+    closed: usize,
     limit: usize,
 }
 
 impl History {
     pub fn new(limit: usize) -> History {
         History {
-            rows: VecDeque::new(),
-            bytes: 0,
+            chunks: VecDeque::new(),
+            closed: 0,
             limit,
         }
     }
 
+    fn bytes(&self) -> usize {
+        self.closed + self.chunks.back().map_or(0, Chunk::bytes)
+    }
+
     pub fn stats(&self) -> ScrollbackStats {
         ScrollbackStats {
-            rows: self.rows.len(),
-            bytes: self.bytes,
+            rows: self.len(),
+            bytes: self.bytes(),
             limit: self.limit,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.rows.len()
+        match (self.chunks.front(), self.chunks.back()) {
+            (Some(first), Some(last)) => last.first + last.rows.len() - first.first,
+            _ => 0,
+        }
     }
 
     pub fn limit(&self) -> usize {
@@ -179,48 +252,78 @@ impl History {
     }
 
     pub fn clear(&mut self) {
-        self.rows.clear();
-        self.bytes = 0;
+        self.chunks.clear();
+        self.closed = 0;
     }
 
-    /// 一行滚出了屏幕。放不下就从最旧的一端丢；一行自己就比上限大的不留。
+    /// 一行滚出了屏幕。放不下就从最旧的一端整块丢；一行自己就比上限大的不留。
     pub fn push(&mut self, row: Row<'_>, meta: RowMeta) {
         if self.limit == 0 {
             return;
         }
-        let row = Stored::new(row, meta);
-        let size = row.bytes();
-        if size > self.limit {
-            return;
+        let target = CHUNK_BYTES.min(self.limit / 8);
+        if self.chunks.back().is_none_or(|c| c.full(target)) {
+            let mut first = 0;
+            if let Some(last) = self.chunks.back_mut() {
+                last.close();
+                self.closed += last.bytes();
+                first = last.first + last.rows.len();
+            }
+            self.chunks.push_back(Chunk {
+                first,
+                ..Chunk::default()
+            });
         }
-        self.bytes += size;
-        self.rows.push_back(row);
-        while self.bytes > self.limit {
-            match self.rows.pop_front() {
-                Some(old) => self.bytes -= old.bytes(),
-                None => break,
+        if let Some(last) = self.chunks.back_mut() {
+            last.push(row, meta);
+        }
+        while self.bytes() > self.limit {
+            if self.chunks.len() == 1 {
+                // 只剩正在写的这一块还超：这一行自己太大，或者缓冲翻倍时多要了。
+                self.squeeze();
+                break;
+            }
+            if let Some(old) = self.chunks.pop_front() {
+                self.closed -= old.bytes();
+            }
+        }
+    }
+
+    fn squeeze(&mut self) {
+        if let Some(last) = self.chunks.back_mut() {
+            last.close();
+            if last.bytes() > self.limit {
+                self.clear();
             }
         }
     }
 
     /// 取回最新的一行（屏幕变高时用）。
     pub fn pop(&mut self, cols: u16) -> Option<(Vec<FullCell>, RowMeta)> {
-        let row = self.rows.pop_back()?;
-        self.bytes -= row.bytes();
-        Some((row.expand(cols), row.meta))
+        let last = self.chunks.back_mut()?;
+        let row = last.expand(last.rows.len() - 1, cols);
+        last.pop();
+        if last.rows.is_empty() {
+            self.chunks.pop_back();
+            self.closed -= self.chunks.back().map_or(0, Chunk::bytes);
+        }
+        Some(row)
     }
 
     /// 第 `index` 行（0 = 最旧的）。
     pub fn row(&self, index: usize, cols: u16) -> Option<(Vec<FullCell>, RowMeta)> {
-        let row = self.rows.get(index)?;
-        Some((row.expand(cols), row.meta))
+        let at = self.chunks.front()?.first + index;
+        let i = self.chunks.partition_point(|c| c.first <= at) - 1;
+        let chunk = &self.chunks[i];
+        let row = at - chunk.first;
+        (row < chunk.rows.len()).then(|| chunk.expand(row, cols))
     }
 
     /// 历史里用到的超链接编号（回收时要知道哪些还有人用）。
     pub fn links(&self) -> impl Iterator<Item = u16> {
-        self.rows
+        self.chunks
             .iter()
-            .flat_map(|r| r.runs.iter().map(|(_, p)| p.link))
+            .flat_map(|c| c.pens.iter().map(|p| p.link))
     }
 }
 
@@ -248,29 +351,91 @@ mod tests {
             });
         }
         let row: Vec<FullCell> = g.row(0).iter().collect();
-        let stored = Stored::new(g.row(0), RowMeta::default());
-        assert_eq!(stored.text, "ab  cd");
-        assert_eq!(stored.runs.len(), 4);
-        assert_eq!(stored.expand(10), row);
+        let mut c = Chunk::default();
+        c.push(g.row(0), RowMeta::default());
+        assert_eq!((c.text.as_str(), c.lens.len()), ("ab  cd", 0));
+        // 四段，两支画笔。
+        assert_eq!((c.runs.len(), c.pens.len()), (4, 2));
+        let expand = |cols| c.expand(0, cols).0;
+        assert_eq!(expand(10), row);
         // 窄了截断，宽了补空白。
-        assert_eq!(stored.expand(3), row[..3]);
-        assert_eq!(stored.expand(12)[..10], row[..]);
-        assert_eq!(stored.expand(12)[11], FullCell::BLANK);
+        assert_eq!(expand(3), row[..3]);
+        assert_eq!(expand(12)[..10], row[..]);
+        assert_eq!(expand(12)[11], FullCell::BLANK);
         // 带背景色的行尾空格不是「空白」，要留着。
         let mut tail = grid(2, "a ");
         tail.edit_pen(1, 0, |pen| pen.bg = Color::Indexed(4));
-        assert_eq!(Stored::new(tail.row(0), RowMeta::default()).lens.len(), 2);
+        c.push(tail.row(0), RowMeta::default());
+        assert_eq!(c.rows[1].used, 2);
+        assert!(c.expand(1, 2).0.into_iter().eq(tail.row(0).iter()));
+    }
+
+    /// 各种行随便进、随便取回，和一份逐行存的模型比；字节数一直不超上限。
+    #[test]
+    fn chunks_behave_like_a_queue_of_rows() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut rand = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let limit = 64 * 1024;
+        let mut h = History::new(limit);
+        let mut model: VecDeque<(Vec<FullCell>, RowMeta)> = VecDeque::new();
+        for step in 0..30_000 {
+            if rand(5) == 0 {
+                let got = h.pop(30);
+                assert_eq!(got, model.pop_back());
+            } else {
+                let mut g = Grid::new(30, 1);
+                let mut x = 0;
+                while x + 1 < 30 && rand(12) > 0 {
+                    let mut pen = Pen::DEFAULT;
+                    pen.fg = Color::Indexed(rand(40) as u8 / 8);
+                    let wide = rand(6) == 0;
+                    let c = if wide {
+                        '中'
+                    } else {
+                        ['a', ' ', 'é'][rand(3) as usize]
+                    };
+                    g.put(x, 0, c, pen, wide);
+                    if rand(8) == 0 {
+                        g.append(x, 0, '\u{301}');
+                    }
+                    x += if wide { 2 } else { 1 };
+                }
+                let meta = RowMeta {
+                    wrapped: rand(2) == 0,
+                    ..RowMeta::default()
+                };
+                h.push(g.row(0), meta);
+                model.push_back((g.row(0).iter().collect(), meta));
+            }
+            // 丢的只会是最旧的。
+            assert!(h.len() <= model.len());
+            model.drain(..model.len() - h.len());
+            assert!(h.bytes() <= limit);
+            let sum: usize = h.chunks.iter().map(Chunk::bytes).sum();
+            assert_eq!(h.bytes(), sum);
+            if step % 100 == 0 {
+                for (i, want) in model.iter().enumerate() {
+                    assert_eq!(h.row(i, 30).as_ref(), Some(want));
+                }
+                assert!(h.row(model.len(), 30).is_none());
+            }
+        }
+        assert!(h.len() > 200);
+        while h.pop(30).is_some() {}
+        assert_eq!((h.bytes(), h.len()), (0, 0));
     }
 
     #[test]
-    fn accounting_matches_what_is_stored() {
-        let mut h = History::new(10_000);
-        for i in 0..50 {
-            h.push(grid(10, &format!("row {i}")).row(0), RowMeta::default());
-        }
-        let sum: usize = h.rows.iter().map(Stored::bytes).sum();
-        assert_eq!(h.bytes, sum);
-        while h.pop(10).is_some() {}
-        assert_eq!((h.bytes, h.len()), (0, 0));
+    fn a_row_larger_than_the_limit_is_not_kept() {
+        let mut h = History::new(400);
+        h.push(grid(1000, &"x".repeat(1000)).row(0), RowMeta::default());
+        assert_eq!((h.len(), h.bytes()), (0, 0));
+        h.push(grid(10, "ok").row(0), RowMeta::default());
+        assert_eq!(h.len(), 1);
     }
 }

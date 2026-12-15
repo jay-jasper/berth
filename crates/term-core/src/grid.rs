@@ -144,6 +144,18 @@ impl CellText {
         text
     }
 
+    /// 放不下的码点整个丢掉。
+    pub fn from_str(s: &str) -> CellText {
+        let mut text = CellText::EMPTY;
+        if s.len() <= MAX_CLUSTER_BYTES {
+            text.len = s.len() as u8;
+            text.buf[..s.len()].copy_from_slice(s.as_bytes());
+        } else {
+            s.chars().take_while(|c| text.push(*c)).for_each(drop);
+        }
+        text
+    }
+
     /// 追加一个码点；放不下时返回 false，内容不变。
     pub fn push(&mut self, c: char) -> bool {
         let start = self.len as usize;

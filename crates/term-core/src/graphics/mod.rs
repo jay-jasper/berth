@@ -126,9 +126,42 @@ struct Placement {
     cols: u32,
     rows: u32,
     view: ImagePlacement,
+    /// 没裁过时的样子，与上、下各裁掉了几行：裁剪总是从它算，反复滚动不积累误差。
+    whole: ImagePlacement,
+    whole_rows: u32,
+    cut: (u32, u32),
 }
 
 impl Placement {
+    /// 上、下再裁掉几行（上面的裁掉之后 `view.row` 由调用方放到新的第一行）。什么都不剩时返回 false。
+    fn cut(&mut self, top: u32, bottom: u32) -> bool {
+        self.cut = (self.cut.0 + top, self.cut.1 + bottom);
+        let Some(rows) = self
+            .whole_rows
+            .checked_sub(self.cut.0 + self.cut.1)
+            .filter(|n| *n > 0)
+        else {
+            return false;
+        };
+        let whole = &self.whole;
+        let y = whole.y - self.cut.0 as f32;
+        let (from, to) = (y.max(0.0), (y + whole.height).min(rows as f32));
+        if to <= from {
+            return false;
+        }
+        // 留下的那一段对应原图的哪几行像素。
+        let [_, sy, _, sh] = whole.source;
+        let pixel = |at: f32| (at - y) / whole.height * sh as f32;
+        let first = (pixel(from).round() as u32).min(sh.saturating_sub(1));
+        let last = (pixel(to).round() as u32).clamp(first + 1, sh.max(first + 1));
+        self.rows = rows;
+        self.view.y = from;
+        self.view.height = to - from;
+        self.view.source[1] = sy + first;
+        self.view.source[3] = last - first;
+        true
+    }
+
     /// 最后一行的下一行。
     fn end(&self) -> i32 {
         self.view.row + self.rows as i32
@@ -643,6 +676,17 @@ impl Graphics {
         {
             self.drop_oldest_placement();
         }
+        let view = ImagePlacement {
+            handle,
+            col: ctx.x,
+            row: i32::from(ctx.y),
+            x: (x / cwf) as f32,
+            y: (y / chf) as f32,
+            width: (width / cwf) as f32,
+            height: (height / chf) as f32,
+            source: [sx, sy, sw, sh],
+            z: command.get(b'z').unwrap_or(0) as i32,
+        };
         self.dirty = true;
         self.stores[usize::from(ctx.alt)]
             .placements
@@ -652,17 +696,10 @@ impl Graphics {
                 seq,
                 cols,
                 rows,
-                view: ImagePlacement {
-                    handle,
-                    col: ctx.x,
-                    row: i32::from(ctx.y),
-                    x: (x / cwf) as f32,
-                    y: (y / chf) as f32,
-                    width: (width / cwf) as f32,
-                    height: (height / chf) as f32,
-                    source: [sx, sy, sw, sh],
-                    z: command.get(b'z').unwrap_or(0) as i32,
-                },
+                view,
+                whole: view,
+                whole_rows: rows,
+                cut: (0, 0),
             });
         Ok((command.num(b'C') != 1).then_some((cols, rows)))
     }
@@ -866,26 +903,30 @@ impl Graphics {
         self.drop_unplaced(alt, &touched, false);
     }
 
-    /// 边距围出的矩形（行、列都是闭区间）滚动：完全在里面的放置跟着动，动了会伸出去的删掉。
-    ///
-    /// shortcut: 规范要的是裁剪；留到 S4b 的页结构。
+    /// 边距围出的矩形（行、列都是闭区间）滚动：完全在里面的放置跟着动，伸出去的部分裁掉。
     pub fn region_scrolled(&mut self, alt: bool, rows: (u16, u16), cols: (u16, u16), by: i32) {
         let (top, bottom) = (i32::from(rows.0), i32::from(rows.1));
-        let inside = |p: &Placement| {
-            p.view.row >= top
+        let mut gone = std::collections::HashSet::new();
+        for p in &mut self.store(alt).placements {
+            let inside = p.view.row >= top
                 && p.end() - 1 <= bottom
                 && p.view.col >= cols.0
-                && u32::from(p.view.col) + p.cols - 1 <= u32::from(cols.1)
-        };
-        let touched = self.remove_placements(alt, |p| {
-            inside(p)
-                && (p.view.row.saturating_add(by) < top || p.end().saturating_add(by) - 1 > bottom)
-        });
-        for p in &mut self.store(alt).placements {
-            if inside(p) {
-                p.view.row += by;
+                && u32::from(p.view.col) + p.cols - 1 <= u32::from(cols.1);
+            if !inside {
+                continue;
+            }
+            let row = p.view.row.saturating_add(by);
+            let above = top.saturating_sub(row).max(0) as u32;
+            let below = (row.saturating_add(p.rows as i32) - 1 - bottom).max(0) as u32;
+            p.view.row = row.max(top);
+            if (above > 0 || below > 0) && !p.cut(above, below) {
+                gone.insert(p.seq);
             }
         }
+        if gone.is_empty() {
+            return;
+        }
+        let touched = self.remove_placements(alt, |p| gone.contains(&p.seq));
         self.drop_unplaced(alt, &touched, false);
     }
 

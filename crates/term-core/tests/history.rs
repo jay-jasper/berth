@@ -115,11 +115,11 @@ fn history_is_capped_by_bytes_and_drops_the_oldest() {
     feed(&mut t, &lines(50));
     assert_eq!(t.scrollback().rows, 0);
     assert_eq!(t.scrollback().bytes, 0);
-    // 默认上限是 8 MiB；短行很省——一万行远远用不完。
+    // 默认上限是 16 MiB；短行很省——一万行远远用不完。
     let mut t = Terminal::new(80, 24);
     feed(&mut t, &lines(10_000));
     let stats = t.scrollback();
-    assert_eq!(stats.limit, 8 * 1024 * 1024);
+    assert_eq!(stats.limit, 16 * 1024 * 1024);
     assert_eq!(stats.rows, 10_000 - 23);
     assert!(stats.bytes < 2 * 1024 * 1024, "{}", stats.bytes);
 }
