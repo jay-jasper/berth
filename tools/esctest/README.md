@@ -54,6 +54,7 @@ ESCTEST_LOG=target/esctest/log.txt tools/esctest/run.sh   # 不重跑，只把�
 | 用例 | 什么时候 | 为什么 |
 |---|---|---|
 | `DECSCLTests.test_DECSCL_Level2DoesntSupportDECRQM` | S4a 计划 2（实现 DECRQM 时） | 它把终端切到 VT200 级别（DECSCL），期望 DECRQM 不被应答。以前通过只是因为我们根本不答 DECRQM。要它通过得模拟 VT 的一致性级别、在低级别下故意装作不认识新序列——现代终端都不做，没有程序依赖它 |
+| `DECSCLTests.test_DSCSCL_Level3_SupportsDECRQMDoesntSupportDECSLRM` | S4a 计划 6（实现左右边距时） | 同上一条的道理：它把终端切到 VT300 级别，期望 DECSLRM（VT400 才有）不起作用。以前通过只是因为我们根本没有左右边距。不模拟一致性级别 |
 
 ## 它依赖哪些查询
 

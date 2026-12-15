@@ -155,7 +155,7 @@ fn modes_that_never_change_say_so() {
     assert_eq!(state(&mut t, false, 12), 3);
     // DEC：3（80 / 132 列切换：尺寸由窗口定）、4（平滑滚动）、69（左右边距，不做）、
     // 9001（win32-input-mode）等永久复位；8（按键重复，系统管）永久置位。
-    for n in [3, 4, 69, 9001] {
+    for n in [3, 4, 9001] {
         assert_eq!(state(&mut t, true, n), 4, "DEC {n}");
         switch(&mut t, true, n, true);
         assert_eq!(state(&mut t, true, n), 4, "DEC {n} after trying to set it");
