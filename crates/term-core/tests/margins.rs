@@ -216,3 +216,63 @@ fn a_wide_character_cut_by_the_box_edge_is_cleared_whole() {
     }
     assert_eq!(lines(&t)[0], "agh de");
 }
+
+#[test]
+fn columns_are_inserted_and_deleted_inside_the_region() {
+    // DECIC / DECDC：光标所在的列起、到右边距为止，上下边距之内的每一行。
+    // （DECIC_DefaultParam、DECIC_CursorWithinTopBottom、DECDC_*）
+    let t = term(10, 3, "abcdefg\r\nABCDEFG\x1b[1;2H\x1b['}");
+    assert_eq!(lines(&t)[..2], ["a bcdefg", "A BCDEFG"]);
+    let t = term(10, 3, "abcdefg\r\nABCDEFG\x1b[1;2H\x1b[2'~");
+    assert_eq!(lines(&t)[..2], ["adefg", "ADEFG"]);
+    let t = term(
+        10,
+        4,
+        "abcdefg\r\nABCDEFG\r\nzyxwvut\r\nZYXWVUT\x1b[2;3r\x1b[2;2H\x1b[2'}",
+    );
+    assert_eq!(lines(&t), ["abcdefg", "A  BCDEFG", "z  yxwvut", "ZYXWVUT"]);
+    // 光标在左右边距之外：不做。（DECIC_IsNoOpWhenCursorBeginsOutsideScrollRegion）
+    let t = term(10, 2, &format!("abcdefg{}\x1b[1;1H\x1b[10'}}", lr(2, 5)));
+    assert_eq!(lines(&t)[0], "abcdefg");
+    // 只挪到右边距为止。
+    let t = term(10, 2, &format!("abcdefg{}\x1b[1;3H\x1b['}}", lr(2, 5)));
+    assert_eq!(lines(&t)[0], "ab cdfg");
+}
+
+#[test]
+fn forward_and_back_index_move_or_scroll_sideways() {
+    // DECFI / DECBI：平时只是光标右 / 左移一格。（DECFI_Basic、DECBI_Basic）
+    assert_eq!(at(&term(10, 3, "\x1b[2;5H\x1b9")), (6, 2));
+    assert_eq!(at(&term(10, 3, "\x1b[2;5H\x1b6")), (4, 2));
+    // 在右 / 左边距上：矩形左 / 右挪一列，光标不动。（DECFI_Scrolls、DECBI_Scrolls）
+    let rows = "\x1b[1;2Habcde\x1b[2;2Hfghij\x1b[3;2Hklmno";
+    let m = format!("{}\x1b[2;3r", lr(3, 5));
+    let t = term(10, 3, &format!("{rows}{m}\x1b[2;5H\x1b9"));
+    assert_eq!(lines(&t), [" abcde", " fhi j", " kmn o"]);
+    assert_eq!(at(&t), (5, 2));
+    let t = term(10, 3, &format!("{rows}{m}\x1b[2;3H\x1b6"));
+    assert_eq!(lines(&t), [" abcde", " f ghj", " k lmo"]);
+    // 在边距外面：照常移动；到了屏幕边不动。（DECFI_RightOfMargin、DECFI_NoWrapOnRightEdge）
+    assert_eq!(
+        at(&term(10, 3, &format!("{}\x1b[1;6H\x1b9", lr(3, 5)))),
+        (7, 1)
+    );
+    assert_eq!(
+        at(&term(10, 3, &format!("{}\x1b[1;10H\x1b9", lr(3, 5)))),
+        (10, 1)
+    );
+    assert_eq!(
+        at(&term(10, 3, &format!("{}\x1b[1;1H\x1b6", lr(3, 5)))),
+        (1, 1)
+    );
+    // 没有边距时屏幕边就是边距：整屏横着挪。（DECFI_WholeScreenScrolls、DECBI_WholeScreenScrolls）
+    let t = term(5, 2, "\x1b[1;5Hx\x1b9");
+    assert_eq!(lines(&t)[0], "   x");
+    let t = term(5, 2, "x\x1b[1;1H\x1b6");
+    assert_eq!(lines(&t)[0], " x");
+    // SL / SR：矩形整个挪。
+    let t = term(10, 2, &format!("abcdefg{}\x1b[2 @", lr(2, 5)));
+    assert_eq!(lines(&t)[0], "ade  fg");
+    let t = term(10, 2, &format!("abcdefg{}\x1b[1 A", lr(2, 5)));
+    assert_eq!(lines(&t)[0], "a bcdfg");
+}
