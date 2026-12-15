@@ -95,6 +95,34 @@ impl Terminal {
         s.graphics.visible(s.alt, s.grid.rows())
     }
 
+    /// 整个在滚动历史里、与绝对行号 `rows` 重叠的图片。给出的 `row` 相对于 `rows.start`。
+    pub fn history_images(
+        &self,
+        rows: std::ops::Range<u64>,
+    ) -> Vec<crate::graphics::ImagePlacement> {
+        let s = &self.screen;
+        let end = s.history.range().end;
+        let back = |at: u64| i32::try_from(end.saturating_sub(at)).unwrap_or(i32::MAX);
+        let (top, bottom) = (-back(rows.start), -back(rows.end));
+        s.graphics
+            .in_history(top, bottom)
+            .into_iter()
+            .map(|mut p| {
+                p.row -= top;
+                p
+            })
+            .collect()
+    }
+
+    /// 滚动历史的范围。备用屏没有历史可翻：给空的。
+    pub fn history_range(&self) -> crate::history::HistoryRange {
+        let mut range = self.screen.history.range();
+        if self.screen.alt {
+            range.first = range.end;
+        }
+        range
+    }
+
     /// 图片现在占多少账：(字节, 张数)。
     pub fn image_usage(&self) -> (usize, usize) {
         self.screen.graphics.usage()
@@ -211,6 +239,7 @@ impl TermEngine for Terminal {
             mouse: s.mouse,
             mouse_encoding: s.mouse_encoding,
             focus_reporting: s.focus_reporting,
+            alternate_scroll: s.alt && s.alternate_scroll,
             synchronized_output: s.synchronized_output,
             kitty_flags: s.kitty_flags(),
             modify_other_keys: s.modify_other_keys,

@@ -4,17 +4,22 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use term_core::RenderGrid;
+use term_core::width::is_wide;
+use term_core::{CellWidth, Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClosePane, CommandEnvelope,
-    FeedAnswer, FeedDecision, FeedRequest, KeyInput, MarkRead, MarkSeen, MouseInput, NewPane,
-    PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState, ScreenDelta,
-    ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, ThemeColors,
-    WorktreeState, command_envelope, pane_input, state_op,
+    FeedAnswer, FeedDecision, FeedRequest, HistoryRows, ImagePlacement, KeyInput, MarkRead,
+    MarkSeen, MouseInput, NamedKey, NewPane, PaneActivity, PaneInput, PaneResize, PaneState,
+    PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch,
+    StatusSource, Subscribe, ThemeColors, WorktreeState, command_envelope, delta_op, pane_input,
+    state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
+
+/// 翻看时底下又有了输出：画在右下角，点它回到底部。
+const NEW_OUTPUT: &str = " ↓ 有新输出 ";
 
 /// 重连退避的起点与上限（S1b 规格 5.4）。
 const BACKOFF_START: Duration = Duration::from_millis(100);
@@ -28,6 +33,18 @@ pub enum ScreenFrameIn {
 }
 
 pub type WindowId = u64;
+
+/// 翻看历史往哪走。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollBy {
+    /// 往上（更旧）几行；负的是往下。
+    Lines(i64),
+    /// 往上半屏；往下是 `HalfPageDown`。
+    HalfPageUp,
+    HalfPageDown,
+    Top,
+    Bottom,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnState {
@@ -149,6 +166,20 @@ pub enum Event {
         pane: String,
     },
     Screen(ScreenFrameIn),
+    /// 翻看历史要来的行。
+    History(HistoryRows),
+    /// 翻看历史（快捷键）。
+    Scroll {
+        window: WindowId,
+        by: ScrollBy,
+    },
+    /// 竖直滚轮走了一格。`lines`：这一格算几行（触控板 1，鼠标滚轮 3）；`local`：用户要它归窗口（按着 Shift）。
+    Wheel {
+        window: WindowId,
+        mouse: MouseInput,
+        lines: u8,
+        local: bool,
+    },
     CanvasResized {
         window: WindowId,
         cols: u16,
@@ -224,6 +255,10 @@ struct Window {
     rows: u16,
     /// 单元格的像素大小；(0, 0) = 还不知道。
     cell: (u16, u16),
+    /// 在翻看选中的 pane 的历史：画面第一行的绝对行号。None = 跟着底部。
+    top: Option<u64>,
+    /// 翻看期间底下有了新输出。
+    behind: bool,
 }
 
 pub struct AppModel {
@@ -264,6 +299,46 @@ pub struct AppModel {
     /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
     repos: Vec<RepoState>,
     worktrees: Vec<WorktreeState>,
+}
+
+/// 提示的各格。
+fn hint_cells() -> Vec<RenderCell> {
+    let cell = |text: &str, width| {
+        let (fg, bg) = (Color::Default, Color::Default);
+        RenderCell::new(text, fg, bg, true, true, width)
+    };
+    let mut out = Vec::new();
+    for c in NEW_OUTPUT.chars() {
+        let text = c.to_string();
+        if is_wide(c) {
+            out.push(cell(&text, CellWidth::WideHead));
+            out.push(cell("", CellWidth::WideTail));
+        } else {
+            out.push(cell(&text, CellWidth::Narrow));
+        }
+    }
+    out
+}
+
+/// 把提示画在右下角（放得下的话）。切到的宽字符换成空白。
+fn put_hint(grid: &mut RenderGrid) {
+    let hint = hint_cells();
+    let cols = usize::from(grid.cols);
+    if hint.len() > cols {
+        return;
+    }
+    let at = grid.cells.len() - hint.len();
+    if hint.len() < cols && grid.cells[at - 1].width() == CellWidth::WideHead {
+        grid.cells[at - 1] = RenderCell::new(
+            " ",
+            Color::Default,
+            Color::Default,
+            false,
+            false,
+            CellWidth::Narrow,
+        );
+    }
+    grid.cells[at..].clone_from_slice(&hint);
 }
 
 impl Default for AppModel {
@@ -321,6 +396,192 @@ impl AppModel {
     pub fn grid(&self, w: WindowId) -> Option<&RenderGrid> {
         let id = self.windows.get(&w)?.selected.as_deref()?;
         self.mirrors.get(id)?.grid()
+    }
+
+    /// 窗口现在该画的画面：跟着底部时是屏幕本身，翻看时是历史与屏幕拼起来的一屏（没有光标）。
+    pub fn screen(&self, w: WindowId) -> Option<RenderGrid> {
+        let (win, mirror) = (self.windows.get(&w)?, self.mirror(w)?);
+        let Some(top) = win.top else {
+            return mirror.grid().cloned();
+        };
+        let mut grid = mirror.view(top)?;
+        if win.behind {
+            put_hint(&mut grid);
+        }
+        Some(grid)
+    }
+
+    /// 那个画面上的图片。
+    pub fn screen_images(&self, w: WindowId) -> Vec<ImagePlacement> {
+        let (Some(win), Some(mirror)) = (self.windows.get(&w), self.mirror(w)) else {
+            return Vec::new();
+        };
+        match win.top {
+            Some(top) => mirror.view_images(top),
+            None => mirror.images().to_vec(),
+        }
+    }
+
+    /// 在翻看历史（不是跟着底部）。
+    pub fn scrolled(&self, w: WindowId) -> bool {
+        self.windows.get(&w).is_some_and(|w| w.top.is_some())
+    }
+
+    fn scroll(&mut self, w: WindowId, by: ScrollBy, fx: &mut Vec<Effect>) {
+        let Some((range, rows)) = self
+            .mirror(w)
+            .and_then(|m| Some((m.history()?, i64::from(m.grid()?.rows))))
+        else {
+            return;
+        };
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let now = win.top.unwrap_or(range.end);
+        let half = (rows / 2).max(1);
+        let up = |n: i64| now.saturating_add_signed(n.saturating_neg());
+        let top = match by {
+            ScrollBy::Lines(n) => up(n),
+            ScrollBy::HalfPageUp => up(half),
+            ScrollBy::HalfPageDown => up(-half),
+            ScrollBy::Top => range.first,
+            ScrollBy::Bottom => range.end,
+        }
+        .clamp(range.first, range.end);
+        let top = (top < range.end).then_some(top);
+        if win.top != top {
+            win.top = top;
+            win.behind &= top.is_some();
+            fx.push(Effect::RedrawCanvas(w));
+        }
+        if let Some(pane) = self.windows[&w].selected.clone() {
+            self.fetch_history(&pane, fx);
+        }
+    }
+
+    /// 回到底部（用户打了字、粘贴了、点了提示）。
+    fn follow(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        if self.scrolled(w) {
+            self.scroll(w, ScrollBy::Bottom, fx);
+        }
+    }
+
+    /// 竖直滚轮归谁：翻看中或用户按着 Shift → 翻看；程序要鼠标 → 程序；备用屏 → 方向键；其余翻看。
+    fn wheel(
+        &mut self,
+        w: WindowId,
+        mouse: MouseInput,
+        lines: u8,
+        local: bool,
+        fx: &mut Vec<Effect>,
+    ) {
+        let up = mouse.button == 4;
+        let (level, keys) = self
+            .mirror(w)
+            .map_or((0, false), |m| (m.mouse(), m.alternate_scroll()));
+        if !local && !self.scrolled(w) {
+            if level > 0 {
+                return self.mouse(w, mouse, fx);
+            }
+            if keys {
+                let key = if up { NamedKey::Up } else { NamedKey::Down };
+                for _ in 0..lines {
+                    let key = KeyInput {
+                        key: key as i32,
+                        ..Default::default()
+                    };
+                    self.input(w, pane_input::Event::Key(key), fx);
+                }
+                return;
+            }
+        }
+        let n = i64::from(lines);
+        self.scroll(w, ScrollBy::Lines(if up { n } else { -n }), fx);
+    }
+
+    /// 翻看这个 pane 的各窗口看得见哪些行。
+    fn browsed(&self, pane: &str) -> Vec<std::ops::Range<u64>> {
+        self.windows
+            .values()
+            .filter(|w| w.selected.as_deref() == Some(pane))
+            .filter_map(|w| {
+                let rows = self.mirrors.get(pane)?.grid()?.rows;
+                w.top.map(|top| top..top + u64::from(rows))
+            })
+            .collect()
+    }
+
+    /// 翻看要用的行还没有的：去要一批。
+    fn fetch_history(&mut self, pane: &str, fx: &mut Vec<Effect>) {
+        let views = self.browsed(pane);
+        let connected = self.conn == ConnState::Connected;
+        let Some(m) = self.mirrors.get_mut(pane) else {
+            return;
+        };
+        m.browsing = !views.is_empty();
+        if !m.browsing {
+            m.cache.clear();
+            return;
+        }
+        let Some(range) = m.history().filter(|_| connected && !m.is_stale()) else {
+            return;
+        };
+        for view in views {
+            let margin = 2 * (view.end - view.start);
+            if let Some(f) = m.cache.want(pane, range, view, margin) {
+                fx.push(Effect::Send(Frame::HistoryFetch(f)));
+                return;
+            }
+        }
+    }
+
+    fn on_history(&mut self, h: HistoryRows, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        // 比预取的多留一些：来回滚几下不用重新取。
+        let keep: Vec<_> = self
+            .browsed(&h.pane)
+            .into_iter()
+            .map(|v| {
+                let margin = 4 * (v.end - v.start);
+                v.start.saturating_sub(margin)..v.end + margin
+            })
+            .collect();
+        let Some(m) = self.mirrors.get_mut(&h.pane) else {
+            return;
+        };
+        if m.apply_history(&h, &keep) {
+            for (id, w) in &self.windows {
+                if w.selected.as_deref() == Some(h.pane.as_str()) && w.top.is_some() {
+                    fx.push(Effect::RedrawCanvas(*id));
+                }
+            }
+        }
+        self.fetch_history(&h.pane, fx);
+    }
+
+    /// 屏幕来了一帧：翻看的位置夹进新的范围；`written`：有行变了，停着不动的记下「底下有新输出」。
+    fn keep_place(&mut self, pane: &str, written: bool, fx: &mut Vec<Effect>) {
+        let range = self.mirrors.get(pane).and_then(ScreenMirror::history);
+        let mut browsing = false;
+        for w in self.windows.values_mut() {
+            if w.selected.as_deref() != Some(pane) {
+                continue;
+            }
+            let Some(top) = w.top else { continue };
+            w.top = range
+                .map(|r| top.max(r.first))
+                .filter(|top| range.is_some_and(|r| *top < r.end));
+            w.behind = w.top.is_some() && (w.behind || written);
+            browsing = true;
+        }
+        if browsing {
+            if let Some(m) = self.mirrors.get_mut(pane) {
+                m.cache.retry();
+            }
+            self.fetch_history(pane, fx);
+        }
     }
 
     /// 窗口画默认前景、背景、光标用的颜色（`0xRRGGBB`）。之后的每次订阅都带上它。
@@ -467,6 +728,8 @@ impl AppModel {
                         cols,
                         rows,
                         cell: (0, 0),
+                        top: None,
+                        behind: false,
                     },
                 );
                 self.focused = Some(window);
@@ -573,6 +836,14 @@ impl AppModel {
                 }
             }
             Event::Screen(frame) => self.on_screen(frame, &mut fx),
+            Event::History(h) => self.on_history(h, &mut fx),
+            Event::Scroll { window, by } => self.scroll(window, by, &mut fx),
+            Event::Wheel {
+                window,
+                mouse,
+                lines,
+                local,
+            } => self.wheel(window, mouse, lines, local, &mut fx),
             Event::CanvasResized { window, cols, rows } => {
                 if let Some(win) = self.windows.get_mut(&window) {
                     win.cols = cols;
@@ -584,14 +855,19 @@ impl AppModel {
                 // 松开（kind 2）只在程序要时发。旧的 daemon 不认识事件类型，会把松开当成又按了一次；
                 // 它们也不会在屏幕帧里说「要松开」，所以这一条同时挡住了它们。
                 let release = key.kind == 2;
+                if !release {
+                    self.follow(window, &mut fx);
+                }
                 if !release || self.mirror(window).is_some_and(ScreenMirror::key_release) {
                     self.input(window, pane_input::Event::Key(key), &mut fx);
                 }
             }
             Event::Text { window, text } => {
+                self.follow(window, &mut fx);
                 self.input(window, pane_input::Event::Text(text), &mut fx)
             }
             Event::Paste { window, text } => {
+                self.follow(window, &mut fx);
                 self.input(window, pane_input::Event::Paste(text), &mut fx)
             }
             Event::Mouse { window, mouse } => self.mouse(window, mouse, &mut fx),
@@ -692,6 +968,13 @@ impl AppModel {
             .and_then(|id| self.mirrors.get(id))
             .map_or(0, ScreenMirror::mouse);
         let moving = mouse.kind == 2;
+        // 翻看中：画面上的位置和程序以为的对不上，按下与移动不给它；松开照给，免得它以为键还按着。
+        if mouse.kind != 1 && self.scrolled(w) {
+            if mouse.kind == 0 && mouse.button == 1 && self.on_hint(w, &mouse) {
+                self.follow(w, fx);
+            }
+            return;
+        }
         let wanted = match level {
             0 => false,
             1 => !moving,
@@ -707,6 +990,18 @@ impl AppModel {
         } else {
             self.input(w, pane_input::Event::Mouse(mouse), fx);
         }
+    }
+
+    fn on_hint(&self, w: WindowId, mouse: &MouseInput) -> bool {
+        let Some((cols, rows)) = self
+            .mirror(w)
+            .and_then(ScreenMirror::grid)
+            .map(|g| (u32::from(g.cols), u32::from(g.rows)))
+        else {
+            return false;
+        };
+        let width = hint_cells().len() as u32;
+        self.windows[&w].behind && mouse.y + 1 == rows && width <= cols && mouse.x >= cols - width
     }
 
     /// 发给窗口正在显示的、活着的 pane；不改已读状态。
@@ -745,6 +1040,14 @@ impl AppModel {
         };
         match applied {
             Applied::Ok => {
+                let written = match &frame {
+                    ScreenFrameIn::Snapshot(_) => false,
+                    ScreenFrameIn::Delta(d) => d
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op.op, Some(delta_op::Op::Rows(_)))),
+                };
+                self.keep_place(&pane, written, fx);
                 for (id, w) in &self.windows {
                     if w.selected.as_deref() == Some(pane.as_str()) {
                         fx.push(Effect::RedrawCanvas(*id));
@@ -1167,6 +1470,7 @@ impl AppModel {
             return;
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
+        (win.top, win.behind) = (None, false);
         // 没有别的窗口显示旧 pane 了：退订（pane 已不在时只丢镜像）。
         if let Some(old) = old
             && !self

@@ -126,16 +126,25 @@ const PASTE_END: &str = "\x1b[201~";
 /// 粘贴编码：bracketed paste 模式下包裹，并把内容里的结束标记剥到一个不剩
 /// （剥一次可能拼出新的结束标记，所以要循环，docs/02 第 6 节）；否则把换行统一成回车。
 pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
+    // 制表与换行以外的控制字符去掉：藏在剪贴板里的 ESC、Ctrl+C 不该能操纵终端。
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| matches!(c, '\t' | '\n' | '\r') || !c.is_control())
+            .collect()
+    };
     if bracketed {
         let mut body = text.to_string();
         while body.contains(PASTE_END) {
             body = body.replace(PASTE_END, "");
         }
         let mut out = PASTE_START.as_bytes().to_vec();
-        out.extend_from_slice(body.as_bytes());
+        out.extend_from_slice(plain(&body).as_bytes());
         out.extend_from_slice(PASTE_END.as_bytes());
         out
     } else {
-        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+        plain(text)
+            .replace("\r\n", "\r")
+            .replace('\n', "\r")
+            .into_bytes()
     }
 }

@@ -96,6 +96,8 @@ pub(crate) struct Screen {
     pub mouse: MouseTracking,
     pub mouse_encoding: MouseEncoding,
     pub focus_reporting: bool,
+    /// `?1007`：备用屏里滚轮变成方向键。默认开。
+    pub alternate_scroll: bool,
     /// 插入模式（IRM）：打印的字把后面的往右推。
     pub insert: bool,
     /// LNM：换行同时回到行首。
@@ -182,6 +184,7 @@ impl Screen {
             mouse: MouseTracking::Off,
             mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
+            alternate_scroll: true,
             insert: false,
             newline: false,
             origin: false,
@@ -960,7 +963,13 @@ impl Screen {
                 graphics.clear_all();
                 graphics
             },
-            history: crate::history::History::new(self.history.limit()),
+            history: {
+                // 用 `clear` 而不是换一个新的：行号与 `epoch` 要接着数。
+                let mut history =
+                    std::mem::replace(&mut self.history, crate::history::History::new(0));
+                history.clear();
+                history
+            },
             title: std::mem::take(&mut self.title),
             palette: {
                 // 程序改过的颜色都还原；宿主给的默认色留着。

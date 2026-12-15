@@ -1193,6 +1193,15 @@ pub struct ScreenSnapshot {
     /// 屏幕上的图片；缺省 = 没有。S4c 新增。
     #[prost(message, optional, tag = "11")]
     pub images: Option<ImageTable>,
+    /// 滚动历史的范围：屏幕第一行的绝对行号就是 `end`。缺省 = 对方不支持翻看。每一帧都带。S5a 新增。
+    #[prost(message, optional, tag = "12")]
+    pub history: Option<HistoryRange>,
+    /// 程序没要鼠标、在备用屏里：滚轮该变成方向键（`?1007`）。每一帧都带。S5a 新增。
+    #[prost(bool, tag = "13")]
+    pub alternate_scroll: bool,
+    /// 程序开了括号粘贴（`?2004`）。每一帧都带。S5a 新增。
+    #[prost(bool, tag = "14")]
+    pub bracketed_paste: bool,
 }
 
 /// 程序改过的颜色：盖在窗口的主题上面。颜色是 `0xRRGGBB`。
@@ -1262,6 +1271,15 @@ pub struct ScreenDelta {
     /// 屏幕上的图片变了：新的一整份（可能是空的）；缺省 = 没变。S4c 新增。
     #[prost(message, optional, tag = "11")]
     pub images: Option<ImageTable>,
+    /// 滚动历史的范围：屏幕第一行的绝对行号就是 `end`。缺省 = 对方不支持翻看。每一帧都带。S5a 新增。
+    #[prost(message, optional, tag = "12")]
+    pub history: Option<HistoryRange>,
+    /// 程序没要鼠标、在备用屏里：滚轮该变成方向键（`?1007`）。每一帧都带。S5a 新增。
+    #[prost(bool, tag = "13")]
+    pub alternate_scroll: bool,
+    /// 程序开了括号粘贴（`?2004`）。每一帧都带。S5a 新增。
+    #[prost(bool, tag = "14")]
+    pub bracketed_paste: bool,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。
@@ -1277,6 +1295,52 @@ pub struct Subscribe {
     /// 订阅的一方能画图片（S4c 新增）。有这样的客户端连着时 daemon 才替程序存图、应答图片查询。
     #[prost(bool, tag = "4")]
     pub images: bool,
+}
+
+/// 滚动历史的范围，用绝对行号（从开始记历史以来滚走的第几行）。同一个 `epoch` 里一个行号的内容不变。
+#[derive(Clone, Copy, PartialEq, prost::Message)]
+pub struct HistoryRange {
+    #[prost(uint64, tag = "1")]
+    pub first: u64,
+    #[prost(uint64, tag = "2")]
+    pub end: u64,
+    #[prost(uint64, tag = "3")]
+    pub epoch: u64,
+}
+
+/// 窗口 → daemon：要历史里从 `from` 起的 `count` 行。给多少由 daemon 定（一次最多 512 行），不够再要。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct HistoryFetch {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    #[prost(uint64, tag = "3")]
+    pub from: u64,
+    #[prost(uint32, tag = "4")]
+    pub count: u32,
+}
+
+/// daemon → 窗口：`HistoryFetch` 的应答，每个请求正好一条。`epoch` 对不上、行已经淘汰时 `rows` 是空的。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct HistoryRows {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 现在的 `epoch`（可能和请求里的不同）。
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    /// `rows[0]` 是第几行。
+    #[prost(uint64, tag = "3")]
+    pub from: u64,
+    /// 各行的 `y` 是相对 `from` 的第几行。按现在的屏幕宽度给。
+    #[prost(message, repeated, tag = "4")]
+    pub rows: Vec<RowPatch>,
+    /// 这些行用到的超链接。
+    #[prost(message, repeated, tag = "5")]
+    pub links: Vec<LinkDef>,
+    /// 整个在历史里、与这些行重叠的图片；`row` 相对于 `from`，可能是负的。
+    #[prost(message, repeated, tag = "6")]
+    pub images: Vec<ImagePlacement>,
 }
 
 /// 屏幕上的图片，按画的顺序（先画的在下面）。

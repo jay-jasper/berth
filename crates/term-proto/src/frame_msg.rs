@@ -31,6 +31,8 @@ pub enum Frame {
     PaneActivity(PaneActivity),
     ImageFetch(ImageFetch),
     ImageData(ImageData),
+    HistoryFetch(HistoryFetch),
+    HistoryRows(HistoryRows),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -38,6 +40,15 @@ fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
 }
 
 impl Frame {
+    /// 窗口一块一块要来的大块数据（图片、历史）有多少字节；别的帧是 0。
+    pub fn bulk_bytes(&self) -> usize {
+        match self {
+            Frame::ImageData(d) => d.bytes.len(),
+            Frame::HistoryRows(r) => r.encoded_len(),
+            _ => 0,
+        }
+    }
+
     pub fn kind(&self) -> FrameKind {
         match self {
             Frame::Hello(_) => FrameKind::Hello,
@@ -64,6 +75,8 @@ impl Frame {
             Frame::PaneActivity(_) => FrameKind::PaneActivity,
             Frame::ImageFetch(_) => FrameKind::ImageFetch,
             Frame::ImageData(_) => FrameKind::ImageData,
+            Frame::HistoryFetch(_) => FrameKind::HistoryFetch,
+            Frame::HistoryRows(_) => FrameKind::HistoryRows,
         }
     }
 
@@ -93,6 +106,8 @@ impl Frame {
             Frame::PaneActivity(m) => m.encode_to_vec(),
             Frame::ImageFetch(m) => m.encode_to_vec(),
             Frame::ImageData(m) => m.encode_to_vec(),
+            Frame::HistoryFetch(m) => m.encode_to_vec(),
+            Frame::HistoryRows(m) => m.encode_to_vec(),
         }
     }
 
@@ -131,6 +146,8 @@ impl Frame {
             FrameKind::PaneActivity => Frame::PaneActivity(decode(p)?),
             FrameKind::ImageFetch => Frame::ImageFetch(decode(p)?),
             FrameKind::ImageData => Frame::ImageData(decode(p)?),
+            FrameKind::HistoryFetch => Frame::HistoryFetch(decode(p)?),
+            FrameKind::HistoryRows => Frame::HistoryRows(decode(p)?),
             FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq

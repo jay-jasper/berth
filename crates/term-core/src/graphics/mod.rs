@@ -718,6 +718,17 @@ impl Graphics {
         out.into_iter().map(|p| p.view).collect()
     }
 
+    /// 主屏上整个进了历史（一行都不在屏幕上）、与行 [top, bottom)（相对屏幕顶，负的）重叠的放置。
+    pub fn in_history(&self, top: i32, bottom: i32) -> Vec<ImagePlacement> {
+        let mut out: Vec<&Placement> = self.stores[0]
+            .placements
+            .iter()
+            .filter(|p| p.end() <= 0 && p.end() > top && p.view.row < bottom)
+            .collect();
+        out.sort_by_key(|p| (p.view.z, p.image, p.seq));
+        out.into_iter().map(|p| p.view).collect()
+    }
+
     // ---- 删除 ----
 
     /// `a=d`。不应答（kitty 同）。大写的字母：放置删光了的图连数据一起删。
