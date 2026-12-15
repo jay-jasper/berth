@@ -244,8 +244,7 @@ pub fn selection_text(pane: &str, term: &Terminal, fetch: &TextFetch) -> TextDat
     }
 }
 
-/// 要找的文字最多多少字节；一条答复最多多少处。
-const MAX_NEEDLE: usize = 4096;
+/// 一条答复最多多少处。
 const MAX_HITS: usize = 10_000;
 
 /// 答一个 `FindFetch`。
@@ -261,10 +260,7 @@ pub fn find_hits(pane: &str, term: &Terminal, fetch: &FindFetch) -> FindHits {
     if fetch.epoch != epoch {
         return out;
     }
-    let needle = (fetch.text.len() <= MAX_NEEDLE)
-        .then(|| Needle::new(&fetch.text, fetch.match_case))
-        .flatten();
-    let Some(needle) = needle else {
+    let Some(needle) = Needle::new(&fetch.text, fetch.match_case) else {
         out.from = fetch.first;
         return out;
     };

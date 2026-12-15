@@ -26,7 +26,10 @@ fn main() -> ExitCode {
         config: berth_client::config::default_path(),
         ..ServeOptions::default()
     };
-    match runtime.block_on(serve(Paths::from_env(), options)) {
+    let result = runtime.block_on(serve(Paths::from_env(), options));
+    // 不等卡住的活（比如看一个断了的网络盘上的目录在不在），不然退不出去。
+    runtime.shutdown_background();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(DaemonError::AlreadyRunning) => {
             eprintln!("berthd 已在运行");

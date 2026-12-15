@@ -47,6 +47,15 @@ pub fn snap(cells: &[RenderCell], range: std::ops::Range<usize>) -> std::ops::Ra
     from..to
 }
 
+/// 折到下一行的一行有多少格是内容：折行时写满的那些；之后又往后面写过字的，算到最后一个字。
+pub(crate) fn content(cells: &[RenderCell], meta: RowMeta) -> usize {
+    let written = cells.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
+    match meta.wrapped {
+        true => written.max(usize::from(meta.full)),
+        false => written,
+    }
+}
+
 fn blank(c: &RenderCell) -> bool {
     matches!(c.text(), "" | " ") && c.width() == CellWidth::Narrow
 }
@@ -85,15 +94,14 @@ impl Builder {
         let picked = cells.get(range.clone()).unwrap_or(&[]);
         let flows = meta.wrapped && !self.span.block && row < self.span.end.0;
         // 行尾的空白是没写过的，不是内容。范围停在行中间、后面还有字时，选到的空格是内容；
-        // 折到下一行的行，写满了的空格也是内容，只有为宽字符空出来的那一格不是。
+        // 折到下一行的行，折行时写满了的空格也是内容。
         let (mut keep, mut pad) = (picked.len(), 0);
         if flows {
-            pad = end.saturating_sub(cells.len().max(columns.start));
-            if meta.hole && pad > 0 {
-                pad -= 1;
-            } else if meta.hole && picked.last().is_some_and(blank) {
-                keep -= 1;
-            }
+            let content = content(cells, meta);
+            pad = end
+                .min(content)
+                .saturating_sub(cells.len().max(columns.start));
+            keep = keep.min(content.saturating_sub(range.start));
         } else if self.span.block || cells.iter().skip(range.end).all(blank) {
             keep = picked.iter().rposition(|c| !blank(c)).map_or(0, |i| i + 1);
         }

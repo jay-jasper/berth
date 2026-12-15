@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use term_core::find::Hit;
+use term_core::find::{Hit, MAX_NEEDLE};
 use term_proto::msg::{FindFetch, FindHits, HistoryRange};
 
 /// 最多记多少处。
@@ -38,6 +38,10 @@ pub(crate) struct Find {
     asked: Option<Asked>,
     /// 上一个请求找的是底下那一段：两头都有活时轮着来，一直有新输出也不耽误往上找。
     was_tail: bool,
+    /// 从头找以来，底下那一段找完过一次。
+    searched: bool,
+    /// 行号对不上了：等下一帧带来新的范围再问，不然问一次错一次。
+    stalled: bool,
 }
 
 impl Find {
@@ -54,6 +58,8 @@ impl Find {
             older: None,
             asked: None,
             was_tail: false,
+            searched: false,
+            stalled: false,
         };
         f.set_text(text);
         f
@@ -69,14 +75,19 @@ impl Find {
         // 同一处多打了一个字，还算这一处。
         self.at.1 = self.at.0;
         self.restart();
+        // 只有换了要找的才走过去：历史变了重找时，画面留在原处。
+        self.want = self.searchable().then_some(true);
+    }
+
+    fn searchable(&self) -> bool {
+        (1..=MAX_NEEDLE).contains(&self.text.len())
     }
 
     fn restart(&mut self) {
         self.hits.clear();
         self.asked = None;
-        self.was_tail = false;
-        let on = !self.text.is_empty();
-        self.want = on.then_some(true);
+        (self.was_tail, self.searched, self.stalled) = (false, false, false);
+        let on = self.searchable();
         self.tail = on.then_some((self.range.end, u64::MAX));
         self.older = on.then_some(self.range.end);
     }
@@ -84,6 +95,7 @@ impl Find {
     /// 来了一帧：屏幕上的、和刚滚走的重找。
     pub fn on_frame(&mut self, range: HistoryRange) {
         let old = std::mem::replace(&mut self.range, range);
+        self.stalled = false;
         // 行号作废了；从备用屏回来，历史又看得见了。
         if range.epoch != old.epoch || range.first < old.first {
             return self.restart();
@@ -91,7 +103,7 @@ impl Find {
         if range.first > old.first {
             self.hits = self.hits.split_off(&((range.first, 0), (0, 0)));
         }
-        if !self.text.is_empty() {
+        if self.searchable() {
             let first = self.tail.map_or(old.end, |t| t.0.min(old.end));
             self.tail = Some((first, u64::MAX));
         }
@@ -99,7 +111,7 @@ impl Find {
 
     /// 下一个要发的请求。一次只有一个在路上。
     pub fn next_fetch(&mut self, id: u64) -> Option<FindFetch> {
-        if self.asked.is_some() {
+        if self.asked.is_some() || self.stalled {
             return None;
         }
         self.older = self.older.filter(|end| *end > self.range.first);
@@ -137,6 +149,7 @@ impl Find {
         };
         // 行号对不上：新的范围随下一帧来，到时从头找。
         if h.epoch != self.range.epoch {
+            self.stalled = true;
             return true;
         }
         self.hits
@@ -155,6 +168,8 @@ impl Find {
                     self.tail
                         .map_or((asked.first, end), |t| (t.0.min(asked.first), t.1.max(end))),
                 );
+            } else {
+                self.searched = true;
             }
             // 折行的往上多找了几行：上面的从那里接着找。
             self.older = self.older.map(|o| o.min(h.from));
@@ -169,12 +184,12 @@ impl Find {
 
     /// 历史找完了（屏幕上的一直在重找，不算）。
     fn done(&self) -> bool {
-        self.older.is_none() && self.asked.as_ref().is_none_or(|a| a.tail)
+        self.searched && self.older.is_none() && self.asked.as_ref().is_none_or(|a| a.tail)
     }
 
     /// 往上（更旧）或往下走一处。
     pub fn step(&mut self, up: bool) {
-        if self.want.is_none() && !self.text.is_empty() {
+        if self.want.is_none() && self.searchable() {
             self.want = Some(up);
         }
     }
@@ -228,6 +243,9 @@ impl Find {
     pub fn status(&self) -> String {
         if self.text.is_empty() {
             return String::new();
+        }
+        if !self.searchable() {
+            return "要找的文字太长".into();
         }
         let n = self.hits.len();
         let more = if n >= MAX_HITS {

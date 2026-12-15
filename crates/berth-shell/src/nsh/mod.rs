@@ -1026,6 +1026,17 @@ fn form_for(forms: &Forms, handle: u32) -> AnyElement {
 }
 
 /// 表单弹层：和新建 pane 的弹层同一个位置。输入框的文字存在 `FORM_TEXTS` 里，表单重画时找回。
+/// Shift 是不是按着。macOS 上正在编辑的框不报按键，直接问系统；别处用按键事件里记下的。
+fn shift_held(tracked: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSEvent, NSEventModifierFlags};
+        tracked || NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Shift)
+    }
+    #[cfg(not(target_os = "macos"))]
+    tracked
+}
+
 fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyElement {
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
@@ -1066,6 +1077,15 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                     // 提交的事件不带修饰键：记着 Shift 是不是按着。
                     let shift = std::rc::Rc::new(std::cell::Cell::new(false));
                     let (down, up) = (shift.clone(), shift.clone());
+                    let keep = !change.is_empty();
+                    // Esc：macOS 上正在编辑的框只报 `key_press`，别处两种都可能报。只算一次。
+                    let gone = std::rc::Rc::new(std::cell::Cell::new(false));
+                    let cancel = move || {
+                        if !gone.replace(true) {
+                            form_submit(handle, CANCEL);
+                        }
+                    };
+                    let pressed = cancel.clone();
                     let field = nsh_core::element::input()
                         .default_value(stored.unwrap_or(initial))
                         .auto_focus(std::mem::take(&mut first_input))
@@ -1080,13 +1100,23 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                                 form_submit(handle, &change);
                             }
                         })
+                        // 回车之后焦点留在框里：查找要一直按下去。
+                        .submit_behavior(match keep {
+                            true => nsh_core::element::SubmitBehavior::Submit,
+                            false => nsh_core::element::SubmitBehavior::BlurAndSubmit,
+                        })
                         .on_submit(move |_: &str| {
-                            let action = match shift.get() && !submit_shift.is_empty() {
+                            let action = match shift_held(shift.get()) && !submit_shift.is_empty() {
                                 true => &submit_shift,
                                 false => &submit,
                             };
                             if !action.is_empty() {
                                 form_submit(handle, action);
+                            }
+                        })
+                        .on_key_press(move |key: &str| {
+                            if key == "Escape" {
+                                pressed();
                             }
                         })
                         .on_key_up(move |e: &nsh_core::keyboard::KeyEvent| {
@@ -1095,7 +1125,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
                             down.set(e.modifiers.shift);
                             if e.key.as_ref() == "Escape" {
-                                form_submit(handle, CANCEL);
+                                cancel();
                             }
                         });
                     col.child(text(label).text_color(rgb(GRAY))).child(field)
@@ -1177,6 +1207,12 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
                 .insert(handle, text.to_owned());
         })
         .on_submit(move |text: &str| submit_popup(handle, text.to_owned()))
+        // macOS 上正在编辑的框只报 `key_press`。
+        .on_key_press(move |key: &str| {
+            if key == "Escape" {
+                close_popup(handle);
+            }
+        })
         .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
             if e.key.as_ref() == "Escape" {
                 close_popup(handle);
@@ -1390,6 +1426,7 @@ fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
 /// 展开的批注输入框：文字存在 `REVIEW_INPUTS` 里，页面重建时找回。
 fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
     let initial = input_text(handle, &key).unwrap_or(seed);
+    let k6 = key.clone();
     let (k1, k2, k3, k4, k5) = (key.clone(), key.clone(), key.clone(), key.clone(), key);
     let field = nsh_core::element::input()
         .default_value(initial.clone())
@@ -1398,6 +1435,12 @@ fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
         .on_submit(move |t: &str| {
             set_input_text(handle, &k2, None);
             review_action(handle, ReviewAction::Save(t.to_owned()));
+        })
+        .on_key_press(move |key: &str| {
+            if key == "Escape" {
+                set_input_text(handle, &k6, None);
+                review_action(handle, ReviewAction::Cancel);
+            }
         })
         .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
             if e.key.as_ref() == "Escape" {
