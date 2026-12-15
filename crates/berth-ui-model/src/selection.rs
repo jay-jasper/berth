@@ -7,8 +7,8 @@ use std::ops::Range;
 use term_core::selection::Span;
 use term_core::{CellWidth, RenderCell};
 
-/// 双击时除了字母、数字，这些也算词的一部分（路径、网址、参数整个选中）。
-const WORD_CHARS: &str = "-_./~:@%+=";
+/// 双击时除了字母、数字，这些也算词的一部分（路径、网址、参数整个选中）。用户可以改。
+pub const WORD_CHARS: &str = "-_./~:@%+=";
 /// 选词、选逻辑行时往两边最多找多少行。
 const MAX_ROWS: u64 = 200;
 
@@ -41,14 +41,13 @@ pub(crate) type Lines<'a> = &'a dyn Fn(u64) -> Option<(&'a [RenderCell], bool)>;
 impl Selection {
     pub fn start(
         lines: Lines<'_>,
-        row: u64,
-        cell: u16,
-        edge: u16,
+        words: &str,
+        (row, cell, edge): (u64, u16, u16),
         unit: Unit,
         block: bool,
         epoch: u64,
     ) -> Selection {
-        let at = expand(lines, row, cell, edge, unit);
+        let at = expand(lines, words, row, cell, edge, unit);
         Selection {
             anchor: at.clone(),
             head: at,
@@ -63,8 +62,8 @@ impl Selection {
         self.block
     }
 
-    pub fn drag(&mut self, lines: Lines<'_>, row: u64, cell: u16, edge: u16) {
-        self.head = expand(lines, row, cell, edge, self.unit);
+    pub fn drag(&mut self, lines: Lines<'_>, words: &str, row: u64, cell: u16, edge: u16) {
+        self.head = expand(lines, words, row, cell, edge, self.unit);
     }
 
     /// 选中的那一块；什么都没选中时是 None。
@@ -87,10 +86,17 @@ impl Selection {
     }
 }
 
-fn expand(lines: Lines<'_>, row: u64, cell: u16, edge: u16, unit: Unit) -> Range<Point> {
+fn expand(
+    lines: Lines<'_>,
+    words: &str,
+    row: u64,
+    cell: u16,
+    edge: u16,
+    unit: Unit,
+) -> Range<Point> {
     match unit {
         Unit::Cell => (row, edge)..(row, edge),
-        Unit::Word => word(lines, row, cell),
+        Unit::Word => word(lines, words, row, cell),
         Unit::Line => line(lines, row),
     }
 }
@@ -102,26 +108,26 @@ enum Class {
     Other,
 }
 
-fn class(cells: &[RenderCell], x: usize) -> Class {
+fn class(cells: &[RenderCell], words: &str, x: usize) -> Class {
     let x = match cells[x].width() {
         CellWidth::WideTail => x.saturating_sub(1),
         _ => x,
     };
     match cells[x].text().chars().next() {
         None | Some(' ') => Class::Blank,
-        Some(c) if c.is_alphanumeric() || WORD_CHARS.contains(c) => Class::Word,
+        Some(c) if c.is_alphanumeric() || words.contains(c) => Class::Word,
         Some(_) => Class::Other,
     }
 }
 
 /// 这一格所在的词：同一类的连着的一段，跨过自动折行。标点自己算一个。
-fn word(lines: Lines<'_>, row: u64, cell: u16) -> Range<Point> {
+fn word(lines: Lines<'_>, words: &str, row: u64, cell: u16) -> Range<Point> {
     let at = usize::from(cell);
     let Some((cells, _)) = lines(row).filter(|(cells, _)| at < cells.len()) else {
         return (row, cell)..(row, cell);
     };
-    let kind = class(cells, at);
-    let same = |cells: &[RenderCell], x: usize| class(cells, x) == kind;
+    let kind = class(cells, words, at);
+    let same = |cells: &[RenderCell], x: usize| class(cells, words, x) == kind;
     if kind == Class::Other {
         let picked = term_core::selection::snap(cells, at..at + 1);
         return (row, picked.start as u16)..(row, picked.end as u16);
@@ -170,7 +176,7 @@ fn word(lines: Lines<'_>, row: u64, cell: u16) -> Range<Point> {
 /// 折行处最后一格是不是为下一行开头的宽字符空出来的（是的话 1）。
 fn hole(cells: &[RenderCell], next: &[RenderCell]) -> usize {
     let wide = next.first().map(RenderCell::width) == Some(CellWidth::WideHead);
-    let blank = cells.len() > 1 && class(cells, cells.len() - 1) == Class::Blank;
+    let blank = cells.len() > 1 && matches!(cells[cells.len() - 1].text(), "" | " ");
     usize::from(wide && blank)
 }
 
@@ -208,7 +214,7 @@ mod tests {
             let y = at as usize;
             Some((g.cells.get(y * n..(y + 1) * n)?, wrapped[y]))
         };
-        expand(&lines, row, cell, cell, unit)
+        expand(&lines, WORD_CHARS, row, cell, cell, unit)
     }
 
     #[test]
@@ -242,17 +248,17 @@ mod tests {
     #[test]
     fn dragging_works_both_ways_and_keeps_the_first_word() {
         let none = |_: u64| None;
-        let mut s = Selection::start(&none, 5, 4, 4, Unit::Cell, false, 0);
+        let mut s = Selection::start(&none, WORD_CHARS, (5, 4, 4), Unit::Cell, false, 0);
         assert_eq!(s.span(), None);
-        s.drag(&none, 4, 7, 8);
+        s.drag(&none, WORD_CHARS, 4, 7, 8);
         let span = s.span().unwrap();
         assert_eq!((span.start, span.end), ((4, 8), (5, 4)));
         // 矩形：左右、上下都可以反着拖；没有宽度就是没选。
-        let mut s = Selection::start(&none, 5, 4, 4, Unit::Cell, true, 0);
-        s.drag(&none, 3, 1, 1);
+        let mut s = Selection::start(&none, WORD_CHARS, (5, 4, 4), Unit::Cell, true, 0);
+        s.drag(&none, WORD_CHARS, 3, 1, 1);
         let span = s.span().unwrap();
         assert_eq!((span.start, span.end, span.block), ((3, 4), (5, 1), true));
-        s.drag(&none, 9, 4, 4);
+        s.drag(&none, WORD_CHARS, 9, 4, 4);
         assert_eq!(s.span(), None);
     }
 }

@@ -928,3 +928,37 @@ fn images_do_not_cover_the_address() {
     hover(&mut r, None);
     assert_eq!(r.model.screen_images(W).len(), 1);
 }
+
+// ---- 设置（S5a 计划 4） ----
+
+#[test]
+fn settings_change_word_selection_and_copying() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write("a-b c");
+    let click = |r: &mut Rig| {
+        r.point(
+            Pointer::Press {
+                clicks: 2,
+                block: false,
+            },
+            0,
+            0,
+        );
+        r.point(Pointer::Release, 0, 0);
+    };
+    click(&mut r);
+    assert_eq!(r.answer_text(), None, "copying needs a key by default");
+    r.model.set_word_chars("");
+    r.model.set_copy_on_select(true);
+    click(&mut r);
+    assert_eq!(r.answer_text(), clip("a"));
+    // 换了主题：重新订阅，带上新的颜色。
+    r.model.set_theme(1, 2, 3);
+    r.sent.clear();
+    r.handle(Event::ThemeChanged);
+    let theme = r.sent.iter().find_map(|f| match f {
+        Frame::Subscribe(s) => s.theme.clone(),
+        _ => None,
+    });
+    assert_eq!(theme.map(|t| (t.fg, t.bg, t.cursor)), Some((1, 2, 3)));
+}

@@ -346,6 +346,26 @@ impl Renderer {
         Ok(())
     }
 
+    /// 换字体或字号；没变时什么都不做。出错时还是原来的。
+    pub fn set_font(&mut self, families: &[String], size_pt: f32) -> Result<(), FontError> {
+        if self.cfg.families == families && self.cfg.size_pt == size_pt {
+            return Ok(());
+        }
+        let cfg = RendererConfig {
+            families: families.to_vec(),
+            size_pt,
+            ..self.cfg.clone()
+        };
+        if let Err(e) = self.fonts.rescale(&cfg, self.scale) {
+            self.fonts.rescale(&self.cfg, self.scale)?;
+            return Err(e);
+        }
+        self.cfg = cfg;
+        self.atlas.clear();
+        self.cache.clear();
+        Ok(())
+    }
+
     pub fn cell(&self) -> CellMetrics {
         self.fonts.cell
     }

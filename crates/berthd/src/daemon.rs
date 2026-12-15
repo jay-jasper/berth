@@ -283,6 +283,9 @@ pub(crate) struct Daemon {
     pub(crate) cell: (u16, u16),
     /// 允许程序叫我们读文件（`images::FILES_ENV`）。
     pub(crate) image_files: bool,
+    /// 用户的配置：启动时读，每次新建 pane 时重读。
+    pub(crate) config_path: Option<PathBuf>,
+    pub(crate) config: berth_client::config::Config,
     /// 来得比 `Spawned` 早的 hook（pane 的程序已经在跑，我们还不知道它的 pid）：(连接, 命令编号, 事件)。
     pub(crate) early_hooks: Vec<(u64, u64, Hook)>,
     /// 连接 → 对端 pid（S2a）。
@@ -541,7 +544,7 @@ impl Daemon {
             let (io, term, root_pid) = match r.live {
                 Some((info, io)) => (
                     Some(io),
-                    Some(PaneTerm::new_resumed(&info)),
+                    Some(PaneTerm::new_resumed(&info, self.scrollback())),
                     Some(info.root_pid),
                 ),
                 None => (None, None, None),
@@ -1453,8 +1456,31 @@ impl Daemon {
         Flow::Continue
     }
 
+    pub(crate) fn read_config(&mut self) {
+        if let Some(path) = &self.config_path {
+            let (config, warnings) = berth_client::config::load(path);
+            // 没变就不再说一遍。
+            if config != self.config {
+                for w in warnings {
+                    log::warn!("config: {w}");
+                }
+            }
+            self.config = config;
+        }
+        // 环境变量优先于文件。
+        self.image_files = match std::env::var_os(crate::images::FILES_ENV) {
+            Some(v) => v == "1",
+            None => self.config.image_files,
+        };
+    }
+
+    fn scrollback(&self) -> usize {
+        self.config.scrollback_mib * 1024 * 1024
+    }
+
     /// 新建一个 pane；返回它的 id（起不来为 None，已经回复过请求方）。
     pub(crate) fn new_pane(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) -> Option<String> {
+        self.read_config();
         let holder_src = match &self.holder_src {
             Ok(p) => p.clone(),
             Err(e) => {
@@ -1611,11 +1637,12 @@ impl Daemon {
         };
         rec.cols = info.cols;
         rec.rows = info.rows;
+        let scrollback = self.scrollback();
         let pending = match self.panes.get_mut(id) {
             Some(rt) if rt.generation == generation => {
                 rt.io = Some(io);
                 rt.root_pid = Some(info.root_pid);
-                rt.term = Some(PaneTerm::new_fresh(&info));
+                rt.term = Some(PaneTerm::new_fresh(&info, scrollback));
                 std::mem::take(&mut rt.pending)
             }
             _ => return,

@@ -86,7 +86,18 @@ pub struct InProcess {
 
 /// 在测试进程里的另一个线程上跑 daemon。
 pub fn start_in_process(name: &str) -> InProcess {
+    start_with_config(name, None)
+}
+
+/// `config`：配置文件的内容；None = 不读配置。
+pub fn start_with_config(name: &str, config: Option<&str>) -> InProcess {
     let p = paths(name);
+    let config = config.map(|text| {
+        let file = p.data_dir.join("config.toml");
+        std::fs::create_dir_all(&p.data_dir).unwrap();
+        std::fs::write(&file, text).unwrap();
+        file
+    });
     let q = p.clone();
     let handle = std::thread::spawn(move || {
         tokio::runtime::Builder::new_multi_thread()
@@ -97,6 +108,7 @@ pub fn start_in_process(name: &str) -> InProcess {
                 q,
                 ServeOptions {
                     holder_src: Some(holder_src()),
+                    config,
                     ..ServeOptions::default()
                 },
             ))

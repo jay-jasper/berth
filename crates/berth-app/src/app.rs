@@ -14,7 +14,6 @@ use berth_client::paths::Paths;
 use berth_render::batch::{Decor, PreeditOverlay};
 use berth_render::gpu::{GpuContext, GpuError, GpuOptions};
 use berth_render::images::{DecodedImage, ImageTextures};
-use berth_render::palette::Theme;
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::{FrameError, FrameSink, SkipReason};
 use berth_session::latency::{ECHO_WINDOW, KeyToPresent, LatencyStats};
@@ -51,6 +50,7 @@ use crate::input::{
     Clicks, mouse_is_local, pointer_at, scroll_key, to_proto_key, to_proto_mouse, wheel_step,
 };
 use crate::message::{message_grid, with_notice};
+use crate::settings::Settings;
 use crate::sidebar;
 use crate::smoke;
 
@@ -61,6 +61,15 @@ const CLOSE_PANE: ShortcutId = ShortcutId(2);
 const NEW_WINDOW: ShortcutId = ShortcutId(3);
 const PASTE: ShortcutId = ShortcutId(4);
 const COPY: ShortcutId = ShortcutId(5);
+/// 字号：(键, 快捷键, 增量；None = 复位)。Ctrl+Shift 的平台上，按着 Shift 的 `=` `-` `0` 可能报成 `+` `_` `)`。
+const ZOOMS: [(char, ShortcutId, Option<f32>); 6] = [
+    ('=', ShortcutId(20), Some(1.0)),
+    ('+', ShortcutId(21), Some(1.0)),
+    ('-', ShortcutId(22), Some(-1.0)),
+    ('_', ShortcutId(23), Some(-1.0)),
+    ('0', ShortcutId(24), None),
+    (')', ShortcutId(25), None),
+];
 /// macOS 上翻看历史的快捷键（别的平台是 Shift 加翻页键，见 `input::scroll_key`）。
 const SCROLLS: [(KeyCode, ShortcutId, ScrollBy); 4] = [
     (KeyCode::Up, ShortcutId(10), ScrollBy::HalfPageUp),
@@ -118,6 +127,8 @@ struct CanvasState {
     link_press: bool,
     /// 画面上现在显示着的链接地址，从什么时候起。
     link_shown: Option<(String, Instant)>,
+    /// 这个窗口的字号比设置里的大多少（快捷键调的，不落盘）。
+    zoom: f32,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -144,6 +155,7 @@ impl CanvasState {
             hover: None,
             link_press: false,
             link_shown: None,
+            zoom: 0.0,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -157,6 +169,7 @@ impl CanvasState {
 pub struct App {
     shell: NshShellHost,
     paths: Paths,
+    settings: RefCell<Settings>,
     model: RefCell<AppModel>,
     link: RefCell<Option<Link>>,
     /// 当前连接的代次：其他代次的消息丢弃。
@@ -799,6 +812,32 @@ impl App {
         }
     }
 
+    /// 配置文件变了就重读（窗口得到焦点时看一次，不常驻监听）。
+    fn refresh_settings(self: &Rc<App>) {
+        let problem = {
+            let mut settings = self.settings.borrow_mut();
+            if !settings.changed() {
+                return;
+            }
+            let problem = settings.reload();
+            settings.apply(&mut self.model.borrow_mut());
+            problem
+        };
+        // 上次的说明也在这里清掉。
+        set_status(&problem.unwrap_or_default());
+        self.apply(Event::ThemeChanged);
+        self.redraw_all();
+    }
+
+    fn zoom(&self, w: WindowId, by: Option<f32>) {
+        let settings = self.settings.borrow();
+        if let Some(c) = self.canvases.borrow_mut().get_mut(&w) {
+            // 夹住之后的增量：到头了继续按，往回按时立刻有反应。
+            c.zoom = by.map_or(0.0, |by| settings.size(c.zoom + by) - settings.size(0.0));
+        }
+        post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(w)))));
+    }
+
     /// 拖选区拖到了画面外面：只要还按着、还在外面，就隔一会儿接着滚。
     fn keep_dragging(self: &Rc<App>, w: WindowId) {
         let at = self.canvases.borrow_mut().get_mut(&w).and_then(|c| {
@@ -1391,6 +1430,7 @@ impl InputHandler for CanvasInput {
                 c.focused = focused;
             }
             if focused {
+                a.refresh_settings();
                 a.current.set(w);
                 a.apply(Event::WindowFocused(w));
             } else {
@@ -1478,6 +1518,13 @@ fn draw_app(
     if let Err(e) = renderer.set_scale(scale) {
         eprintln!("berth: font at scale {scale}: {e}");
     }
+    {
+        let settings = app.settings.borrow();
+        let zoom = app.canvases.borrow().get(&w).map_or(0.0, |c| c.zoom);
+        if let Err(e) = renderer.set_font(&settings.families, settings.size(zoom)) {
+            log::warn!("font: {e}");
+        }
+    }
     let grid_size = renderer.grid_size(size);
     // 单元格的像素大小变了（第一帧、换了缩放）：告诉 daemon，程序问文字区多大时用。
     let cell = renderer.cell();
@@ -1546,7 +1593,7 @@ fn draw_app(
         _ => None,
     };
     // 光标的形状、整屏反显、程序改过的颜色跟着 pane；闪烁先画成常亮。
-    let base = Theme::default();
+    let base = app.settings.borrow().theme.clone();
     let (decor, theme) = match app.model.borrow().mirror(w).filter(|_| from_pane) {
         Some(m) => {
             let colors = m.colors();
@@ -1737,18 +1784,21 @@ pub fn setup(shell: &NshShellHost) {
         return fail("fonts", &e);
     }
     let paths = Paths::from_env();
+    let mut settings = Settings::new(berth_client::config::default_path());
+    if let Some(problem) = settings.reload() {
+        set_status(&problem);
+    }
     let app = Rc::new(App {
         shell: shell.clone(),
         paths,
         model: RefCell::new({
             // 窗口画默认色用的主题：订阅时告诉 daemon，程序查询颜色时答的就是用户看到的。
-            let theme = Theme::default();
-            let rgb = |c: [u8; 4]| u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
             let mut model = AppModel::new();
             model.set_primary(cfg!(target_os = "linux"));
-            model.set_theme(rgb(theme.fg), rgb(theme.bg), rgb(theme.cursor));
+            settings.apply(&mut model);
             model
         }),
+        settings: RefCell::new(settings),
         link: RefCell::new(None),
         generation: Cell::new(0),
         snapshot: RefCell::new(None),
@@ -1778,7 +1828,10 @@ pub fn setup(shell: &NshShellHost) {
         ('n', false, NEW_WINDOW),
         ('v', false, PASTE),
         ('c', false, COPY),
-    ] {
+    ]
+    .into_iter()
+    .chain(ZOOMS.map(|(c, id, _)| (c, false, id)))
+    {
         if let Err(e) = table.insert(chord(c, shift), id) {
             eprintln!("berth: shortcut {c}: {e}");
         }
@@ -1806,6 +1859,8 @@ pub fn setup(shell: &NshShellHost) {
                 a.new_window();
             } else if id == PASTE {
                 a.paste(w, false);
+            } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
+                a.zoom(w, by);
             } else if id == COPY {
                 a.apply(Event::Copy(w));
             } else if let Some((_, _, by)) = SCROLLS.into_iter().find(|s| s.1 == id) {

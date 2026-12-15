@@ -210,6 +210,7 @@ dependencies = [
  "rustix",
  "term-proto",
  "thiserror",
+ "toml 0.8.23",
  "windows-sys 0.61.2",
 ]
 
