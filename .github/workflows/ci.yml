@@ -108,6 +108,9 @@ jobs:
       - name: Compare the corpus with the oracle
         working-directory: tools/oracle
         run: cargo run --locked -- compare ../../corpus
+      # 只把数字留在日志里，不做门槛（S4b 规格 5.1）。
+      - name: Throughput numbers
+        run: cargo bench -p term-core --locked
       # Unicode 表可复现：按锁定的版本与校验和取 UCD，生成的结果必须与入库的一致（没被手改、没漏更新）。
       - name: Unicode tables match the pinned UCD
         run: |
