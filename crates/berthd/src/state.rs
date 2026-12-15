@@ -29,6 +29,8 @@ pub struct PaneRec {
     pub status: Option<term_proto::msg::PaneStatus>,
     /// 所属 worktree 的 id（S3c；按 cwd 算出来的，不持久化）。
     pub worktree: String,
+    /// shell 报的当前目录（OSC 7；易失）。程序给的，只拿来显示、当新 shell 的起始目录。
+    pub now_in: String,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -68,6 +70,7 @@ impl PaneRec {
             size_owner: None,
             status: None,
             worktree: String::new(),
+            now_in: String::new(),
         }
     }
 
@@ -88,6 +91,7 @@ impl PaneRec {
             out_seq: 0,
             status: self.status.clone(),
             worktree: self.worktree.clone(),
+            now_in: self.now_in.clone(),
         }
     }
 }

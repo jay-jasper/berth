@@ -327,6 +327,9 @@ pub struct PaneState {
     /// 所属 worktree 的 id（S3c；新建时按 cwd 定，之后不变）。空 = 不属于已知的 worktree。
     #[prost(string, tag = "14")]
     pub worktree: String,
+    /// shell 报的当前目录（S5c）。程序给的，只用来显示。空 = 没报过。
+    #[prost(string, tag = "15")]
+    pub now_in: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1397,6 +1400,66 @@ pub struct TextData {
     /// 太长，只给了开头。
     #[prost(bool, tag = "3")]
     pub truncated: bool,
+}
+
+/// 窗口 → daemon：找一条跑过的命令（S5c）。行是绝对行号。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CommandFetch {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    #[prost(uint64, tag = "3")]
+    pub row: u64,
+    #[prost(enumeration = "CommandWhich", tag = "4")]
+    pub which: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum CommandWhich {
+    /// `row` 上面最近的一条。
+    Above = 0,
+    /// `row` 下面最近的一条。
+    Below = 1,
+    /// 提示符就在 `row` 的那条。
+    At = 2,
+    /// 最近跑完的一条（不看 `row`）。
+    Last = 3,
+}
+
+/// daemon → 窗口：`CommandFetch` 的应答，每个请求正好一条。没找到、`epoch` 对不上时没有 `mark`。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CommandInfo {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 下面的行号属于哪个 `epoch`。
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    #[prost(message, optional, tag = "3")]
+    pub mark: Option<CommandMark>,
+    /// 提示符在哪一行。
+    #[prost(uint64, tag = "4")]
+    pub row: u64,
+    /// 命令行；shell 没说时是空的。
+    #[prost(string, tag = "5")]
+    pub text: String,
+    /// 输出从哪到哪；不知道时缺省。
+    #[prost(message, optional, tag = "6")]
+    pub output: Option<OutputRange>,
+}
+
+/// 列是格子之间的缝，同 `TextFetch`。
+#[derive(Clone, Copy, PartialEq, prost::Message)]
+pub struct OutputRange {
+    #[prost(uint64, tag = "1")]
+    pub start_row: u64,
+    #[prost(uint32, tag = "2")]
+    pub start_col: u32,
+    #[prost(uint64, tag = "3")]
+    pub end_row: u64,
+    #[prost(uint32, tag = "4")]
+    pub end_col: u32,
 }
 
 /// daemon → 窗口：pane 里的程序要写系统剪贴板（OSC 52）。只发给正显示着它、并且有焦点的窗口；

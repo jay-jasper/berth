@@ -623,3 +623,18 @@ fn failed_commands_get_a_red_bar() {
     assert_eq!((f.pixel(0, 0), f.pixel(1, 15)), (t.ansi[9], t.ansi[9]));
     assert_eq!(f.pixel(2, 5), t.bg);
 }
+
+#[test]
+fn the_current_command_gets_a_bar_beside_the_red_one() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let decor = Decor {
+        failed: vec![0],
+        current: Some(0),
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"  ", decor, false);
+    assert_eq!((f.pixel(1, 5), f.pixel(3, 5)), (t.ansi[9], t.cursor));
+    assert_eq!(f.pixel(4, 5), t.bg);
+}

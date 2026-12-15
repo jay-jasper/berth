@@ -356,6 +356,14 @@ impl History {
         Some(row)
     }
 
+    /// 第 `index` 行的标记（0 = 最旧的），不展开内容。
+    pub fn meta(&self, index: usize) -> Option<RowMeta> {
+        let at = self.chunks.front()?.first + index;
+        let i = self.chunks.partition_point(|c| c.first <= at) - 1;
+        let chunk = &self.chunks[i];
+        Some(chunk.rows.get(at - chunk.first)?.meta)
+    }
+
     /// 第 `index` 行（0 = 最旧的）。
     pub fn row(&self, index: usize, cols: u16) -> Option<(Vec<FullCell>, RowMeta)> {
         let at = self.chunks.front()?.first + index;

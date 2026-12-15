@@ -41,6 +41,8 @@ fn pane_state() -> PaneState {
         status: None,
         // S3c 新增；v1 样本为空。
         worktree: String::new(),
+        // S5c 新增；v1 样本为空。
+        now_in: String::new(),
     }
 }
 
@@ -305,9 +307,11 @@ fn variant(f: &Frame) -> usize {
         Frame::TextFetch(_) => 26,
         Frame::TextData(_) => 27,
         Frame::ClipboardWrite(_) => 28,
+        Frame::CommandFetch(_) => 29,
+        Frame::CommandInfo(_) => 30,
     }
 }
-const VARIANTS: usize = 29;
+const VARIANTS: usize = 31;
 
 fn command_mark() -> CommandMark {
     CommandMark {
@@ -601,6 +605,43 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         // S5a 计划 3：程序写剪贴板。
+        (
+            "StatePatch.UpsertPane.now_in",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        now_in: s("/tmp/a b"),
+                        ..pane_state()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
+        (
+            "CommandFetch",
+            Frame::CommandFetch(CommandFetch {
+                pane: s("p1"),
+                epoch: 3,
+                row: 1999,
+                which: CommandWhich::Last as i32,
+            }),
+        ),
+        (
+            "CommandInfo",
+            Frame::CommandInfo(CommandInfo {
+                pane: s("p1"),
+                epoch: 3,
+                mark: Some(command_mark()),
+                row: 1999,
+                text: s("make test"),
+                output: Some(OutputRange {
+                    start_row: 2000,
+                    start_col: 1,
+                    end_row: 2010,
+                    end_col: 7,
+                }),
+            }),
+        ),
         (
             "ClipboardWrite",
             Frame::ClipboardWrite(ClipboardWrite {

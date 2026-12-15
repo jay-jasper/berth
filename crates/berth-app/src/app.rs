@@ -32,7 +32,7 @@ use berth_shell::nsh::{
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::images::{Got, ImageLoader};
 use berth_ui_model::model::{
-    AppModel, ConnState, Effect, Event, Pointer, ScreenFrameIn, ScrollBy, WindowId,
+    AppModel, CommandKey, ConnState, Effect, Event, Pointer, ScreenFrameIn, ScrollBy, WindowId,
 };
 use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
 use berth_ui_model::wtui::Input as WtInput;
@@ -75,6 +75,12 @@ const SCROLLS: [(KeyCode, ShortcutId, ScrollBy); 4] = [
     (KeyCode::Home, ShortcutId(12), ScrollBy::Top),
     (KeyCode::End, ShortcutId(13), ScrollBy::Bottom),
 ];
+/// 跳到上一条、下一条命令（Cmd+Shift / Ctrl+Shift 加上下键），复制输出。
+const JUMPS: [(KeyCode, ShortcutId, CommandKey); 2] = [
+    (KeyCode::Up, ShortcutId(30), CommandKey::Previous),
+    (KeyCode::Down, ShortcutId(31), CommandKey::Next),
+];
+const COPY_OUTPUT: ShortcutId = ShortcutId(32);
 /// 链接的地址至少在画面上显示了这么久，点了才打开。
 const LINK_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// 一次最多粘贴多少字节。
@@ -1606,6 +1612,7 @@ fn draw_app(
                     selection: app.model.borrow().selected_cells(w),
                     link: app.model.borrow().link_cells(w),
                     failed: app.model.borrow().failed_rows(w),
+                    current: app.model.borrow().current_command(w),
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )
@@ -1849,6 +1856,21 @@ pub fn setup(shell: &NshShellHost) {
             }
         }
     }
+    // Ctrl+Shift+C 已经是复制选区：别的平台用 O。
+    let output = match ShortcutStyle::current() {
+        ShortcutStyle::MacCmd => chord('c', true),
+        ShortcutStyle::CtrlShift => chord('o', true),
+    };
+    let mods = output.mods;
+    for (chord, id) in JUMPS
+        .map(|(code, id, _)| (Chord { code, mods }, id))
+        .into_iter()
+        .chain([(output, COPY_OUTPUT)])
+    {
+        if let Err(e) = table.insert(chord, id) {
+            eprintln!("berth: shortcut {chord:?}: {e}");
+        }
+    }
     shell.register_shortcuts(&table);
     // 快捷键作用在最近获得焦点的窗口上。
     shell.set_shortcut_handler(Box::new(|id, s| {
@@ -1868,6 +1890,11 @@ pub fn setup(shell: &NshShellHost) {
                 a.zoom(w, by);
             } else if id == COPY {
                 a.apply(Event::Copy(w));
+            } else if id == COPY_OUTPUT {
+                let key = CommandKey::CopyOutput;
+                a.apply(Event::Command { window: w, key });
+            } else if let Some((_, _, key)) = JUMPS.into_iter().find(|j| j.1 == id) {
+                a.apply(Event::Command { window: w, key });
             } else if let Some((_, _, by)) = SCROLLS.into_iter().find(|s| s.1 == id) {
                 a.apply(Event::Scroll { window: w, by });
             }

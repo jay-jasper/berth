@@ -183,6 +183,8 @@ pub enum StateOp {
 > - `ClipboardWrite`（32，S5a 计划 3）：程序用 OSC 52 写剪贴板，只发给焦点在那个 pane 上的窗口。
 > - 命令标记（S5c 计划 1）：`RowPatch.command`（编号、退出码、在不在跑）；增量的 `finished` 带上一帧之后结束的命令，窗口按编号盖到缓存着的
 >   历史行上。`NewPane.near`：落在那个 pane 的当前目录（OSC 7 报的，是本机、还存在才算）。
+> - 找命令（S5c 计划 2）：`CommandFetch`（kind 33；某一行上面、下面、就在那一行、最近跑完的）→ `CommandInfo`（kind 34；提示符行、命令行、
+>   退出码、输出起止）。每个请求正好一条答复，找不到时没有 `mark`。`PaneState.now_in`：shell 报的当前目录，只用来显示。
 > - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。

@@ -23,6 +23,8 @@ pub struct Decor {
     pub link: Vec<[u16; 3]>,
     /// 失败的命令的提示符在哪几行：左缘画一条红的，不占列。
     pub failed: Vec<u16>,
+    /// 跳到的那条命令的提示符在哪一行：左缘画一条主题色的。也失败了时两条并排。
+    pub current: Option<u16>,
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。
@@ -297,6 +299,9 @@ pub fn build_instances_decor(
     out.extend(fronts);
     out.extend(lines);
     out.extend(cursor_line);
+    if let Some(y) = decor.current.filter(|y| *y < grid.rows) {
+        out.push(solid(0.0, f32::from(y) * ch, 4.0 * thick, ch, theme.cursor));
+    }
     for y in decor.failed.iter().filter(|y| **y < grid.rows) {
         let y = f32::from(*y) * ch;
         out.push(solid(0.0, y, 2.0 * thick, ch, theme.ansi[9]));

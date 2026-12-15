@@ -278,6 +278,8 @@ pub struct SidebarRow {
     pub ring: Ring,
     /// agent 的最新消息（已截断），行尾灰色显示。
     pub msg: String,
+    /// 鼠标停在这一行时显示的（当前目录）；空 = 不显示。
+    pub hint: String,
     pub unread: bool,
     pub selected: bool,
     /// 这个 pane 挂着的 Feed 请求（S2b）。
@@ -1707,6 +1709,9 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         .child(text(format!(" {}{unread}", row.label)));
     if !row.msg.is_empty() {
         main = main.child(text(format!("  {}", row.msg)).text_color(rgb(0x868e96)));
+    }
+    if !row.hint.is_empty() {
+        main = main.tooltip(text(row.hint.clone()));
     }
     let main = main
         .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Select(select_id.clone())));
