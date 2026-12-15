@@ -151,6 +151,12 @@ static MODES: &[ModeDef] = &[
         67,
         Kind::Flag(|s| s.backarrow_bs, |s, on| s.backarrow_bs = on),
     ),
+    // 反向折行：退格 / 左移在行首回到上一行的行尾。45 只穿过折行折出来的行（编辑折了行的长命令用），
+    // 1045 是老行为——不管上一行是不是折出来的，到了上边距还会绕到下边距。都要开着自动换行才起作用。
+    dec(
+        45,
+        Kind::Flag(|s| s.reverse_wrap, |s, on| s.reverse_wrap = on),
+    ),
     // DECLRMM（左右边距）。关掉时边距回到整行。
     dec(69, Kind::Flag(|s| s.lr_mode, |s, on| s.set_lr_mode(on))),
     dec(
@@ -227,6 +233,10 @@ static MODES: &[ModeDef] = &[
                 }
             },
         ),
+    ),
+    dec(
+        1045,
+        Kind::Flag(|s| s.reverse_wrap_ext, |s, on| s.reverse_wrap_ext = on),
     ),
     dec(
         2004,

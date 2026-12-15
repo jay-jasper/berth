@@ -9,8 +9,9 @@ use crate::parser::Params;
 use crate::screen::Screen;
 use crate::sgr::{self, Dialect};
 
-/// DA1 的应答：VT220 一类（62），属性位只列真的有的——6 = 选择性擦除，22 = ANSI 颜色。
-const PRIMARY_ATTRIBUTES: &[u8] = b"\x1b[?62;6;22c";
+/// DA1 的应答：VT220 一类（62），属性位只列真的有的——6 = 选择性擦除，21 = 水平滚动（左右边距、
+/// SL / SR、DECIC / DECDC），22 = ANSI 颜色，28 = 矩形编辑。tmux 靠 21 与 28 决定用不用左右边距与矩形填充。
+const PRIMARY_ATTRIBUTES: &[u8] = b"\x1b[?62;6;21;22;28c";
 
 /// DA2 的应答 `CSI > 类别 ; 版本 ; 0 c`。类别 1 = VT220 一类（与 DA1 的 62 一致；低于 VT400，
 /// 所以 DECXCPR 不带页号）。「版本」是相当于 xterm 的哪个补丁级别：程序拿它做判断——vim 在 >= 277 时
@@ -106,6 +107,13 @@ impl Screen {
                 let on = self.pen().attrs.has(Attrs::PROTECTED);
                 Some((u8::from(on).to_string(), "\"q"))
             }
+            // DECSLRM：左右边距（没开左右边距模式时是整行）。
+            b"s" => {
+                let (left, right) = self.lr_margins().unwrap_or((0, self.grid.cols() - 1));
+                Some((format!("{};{}", left + 1, right + 1), "s"))
+            }
+            // DECSACE：属性修改的范围（0 / 1 = 流，2 = 矩形），报程序设的那个数。
+            b"*x" => Some((self.rect_extent.to_string(), "*x")),
             // DECSCL：一致性级别。我们不模拟级别，报的和 DA1 一致（62），7 位控制。
             b"\"p" => Some(("62;1".to_string(), "\"p")),
             _ => None,

@@ -79,6 +79,11 @@ pub(crate) struct Screen {
     pub cursor_visible: bool,
     pub app_cursor: bool,
     pub bracketed_paste: bool,
+    /// DECSACE 的参数原样记着（DECRQSS 要报回去）：2 = DECCARA / DECRARA 的范围是矩形，0 / 1 = 流。
+    pub(crate) rect_extent: u8,
+    /// 反向折行（`?45`）与它的扩展版（`?1045`）。见 `back`。
+    pub reverse_wrap: bool,
+    pub reverse_wrap_ext: bool,
     /// 左右边距模式（DECLRMM，`?69`）。关着时 `left` / `right` 恒为整行。
     pub lr_mode: bool,
     /// 左、右边距（闭区间，0 起）。
@@ -164,6 +169,9 @@ impl Screen {
             cursor_visible: true,
             app_cursor: false,
             bracketed_paste: false,
+            rect_extent: 0,
+            reverse_wrap: false,
+            reverse_wrap_ext: false,
             lr_mode: false,
             left: 0,
             right: cols - 1,
@@ -335,6 +343,51 @@ impl Screen {
     /// 光标往左走能到的第一列：从左边距以内出发的停在左边距，已经在它左边的到屏幕边。
     fn left_limit(&self) -> u16 {
         if self.x >= self.left { self.left } else { 0 }
+    }
+
+    /// 退格与 CUB：左移 n 格，停在左边距上（光标本来就在它左边时停在第一列）。
+    ///
+    /// 开着反向折行（并且开着自动换行）时，到了行首接着往上一行的右边距走：
+    /// - `?45`：只有上一行是折行折出来的（它和这一行本是一行）才上去；
+    /// - `?1045`：不管是不是折出来的都上去，到了上边距绕到下边距（屏幕第一行绕到最后一行）。
+    ///
+    /// 这两种模式下「待换行」算一步：光标已经停在行尾之外，退一格只是取消这个状态。
+    fn back(&mut self, n: u16) {
+        let wrapping = self.autowrap && (self.reverse_wrap || self.reverse_wrap_ext);
+        if !wrapping {
+            let x = self.x.saturating_sub(n).max(self.left_limit());
+            self.move_to(x, self.y);
+            return;
+        }
+        // 绕着屏幕转圈没有意义：步数封顶在一屏的格子数。
+        let cap = u32::from(self.cols()) * u32::from(self.rows());
+        for _ in 0..u32::from(n).min(cap) {
+            if self.wrap_pending {
+                self.wrap_pending = false;
+                continue;
+            }
+            if self.x > self.left_limit() {
+                self.x -= 1;
+                continue;
+            }
+            let above = if self.reverse_wrap_ext {
+                if self.y == self.scroll_top {
+                    Some(self.scroll_bottom)
+                } else if self.y == 0 {
+                    Some(self.rows() - 1)
+                } else {
+                    Some(self.y - 1)
+                }
+            } else {
+                (self.y > 0 && self.grid.row_meta(self.y - 1).wrapped).then(|| self.y - 1)
+            };
+            let Some(y) = above else { break };
+            self.mark(self.y);
+            self.y = y;
+            self.x = self.right;
+        }
+        self.wrap_pending = false;
+        self.mark(self.y);
     }
 
     /// 回车：回到第一列；原点模式下回到左边距。xterm 默认如此（`cursor.c` 的 CarriageReturn，
@@ -549,8 +602,12 @@ impl Screen {
     fn soft_reset(&mut self) {
         // terminal-unicode-core：软复位与全复位都关掉按字素簇算宽度。
         self.graphemes = false;
-        // DEC STD 070：软复位关掉左右边距模式，边距回到整行。
+        // DEC STD 070：软复位关掉左右边距模式，边距回到整行；属性修改的范围回到流。
         self.set_lr_mode(false);
+        self.rect_extent = 0;
+        // 反向折行也回到默认（xterm 的软复位把折行类的标志放回初始值）。
+        self.reverse_wrap = false;
+        self.reverse_wrap_ext = false;
         self.cursor_visible = true;
         self.insert = false;
         self.origin = false;
@@ -765,6 +822,11 @@ impl Screen {
 
     pub fn pen(&self) -> Pen {
         self.pen
+    }
+
+    /// 左右边距（0 起，闭区间）；没开左右边距模式时是 None。
+    pub fn lr_margins(&self) -> Option<(u16, u16)> {
+        self.lr_mode.then_some((self.left, self.right))
     }
 
     pub fn scroll_region(&self) -> (u16, u16) {
@@ -1192,14 +1254,7 @@ impl Perform for Screen {
         self.cluster = None;
         match byte {
             0x07 => self.push_event(TermEvent::Bell),
-            0x08 => {
-                // 停在左边距上（光标本来就在它左边时停在第一列）。
-                if self.x > self.left_limit() {
-                    self.move_to(self.x - 1, self.y);
-                } else {
-                    self.wrap_pending = false;
-                }
-            }
+            0x08 => self.back(1),
             0x09 => self.tab_forward(1),
             // SO / SI：锁定到 G1 / G0。
             0x0E => self.charsets.lock(1),
@@ -1263,6 +1318,10 @@ impl Perform for Screen {
                 (None, b"$", b'z') => self.erase_rect(params, false),
                 (None, b"$", b'{') => self.erase_rect(params, true),
                 (None, b"$", b'v') => self.copy_rect(params),
+                // DECCARA / DECRARA：改 / 翻转矩形里的属性；DECSACE 定范围是流（0、1）还是矩形（2）。
+                (None, b"$", b'r') => self.change_rect_attrs(params, false),
+                (None, b"$", b't') => self.change_rect_attrs(params, true),
+                (None, b"*", b'x') if raw(0) <= 2 => self.rect_extent = raw(0) as u8,
                 // SL / SR：边距围出的矩形整个左 / 右挪 n 列。
                 (None, b" ", b'@') => self.shift_columns(self.left, arg(0, 1), true),
                 (None, b" ", b'A') => self.shift_columns(self.left, arg(0, 1), false),
@@ -1285,9 +1344,7 @@ impl Perform for Screen {
             (None, b'C') | (None, b'a') => {
                 self.move_to(x.saturating_add(arg(0, 1)).min(self.right_limit()), y);
             }
-            (None, b'D') => {
-                self.move_to(x.saturating_sub(arg(0, 1)).max(self.left_limit()), y);
-            }
+            (None, b'D') => self.back(arg(0, 1)),
             // CNL / CPL：下移 / 上移之后回到行首。
             (None, b'E') => {
                 self.down(arg(0, 1));

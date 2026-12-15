@@ -1,9 +1,10 @@
-//! 矩形操作（VT400 的 rectangular area operations）：填充、擦除、选择性擦除、复制。
+//! 矩形操作（VT400 的 rectangular area operations）：填充、擦除、选择性擦除、复制、改属性。
 //!
 //! 坐标的规则（`Screen::rect`）：参数是 1 起的 上；左；下；右，下与右缺省是最大值。原点模式下从上、左边距
 //! 算起并且出不了边距；否则是屏幕坐标，越过屏幕的部分裁掉，边距不起作用。右下小于左上的矩形什么都不做。
 //! 光标不动。
 
+use crate::grid::{Attrs, Pen, Underline};
 use crate::parser::Params;
 use crate::screen::Screen;
 
@@ -80,5 +81,97 @@ impl Screen {
             .saturating_add(height - 1)
             .min(max_rows.end - 1);
         self.mark_rows(dst_rows.start, last);
+    }
+
+    /// DECCARA（`CSI Pt ; Pl ; Pb ; Pr ; Ps… $ r`）与 DECRARA（`… $ t`，`reverse`）：改范围内每一格的属性。
+    ///
+    /// 只管四种属性（DEC STD 070）：粗体、下划线、闪烁、反显。DECCARA 的 Ps 是 SGR 的写法——
+    /// 0 四个都关，1 / 4 / 5 / 7 开，22 / 24 / 25 / 27 关；DECRARA 的 Ps 是「翻转哪个」——0 四个都翻，
+    /// 1 / 4 / 5 / 7 翻一个。别的参数不认，颜色不动。
+    ///
+    /// 范围由 DECSACE 定：矩形（2），或者「流」（0 / 1）——从左上角那一格顺着读到右下角那一格，
+    /// 中间的行取屏幕的整行（原点模式下也是整行，不限在左右边距里；esctest2 的
+    /// DECCARA_respectsOriginMode 流模式如此期望）。
+    pub(crate) fn change_rect_attrs(&mut self, params: &Params, reverse: bool) {
+        const FLAGS: [(u16, u16, u16); 3] = [
+            (1, 22, Attrs::BOLD),
+            (5, 25, Attrs::BLINK),
+            (7, 27, Attrs::INVERSE),
+        ];
+        // 先把参数折成一个对画笔的操作：每种属性「开 / 关 / 翻 / 不动」。
+        #[derive(Clone, Copy, PartialEq)]
+        enum Op {
+            Keep,
+            On,
+            Off,
+            Flip,
+        }
+        let mut ops = [Op::Keep; 4]; // 粗体、闪烁、反显、下划线
+        let codes: Vec<u16> = params.groups().skip(4).map(|g| g[0]).collect();
+        let codes = if codes.is_empty() { vec![0] } else { codes };
+        for code in codes {
+            let flip = |op: Op| if op == Op::Flip { Op::Keep } else { Op::Flip };
+            match (code, reverse) {
+                (0, false) => ops = [Op::Off; 4],
+                (0, true) => ops = ops.map(flip),
+                (4, false) => ops[3] = Op::On,
+                (24, false) => ops[3] = Op::Off,
+                (4, true) => ops[3] = flip(ops[3]),
+                _ => {
+                    for (i, (on, off, _)) in FLAGS.iter().enumerate() {
+                        if code == *on {
+                            ops[i] = if reverse { flip(ops[i]) } else { Op::On };
+                        } else if code == *off && !reverse {
+                            ops[i] = Op::Off;
+                        }
+                    }
+                }
+            }
+        }
+        let apply = |pen: &mut Pen| {
+            for (i, (_, _, flag)) in FLAGS.iter().enumerate() {
+                match ops[i] {
+                    Op::Keep => {}
+                    Op::On => pen.attrs.set(*flag, true),
+                    Op::Off => pen.attrs.set(*flag, false),
+                    Op::Flip => pen.attrs.set(*flag, !pen.attrs.has(*flag)),
+                }
+            }
+            let underlined = pen.attrs.underline != Underline::None;
+            let want = match ops[3] {
+                Op::Keep => return,
+                Op::On => true,
+                Op::Off => false,
+                Op::Flip => !underlined,
+            };
+            if want != underlined {
+                pen.attrs.underline = if want {
+                    Underline::Single
+                } else {
+                    Underline::None
+                };
+            }
+        };
+        let (rows, cols) = self.rect_at(params, 0);
+        if rows.is_empty() || cols.is_empty() {
+            return;
+        }
+        let line = 0..self.grid.cols();
+        let (first, last) = (rows.start, rows.end - 1);
+        for y in rows {
+            let span = if self.rect_extent == 2 {
+                cols.clone()
+            } else {
+                let start = if y == first { cols.start } else { line.start };
+                let end = if y == last { cols.end } else { line.end };
+                start..end
+            };
+            // shortcut: DEC STD 070 说流模式不碰「未占用」的格子（从没写过字的），我们的单元格分不出
+            // 没写过的格子与空格，都改；S4b 的 8 字节单元格有这个信息时补上。
+            for x in span {
+                self.grid.edit_pen(x, y, apply);
+            }
+            self.mark(y);
+        }
     }
 }

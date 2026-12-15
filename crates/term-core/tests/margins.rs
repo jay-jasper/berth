@@ -276,3 +276,57 @@ fn forward_and_back_index_move_or_scroll_sideways() {
     let t = term(10, 2, &format!("abcdefg{}\x1b[1 A", lr(2, 5)));
     assert_eq!(lines(&t)[0], "a bcdfg");
 }
+
+// ---- 反向折行（`?45` / `?1045`）----
+
+#[test]
+fn reverse_wrap_follows_wrapped_lines_only() {
+    // `?45`：退格在行首回到上一行的行尾，只穿过折行折出来的行。（BS_AfterOneWrappedInline）
+    let t = term(5, 4, "\x1b[?45habcdefg\x08\x08\x08");
+    assert_eq!(at(&t), (5, 1));
+    // 上一行不是折出来的：停在行首。（BS_InitialReverseWraparound、BS_AfterNoWrappedInlines）
+    let t = term(5, 4, "\x1b[?45hab\r\ncd\x08\x08\x08\x08");
+    assert_eq!(at(&t), (1, 2));
+    // CUB 同理，步数照算。（CUB_AfterOneWrappedInline）
+    let t = term(5, 4, "\x1b[?45habcdefg\x1b[99D");
+    assert_eq!(at(&t), (1, 1));
+    // 没开模式、或者关了自动换行：不折回去。（DECSET_ResetReverseWraparoundDisablesIt、
+    // BS_ReverseWrapRequiresDECAWM）
+    assert_eq!(at(&term(5, 4, "abcdefg\x08\x08\x08")), (1, 2));
+    assert_eq!(
+        at(&term(5, 4, "abcdefg\x1b[?45h\x1b[?7l\x08\x08\x08")),
+        (1, 2)
+    );
+}
+
+#[test]
+fn extended_reverse_wrap_goes_around() {
+    // `?1045`：不管上一行是不是折出来的。（DECSET_ReverseWraparound_BS、BS_WrapsInWraparoundMode）
+    assert_eq!(at(&term(10, 4, "\x1b[?1045h\x1b[2;1H\x08")), (10, 1));
+    // 到了上边距绕到下边距。（BS_ReverseWrapGoesToBottom）
+    assert_eq!(
+        at(&term(10, 6, "\x1b[?1045h\x1b[2;5r\x1b[2;1H\x08")),
+        (10, 5)
+    );
+    // 有左右边距：回到上一行的右边距，哪怕是从左边距左边的屏幕边出发。
+    // （BS_ReverseWrapWithLeftRight、BS_ReversewrapFromLeftEdgeToRightMargin）
+    let m = format!("\x1b[?1045h{}", lr(5, 10));
+    assert_eq!(at(&term(20, 4, &format!("{m}\x1b[3;5H\x08"))), (10, 2));
+    assert_eq!(at(&term(20, 4, &format!("{m}\x1b[3;1H\x08"))), (10, 2));
+    // 待换行算一步：退一格只是取消它。（DECSET_ReverseWraparoundLastCol_BS、
+    // BS_ReverseWrapStartingInDoWrapPosition）
+    let t = term(5, 2, "\x1b[?1045h\x1b[1;4Hab\x08X");
+    assert_eq!(t.row_text(0), "   aX");
+    // 没开时退格从待换行的位置左移一格。（BS_CursorStartsInDoWrapPosition）
+    let t = term(5, 2, "\x1b[1;4Hab\x08X");
+    assert_eq!(t.row_text(0), "   Xb");
+    // 软复位关掉两个模式。
+    let t = term(10, 4, "\x1b[?45;1045h\x1b[!p\x1b[2;1H\x08");
+    assert_eq!(at(&t), (1, 2));
+    // 两个模式都可以查询。
+    let mut t = term(5, 2, "\x1b[?45h");
+    assert_eq!(
+        ask(&mut t, "\x1b[?45$p\x1b[?1045$p"),
+        "\x1b[?45;1$y\x1b[?1045;2$y"
+    );
+}
