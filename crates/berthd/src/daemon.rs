@@ -55,6 +55,8 @@ pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
 /// shell 报的目录最多多长。
 const MAX_CWD: usize = 4096;
+/// 持有进程没有回音时，两次重连最多隔多久。
+const RETRY_MAX: Duration = Duration::from_secs(60);
 /// 把目录告诉窗口的最短间隔。
 const CWD_INTERVAL: Duration = Duration::from_millis(200);
 /// 看目录在不在最多等多久。
@@ -225,7 +227,6 @@ pub(crate) struct PendingSend {
     pub(crate) seq: u64,
 }
 
-/// 常见的交互式 shell：前台是它们时不往 pane 里粘多行文字。
 /// 把终端接到别处去的程序。
 fn is_gateway(name: &str) -> bool {
     let n = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -250,6 +251,7 @@ fn is_gateway(name: &str) -> bool {
     )
 }
 
+/// 常见的交互式 shell：前台是它们时不往 pane 里粘多行文字。
 fn is_shell(name: &str) -> bool {
     let n = name.trim_start_matches('-');
     let n = n.rsplit(['/', '\\']).next().unwrap_or(n);
@@ -278,6 +280,11 @@ const SEND_QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// 交给 `agent_signal` 的信号（拥有的数据，避免借用 pane 的终端）。
 pub(crate) enum AgentInput {
+    /// 用户在 Feed 卡片上答了。
+    Answered {
+        tool: String,
+        input: serde_json::Value,
+    },
     Osc7501,
     Osc9(String),
     Exited,
@@ -324,6 +331,8 @@ pub(crate) struct PaneRt {
     pub(crate) closing: bool,
     /// 正在连它的持有进程（刚新建、断线重连）。
     connecting: bool,
+    /// 连着几次没有回音。
+    retries: u32,
     pub(crate) pending: Vec<PaneEvent>,
     /// 已处理到的输出结尾偏移（断线重连从这里续上）。
     pub(crate) next_offset: u64,
@@ -778,6 +787,7 @@ impl Daemon {
                     generation: r.generation,
                     closing: false,
                     connecting: false,
+                    retries: 0,
                     pending: Vec::new(),
                     next_offset: 0,
                     clipboard: ClipboardQuota::default(),
@@ -794,8 +804,13 @@ impl Daemon {
                 },
             );
             if r.closed_until_ms == 0 {
+                let (id, alive) = (r.rec.id.clone(), r.rec.alive);
                 let change = self.state.upsert(r.rec);
                 self.commit(change);
+                // 没连上的：可能只是一时没有回音。
+                if !alive {
+                    self.reconnect(&id);
+                }
                 continue;
             }
             // 关掉了、daemon 没来得及结束它就没了：没到期的接着等，过期的现在结束。时钟可能被调过：最多等配置里的上限。
@@ -1475,6 +1490,10 @@ impl Daemon {
                     .apply(crate::agent::Signal::Osc7501(record.as_ref()), now, wall)
             }
             AgentInput::Osc9(s) => rt.agent.apply(crate::agent::Signal::Osc9(s), now, wall),
+            AgentInput::Answered { tool, input } => {
+                let signal = crate::agent::Signal::Answered { tool, input };
+                rt.agent.apply(signal, now, wall)
+            }
             AgentInput::Exited => rt.agent.apply(crate::agent::Signal::Exited, now, wall),
             AgentInput::Hook {
                 agent,
@@ -1694,6 +1713,11 @@ impl Daemon {
                     };
                     let pane = p.pane.clone();
                     self.ack_with(p.conn, p.cmd_id, String::new(), output);
+                    let answered = AgentInput::Answered {
+                        tool: p.parsed.tool_name.clone(),
+                        input: p.parsed.tool_input.clone(),
+                    };
+                    self.agent_signal(&pane, answered);
                     self.feed_close_quiet(vec![p], word);
                     // 回答了就是看过了。
                     let changes = self.inbox.mark_pane(&pane, true);
@@ -1932,6 +1956,7 @@ impl Daemon {
                 generation,
                 closing: false,
                 connecting: true,
+                retries: 0,
                 pending: Vec::new(),
                 next_offset: 0,
                 clipboard: ClipboardQuota::default(),
@@ -2155,16 +2180,17 @@ impl Daemon {
                     rt.prompted = p;
                 }
                 if status_changed {
-                    // 撤回了记录（歇着的程序报 idle，不撤回）：会话结束了，再报才算又有了。
-                    let reports = self
-                        .panes
-                        .get(id)
-                        .and_then(|rt| rt.term.as_ref())
-                        .is_some_and(|t| t.term.status().is_some());
-                    if reports {
-                        self.sessions_ended.remove(id);
-                    } else {
-                        self.sessions_ended.insert(id.to_string());
+                    // 程序自己撤回了记录（歇着的报 idle，不撤回）：会话结束了，再报才算又有了。
+                    // 提示符出来时丢掉的不算：Claude Code 自己也发那个标记。
+                    let term = self.panes.get(id).and_then(|rt| rt.term.as_ref());
+                    match term.map(|t| (t.term.status().is_some(), t.term.status_withdrawn())) {
+                        Some((true, _)) => {
+                            self.sessions_ended.remove(id);
+                        }
+                        Some((false, true)) => {
+                            self.sessions_ended.insert(id.to_string());
+                        }
+                        _ => {}
                     }
                     self.agent_signal(id, AgentInput::Osc7501);
                 }
@@ -2263,6 +2289,7 @@ impl Daemon {
         match result {
             Ok((info, io)) => {
                 log::info!("pane {id}: reconnected");
+                rt.retries = 0;
                 // 断线时知道的单元格大小，持有进程还没听说过。
                 if let (Some(term), None) = (&rt.term, rt.attach)
                     && term.cell != (0, 0)
@@ -2288,13 +2315,15 @@ impl Daemon {
                     self.on_pane(id, generation, ev);
                 }
             }
-            Err(e) if !gone && (rt.closing || closed) => {
-                // 没有人看得见它了，只有我们还记着：隔一阵再试，直到结束了它或者确认它没了。
-                log::warn!("pane {id}: holder does not answer ({e}); trying again");
+            Err(e) if !gone => {
+                // 没有回音不等于没了：隔一阵再试，越试越慢，直到连上或者确认它不在。
+                rt.retries += 1;
+                let wait = (RECONNECT_TIMEOUT * (1 << rt.retries.min(5))).min(RETRY_MAX);
+                log::warn!("pane {id}: holder does not answer ({e}); trying again in {wait:?}");
                 let tx = self.tx.clone();
                 let id = id.to_string();
                 tokio::spawn(async move {
-                    tokio::time::sleep(RECONNECT_TIMEOUT).await;
+                    tokio::time::sleep(wait).await;
                     let _ = tx.send(ToDaemon::Reconnect { id, generation });
                 });
             }
@@ -2688,6 +2717,7 @@ impl Daemon {
             out.foreground = rt
                 .root_pid
                 .and_then(crate::procs::foreground_name)
+                .map(|name| name.chars().filter(|c| !c.is_control()).take(64).collect())
                 .unwrap_or_default();
             out.bracketed_paste = rt
                 .term
@@ -2773,7 +2803,9 @@ impl Daemon {
         }
         // 连到别处的程序：前台一直是它，里面是 agent 还是 shell 只能看对面说的。报完状态之后又出来了提示符，就是 shell。
         if rt.prompted && name.as_deref().is_some_and(is_gateway) {
-            return Err("那边的 agent 已经退出，前台是 shell：不发送，免得被当成命令执行".into());
+            return Err(
+                "那边又出来了提示符，agent 可能已经退出：不发送，免得被当成命令执行".into(),
+            );
         }
         let bracketed = rt
             .term
@@ -2782,7 +2814,9 @@ impl Daemon {
         if !bracketed {
             return Err("这个程序没有开启括号粘贴，没法安全地粘贴多行文字".into());
         }
-        if state == AgentState::Blocked || self.feeds.waiting(pane) {
+        // 程序自己说在等的也算，不管仲裁听的是谁：按错回车就是替用户答了。
+        let asking = rt.term.as_ref().is_some_and(|t| t.term.status_blocked());
+        if state == AgentState::Blocked || asking || self.feeds.waiting(pane) {
             return Err("agent 正在等你回答，先处理它".into());
         }
         Ok(state)

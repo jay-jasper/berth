@@ -28,6 +28,11 @@ pub enum Signal<'a> {
     /// 终端当前的 OSC 7501 状态（记录表空了为 None）。
     Osc7501(Option<&'a StatusRecord>),
     Osc9(&'a str),
+    /// 用户在 Feed 卡片上答了这次工具调用（允许或拒绝）。拒绝的不会再有 `PostToolUse`。
+    Answered {
+        tool: &'a str,
+        input: &'a Value,
+    },
     /// pane 的根进程退出了。
     Exited,
 }
@@ -66,6 +71,7 @@ pub struct AgentState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     Hook,
+    Answered,
     Osc7501,
     /// 程序不再说在跑、hook 却没有跟上（Esc 中断）。
     EscFallback,
@@ -79,6 +85,7 @@ impl Rule {
     pub fn code(self) -> &'static str {
         match self {
             Rule::Hook => "hook",
+            Rule::Answered => "answered",
             Rule::Osc7501 => "osc7501",
             Rule::EscFallback => "esc-fallback",
             Rule::HookSilent => "hook-silent",
@@ -92,6 +99,7 @@ impl Rule {
             Rule::Hook => {
                 "agent 的 hook 说的；hook 静默满 2 分钟之前它说了算，OSC 7501 只用来更新消息与进度"
             }
+            Rule::Answered => "用户在 Feed 卡片上答了，agent 接着往下走",
             Rule::Osc7501 => "程序用 OSC 7501 报的；最近没有说得更准的 hook",
             Rule::EscFallback => {
                 "OSC 7501 说不再在跑，3 秒内 hook 没有跟上（多半是按 Esc 中断了），按 OSC 7501"
@@ -117,7 +125,7 @@ pub struct Evidence {
 
 fn describe(record: Option<&StatusRecord>) -> String {
     let Some(r) = record else {
-        return "撤回了（clear）".into();
+        return "没有记录（撤回了，或提示符出来时丢掉了）".into();
     };
     let view = osc_view(record);
     let mut out = format!("state={}", format!("{:?}", view.state).to_lowercase());
@@ -415,7 +423,8 @@ impl AgentState {
                 let Some(view) = hook_view(agent, event, &v) else {
                     return false;
                 };
-                self.hook_at = Some(now);
+                // Codex 只有「一轮做完」的通知，没有开始与等批准的 hook：之后的状态只能听 OSC 7501 的，不能压着它。
+                self.hook_at = (agent != "codex").then_some(now);
                 self.esc_deadline = None;
                 if view.state == ProtoState::Blocked {
                     self.waiting.extend(call_of(&v));
@@ -471,6 +480,22 @@ impl AgentState {
                 let changed = self.decide(&view, StatusSource::Osc7501, decided, wall_ms);
                 self.osc = Some(view);
                 changed
+            }
+            Signal::Answered { tool, input } => {
+                let before = self.waiting.len();
+                self.waiting
+                    .retain(|(t, i)| t.as_str() != Some(tool) || i != input);
+                let last = before > 0 && self.waiting.is_empty();
+                if !last || self.state() != ProtoState::Blocked {
+                    return false;
+                }
+                self.hook_at = Some(now);
+                let working = View {
+                    state: ProtoState::Working,
+                    kind: AgentBlockedKind::Unspecified,
+                    msg: None,
+                };
+                self.decide(&working, StatusSource::Hook, (Rule::Answered, now), wall_ms)
             }
             Signal::Osc9(_) => {
                 self.heard[2] = Some(("通知".into(), now));
@@ -702,6 +727,49 @@ mod tests {
             Rule::EscFallback,
             "already idle: nothing new decided"
         );
+    }
+
+    /// Codex 的「一轮做完」之后，OSC 7501 说在跑、在等，马上就算（不等两分钟）。
+    #[test]
+    fn a_codex_notification_does_not_mute_its_own_reports() {
+        let mut a = AgentState::new();
+        let done = r#"{"type":"agent-turn-complete"}"#;
+        a.apply(hook("codex", "notify", done), at(0.0), 0);
+        assert_eq!(state(&a), S::Done as i32);
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Working, None))),
+            at(1.0),
+            0,
+        );
+        assert_eq!(state(&a), S::Working as i32);
+        let ask = rec(ProgramState::Blocked, Some(BlockedKind::Permission));
+        a.apply(Signal::Osc7501(Some(&ask)), at(2.0), 0);
+        assert_eq!(state(&a), S::Blocked as i32);
+    }
+
+    /// 在卡片上答了：拒绝的不会有 PostToolUse，也不再等它。还有别的在等就仍然在等。
+    #[test]
+    fn answering_the_cards_ends_the_wait() {
+        let call = |c: &str| format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{c}"}}}}"#);
+        let mut a = AgentState::new();
+        a.apply(hook("claude", "PermissionRequest", &call("a")), at(1.0), 0);
+        a.apply(hook("claude", "PermissionRequest", &call("b")), at(2.0), 0);
+        let mut answer = |c: &str, t: f64| {
+            let input = serde_json::json!({ "command": c });
+            let tool = "Bash";
+            a.apply(
+                Signal::Answered {
+                    tool,
+                    input: &input,
+                },
+                at(t),
+                0,
+            );
+            state(&a)
+        };
+        assert_eq!(answer("a", 3.0), S::Blocked as i32);
+        assert_eq!(answer("x", 4.0), S::Blocked as i32);
+        assert_eq!(answer("b", 5.0), S::Working as i32);
     }
 
     /// 并行的别的工具做完了不算答过；程序自己说又在跑了才算（用户答了「不」，那次调用不会有 PostToolUse）。

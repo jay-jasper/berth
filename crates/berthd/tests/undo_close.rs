@@ -395,3 +395,37 @@ fn an_ambiguous_name_is_refused() {
     }
     assert_eq!(undo(&mut c, &b).as_ref(), Some(&b));
 }
+
+/// 持有进程很久没有回音时就恢复：不当作已经退出，醒了照样能用；本来就开着的也一样。
+#[test]
+fn a_slow_holder_is_not_shown_as_exited_for_good() {
+    let p = paths("uce");
+    let mut child = spawn(&p);
+    let mut c = connect_retry(&p);
+    let (closed, a) = counting(&mut c);
+    let (open, b) = counting(&mut c);
+    let holders = [holder_of(a), holder_of(b)];
+    close(&mut c, &closed);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    drop(c);
+    for h in holders {
+        signal(h, "-STOP");
+    }
+    let child = spawn(&p);
+    let mut c = connect_retry(&p);
+    assert_eq!(undo(&mut c, "").as_ref(), Some(&closed));
+    std::thread::sleep(Duration::from_secs(5));
+    for h in holders {
+        signal(h, "-CONT");
+    }
+    let live = |s: &term_proto::msg::Snapshot| s.panes.iter().filter(|p| p.alive).count() == 2;
+    c.wait(Duration::from_secs(30), live).unwrap();
+    for id in [&closed, &open] {
+        let tick = max_tick(&c.capture(id, 0).unwrap()).unwrap_or(0);
+        wait_capture(&mut c, id, &format!("tick{}", tick + 5));
+    }
+    end(&mut c, &[closed, open], child);
+    wait_dead(a);
+    wait_dead(b);
+}

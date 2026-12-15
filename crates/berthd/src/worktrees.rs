@@ -1145,14 +1145,14 @@ impl Daemon {
         raw.split(':').next().unwrap_or_default().to_string()
     }
 
-    /// 这个 worktree 里还在跑 setup 的 pane：登记过的；或者（daemon 重启后登记丢了）元数据里记着的
-    /// 那个 pane 还在、还没退出。
     /// 是不是某个 worktree 正在跑的「准备」pane（daemon 重启过也认得）。
     pub(crate) fn is_setup_pane(&self, id: &str) -> bool {
         let mut all = self.state.worktrees();
         all.any(|w| self.setup_pane_of(w).is_some_and(|p| p == id))
     }
 
+    /// 这个 worktree 里还在跑 setup 的 pane：登记过的；或者（daemon 重启后登记丢了）元数据里记着的
+    /// 那个 pane 还在、还没退出。
     fn setup_pane_of(&self, w: &WorktreeState) -> Option<String> {
         if let Some((pane, _)) = self.wt.setup_panes.iter().find(|(_, v)| **v == w.id) {
             return Some(pane.clone());
