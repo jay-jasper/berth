@@ -714,3 +714,25 @@ print "\e]52;c;", encode_base64("clip $n", ''), "\e\\", "$n end\n";
     let leaked = |f: Result<Frame, _>| matches!(f, Ok(Frame::ClipboardWrite(_)));
     assert!(!w.frames.try_iter().any(leaked));
 }
+
+#[cfg(unix)]
+#[test]
+fn the_history_limit_comes_from_the_config_for_new_panes() {
+    let d = start_with_config("conf1", Some("[terminal]\nscrollback_mib = 0\n"));
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let lines = "i=0; while [ $i -lt 100 ]; do echo row $i; i=$((i+1)); done; echo done; cat";
+    let kept = |c: &mut Client, id: &str| {
+        wait_capture(c, id, "done");
+        c.capture(id, 1000).unwrap().contains("row 1\n")
+    };
+    let none = new_pane(&mut c, sh(lines));
+    assert!(!kept(&mut c, &none));
+    // 改了配置：新开的 pane 用新的，旧的不变。
+    let file = d.paths.data_dir.join("config.toml");
+    std::fs::write(&file, "[terminal]\nscrollback_mib = 1\n").unwrap();
+    let some = new_pane(&mut c, sh(lines));
+    assert!(kept(&mut c, &some) && !kept(&mut c, &none));
+    // daemon 不写这个文件。
+    let now = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(now, "[terminal]\nscrollback_mib = 1\n");
+}

@@ -14,6 +14,7 @@ term-proto = { path = "../term-proto" }
 berth-pty = { path = "../berth-pty" }
 interprocess.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process"] }

@@ -590,3 +590,22 @@ fn links_under_the_mouse_are_underlined() {
     // 基线 12，线粗 1：画在 y 13。
     assert_eq!((f.pixel(3, 13), f.pixel(11, 13)), (t.bg, t.ansi[1]));
 }
+
+#[test]
+fn the_font_size_can_change_and_a_bad_font_changes_nothing() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let family = vec!["Test Mono".to_string()];
+    let before = r.cell();
+    r.set_font(&family, 32.0).unwrap();
+    assert_eq!(
+        (r.cell().width, r.cell().height),
+        (before.width * 2, before.height * 2)
+    );
+    assert!(r.set_font(&["nope".to_string()], 16.0).is_err());
+    assert_eq!(r.cell().width, before.width * 2);
+    // 换回来之后照常画（图集里旧字号的字形没有留下）。
+    r.set_font(&family, 16.0).unwrap();
+    let f = draw(&gpu, &mut r, b"\x1b[31mA", 2, 1, (16, 16));
+    assert_eq!(f.pixel(1, 2), Theme::default().ansi[1]);
+}

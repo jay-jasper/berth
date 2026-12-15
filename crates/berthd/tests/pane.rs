@@ -8,6 +8,8 @@ use berthd::ids::new_pane_id;
 use berthd::pane::{PaneEvent, PaneIo, PaneSpawn, PaneTerm, build_env, spawn};
 use berthd::paths::Paths;
 
+const SCROLLBACK: usize = 1 << 20;
+
 fn paths(name: &str) -> Paths {
     // 短路径：macOS 的 Unix socket 路径上限 104 字节。
     let base = std::env::temp_dir().join(format!("bd{}{name}", std::process::id()));
@@ -71,7 +73,7 @@ fn connect(p: &Paths, id: &str) -> Live {
         },
     )
     .unwrap();
-    let term = PaneTerm::new_resumed(&info);
+    let term = PaneTerm::new_resumed(&info, SCROLLBACK);
     Live { info, io, rx, term }
 }
 
@@ -215,11 +217,11 @@ fn info_with_history(history_end: u64) -> HolderInfo {
 #[test]
 fn new_pane_answers_queries_from_before_the_first_connect() {
     // 新建的 pane：连上之前 shell 发的查询没有任何终端应答过，要应答。
-    let mut fresh = PaneTerm::new_fresh(&info_with_history(3));
+    let mut fresh = PaneTerm::new_fresh(&info_with_history(3), SCROLLBACK);
     let (replies, _) = fresh.feed(0, b"\x1b[c");
     assert!(!replies.is_empty());
     // 恢复的 pane：历史里的查询当初已经应答过，不再应答。
-    let mut resumed = PaneTerm::new_resumed(&info_with_history(3));
+    let mut resumed = PaneTerm::new_resumed(&info_with_history(3), SCROLLBACK);
     let (replies, _) = resumed.feed(0, b"\x1b[c");
     assert!(replies.is_empty());
 }

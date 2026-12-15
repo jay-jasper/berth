@@ -168,6 +168,8 @@ pub enum Event {
     },
     WindowClosed(WindowId),
     WindowFocused(WindowId),
+    /// 主题换了（`set_theme` 之后）：重新订阅，daemon 才知道程序查询颜色时该答什么。
+    ThemeChanged,
     /// 窗口失去焦点（画布失焦、切到别的应用）：它选中的 pane 不再算「正在看」。
     WindowBlurred(WindowId),
     /// 用户点了系统通知（id 为 `Effect::Notice` 的 id）。
@@ -388,6 +390,9 @@ pub struct AppModel {
     texts: VecDeque<(TextFetch, WindowId, bool)>,
     /// 选完就写主选区（Linux 的惯例）。
     primary: bool,
+    /// 选完就复制到剪贴板（用户的设置）。
+    copy_on_select: bool,
+    word_chars: String,
     program_clipboard: ProgramClipboard,
     next_toast: u64,
     /// 弹过、还没撤的通知（收件箱条目 id）。
@@ -486,6 +491,8 @@ impl AppModel {
             theme: None,
             texts: VecDeque::new(),
             primary: false,
+            copy_on_select: false,
+            word_chars: crate::selection::WORD_CHARS.into(),
             program_clipboard: ProgramClipboard::default(),
             next_toast: 0,
             noticed: Default::default(),
@@ -722,6 +729,14 @@ impl AppModel {
         !self.scrolled(w) && self.mirror(w).is_some_and(|m| m.mouse() > 0)
     }
 
+    pub fn set_copy_on_select(&mut self, on: bool) {
+        self.copy_on_select = on;
+    }
+
+    pub fn set_word_chars(&mut self, chars: &str) {
+        self.word_chars = chars.into();
+    }
+
     pub fn has_selection(&self, w: WindowId) -> bool {
         self.windows
             .get(&w)
@@ -804,7 +819,14 @@ impl AppModel {
                     2 => Unit::Word,
                     _ => Unit::Line,
                 };
-                let s = Selection::start(&lines, row, cell, edge, unit, block, epoch);
+                let s = Selection::start(
+                    &lines,
+                    &self.word_chars,
+                    (row, cell, edge),
+                    unit,
+                    block,
+                    epoch,
+                );
                 win.selection = Some(s);
             }
             Pointer::Drag => {
@@ -817,7 +839,7 @@ impl AppModel {
                         _ => u16::MAX,
                     };
                     let cols = m.grid().map_or(0, |g| g.cols);
-                    s.drag(&lines, row, cell, edge.min(cols));
+                    s.drag(&lines, &self.word_chars, row, cell, edge.min(cols));
                 }
             }
             Pointer::Release => {
@@ -830,8 +852,13 @@ impl AppModel {
         if before != after {
             fx.push(Effect::RedrawCanvas(w));
         }
-        if what == Pointer::Release && self.primary && after.is_some() {
-            self.copy(w, true, fx);
+        if what == Pointer::Release && after.is_some() {
+            if self.primary {
+                self.copy(w, true, fx);
+            }
+            if self.copy_on_select {
+                self.copy(w, false, fx);
+            }
         }
     }
 
@@ -1256,6 +1283,12 @@ impl AppModel {
                     for w in viewers {
                         self.resize_if_owner(w, &mut fx);
                     }
+                }
+            }
+            Event::ThemeChanged => {
+                let panes: Vec<String> = self.mirrors.keys().cloned().collect();
+                for pane in panes {
+                    self.subscribe(&pane, &mut fx);
                 }
             }
             Event::WindowFocused(window) => {

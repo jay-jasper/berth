@@ -1,0 +1,302 @@
+//! 用户的配置文件（S5a 规格 6.8）：窗口与 daemon 各取自己要的。**只读，从不写它。**
+//!
+//! 一项写错了只丢那一项，别的照用；每个问题给一句说明，不带文件里的内容。
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// 最多读这么多：它该是几十行的文件。
+const MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProgramWrite {
+    #[default]
+    Allow,
+    Ask,
+    Deny,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    /// 依次尝试；空 = 平台默认。
+    pub font_family: Vec<String>,
+    pub font_size: f32,
+    /// 颜色都是 `0xRRGGBB`；None = 内置主题的。
+    pub foreground: Option<u32>,
+    pub background: Option<u32>,
+    pub cursor: Option<u32>,
+    pub selection: Option<u32>,
+    /// 0–15 号色，从 0 号起的若干个。
+    pub palette: Vec<u32>,
+    /// 每个 pane 的历史最多多少 MiB；0 = 不留。
+    pub scrollback_mib: usize,
+    pub image_files: bool,
+    /// 双击选词时，除了字母数字还算词的一部分的字符。
+    pub word_chars: String,
+    pub program_write: ProgramWrite,
+    pub copy_on_select: bool,
+}
+
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
+pub const DEFAULT_WORD_CHARS: &str = "-_./~:@%+=";
+const MAX_SCROLLBACK_MIB: i64 = 1024;
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            font_family: Vec::new(),
+            font_size: DEFAULT_FONT_SIZE,
+            foreground: None,
+            background: None,
+            cursor: None,
+            selection: None,
+            palette: Vec::new(),
+            scrollback_mib: 16,
+            image_files: false,
+            word_chars: DEFAULT_WORD_CHARS.into(),
+            program_write: ProgramWrite::default(),
+            copy_on_select: false,
+        }
+    }
+}
+
+/// 配置文件在哪：`BERTH_CONFIG`（测试用），否则 `$XDG_CONFIG_HOME/berth/config.toml`（缺省 `~/.config`），
+/// Windows 是 `%APPDATA%\berth\config.toml`。一个都定不下来时是 None。
+pub fn default_path() -> Option<PathBuf> {
+    let dir = |name: &str| {
+        std::env::var_os(name)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if let Some(file) = dir("BERTH_CONFIG") {
+        return Some(file);
+    }
+    let base = if cfg!(windows) {
+        dir("APPDATA")?
+    } else {
+        dir("XDG_CONFIG_HOME").or_else(|| Some(dir("HOME")?.join(".config")))?
+    };
+    Some(base.join("berth").join("config.toml"))
+}
+
+/// 读配置。文件不存在就是默认值、没有警告。
+pub fn load(path: &Path) -> (Config, Vec<String>) {
+    match read(path) {
+        Ok(Some(text)) => parse(&text),
+        Ok(None) => Default::default(),
+        Err(why) => (Config::default(), vec![why]),
+    }
+}
+
+fn read(path: &Path) -> Result<Option<String>, String> {
+    // 先看是不是普通文件：打开一个管道会一直等着。
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("读不了配置文件：{e}")),
+        Ok(m) if !m.is_file() => return Err("配置文件不是普通文件".into()),
+        Ok(m) if m.len() > MAX_BYTES => return Err("配置文件超过 1 MiB".into()),
+        Ok(_) => {}
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_BYTES).read_to_end(&mut bytes))
+        .map_err(|e| format!("读不了配置文件：{e}"))?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| "配置文件不是 UTF-8".into())
+}
+
+pub fn parse(text: &str) -> (Config, Vec<String>) {
+    let mut c = Config::default();
+    let table: toml::Table = match text.parse() {
+        Ok(t) => t,
+        Err(e) => {
+            // 只给行号：错误的原文里带着文件内容。
+            let line = e
+                .span()
+                .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
+            let at = line.map_or(String::new(), |n| format!("第 {n} 行"));
+            return (c, vec![format!("配置文件{at}有语法错误，全部用默认值")]);
+        }
+    };
+    let mut warnings = Vec::new();
+    for (section, value) in &table {
+        let Some(items) = value.as_table() else {
+            warnings.push(format!("不认识 {section}"));
+            continue;
+        };
+        for (key, v) in items {
+            let name = format!("{section}.{key}");
+            if let Err(why) = set(&mut c, &name, v) {
+                warnings.push(match why {
+                    "" => format!("不认识 {name}"),
+                    why => format!("{name}：{why}"),
+                });
+            }
+        }
+    }
+    (c, warnings)
+}
+
+/// 设一项。`Err("")`：没有这一项。
+fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> {
+    const COLOR: &str = "要写成 \"#rrggbb\"";
+    const SWITCH: &str = "要 true 或 false";
+    let color = || color(v).ok_or(COLOR);
+    match name {
+        "font.family" => {
+            let names: Option<Vec<String>> = match v {
+                toml::Value::String(s) => Some(vec![s.clone()]),
+                toml::Value::Array(a) => a.iter().map(|s| Some(s.as_str()?.into())).collect(),
+                _ => None,
+            };
+            c.font_family = names.ok_or("要字体名，或者一串字体名")?;
+        }
+        "font.size" => {
+            let size = v.as_float().or_else(|| Some(v.as_integer()? as f64));
+            c.font_size = size
+                .map(|s| s as f32)
+                .filter(|s| FONT_SIZES.contains(s))
+                .ok_or("要 6 到 72 之间的数")?;
+        }
+        "colors.foreground" => c.foreground = Some(color()?),
+        "colors.background" => c.background = Some(color()?),
+        "colors.cursor" => c.cursor = Some(color()?),
+        "colors.selection" => c.selection = Some(color()?),
+        "colors.palette" => {
+            let list = v.as_array().filter(|a| a.len() <= 16);
+            let colors: Option<Vec<u32>> = list.and_then(|a| a.iter().map(self::color).collect());
+            c.palette = colors.ok_or("要最多 16 个 \"#rrggbb\"")?;
+        }
+        "terminal.scrollback_mib" => {
+            let mib = v
+                .as_integer()
+                .filter(|n| (0..=MAX_SCROLLBACK_MIB).contains(n));
+            c.scrollback_mib = mib.ok_or("要 0 到 1024 之间的整数")? as usize;
+        }
+        "terminal.image_files" => c.image_files = v.as_bool().ok_or(SWITCH)?,
+        "terminal.word_chars" => {
+            c.word_chars = v.as_str().ok_or("要一串字符")?.to_string();
+        }
+        "clipboard.program_write" => {
+            c.program_write = match v.as_str() {
+                Some("allow") => ProgramWrite::Allow,
+                Some("ask") => ProgramWrite::Ask,
+                Some("deny") => ProgramWrite::Deny,
+                _ => return Err("要 \"allow\"、\"ask\" 或 \"deny\""),
+            };
+        }
+        "clipboard.copy_on_select" => c.copy_on_select = v.as_bool().ok_or(SWITCH)?,
+        _ => return Err(""),
+    }
+    Ok(())
+}
+
+/// `"#rrggbb"` 或者整数 `0xRRGGBB`。
+fn color(v: &toml::Value) -> Option<u32> {
+    match v {
+        toml::Value::Integer(n) => u32::try_from(*n).ok().filter(|n| *n <= 0xFF_FF_FF),
+        toml::Value::String(s) => {
+            let hex = s.strip_prefix('#')?;
+            let six = hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+            six.then(|| u32::from_str_radix(hex, 16).ok())?
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_is_read() {
+        let (c, w) = parse(
+            r##"
+            [font]
+            family = ["A", "B"]
+            size = 12
+            [colors]
+            foreground = "#D0d0d0"
+            background = 0x1c1c1c
+            cursor = "#ffffff"
+            selection = "#3a5a8a"
+            palette = ["#000000", 0xff0000]
+            [terminal]
+            scrollback_mib = 0
+            image_files = true
+            word_chars = "-_"
+            [clipboard]
+            program_write = "ask"
+            copy_on_select = true
+            "##,
+        );
+        assert_eq!(w, Vec::<String>::new());
+        assert_eq!(
+            c,
+            Config {
+                font_family: vec!["A".into(), "B".into()],
+                font_size: 12.0,
+                foreground: Some(0xD0D0D0),
+                background: Some(0x1C1C1C),
+                cursor: Some(0xFFFFFF),
+                selection: Some(0x3A5A8A),
+                palette: vec![0, 0xFF0000],
+                scrollback_mib: 0,
+                image_files: true,
+                word_chars: "-_".into(),
+                program_write: ProgramWrite::Ask,
+                copy_on_select: true,
+            }
+        );
+        assert_eq!(parse("").0, Config::default());
+        assert_eq!(parse("[font]\nfamily = 'One'").0.font_family, ["One"]);
+    }
+
+    #[test]
+    fn a_bad_setting_costs_only_itself() {
+        let (c, w) = parse(
+            "[font]\nsize = 500\nfamily = [1]\n[colors]\ncursor = 'red'\npalette = ['#00']\n\
+             selection = 0x1000000\n[terminal]\nscrollback_mib = -1\nimage_files = 'yes'\n\
+             word_chars = 3\nnope = 1\n[clipboard]\nprogram_write = 'always'\ncopy_on_select = true\n\
+             [other]\nx = 1\n",
+        );
+        assert_eq!(w.len(), 11, "{w:?}");
+        assert!(w.contains(&"font.size：要 6 到 72 之间的数".to_string()));
+        assert!(w.contains(&"不认识 terminal.nope".to_string()));
+        assert!(c.copy_on_select);
+        let same = Config {
+            copy_on_select: false,
+            ..c
+        };
+        assert_eq!(same, Config::default());
+        for bad in ["size = nan", "size = inf", "size = 5.9"] {
+            assert_eq!(parse(&format!("[font]\n{bad}")).1.len(), 1, "{bad}");
+        }
+        assert_eq!(parse("font = 3").1, ["不认识 font"]);
+    }
+
+    #[test]
+    fn a_syntax_error_names_the_line_and_leaks_nothing() {
+        let (c, w) = parse("[font]\nsize = 12\nsecret token here\n");
+        assert_eq!(c, Config::default());
+        assert_eq!(w, ["配置文件第 3 行有语法错误，全部用默认值"]);
+    }
+
+    #[test]
+    fn odd_files_are_refused_and_a_missing_one_is_fine() {
+        let dir = std::env::temp_dir().join(format!("berth-conf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        assert_eq!(load(&file), Default::default());
+        assert_eq!(load(&dir).1, ["配置文件不是普通文件"]);
+        std::fs::write(&file, [0xFF, 0xFE]).unwrap();
+        assert_eq!(load(&file).1, ["配置文件不是 UTF-8"]);
+        std::fs::write(&file, vec![b'#'; MAX_BYTES as usize + 1]).unwrap();
+        assert_eq!(load(&file).1, ["配置文件超过 1 MiB"]);
+        std::fs::write(&file, "[font]\nsize = 20").unwrap();
+        assert_eq!((load(&file).0.font_size, load(&file).1.len()), (20.0, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

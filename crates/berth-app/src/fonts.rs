@@ -29,3 +29,14 @@ pub fn platform_fonts() -> Result<(Box<dyn FontBackend>, Vec<String>), FontError
         families(DEFAULT_FAMILIES),
     ))
 }
+
+/// 平台的默认字体，依次尝试。
+pub fn default_families() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    use berth_font_coretext::DEFAULT_FAMILIES;
+    #[cfg(target_os = "windows")]
+    use berth_font_directwrite::DEFAULT_FAMILIES;
+    #[cfg(target_os = "linux")]
+    use berth_font_fontconfig::DEFAULT_FAMILIES;
+    families(DEFAULT_FAMILIES)
+}

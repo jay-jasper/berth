@@ -27,6 +27,8 @@ pub struct ServeOptions {
     pub ring_cap: usize,
     /// 持有进程程序的来源；None 时用 `holder_exe::source()`。
     pub holder_src: Option<PathBuf>,
+    /// 用户的配置文件；None = 不读（测试）。
+    pub config: Option<PathBuf>,
 }
 
 impl Default for ServeOptions {
@@ -34,6 +36,7 @@ impl Default for ServeOptions {
         ServeOptions {
             ring_cap: 4096,
             holder_src: None,
+            config: None,
         }
     }
 }
@@ -120,7 +123,9 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         image_conns: Default::default(),
         wires: HashMap::new(),
         cell: (0, 0),
-        image_files: std::env::var_os(crate::images::FILES_ENV).is_some_and(|v| v == "1"),
+        image_files: false,
+        config_path: opts.config,
+        config: Default::default(),
         slow: std::cell::RefCell::new(Vec::new()),
         peer_pids: HashMap::new(),
         integration,
@@ -145,6 +150,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     // 重连持有进程会阻塞（并行，但每个最多等 2 秒）：放到阻塞线程里做。
     let daemon = tokio::task::spawn_blocking(move || {
         let mut daemon = daemon;
+        daemon.read_config();
         daemon.restore(records);
         // 仓库与 worktree（S3c）：读元数据，扫描记住的仓库。
         daemon.wt_init();

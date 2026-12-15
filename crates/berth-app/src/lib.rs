@@ -10,6 +10,7 @@ pub mod input;
 pub mod message;
 pub mod notice;
 pub mod review;
+pub mod settings;
 pub mod sidebar;
 pub mod smoke;
 pub mod worktree;

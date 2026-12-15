@@ -22,7 +22,11 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match runtime.block_on(serve(Paths::from_env(), ServeOptions::default())) {
+    let options = ServeOptions {
+        config: berth_client::config::default_path(),
+        ..ServeOptions::default()
+    };
+    match runtime.block_on(serve(Paths::from_env(), options)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(DaemonError::AlreadyRunning) => {
             eprintln!("berthd 已在运行");

@@ -255,7 +255,8 @@ pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> Sma
 图片命令由 pane 里的程序发来，全都不可信。落地在 `berthd/src/images.rs` 与 `term-core/src/graphics/`（S4c）：
 
 - **读文件默认关**（`t=f` / `t=t`；负责人 2026-12-15 定）：它让程序——包括沙箱里的 agent——能叫 daemon 去读用户读得到的
-  文件并显示出来。关着时答的和读不到一样。`berthd` 的环境变量 `BERTH_IMAGE_FILES=1` 打开；设置界面在 S5。
+  文件并显示出来。关着时答的和读不到一样。配置文件的 `terminal.image_files`（或 `berthd` 的环境变量
+  `BERTH_IMAGE_FILES=1`）打开，见 [06](06-shell-nsh.md) 末尾。
 - 打开时只读普通文件：要绝对路径；先跟完符号链接再判断；拒绝 `/proc`、`/sys`、`/dev`（`/dev/shm` 除外）；打开前后各核对一次
   是不是普通文件，打开时不跟链接、不阻塞。判断位置、读、删都相对同一个打开着的目录：中途把路径上的一级换成符号链接也指不到
   别处。临时文件读完只有在系统临时目录下、文件名里含 `tty-graphics-protocol` 才删。

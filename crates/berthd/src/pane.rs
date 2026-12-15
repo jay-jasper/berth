@@ -295,9 +295,9 @@ pub struct PaneTerm {
 }
 
 impl PaneTerm {
-    fn with_gate(info: &HolderInfo, history_end: u64) -> PaneTerm {
+    fn with_gate(info: &HolderInfo, history_end: u64, scrollback: usize) -> PaneTerm {
         PaneTerm {
-            term: Terminal::new(info.cols.max(1), info.rows.max(1)),
+            term: Terminal::with_scrollback(info.cols.max(1), info.rows.max(1), scrollback),
             gate: ReplyGate::new(history_end),
             images: None,
             cell: (0, 0),
@@ -305,13 +305,14 @@ impl PaneTerm {
     }
 
     /// 刚由 daemon 拉起的 pane：连上之前 shell 发出的查询从没有终端应答过，全部照常应答。
-    pub fn new_fresh(info: &HolderInfo) -> PaneTerm {
-        PaneTerm::with_gate(info, 0)
+    /// `scrollback`：滚动历史最多多少字节。
+    pub fn new_fresh(info: &HolderInfo, scrollback: usize) -> PaneTerm {
+        PaneTerm::with_gate(info, 0, scrollback)
     }
 
     /// 重连已有的 pane（daemon 重启）：历史里的查询当初已经应答过，重放时不再应答。
-    pub fn new_resumed(info: &HolderInfo) -> PaneTerm {
-        PaneTerm::with_gate(info, info.history_end)
+    pub fn new_resumed(info: &HolderInfo, scrollback: usize) -> PaneTerm {
+        PaneTerm::with_gate(info, info.history_end, scrollback)
     }
 
     /// 返回要写回 PTY 的应答与终端事件。

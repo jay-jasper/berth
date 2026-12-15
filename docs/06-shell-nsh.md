@@ -208,3 +208,33 @@ nsh 的 `Window` 支持主窗口加应用自己的窗口（normal、dialog、pan
 | 9 | nsh Input 在新版微软拼音、搜狗、日文 IME 下的组合输入与候选窗；不通过则验证 RichEdit 子 HWND 退路 | Windows |
 
 任何一项必须改 nsh 才能做到，就记成 fork 补丁或上游 PR，计入第 4.1 节的触发条件。验收清单见 [12](12-roadmap.md)。
+
+## 配置文件（S5a 计划 4，`berth-client/src/config.rs`）
+
+`$XDG_CONFIG_HOME/berth/config.toml`（缺省 `~/.config/berth/`；Windows `%APPDATA%\berth\`）。没有这个文件就全用默认值；**Berth 只读它，
+从不写**。一项写错了只丢那一项，侧栏状态行说明是哪一项；语法错误给行号、全部用默认值。
+
+```toml
+[font]
+family = ["Menlo"]      # 依次尝试，排在平台默认字体前面
+size = 14.0             # 6–72
+
+[colors]                # "#rrggbb" 或 0xRRGGBB；不写就是内置主题的
+foreground = "#d8d8d8"
+background = "#1e1e1e"
+cursor = "#e0a030"
+selection = "#3a5a8a"
+palette = []            # 0 号色起，最多 16 个
+
+[terminal]
+scrollback_mib = 16     # 每个 pane，0–1024；0 = 不留历史
+image_files = false     # 让程序用文件路径传图片（docs/02 第 6.1 节）
+word_chars = "-_./~:@%+="  # 双击选词时除字母数字外还算词的字符
+
+[clipboard]
+program_write = "allow" # 程序写剪贴板（OSC 52）：allow | ask | deny
+copy_on_select = false
+```
+
+什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
+`image_files`）对之后新建的 pane。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。
