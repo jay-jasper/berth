@@ -33,8 +33,16 @@ impl Store {
                  holder TEXT NOT NULL,
                  argv TEXT NOT NULL,
                  cwd TEXT NOT NULL,
+                 created_unix_ms INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS closed_panes (
+                 id TEXT PRIMARY KEY,
+                 holder TEXT NOT NULL,
+                 argv TEXT NOT NULL,
+                 cwd TEXT NOT NULL,
                  created_unix_ms INTEGER NOT NULL,
-                 closed_until_ms INTEGER NOT NULL DEFAULT 0
+                 until_ms INTEGER NOT NULL,
+                 seq INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS worktrees (
@@ -56,15 +64,6 @@ impl Store {
         if !has_no_setup {
             conn.execute_batch(
                 "ALTER TABLE worktrees ADD COLUMN no_setup INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
-        // 早先建的 panes 表没有 closed_until_ms 列（S5d）。旧版本不读它：关掉的会重新出现，不会丢。
-        let has_closed = conn
-            .prepare("SELECT 1 FROM pragma_table_info('panes') WHERE name = 'closed_until_ms'")?
-            .exists([])?;
-        if !has_closed {
-            conn.execute_batch(
-                "ALTER TABLE panes ADD COLUMN closed_until_ms INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
         let version: Option<String> = conn
@@ -102,8 +101,7 @@ impl Store {
                      VALUES (?1, ?2, ?3, ?4, ?5)
                      ON CONFLICT(id) DO UPDATE SET
                        holder = excluded.holder, argv = excluded.argv,
-                       cwd = excluded.cwd, created_unix_ms = excluded.created_unix_ms,
-                       closed_until_ms = 0",
+                       cwd = excluded.cwd, created_unix_ms = excluded.created_unix_ms",
                     params![
                         d.id,
                         d.holder,
@@ -112,25 +110,48 @@ impl Store {
                         d.created_unix_ms as i64
                     ],
                 )?;
+                self.conn
+                    .execute("DELETE FROM closed_panes WHERE id = ?1", params![d.id])?;
             }
+            // 关掉、等着恢复的挪到另一张表（S5d）：旧版本看不到它，当作没记录过的持有进程收养回来；
+            // 之后再升级，两张表里都有的以 `panes` 为准，不会按老的到期时刻结束用户正在用的。
             Persist::Close(id, until_ms) => {
-                self.conn.execute(
-                    "UPDATE panes SET closed_until_ms = ?2 WHERE id = ?1",
+                let tx = self.conn.transaction()?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO closed_panes
+                     SELECT id, holder, argv, cwd, created_unix_ms, ?2,
+                            (SELECT COALESCE(MAX(seq), 0) + 1 FROM closed_panes)
+                     FROM panes WHERE id = ?1",
                     params![id, i64::try_from(*until_ms).unwrap_or(i64::MAX)],
+                )?;
+                tx.execute("DELETE FROM panes WHERE id = ?1", params![id])?;
+                tx.commit()?;
+            }
+            Persist::CloseNow(id) => {
+                self.conn.execute(
+                    "UPDATE closed_panes SET until_ms = 1 WHERE id = ?1",
+                    params![id],
                 )?;
             }
             Persist::Delete(id) => {
                 self.conn
                     .execute("DELETE FROM panes WHERE id = ?1", params![id])?;
+                self.conn
+                    .execute("DELETE FROM closed_panes WHERE id = ?1", params![id])?;
             }
         }
         Ok(())
     }
 
+    /// 开着的按创建的先后，然后是关掉、等着恢复的，按关掉的先后。
     pub fn load(&self) -> Result<Vec<DurablePane>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, holder, argv, cwd, created_unix_ms, closed_until_ms FROM panes
-             ORDER BY created_unix_ms, id",
+            "SELECT id, holder, argv, cwd, created_unix_ms, 0, 0 AS closed, created_unix_ms AS ord
+             FROM panes
+             UNION ALL
+             SELECT id, holder, argv, cwd, created_unix_ms, until_ms, 1, seq
+             FROM closed_panes WHERE id NOT IN (SELECT id FROM panes)
+             ORDER BY closed, ord, id",
         )?;
         let rows = stmt.query_map([], |r| {
             let argv: String = r.get(2)?;

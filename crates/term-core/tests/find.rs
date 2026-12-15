@@ -166,3 +166,17 @@ fn trailing_blanks_are_not_content() {
     assert!(all(&t, " ", false).is_empty());
     assert!(Needle::new(&"a".repeat(257), false).is_none());
 }
+
+/// 变窄切掉了一截之后：留下的仍然连着，屏幕上和历史里找到的一样。
+#[test]
+fn narrowing_leaves_no_gap() {
+    let mut t = term(10, 4, "abcdefghijKLMNO");
+    for cols in [5, 12] {
+        t.resize(cols, 4);
+        assert_eq!(all(&t, "abcdeKLMNO", false).len(), 1, "on screen at {cols}");
+    }
+    t.resize(5, 4);
+    t.feed(b"\x1b[4;1H\r\n1\r\n2\r\n3\r\n4", &mut Vec::new());
+    assert!(t.history_range().end >= 2);
+    assert_eq!(all(&t, "abcdeKLMNO", false).len(), 1, "in history");
+}

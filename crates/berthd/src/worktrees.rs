@@ -599,6 +599,8 @@ impl Daemon {
         let updates: Vec<(String, String)> = self
             .state
             .panes()
+            // 关掉、等着恢复的也要知道归谁：删 worktree 时一起结束。
+            .chain(self.closed.values().map(|c| &c.rec))
             .filter(|p| p.worktree.is_empty() || self.state.worktree(&p.worktree).is_none())
             .filter_map(|p| {
                 let want = owner_of(Path::new(&p.cwd), self.state.worktrees())
@@ -1145,6 +1147,12 @@ impl Daemon {
 
     /// 这个 worktree 里还在跑 setup 的 pane：登记过的；或者（daemon 重启后登记丢了）元数据里记着的
     /// 那个 pane 还在、还没退出。
+    /// 是不是某个 worktree 正在跑的「准备」pane（daemon 重启过也认得）。
+    pub(crate) fn is_setup_pane(&self, id: &str) -> bool {
+        let mut all = self.state.worktrees();
+        all.any(|w| self.setup_pane_of(w).is_some_and(|p| p == id))
+    }
+
     fn setup_pane_of(&self, w: &WorktreeState) -> Option<String> {
         if let Some((pane, _)) = self.wt.setup_panes.iter().find(|(_, v)| **v == w.id) {
             return Some(pane.clone());

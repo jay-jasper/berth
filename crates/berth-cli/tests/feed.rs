@@ -78,7 +78,9 @@ fn hook_pane(
 fn wait_done(dir: &Path, secs: u64) -> (String, String) {
     let deadline = Instant::now() + Duration::from_secs(secs);
     loop {
-        if let Ok(rc) = std::fs::read_to_string(dir.join("rc")) {
+        // 文件先建出来、后写进去：空的是还没写完。
+        let rc = std::fs::read_to_string(dir.join("rc"));
+        if let Some(rc) = rc.ok().filter(|rc| !rc.is_empty()) {
             let out = std::fs::read_to_string(dir.join("out")).unwrap_or_default();
             return (rc.trim().to_string(), out);
         }

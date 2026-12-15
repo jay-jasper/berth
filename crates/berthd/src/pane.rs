@@ -257,6 +257,26 @@ impl PaneIo {
         Ok((info, PaneIo { tx, closed }))
     }
 
+    /// 持有进程确实不在了：socket 没有人听。超时、握手失败都不算（它可能只是一时没有回音）。
+    pub fn holder_gone(socket: &str) -> bool {
+        #[cfg(unix)]
+        {
+            use std::io::ErrorKind::{ConnectionRefused, NotFound};
+            std::os::unix::net::UnixStream::connect(socket)
+                .is_err_and(|e| matches!(e.kind(), NotFound | ConnectionRefused))
+        }
+        #[cfg(windows)]
+        {
+            // 打开命名管道会占掉一个实例；只问它在不在。
+            use std::io::ErrorKind::NotFound;
+            let pipe = match socket.starts_with(r"\\.\pipe\") {
+                true => socket.to_string(),
+                false => format!(r"\\.\pipe\{socket}"),
+            };
+            std::fs::metadata(pipe).is_err_and(|e| e.kind() == NotFound)
+        }
+    }
+
     pub fn write(&self, bytes: Vec<u8>) {
         if !bytes.is_empty() {
             let _ = self.tx.send(WriteOp::Input(bytes));

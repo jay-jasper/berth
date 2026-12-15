@@ -229,3 +229,169 @@ fn a_crash_neither_leaks_nor_loses_closed_panes() {
         wait_dead(pid);
     }
 }
+
+/// 给持有进程发信号：它是 pane 根进程的父进程。
+fn holder_of(pid: u32) -> u32 {
+    let out = Proc::new("/bin/ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+}
+
+fn signal(pid: u32, name: &str) {
+    let ok = Proc::new("/bin/kill")
+        .args([name, &pid.to_string()])
+        .status();
+    assert!(ok.unwrap().success());
+}
+
+/// 和持有进程的连接断了、正在重连的时候到期：不能当作已经没了，进程一定要结束（终审 1）。
+#[test]
+fn closing_while_the_connection_is_down_still_ends_the_process() {
+    let d = start_with_config("uc8", Some(ONE_SEC));
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    for round in 0..4 {
+        let (id, pid) = counting(&mut c);
+        let socket = d.paths.holder_socket(&id).unwrap();
+        close(&mut c, &id);
+        // 一直有别的客户端来接管，直到过了期限。
+        let until = Instant::now() + Duration::from_millis(1300 + round * 100);
+        while Instant::now() < until {
+            let _ = berth_pty::client::PtyHolder::connect(&socket, 0);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        wait_dead(pid);
+    }
+}
+
+/// 重启时持有进程一时没有回音：没到期的还能恢复，到期的等它醒了再结束。
+#[test]
+fn a_holder_that_answers_late_is_neither_lost_nor_leaked() {
+    for (name, secs) in [("uc9", 60), ("uca", 1)] {
+        let p = paths(name);
+        std::fs::create_dir_all(&p.data_dir).unwrap();
+        let config = format!("[pane]\nundo_close_secs = {secs}\n");
+        std::fs::write(p.data_dir.join("config.toml"), config).unwrap();
+        let mut child = spawn(&p);
+        let mut c = connect_retry(&p);
+        let (id, pid) = counting(&mut c);
+        let holder = holder_of(pid);
+        close(&mut c, &id);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        drop(c);
+        signal(holder, "-STOP");
+        let child = spawn(&p);
+        let mut c = connect_retry(&p);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(alive(pid));
+        signal(holder, "-CONT");
+        if secs == 60 {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            std::thread::sleep(Duration::from_secs(3));
+            assert_eq!(undo(&mut c, "").as_ref(), Some(&id));
+            while !c.capture(&id, 0).is_ok_and(|t| t.contains("tick")) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        end(&mut c, &[id], child);
+        wait_dead(pid);
+    }
+}
+
+/// 刚新建、还没连上就关掉。
+#[test]
+fn closing_a_pane_that_is_still_starting_ends_it() {
+    let d = start_in_process("ucb");
+    let mut watcher = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    for _ in 0..25 {
+        let paths = d.paths.clone();
+        let marker = format!("{}", 100_000 + std::process::id());
+        let script = format!("exec sleep {marker}");
+        let opening = std::thread::spawn(move || {
+            let mut c = Client::connect(&paths, ClientKind::Cli).unwrap();
+            c.command(Command::NewPane(term_proto::msg::NewPane {
+                argv: sh(&script),
+                cols: 80,
+                rows: 24,
+                ..Default::default()
+            }))
+        });
+        watcher
+            .wait(Duration::from_secs(10), |s| !s.panes.is_empty())
+            .unwrap();
+        let id = watcher.snapshot().panes[0].id.clone();
+        close(&mut watcher, &id);
+        let _ = opening.join().unwrap();
+        while undo(&mut watcher, "").is_some() {
+            let _ = watcher.command(Command::ClosePane(ClosePane {
+                pane: id.clone(),
+                grace_ms: 100,
+                undo: false,
+            }));
+        }
+        watcher
+            .wait(Duration::from_secs(10), |s| s.panes.is_empty())
+            .unwrap();
+        let left = Proc::new("/usr/bin/pgrep")
+            .args(["-f", &format!("sleep {marker}")])
+            .output();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut left = left.unwrap().stdout;
+        while !left.is_empty() {
+            assert!(Instant::now() < deadline, "left running");
+            std::thread::sleep(Duration::from_millis(50));
+            let again = Proc::new("/usr/bin/pgrep")
+                .args(["-f", &format!("sleep {marker}")])
+                .output();
+            left = again.unwrap().stdout;
+        }
+    }
+}
+
+/// daemon 停止时等着关掉的那个，开着的 pane 正好在这时退出：它最后的输出与退出码留给下次启动（终审 2）。
+#[test]
+fn stopping_does_not_swallow_what_open_panes_say() {
+    let mut d = start_in_process("ucc");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let stubborn = new_pane(
+        &mut c,
+        sh("trap '' HUP TERM; echo ready; while :; do sleep 0.1; done"),
+    );
+    wait_capture(&mut c, &stubborn, "ready");
+    let open = new_pane(&mut c, sh("echo start; sleep 1; echo result; exit 3"));
+    wait_capture(&mut c, &open, "start");
+    close(&mut c, &stubborn);
+    c.command(Command::StopDaemon(StopDaemon {})).unwrap();
+    d.handle.take().unwrap().join().unwrap().unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    let child = spawn(&d.paths);
+    let mut c = connect_retry(&d.paths);
+    wait_capture(&mut c, &open, "result");
+    c.wait(Duration::from_secs(5), |s| {
+        s.panes.iter().any(|p| p.exit_code == Some(3))
+    })
+    .unwrap();
+    end(&mut c, &[open], child);
+}
+
+#[test]
+fn an_ambiguous_name_is_refused() {
+    let d = start_in_process("ucd");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let mut seen = std::collections::HashMap::new();
+    // 直到有两个 id 的第一个字相同。
+    let (a, b) = loop {
+        let (id, _) = counting(&mut c);
+        close(&mut c, &id);
+        if let Some(other) = seen.insert(id.chars().next().unwrap(), id.clone()) {
+            break (other, id);
+        }
+    };
+    if undo(&mut c, &a[..1]).is_some() {
+        panic!("picked one of {a} and {b}");
+    }
+    assert_eq!(undo(&mut c, &b).as_ref(), Some(&b));
+}
