@@ -25,6 +25,10 @@ pub fn map_vk(vk: u16, mods: Mods, text: Option<String>) -> Option<KeyInput> {
         0x30..=0x39 => KeyCode::Char(char::from(vk as u8)),
         0xDB => KeyCode::Char('['),
         0xDD => KeyCode::Char(']'),
+        // 主键盘与小键盘的加减号（主键盘的加号键不按 Shift 是等号）。
+        0xBB => KeyCode::Char('='),
+        0x6B => KeyCode::Char('+'),
+        0xBD | 0x6D => KeyCode::Char('-'),
         other => KeyCode::Other(u32::from(other)),
     };
     Some(KeyInput {

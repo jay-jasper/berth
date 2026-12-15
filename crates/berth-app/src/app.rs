@@ -61,14 +61,12 @@ const CLOSE_PANE: ShortcutId = ShortcutId(2);
 const NEW_WINDOW: ShortcutId = ShortcutId(3);
 const PASTE: ShortcutId = ShortcutId(4);
 const COPY: ShortcutId = ShortcutId(5);
-/// 字号：(键, 快捷键, 增量；None = 复位)。Ctrl+Shift 的平台上，按着 Shift 的 `=` `-` `0` 可能报成 `+` `_` `)`。
-const ZOOMS: [(char, ShortcutId, Option<f32>); 6] = [
+/// 字号：(键, 快捷键, 增量；None = 复位)。宿主报的是不带 Shift 的键；`+` 是小键盘的。
+const ZOOMS: [(char, ShortcutId, Option<f32>); 4] = [
     ('=', ShortcutId(20), Some(1.0)),
     ('+', ShortcutId(21), Some(1.0)),
     ('-', ShortcutId(22), Some(-1.0)),
-    ('_', ShortcutId(23), Some(-1.0)),
     ('0', ShortcutId(24), None),
-    (')', ShortcutId(25), None),
 ];
 /// macOS 上翻看历史的快捷键（别的平台是 Shift 加翻页键，见 `input::scroll_key`）。
 const SCROLLS: [(KeyCode, ShortcutId, ScrollBy); 4] = [
@@ -242,7 +240,7 @@ impl App {
             ConnMsg::Connected { snapshot, writer } => {
                 if !self.last_error.borrow().is_empty() {
                     self.last_error.borrow_mut().clear();
-                    set_status("");
+                    set_status(&self.settings.borrow().problem);
                 }
                 *self.link.borrow_mut() = Some(Link::new(writer));
                 *self.images.borrow_mut() = ImageLoader::default();
@@ -738,6 +736,7 @@ impl App {
             if !looking {
                 return false;
             }
+            c.link_press = false;
             let at = c
                 .grid_size
                 .filter(|_| held)
@@ -819,12 +818,14 @@ impl App {
             if !settings.changed() {
                 return;
             }
-            let problem = settings.reload();
+            settings.reload();
             settings.apply(&mut self.model.borrow_mut());
-            problem
+            settings.problem.clone()
         };
-        // 上次的说明也在这里清掉。
-        set_status(&problem.unwrap_or_default());
+        // 上次的说明也在这里清掉。连不上 daemon 的说明更要紧，不盖它。
+        if self.last_error.borrow().is_empty() {
+            set_status(&problem);
+        }
         self.apply(Event::ThemeChanged);
         self.redraw_all();
     }
@@ -1785,9 +1786,8 @@ pub fn setup(shell: &NshShellHost) {
     }
     let paths = Paths::from_env();
     let mut settings = Settings::new(berth_client::config::default_path());
-    if let Some(problem) = settings.reload() {
-        set_status(&problem);
-    }
+    settings.reload();
+    set_status(&settings.problem);
     let app = Rc::new(App {
         shell: shell.clone(),
         paths,
@@ -1837,6 +1837,10 @@ pub fn setup(shell: &NshShellHost) {
         }
     }
     if ShortcutStyle::current() == ShortcutStyle::MacCmd {
+        // 「Cmd 加」多半是按着 Shift 按的。
+        if let Err(e) = table.insert(chord('=', true), ZOOMS[0].1) {
+            eprintln!("berth: shortcut +: {e}");
+        }
         for (code, id, _) in SCROLLS {
             let mods = chord('v', false).mods;
             if let Err(e) = table.insert(Chord { code, mods }, id) {

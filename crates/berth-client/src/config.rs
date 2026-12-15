@@ -80,34 +80,61 @@ pub fn default_path() -> Option<PathBuf> {
     Some(base.join("berth").join("config.toml"))
 }
 
-/// 读配置。文件不存在就是默认值、没有警告。
-pub fn load(path: &Path) -> (Config, Vec<String>) {
+/// 读配置：设置与警告。文件不存在就是默认值、没有警告。整个文件用不了（读不了、语法错误）时设置是 None：
+/// 调用方接着用手上的，没有就用 `Config::cautious`。
+pub fn load(path: &Path) -> (Option<Config>, Vec<String>) {
     match read(path) {
         Ok(Some(text)) => parse(&text),
-        Ok(None) => Default::default(),
-        Err(why) => (Config::default(), vec![why]),
+        Ok(None) => (Some(Config::default()), Vec::new()),
+        Err(why) => (None, vec![why]),
     }
 }
 
-fn read(path: &Path) -> Result<Option<String>, String> {
-    // 先看是不是普通文件：打开一个管道会一直等着。
-    match std::fs::metadata(path) {
+impl Config {
+    /// 用户写了配置、但读不出来时用的：他可能禁了程序写剪贴板，别因为别处的一个错字就放行。
+    pub fn cautious() -> Config {
+        Config {
+            program_write: ProgramWrite::Ask,
+            ..Config::default()
+        }
+    }
+}
+
+/// 文件的内容；None = 没有这个文件。
+pub fn read(path: &Path) -> Result<Option<String>, String> {
+    let mut options = std::fs::File::options();
+    options.read(true);
+    // 不阻塞地打开，再看打开的是什么：先看后开的话，中间换成一个管道就会一直等着。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let failed = |e: std::io::Error| format!("读不了配置文件：{}", e.kind());
+    let file = match options.open(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("读不了配置文件：{e}")),
-        Ok(m) if !m.is_file() => return Err("配置文件不是普通文件".into()),
-        Ok(m) if m.len() > MAX_BYTES => return Err("配置文件超过 1 MiB".into()),
-        Ok(_) => {}
+        // Windows 上打开目录直接就是错误。
+        Err(_) if path.is_dir() => return Err("配置文件不是普通文件".into()),
+        other => other.map_err(failed)?,
+    };
+    let meta = file.metadata().map_err(failed)?;
+    if !meta.is_file() {
+        return Err("配置文件不是普通文件".into());
+    }
+    if meta.len() > MAX_BYTES {
+        return Err("配置文件超过 1 MiB".into());
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_BYTES).read_to_end(&mut bytes))
-        .map_err(|e| format!("读不了配置文件：{e}"))?;
+    file.take(MAX_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| "配置文件不是 UTF-8".into())
 }
 
-pub fn parse(text: &str) -> (Config, Vec<String>) {
+/// 语法错误时设置是 None（见 `load`）。
+pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
     let mut c = Config::default();
     let table: toml::Table = match text.parse() {
         Ok(t) => t,
@@ -117,18 +144,19 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 .span()
                 .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
             let at = line.map_or(String::new(), |n| format!("第 {n} 行"));
-            return (c, vec![format!("配置文件{at}有语法错误，全部用默认值")]);
+            return (None, vec![format!("配置文件{at}有语法错误，这次没有采用")]);
         }
     };
     let mut warnings = Vec::new();
     for (section, value) in &table {
         let Some(items) = value.as_table() else {
-            warnings.push(format!("不认识 {section}"));
+            warnings.push(format!("不认识 {}", shown(section)));
             continue;
         };
         for (key, v) in items {
             let name = format!("{section}.{key}");
             if let Err(why) = set(&mut c, &name, v) {
+                let name = shown(&name);
                 warnings.push(match why {
                     "" => format!("不认识 {name}"),
                     why => format!("{name}：{why}"),
@@ -136,7 +164,13 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             }
         }
     }
-    (c, warnings)
+    warnings.truncate(20);
+    (Some(c), warnings)
+}
+
+/// 名字是文件里写的：控制字符不要，太长的截断。
+fn shown(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).take(60).collect()
 }
 
 /// 设一项。`Err("")`：没有这一项。
@@ -184,7 +218,11 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 Some("allow") => ProgramWrite::Allow,
                 Some("ask") => ProgramWrite::Ask,
                 Some("deny") => ProgramWrite::Deny,
-                _ => return Err("要 \"allow\"、\"ask\" 或 \"deny\""),
+                _ => {
+                    // 写了这一项就是想管它：认不出来时宁可问。
+                    c.program_write = ProgramWrite::Ask;
+                    return Err("要 \"allow\"、\"ask\" 或 \"deny\"，先按 ask");
+                }
             };
         }
         "clipboard.copy_on_select" => c.copy_on_select = v.as_bool().ok_or(SWITCH)?,
@@ -232,6 +270,7 @@ mod tests {
             copy_on_select = true
             "##,
         );
+        let c = c.unwrap();
         assert_eq!(w, Vec::<String>::new());
         assert_eq!(
             c,
@@ -250,8 +289,11 @@ mod tests {
                 copy_on_select: true,
             }
         );
-        assert_eq!(parse("").0, Config::default());
-        assert_eq!(parse("[font]\nfamily = 'One'").0.font_family, ["One"]);
+        assert_eq!(parse("").0, Some(Config::default()));
+        assert_eq!(
+            parse("[font]\nfamily = 'One'").0.unwrap().font_family,
+            ["One"]
+        );
     }
 
     #[test]
@@ -265,12 +307,14 @@ mod tests {
         assert_eq!(w.len(), 11, "{w:?}");
         assert!(w.contains(&"font.size：要 6 到 72 之间的数".to_string()));
         assert!(w.contains(&"不认识 terminal.nope".to_string()));
+        let c = c.unwrap();
         assert!(c.copy_on_select);
         let same = Config {
             copy_on_select: false,
             ..c
         };
-        assert_eq!(same, Config::default());
+        // 剪贴板策略认不出来：问，而不是放行。
+        assert_eq!(same, Config::cautious());
         for bad in ["size = nan", "size = inf", "size = 5.9"] {
             assert_eq!(parse(&format!("[font]\n{bad}")).1.len(), 1, "{bad}");
         }
@@ -280,8 +324,13 @@ mod tests {
     #[test]
     fn a_syntax_error_names_the_line_and_leaks_nothing() {
         let (c, w) = parse("[font]\nsize = 12\nsecret token here\n");
-        assert_eq!(c, Config::default());
-        assert_eq!(w, ["配置文件第 3 行有语法错误，全部用默认值"]);
+        assert_eq!(c, None);
+        assert_eq!(w, ["配置文件第 3 行有语法错误，这次没有采用"]);
+        // 名字里的控制字符不进警告。
+        let (_, w) = parse("[font]\n\"a\\u001b[2Jb\\n\" = 1");
+        assert_eq!(w, ["不认识 font.a[2Jb"]);
+        let many: String = (0..100).map(|i| format!("k{i} = 1\n")).collect();
+        assert_eq!(parse(&many).1.len(), 20);
     }
 
     #[test]
@@ -289,14 +338,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("berth-conf-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config.toml");
-        assert_eq!(load(&file), Default::default());
+        assert_eq!(load(&file), (Some(Config::default()), Vec::new()));
         assert_eq!(load(&dir).1, ["配置文件不是普通文件"]);
         std::fs::write(&file, [0xFF, 0xFE]).unwrap();
         assert_eq!(load(&file).1, ["配置文件不是 UTF-8"]);
         std::fs::write(&file, vec![b'#'; MAX_BYTES as usize + 1]).unwrap();
         assert_eq!(load(&file).1, ["配置文件超过 1 MiB"]);
         std::fs::write(&file, "[font]\nsize = 20").unwrap();
-        assert_eq!((load(&file).0.font_size, load(&file).1.len()), (20.0, 0));
+        assert_eq!(load(&file).0.unwrap().font_size, 20.0);
+        #[cfg(unix)]
+        {
+            // 管道：不等，直接拒绝。
+            let fifo = dir.join("fifo");
+            let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+            assert!(made.unwrap().success());
+            assert_eq!(load(&fifo).1, ["配置文件不是普通文件"]);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

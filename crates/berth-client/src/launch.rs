@@ -94,6 +94,9 @@ fn berth_env() -> Vec<(String, String)> {
         "BERTH_RUN_DIR",
         "BERTH_DATA_DIR",
         "BERTH_PTY_EXE",
+        "BERTH_CONFIG",
+        "BERTH_IMAGE_FILES",
+        "XDG_CONFIG_HOME",
         "RUST_LOG",
     ]
     .iter()

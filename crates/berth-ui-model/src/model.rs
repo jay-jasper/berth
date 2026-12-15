@@ -402,13 +402,22 @@ pub struct AppModel {
     worktrees: Vec<WorktreeState>,
 }
 
-/// 显示链接地址的那一行：底行；鼠标就在底行时是顶行，别盖住链接。
-fn link_row(win: &Window, rows: u16) -> u16 {
-    let last = rows - 1;
-    if win.hover.is_some_and(|(y, _)| y == last) {
-        0
-    } else {
-        last
+impl Window {
+    /// 画面上真的看得见多少列、多少行。pane 可能比窗口大（别处 attach 着、另一个更大的窗口也在看它）：
+    /// 画在外面的提示等于没画。还不知道窗口多大时当作全看得见。
+    fn visible(&self, grid: &RenderGrid) -> (u16, u16) {
+        let least = |grid: u16, win: u16| if win == 0 { grid } else { grid.min(win) };
+        (least(grid.cols, self.cols), least(grid.rows, self.rows))
+    }
+
+    /// 显示链接地址的那一行：看得见的最底一行；鼠标就在那一行时是顶行，别盖住链接。
+    fn link_row(&self, grid: &RenderGrid) -> u16 {
+        let last = self.visible(grid).1 - 1;
+        if self.hover.is_some_and(|(y, _)| y == last) {
+            0
+        } else {
+            last
+        }
     }
 }
 
@@ -432,9 +441,10 @@ fn label_cells(text: &str) -> Vec<RenderCell> {
 }
 
 /// 把一句话画在第 `y` 行的左边或右边。放不下就截断、末尾加「…」。盖住了半个宽字符的，另一半换成空白。
-fn put_label(grid: &mut RenderGrid, y: u16, right: bool, text: &str) {
+/// `cols`：看得见多少列。
+fn put_label(grid: &mut RenderGrid, cols: u16, y: u16, right: bool, text: &str) {
     let mut label = label_cells(text);
-    let cols = usize::from(grid.cols);
+    let cols = usize::from(cols);
     if label.len() > cols {
         label.truncate(cols - 1);
         if label.last().map(RenderCell::width) == Some(CellWidth::WideHead) {
@@ -442,10 +452,10 @@ fn put_label(grid: &mut RenderGrid, y: u16, right: bool, text: &str) {
         }
         label.extend(label_cells("…"));
     }
-    let row = usize::from(y) * cols;
+    let row = usize::from(y) * usize::from(grid.cols);
     let from = if right { cols - label.len() } else { 0 };
     let to = from + label.len();
-    let line = &mut grid.cells[row..row + cols];
+    let line = &mut grid.cells[row..row + usize::from(grid.cols)];
     let blank = label_blank();
     if from > 0 && line[from - 1].width() == CellWidth::WideHead {
         line[from - 1] = blank;
@@ -531,17 +541,21 @@ impl AppModel {
             Some(top) => mirror.view(top)?,
             None => mirror.grid()?.clone(),
         };
+        let (cols, rows) = win.visible(&grid);
         if win.behind {
-            let last = grid.rows - 1;
-            put_label(&mut grid, last, true, NEW_OUTPUT);
+            put_label(&mut grid, cols, rows - 1, true, NEW_OUTPUT);
         }
         if let Some((_, text)) = &win.toast {
-            put_label(&mut grid, 0, true, text);
+            put_label(&mut grid, cols, 0, true, text);
         }
         // 最后画：真正要打开的地址不能被别的提示盖住。
         if let Some(link) = &win.link {
-            let y = link_row(win, grid.rows);
-            put_label(&mut grid, y, false, &shown(&link.uri));
+            let y = win.link_row(&grid);
+            put_label(&mut grid, cols, y, false, &shown(&link.uri));
+            // 光标也不画在那一行：程序能把它改成背景色、停在一个字上。
+            if grid.cursor.is_some_and(|(_, at)| at == y) {
+                grid.cursor = None;
+            }
         }
         Some(grid)
     }
@@ -557,7 +571,7 @@ impl AppModel {
         };
         // 显示地址的那一行不画图片：程序可以拿一张图盖上去，冒充另一个地址。
         if let (Some(_), Some(grid)) = (&win.link, mirror.grid()) {
-            let y = f64::from(link_row(win, grid.rows));
+            let y = f64::from(win.link_row(grid));
             images.retain(|p| {
                 let top = f64::from(p.row) + f64::from(p.y);
                 top >= y + 1.0 || top + f64::from(p.height) <= y
@@ -620,7 +634,12 @@ impl AppModel {
 
     /// 那个链接的协议与主机名在画面上画得全吗？画不全的不能直接打开：用户看到的可能只是仿冒的开头。
     pub fn link_is_readable(&self, w: WindowId) -> bool {
-        let cols = self.mirror(w).and_then(|m| m.grid()).map(|g| g.cols);
+        let cols = self
+            .windows
+            .get(&w)
+            .filter(|win| win.cols > 0)
+            .zip(self.mirror(w).and_then(ScreenMirror::grid))
+            .map(|(win, grid)| win.visible(grid).0);
         self.link(w).zip(cols).is_some_and(|(uri, cols)| {
             // 放不下时最后一格是「…」。
             let room = usize::from(cols);
@@ -1585,7 +1604,8 @@ impl AppModel {
         let Some((cols, rows)) = self
             .mirror(w)
             .and_then(ScreenMirror::grid)
-            .map(|g| (u32::from(g.cols), u32::from(g.rows)))
+            .map(|g| self.windows[&w].visible(g))
+            .map(|(cols, rows)| (u32::from(cols), u32::from(rows)))
         else {
             return false;
         };

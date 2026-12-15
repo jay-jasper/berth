@@ -43,8 +43,8 @@ impl Rig {
         }));
         r.handle(Event::WindowOpened {
             window: W,
-            cols: 0,
-            rows: 0,
+            cols: 500,
+            rows: 500,
         });
         r.frame();
         r
@@ -961,4 +961,26 @@ fn settings_change_word_selection_and_copying() {
         _ => None,
     });
     assert_eq!(theme.map(|t| (t.fg, t.bg, t.cursor)), Some((1, 2, 3)));
+}
+
+/// pane 比窗口大（别处 attach 着）：地址画在看得见的地方，画不全的照样算画不全。
+#[test]
+fn the_address_is_drawn_where_the_window_can_show_it() {
+    let mut r = Rig::new(60, 12, 1 << 20);
+    r.handle(Event::CanvasResized {
+        window: W,
+        cols: 30,
+        rows: 6,
+    });
+    r.write("\x1b]8;;https://accounts.google.com.aaaaaaaa.evil.com/\x1b\\here\x1b]8;;\x1b\\");
+    hover(&mut r, Some((0, 1)));
+    assert_eq!(r.lines()[5], "https://accounts.google.com.a…");
+    assert!(r.lines()[11].is_empty());
+    assert!(!r.model.link_is_readable(W));
+    r.handle(Event::CanvasResized {
+        window: W,
+        cols: 60,
+        rows: 12,
+    });
+    assert!(r.model.link_is_readable(W));
 }

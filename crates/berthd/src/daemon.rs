@@ -286,6 +286,7 @@ pub(crate) struct Daemon {
     /// 用户的配置：启动时读，每次新建 pane 时重读。
     pub(crate) config_path: Option<PathBuf>,
     pub(crate) config: berth_client::config::Config,
+    pub(crate) config_warnings: Vec<String>,
     /// 来得比 `Spawned` 早的 hook（pane 的程序已经在跑，我们还不知道它的 pid）：(连接, 命令编号, 事件)。
     pub(crate) early_hooks: Vec<(u64, u64, Hook)>,
     /// 连接 → 对端 pid（S2a）。
@@ -1459,13 +1460,17 @@ impl Daemon {
     pub(crate) fn read_config(&mut self) {
         if let Some(path) = &self.config_path {
             let (config, warnings) = berth_client::config::load(path);
-            // 没变就不再说一遍。
-            if config != self.config {
-                for w in warnings {
+            // 说过的不再说一遍。
+            if warnings != self.config_warnings {
+                for w in &warnings {
                     log::warn!("config: {w}");
                 }
+                self.config_warnings = warnings;
             }
-            self.config = config;
+            // 用不了的文件：接着用手上的。
+            if let Some(config) = config {
+                self.config = config;
+            }
         }
         // 环境变量优先于文件。
         self.image_files = match std::env::var_os(crate::images::FILES_ENV) {
