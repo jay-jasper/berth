@@ -10,7 +10,7 @@ use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, Notify,
-    PaneStatus, Reason, StatusSource, pane_input,
+    PaneStatus, Reason, StatusSource, UndoClose, pane_input,
 };
 
 use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, SkillCmd};
@@ -485,11 +485,19 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
             )?;
             println!("{id}");
         }
-        PaneCmd::Close { pane, grace } => {
+        PaneCmd::UndoClose { pane } => {
+            let pane = pane.unwrap_or_default();
+            println!(
+                "{}",
+                reply(c.command(Command::UndoClose(UndoClose { pane }))?)?
+            );
+        }
+        PaneCmd::Close { pane, grace, undo } => {
             let grace = parse_duration(&grace)?;
             reply(c.command(Command::ClosePane(ClosePane {
                 pane,
                 grace_ms: u32::try_from(grace.as_millis()).unwrap_or(u32::MAX).max(1),
+                undo,
             }))?)?;
         }
         PaneCmd::Send {

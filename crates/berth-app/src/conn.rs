@@ -24,10 +24,14 @@ pub fn frame_to_event(f: Frame) -> Option<Event> {
             Some(command_reply::Reply::Ack(a)) => Some(Event::CommandAck {
                 cmd_id: a.cmd_id,
                 pane: a.pane,
+                undo_secs: a.undo_secs,
             }),
             Some(command_reply::Reply::Rejected(r)) => {
                 log::warn!("command {} rejected: {}", r.cmd_id, r.message);
-                None
+                Some(Event::CommandRejected {
+                    cmd_id: r.cmd_id,
+                    message: r.message,
+                })
             }
             None => None,
         },
@@ -142,6 +146,7 @@ mod tests {
         ));
         let ack = Frame::CommandReply(CommandReply {
             reply: Some(command_reply::Reply::Ack(Ack {
+                undo_secs: 7,
                 cmd_id: 4,
                 epoch: 1,
                 pane: "p".into(),
@@ -151,6 +156,7 @@ mod tests {
         assert_eq!(
             frame_to_event(ack),
             Some(Event::CommandAck {
+                undo_secs: 7,
                 cmd_id: 4,
                 pane: "p".into()
             })

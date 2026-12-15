@@ -131,6 +131,7 @@ pub fn shutdown(p: &Paths) {
     let ids: Vec<String> = c.snapshot().panes.iter().map(|x| x.id.clone()).collect();
     for id in ids {
         let _ = c.command(Cmd::ClosePane(ClosePane {
+            undo: false,
             pane: id,
             grace_ms: 500,
         }));

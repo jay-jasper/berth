@@ -21,6 +21,8 @@ pub struct RecoveredPane {
     pub adopted: bool,
     /// 这条连接的代次（daemon 据此丢弃旧连接迟到的事件）。
     pub generation: u64,
+    /// 关掉了、留到什么时候（S5d；0 = 没关）。
+    pub closed_until_ms: u64,
 }
 
 /// 运行目录里本 daemon 前缀的持有进程 socket 对应的 pane id（只在 Unix 上能列举）。
@@ -66,6 +68,7 @@ pub fn recover(
                     argv: Vec::new(),
                     cwd: String::new(),
                     created_unix_ms: now,
+                    closed_until_ms: 0,
                 },
                 true,
             ));
@@ -87,6 +90,7 @@ pub fn recover(
     let mut out = Vec::new();
     for (d, adopted, generation, handle) in attempts {
         let id = d.id.clone();
+        let closed_until_ms = d.closed_until_ms;
         let mut rec = PaneRec::from_durable(d);
         let live = handle
             .join()
@@ -101,6 +105,7 @@ pub fn recover(
                     live: Some((info, io)),
                     adopted,
                     generation,
+                    closed_until_ms,
                 });
             }
             Err(e) => {
@@ -114,6 +119,7 @@ pub fn recover(
                     live: None,
                     adopted,
                     generation,
+                    closed_until_ms,
                 });
             }
         }

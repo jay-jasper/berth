@@ -213,8 +213,14 @@ fn new_list_pane_status_and_remove() {
     // 主 checkout 不能删
     assert!(!berth(&p, &["worktree", "rm", "main"]).status.success());
 
+    // 关掉、还能恢复的 pane：恢复得回来；再关掉，删 worktree 时一起结束（S5d）
+    ok(berth(&p, &["pane", "close", id, "--undo"]));
+    assert_eq!(ok(berth(&p, &["pane", "undo-close"])).trim(), id);
+    ok(berth(&p, &["pane", "close", id, "--undo"]));
+
     // 强制：目录没了、分支还在、pane 关了
     ok(berth(&p, &["worktree", "rm", "feat/x", "--force"]));
+    assert!(!berth(&p, &["pane", "undo-close"]).status.success());
     assert!(!path.exists());
     assert!(git(&root, &["branch", "--list", "feat/x"]).contains("feat/x"));
     assert_eq!(worktrees(&p, &root).len(), 1);

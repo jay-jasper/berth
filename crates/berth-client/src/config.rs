@@ -37,6 +37,8 @@ pub struct Config {
     pub copy_on_select: bool,
     /// 让 zsh / bash 报告命令的边界与当前目录（S5c）。
     pub shell_integration: bool,
+    /// 界面上关掉的 pane 留多少秒可以恢复；0 = 立刻结束（S5d）。
+    pub undo_close_secs: u32,
 }
 
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -60,6 +62,7 @@ impl Default for Config {
             program_write: ProgramWrite::default(),
             copy_on_select: false,
             shell_integration: true,
+            undo_close_secs: 60,
         }
     }
 }
@@ -229,6 +232,13 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
             };
         }
         "clipboard.copy_on_select" => c.copy_on_select = v.as_bool().ok_or(SWITCH)?,
+        "pane.undo_close_secs" => {
+            c.undo_close_secs = v
+                .as_integer()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n <= 3600)
+                .ok_or("要 0 到 3600 的整数")?;
+        }
         "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
         _ => return Err(""),
     }
@@ -274,6 +284,8 @@ mod tests {
             copy_on_select = true
             [shell]
             integration = false
+            [pane]
+            undo_close_secs = 5
             "##,
         );
         let c = c.unwrap();
@@ -294,6 +306,7 @@ mod tests {
                 program_write: ProgramWrite::Ask,
                 copy_on_select: true,
                 shell_integration: false,
+                undo_close_secs: 5,
             }
         );
         assert_eq!(parse("").0, Some(Config::default()));

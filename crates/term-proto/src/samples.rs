@@ -97,6 +97,31 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 rejected: s("too old"),
             }),
         ),
+        // S5d 计划 1：撤销关闭。
+        (
+            "Command.ClosePane.undo",
+            command(command_envelope::Command::ClosePane(ClosePane {
+                pane: s("p1"),
+                undo: true,
+                ..Default::default()
+            })),
+        ),
+        (
+            "Command.UndoClose",
+            command(command_envelope::Command::UndoClose(UndoClose {
+                pane: s("p1"),
+            })),
+        ),
+        (
+            "CommandReply.Ack.undo_secs",
+            Frame::CommandReply(CommandReply {
+                reply: Some(command_reply::Reply::Ack(Ack {
+                    cmd_id: 9,
+                    undo_secs: 60,
+                    ..Default::default()
+                })),
+            }),
+        ),
         // S5c 计划 1：落在哪个 pane 的当前目录。
         (
             "Command.NewPane.near",
@@ -124,6 +149,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Command.ClosePane",
             command(command_envelope::Command::ClosePane(ClosePane {
+                undo: false,
                 pane: s("p1"),
                 grace_ms: 2000,
             })),
@@ -146,6 +172,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
             "CommandReply.Ack",
             Frame::CommandReply(CommandReply {
                 reply: Some(command_reply::Reply::Ack(Ack {
+                    undo_secs: 0,
                     cmd_id: 7,
                     epoch: 42,
                     pane: s("p2"),
@@ -1305,6 +1332,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             "CommandReply.Ack.output",
             Frame::CommandReply(CommandReply {
                 reply: Some(command_reply::Reply::Ack(Ack {
+                    undo_secs: 0,
                     cmd_id: 3,
                     epoch: 4,
                     pane: s("p1"),

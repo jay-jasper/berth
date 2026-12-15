@@ -8,6 +8,7 @@ fn pane(id: &str, t: u64) -> DurablePane {
         argv: vec!["sh".into(), "-c".into(), "echo a b".into()],
         cwd: "/tmp/x y".into(),
         created_unix_ms: t,
+        closed_until_ms: 0,
     }
 }
 
@@ -59,4 +60,19 @@ fn newer_schema_is_refused() {
     .unwrap();
     drop(c);
     assert!(Store::open(&db).is_err());
+}
+
+#[test]
+fn a_closed_pane_keeps_its_deadline_until_it_is_saved_again() {
+    let dir = std::env::temp_dir().join(format!("bcl{}", std::process::id()));
+    let _ = std::fs::remove_file(&dir);
+    let mut s = Store::open(&dir).unwrap();
+    s.apply(&Persist::Save(pane("a", 1))).unwrap();
+    s.apply(&Persist::Close("a".into(), 99)).unwrap();
+    drop(s);
+    let mut s = Store::open(&dir).unwrap();
+    assert_eq!(s.load().unwrap()[0].closed_until_ms, 99);
+    s.apply(&Persist::Save(pane("a", 1))).unwrap();
+    assert_eq!(s.load().unwrap()[0].closed_until_ms, 0);
+    let _ = std::fs::remove_file(&dir);
 }

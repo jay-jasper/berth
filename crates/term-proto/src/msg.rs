@@ -179,6 +179,17 @@ pub struct ClosePane {
     pub pane: String,
     #[prost(uint32, tag = "2")]
     pub grace_ms: u32,
+    /// 先留一阵（`Ack.undo_secs`），期间能用 `UndoClose` 恢复。S5d 新增。
+    #[prost(bool, tag = "3")]
+    pub undo: bool,
+}
+
+/// 恢复一个刚关掉的 pane（S5d）。`Ack.pane` 是它的 id。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct UndoClose {
+    /// 空 = 最近关的那个。
+    #[prost(string, tag = "1")]
+    pub pane: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -210,7 +221,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -246,6 +257,8 @@ pub mod command_envelope {
         /// 窗口报告用户正看着哪个 pane（S2b Feed 的立即交还）。
         #[prost(message, tag = "20")]
         SetFocus(super::SetFocus),
+        #[prost(message, tag = "21")]
+        UndoClose(super::UndoClose),
     }
 }
 
@@ -261,6 +274,9 @@ pub struct Ack {
     /// `Hook` 要写到 hook 的 stdout 的内容（其余命令为空，S2a）。
     #[prost(string, tag = "4")]
     pub output: String,
+    /// `ClosePane`：这么多秒之内能恢复；0 = 已经结束了。S5d 新增。
+    #[prost(uint32, tag = "5")]
+    pub undo_secs: u32,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
