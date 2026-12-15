@@ -255,3 +255,29 @@ fn unprocessed_output_is_bounded() {
     assert_eq!(got, total);
     cleanup(live);
 }
+
+/// 状态线程忙得比持有进程的耐心（5 秒）还久：连接不断，输出一个字节不少。
+#[cfg(unix)]
+#[test]
+fn a_long_pause_does_not_lose_output() {
+    let p = paths("pause");
+    let total = 12_000_000;
+    let script = format!("stty raw; head -c {total} /dev/zero | tr '\\0' x; sleep 30");
+    let (_, live) = start(&p, sh(&script));
+    std::thread::sleep(Duration::from_secs(7));
+    let (mut got, mut next) = (0, None);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while got < total {
+        assert!(Instant::now() < deadline, "{got}");
+        match live.rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(PaneEvent::Output { offset, bytes, .. }) => {
+                assert!(next.is_none_or(|n| n == offset), "gap at {offset}");
+                next = Some(offset + bytes.len() as u64);
+                got += bytes.len();
+            }
+            Ok(other) => panic!("{other:?} after {got}"),
+            Err(_) => {}
+        }
+    }
+    cleanup(live);
+}

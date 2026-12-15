@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use berth_pty::client::{HolderEvent, HolderInfo, PtyHolder, spawn_holder};
 use berth_pty::spawn::SpawnSpec;
@@ -33,6 +33,9 @@ pub enum PaneEvent {
 /// 一个 pane 读出来、还没处理的输出最多这么多字节。再多就不读了：积压留在持有进程与 PTY 里，程序自己会等。
 /// 不限的话，一个 pane 猛发贵的命令（解压图片）能让别的 pane 等几十秒、daemon 的内存涨到几个 GB。
 const MAX_BACKLOG: usize = 256 * 1024;
+/// 等这么久还没空位就照收一块。持有进程 5 秒看不到进展会断开我们（`STALL_TIMEOUT`），之后程序接着跑、
+/// 把没读的输出从它的缓冲里挤掉：状态线程偶尔忙上几秒时，宁可多占一点内存。
+const MAX_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
 struct Backlog {
@@ -44,8 +47,17 @@ impl Backlog {
     /// 等到有空位，占上 `n` 字节。
     fn take(self: &Arc<Self>, n: usize) -> Credit {
         let mut held = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = Instant::now() + MAX_WAIT;
         while *held > 0 && *held + n > MAX_BACKLOG {
-            held = self.drained.wait(held).unwrap_or_else(|e| e.into_inner());
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            held = self
+                .drained
+                .wait_timeout(held, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
         *held += n;
         Credit {

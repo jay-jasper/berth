@@ -317,15 +317,28 @@ impl App {
             Got::Done(raw) => {
                 let generation = self.generation.get();
                 let max = self.gpu.device.limits().max_texture_dimension_2d;
-                std::thread::spawn(move || {
-                    let handle = raw.handle;
-                    let image = crate::images::decode(raw, max)
-                        .inspect_err(|e| log::warn!("image {handle}: {e}"))
-                        .ok();
+                let handle = raw.handle;
+                // 不管成不成都要有结果：否则它一直占着一个名额，两次之后再也不取图了。
+                let done = move |image| {
                     post_ui(Box::new(move || {
                         with_app(|a| a.image_decoded(generation, handle, image))
                     }));
-                });
+                };
+                let spawned = std::thread::Builder::new()
+                    .name("berth-image".into())
+                    .spawn(move || {
+                        let decoded = std::panic::catch_unwind(|| crate::images::decode(raw, max))
+                            .unwrap_or_else(|_| Err("decoder panicked".into()));
+                        done(
+                            decoded
+                                .inspect_err(|e| log::warn!("image {handle}: {e}"))
+                                .ok(),
+                        );
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("image {handle}: {e}");
+                    done(None);
+                }
             }
         }
     }
@@ -1137,9 +1150,17 @@ fn draw_app(
     // 断线中照旧画手上的；重连了、快照还没来时不画（句柄可能已经不是那张图）。
     let placements: Vec<ImagePlacement> = {
         let model = app.model.borrow();
-        let usable = from_pane || model.conn() != ConnState::Connected;
+        let offline = model.conn() != ConnState::Connected;
+        let usable = from_pane || offline;
         let mirror = model.mirror(w).filter(|_| usable);
-        mirror.map_or_else(Vec::new, |m| m.images().iter().map(placement).collect())
+        mirror.map_or_else(Vec::new, |m| {
+            let mut out: Vec<_> = m.images().iter().map(placement).collect();
+            if offline {
+                // 别盖住底行「正在重连」的提示。
+                out.iter_mut().for_each(|p| p.z = p.z.min(-1));
+            }
+            out
+        })
     };
     let mut textures = app.textures.borrow_mut();
     let images = (!placements.is_empty()).then_some((&mut *textures, &placements[..]));

@@ -535,9 +535,27 @@ fn the_texture_budget_evicts_only_what_is_out_of_sight() {
         (f.pixel(16, 0), f.pixel(20, 8))
     );
     assert_ne!(f.pixel(8, 0), f.pixel(12, 8), "a framed box");
+    // 还是放不下就留着；别的图没了、放得下了就重新取。
+    textures.forget_full(&visible);
+    assert!(textures.contains(4));
+    textures.forget_full(&HashSet::from([1, 4]));
+    assert!(!textures.contains(4));
+    textures.insert(&gpu, 4, Some(&img), &visible);
     // 看不见之后忘掉，下次再取；解不开的不再取。
     textures.forget_full(&HashSet::from([1]));
     assert!(!textures.contains(4) && textures.contains(5));
     textures.clear();
     assert!(!textures.contains(1));
+}
+
+#[test]
+fn enlarged_crops_do_not_bleed() {
+    let Some(gpu) = gpu() else { return };
+    let mut textures = ImageTextures::new(MIB);
+    let img = image(2, 1, &[RED, GREEN]);
+    textures.insert(&gpu, 1, Some(&img), &HashSet::new());
+    let mut p = place(1, (0, 0), (2.0, 1.0), (2, 1), 0);
+    p.source = [0, 0, 1, 1];
+    let f = draw_images(&gpu, b"", &mut textures, &[p]);
+    assert_eq!((f.pixel(0, 5), f.pixel(15, 5)), (RED, RED));
 }
