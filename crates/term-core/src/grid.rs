@@ -235,6 +235,11 @@ impl Grid {
         &mut self.lines[y as usize][x as usize]
     }
 
+    /// 改 (x, y) 这一格的画笔（矩形的属性修改用）。
+    pub fn edit_pen(&mut self, x: u16, y: u16, f: impl FnOnce(&mut Pen)) {
+        f(&mut self.cell_mut(x, y).pen);
+    }
+
     pub fn row(&self, y: u16) -> &[Cell] {
         self.check(0, y);
         &self.lines[y as usize]

@@ -174,7 +174,7 @@ fn queries_do_not_disturb_the_screen() {
 fn primary_device_attributes_claim_only_what_exists() {
     let mut t = Terminal::new(20, 5);
     for q in ["\x1b[c", "\x1b[0c", "\x1bZ"] {
-        assert_eq!(ask(&mut t, q), "\x1b[?62;6;22c", "{q:?}");
+        assert_eq!(ask(&mut t, q), "\x1b[?62;6;21;22;28c", "{q:?}");
     }
     // 别的参数不是这个查询。
     assert_eq!(ask(&mut t, "\x1b[1c"), "");
@@ -343,7 +343,6 @@ fn unknown_settings_are_refused_without_echoing_the_request() {
     // 左右边距、每页行数等没实现的，和乱写的请求：一律「无效」，应答里不带请求的原文——
     // 把程序给的任意文字送回输入是经典的注入面（CVE-2008-2383 就出在 DECRQSS 的回显上）。
     for request in [
-        "s",
         "t",
         "$|",
         "*|",

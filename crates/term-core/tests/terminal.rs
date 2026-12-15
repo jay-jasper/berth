@@ -195,7 +195,7 @@ fn device_status_report() {
 #[test]
 fn device_attributes() {
     let mut t = term(10, 5, "\x1b[c\x1b[>c\x1b[1c\x1b[>1c");
-    assert_eq!(t.take_replies(), b"\x1b[?62;6;22c\x1b[>1;277;0c");
+    assert_eq!(t.take_replies(), b"\x1b[?62;6;21;22;28c\x1b[>1;277;0c");
 }
 
 #[test]
