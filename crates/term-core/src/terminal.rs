@@ -59,6 +59,16 @@ impl Terminal {
         self.screen.status.effective()
     }
 
+    /// 程序自己撤回了它的状态（OSC 7501 clear）。
+    pub fn status_withdrawn(&self) -> bool {
+        self.screen.status.withdrawn()
+    }
+
+    /// 程序说它在等用户（OSC 7501；子任务的也算）。
+    pub fn status_blocked(&self) -> bool {
+        self.screen.status.blocked()
+    }
+
     /// 记录表里的记录数。
     pub fn status_records(&self) -> usize {
         self.screen.status.len()

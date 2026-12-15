@@ -189,6 +189,8 @@ pub fn parse_report(body: &str) -> Option<Report> {
 /// 每个终端的记录表。
 #[derive(Clone, Debug, Default)]
 pub struct StatusTable {
+    /// 最后一条记录是程序自己撤回的（不是提示符出来时丢掉的）。
+    withdrawn: bool,
     records: Vec<StatusRecord>,
     clock: u64,
 }
@@ -213,7 +215,9 @@ impl StatusTable {
             Report::Clear { id } => {
                 let before = self.records.len();
                 self.records.retain(|r| r.id != id);
-                before != self.records.len()
+                let changed = before != self.records.len();
+                self.withdrawn |= changed && self.records.is_empty();
+                changed
             }
             Report::Set {
                 id,
@@ -224,6 +228,7 @@ impl StatusTable {
                 title,
                 msg,
             } => {
+                self.withdrawn = false;
                 let app = app.or_else(|| self.inherited_app(&id));
                 self.clock += 1;
                 let record = StatusRecord {
@@ -286,6 +291,17 @@ impl StatusTable {
         let changed = !self.records.is_empty();
         self.records.clear();
         changed
+    }
+
+    /// 程序自己撤回了全部记录：它不在了。
+    pub fn withdrawn(&self) -> bool {
+        self.withdrawn
+    }
+
+    /// 有哪一条在等用户（子任务的也算）。
+    pub fn blocked(&self) -> bool {
+        let mut all = self.records.iter();
+        all.any(|r| r.state == ProgramState::Blocked)
     }
 
     /// 有根记录取根记录，否则取最近更新的。

@@ -787,3 +787,35 @@ fn explain_tells_why_without_leaking() {
     assert!(!text.contains("TOPSECRET") && !v.to_string().contains("TOPSECRET"));
     assert!(!berth(&p, &["agent", "explain", "nope"]).status.success());
 }
+
+/// Codex：上一轮刚做完（通知还新鲜），这一轮又在等批准。回车就是同意，不能发（终审 1）。
+/// 还有 agent 自己发的提示符标记：丢掉了「在跑」的记录，但它还在，照样能发（终审 3）。
+#[test]
+fn what_the_program_says_about_waiting_always_counts() {
+    let p = paths("cp6");
+    let _c = Cleanup(p.clone());
+    let root = repo("cp6");
+    let notify = format!(
+        "system(q('{}' hook notify --agent codex '{{\"type\":\"agent-turn-complete\"}}' </dev/null));",
+        berth_exe()
+    );
+    let steps = [
+        BRACKETED,
+        r#"print "\e]7501;state=working:app=codex\e\\";"#,
+        r#"print "\e]133;A\a";"#,
+        r#"open(F, ">", "marked"); close F;"#,
+        r#"select(undef, undef, undef, 0.1) until -e "go";"#,
+        &notify,
+        r#"print "\e]7501;state=working:app=codex\e\\";"#,
+        r#"print "\e]7501;state=blocked:kind=permission:app=codex\e\\";"#,
+        "sleep 30;",
+    ];
+    let id = pane_in(&p, &root, &perl_agent("cp6", &steps));
+    wait_for("the mark", 15, || root.join("marked").exists());
+    wait_for("still an agent", 10, || prompt(&p, &id, "x").is_ok());
+    std::fs::write(root.join("go"), "").unwrap();
+    wait_for("blocked state", 15, || {
+        status(&p, &id)["state"] == "blocked"
+    });
+    assert!(prompt(&p, &id, "x").unwrap_err().contains("等你回答"));
+}
