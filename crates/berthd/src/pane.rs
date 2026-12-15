@@ -5,9 +5,9 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use berth_pty::client::{HolderEvent, HolderInfo, PtyHolder, spawn_holder};
@@ -20,9 +20,53 @@ use berth_client::paths::Paths;
 
 #[derive(Debug)]
 pub enum PaneEvent {
-    Output { offset: u64, bytes: Vec<u8> },
+    Output {
+        offset: u64,
+        bytes: Vec<u8>,
+        /// 处理完（或者丢掉）这块时放手，读线程才接着读。
+        credit: Credit,
+    },
     Exited(i32),
     Lost(String),
+}
+
+/// 一个 pane 读出来、还没处理的输出最多这么多字节。再多就不读了：积压留在持有进程与 PTY 里，程序自己会等。
+/// 不限的话，一个 pane 猛发贵的命令（解压图片）能让别的 pane 等几十秒、daemon 的内存涨到几个 GB。
+const MAX_BACKLOG: usize = 256 * 1024;
+
+#[derive(Debug, Default)]
+struct Backlog {
+    bytes: Mutex<usize>,
+    drained: Condvar,
+}
+
+impl Backlog {
+    /// 等到有空位，占上 `n` 字节。
+    fn take(self: &Arc<Self>, n: usize) -> Credit {
+        let mut held = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        while *held > 0 && *held + n > MAX_BACKLOG {
+            held = self.drained.wait(held).unwrap_or_else(|e| e.into_inner());
+        }
+        *held += n;
+        Credit {
+            backlog: self.clone(),
+            bytes: n,
+        }
+    }
+}
+
+/// 一块输出占着的位置，丢弃时让出来。
+#[derive(Debug)]
+pub struct Credit {
+    backlog: Arc<Backlog>,
+    bytes: usize,
+}
+
+impl Drop for Credit {
+    fn drop(&mut self) {
+        *self.backlog.bytes.lock().unwrap_or_else(|e| e.into_inner()) -= self.bytes;
+        self.backlog.drained.notify_one();
+    }
 }
 
 pub struct PaneSpawn {
@@ -117,10 +161,17 @@ impl PaneIo {
         std::thread::Builder::new()
             .name("berthd-pane-read".into())
             .spawn(move || {
+                let backlog = Arc::new(Backlog::default());
                 loop {
                     let (ev, last) = match output.recv() {
                         Ok(HolderEvent::Output { offset, bytes }) => {
-                            (PaneEvent::Output { offset, bytes }, false)
+                            let credit = backlog.take(bytes.len());
+                            let ev = PaneEvent::Output {
+                                offset,
+                                bytes,
+                                credit,
+                            };
+                            (ev, false)
                         }
                         Ok(HolderEvent::Exited(code)) => (PaneEvent::Exited(code), true),
                         Ok(HolderEvent::Error { code, message }) => (

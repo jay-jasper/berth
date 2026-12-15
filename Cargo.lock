@@ -374,6 +374,7 @@ dependencies = [
  "log",
  "miniz_oxide 0.8.9",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

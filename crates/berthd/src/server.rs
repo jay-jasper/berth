@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use interprocess::local_socket::ListenerOptions;
 use interprocess::local_socket::tokio::Stream;
 use interprocess::local_socket::tokio::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use term_proto::frame::FrameReader;
 use term_proto::frame_msg::Frame;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::daemon::{Daemon, ToDaemon};
@@ -116,6 +118,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         pending_recs: HashMap::new(),
         early_hooks: Vec::new(),
         image_conns: Default::default(),
+        wires: HashMap::new(),
         cell: (0, 0),
         image_files: std::env::var_os(crate::images::FILES_ENV).is_some_and(|v| v == "1"),
         slow: std::cell::RefCell::new(Vec::new()),
@@ -224,8 +227,13 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     let stream = std::sync::Arc::new(stream);
     let wr = stream.clone();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Frame>(crate::daemon::CONN_QUEUE);
+    let image_bytes = std::sync::Arc::new(AtomicUsize::new(0));
+    let queued = image_bytes.clone();
     let mut writer = tokio::spawn(async move {
         while let Some(f) = out_rx.recv().await {
+            if let Frame::ImageData(d) = &f {
+                queued.fetch_sub(d.bytes.len(), Ordering::Relaxed);
+            }
             match f.encode() {
                 Ok(bytes) => {
                     if (&*wr).write_all(&bytes).await.is_err() {
@@ -284,6 +292,10 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
                     conn,
                     hello,
                     out: o,
+                    wire: crate::daemon::Wire {
+                        image_bytes: image_bytes.clone(),
+                        writer: writer.abort_handle(),
+                    },
                     peer_pid,
                 },
                 (Some(_), other) => {
