@@ -26,8 +26,8 @@ pub(crate) struct HistoryCache {
     images: Vec<(i64, ImagePlacement)>,
     /// 在路上的请求。每个 pane 同时只有一个；daemon 每个请求正好答一条。
     waiting: Option<HistoryFetch>,
-    /// 刚得到空答复的请求：新的范围还在路上，先不重复问，等下一帧屏幕。
-    refused: Option<HistoryFetch>,
+    /// 刚得到空的答复，而且问的不是过时的范围：新的范围还在路上，等下一帧屏幕再问。
+    refused: bool,
 }
 
 impl HistoryCache {
@@ -40,6 +40,10 @@ impl HistoryCache {
     /// 断线：在路上的请求不会有回复了。
     pub fn disconnected(&mut self) {
         self.waiting = None;
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
     }
 
     pub fn row(&self, at: u64) -> Option<&[RenderCell]> {
@@ -55,14 +59,18 @@ impl HistoryCache {
         self.rows.entry(at).or_insert(Cached { cells, sure: false });
     }
 
-    pub fn answered(&mut self, empty: bool) {
+    /// `range`：窗口现在知道的范围。答复在路上时范围已经变了的，是问得过时了，可以立刻重新问。
+    pub fn answered(&mut self, empty: bool, range: Option<HistoryRange>) {
         let asked = self.waiting.take();
-        self.refused = asked.filter(|_| empty);
+        let current = asked
+            .zip(range)
+            .is_some_and(|(f, r)| f.epoch == r.epoch && f.from >= r.first);
+        self.refused = empty && current;
     }
 
     /// 来了一帧屏幕：被拒过的可以再问。
     pub fn retry(&mut self) {
-        self.refused = None;
+        self.refused = false;
     }
 
     pub fn insert(
@@ -103,7 +111,7 @@ impl HistoryCache {
         visible: Range<u64>,
         margin: u64,
     ) -> Option<HistoryFetch> {
-        if self.waiting.is_some() {
+        if self.waiting.is_some() || self.refused {
             return None;
         }
         let clamp = |r: Range<u64>| r.start.max(range.first)..r.end.min(range.end);
@@ -121,9 +129,6 @@ impl HistoryCache {
             from,
             count: (end - from) as u32,
         };
-        if self.refused.as_ref() == Some(&fetch) {
-            return None;
-        }
         self.waiting = Some(fetch.clone());
         Some(fetch)
     }
@@ -153,18 +158,18 @@ mod tests {
         let r = range(100, 1000);
         assert_eq!(ask(&mut c, r, 500..510), Some(500..530));
         assert_eq!(ask(&mut c, r, 500..510), None, "one in flight");
-        c.answered(false);
+        c.answered(false, None);
         c.insert(500, vec![Vec::new(); 30], std::iter::empty());
         assert_eq!(ask(&mut c, r, 500..510), Some(480..500));
-        c.answered(false);
+        c.answered(false, None);
         c.insert(480, vec![Vec::new(); 20], std::iter::empty());
         assert_eq!(ask(&mut c, r, 500..510), None, "nothing missing");
         // 不出范围；顶着的行仍然去取。
         assert_eq!(ask(&mut c, r, 95..105), Some(100..125));
-        c.answered(false);
+        c.answered(false, None);
         c.guess(999, Vec::new());
         assert_eq!(ask(&mut c, r, 995..1005), Some(995..1000));
-        c.answered(false);
+        c.answered(false, None);
         let keep = 490..505;
         c.prune(std::slice::from_ref(&keep));
         assert!(c.row(490).is_some() && c.row(489).is_none() && c.row(999).is_none());
@@ -174,11 +179,16 @@ mod tests {
     fn a_refused_request_waits_for_the_next_frame() {
         let mut c = HistoryCache::default();
         assert!(ask(&mut c, range(0, 100), 10..20).is_some());
-        c.answered(true);
+        c.answered(true, Some(range(0, 100)));
+        // 别的位置（另一个窗口）也不问：两个窗口轮流被拒会一直转下去。
         assert_eq!(ask(&mut c, range(0, 100), 10..20), None);
-        // 范围变了：不是同一个请求，立刻再问。
+        assert_eq!(ask(&mut c, range(0, 100), 50..60), None);
+        c.retry();
+        // 答复在路上时范围已经变了：问得过时，立刻再问。
+        assert_eq!(ask(&mut c, range(0, 100), 10..20), Some(10..40));
+        c.answered(true, Some(range(15, 100)));
         assert_eq!(ask(&mut c, range(15, 100), 10..20), Some(15..40));
-        c.answered(true);
+        c.answered(true, Some(range(15, 100)));
         c.retry();
         assert_eq!(ask(&mut c, range(15, 100), 10..20), Some(15..40));
     }

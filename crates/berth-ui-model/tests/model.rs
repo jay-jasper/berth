@@ -357,6 +357,7 @@ fn input_goes_to_the_selected_live_pane() {
     );
     let fx = m.handle(Event::Paste {
         window: 1,
+        pane: "p1".into(),
         text: "multi\nline".into(),
     });
     assert_eq!(

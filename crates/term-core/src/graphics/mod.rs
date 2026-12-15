@@ -718,6 +718,15 @@ impl Graphics {
         out.into_iter().map(|p| p.view).collect()
     }
 
+    /// 主屏上有几个放置整个在历史里。
+    pub fn count_in_history(&self) -> usize {
+        self.stores[0]
+            .placements
+            .iter()
+            .filter(|p| p.end() <= 0)
+            .count()
+    }
+
     /// 主屏上整个进了历史（一行都不在屏幕上）、与行 [top, bottom)（相对屏幕顶，负的）重叠的放置。
     pub fn in_history(&self, top: i32, bottom: i32) -> Vec<ImagePlacement> {
         let mut out: Vec<&Placement> = self.stores[0]

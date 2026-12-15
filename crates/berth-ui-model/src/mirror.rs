@@ -53,8 +53,8 @@ pub struct ScreenMirror {
     bracketed_paste: bool,
     /// 翻看时用的历史行。没人翻看时是空的。
     pub(crate) cache: HistoryCache,
-    /// 有窗口在翻看：滚走的行先记下来顶着。
-    pub(crate) browsing: bool,
+    /// 各个翻看的窗口附近、值得留着的行。没人翻看时是空的。
+    pub(crate) keep: Vec<Range<u64>>,
 }
 
 impl ScreenMirror {
@@ -95,6 +95,11 @@ impl ScreenMirror {
     /// 程序改过的颜色；都没改过时各项是空的。
     pub fn colors(&self) -> &ScreenColors {
         &self.colors
+    }
+
+    /// 手上留着几行历史（测试用）。
+    pub fn cached_rows(&self) -> usize {
+        self.cache.len()
     }
 
     /// 滚动历史的范围：屏幕第一行的绝对行号是 `end`。
@@ -152,8 +157,8 @@ impl ScreenMirror {
     }
 
     /// 历史行到了。返回画面可能变了没有。
-    pub(crate) fn apply_history(&mut self, h: &HistoryRows, keep: &[Range<u64>]) -> bool {
-        self.cache.answered(h.rows.is_empty());
+    pub(crate) fn apply_history(&mut self, h: &HistoryRows) -> bool {
+        self.cache.answered(h.rows.is_empty(), self.history);
         let (Some(range), Some(grid)) = (self.history, &self.grid) else {
             return false;
         };
@@ -182,7 +187,7 @@ impl ScreenMirror {
             .collect();
         self.learn_links(&h.links);
         self.cache.insert(h.from, rows, h.images.iter().copied());
-        self.cache.prune(keep);
+        self.cache.prune(&self.keep);
         true
     }
 
@@ -201,13 +206,16 @@ impl ScreenMirror {
         let (Some(old), Some(new), Some(grid)) = (self.history, next, &self.grid) else {
             return;
         };
-        if !self.browsing || old.epoch != new.epoch {
+        if self.keep.is_empty() || old.epoch != new.epoch {
             return;
         }
         let gone = new.end.saturating_sub(old.end).min(u64::from(grid.rows)) as usize;
         let lines = grid.cells.chunks(usize::from(grid.cols)).take(gone);
         for (at, line) in (old.end..).zip(lines) {
-            self.cache.guess(at, line.to_vec());
+            // 停在很上面时，底下滚走的行用不着：都记的话窗口的内存会一直涨。
+            if self.keep.iter().any(|r| r.contains(&at)) {
+                self.cache.guess(at, line.to_vec());
+            }
         }
     }
 

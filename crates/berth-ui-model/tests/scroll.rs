@@ -215,6 +215,7 @@ fn typing_and_pasting_go_back_to_the_bottom() {
         },
         Event::Paste {
             window: W,
+            pane: "p".into(),
             text: "a".into(),
         },
         Event::Key {
@@ -360,4 +361,65 @@ fn random_browsing_settles_on_the_truth() {
         }
         assert!(checked > 0);
     }
+}
+
+/// 停在上面不动、底下狂输出：手上留着的行有上限；没人翻看了就清空。
+#[test]
+fn browsing_during_a_flood_does_not_pile_up_rows() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&numbered(0..50));
+    r.handle(Event::WindowOpened {
+        window: 2,
+        cols: 0,
+        rows: 0,
+    });
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    for i in 0..500 {
+        r.write(&numbered(i * 5..i * 5 + 5));
+        r.settle();
+    }
+    let held = r.model.mirror(W).unwrap().cached_rows();
+    assert!((5..200).contains(&held), "{held}");
+    // 翻看的窗口关了，另一个还看着同一个 pane。
+    r.handle(Event::WindowClosed(W));
+    for i in 0..50 {
+        r.write(&numbered(i * 5..i * 5 + 5));
+    }
+    assert_eq!(r.model.mirror(2).unwrap().cached_rows(), 0);
+}
+
+#[test]
+fn clicking_the_hint_does_not_leak_a_release_to_the_program() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.write(&(numbered(0..50) + "\x1b[?1000h"));
+    r.scroll(ScrollBy::Lines(5));
+    r.write(&numbered(50..52));
+    r.sent.clear();
+    for kind in [0, 1] {
+        r.handle(Event::Mouse {
+            window: W,
+            mouse: MouseInput {
+                kind,
+                button: 1,
+                x: 19,
+                y: 4,
+                ..Default::default()
+            },
+        });
+    }
+    assert!(!r.model.scrolled(W));
+    assert!(!r.sent.iter().any(|f| matches!(f, Frame::PaneInput(_))));
+}
+
+#[test]
+fn a_paste_that_arrives_after_switching_panes_is_dropped() {
+    let mut r = Rig::new(20, 5, 1 << 20);
+    r.sent.clear();
+    r.handle(Event::Paste {
+        window: W,
+        pane: "other".into(),
+        text: "rm -rf /".into(),
+    });
+    assert!(r.sent.is_empty());
 }

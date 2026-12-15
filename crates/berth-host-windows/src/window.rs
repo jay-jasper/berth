@@ -681,14 +681,20 @@ impl Drop for WinCanvas {
     }
 }
 
-/// 剪贴板里的文字（`CF_UNICODETEXT`）。别的程序正占着剪贴板时当作没有。
+/// 剪贴板里的文字（`CF_UNICODETEXT`）。别的程序（剪贴板管理器）常常短暂占着它：隔一会儿再试几次。
 fn clipboard_text(hwnd: HWND) -> Option<String> {
     const CF_UNICODETEXT: u32 = 13;
     // SAFETY: 打开成功后一定关上；数据的句柄归剪贴板所有，只在关上之前、锁着的时候读；
     // 长度以内存块的大小为限，不依赖对方写了结尾的 0。
     unsafe {
-        if OpenClipboard(hwnd) == 0 {
-            return None;
+        let mut tries = 0;
+        while OpenClipboard(hwnd) == 0 {
+            tries += 1;
+            if tries == 5 {
+                log::warn!("clipboard is held by another program");
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let handle = GetClipboardData(CF_UNICODETEXT);
         let mut text = None;

@@ -550,6 +550,9 @@ impl App {
 
     /// 把系统剪贴板里的文字粘给窗口 `w` 选中的 pane。
     fn paste(&self, w: WindowId) {
+        let Some(pane) = self.model.borrow().selected(w).map(str::to_owned) else {
+            return;
+        };
         self.shell.with_canvas(slot(w), |c| {
             c.read_clipboard(Box::new(move |text| {
                 // 外壳的画布表正借着：下一轮再交给模型。
@@ -560,7 +563,13 @@ impl App {
                     if text.len() > MAX_PASTE {
                         return set_status("剪贴板里的内容超过 8 MiB，没有粘贴");
                     }
-                    with_app(|a| a.apply(Event::Paste { window: w, text }));
+                    with_app(|a| {
+                        a.apply(Event::Paste {
+                            window: w,
+                            pane,
+                            text,
+                        })
+                    });
                 }));
             }));
         });
@@ -1029,6 +1038,13 @@ impl InputHandler for CanvasInput {
         let w = self.w;
         let mut changed = false;
         with_app(|a| {
+            // 翻看时没有光标，组合中的字画不出来：先回到底部。
+            if p.as_ref().is_some_and(|p| !p.text.is_empty()) && a.model.borrow().scrolled(w) {
+                a.apply(Event::Scroll {
+                    window: w,
+                    by: ScrollBy::Bottom,
+                });
+            }
             if let Some(c) = a.canvases.borrow_mut().get_mut(&w) {
                 changed = c.preedit != p;
                 c.preedit = p;
