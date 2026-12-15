@@ -984,3 +984,33 @@ fn the_address_is_drawn_where_the_window_can_show_it() {
     });
     assert!(r.model.link_is_readable(W));
 }
+
+// ---- 命令标记（S5c 计划 1） ----
+
+#[test]
+fn failed_commands_are_marked_even_after_scrolling_away() {
+    let run = |exit: i32, lines: u32| {
+        format!(
+            "\x1b]133;A\x07$ x\r\n\x1b]133;C\x07{}\x1b]133;D;{exit}\x07",
+            numbered(0..lines)
+        )
+    };
+    let mut r = Rig::new(20, 6, 1 << 20);
+    // 成功的、Ctrl+C 的不标。
+    r.write(&(run(0, 0) + &run(130, 0) + &run(2, 0)));
+    assert_eq!(r.model.failed_rows(W), [2]);
+    // 还在跑的时候就滚进了历史；窗口翻上去看着它，之后才失败。
+    r.write("\x1b]133;A\x07$ make\r\n\x1b]133;C\x07");
+    r.write(&numbered(0..30));
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    assert_eq!(r.model.failed_rows(W), [2]);
+    r.write("\x1b]133;D;1\x07");
+    assert_eq!(r.model.failed_rows(W), [2, 3]);
+    // 重新取到的也一样。
+    r.scroll(ScrollBy::Bottom);
+    assert!(r.model.failed_rows(W).is_empty());
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    assert_eq!(r.model.failed_rows(W), [2, 3]);
+}

@@ -29,6 +29,7 @@ Command.10 4 varint
 Command.10 5 len
 Command.10 6 len
 Command.10 7 len
+Command.10 8 len
 Command.10.5 1 len
 Command.10.5 2 len
 Command.11 1 len
@@ -91,8 +92,12 @@ HistoryRows 5 len
 HistoryRows 6 len
 HistoryRows.4 2 varint
 HistoryRows.4 3 len
+HistoryRows.4 5 len
 HistoryRows.4.3 2 len
 HistoryRows.4.3 5 varint
+HistoryRows.4.5 1 varint
+HistoryRows.4.5 2 varint
+HistoryRows.4.5 3 varint
 HistoryRows.5 1 varint
 HistoryRows.5 2 len
 HistoryRows.5 3 len
@@ -377,6 +382,7 @@ ScreenDelta 12 len
 ScreenDelta 13 varint
 ScreenDelta 14 varint
 ScreenDelta 15 len
+ScreenDelta 16 len
 ScreenDelta 2 varint
 ScreenDelta 3 len
 ScreenDelta 5 len
@@ -407,6 +413,9 @@ ScreenDelta.11.1 9 varint
 ScreenDelta.12 1 varint
 ScreenDelta.12 2 varint
 ScreenDelta.12 3 varint
+ScreenDelta.16 1 varint
+ScreenDelta.16 2 varint
+ScreenDelta.16 3 varint
 ScreenDelta.3 1 varint
 ScreenDelta.3 2 varint
 ScreenDelta.5 1 varint
@@ -419,6 +428,7 @@ ScreenDelta.6.2.1 1 varint
 ScreenDelta.6.2.1 2 varint
 ScreenDelta.6.2.1 3 len
 ScreenDelta.6.2.1 4 varint
+ScreenDelta.6.2.1 5 len
 ScreenDelta.6.2.1.3 1 varint
 ScreenDelta.6.2.1.3 2 len
 ScreenDelta.6.2.1.3 3 varint
@@ -442,6 +452,9 @@ ScreenDelta.6.2.1.3.4.12 1 varint
 ScreenDelta.6.2.1.3.4.2 2 varint
 ScreenDelta.6.2.1.3.6 1 varint
 ScreenDelta.6.2.1.3.6 2 varint
+ScreenDelta.6.2.1.5 1 varint
+ScreenDelta.6.2.1.5 2 varint
+ScreenDelta.6.2.1.5 3 varint
 ScreenDelta.6.3 1 varint
 ScreenDelta.6.3 2 varint
 ScreenDelta.6.3 3 varint
@@ -489,6 +502,7 @@ ScreenSnapshot.4 1 varint
 ScreenSnapshot.4 2 varint
 ScreenSnapshot.4 3 len
 ScreenSnapshot.4 4 varint
+ScreenSnapshot.4 5 len
 ScreenSnapshot.4.3 1 varint
 ScreenSnapshot.4.3 2 len
 ScreenSnapshot.4.3 3 varint
@@ -512,6 +526,9 @@ ScreenSnapshot.4.3.4.12 1 varint
 ScreenSnapshot.4.3.4.2 2 varint
 ScreenSnapshot.4.3.6 1 varint
 ScreenSnapshot.4.3.6 2 varint
+ScreenSnapshot.4.5 1 varint
+ScreenSnapshot.4.5 2 varint
+ScreenSnapshot.4.5 3 varint
 ScreenSnapshot.5 1 varint
 ScreenSnapshot.5 2 varint
 ScreenSnapshot.5 3 varint

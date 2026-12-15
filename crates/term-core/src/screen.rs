@@ -143,6 +143,7 @@ pub(crate) struct Screen {
     pub(crate) saved_mouse: Option<MouseTracking>,
     /// 滚动历史：主屏滚出顶部的行。
     pub(crate) history: crate::history::History,
+    pub(crate) commands: crate::commands::Commands,
     /// 终端图片（Kitty 图形协议）的账本。
     pub(crate) graphics: crate::graphics::Graphics,
     /// 超链接表（OSC 8）：两个屏共用。
@@ -212,6 +213,7 @@ impl Screen {
             saved_mouse: None,
             mouse_cell: None,
             history: crate::history::History::new(crate::history::DEFAULT_SCROLLBACK_BYTES),
+            commands: Default::default(),
             graphics: crate::graphics::Graphics::default(),
             links: crate::links::LinkTable::default(),
             palette: crate::palette::Palette::default(),
@@ -975,6 +977,11 @@ impl Screen {
                 history.clear();
                 history
             },
+            commands: {
+                let mut commands = std::mem::take(&mut self.commands);
+                commands.clear();
+                commands
+            },
             title: std::mem::take(&mut self.title),
             palette: {
                 // 程序改过的颜色都还原；宿主给的默认色留着。
@@ -1102,6 +1109,7 @@ impl Screen {
                 for r in y + 1..rows {
                     self.erase_cells(r, 0, cols, selective);
                 }
+                self.forget_prompts(if x == 0 { y } else { y + 1 });
             }
             1 => {
                 for r in 0..y {
@@ -1117,6 +1125,7 @@ impl Screen {
                 if !selective {
                     self.graphics.clear_screen(self.alt);
                 }
+                self.forget_prompts(0);
             }
             // 清滚动历史；屏幕不动。
             3 => {
@@ -1124,6 +1133,24 @@ impl Screen {
                 self.graphics.clear_history(false);
             }
             _ => {}
+        }
+    }
+
+    /// 第 `from` 行起整行擦掉了：那里的提示符没了。shell 画提示符之前自己也会擦屏（zsh 发 `ESC[J`，
+    /// Ctrl+L 清屏重画），所以还开着的提示符要是哪一行都不在了，就记到光标所在的行。
+    fn forget_prompts(&mut self, from: u16) {
+        if self.alt {
+            return;
+        }
+        for y in from..self.rows() {
+            let meta = self.grid.row_meta_mut(y);
+            meta.command = 0;
+            meta.marks = Default::default();
+        }
+        if let Some(id) = self.commands.at_prompt()
+            && !(0..self.rows()).any(|y| self.grid.row_meta(y).command == id)
+        {
+            self.grid.row_meta_mut(self.y).command = id;
         }
     }
 

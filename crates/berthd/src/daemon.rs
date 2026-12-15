@@ -44,6 +44,28 @@ const RECONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// 回到状态线程执行的续体（git 线程上的一步做完之后）。
 pub(crate) type Cont = Box<dyn FnOnce(&mut Daemon) + Send>;
 
+/// OSC 7 里的主机名是不是本机。空的、`localhost` 算本机；别的要和本机的名字一样（不看域名部分与大小写）。
+fn local_host(host: &str) -> bool {
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let short = |h: &str| h.split('.').next().unwrap_or("").to_ascii_lowercase();
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let own = NAME.get_or_init(own_host_name);
+    !own.is_empty() && short(own) == short(host)
+}
+
+#[cfg(unix)]
+fn own_host_name() -> String {
+    let name = rustix::system::uname();
+    name.nodename().to_string_lossy().into_owned()
+}
+
+#[cfg(windows)]
+fn own_host_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
 /// 写剪贴板的配额：最多连着几次，之后每秒一次。只看「离上次多久」的话，在编辑器里连着复制两次，
 /// 第二次会被丢掉，剪贴板里留下的是旧的。
 #[derive(Debug, Default)]
@@ -258,6 +280,8 @@ pub(crate) struct PaneRt {
     pub(crate) status_sent: Option<Instant>,
     pub(crate) status_pending: bool,
     pub(crate) clipboard: ClipboardQuota,
+    /// shell 报的当前目录（OSC 7）。程序给的，只拿来当新 shell 的起始目录。
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 pub(crate) struct Daemon {
@@ -563,6 +587,7 @@ impl Daemon {
                     pending: Vec::new(),
                     next_offset: 0,
                     clipboard: ClipboardQuota::default(),
+                    cwd: None,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -1515,7 +1540,19 @@ impl Daemon {
         } else {
             np.argv.into_iter().map(OsString::from).collect()
         };
-        let cwd = if np.cwd.is_empty() { home() } else { np.cwd };
+        // 挨着哪个 pane 就落在它的当前目录；目录已经不在了就用给的。指定了 worktree 的不管这个。
+        let near = self
+            .state
+            .find(&np.near)
+            .ok()
+            .filter(|_| worktree.is_empty() && !np.near.is_empty())
+            .and_then(|id| self.panes.get(&id)?.cwd.clone())
+            .filter(|p| p.is_dir());
+        let cwd = match near {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None if np.cwd.is_empty() => home(),
+            None => np.cwd,
+        };
         let cols = u16::try_from(np.cols).ok().filter(|&c| c > 0).unwrap_or(80);
         let rows = u16::try_from(np.rows).ok().filter(|&r| r > 0).unwrap_or(24);
         let mut env = build_env(
@@ -1527,7 +1564,11 @@ impl Daemon {
         );
         // agent 包装脚本与 shell 集成（S2a）：记录里保留用户给的 argv，实际启动用改写后的。
         let spawn_argv = match &self.integration {
-            Some(it) => crate::shims::rewrite(&argv_os, &mut env, it),
+            Some(it) => {
+                let argv = crate::shims::rewrite(&argv_os, &mut env, it);
+                crate::shims::set_marks(&mut env, self.config.shell_integration);
+                argv
+            }
             None => argv_os.clone(),
         };
         // 占位：连接就绪前到达的事件先缓冲（读线程可能比 Spawned 消息先送达）。
@@ -1541,6 +1582,7 @@ impl Daemon {
                 pending: Vec::new(),
                 next_offset: 0,
                 clipboard: ClipboardQuota::default(),
+                cwd: None,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -1716,6 +1758,7 @@ impl Daemon {
                 let mut osc9 = Vec::new();
                 let mut notes = Vec::new();
                 let mut clips = Vec::new();
+                let mut cwd = None;
                 let mut title = None;
                 for e in events {
                     match e {
@@ -1727,7 +1770,8 @@ impl Daemon {
                         TermEvent::Clipboard { selection, data } => {
                             clips.push((selection, data));
                         }
-                        // 目录（OSC 7）、命令标记（OSC 133）：内核给了事件，这里还不用（S5c）。
+                        TermEvent::Cwd { host, path } => cwd = Some((host, path)),
+                        // 命令标记（OSC 133）：记在内核的命令表里，随屏幕帧走。
                         _ => {}
                     }
                 }
@@ -1740,6 +1784,12 @@ impl Daemon {
                 for s in osc9 {
                     self.terminal_notification(id, String::new(), s.clone());
                     self.agent_signal(id, AgentInput::Osc9(s));
+                }
+                if let Some((host, path)) = cwd
+                    && local_host(&host)
+                    && let Some(rt) = self.panes.get_mut(id)
+                {
+                    rt.cwd = Some(PathBuf::from(path));
                 }
                 for (selection, data) in clips {
                     self.on_clipboard(id, selection, data);

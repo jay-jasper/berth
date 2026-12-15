@@ -3,6 +3,7 @@
 mod base64;
 mod cell;
 mod charset;
+pub mod commands;
 pub mod engine;
 pub mod graphics;
 mod grid;

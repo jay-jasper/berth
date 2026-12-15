@@ -21,6 +21,8 @@ pub struct Decor {
     pub selection: Vec<[u16; 3]>,
     /// 鼠标底下的链接：加下划线。格式同上。
     pub link: Vec<[u16; 3]>,
+    /// 失败的命令的提示符在哪几行：左缘画一条红的，不占列。
+    pub failed: Vec<u16>,
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。
@@ -295,6 +297,10 @@ pub fn build_instances_decor(
     out.extend(fronts);
     out.extend(lines);
     out.extend(cursor_line);
+    for y in decor.failed.iter().filter(|y| **y < grid.rows) {
+        let y = f32::from(*y) * ch;
+        out.push(solid(0.0, y, 2.0 * thick, ch, theme.ansi[9]));
+    }
     sections.text = out.len() as u32;
     if let Some(o) = overlay {
         push_preedit(o, grid.cols, cell, theme, glyphs, out);

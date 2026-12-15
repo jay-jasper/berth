@@ -128,6 +128,30 @@ impl Terminal {
         range
     }
 
+    /// 屏幕第 `y` 行是哪条命令的提示符。
+    pub fn row_command(&self, y: u16) -> Option<crate::commands::CommandMark> {
+        let s = &self.screen;
+        if s.alt || y >= s.grid.rows() {
+            return None;
+        }
+        s.commands.mark(s.grid.row_meta(y).command)
+    }
+
+    /// 编号是 `id` 的命令。
+    pub fn command(&self, id: u32) -> Option<&crate::commands::Command> {
+        self.screen.commands.get(id)
+    }
+
+    /// 一共结束过多少条命令。
+    pub fn finished_commands(&self) -> u64 {
+        self.screen.commands.finished()
+    }
+
+    /// 第 `since` 条之后结束的命令（最近 256 条以内）。
+    pub fn finished_since(&self, since: u64) -> Vec<crate::commands::CommandMark> {
+        self.screen.commands.finished_since(since)
+    }
+
     /// 屏幕第 `y` 行是写满之后折到下一行的。
     pub fn row_wrapped(&self, y: u16) -> bool {
         let g = &self.screen.grid;
@@ -214,6 +238,7 @@ impl TermEngine for Terminal {
             cells: cells.into_iter().map(RenderCell::from_cell).collect(),
             wrapped: meta.wrapped,
             marks: meta.marks,
+            command: self.screen.commands.mark(meta.command),
         })
     }
 

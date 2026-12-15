@@ -1605,6 +1605,7 @@ fn draw_app(
                     reverse_video: m.reverse_video(),
                     selection: app.model.borrow().selected_cells(w),
                     link: app.model.borrow().link_cells(w),
+                    failed: app.model.borrow().failed_rows(w),
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )

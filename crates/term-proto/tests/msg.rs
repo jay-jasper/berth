@@ -18,6 +18,7 @@ fn new_pane_round_trip() {
         cmd_id: 7,
         base_epoch: 41,
         command: Some(command_envelope::Command::NewPane(NewPane {
+            near: String::new(),
             title: String::new(),
             worktree: String::new(),
             argv: vec!["zsh".into(), "-l".into()],

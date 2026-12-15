@@ -35,6 +35,8 @@ pub struct Config {
     pub word_chars: String,
     pub program_write: ProgramWrite,
     pub copy_on_select: bool,
+    /// 让 zsh / bash 报告命令的边界与当前目录（S5c）。
+    pub shell_integration: bool,
 }
 
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -57,6 +59,7 @@ impl Default for Config {
             word_chars: DEFAULT_WORD_CHARS.into(),
             program_write: ProgramWrite::default(),
             copy_on_select: false,
+            shell_integration: true,
         }
     }
 }
@@ -226,6 +229,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
             };
         }
         "clipboard.copy_on_select" => c.copy_on_select = v.as_bool().ok_or(SWITCH)?,
+        "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
         _ => return Err(""),
     }
     Ok(())
@@ -268,6 +272,8 @@ mod tests {
             [clipboard]
             program_write = "ask"
             copy_on_select = true
+            [shell]
+            integration = false
             "##,
         );
         let c = c.unwrap();
@@ -287,6 +293,7 @@ mod tests {
                 word_chars: "-_".into(),
                 program_write: ProgramWrite::Ask,
                 copy_on_select: true,
+                shell_integration: false,
             }
         );
         assert_eq!(parse("").0, Some(Config::default()));
