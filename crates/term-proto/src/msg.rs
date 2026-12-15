@@ -554,7 +554,7 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14, 15, 16")]
+    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14, 15, 16, 17")]
     pub req: Option<request::Req>,
 }
 
@@ -581,6 +581,9 @@ pub mod request {
         /// pane 的当前目录底下有哪些文件（S5d）。
         #[prost(message, tag = "16")]
         Files(super::FilesRequest),
+        /// pane 的 agent 状态依据什么（S5d）。
+        #[prost(message, tag = "17")]
+        Explain(super::ExplainRequest),
     }
 }
 
@@ -588,7 +591,7 @@ pub mod request {
 pub struct Response {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14, 15, 16, 17")]
+    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14, 15, 16, 17, 18")]
     pub resp: Option<response::Resp>,
 }
 
@@ -611,6 +614,8 @@ pub mod response {
         Prompt(super::PromptReply),
         #[prost(message, tag = "17")]
         Files(super::FilesReply),
+        #[prost(message, tag = "18")]
+        Explain(super::ExplainReply),
     }
 }
 
@@ -644,6 +649,61 @@ pub struct FilesReply {
     /// 太多，只给了一部分。
     #[prost(bool, tag = "2")]
     pub truncated: bool,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ExplainRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
+/// 一个 pane 的 agent 状态依据什么。不含 agent 的消息、标题与 hook 载荷的内容。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ExplainReply {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(enumeration = "AgentState", tag = "2")]
+    pub state: i32,
+    #[prost(enumeration = "AgentBlockedKind", tag = "3")]
+    pub kind: i32,
+    #[prost(enumeration = "StatusSource", tag = "4")]
+    pub source: i32,
+    /// 按哪条规则定的（稳定的代号；空 = 还没有定过），与给人看的说明。
+    #[prost(string, tag = "5")]
+    pub rule: String,
+    #[prost(string, tag = "6")]
+    pub why: String,
+    /// 多久之前定的。
+    #[prost(uint64, tag = "7")]
+    pub decided_ms_ago: u64,
+    /// 各来源最后说了什么；没说过的不在里面。
+    #[prost(message, repeated, tag = "8")]
+    pub heard: Vec<Heard>,
+    /// 还有几次工具调用等用户回答。
+    #[prost(uint32, tag = "9")]
+    pub waiting: u32,
+    /// 多久之后会自己重看；缺省 = 不会。
+    #[prost(uint64, optional, tag = "10")]
+    pub recheck_ms: Option<u64>,
+    /// 前台进程；空 = 不知道。
+    #[prost(string, tag = "11")]
+    pub foreground: String,
+    #[prost(bool, tag = "12")]
+    pub bracketed_paste: bool,
+    /// 现在为什么不能往里发文字；空 = 能发。
+    #[prost(string, tag = "13")]
+    pub refusal: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Heard {
+    /// `hook`、`osc7501`、`osc9`。
+    #[prost(string, tag = "1")]
+    pub source: String,
+    #[prost(string, tag = "2")]
+    pub what: String,
+    #[prost(uint64, tag = "3")]
+    pub ms_ago: u64,
 }
 
 // ---- 回合与 diff（S3a 规格 5.5） ----
