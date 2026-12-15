@@ -16,7 +16,7 @@
 | 工期口径 | [docs/12](../../12-roadmap.md) 的工期按「2 人全职、其中 1 人专做 term-core」估算，**不适用于本规划**。本文的周数只是排序用的估算，G1 之后用实测重估总工期并更新 docs/12 |
 | 硬件 | 只有一台 Apple Silicon Mac。Windows / Linux 只能用虚拟机与 CI |
 | CPU 架构 | 虚拟机是 ARM64（Windows 11 on ARM、aarch64 Linux），CI 的托管 runner 是 x64，两边验证的不是同一个产物。**Windows 虚拟机里一律运行 x64 构建**（`x86_64-pc-windows-msvc`，经系统仿真运行）：与 CI 产物一致；输入法是加载进进程的 DLL，必须与进程同架构，第三方输入法（搜狗等）不一定有 ARM64 版。Linux 虚拟机运行 aarch64 原生构建，x64 由 CI 覆盖。虚拟机里的性能数据一律标「待 P0b」 |
-| P0 的拆分 | **P0a**：Mac 真机完整验收 + Windows / Linux 在虚拟机与 CI 里验证「能不能工作」；**P0b**：Windows / Linux 真机验收，独立里程碑，不阻塞 S1，但**最晚在 S5 开始前完成**（真机才能暴露的输入法、混合 DPI、Wayland、帧节奏问题不能拖到自研终端日用阶段）。建议尽早购置一台 x64 小主机装 Windows 11 与 Linux 双系统 |
+| P0 的拆分 | **P0a**：Mac 真机完整验收 + Windows / Linux 在虚拟机与 CI 里验证「能不能工作」；**P0b**：Windows / Linux 真机验收，独立里程碑，不阻塞 S1，但**最晚在 S5b 开始前完成**（2026-12-15 负责人从「S5 开始前」改）（真机才能暴露的输入法、混合 DPI、Wayland、帧节奏问题不能拖到自研终端日用阶段）。建议尽早购置一台 x64 小主机装 Windows 11 与 Linux 双系统 |
 | 托管与 CI | GitHub + GitHub Actions（runner：macos-15、ubuntu-24.04、windows-2025，以 GitHub 当时提供的为准） |
 | 推进方式 | 风险先行 + 接口先定（比较过的备选：平台纵切、横向分层）。风险先行落实到执行顺序上，见 2.5.1 |
 
@@ -25,7 +25,7 @@
 | # | 子项目 | 范围 | 对应阶段（[docs/12](../../12-roadmap.md)） | 依赖 |
 |---|---|---|---|---|
 | **S0** | **P0a 三平台 spike（奠基）** | 本文第 2 部分 | P0 | — |
-| S0b | P0b 真机验收 | Windows / Linux 真机上的输入法、混合 DPI、Wayland（GNOME、KDE）、X11、NVIDIA 专有驱动；按结论启用替代方案 | P0 | S0，以及硬件到位；最晚在 S5 开始前完成 |
+| S0b | P0b 真机验收 | Windows / Linux 真机上的输入法、混合 DPI、Wayland（GNOME、KDE）、X11、NVIDIA 专有驱动；按结论启用替代方案 | P0 | S0，以及硬件到位；最晚在 S5b 开始前完成 |
 | S1 | daemon 核心 | 三层状态（ADR-0008）、`berth-pty` 正式版与持有进程协议版本化（ADR-0009）、prost 协议与 schema 快照测试（ADR-0010）、CLI 骨架、`berth attach`（ADR-0012）。S1 规格必须先决定 attach 的接入方式（见本表下方说明） | P1 | S0 |
 | S1b | 客户端骨架 | `berth-app` 连接 daemon（`term-proto` 客户端、`StatePatch` 镜像、重连）；`berth-ui-model` 的基础与测试方式；侧栏（worktree / pane 列表、状态环、未读点）的 nsh 薄视图；面板挂载点。S2、S3 的面板都长在它上面 | P1 | S0、S1 |
 | S2 | agent 集成与注意力 | agent 适配器、hook、状态环（ADR-0011、[docs/15](../../15-agent-signals.md)）；收件箱、Feed、通知管线（ADR-0013、[docs/16](../../16-attention.md)）；skill 文件 | P1 | S1；界面部分依赖 S1b |
@@ -199,7 +199,7 @@ AI agent 承担的每个任务都必须带自动化验证（单测、金样或 C
 | Windows Named Pipe 的默认权限允许其他本地用户读取终端输出 | P0a 只在个人虚拟机上运行，可接受；S1 必须加 DACL，写进 spike-report 的「S1 必修」清单 |
 | 随包 ConPTY 的 OpenConsole 进程是否要放进 pane 的 Job Object（[docs/03](../../03-daemon.md) 第 5.3 节这样要求，但 `conpty.dll` 不给出它的句柄） | M1 在 Windows 上观察关闭 pane 后 OpenConsole 是否残留，结论写进 spike-report 并更新 docs/03 |
 | 根进程退出后仍存活的后代进程由谁回收 | P0a 不处理；S1 的 `ProcessReaper` 定案 |
-| P0b 的硬件 | 最晚在 S5 开始前到位（第 0 节） |
+| P0b 的硬件 | 最晚在 S5b 开始前到位（第 0 节） |
 | macOS 托管 runner 能否跑 Metal | M0 验证；不行则 Metal 金样改为本机必跑 |
 | 虚拟机里 Windows 的 DX12 / Linux 的 Vulkan 是否可用 | M1 验证；不可用时用软件后端（WARP / llvmpipe）证明管道，性能数据标「待 P0b」 |
 | 路线图中 P0 拆为 P0a / P0b 的文档更新 | G2 时随 spike-report 一并修改 [docs/12](../../12-roadmap.md) |
