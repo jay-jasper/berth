@@ -23,6 +23,9 @@
   - 前台是 `ssh`、`docker`、`tmux` 这类把终端接到别处的程序时，报完状态之后又出现提示符（OSC 133 A）就不发。对面既不撤回状态、shell 也不发 OSC 133
     的话，认不出来。
 
+- **状态显示得不对时**：`berth agent explain PANE` 写出各来源最后说了什么、按哪条规则定的、何时会再看、能不能往里发文字。只有事件名、状态词、程序名与
+  时间，不含提示词与命令。
+
 ## 2. 调研方法（P0，3–5 天，可与渲染 spike 并行）
 
 1. 写一个最小录制器：PTY 透传 + 落盘（复用 `berth-pty` 原型），格式同 [11](11-testing-perf.md) 的 `.berthrec`。
@@ -81,6 +84,8 @@ Codex 把整批查询一次发出、共等 250 ms，所以应答要快；超时�
 - 不默认给 agent 加权限绕过参数（Orca 默认加 `--dangerously-skip-permissions` 等，Berth 不采纳）；审批成本由 Feed 降低（[16](16-attention.md)）。
 
 ## 5. 屏幕规则（兜底层）
+
+> **推迟**（负责人，2026-12-15）：要支持的两个 agent 都能从 hook 与 OSC 7501 拿到状态，而每条规则要有的录制一段也没有。等要接一个两样都没有的 agent 时，先录再写。
 
 参考 herdr TUI 的 agent manifest（已确认），设计为：
 

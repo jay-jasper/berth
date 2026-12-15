@@ -32,10 +32,9 @@ berth pane prompt  PANE --text T [--wait [--timeout 30m]]   # = send --submit-wh
 berth pane capture PANE [--lines N] [--scrollback] [--redact] [--logical-lines] [--last-command]
 berth pane wait    PANE (--state done|idle|blocked|error|exit) [--timeout 30m]
 berth pane resize  PANE COLSxROWS
-berth pane undo-close [ID]                                  # 恢复保留期内关闭的 pane（03 第 4.2 节）
 
 berth hook    EVENT [--wait] [--json]  # S2a 已实现（--agent、PAYLOAD；--wait 在 S2b）           # 给 agent 的 hook 调用：从 stdin 读事件数据（ADR-0011）；--wait 用于 Feed（16）
-berth agent   explain PANE                      # 屏幕规则的命中证据与规则版本（15 第 5 节）
+berth agent   explain [PANE] [--json]           # S5d 已实现：状态依据什么、现在能不能往里发文字（15 第 1 节）
 berth skill   install [--agent A]       # S2a 已实现               # 安装教 agent 使用 berth 的 SKILL.md（15 第 4 节）
 
 berth inbox   [--unread] [--follow] [--json]    # 收件箱（16）；S2b 已实现

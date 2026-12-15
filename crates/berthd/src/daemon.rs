@@ -2476,6 +2476,10 @@ impl Daemon {
                 }
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
+            Some(request::Req::Explain(e)) => match self.find(&e.pane) {
+                Ok(id) => response::Resp::Explain(self.explain(id)),
+                Err((reason, message)) => self.reject(req.req_id, reason, message),
+            },
             Some(request::Req::Files(f)) => match self.find(&f.pane) {
                 Ok(id) => {
                     self.list_files(conn, req.req_id, self.pane_dir(&id, None));
@@ -2646,6 +2650,52 @@ impl Daemon {
             intent: ReviewIntent::Reply { message: None },
         });
         None
+    }
+
+    /// `berth agent explain`（S5d）。
+    fn explain(&self, id: String) -> term_proto::msg::ExplainReply {
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        let refusal = self.deliverable(&id).err().unwrap_or_default();
+        let mut out = term_proto::msg::ExplainReply {
+            refusal,
+            ..Default::default()
+        };
+        if let Some(rt) = self.panes.get(&id) {
+            let (status, seen) = (rt.agent.status(), rt.agent.evidence(Instant::now()));
+            (out.state, out.kind, out.source) = (status.state, status.kind, status.source);
+            match seen.rule {
+                Some((rule, ago)) => {
+                    out.rule = rule.code().into();
+                    out.why = rule.why().into();
+                    out.decided_ms_ago = ms(ago);
+                }
+                None => out.why = "还没有收到过任何信号".into(),
+            }
+            out.heard = ["hook", "osc7501", "osc9"]
+                .into_iter()
+                .zip(seen.heard)
+                .filter_map(|(source, heard)| {
+                    let (what, ago) = heard?;
+                    Some(term_proto::msg::Heard {
+                        source: source.into(),
+                        what,
+                        ms_ago: ms(ago),
+                    })
+                })
+                .collect();
+            out.waiting = u32::try_from(seen.waiting).unwrap_or(u32::MAX);
+            out.recheck_ms = seen.recheck.map(ms);
+            out.foreground = rt
+                .root_pid
+                .and_then(crate::procs::foreground_name)
+                .unwrap_or_default();
+            out.bracketed_paste = rt
+                .term
+                .as_ref()
+                .is_some_and(|t| term_core::TermEngine::modes(&t.term).bracketed_paste);
+        }
+        out.pane = id;
+        out
     }
 
     /// Compose 框（S5d）：检查与写入在这一步里做完，中间状态不会变。agent 正在干活时也发：它自己会排队或插进这一轮。

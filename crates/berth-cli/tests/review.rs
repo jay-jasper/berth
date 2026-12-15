@@ -742,3 +742,48 @@ fn a_withdrawn_status_means_the_agent_is_gone() {
     go("again");
     wait_for("back", 15, || prompt(&p, &id, "x").is_ok());
 }
+
+/// `berth agent explain`：和发送用的是同一套检查；不带出载荷里的内容（S5d 计划 3）。
+#[test]
+fn explain_tells_why_without_leaking() {
+    let p = paths("ex1");
+    let _c = Cleanup(p.clone());
+    let root = repo("ex1");
+    let shell = pane_in(&p, &root, "sleep 30");
+    let text = ok(berth(&p, &["agent", "explain", &shell]));
+    assert!(
+        text.contains("还没有收到过任何信号") && text.contains("不能，"),
+        "{text}"
+    );
+    let payload = r#"{"tool_name":"Bash","tool_input":{"command":"TOPSECRET"}}"#;
+    let ask = format!(
+        "system(q(printf '%s' '{payload}' | '{}' hook PermissionRequest --agent claude));",
+        berth_exe()
+    );
+    let steps = [BRACKETED, r#"hk("UserPromptSubmit");"#, &ask, "sleep 30;"];
+    let id = pane_in(&p, &root, &perl_agent("ex1", &steps));
+    wait_for("blocked state", 15, || {
+        status(&p, &id)["state"] == "blocked"
+    });
+    let text = ok(berth(&p, &["agent", "explain", &id]));
+    let v: Value =
+        serde_json::from_str(&ok(berth(&p, &["agent", "explain", &id, "--json"]))).unwrap();
+    for part in [
+        "blocked（permission）",
+        "来自 hook",
+        "PermissionRequest",
+        "等你回答",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(
+        (v["rule"].as_str(), v["kind"].as_str()),
+        (Some("hook"), Some("permission"))
+    );
+    assert_eq!(
+        (v["can_send"].as_bool(), v["waiting"].as_u64()),
+        (Some(false), Some(1))
+    );
+    assert!(!text.contains("TOPSECRET") && !v.to_string().contains("TOPSECRET"));
+    assert!(!berth(&p, &["agent", "explain", "nope"]).status.success());
+}

@@ -96,6 +96,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: FeedCmd,
     },
+    /// agent 的状态
+    Agent {
+        #[command(subcommand)]
+        action: AgentCmd,
+    },
     /// 给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
     Skill {
         #[command(subcommand)]
@@ -436,5 +441,16 @@ pub enum ReviewCmd {
         pane: Option<String>,
         #[arg(long)]
         dir: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AgentCmd {
+    /// 说明一个 pane 的 agent 状态依据什么、现在能不能往里发文字。不含提示词与命令的内容
+    Explain {
+        /// 默认是当前 pane
+        pane: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }

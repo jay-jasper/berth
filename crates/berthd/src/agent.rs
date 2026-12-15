@@ -56,6 +56,78 @@ pub struct AgentState {
     waiting: Vec<(Value, Value)>,
     /// 开始等之后，OSC 7501 最后说的状态。
     osc_since: Option<ProtoState>,
+    /// 各来源最后说了什么、什么时候（`berth agent explain` 用；不含消息与载荷）：hook、OSC 7501、OSC 9。
+    heard: [Option<(String, Instant)>; 3],
+    /// 现在的状态是按哪条定的、什么时候。
+    decided: Option<(Rule, Instant)>,
+}
+
+/// 状态是按哪条规则定的。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    Hook,
+    Osc7501,
+    /// 程序不再说在跑、hook 却没有跟上（Esc 中断）。
+    EscFallback,
+    /// hook 静默太久。
+    HookSilent,
+    Osc9,
+    Exited,
+}
+
+impl Rule {
+    pub fn code(self) -> &'static str {
+        match self {
+            Rule::Hook => "hook",
+            Rule::Osc7501 => "osc7501",
+            Rule::EscFallback => "esc-fallback",
+            Rule::HookSilent => "hook-silent",
+            Rule::Osc9 => "osc9",
+            Rule::Exited => "exited",
+        }
+    }
+
+    pub fn why(self) -> &'static str {
+        match self {
+            Rule::Hook => {
+                "agent 的 hook 说的；hook 静默满 2 分钟之前它说了算，OSC 7501 只用来更新消息与进度"
+            }
+            Rule::Osc7501 => "程序用 OSC 7501 报的；最近没有说得更准的 hook",
+            Rule::EscFallback => {
+                "OSC 7501 说不再在跑，3 秒内 hook 没有跟上（多半是按 Esc 中断了），按 OSC 7501"
+            }
+            Rule::HookSilent => "hook 静默超过 2 分钟，改用 OSC 7501",
+            Rule::Osc9 => "从没收到过 hook 与 OSC 7501，收到一条 OSC 9 通知，当作一轮做完",
+            Rule::Exited => "pane 里的程序退出了",
+        }
+    }
+}
+
+/// 仲裁的依据（时间都是多久以前 / 以后）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Evidence {
+    pub rule: Option<(Rule, Duration)>,
+    /// hook、OSC 7501、OSC 9。
+    pub heard: [Option<(String, Duration)>; 3],
+    /// 还有几次工具调用等用户回答。
+    pub waiting: usize,
+    /// 多久之后会自己重看一次。
+    pub recheck: Option<Duration>,
+}
+
+fn describe(record: Option<&StatusRecord>) -> String {
+    let Some(r) = record else {
+        return "撤回了（clear）".into();
+    };
+    let view = osc_view(record);
+    let mut out = format!("state={}", format!("{:?}", view.state).to_lowercase());
+    if let Some(k) = r.kind {
+        out += &format!(" kind={}", format!("{:?}", kind_of(Some(k))).to_lowercase());
+    }
+    if let Some(app) = &r.app {
+        out += &format!(" app={}", truncate(app));
+    }
+    out
 }
 
 /// 是不是同一次调用。提问、交计划的工具做完时，输入里已经添上了用户的回答：只看工具名。
@@ -200,6 +272,8 @@ impl AgentState {
             session_id: None,
             waiting: Vec::new(),
             osc_since: None,
+            heard: Default::default(),
+            decided: None,
         }
     }
 
@@ -214,6 +288,38 @@ impl AgentState {
         self.last_hook.is_some_and(|t| now < t + HOOK_FRESH)
             || (self.status.source == StatusSource::Hook as i32
                 && matches!(self.state(), ProtoState::Working | ProtoState::Blocked))
+    }
+
+    pub fn evidence(&self, now: Instant) -> Evidence {
+        let ago = |t: Instant| now.saturating_duration_since(t);
+        Evidence {
+            rule: self.decided.map(|(r, t)| (r, ago(t))),
+            heard: self
+                .heard
+                .clone()
+                .map(|h| h.map(|(what, t)| (what, ago(t)))),
+            waiting: self.waiting.len(),
+            recheck: self
+                .next_deadline()
+                .map(|t| t.saturating_duration_since(now)),
+        }
+    }
+
+    /// 按 `rule` 换成新的判断（见 `set`），状态或依据变了就记下。
+    fn decide(
+        &mut self,
+        v: &View,
+        source: StatusSource,
+        (rule, now): (Rule, Instant),
+        wall_ms: u64,
+    ) -> bool {
+        let before = (self.status.state, self.status.kind);
+        let changed = self.set(v, source, wall_ms);
+        let same = before == (self.status.state, self.status.kind);
+        if !same || self.decided.is_none_or(|(old, _)| old != rule) {
+            self.decided = Some((rule, now));
+        }
+        changed
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -273,6 +379,8 @@ impl AgentState {
                 }
                 // 任何合法的 hook 都说明这个 agent 接上了 hook：OSC 9 兜底与原始 OSC 通知暂停。
                 self.last_hook = Some(now);
+                let name: String = truncate(event).chars().take(40).collect();
+                self.heard[0] = Some((name, now));
                 if agent == "claude"
                     && event == "SessionStart"
                     && let Some(id) = v.get("session_id").and_then(Value::as_str)
@@ -302,7 +410,7 @@ impl AgentState {
                         kind: AgentBlockedKind::Unspecified,
                         msg: None,
                     };
-                    return self.set(&working, StatusSource::Hook, wall_ms);
+                    return self.decide(&working, StatusSource::Hook, (Rule::Hook, now), wall_ms);
                 }
                 let Some(view) = hook_view(agent, event, &v) else {
                     return false;
@@ -315,12 +423,13 @@ impl AgentState {
                 } else {
                     self.waiting.clear();
                 }
-                self.set(&view, StatusSource::Hook, wall_ms)
+                self.decide(&view, StatusSource::Hook, (Rule::Hook, now), wall_ms)
             }
             Signal::Osc7501(record) => {
                 self.seen_osc = true;
                 let view = osc_view(record);
                 self.osc_since = Some(view.state);
+                self.heard[1] = Some((describe(record), now));
                 if self.hook_fresh(now) {
                     // hook 优先：只更新消息与进度。hook 的权限 / 提问消息不让终端输出改写（那段文字
                     // 是用户批准时看的，终端输出可以伪造）。
@@ -358,11 +467,13 @@ impl AgentState {
                 self.status.progress = record
                     .and_then(|r| r.progress)
                     .map_or(NO_PROGRESS, u32::from);
-                let changed = self.set(&view, StatusSource::Osc7501, wall_ms);
+                let decided = (Rule::Osc7501, now);
+                let changed = self.decide(&view, StatusSource::Osc7501, decided, wall_ms);
                 self.osc = Some(view);
                 changed
             }
             Signal::Osc9(_) => {
+                self.heard[2] = Some(("通知".into(), now));
                 // 只在什么都没收到过时兜底（没装 hook 的 Codex 的完成通知）。
                 if self.seen_osc || self.hooked(now) {
                     return false;
@@ -372,7 +483,7 @@ impl AgentState {
                     kind: AgentBlockedKind::Unspecified,
                     msg: None,
                 };
-                self.set(&done, StatusSource::Osc9, wall_ms)
+                self.decide(&done, StatusSource::Osc9, (Rule::Osc9, now), wall_ms)
             }
             Signal::Exited => {
                 self.waiting.clear();
@@ -387,7 +498,7 @@ impl AgentState {
                     };
                     let source =
                         StatusSource::try_from(self.status.source).unwrap_or(StatusSource::Unknown);
-                    return self.set(&idle, source, wall_ms);
+                    return self.decide(&idle, source, (Rule::Exited, now), wall_ms);
                 }
                 false
             }
@@ -410,7 +521,12 @@ impl AgentState {
             Some(_) if self.state() == ProtoState::Blocked && self.osc_since.is_none() => false,
             Some(view) if view.state != self.state() || esc_due => {
                 self.hook_at = None;
-                self.set(&view, StatusSource::Osc7501, wall_ms)
+                let rule = if esc_due {
+                    Rule::EscFallback
+                } else {
+                    Rule::HookSilent
+                };
+                self.decide(&view, StatusSource::Osc7501, (rule, now), wall_ms)
             }
             _ => false,
         }
@@ -543,6 +659,49 @@ mod tests {
         assert_eq!(state(&a), S::Working as i32);
         a.apply(hook("claude", "Stop", "{}"), at(3.0), 0);
         assert_eq!(a.status().turn, 2);
+    }
+
+    #[test]
+    fn the_evidence_says_which_rule_won_and_leaks_nothing() {
+        let secret = r#"{"tool_name":"Bash","tool_input":{"command":"SECRET"},"prompt":"SECRET"}"#;
+        let mut a = AgentState::new();
+        assert_eq!(a.evidence(at(0.0)).rule, None);
+        let mut r = rec(ProgramState::Working, None);
+        r.msg = Some("SECRET".into());
+        r.title = Some("SECRET".into());
+        r.app = Some("claude\u{7}-code".into());
+        let rule = |a: &AgentState, t| a.evidence(at(t)).rule.unwrap();
+        a.apply(Signal::Osc7501(Some(&r)), at(1.0), 0);
+        assert_eq!(rule(&a, 3.0), (Rule::Osc7501, Duration::from_secs(2)));
+        a.apply(hook("claude", "UserPromptSubmit", secret), at(4.0), 0);
+        a.apply(hook("claude", "PermissionRequest", secret), at(5.0), 0);
+        let e = a.evidence(at(6.0));
+        assert_eq!(e.rule, Some((Rule::Hook, Duration::from_secs(1))));
+        assert_eq!(
+            (e.waiting, e.heard[0].clone().unwrap().0.as_str()),
+            (1, "PermissionRequest")
+        );
+        assert_eq!(
+            e.heard[1].clone().unwrap().0,
+            "state=working app=claude-code"
+        );
+        assert!(!format!("{e:?}").contains("SECRET"), "{e:?}");
+        // Esc：程序说歇了，hook 没跟上。
+        a.apply(Signal::Osc7501(Some(&r)), at(7.0), 0);
+        a.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Idle, None))),
+            at(8.0),
+            0,
+        );
+        assert_eq!(a.evidence(at(9.0)).recheck, Some(Duration::from_secs(2)));
+        a.tick(at(11.5), 0);
+        assert_eq!(rule(&a, 12.0).0, Rule::EscFallback);
+        a.apply(Signal::Exited, at(13.0), 0);
+        assert_eq!(
+            rule(&a, 14.0).0,
+            Rule::EscFallback,
+            "already idle: nothing new decided"
+        );
     }
 
     /// 并行的别的工具做完了不算答过；程序自己说又在跑了才算（用户答了「不」，那次调用不会有 PostToolUse）。

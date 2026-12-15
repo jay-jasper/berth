@@ -25,7 +25,7 @@ pub struct DiffArgs {
     pub json: bool,
 }
 
-fn pane_or_env(pane: Option<String>) -> Option<String> {
+pub fn pane_or_env(pane: Option<String>) -> Option<String> {
     pane.or_else(|| std::env::var("BERTH_PANE_ID").ok())
         .filter(|p| !p.is_empty())
 }

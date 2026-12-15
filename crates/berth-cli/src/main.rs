@@ -1,5 +1,6 @@
 //! `berth`：Berth 的命令行（S1）。
 
+mod agent;
 mod attach;
 mod cli;
 mod commands;

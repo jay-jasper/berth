@@ -97,6 +97,39 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 rejected: s("too old"),
             }),
         ),
+        // S5d 计划 3：状态解释。
+        (
+            "Request.Explain",
+            Frame::Request(Request {
+                req_id: 7,
+                req: Some(request::Req::Explain(ExplainRequest { pane: s("p1") })),
+            }),
+        ),
+        (
+            "Response.Explain",
+            Frame::Response(Response {
+                req_id: 7,
+                resp: Some(response::Resp::Explain(ExplainReply {
+                    pane: s("p1"),
+                    state: AgentState::Blocked as i32,
+                    kind: AgentBlockedKind::Permission as i32,
+                    source: StatusSource::Hook as i32,
+                    rule: s("hook"),
+                    why: s("因为"),
+                    decided_ms_ago: 1200,
+                    heard: vec![Heard {
+                        source: s("hook"),
+                        what: s("Stop"),
+                        ms_ago: 5,
+                    }],
+                    waiting: 1,
+                    recheck_ms: Some(3000),
+                    foreground: s("claude"),
+                    bracketed_paste: true,
+                    refusal: s("不能"),
+                })),
+            }),
+        ),
         // S5d 计划 2：Compose 框。
         (
             "Request.Prompt",
