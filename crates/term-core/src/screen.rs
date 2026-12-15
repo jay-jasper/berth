@@ -345,7 +345,12 @@ impl Screen {
             y: self.y,
             cell: self.cell_px,
         };
+        let before = self.graphics.count_in_history();
         let outcome = self.graphics.command(data, ctx);
+        // 历史里的图被删了（淘汰、重传同一个编号也算）：手上留着那几行的窗口要重新取。
+        if self.graphics.count_in_history() != before {
+            self.history.changed();
+        }
         if self.graphics.take_dirty() {
             self.mark_all();
         }

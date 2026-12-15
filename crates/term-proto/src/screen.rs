@@ -202,12 +202,15 @@ fn placement(p: term_core::graphics::ImagePlacement) -> ImagePlacement {
 
 /// 一次最多给多少行历史。
 const MAX_HISTORY_ROWS: u64 = 512;
-/// 一次最多给多少字节（每格都换颜色的行一行就有几十 KiB）。至少给一行。
+/// 一次最多看多少格：宽终端上几百行的编码要好几毫秒，daemon 只有一个线程管状态。
+const MAX_HISTORY_CELLS: u64 = 64 * 1024;
+/// 一次最多给多少字节，行与链接合计（每格都换颜色、换链接的行一行就很大）。至少给一行。
 const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 
 /// 答一个 `HistoryFetch`。
 pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> HistoryRows {
-    let range = term.history_range();
+    // 用存着的范围：程序刚好闪了一下备用屏也照答，不然窗口得等下一帧才会再问。
+    let range = term.stored_history();
     let from = fetch.from.max(range.first);
     let mut out = HistoryRows {
         pane: pane.to_string(),
@@ -221,21 +224,25 @@ pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> Histor
     let end = fetch
         .from
         .saturating_add(u64::from(fetch.count).min(MAX_HISTORY_ROWS))
-        .min(range.end);
+        .min(range.end)
+        .min(from.saturating_add((MAX_HISTORY_CELLS / u64::from(term.size().0)).max(1)));
     let mut bytes = 0;
+    let (mut sent, keys) = (HashMap::new(), RandomState::new());
     for at in from..end {
         let Some(row) = term.history_row((at - range.first) as usize) else {
             break;
         };
         let mut patch = encode_row((at - from) as u16, &row.cells);
         patch.wrapped = row.wrapped;
-        bytes += prost::Message::encoded_len(&patch);
+        let links = links_of(term, std::slice::from_ref(&patch), &mut sent, &keys);
+        bytes += prost::Message::encoded_len(&patch)
+            + links.iter().map(prost::Message::encoded_len).sum::<usize>();
         if bytes > MAX_HISTORY_BYTES && !out.rows.is_empty() {
             break;
         }
         out.rows.push(patch);
+        out.links.extend(links);
     }
-    out.links = links_of(term, &out.rows, &mut HashMap::new(), &RandomState::new());
     let given = from..from + out.rows.len() as u64;
     out.images = term
         .history_images(given)
@@ -582,5 +589,51 @@ mod tests {
         assert!(matches!(next_update("p", &t, &mut sub), Some(Update::Snapshot(s)) if s.seq == 1));
         sub.force_snapshot();
         assert!(matches!(next_update("p", &t, &mut sub), Some(Update::Snapshot(s)) if s.seq == 2));
+    }
+
+    /// 行很小、链接很大：链接也算进一次给多少的上限里。
+    #[test]
+    fn a_history_reply_counts_its_links() {
+        let mut t = Terminal::new(100, 4);
+        for row in 0..40 {
+            let mut s = String::new();
+            for x in 0..80 {
+                let pad = "u".repeat(2000);
+                s += &format!("\x1b]8;;http://h/{row}/{x}/{pad}\x1b\\x");
+            }
+            t.feed((s + "\x1b]8;;\x1b\\\r\n").as_bytes(), &mut Vec::new());
+        }
+        let ask = |from, count| {
+            let epoch = t.stored_history().epoch;
+            let pane = "p".to_string();
+            history_rows(
+                "p",
+                &t,
+                &HistoryFetch {
+                    pane,
+                    epoch,
+                    from,
+                    count,
+                },
+            )
+        };
+        let got = ask(0, 512);
+        assert!(!got.rows.is_empty() && got.rows.len() < 20);
+        assert!(prost::Message::encoded_len(&got) < 2 * MAX_HISTORY_BYTES);
+        // 每一行用到的链接都在。
+        let known: Vec<u32> = got.links.iter().map(|l| l.id).collect();
+        let used = got.rows.iter().flat_map(|r| r.runs.iter().map(|r| r.link));
+        assert!(used.filter(|id| *id != 0).all(|id| known.contains(&id)));
+        // 闪进备用屏时照答。
+        t.feed(b"\x1b[?1049h", &mut Vec::new());
+        let epoch = t.stored_history().epoch;
+        let pane = "p".to_string();
+        let f = HistoryFetch {
+            pane,
+            epoch,
+            from: 0,
+            count: 1,
+        };
+        assert_eq!(history_rows("p", &t, &f).rows.len(), 1);
     }
 }

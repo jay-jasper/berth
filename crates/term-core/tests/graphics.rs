@@ -811,4 +811,8 @@ fn history_hands_out_the_images_that_left_the_screen() {
     // 相对要的那一段；只要重叠一行也给。
     assert_eq!(rows(2, 5), [(-2, 60)]);
     assert!(rows(3, 5).is_empty());
+    // 历史里的图被删了：给出去的行作废。
+    t.feed("\x1b_Ga=d,d=i,i=1\x1b\\");
+    assert_eq!(t.t.history_range().epoch, range.epoch + 1);
+    assert!(t.t.history_images(0..5).is_empty());
 }

@@ -114,9 +114,14 @@ impl Terminal {
             .collect()
     }
 
-    /// 滚动历史的范围。备用屏没有历史可翻：给空的。
+    /// 主屏的滚动历史存着哪些行，不管现在是不是备用屏（`history_row`、`history_images` 用的就是它）。
+    pub fn stored_history(&self) -> crate::history::HistoryRange {
+        self.screen.history.range()
+    }
+
+    /// 现在能翻看的范围。备用屏没有历史可翻：给空的。
     pub fn history_range(&self) -> crate::history::HistoryRange {
-        let mut range = self.screen.history.range();
+        let mut range = self.stored_history();
         if self.screen.alt {
             range.first = range.end;
         }

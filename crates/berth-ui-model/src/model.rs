@@ -193,8 +193,10 @@ pub enum Event {
         window: WindowId,
         text: String,
     },
+    /// `pane`：按下粘贴键时选中的 pane。读剪贴板要时间，读到时已经换了 pane 的不粘。
     Paste {
         window: WindowId,
+        pane: String,
         text: String,
     },
     /// 画布里的鼠标事件（坐标已经换成格子）。程序没要这类事件时不发。
@@ -259,6 +261,8 @@ struct Window {
     top: Option<u64>,
     /// 翻看期间底下有了新输出。
     behind: bool,
+    /// 有一次鼠标按下发给了程序、还没松开。
+    pressed: bool,
 }
 
 pub struct AppModel {
@@ -525,11 +529,16 @@ impl AppModel {
         let Some(m) = self.mirrors.get_mut(pane) else {
             return;
         };
-        m.browsing = !views.is_empty();
-        if !m.browsing {
-            m.cache.clear();
-            return;
-        }
+        // 比预取的多留一些：来回滚几下不用重新取。
+        m.keep = views
+            .iter()
+            .map(|v| {
+                let margin = 4 * (v.end - v.start);
+                v.start.saturating_sub(margin)..v.end + margin
+            })
+            .collect();
+        let m = &mut *m;
+        m.cache.prune(&m.keep);
         let Some(range) = m.history().filter(|_| connected && !m.is_stale()) else {
             return;
         };
@@ -546,19 +555,10 @@ impl AppModel {
         if self.conn != ConnState::Connected {
             return;
         }
-        // 比预取的多留一些：来回滚几下不用重新取。
-        let keep: Vec<_> = self
-            .browsed(&h.pane)
-            .into_iter()
-            .map(|v| {
-                let margin = 4 * (v.end - v.start);
-                v.start.saturating_sub(margin)..v.end + margin
-            })
-            .collect();
         let Some(m) = self.mirrors.get_mut(&h.pane) else {
             return;
         };
-        if m.apply_history(&h, &keep) {
+        if m.apply_history(&h) {
             for (id, w) in &self.windows {
                 if w.selected.as_deref() == Some(h.pane.as_str()) && w.top.is_some() {
                     fx.push(Effect::RedrawCanvas(*id));
@@ -737,6 +737,7 @@ impl AppModel {
                         cell: (0, 0),
                         top: None,
                         behind: false,
+                        pressed: false,
                     },
                 );
                 self.focused = Some(window);
@@ -873,7 +874,10 @@ impl AppModel {
                 self.follow(window, &mut fx);
                 self.input(window, pane_input::Event::Text(text), &mut fx)
             }
-            Event::Paste { window, text } => {
+            Event::Paste { window, pane, text } => {
+                if self.selected(window) != Some(pane.as_str()) {
+                    return fx;
+                }
                 self.follow(window, &mut fx);
                 self.input(window, pane_input::Event::Paste(text), &mut fx)
             }
@@ -981,6 +985,14 @@ impl AppModel {
                 self.follow(w, fx);
             }
             return;
+        }
+        if let Some(win) = self.windows.get_mut(&w) {
+            match mouse.kind {
+                // 松开只在它的按下发给过程序时才给（点「有新输出」的那一下没有给）。
+                1 if !std::mem::take(&mut win.pressed) => return,
+                0 if level > 0 && mouse.button < 4 => win.pressed = true,
+                _ => {}
+            }
         }
         let wanted = match level {
             0 => false,
@@ -1478,6 +1490,10 @@ impl AppModel {
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
         (win.top, win.behind) = (None, false);
+        // 这个窗口不再翻看旧 pane：它的缓存跟着收。
+        if let Some(old) = &old {
+            self.fetch_history(old, fx);
+        }
         // 没有别的窗口显示旧 pane 了：退订（pane 已不在时只丢镜像）。
         if let Some(old) = old
             && !self

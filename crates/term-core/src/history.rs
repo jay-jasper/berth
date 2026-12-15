@@ -274,6 +274,11 @@ impl History {
         }
     }
 
+    /// 历史里的东西变了（图片被删）：之前给出去的行作废。
+    pub fn changed(&mut self) {
+        self.epoch += 1;
+    }
+
     fn end(&self) -> usize {
         self.chunks
             .back()
