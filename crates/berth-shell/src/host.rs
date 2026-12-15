@@ -54,6 +54,10 @@ pub trait CanvasHost {
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback);
     /// 读系统剪贴板里的文字，读到了交给 `done`（可能晚一点才调；没有文字时不调）。
     fn read_clipboard(&self, _done: Box<dyn FnOnce(String)>) {}
+    fn write_clipboard(&self, _text: &str) {}
+    /// Linux 的主选区（选中即有、中键粘贴）；别的平台没有。
+    fn read_primary(&self, _done: Box<dyn FnOnce(String)>) {}
+    fn write_primary(&self, _text: &str) {}
     fn native_view(&self) -> NativeView;
 }
 

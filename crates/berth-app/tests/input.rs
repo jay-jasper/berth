@@ -211,37 +211,77 @@ fn shift_ownership_is_decided_at_press() {
     let mut held = false;
     assert!(!mouse_is_local(
         &mut held,
-        &ev(MouseKind::Press, left, false)
+        &ev(MouseKind::Press, left, false),
+        true
     ));
-    assert!(!mouse_is_local(&mut held, &ev(MouseKind::Move, left, true)));
     assert!(!mouse_is_local(
         &mut held,
-        &ev(MouseKind::Release, left, true)
+        &ev(MouseKind::Move, left, true),
+        true
+    ));
+    assert!(!mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Release, left, true),
+        true
     ));
     // 按着 Shift 按下 → 归窗口；中途松了 Shift，拖动与松开仍然归窗口（程序没见过那次按下）。
-    assert!(mouse_is_local(&mut held, &ev(MouseKind::Press, left, true)));
-    assert!(mouse_is_local(&mut held, &ev(MouseKind::Move, left, false)));
     assert!(mouse_is_local(
         &mut held,
-        &ev(MouseKind::Release, left, false)
+        &ev(MouseKind::Press, left, true),
+        true
+    ));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Move, left, false),
+        true
+    ));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Release, left, false),
+        true
     ));
     // 之后回到默认；滚轮与没按键的移动各看各的，不改归属。
     assert!(!mouse_is_local(
         &mut held,
-        &ev(MouseKind::Press, left, false)
+        &ev(MouseKind::Press, left, false),
+        true
     ));
     assert!(mouse_is_local(
         &mut held,
-        &ev(MouseKind::Press, Some(MouseButton::WheelUp), true)
+        &ev(MouseKind::Press, Some(MouseButton::WheelUp), true),
+        true
     ));
     assert!(!mouse_is_local(
         &mut held,
-        &ev(MouseKind::Move, left, false)
+        &ev(MouseKind::Move, left, false),
+        true
     ));
-    assert!(mouse_is_local(&mut held, &ev(MouseKind::Move, None, true)));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Move, None, true),
+        true
+    ));
     assert!(!mouse_is_local(
         &mut held,
-        &ev(MouseKind::Release, left, false)
+        &ev(MouseKind::Release, left, false),
+        true
+    ));
+    // 程序不要鼠标：按下就归窗口，中途程序打开了鼠标也不改。
+    let mut held = false;
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Press, left, false),
+        false
+    ));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Move, left, false),
+        true
+    ));
+    assert!(mouse_is_local(
+        &mut held,
+        &ev(MouseKind::Release, left, false),
+        true
     ));
 }
 
@@ -286,4 +326,36 @@ fn wheel_steps_and_scroll_keys() {
     assert_eq!(key(KeyCode::PageUp, false, false), None);
     assert_eq!(key(KeyCode::PageUp, true, true), None);
     assert_eq!(key(KeyCode::Up, true, false), None);
+}
+
+#[test]
+fn clicks_and_pointer_positions() {
+    use berth_app::input::{Clicks, pointer_at};
+    use berth_shell::keys::{MouseButton, MouseInput, MouseKind};
+    use std::time::{Duration, Instant};
+    let (mut c, t) = (Clicks::default(), Instant::now());
+    let ms = |n| t + Duration::from_millis(n);
+    assert_eq!(c.press(ms(0), (3, 1)), 1);
+    assert_eq!(c.press(ms(200), (3, 1)), 2);
+    assert_eq!(c.press(ms(400), (3, 1)), 3);
+    assert_eq!(c.press(ms(600), (3, 1)), 1);
+    assert_eq!(c.press(ms(700), (4, 1)), 1);
+    assert_eq!(c.press(ms(2000), (4, 1)), 1);
+    let at = |x, y| {
+        let ev = MouseInput {
+            kind: MouseKind::Press,
+            button: Some(MouseButton::Left),
+            x,
+            y,
+            mods: Mods::default(),
+            precise: false,
+        };
+        pointer_at(&ev, (10, 20), (8, 4)).unwrap()
+    };
+    // 过了半格就归右边那条缝。
+    assert_eq!(at(14.0, 5.0), (0, 1, 1));
+    assert_eq!(at(16.0, 25.0), (1, 1, 2));
+    assert_eq!(at(-30.0, -5.0), (-1, 0, 0));
+    assert_eq!(at(1e9, 1e12), (i32::MAX, 7, 8));
+    assert_eq!(at(f64::NAN, f64::NAN), (0, 0, 0));
 }

@@ -1,5 +1,7 @@
 //! 外壳层的 `KeyInput` → term-core 的 `KeyEvent`（计划 4 接 PTY 时直接复用）。
 
+use std::time::{Duration, Instant};
+
 use berth_shell::keys::{KeyCode, KeyInput, Mods, MouseButton, MouseInput, MouseKind};
 use berth_ui_model::model::ScrollBy;
 use term_core::keys::{Key, KeyEvent, Modifiers};
@@ -108,10 +110,42 @@ pub fn to_proto_key(key: &KeyInput) -> Option<term_proto::msg::KeyInput> {
     })
 }
 
-/// 这次鼠标事件归窗口自己（不发给程序）吗？按着 Shift 的归窗口（留给选择文字）。
+/// 连着点了几下（同一格、间隔不超过 `CLICK_GAP`）：单击、双击、三击，再多又从头数。
+#[derive(Debug, Default)]
+pub struct Clicks {
+    last: Option<(Instant, (u32, u32))>,
+    count: u8,
+}
+
+const CLICK_GAP: Duration = Duration::from_millis(400);
+
+impl Clicks {
+    pub fn press(&mut self, now: Instant, cell: (u32, u32)) -> u8 {
+        let again = self
+            .last
+            .is_some_and(|(at, c)| c == cell && now.saturating_duration_since(at) <= CLICK_GAP);
+        self.count = if again { self.count % 3 + 1 } else { 1 };
+        self.last = Some((now, cell));
+        self.count
+    }
+}
+
+/// 归窗口的鼠标位置：(画面上的第几行，落在哪一格，离哪条格缝最近)。拖出画面时行可以越界。
+pub fn pointer_at(ev: &MouseInput, cell: (u32, u32), grid: (u16, u16)) -> Option<(i32, u16, u16)> {
+    if cell.0 == 0 || cell.1 == 0 || grid.0 == 0 || grid.1 == 0 {
+        return None;
+    }
+    let (x, y) = (ev.x / f64::from(cell.0), ev.y / f64::from(cell.1));
+    // `as` 在越界时取边界，NaN 是 0。
+    let at = (x.floor().max(0.0) as u16).min(grid.0 - 1);
+    let edge = (x.round().max(0.0) as u16).min(grid.0);
+    Some((y.floor() as i32, at, edge))
+}
+
+/// 这次鼠标事件归窗口自己（不发给程序）吗？按着 Shift 的、程序不要鼠标时（`wanted` 为假）的归窗口（选择文字）。
 /// 归属在按下时定，拖动与松开跟着那次按下：按下发给了程序，松开就一定也发（哪怕中途按了 Shift），
 /// 否则程序会以为键一直按着。`held_local` 是「现在按着的那次按下归窗口」，由调用方按窗口保存。
-pub fn mouse_is_local(held_local: &mut bool, ev: &MouseInput) -> bool {
+pub fn mouse_is_local(held_local: &mut bool, ev: &MouseInput, wanted: bool) -> bool {
     let wheel = matches!(
         ev.button,
         Some(
@@ -123,7 +157,7 @@ pub fn mouse_is_local(held_local: &mut bool, ev: &MouseInput) -> bool {
     );
     match ev.kind {
         MouseKind::Press if !wheel => {
-            *held_local = ev.mods.shift;
+            *held_local = ev.mods.shift || !wanted;
             *held_local
         }
         MouseKind::Release => std::mem::take(held_local),

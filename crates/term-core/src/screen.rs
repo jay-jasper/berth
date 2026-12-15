@@ -737,8 +737,8 @@ impl Screen {
             self.grid.erase(y, x0, x1, self.pen);
         }
         self.mark(y);
-        // 整行擦掉了：它不再是「折到下一行的行」。
-        if x0 == 0 && x1 >= self.cols() {
+        // 擦到了行尾：它不再是「折到下一行的行」（xterm 同）。
+        if x1 >= self.cols() {
             self.grid.row_meta_mut(y).wrapped = false;
         }
         // 擦除取消「待换行」（见文件头的表）。

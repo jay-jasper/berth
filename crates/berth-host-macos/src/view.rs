@@ -827,6 +827,16 @@ impl CanvasHost for MacCanvas {
         }
     }
 
+    fn write_clipboard(&self, text: &str) {
+        let board = NSPasteboard::generalPasteboard();
+        board.clearContents();
+        // SAFETY: 系统给的常量字符串。
+        let kind = unsafe { NSPasteboardTypeString };
+        if !board.setString_forType(&NSString::from_str(text), kind) {
+            log::warn!("cannot write the clipboard");
+        }
+    }
+
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {
         self.shared.borrow_mut().fallback = Some(cb);
     }

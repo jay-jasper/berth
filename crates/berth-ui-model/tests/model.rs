@@ -359,6 +359,7 @@ fn input_goes_to_the_selected_live_pane() {
         window: 1,
         pane: "p1".into(),
         text: "multi\nline".into(),
+        confirmed: true,
     });
     assert_eq!(
         inputs(&fx),

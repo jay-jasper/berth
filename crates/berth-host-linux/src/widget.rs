@@ -605,6 +605,14 @@ impl Drop for LinuxCanvas {
     }
 }
 
+fn read_text(clipboard: &gdk::Clipboard, done: Box<dyn FnOnce(String)>) {
+    clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
+        if let Ok(Some(text)) = text {
+            done(text.to_string());
+        }
+    });
+}
+
 impl CanvasHost for LinuxCanvas {
     fn set_size(&mut self, size_px: (u32, u32), scale: f64) {
         self.size = (size_px, scale);
@@ -636,12 +644,19 @@ impl CanvasHost for LinuxCanvas {
     }
 
     fn read_clipboard(&self, done: Box<dyn FnOnce(String)>) {
-        let clipboard = self.widget.clipboard();
-        clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
-            if let Ok(Some(text)) = text {
-                done(text.to_string());
-            }
-        });
+        read_text(&self.widget.clipboard(), done);
+    }
+
+    fn write_clipboard(&self, text: &str) {
+        self.widget.clipboard().set_text(text);
+    }
+
+    fn read_primary(&self, done: Box<dyn FnOnce(String)>) {
+        read_text(&self.widget.primary_clipboard(), done);
+    }
+
+    fn write_primary(&self, text: &str) {
+        self.widget.primary_clipboard().set_text(text);
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

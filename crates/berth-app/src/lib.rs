@@ -8,6 +8,7 @@ pub mod images;
 pub mod input;
 pub mod message;
 pub mod notice;
+pub mod paste;
 pub mod review;
 pub mod sidebar;
 pub mod smoke;

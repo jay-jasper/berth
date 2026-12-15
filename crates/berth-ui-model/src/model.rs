@@ -1,7 +1,7 @@
 //! 应用状态：连接、pane 列表镜像、窗口的选中与未读（S1b 规格 5.4；计划 2 Global Constraints）。
 //! `handle` 吃一个事件、吐要做的事；不碰 IO，窗口层（计划 3）负责把效果落地。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
 use term_core::width::is_wide;
@@ -12,11 +12,12 @@ use term_proto::msg::{
     FeedAnswer, FeedDecision, FeedRequest, HistoryRows, ImagePlacement, KeyInput, MarkRead,
     MarkSeen, MouseInput, NamedKey, NewPane, PaneActivity, PaneInput, PaneResize, PaneState,
     PaneStatus, RepoState, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch,
-    StatusSource, Subscribe, ThemeColors, WorktreeState, command_envelope, delta_op, pane_input,
-    state_op,
+    StatusSource, Subscribe, TextData, TextFetch, ThemeColors, WorktreeState, command_envelope,
+    delta_op, pane_input, state_op,
 };
 
 use crate::mirror::{Applied, ScreenMirror};
+use crate::selection::{Selection, Unit};
 
 /// 翻看时底下又有了输出：画在右下角，点它回到底部。
 const NEW_OUTPUT: &str = " ↓ 有新输出 ";
@@ -33,6 +34,17 @@ pub enum ScreenFrameIn {
 }
 
 pub type WindowId = u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointer {
+    /// `clicks`：连着第几下（2 选词，3 选行）；`block`：按着 Alt，选矩形。
+    Press {
+        clicks: u8,
+        block: bool,
+    },
+    Drag,
+    Release,
+}
 
 /// 翻看历史往哪走。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +185,20 @@ pub enum Event {
         window: WindowId,
         by: ScrollBy,
     },
+    /// 归窗口自己的鼠标左键（选区；归谁在按下时由 `program_wants_mouse` 定）。
+    Pointer {
+        window: WindowId,
+        what: Pointer,
+        /// 画面上的第几行；拖出画面时可以是负的或超出行数。
+        y: i32,
+        /// 落在哪一格、离哪条缝最近。
+        cell: u16,
+        edge: u16,
+    },
+    /// 复制选区。
+    Copy(WindowId),
+    /// 选区的文本到了。
+    SelectionText(TextData),
     /// 竖直滚轮走了一格。`lines`：这一格算几行（触控板 1，鼠标滚轮 3）；`local`：用户要它归窗口（按着 Shift）。
     Wheel {
         window: WindowId,
@@ -198,6 +224,8 @@ pub enum Event {
         window: WindowId,
         pane: String,
         text: String,
+        /// 用户在确认弹层里点过「粘贴」了。
+        confirmed: bool,
     },
     /// 画布里的鼠标事件（坐标已经换成格子）。程序没要这类事件时不发。
     Mouse {
@@ -232,6 +260,19 @@ pub enum Effect {
     Send(Frame),
     RedrawCanvas(WindowId),
     RedrawSidebar,
+    /// 选区的文本写进系统剪贴板；`primary`：写进 Linux 的主选区。`truncated`：太长，只有开头。
+    SetClipboard {
+        window: WindowId,
+        text: String,
+        primary: bool,
+        truncated: bool,
+    },
+    /// 程序没开括号粘贴、内容又有多行：先让用户确认，确认后再发一次 `Event::Paste`（`confirmed`）。
+    ConfirmPaste {
+        window: WindowId,
+        pane: String,
+        text: String,
+    },
     Reconnect {
         after: Duration,
     },
@@ -263,6 +304,7 @@ struct Window {
     behind: bool,
     /// 有一次鼠标按下发给了程序、还没松开。
     pressed: bool,
+    selection: Option<Selection>,
 }
 
 pub struct AppModel {
@@ -298,6 +340,10 @@ pub struct AppModel {
     focus_told: String,
     /// 窗口的主题色：订阅时告诉 daemon（程序查询颜色时答的就是它们）。
     theme: Option<ThemeColors>,
+    /// 要了还没到的选区文本，按发出的顺序：(pane, 哪个窗口, 是不是主选区)。daemon 按顺序答，每个请求一条。
+    texts: VecDeque<(String, WindowId, bool)>,
+    /// 选完就写主选区（Linux 的惯例）。
+    primary: bool,
     /// 弹过、还没撤的通知（收件箱条目 id）。
     noticed: std::collections::BTreeSet<u64>,
     /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
@@ -373,6 +419,8 @@ impl AppModel {
             focus_sent: None,
             focus_told: String::new(),
             theme: None,
+            texts: VecDeque::new(),
+            primary: false,
             noticed: Default::default(),
             repos: Vec::new(),
             worktrees: Vec::new(),
@@ -474,6 +522,241 @@ impl AppModel {
     fn follow(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
         if self.scrolled(w) {
             self.scroll(w, ScrollBy::Bottom, fx);
+        }
+    }
+
+    /// 选完字就写主选区（Linux）。
+    pub fn set_primary(&mut self, on: bool) {
+        self.primary = on;
+    }
+
+    /// 现在按下鼠标该给程序吗？不给的归窗口（选区）。
+    pub fn program_wants_mouse(&self, w: WindowId) -> bool {
+        !self.scrolled(w) && self.mirror(w).is_some_and(|m| m.mouse() > 0)
+    }
+
+    pub fn has_selection(&self, w: WindowId) -> bool {
+        self.windows
+            .get(&w)
+            .and_then(|w| w.selection.as_ref()?.span())
+            .is_some()
+    }
+
+    /// 画面上选中的那些格：(行, 从第几格, 到第几格)。
+    pub fn selected_cells(&self, w: WindowId) -> Vec<[u16; 3]> {
+        let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
+            return Vec::new();
+        };
+        let (Some(span), Some(grid), Some(range)) = (
+            win.selection.as_ref().and_then(Selection::span),
+            m.grid(),
+            m.history(),
+        ) else {
+            return Vec::new();
+        };
+        let top = win.top.unwrap_or(range.end);
+        (0..grid.rows)
+            .filter_map(|y| {
+                let at = top + u64::from(y);
+                let cells = span.columns(at, grid.cols);
+                let cells = match m.line(at) {
+                    Some((line, _)) => term_core::selection::snap(line, cells),
+                    None => cells,
+                };
+                (!cells.is_empty()).then_some([y, cells.start as u16, cells.end as u16])
+            })
+            .collect()
+    }
+
+    fn pointer(
+        &mut self,
+        w: WindowId,
+        what: Pointer,
+        y: i32,
+        (cell, edge): (u16, u16),
+        fx: &mut Vec<Effect>,
+    ) {
+        let at = MouseInput {
+            x: u32::from(cell),
+            y: u32::try_from(y).unwrap_or(0),
+            ..Default::default()
+        };
+        if matches!(what, Pointer::Press { .. }) && self.scrolled(w) && self.on_hint(w, &at) {
+            return self.follow(w, fx);
+        }
+        let Some((rows, epoch)) = self
+            .mirror(w)
+            .and_then(|m| Some((i32::from(m.grid()?.rows), m.history()?.epoch)))
+        else {
+            return;
+        };
+        // 拖出上下边：跟着滚。拖得越远滚得越快。
+        let over = if y < 0 { y } else { (y - rows + 1).max(0) };
+        let dragging = self
+            .windows
+            .get(&w)
+            .and_then(|w| w.selection.as_ref())
+            .is_some_and(|s| s.dragging);
+        if what == Pointer::Drag && dragging && over != 0 {
+            self.scroll(w, ScrollBy::Lines(-i64::from(over.clamp(-5, 5))), fx);
+        }
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let Some(m) = win.selected.as_deref().and_then(|id| self.mirrors.get(id)) else {
+            return;
+        };
+        let top = win.top.or(m.history().map(|h| h.end)).unwrap_or(0);
+        let row = top + y.clamp(0, rows - 1) as u64;
+        let lines = |at: u64| m.line(at);
+        let before = win.selection.as_ref().and_then(Selection::span);
+        match what {
+            Pointer::Press { clicks, block } => {
+                let unit = match clicks {
+                    0 | 1 => Unit::Cell,
+                    2 => Unit::Word,
+                    _ => Unit::Line,
+                };
+                let s = Selection::start(&lines, row, cell, edge, unit, block, epoch);
+                win.selection = Some(s);
+            }
+            Pointer::Drag => {
+                if let Some(s) = win.selection.as_mut().filter(|s| s.dragging) {
+                    // 拖到上面、下面出去了：选到那一行的头、尾。
+                    let edge = match over {
+                        0 => edge,
+                        o if o < 0 => 0,
+                        _ => u16::MAX,
+                    };
+                    let cols = m.grid().map_or(0, |g| g.cols);
+                    s.drag(&lines, row, cell, edge.min(cols));
+                }
+            }
+            Pointer::Release => {
+                if let Some(s) = &mut win.selection {
+                    s.dragging = false;
+                }
+            }
+        }
+        let after = win.selection.as_ref().and_then(Selection::span);
+        if before != after {
+            fx.push(Effect::RedrawCanvas(w));
+        }
+        if what == Pointer::Release && self.primary && after.is_some() {
+            self.copy(w, true, fx);
+        }
+    }
+
+    fn copy(&mut self, w: WindowId, primary: bool, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        let Some((pane, s)) = self
+            .windows
+            .get(&w)
+            .and_then(|w| Some((w.selected.clone()?, w.selection.as_ref()?)))
+        else {
+            return;
+        };
+        let Some(span) = s.span() else { return };
+        fx.push(Effect::Send(Frame::TextFetch(TextFetch {
+            pane: pane.clone(),
+            epoch: s.epoch,
+            start_row: span.start.0,
+            start_col: u32::from(span.start.1),
+            end_row: span.end.0,
+            end_col: u32::from(span.end.1),
+            block: span.block,
+        })));
+        self.texts.push_back((pane, w, primary));
+    }
+
+    fn on_text(&mut self, t: TextData, fx: &mut Vec<Effect>) {
+        if self.conn != ConnState::Connected {
+            return;
+        }
+        let Some((pane, window, primary)) = self.texts.pop_front() else {
+            return;
+        };
+        // 空的：请求在路上时历史变了（`epoch` 对不上）。不拿它盖掉剪贴板里的东西。
+        if pane == t.pane && !t.text.is_empty() {
+            fx.push(Effect::SetClipboard {
+                window,
+                text: t.text,
+                primary,
+                truncated: t.truncated,
+            });
+        }
+    }
+
+    /// 各窗口选中的、还在屏幕上的格子现在是什么样（一帧前后各看一次，变了就取消选区）。
+    fn picked(&self, pane: &str) -> Vec<(WindowId, u64, Vec<RenderCell>)> {
+        let Some(m) = self.mirrors.get(pane) else {
+            return Vec::new();
+        };
+        let Some(end) = m.history().map(|h| h.end) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (id, w) in &self.windows {
+            let Some(span) = w
+                .selection
+                .as_ref()
+                .filter(|_| w.selected.as_deref() == Some(pane))
+                .and_then(Selection::span)
+            else {
+                continue;
+            };
+            let rows = m.grid().map_or(0, |g| u64::from(g.rows));
+            for at in span.start.0.max(end)..=span.end.0.min(end + rows) {
+                if let Some((cells, _)) = m.line(at) {
+                    let range = span.columns(at, cells.len() as u16);
+                    out.push((*id, at, cells[range].to_vec()));
+                }
+            }
+        }
+        out
+    }
+
+    /// 选中的内容还是原来的吗？不是就取消：复制出来的不能和高亮的不一样。
+    fn check_selections(
+        &mut self,
+        pane: &str,
+        before: Vec<(WindowId, u64, Vec<RenderCell>)>,
+        fx: &mut Vec<Effect>,
+    ) {
+        let Some(m) = self.mirrors.get(pane) else {
+            return;
+        };
+        let range = m.history();
+        for (id, w) in &mut self.windows {
+            if w.selected.as_deref() != Some(pane) {
+                continue;
+            }
+            let Some(s) = &w.selection else { continue };
+            let Some(span) = s.span() else {
+                // 按下了还没拖：行号作废时也得重来。
+                if range.is_none_or(|r| r.epoch != s.epoch) {
+                    w.selection = None;
+                }
+                continue;
+            };
+            let valid = range.is_some_and(|r| {
+                r.epoch == s.epoch
+                    && span.start.0 >= r.first
+                    && before
+                        .iter()
+                        .filter(|(w, at, _)| w == id && *at >= r.end)
+                        .all(|(_, at, old)| {
+                            m.line(*at).is_some_and(|(cells, _)| {
+                                cells[span.columns(*at, cells.len() as u16)] == old[..]
+                            })
+                        })
+            });
+            if !valid {
+                w.selection = None;
+                fx.push(Effect::RedrawCanvas(*id));
+            }
         }
     }
 
@@ -700,6 +983,7 @@ impl AppModel {
             Event::Connected(s) => self.on_connected(s, &mut fx),
             Event::Disconnected => {
                 self.conn = ConnState::Disconnected;
+                self.texts.clear();
                 // 旧流的 seq 作废：重连后只接受新快照。
                 for m in self.mirrors.values_mut() {
                     m.reset();
@@ -738,6 +1022,7 @@ impl AppModel {
                         top: None,
                         behind: false,
                         pressed: false,
+                        selection: None,
                     },
                 );
                 self.focused = Some(window);
@@ -845,6 +1130,15 @@ impl AppModel {
             }
             Event::Screen(frame) => self.on_screen(frame, &mut fx),
             Event::History(h) => self.on_history(h, &mut fx),
+            Event::Pointer {
+                window,
+                what,
+                y,
+                cell,
+                edge,
+            } => self.pointer(window, what, y, (cell, edge), &mut fx),
+            Event::Copy(window) => self.copy(window, false, &mut fx),
+            Event::SelectionText(t) => self.on_text(t, &mut fx),
             Event::Scroll { window, by } => self.scroll(window, by, &mut fx),
             Event::Wheel {
                 window,
@@ -874,8 +1168,21 @@ impl AppModel {
                 self.follow(window, &mut fx);
                 self.input(window, pane_input::Event::Text(text), &mut fx)
             }
-            Event::Paste { window, pane, text } => {
+            Event::Paste {
+                window,
+                pane,
+                text,
+                confirmed,
+            } => {
                 if self.selected(window) != Some(pane.as_str()) {
+                    return fx;
+                }
+                // 没有括号粘贴时，每个换行都等于按一次回车。旧 daemon 不说开没开，不问。
+                let runs = self
+                    .mirror(window)
+                    .is_some_and(|m| m.history().is_some() && !m.bracketed_paste());
+                if runs && !confirmed && text.contains(['\n', '\r']) {
+                    fx.push(Effect::ConfirmPaste { window, pane, text });
                     return fx;
                 }
                 self.follow(window, &mut fx);
@@ -1050,6 +1357,7 @@ impl AppModel {
         if self.conn != ConnState::Connected {
             return;
         }
+        let picked = self.picked(&pane);
         let Some(mirror) = self.mirrors.get_mut(&pane) else {
             return; // 已经退订
         };
@@ -1066,6 +1374,7 @@ impl AppModel {
                         .iter()
                         .any(|op| matches!(op.op, Some(delta_op::Op::Rows(_)))),
                 };
+                self.check_selections(&pane, picked, fx);
                 self.keep_place(&pane, written, fx);
                 for (id, w) in &self.windows {
                     if w.selected.as_deref() == Some(pane.as_str()) {
@@ -1489,7 +1798,7 @@ impl AppModel {
             return;
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
-        (win.top, win.behind) = (None, false);
+        (win.top, win.behind, win.selection) = (None, false, None);
         // 这个窗口不再翻看旧 pane：它的缓存跟着收。
         if let Some(old) = &old {
             self.fetch_history(old, fx);

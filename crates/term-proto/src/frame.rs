@@ -43,10 +43,12 @@ pub enum FrameKind {
     ImageData = 27,
     HistoryFetch = 28,
     HistoryRows = 29,
+    TextFetch = 30,
+    TextData = 31,
 }
 
 impl FrameKind {
-    const ALL: [FrameKind; 30] = [
+    const ALL: [FrameKind; 32] = [
         FrameKind::Hello,
         FrameKind::HelloAck,
         FrameKind::Command,
@@ -77,6 +79,8 @@ impl FrameKind {
         FrameKind::ImageData,
         FrameKind::HistoryFetch,
         FrameKind::HistoryRows,
+        FrameKind::TextFetch,
+        FrameKind::TextData,
     ];
 
     pub fn from_u8(v: u8) -> Option<FrameKind> {
@@ -99,6 +103,8 @@ impl FrameKind {
                 | FrameKind::ImageData
                 | FrameKind::HistoryFetch
                 | FrameKind::HistoryRows
+                | FrameKind::TextFetch
+                | FrameKind::TextData
         )
     }
 }

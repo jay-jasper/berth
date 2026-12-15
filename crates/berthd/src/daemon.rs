@@ -32,8 +32,8 @@ use berth_client::paths::Paths;
 const MAX_EARLY_HOOKS: usize = 64;
 /// 一条 `ImageData` 最多带这么多字节。
 const IMAGE_CHUNK: usize = 1024 * 1024;
-/// 一条连接上排着没写出去的大块数据（图片、历史）最多这么多字节。
-const MAX_QUEUED_BULK_BYTES: usize = 8 * IMAGE_CHUNK;
+/// 一条连接上排着没写出去的大块数据（图片、历史、选区文本）最多这么多字节。一条选区文本最多 8 MiB。
+const MAX_QUEUED_BULK_BYTES: usize = 12 * IMAGE_CHUNK;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 每个连接最多排队的帧数。普通连接排满就断开（客户端太慢）；attach 端排满时暂停转发，
@@ -1234,6 +1234,7 @@ impl Daemon {
             Frame::PaneResize(r) => self.on_resize(conn, r),
             Frame::ImageFetch(f) => self.on_image_fetch(conn, f),
             Frame::HistoryFetch(f) => self.on_history_fetch(conn, f),
+            Frame::TextFetch(f) => self.on_text_fetch(conn, f),
             Frame::Ping(p) => self.send(conn, Frame::Pong(Pong { nonce: p.nonce })),
             Frame::Bye(_) => {
                 self.conns.remove(&conn);
@@ -2526,7 +2527,24 @@ impl Daemon {
         self.send_bulk(conn, Frame::HistoryRows(reply));
     }
 
-    /// 发一条窗口要来的大块数据（图片、历史）。正常的窗口收到一块才要下一块；只要不读的断开，
+    /// 窗口要复制一块选区。每个请求都要答一条。
+    fn on_text_fetch(&mut self, conn: u64, f: TextFetch) {
+        let term = self
+            .state
+            .find(&f.pane)
+            .ok()
+            .and_then(|id| self.panes.get(&id)?.term.as_ref());
+        let reply = match term {
+            Some(term) => term_proto::screen::selection_text(&f.pane, &term.term, &f),
+            None => TextData {
+                pane: f.pane,
+                ..Default::default()
+            },
+        };
+        self.send_bulk(conn, Frame::TextData(reply));
+    }
+
+    /// 发一条窗口要来的大块数据（图片、历史、选区文本）。正常的窗口收到一块才要下一块；只要不读的断开，
     /// 别让它把内存占满。
     fn send_bulk(&mut self, conn: u64, f: Frame) {
         let n = f.bulk_bytes();

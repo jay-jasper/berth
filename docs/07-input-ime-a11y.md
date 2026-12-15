@@ -47,6 +47,10 @@ pub trait InputHandler {
 其他平台 `Shift+PageUp/PageDown/Home/End`（没有历史可翻时照样给程序）。打字、粘贴回到底部。粘贴是 `Cmd+V` / `Ctrl+Shift+V`，
 三个宿主各自直接读系统剪贴板。
 
+**选区（S5a 计划 2，`berth-ui-model/src/selection.rs`）**：归谁在按下时定——按着 Shift、程序没要鼠标、或正在翻看时归窗口。拖动选字、
+双击选词、三击选逻辑行、按着 Alt 拖选矩形；拖出上下边自动滚。复制 `Cmd+C` / `Ctrl+Shift+C`；Linux 选完写主选区、中键粘贴它。
+选中的内容变了就取消选区。文本由 daemon 拼（`Terminal::selection_text`），高亮与它用同一条宽字符取整规则。
+
 ## 3. 三平台 IME
 
 | 项 | macOS | Windows | Linux |

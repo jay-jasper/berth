@@ -33,6 +33,8 @@ pub enum Frame {
     ImageData(ImageData),
     HistoryFetch(HistoryFetch),
     HistoryRows(HistoryRows),
+    TextFetch(TextFetch),
+    TextData(TextData),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -40,11 +42,12 @@ fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
 }
 
 impl Frame {
-    /// 窗口一块一块要来的大块数据（图片、历史）有多少字节；别的帧是 0。
+    /// 窗口一块一块要来的大块数据（图片、历史、选区文本）有多少字节；别的帧是 0。
     pub fn bulk_bytes(&self) -> usize {
         match self {
             Frame::ImageData(d) => d.bytes.len(),
             Frame::HistoryRows(r) => r.encoded_len(),
+            Frame::TextData(t) => t.text.len(),
             _ => 0,
         }
     }
@@ -77,6 +80,8 @@ impl Frame {
             Frame::ImageData(_) => FrameKind::ImageData,
             Frame::HistoryFetch(_) => FrameKind::HistoryFetch,
             Frame::HistoryRows(_) => FrameKind::HistoryRows,
+            Frame::TextFetch(_) => FrameKind::TextFetch,
+            Frame::TextData(_) => FrameKind::TextData,
         }
     }
 
@@ -108,6 +113,8 @@ impl Frame {
             Frame::ImageData(m) => m.encode_to_vec(),
             Frame::HistoryFetch(m) => m.encode_to_vec(),
             Frame::HistoryRows(m) => m.encode_to_vec(),
+            Frame::TextFetch(m) => m.encode_to_vec(),
+            Frame::TextData(m) => m.encode_to_vec(),
         }
     }
 
@@ -148,6 +155,8 @@ impl Frame {
             FrameKind::ImageData => Frame::ImageData(decode(p)?),
             FrameKind::HistoryFetch => Frame::HistoryFetch(decode(p)?),
             FrameKind::HistoryRows => Frame::HistoryRows(decode(p)?),
+            FrameKind::TextFetch => Frame::TextFetch(decode(p)?),
+            FrameKind::TextData => Frame::TextData(decode(p)?),
             FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq

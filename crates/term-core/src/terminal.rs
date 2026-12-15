@@ -128,6 +128,44 @@ impl Terminal {
         range
     }
 
+    /// 屏幕第 `y` 行是写满之后折到下一行的。
+    pub fn row_wrapped(&self, y: u16) -> bool {
+        let g = &self.screen.grid;
+        y < g.rows() && g.row_meta(y).wrapped
+    }
+
+    /// 选区里的文本，以及是不是因为超过 `max` 字节截断了。已经淘汰的行跳过。
+    pub fn selection_text(&self, span: crate::selection::Span, max: usize) -> (String, bool) {
+        let range = self.history_range();
+        let row = |at: u64| -> Option<(Vec<RenderCell>, bool)> {
+            if at < range.end {
+                let i = at.checked_sub(range.first)?;
+                let r = self.history_row(i as usize)?;
+                return Some((r.cells, r.wrapped));
+            }
+            let y = u16::try_from(at - range.end).ok()?;
+            let mut cells = Vec::new();
+            self.snapshot_row(y, &mut cells);
+            (!cells.is_empty()).then(|| (cells, self.row_wrapped(y)))
+        };
+        let mut out = crate::selection::Builder::new(span, max);
+        let last = span.end.0.min(range.end + u64::from(self.size().1) - 1);
+        let mut next = None;
+        for at in span.start.0.max(range.first)..=last {
+            let Some((cells, wrapped)) = next.take().or_else(|| row(at)) else {
+                continue;
+            };
+            next = (at < last).then(|| row(at + 1)).flatten();
+            let wide = next.as_ref().is_some_and(|(cells, _)| {
+                cells.first().map(RenderCell::width) == Some(crate::grid::CellWidth::WideHead)
+            });
+            if !out.row(at, &cells, wrapped, wide) {
+                break;
+            }
+        }
+        out.finish()
+    }
+
     /// 图片现在占多少账：(字节, 张数)。
     pub fn image_usage(&self) -> (usize, usize) {
         self.screen.graphics.usage()

@@ -682,3 +682,13 @@ Subscribe 4 varint
 Subscribe.3 1 varint
 Subscribe.3 2 varint
 Subscribe.3 3 varint
+TextData 1 len
+TextData 2 len
+TextData 3 varint
+TextFetch 1 len
+TextFetch 2 varint
+TextFetch 3 varint
+TextFetch 4 varint
+TextFetch 5 varint
+TextFetch 6 varint
+TextFetch 7 varint

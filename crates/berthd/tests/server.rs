@@ -645,4 +645,25 @@ fn history_is_fetched_by_absolute_row() {
     assert!(fetch(&id, range.epoch + 1, 0, 10).rows.is_empty());
     assert!(fetch(&id, range.epoch, u64::MAX, 10).rows.is_empty());
     assert!(fetch("nope", 0, 0, 10).rows.is_empty());
+    // 选区的文本：同样每个请求一条答复。
+    let copy = |pane: &str, epoch, start_row, end_row| {
+        w.send(Frame::TextFetch(TextFetch {
+            pane: pane.into(),
+            epoch,
+            start_row,
+            start_col: 4,
+            end_row,
+            end_col: 80,
+            block: false,
+        }));
+        w.next(|f| match f {
+            Frame::TextData(t) => Some(t.text),
+            _ => None,
+        })
+    };
+    assert_eq!(copy(&id, range.epoch, 100, 101), "100\nrow 101");
+    let all = copy(&id, range.epoch, 0, u64::MAX);
+    assert!(all.starts_with("0\nrow 1\n") && all.contains("row 699\ndone"));
+    assert_eq!(copy(&id, range.epoch + 1, 0, 5), "");
+    assert_eq!(copy("nope", 0, 0, 5), "");
 }

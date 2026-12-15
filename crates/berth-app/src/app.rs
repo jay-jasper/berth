@@ -21,7 +21,8 @@ use berth_session::latency::{ECHO_WINDOW, KeyToPresent, LatencyStats};
 use berth_session::locate::default_shell;
 use berth_shell::host::{CanvasHost, InputHandler, Preedit, ShellHost};
 use berth_shell::keys::{
-    Chord, KeyCode, KeyInput, Mods, MouseInput, ShortcutId, ShortcutStyle, ShortcutTable,
+    Chord, KeyCode, KeyInput, Mods, MouseButton, MouseInput, MouseKind, ShortcutId, ShortcutStyle,
+    ShortcutTable,
 };
 use berth_shell::layout::{Layout, LayoutTree};
 use berth_shell::nsh::{
@@ -32,7 +33,7 @@ use berth_shell::nsh::{
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::images::{Got, ImageLoader};
 use berth_ui_model::model::{
-    AppModel, ConnState, Effect, Event, ScreenFrameIn, ScrollBy, WindowId,
+    AppModel, ConnState, Effect, Event, Pointer, ScreenFrameIn, ScrollBy, WindowId,
 };
 use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
 use berth_ui_model::wtui::Input as WtInput;
@@ -45,7 +46,9 @@ use term_proto::msg::{
 
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
-use crate::input::{mouse_is_local, scroll_key, to_proto_key, to_proto_mouse, wheel_step};
+use crate::input::{
+    Clicks, mouse_is_local, pointer_at, scroll_key, to_proto_key, to_proto_mouse, wheel_step,
+};
 use crate::message::{message_grid, with_notice};
 use crate::sidebar;
 use crate::smoke;
@@ -56,6 +59,7 @@ const NEW_PANE: ShortcutId = ShortcutId(1);
 const CLOSE_PANE: ShortcutId = ShortcutId(2);
 const NEW_WINDOW: ShortcutId = ShortcutId(3);
 const PASTE: ShortcutId = ShortcutId(4);
+const COPY: ShortcutId = ShortcutId(5);
 /// macOS 上翻看历史的快捷键（别的平台是 Shift 加翻页键，见 `input::scroll_key`）。
 const SCROLLS: [(KeyCode, ShortcutId, ScrollBy); 4] = [
     (KeyCode::Up, ShortcutId(10), ScrollBy::HalfPageUp),
@@ -100,6 +104,9 @@ struct CanvasState {
     last_move: Option<(u32, u32, u32)>,
     /// 现在按着的那次鼠标按下归窗口自己（按下时按着 Shift）：它的拖动与松开也不发给程序。
     mouse_local: bool,
+    clicks: Clicks,
+    /// 正在拖选区时最后的位置：(行, 格, 缝)。拖出画面停着不动时按它继续滚。
+    drag: Option<(i32, u16, u16)>,
     latency: KeyToPresent,
     stats: LatencyStats,
     since_report: usize,
@@ -120,6 +127,8 @@ impl CanvasState {
             cell: (0, 0),
             last_move: None,
             mouse_local: false,
+            clicks: Clicks::default(),
+            drag: None,
             latency: KeyToPresent::new(),
             stats: LatencyStats::new(1000),
             since_report: 0,
@@ -154,6 +163,8 @@ pub struct App {
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
+    /// 等用户确认的粘贴（多行、程序没开括号粘贴）：窗口 → (pane, 内容)。
+    paste_ask: RefCell<HashMap<WindowId, (String, String)>>,
     /// 终端图片：正在取的，与取好的纹理（S4c 计划 3）。换连接时都作废。
     images: RefCell<ImageLoader>,
     textures: RefCell<ImageTextures>,
@@ -447,6 +458,28 @@ impl App {
                         berth_shell::nsh::show_notice(id, title, body);
                     }
                 }
+                Effect::SetClipboard {
+                    window,
+                    text,
+                    primary,
+                    truncated,
+                } => {
+                    if truncated {
+                        set_status("选区太大，只复制了开头 8 MiB");
+                    }
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            a.shell.with_canvas(slot(window), |c| match primary {
+                                true => c.write_primary(&text),
+                                false => c.write_clipboard(&text),
+                            })
+                        });
+                    }));
+                }
+                Effect::ConfirmPaste { window, pane, text } => {
+                    self.paste_ask.borrow_mut().insert(window, (pane, text));
+                    self.update_sidebar();
+                }
                 Effect::Unnotice(id) => berth_shell::nsh::close_notice(id),
                 Effect::RaiseWindow(w) => {
                     post_ui(Box::new(move || {
@@ -480,10 +513,12 @@ impl App {
                 ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
             // worktree 的弹层（S3c）。
-            berth_shell::nsh::set_form(
-                handle(*w),
-                ui.and_then(|u| crate::worktree::form_of(u, model.worktrees())),
-            );
+            let asking = self.paste_ask.borrow();
+            let form = match asking.get(w) {
+                Some((_, text)) => Some(crate::paste::form(text)),
+                None => ui.and_then(|u| crate::worktree::form_of(u, model.worktrees())),
+            };
+            berth_shell::nsh::set_form(handle(*w), form);
         }
         if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
             println!("berth: smoke worktree tree");
@@ -548,13 +583,13 @@ impl App {
         });
     }
 
-    /// 把系统剪贴板里的文字粘给窗口 `w` 选中的 pane。
-    fn paste(&self, w: WindowId) {
+    /// 把系统剪贴板（`primary`：Linux 的主选区）里的文字粘给窗口 `w` 选中的 pane。
+    fn paste(&self, w: WindowId, primary: bool) {
         let Some(pane) = self.model.borrow().selected(w).map(str::to_owned) else {
             return;
         };
         self.shell.with_canvas(slot(w), |c| {
-            c.read_clipboard(Box::new(move |text| {
+            let done = Box::new(move |text: String| {
                 // 外壳的画布表正借着：下一轮再交给模型。
                 post_ui(Box::new(move || {
                     if text.is_empty() {
@@ -568,10 +603,40 @@ impl App {
                             window: w,
                             pane,
                             text,
+                            confirmed: false,
                         })
                     });
                 }));
-            }));
+            });
+            if primary {
+                c.read_primary(done);
+            } else {
+                c.read_clipboard(done);
+            }
+        });
+    }
+
+    /// 拖选区拖到了画面外面：只要还按着、还在外面，就隔一会儿接着滚。
+    fn keep_dragging(self: &Rc<App>, w: WindowId) {
+        let at = self.canvases.borrow().get(&w).and_then(|c| {
+            let rows = i32::from(c.grid_size?.1);
+            c.drag.filter(|(y, ..)| *y < 0 || *y >= rows)
+        });
+        let Some((y, cell, edge)) = at else { return };
+        self.apply(Event::Pointer {
+            window: w,
+            what: Pointer::Drag,
+            y,
+            cell,
+            edge,
+        });
+        self.drag_later(w);
+    }
+
+    fn drag_later(&self, w: WindowId) {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            post_ui(Box::new(move || with_app(|a| a.keep_dragging(w))));
         });
     }
 
@@ -658,6 +723,21 @@ impl App {
                     worktree: id,
                 });
                 self.focus_canvas(w);
+            }
+            SidebarAction::Form(submit) if self.paste_ask.borrow().contains_key(&w) => {
+                let asked = self.paste_ask.borrow_mut().remove(&w);
+                self.update_sidebar();
+                self.focus_canvas(w);
+                if let Some((pane, text)) = asked
+                    && submit.action == crate::paste::PASTE
+                {
+                    self.apply(Event::Paste {
+                        window: w,
+                        pane,
+                        text,
+                        confirmed: true,
+                    });
+                }
             }
             SidebarAction::Form(submit) => {
                 let input = {
@@ -850,6 +930,7 @@ impl App {
     fn window_closed(self: &Rc<App>, w: WindowId) {
         self.shell.unmount_canvas(handle(w), slot(w));
         self.canvases.borrow_mut().remove(&w);
+        self.paste_ask.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
         self.wtui.borrow_mut().remove(&w);
         if self.current.get() == w {
@@ -978,47 +1059,90 @@ impl InputHandler for CanvasInput {
     fn mouse(&mut self, ev: &MouseInput) -> bool {
         let w = self.w;
         with_app(|a| {
+            let wanted = a.model.borrow().program_wants_mouse(w);
+            let mut paste = false;
+            let mut outside = false;
             let mouse = {
                 let mut canvases = a.canvases.borrow_mut();
                 let Some(c) = canvases.get_mut(&w) else {
                     return;
                 };
-                let local = mouse_is_local(&mut c.mouse_local, ev);
+                let local = mouse_is_local(&mut c.mouse_local, ev, wanted);
                 let wheel = wheel_step(ev);
                 if local && wheel.is_none() {
-                    return;
-                }
-                let Some(m) = c
-                    .grid_size
-                    .and_then(|grid| to_proto_mouse(ev, c.cell, grid))
-                else {
-                    return;
-                };
-                if m.kind == 2 {
-                    let at = (m.x, m.y, m.button);
-                    if c.last_move.replace(at) == Some(at) {
+                    let Some(grid) = c.grid_size else { return };
+                    let Some(at) = pointer_at(ev, c.cell, grid) else {
+                        return;
+                    };
+                    let what = match (ev.kind, ev.button) {
+                        (MouseKind::Press, Some(MouseButton::Left)) => Pointer::Press {
+                            clicks: c
+                                .clicks
+                                .press(Instant::now(), (u32::from(at.1), at.0 as u32)),
+                            block: ev.mods.alt,
+                        },
+                        (MouseKind::Move, Some(MouseButton::Left)) => Pointer::Drag,
+                        (MouseKind::Release, Some(MouseButton::Left)) => Pointer::Release,
+                        // Linux 的中键：粘贴主选区。
+                        (MouseKind::Press, Some(MouseButton::Middle)) => {
+                            paste = true;
+                            Pointer::Release
+                        }
+                        _ => return,
+                    };
+                    let was = c.drag;
+                    c.drag = (what == Pointer::Drag).then_some(at);
+                    if what == Pointer::Drag && was == c.drag {
                         return;
                     }
+                    let out = |at: (i32, u16, u16)| at.0 < 0 || at.0 >= i32::from(grid.1);
+                    outside = c.drag.is_some_and(out) && !was.is_some_and(out);
+                    Event::Pointer {
+                        window: w,
+                        what,
+                        y: at.0,
+                        cell: at.1,
+                        edge: at.2,
+                    }
                 } else {
-                    c.last_move = None;
-                }
-                match wheel {
-                    Some((up, lines)) => Event::Wheel {
-                        window: w,
-                        mouse: term_proto::msg::MouseInput {
-                            button: if up { 4 } else { 5 },
-                            ..m
+                    let Some(m) = c
+                        .grid_size
+                        .and_then(|grid| to_proto_mouse(ev, c.cell, grid))
+                    else {
+                        return;
+                    };
+                    if m.kind == 2 {
+                        let at = (m.x, m.y, m.button);
+                        if c.last_move.replace(at) == Some(at) {
+                            return;
+                        }
+                    } else {
+                        c.last_move = None;
+                    }
+                    match wheel {
+                        Some((up, lines)) => Event::Wheel {
+                            window: w,
+                            mouse: term_proto::msg::MouseInput {
+                                button: if up { 4 } else { 5 },
+                                ..m
+                            },
+                            lines,
+                            local,
                         },
-                        lines,
-                        local,
-                    },
-                    None => Event::Mouse {
-                        window: w,
-                        mouse: m,
-                    },
+                        None => Event::Mouse {
+                            window: w,
+                            mouse: m,
+                        },
+                    }
                 }
             };
+            if paste {
+                return a.paste(w, true);
+            }
             a.apply(mouse);
+            if outside {
+                a.drag_later(w);
+            }
         });
         false
     }
@@ -1216,6 +1340,7 @@ fn draw_app(
                 Decor {
                     cursor: m.cursor_style().0,
                     reverse_video: m.reverse_video(),
+                    selection: app.model.borrow().selected_cells(w),
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )
@@ -1395,6 +1520,7 @@ pub fn setup(shell: &NshShellHost) {
             let theme = Theme::default();
             let rgb = |c: [u8; 4]| u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
             let mut model = AppModel::new();
+            model.set_primary(cfg!(target_os = "linux"));
             model.set_theme(rgb(theme.fg), rgb(theme.bg), rgb(theme.cursor));
             model
         }),
@@ -1406,6 +1532,7 @@ pub fn setup(shell: &NshShellHost) {
         reviews: RefCell::new(HashMap::new()),
         smoke_review_seen: Cell::new(false),
         smoke_image_started: Cell::new(false),
+        paste_ask: RefCell::new(HashMap::new()),
         images: RefCell::new(ImageLoader::default()),
         textures: RefCell::new(ImageTextures::new(IMAGE_TEXTURES)),
         wtui: RefCell::new(HashMap::new()),
@@ -1425,6 +1552,7 @@ pub fn setup(shell: &NshShellHost) {
         ('w', true, CLOSE_PANE),
         ('n', false, NEW_WINDOW),
         ('v', false, PASTE),
+        ('c', false, COPY),
     ] {
         if let Err(e) = table.insert(chord(c, shift), id) {
             eprintln!("berth: shortcut {c}: {e}");
@@ -1452,7 +1580,9 @@ pub fn setup(shell: &NshShellHost) {
             } else if id == NEW_WINDOW {
                 a.new_window();
             } else if id == PASTE {
-                a.paste(w);
+                a.paste(w, false);
+            } else if id == COPY {
+                a.apply(Event::Copy(w));
             } else if let Some((_, _, by)) = SCROLLS.into_iter().find(|s| s.1 == id) {
                 a.apply(Event::Scroll { window: w, by });
             }
