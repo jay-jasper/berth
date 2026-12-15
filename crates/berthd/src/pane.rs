@@ -35,7 +35,8 @@ pub enum PaneEvent {
 const MAX_BACKLOG: usize = 256 * 1024;
 /// 等这么久还没空位就照收一块。持有进程 5 秒看不到进展会断开我们（`STALL_TIMEOUT`），之后程序接着跑、
 /// 把没读的输出从它的缓冲里挤掉：状态线程偶尔忙上几秒时，宁可多占一点内存。
-const MAX_WAIT: Duration = Duration::from_secs(2);
+/// 比 5 秒短得多：Linux 上被卡住的写要等 socket 缓冲空出一半才醒，得连收好几块持有进程才看得到进展。
+const MAX_WAIT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Default)]
 struct Backlog {
