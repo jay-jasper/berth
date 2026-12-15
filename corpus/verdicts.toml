@@ -34,3 +34,9 @@ file = "raw/12-graphemes"
 diffs = ["1:d36e27bc", "2:bcb23e6b", "3:bcb23e6b"]
 who = "oracle"
 why = "alacritty 不支持模式 2027（按字素簇算宽度，terminal-unicode-core）：打开之后它仍然每个码点各占各的格。term-core 开着时一个簇占一个位置——ZWJ 序列与带肤色的 emoji 占 2 格、一对区域指示符占 2 格、VS16 把按文本呈现的 emoji 与键帽变成 2 格（在最后一列放不下时整个搬到下一行）。模式关着时（检查点 0，以及检查点 3 里最后一行）两边一致"
+
+[[verdict]]
+file = "raw/13-margins"
+diffs = ["1:85bbab91", "2:ffbf170d", "3:e1fab933", "4:1a1ed08b"]
+who = "oracle"
+why = "alacritty 不支持左右边距（?69、DECSLRM）、列操作（DECIC）、矩形操作（DECFRA / DECCRA / DECERA / DECRARA）与反向折行（?45）：滚动与插入删除都作用在整行上，矩形没画出来，退格停在行首。term-core 跟 xterm（esctest2 的 DECSLRM、DECIC、DECFRA、DECCRA、DECERA、DECRARA、BS 各组用例通过）。底稿（检查点 0）两边一致"

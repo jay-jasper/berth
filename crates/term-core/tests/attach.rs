@@ -271,3 +271,46 @@ fn hyperlinks_round_trip() {
     assert_eq!(uri(&a, 9, 1), uri(&b, 9, 1));
     assert!(uri(&b, 9, 1).is_some());
 }
+
+#[test]
+fn left_right_margins_survive_attach_and_are_cleared_on_detach() {
+    // 主屏写满，再开边距；光标停在边距里、待换行、开着原点模式；另有一份保存的光标。
+    let setup = "AAAAAAAAAAAA\r\nBBBBBBBBBBBB\r\nCCCCCCCCCCCC\
+                 \x1b[?69h\x1b[5;9s\x1b[1;3r\x1b[?6h\x1b[2;2H\x1b7\x1b[1;4Hxy";
+    for alt in [false, true] {
+        let mut a = Terminal::new(12, 4);
+        if alt {
+            a.feed(b"main\x1b[?1049h", &mut Vec::new());
+        }
+        a.feed(setup.as_bytes(), &mut Vec::new());
+        let mut b = Terminal::new(12, 4);
+        b.feed(&attach_sequence(&a), &mut Vec::new());
+        assert_eq!(b.modes(), a.modes());
+        assert_eq!(b.cursor(), a.cursor());
+        // 接着走同样的字节，两边一直一样：折行、边距里的滚动、恢复保存的光标。
+        for more in [
+            "z",
+            "\x1b[3;1H\n",
+            "\x1b8Q",
+            "\x1b[?69l\x1b[?6l\x1b[4;1Hend",
+        ] {
+            a.feed(more.as_bytes(), &mut Vec::new());
+            b.feed(more.as_bytes(), &mut Vec::new());
+            for y in 0..4 {
+                assert_eq!(
+                    b.row_text(y),
+                    a.row_text(y),
+                    "alt={alt} after {more:?} row {y}"
+                );
+            }
+            assert_eq!(b.cursor(), a.cursor(), "alt={alt} after {more:?}");
+        }
+    }
+    let mut a = Terminal::new(12, 4);
+    a.feed(b"\x1b[?69h\x1b[5;9s\x1b[?45;1045h", &mut Vec::new());
+    let mut b = Terminal::new(12, 4);
+    b.feed(&attach_sequence(&a), &mut Vec::new());
+    assert_eq!(b.modes(), a.modes());
+    b.feed(&detach_sequence(&a.modes(), 12), &mut Vec::new());
+    assert_eq!(b.modes(), Terminal::new(12, 4).modes());
+}

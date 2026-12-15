@@ -34,18 +34,18 @@ fn charsets(out: &mut String, (slots, active): ([Charset; 4], u8)) {
 
 /// 把终端摆成一份保存的光标当时的样子——字符集、原点模式、位置、画笔、保护——
 /// 好让紧接着的 `ESC 7`（或 `?1049h`）把它原样存下来。之后用 `unpose` 收拾。
-/// 前提：滚动区域已经设好（原点模式下的定位相对它），上边距是 `top`。
-fn pose(out: &mut String, saved: &SavedCursor, top: u16) {
+/// 前提：边距已经设好（原点模式下的定位相对它们），左、上边距是 (`left`, `top`)。
+fn pose(out: &mut String, saved: &SavedCursor, (left, top): (u16, u16)) {
     charsets(out, saved.charsets.state());
     if saved.origin {
         out.push_str("\x1b[?6h");
     }
-    let row = if saved.origin {
-        saved.y.saturating_sub(top)
+    let (x, y) = if saved.origin {
+        (saved.x.saturating_sub(left), saved.y.saturating_sub(top))
     } else {
-        saved.y
+        (saved.x, saved.y)
     };
-    cup(out, saved.x, row);
+    cup(out, x, y);
     out.push_str(&sgr(saved.pen));
     if saved.pen.attrs.has(Attrs::PROTECTED) {
         protect(out, true);
@@ -69,6 +69,13 @@ fn unpose(out: &mut String, saved: &SavedCursor) {
 ///（两种保护只在「哪一类擦除跳过它」上不同，attach 不区分）。
 fn protect(out: &mut String, on: bool) {
     out.push_str(if on { "\x1b[1\"q" } else { "\x1b[0\"q" });
+}
+
+/// 左右边距（pane 没开 `?69` 时什么都不写）。设边距会把光标移到原点。
+fn lr_margins(out: &mut String, margins: Option<(u16, u16)>) {
+    if let Some((left, right)) = margins {
+        let _ = write!(out, "\x1b[?69h\x1b[{};{}s", left + 1, right + 1);
+    }
 }
 
 fn cup(out: &mut String, x: u16, y: u16) {
@@ -144,9 +151,9 @@ fn paint(out: &mut String, grid: &Grid, links: &LinkTable) {
 /// 在目标终端里接成完整的序列。
 pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     let s = &t.screen;
-    let (cols, rows) = t.size();
+    let (_, rows) = t.size();
     let (kitty_main, kitty_alt) = s.kitty_tops();
-    let mut out = String::from("\x1b[0m\x1b[r\x1b[H\x1b[2J");
+    let mut out = String::from("\x1b[0m\x1b[?69l\x1b[r\x1b[H\x1b[2J");
     // 重画之前先把「一个簇占几格」对齐成 pane 里的算法（开或关都明说：外层终端的默认值不一定是关）。
     // 不然 pane 里占一格的 ZWJ 序列在外层会按码点摊开，画到下一格、下一行去。
     out.push_str(if s.graphemes {
@@ -173,16 +180,24 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     if top != 0 || bottom != rows - 1 {
         let _ = write!(out, "\x1b[{};{}r", top + 1, bottom + 1);
     }
+    // 左右边距也是两个屏共用的。只在摆光标时开着：重画从行首往右写，开着时会停在右边距上。
+    let margins = s.lr_margins();
+    lr_margins(&mut out, margins);
+    let origin = (margins.map_or(0, |(left, _)| left), top);
     // DECSC 保存的光标，主屏、备用屏各一份。进度条之类的程序靠它在原处刷新；
     // 在备用屏时，主屏的那份还是 `?1049l` 要回到的位置。
     let (main_saved, alt_saved) = s.saved_cursors();
     if s.alt {
         // `?1049h` 自己会保存光标（存进主屏的那一份）：先摆成那份的样子再进去。
-        pose(&mut out, &main_saved, top);
+        pose(&mut out, &main_saved, origin);
         out.push_str("\x1b[?1049h");
         unpose(&mut out, &main_saved);
+        if margins.is_some() {
+            out.push_str("\x1b[?69l");
+        }
         out.push_str("\x1b[H\x1b[2J");
         paint(&mut out, &s.grid, &s.links);
+        lr_margins(&mut out, margins);
         if kitty_alt != 0 {
             let _ = write!(out, "\x1b[>{kitty_alt}u");
         }
@@ -191,7 +206,7 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     // 当前屏的那一份。（不在备用屏时，备用屏的那份不恢复：进备用屏的程序几乎都会重新保存。）
     let current = if s.alt { alt_saved } else { main_saved };
     if current != SavedCursor::HOME {
-        pose(&mut out, &current, top);
+        pose(&mut out, &current, origin);
         out.push_str("\x1b7");
         unpose(&mut out, &current);
     }
@@ -246,18 +261,21 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
         out.push_str("\x1b[?6h");
     }
     let place = |out: &mut String, x: u16, y: u16| {
-        cup(out, x, if m.origin { y.saturating_sub(top) } else { y });
+        if m.origin {
+            cup(out, x.saturating_sub(origin.0), y.saturating_sub(origin.1));
+        } else {
+            cup(out, x, y);
+        }
     };
-    // 光标：待折行状态（刚写满最后一列）要靠重写最后一格来恢复；最后一格是宽字符的
+    // 光标：待折行状态（刚写满最后一列或右边距）要靠重写那一格来恢复；那一格是宽字符的
     // 尾格时重写它的头格。
     let (x, y) = t.cursor();
     let row = s.grid.row(y);
-    let last_col = usize::from(cols - 1);
-    let rewrite = if s.wrap_pending() && x == cols - 1 {
-        match row.get(last_col) {
-            Some(c) if c.width == CellWidth::Narrow => Some((cols - 1, *c)),
-            Some(c) if c.width == CellWidth::WideTail && cols >= 2 => {
-                row.get(last_col - 1).map(|head| (cols - 2, *head))
+    let rewrite = if s.wrap_pending() && x == s.right_limit() {
+        match row.get(usize::from(x)) {
+            Some(c) if c.width == CellWidth::Narrow => Some((x, *c)),
+            Some(c) if c.width == CellWidth::WideTail && x >= 1 => {
+                row.get(usize::from(x - 1)).map(|head| (x - 1, *head))
             }
             _ => None,
         }
@@ -282,6 +300,15 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
             out.push_str(cell.text.as_str());
         }
         None => place(&mut out, x, y),
+    }
+    if m.reverse_wrap {
+        out.push_str("\x1b[?45h");
+    }
+    if m.reverse_wrap_ext {
+        out.push_str("\x1b[?1045h");
+    }
+    if s.rect_extent != 0 {
+        let _ = write!(out, "\x1b[{}*x", s.rect_extent);
     }
     // 这两个改变「写字」的含义，放在所有重画之后。
     if m.autowrap_off {
@@ -317,7 +344,7 @@ pub fn detach_sequence(m: &Modes, cols: u16) -> Vec<u8> {
         out.push_str("\x1b[<16u\x1b[?1049l");
     }
     out.push_str("\x1b[<16u");
-    out.push_str("\x1b[?2004l\x1b[?1l\x1b[?2027l");
+    out.push_str("\x1b[?2004l\x1b[?1l\x1b[?2027l\x1b[?69l\x1b[?45l\x1b[?1045l\x1b[0*x");
     out.push_str("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l");
     out.push_str("\x1b[?1004l");
     out.push_str("\x1b[4l\x1b[20l\x1b[?6l\x1b[?7h\x1b>\x1b[?67l\x1b[?5l\x1b[?12l\x1b[0 q");

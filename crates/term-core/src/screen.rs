@@ -332,7 +332,7 @@ impl Screen {
     }
 
     /// 光标往右走能到的最后一列：从右边距以内出发的停在右边距，已经在它右边的到屏幕边（xterm）。
-    fn right_limit(&self) -> u16 {
+    pub(crate) fn right_limit(&self) -> u16 {
         if self.x <= self.right {
             self.right
         } else {
