@@ -95,6 +95,14 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 rejected: s("too old"),
             }),
         ),
+        // S5c 计划 1：落在哪个 pane 的当前目录。
+        (
+            "Command.NewPane.near",
+            command(command_envelope::Command::NewPane(NewPane {
+                near: s("p0"),
+                ..Default::default()
+            })),
+        ),
         (
             "Command.NewPane",
             command(command_envelope::Command::NewPane(NewPane {
@@ -108,6 +116,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 }],
                 worktree: String::new(),
                 title: String::new(),
+                near: String::new(),
             })),
         ),
         (
@@ -299,6 +308,14 @@ fn variant(f: &Frame) -> usize {
     }
 }
 const VARIANTS: usize = 29;
+
+fn command_mark() -> CommandMark {
+    CommandMark {
+        id: 12,
+        exit: Some(-1),
+        running: true,
+    }
+}
 
 fn history_range() -> HistoryRange {
     HistoryRange {
@@ -502,6 +519,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 alternate_scroll: true,
                 bracketed_paste: true,
                 changed_history: vec![1998, 1999],
+                finished: vec![command_mark()],
             }),
         ),
         // S4c 计划 2：取图片的字节。
@@ -551,6 +569,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                         ..Default::default()
                     }],
                     trailing_spacer: false,
+                    command: Some(command_mark()),
                 }],
                 links: vec![LinkDef {
                     id: 3,
@@ -1349,6 +1368,7 @@ fn row_patch() -> RowPatch {
             },
         ],
         trailing_spacer: true,
+        command: Some(command_mark()),
     }
 }
 

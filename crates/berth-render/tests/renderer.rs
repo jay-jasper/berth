@@ -609,3 +609,17 @@ fn the_font_size_can_change_and_a_bad_font_changes_nothing() {
     let f = draw(&gpu, &mut r, b"\x1b[31mA", 2, 1, (16, 16));
     assert_eq!(f.pixel(1, 2), Theme::default().ansi[1]);
 }
+
+#[test]
+fn failed_commands_get_a_red_bar() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let decor = Decor {
+        failed: vec![0, 9],
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"  ", decor, false);
+    assert_eq!((f.pixel(0, 0), f.pixel(1, 15)), (t.ansi[9], t.ansi[9]));
+    assert_eq!(f.pixel(2, 5), t.bg);
+}

@@ -123,6 +123,7 @@ pub fn start_with_config(name: &str, config: Option<&str>) -> InProcess {
 pub fn new_pane(c: &mut Client, argv: Vec<String>) -> String {
     let reply = c
         .command(Command::NewPane(NewPane {
+            near: String::new(),
             title: String::new(),
             worktree: String::new(),
             argv,

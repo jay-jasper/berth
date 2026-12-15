@@ -43,6 +43,8 @@ pub struct HistoryRow {
     pub wrapped: bool,
     /// shell 集成（OSC 133）标在这一行上的标记（提示符那一行通常同时有「提示符开始」与「命令开始」）。
     pub marks: RowMarks,
+    /// 这一行是哪条命令的提示符。
+    pub command: Option<crate::commands::CommandMark>,
 }
 
 /// 一行上的 OSC 133 标记：四种里的任意几种。
@@ -79,6 +81,8 @@ pub(crate) struct RowMeta {
     /// 折行是因为最后一格放不下一个宽字符：那一格空着，不是内容。
     pub hole: bool,
     pub marks: RowMarks,
+    /// 这一行是哪条命令的提示符（`commands` 的编号）；0 = 不是。
+    pub command: u32,
 }
 
 /// 一行在块里的位置：各个缓冲到哪里为止（从上一行的结尾开始）。

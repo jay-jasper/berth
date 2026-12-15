@@ -12,7 +12,7 @@ use term_core::{
 };
 
 use crate::msg::{
-    Cluster, CursorShape, DeltaOp, GridSize, HistoryFetch, HistoryRange, HistoryRows,
+    Cluster, CommandMark, CursorShape, DeltaOp, GridSize, HistoryFetch, HistoryRange, HistoryRows,
     ImagePlacement, ImageTable, LinkDef, PaletteColor, RowPatch, RowsOp, Run, ScreenColor,
     ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, TextData, TextFetch,
     delta_op, screen_color,
@@ -114,6 +114,15 @@ pub fn encode_row(y: u16, cells: &[RenderCell]) -> RowPatch {
         wrapped: false,
         runs,
         trailing_spacer: false,
+        command: None,
+    }
+}
+
+fn command_mark(c: term_core::commands::CommandMark) -> CommandMark {
+    CommandMark {
+        id: c.id,
+        exit: c.exit,
+        running: c.running,
     }
 }
 
@@ -259,6 +268,7 @@ pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> Histor
         };
         let mut patch = encode_row((at - from) as u16, &row.cells);
         patch.wrapped = row.wrapped;
+        patch.command = row.command.map(command_mark);
         let links = links_of(term, std::slice::from_ref(&patch), &mut sent, &keys);
         bytes += prost::Message::encoded_len(&patch)
             + links.iter().map(prost::Message::encoded_len).sum::<usize>();
@@ -376,6 +386,8 @@ pub struct Subscription {
     /// 算指纹用的密钥（每个订阅随机）。
     link_keys: RandomState,
     need_snapshot: bool,
+    /// 上一帧时一共结束过多少条命令。
+    finished: u64,
 }
 
 impl Default for Subscription {
@@ -398,6 +410,7 @@ impl Subscription {
             links_sent: HashMap::new(),
             link_keys: RandomState::new(),
             need_snapshot: true,
+            finished: 0,
         }
     }
 
@@ -441,6 +454,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             term.snapshot_row(y, &mut cells);
             RowPatch {
                 wrapped: term.row_wrapped(y),
+                command: term.row_command(y).map(command_mark),
                 ..encode_row(y, &cells)
             }
         })
@@ -519,7 +533,12 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             });
         }
         let changed_history = changed_history(term, sub, history);
-        if ops.is_empty() && sub.flags == flags && !recolored && !moved {
+        if ops.is_empty()
+            && sub.finished == term.finished_commands()
+            && sub.flags == flags
+            && !recolored
+            && !moved
+        {
             return None;
         }
         Update::Delta(ScreenDelta {
@@ -537,6 +556,11 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             alternate_scroll,
             bracketed_paste,
             changed_history,
+            finished: term
+                .finished_since(sub.finished)
+                .into_iter()
+                .map(command_mark)
+                .collect(),
         })
     };
     sub.seq += 1;
@@ -547,6 +571,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     sub.images = images;
     sub.size = Some((cols, rows));
     sub.need_snapshot = false;
+    sub.finished = term.finished_commands();
     Some(update)
 }
 

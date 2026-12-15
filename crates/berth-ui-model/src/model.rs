@@ -763,6 +763,24 @@ impl AppModel {
             .is_some()
     }
 
+    /// 画面上哪些行是失败的命令的提示符（画红条）。Ctrl+C（130）与 SIGPIPE（141）不算失败。
+    pub fn failed_rows(&self, w: WindowId) -> Vec<u16> {
+        let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
+            return Vec::new();
+        };
+        let (Some(grid), Some(range)) = (m.grid(), m.history()) else {
+            return Vec::new();
+        };
+        let top = win.top.unwrap_or(range.end);
+        (0..grid.rows)
+            .filter(|y| {
+                m.command(top + u64::from(*y))
+                    .and_then(|c| c.exit)
+                    .is_some_and(|exit| !matches!(exit, 0 | 130 | 141))
+            })
+            .collect()
+    }
+
     /// 画面上选中的那些格：(行, 从第几格, 到第几格)。
     pub fn selected_cells(&self, w: WindowId) -> Vec<[u16; 3]> {
         let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
@@ -1494,6 +1512,8 @@ impl AppModel {
                 };
                 let cmd = command_envelope::Command::NewPane(NewPane {
                     title: String::new(),
+                    // 落在这个窗口正看着的 pane 的当前目录（daemon 知道的话）。
+                    near: win.selected.clone().unwrap_or_default(),
                     worktree,
                     argv,
                     cwd,

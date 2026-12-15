@@ -14,8 +14,9 @@ use std::ops::Range;
 use crate::history::HistoryCache;
 use term_core::{CellStyle, CellWidth, Color, CursorShape, RenderCell, RenderGrid, Underline};
 use term_proto::msg::{
-    self, GridSize, HistoryRange, HistoryRows, ImagePlacement, LinkDef, RowPatch, ScreenColor,
-    ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op, screen_color,
+    self, CommandMark, GridSize, HistoryRange, HistoryRows, ImagePlacement, LinkDef, RowPatch,
+    ScreenColor, ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, delta_op,
+    screen_color,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,10 @@ pub struct ScreenMirror {
     links: HashMap<u16, (String, String)>,
     /// 屏幕各行是不是折到下一行。
     wrapped: Vec<bool>,
+    /// 屏幕各行是哪条命令的提示符。
+    commands: Vec<Option<CommandMark>>,
+    /// 最近结束的命令：缓存着的历史行里还是旧样子，按编号盖上。
+    finished: HashMap<u32, CommandMark>,
     /// 滚动历史的范围；None = 对方不支持翻看。
     history: Option<HistoryRange>,
     alternate_scroll: bool,
@@ -153,6 +158,15 @@ impl ScreenMirror {
         Some((cells, self.wrapped.get(y).copied().unwrap_or(false)))
     }
 
+    /// 绝对行号 `at` 那一行是哪条命令的提示符。
+    pub fn command(&self, at: u64) -> Option<CommandMark> {
+        let mark = match at.checked_sub(self.history?.end) {
+            Some(y) => *self.commands.get(usize::try_from(y).ok()?)?,
+            None => self.cache.command(at),
+        }?;
+        Some(self.finished.get(&mark.id).copied().unwrap_or(mark))
+    }
+
     /// 那一屏上的图片。
     pub fn view_images(&self, top: u64) -> Vec<ImagePlacement> {
         let Some(range) = self.history else {
@@ -196,7 +210,7 @@ impl ScreenMirror {
                         ..row.clone()
                     },
                 );
-                (line.cells.clone(), row.wrapped)
+                (line.cells.clone(), row.wrapped, row.command)
             })
             .collect();
         self.learn_links(&h.links);
@@ -230,7 +244,8 @@ impl ScreenMirror {
             // 停在很上面时，底下滚走的行用不着：都记的话窗口的内存会一直涨。
             if self.keep.iter().any(|r| r.contains(&at)) {
                 let wrapped = self.wrapped.get(y).copied().unwrap_or(false);
-                self.cache.guess(at, line.to_vec(), wrapped);
+                let command = self.commands.get(y).copied().flatten();
+                self.cache.guess(at, line.to_vec(), wrapped, command);
             }
         }
     }
@@ -266,9 +281,11 @@ impl ScreenMirror {
             cursor: None,
         };
         self.wrapped = vec![false; usize::from(rows)];
+        self.commands = vec![None; usize::from(rows)];
+        self.finished.clear();
         for row in &s.rows {
             write_row(&mut grid, row);
-            note_wrapped(&mut self.wrapped, row);
+            note_row(&mut self.wrapped, &mut self.commands, row);
         }
         grid.cursor = cursor(&grid, s.cursor.as_ref());
         // 快照是完整的：链接表整个换掉。
@@ -310,6 +327,14 @@ impl ScreenMirror {
             return Applied::NeedSnapshot;
         }
         self.keep_scrolled(d.history);
+        for c in &d.finished {
+            // 只为手上的历史行记着；长久开着的窗口也别一直攒。
+            if self.finished.len() >= 10_000 {
+                self.finished.clear();
+                self.cache.clear();
+            }
+            self.finished.insert(c.id, *c);
+        }
         self.note_history(d.history, d.alternate_scroll, d.bracketed_paste);
         self.learn_links(&d.links);
         self.reverse_video = d.reverse_video;
@@ -332,7 +357,7 @@ impl ScreenMirror {
                 Some(delta_op::Op::Rows(r)) => {
                     for row in &r.rows {
                         write_row(grid, row);
-                        note_wrapped(&mut self.wrapped, row);
+                        note_row(&mut self.wrapped, &mut self.commands, row);
                     }
                 }
                 Some(delta_op::Op::Cursor(c)) => grid.cursor = cursor(grid, Some(c)),
@@ -455,9 +480,11 @@ fn cursor(grid: &RenderGrid, c: Option<&ScreenCursor>) -> Option<(u16, u16)> {
     (x < grid.cols && y < grid.rows).then_some((x, y))
 }
 
-fn note_wrapped(wrapped: &mut [bool], row: &RowPatch) {
-    if let Some(w) = wrapped.get_mut(row.y as usize) {
+fn note_row(wrapped: &mut [bool], commands: &mut [Option<CommandMark>], row: &RowPatch) {
+    let y = row.y as usize;
+    if let (Some(w), Some(c)) = (wrapped.get_mut(y), commands.get_mut(y)) {
         *w = row.wrapped;
+        *c = row.command;
     }
 }
 

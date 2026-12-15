@@ -168,6 +168,9 @@ pub struct NewPane {
     /// pane 的标题（S3c：「准备」pane、默认 pane 的名字）。空 = 用命令名。
     #[prost(string, tag = "7")]
     pub title: String,
+    /// 在这个 pane 的当前目录里开（S5c；知道的话，否则用 `cwd`）。
+    #[prost(string, tag = "8")]
+    pub near: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1111,6 +1114,21 @@ pub struct RowPatch {
     pub runs: Vec<Run>,
     #[prost(bool, tag = "4")]
     pub trailing_spacer: bool,
+    /// 这一行是哪条命令的提示符（shell 集成报的）；缺省 = 不是。S5c 新增。
+    #[prost(message, optional, tag = "5")]
+    pub command: Option<CommandMark>,
+}
+
+/// 一条命令的标记。
+#[derive(Clone, Copy, PartialEq, prost::Message)]
+pub struct CommandMark {
+    #[prost(uint32, tag = "1")]
+    pub id: u32,
+    /// 退出码；缺省 = 还没结束，或者 shell 没说。
+    #[prost(sint32, optional, tag = "2")]
+    pub exit: Option<i32>,
+    #[prost(bool, tag = "3")]
+    pub running: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1283,6 +1301,9 @@ pub struct ScreenDelta {
     /// 这一帧里从屏幕滚进历史的行，哪些滚走之前又变过（绝对行号）：收到的一方手上的旧样子不对了。S5a 新增。
     #[prost(uint64, repeated, tag = "15")]
     pub changed_history: Vec<u64>,
+    /// 上一帧之后结束的命令：它们的提示符可能已经滚进历史、收到的一方手上的那一行还是旧样子。S5c 新增。
+    #[prost(message, repeated, tag = "16")]
+    pub finished: Vec<CommandMark>,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。

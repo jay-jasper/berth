@@ -235,7 +235,10 @@ word_chars = "-_./~:@%+="  # 双击选词时除字母数字外还算词的字符
 [clipboard]
 program_write = "allow" # 程序写剪贴板（OSC 52）：allow | ask | deny
 copy_on_select = false
+
+[shell]
+integration = true      # 让 zsh / bash 报告命令的边界与当前目录（docs/02 第 1 节）
 ```
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
-`image_files`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。
+`image_files`、`[shell]`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。

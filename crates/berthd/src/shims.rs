@@ -134,7 +134,7 @@ else
 fi
 unset BERTH_USER_ZDOTDIR
 [[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && builtin source "${ZDOTDIR:-$HOME}/.zshenv"
-if [[ -o interactive && -n "$BERTH_SHIM_DIR" ]]; then
+if [[ -o interactive && -n "${BERTH_SHIM_DIR-}" ]]; then
   __berth_shim_first() {
     local -a __p
     __p=("${(@s/:/)PATH}")
@@ -143,10 +143,60 @@ if [[ -o interactive && -n "$BERTH_SHIM_DIR" ]]; then
   }
   autoload -Uz add-zsh-hook && add-zsh-hook precmd __berth_shim_first
 fi
+# 命令的边界与当前目录（S5c）：OSC 133 与 OSC 7。不碰提示符；配置里 [shell] integration = false 关掉。
+if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
+  typeset -g __berth_running=
+  # 按字节百分号编码，结果在 REPLY 里。
+  __berth_encode() {
+    emulate -L zsh
+    setopt nomultibyte
+    local s=$1 c
+    local -i i
+    REPLY=
+    for (( i = 1; i <= $#s && i <= 4096; i++ )); do
+      c=${s[i]}
+      if [[ $c == [A-Za-z0-9/._-] ]]; then
+        REPLY+=$c
+      else
+        REPLY+=%${(l:2::0:)$(( [##16] #c ))}
+      fi
+    done
+  }
+  # 上一条结束了。排在最前：用户的 precmd 打印的东西不算进它的输出。
+  __berth_done() {
+    local -i s=$?
+    emulate -L zsh
+    [[ -n $__berth_running ]] && builtin print -rn -- $'\e]133;D;'$s$'\a'
+    __berth_running=
+  }
+  __berth_precmd() {
+    emulate -L zsh
+    # 排到最后：用户的 precmd 打印的东西不算进提示符。
+    if [[ $precmd_functions[-1] != __berth_precmd ]]; then
+      precmd_functions=(${precmd_functions:#__berth_precmd} __berth_precmd)
+    fi
+    local REPLY
+    __berth_encode $PWD
+    builtin print -rn -- $'\e]133;A\a\e]7;file://'$HOST$REPLY$'\a'
+  }
+  __berth_preexec() {
+    emulate -L zsh
+    local REPLY
+    __berth_running=1
+    __berth_encode "$1"
+    builtin print -rn -- $'\e]133;C;cmdline_url='$REPLY$'\a'
+  }
+  autoload -Uz add-zsh-hook && {
+    add-zsh-hook precmd __berth_done
+    add-zsh-hook precmd __berth_precmd
+    add-zsh-hook preexec __berth_preexec
+  }
+fi
+unset BERTH_SHELL_INTEGRATION
 "#;
 
 const BASH_RC: &str = r#"# Berth 的 bash 集成（S2a）：按 bash 的规则加载用户的配置，再把 Berth 的 shim 目录挪回 PATH 最前面。
-if [ -n "$BERTH_BASH_LOGIN" ]; then
+if [ -n "${BERTH_BASH_LOGIN-}" ]; then
   unset BERTH_BASH_LOGIN
   [ -f /etc/profile ] && . /etc/profile
   for __berth_f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
@@ -159,7 +209,8 @@ fi
 __berth_shim_first() {
   # 保留上一条命令的退出码：后面的 PROMPT_COMMAND 与提示符要用 $?。
   local s=$?
-  if [ -n "$BERTH_SHIM_DIR" ]; then
+  [ -n "${__berth_marks-}" ] && __berth_done "$s"
+  if [ -n "${BERTH_SHIM_DIR-}" ]; then
     local p=":$PATH:"
     while [[ "$p" == *":$BERTH_SHIM_DIR:"* ]]; do p="${p//:$BERTH_SHIM_DIR:/:}"; done
     p="${p#:}"; p="${p%:}"
@@ -167,11 +218,76 @@ __berth_shim_first() {
   fi
   return $s
 }
-case ";${PROMPT_COMMAND};" in
+case ";${PROMPT_COMMAND-};" in
   *";__berth_shim_first;"*) ;;
   *) PROMPT_COMMAND="__berth_shim_first${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
 esac
 __berth_shim_first
+# 命令的边界与当前目录（S5c）：OSC 133 与 OSC 7。不碰提示符；配置里 [shell] integration = false 关掉。
+if [ -n "${BERTH_SHELL_INTEGRATION-}" ]; then
+  __berth_running=
+  __berth_seen=
+  __berth_ready=
+  __berth_zero=0
+  # 最近一条历史：「编号 命令」。
+  __berth_last() { HISTTIMEFORMAT= builtin history 1; }
+  # 按字节百分号编码。
+  __berth_encode() {
+    local LC_ALL=C s=$1 c i out=
+    for (( i = 0; i < ${#s} && i < 4096; i++ )); do
+      c=${s:i:1}
+      case $c in
+        [A-Za-z0-9/._-]) out+=$c ;;
+        *) printf -v c '%%%02X' "'$c"; out+=%${c: -2} ;;
+      esac
+    done
+    printf %s "$out"
+  }
+  # 回车之后、执行之前（PS0，bash 4.4 起）。在子 shell 里跑。
+  __berth_started() {
+    local now text=
+    now=$(__berth_last)
+    # 没进历史的（开头有空格之类）：只报开始，不报是什么。
+    if [[ $now != "$1" && $now =~ ^\ *[0-9]+\*?\ +(.*)$ ]]; then
+      text=${BASH_REMATCH[1]}
+    fi
+    # `(.*)` 到第一行为止的话，多行命令补上其余的。
+    [ -n "$text" ] && text="$text${now#*"$text"}"
+    printf '\e]133;C;cmdline_url=%s\a' "$(__berth_encode "$text")"
+  }
+  # 上一条结束了（`__berth_shim_first` 里调，排在最前）：用户的 PROMPT_COMMAND 打印的东西不算进它的输出。
+  __berth_done() {
+    local now
+    now=$(__berth_last)
+    # 没有 PS0 的旧 bash：历史多了一条就是跑过命令。
+    [ -z "$__berth_ps0" ] && [ -n "$__berth_ready" ] && [ "$now" != "$__berth_seen" ] && __berth_running=1
+    __berth_ready=1
+    [ -n "$__berth_running" ] && printf '\e]133;D;%s\a' "$1"
+    __berth_running=
+    __berth_seen=$now
+  }
+  # 提示符开始。排在最后。
+  __berth_mark() {
+    local s=$?
+    printf '\e]133;A\a\e]7;file://%s%s\a' "$HOSTNAME" "$(__berth_encode "$PWD")"
+    return "$s"
+  }
+  __berth_marks=1
+  __berth_ps0=
+  if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )) && shopt -q promptvars; then
+    __berth_ps0=1
+    # 前半段的算术在当前 shell 里求值，所以能记下「在跑了」；它本身展开成空的。
+    PS0='${__berth_zero:$((__berth_running=1, 0)):0}$(__berth_started "$__berth_seen")'"${PS0-}"
+  fi
+  # 排在用户的后面。PROMPT_COMMAND 可能是数组（bash 5.1 起）。
+  if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    PROMPT_COMMAND+=(__berth_mark)
+  else
+    while [[ "${PROMPT_COMMAND-}" == *[\;[:space:]] ]]; do PROMPT_COMMAND="${PROMPT_COMMAND%?}"; done
+    PROMPT_COMMAND="$PROMPT_COMMAND;__berth_mark"
+  fi
+fi
+unset BERTH_SHELL_INTEGRATION
 "#;
 
 /// 内容不同才写（不改动已有文件的时间）。
@@ -259,6 +375,15 @@ pub fn rewrite(
     it: &Integration,
 ) -> Vec<OsString> {
     rewrite_for(argv, env, it, cfg!(windows))
+}
+
+/// 告诉集成脚本要不要报告命令的边界（S5c）。
+pub fn set_marks(env: &mut Vec<(OsString, OsString)>, on: bool) {
+    const KEY: &str = "BERTH_SHELL_INTEGRATION";
+    remove_var(env, KEY, cfg!(windows));
+    if on {
+        env.push((KEY.into(), "1".into()));
+    }
 }
 
 fn rewrite_for(

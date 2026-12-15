@@ -251,6 +251,23 @@ impl Screen {
                     MarkKind::CommandEnd => parts.next().and_then(|p| p.parse::<i32>().ok()),
                     _ => None,
                 };
+                // 命令表只记主屏的：备用屏里的程序重画，块边界没有意义（docs/02 第 1 节）。
+                if !self.alt {
+                    let at = (self.history.range().end + u64::from(self.y), self.x);
+                    match kind {
+                        MarkKind::PromptStart => {
+                            let here = self.grid.row_meta(self.y).command;
+                            let id = self.commands.prompt(here);
+                            self.grid.row_meta_mut(self.y).command = id;
+                        }
+                        MarkKind::CommandStart => {}
+                        MarkKind::OutputStart => {
+                            let text = crate::commands::command_line(rest);
+                            self.commands.start(at, text);
+                        }
+                        MarkKind::CommandEnd => self.commands.finish(at, exit),
+                    }
+                }
                 // 标记记在光标所在的行上，跟着行一起滚动、进历史。
                 let y = self.y;
                 self.grid.row_meta_mut(y).marks.insert(kind);

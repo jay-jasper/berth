@@ -181,6 +181,8 @@ pub enum StateOp {
 >   图片、历史、选区文本的字节合在一起算每连接 12 MiB 的排队上限。复制选区发 `TextFetch`（30：`epoch`、起止的绝对行号与格缝、是不是矩形），
 >   每个请求答一条 `TextData`（31，最多 8 MiB，截断了会说）；`epoch` 对不上时是空的。`RowPatch.wrapped` 从 S5a 计划 2 起如实填。旧 daemon 不带 `history`：窗口不提供翻看。
 > - `ClipboardWrite`（32，S5a 计划 3）：程序用 OSC 52 写剪贴板，只发给焦点在那个 pane 上的窗口。
+> - 命令标记（S5c 计划 1）：`RowPatch.command`（编号、退出码、在不在跑）；增量的 `finished` 带上一帧之后结束的命令，窗口按编号盖到缓存着的
+>   历史行上。`NewPane.near`：落在那个 pane 的当前目录（OSC 7 报的，是本机、还存在才算）。
 > - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。

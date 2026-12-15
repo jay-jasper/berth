@@ -81,6 +81,7 @@ fn new_pane(p: &Paths) -> String {
     };
     let reply = c
         .command(Command::NewPane(NewPane {
+            near: String::new(),
             title: String::new(),
             worktree: String::new(),
             argv,

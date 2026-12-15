@@ -18,6 +18,13 @@ Berth 的使用（设计）：
 - term-core 在 `RowMeta.semantic` 和 `Cell.semantic` 记录标记；PageList 提供「上一条/下一条命令」跳转和「复制上一条命令的输出」。
 - **只有装了 shell integration 才有标记。** Claude Code、Codex 这类 TUI 预计自己不发 OSC 133（待 P0 信号调研录制确认，见 [15](15-agent-signals.md)）；Berth 为 zsh / bash / fish / PowerShell 各带一个注入脚本，通过启动参数或 `ZDOTDIR` 一类机制注入（具体注入手法各 shell 不同，待 spike）。
 - TUI 在主屏上反复用光标重绘时，块边界不稳定（已确认）：规则是备用屏不记标记；主屏里 C 到 D 之间发生的光标上移不修改已有标记，只在 D 时封口。
+- **落地（S5c 计划 1）**：
+  - zsh 与 bash 由 daemon 生成的集成文件（`berthd/src/shims.rs`，不动用户的文件、不碰提示符字符串）报 `D;退出码`、`A`、`OSC 7`（提示符之前）和
+    `C;cmdline_url=…`（执行之前，kitty 的扩展，带上命令行）。**不报 `B`**：它得塞进提示符，而很多框架每次重建提示符。
+    `D` 排在用户的 hook 最前、`A` 排在最后，用户 hook 打印的东西两边都不算。`[shell] integration = false` 关掉。
+  - bash 4.4 之前（macOS 自带的 3.2）没有 `PS0`：只有 `A` 与 `D`，没有命令文字与输出范围。开头有空格、不进历史的命令报不出文字。
+  - fish、PowerShell 还没有（等 Windows / Linux 真机）。程序自己发的 OSC 133 一样认。
+  - 内核（`term-core/src/commands.rs`）给每条命令一个编号，记在提示符那一行上；备用屏里的不记；清屏时还开着的提示符记到光标那一行。
 - OSC 133 A 还有一个用途：触发 OSC 7501 记录的生命周期（第 2 节）。
 
 ## 2. OSC 7501：程序状态

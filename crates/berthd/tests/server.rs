@@ -144,6 +144,7 @@ fn client_disconnect_mid_command() {
         let _ = s.read();
         let _ = s.read();
         let cmd = Command::NewPane(NewPane {
+            near: String::new(),
             title: String::new(),
             worktree: String::new(),
             argv: sh(&sleep_cmd(30)),
@@ -735,4 +736,51 @@ fn the_history_limit_comes_from_the_config_for_new_panes() {
     // daemon 不写这个文件。
     let now = std::fs::read_to_string(&file).unwrap();
     assert_eq!(now, "[terminal]\nscrollback_mib = 1\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_pane_opens_where_its_neighbour_is() {
+    let d = start_in_process("near1");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let dir = d.paths.data_dir.join("a b").canonicalize();
+    let dir = dir.unwrap_or_else(|_| {
+        let dir = d.paths.data_dir.join("a b");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    });
+    let report = |host: &str, dir: &str| {
+        sh(&format!(
+            "printf '\\033]7;file://{host}{dir}\\007'; echo ready; cat"
+        ))
+    };
+    let path = dir.to_str().unwrap().replace(' ', "%%20"); // printf 的格式里 % 要写两个
+    let open = |c: &mut Client, near: &str| {
+        let reply = c
+            .command(command_envelope::Command::NewPane(NewPane {
+                argv: sh("pwd; echo done; cat"),
+                cwd: "/".into(),
+                cols: 200,
+                rows: 24,
+                near: near.into(),
+                ..Default::default()
+            }))
+            .unwrap();
+        let Some(command_reply::Reply::Ack(a)) = reply.reply else {
+            panic!()
+        };
+        wait_capture(c, &a.pane, "done")
+    };
+    let here = new_pane(&mut c, report("localhost", &path));
+    wait_capture(&mut c, &here, "ready");
+    assert!(open(&mut c, &here).starts_with(dir.to_str().unwrap()));
+    // 别的机器上的（ssh 过去的 shell 报的）、不存在的、没报过的：用给的目录。
+    let far = new_pane(&mut c, report("other.example", &path));
+    let gone = new_pane(&mut c, report("", "/no/such/dir"));
+    let quiet = new_pane(&mut c, sh("echo ready; cat"));
+    for pane in [&far, &gone, &quiet] {
+        wait_capture(&mut c, pane, "ready");
+        assert!(open(&mut c, pane).starts_with("/\n"));
+    }
+    assert!(open(&mut c, "nope").starts_with("/\n"));
 }
