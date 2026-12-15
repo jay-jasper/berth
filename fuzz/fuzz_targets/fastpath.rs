@@ -59,6 +59,11 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(a, b);
     assert_eq!(fast.snapshot(), slow.snapshot());
     assert_eq!(fast.take_replies(), slow.take_replies());
-    assert_eq!(fast.scrollback().rows, slow.scrollback().rows);
+    assert_eq!(fast.take_delta(), slow.take_delta());
+    let rows = fast.scrollback().rows;
+    assert_eq!(rows, slow.scrollback().rows);
+    for i in 0..rows {
+        assert_eq!(fast.history_row(i), slow.history_row(i));
+    }
     assert_eq!(attach_sequence(&fast), attach_sequence(&slow));
 });
