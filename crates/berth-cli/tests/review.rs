@@ -676,3 +676,69 @@ fn files_are_listed_from_where_the_pane_is() {
     assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
     assert!(list(&tmp("cp3-plain")).is_err(), "not a repository");
 }
+
+/// 并行的工具：一个做完了，另一个还等着批准。回车会替用户点「同意」，不能发（终审 1）。
+#[test]
+fn another_tool_finishing_does_not_mean_the_question_was_answered() {
+    let p = paths("cp4");
+    let _c = Cleanup(p.clone());
+    let root = repo("cp4");
+    let call = |event: &str, cmd: &str| {
+        let payload = format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{cmd}"}}}}"#);
+        format!(
+            "system(q(printf '%s' '{payload}' | '{}' hook {event} --agent claude));",
+            berth_exe()
+        )
+    };
+    let gate = r#"select(undef, undef, undef, 0.1) until -e "go";"#;
+    let steps = [
+        BRACKETED.to_string(),
+        r#"hk("UserPromptSubmit");"#.into(),
+        call("PermissionRequest", "rm x"),
+        call("PostToolUse", "ls"),
+        r#"open(F, ">", "asked"); close F;"#.into(),
+        gate.into(),
+        call("PostToolUse", "rm x"),
+        CAT_TO_FILE.into(),
+    ];
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    let id = pane_in(&p, &root, &perl_agent("cp4", &steps));
+    wait_for("the question", 15, || root.join("asked").exists());
+    assert_eq!(status(&p, &id)["state"], "blocked");
+    assert!(prompt(&p, &id, "x").unwrap_err().contains("等你回答"));
+    std::fs::write(root.join("go"), "").unwrap();
+    wait_for("the answer", 15, || status(&p, &id)["state"] == "working");
+    prompt(&p, &id, "x").unwrap();
+}
+
+/// 连到别处的 agent 退出了、对面是 shell：前台一直是同一个程序，只能看它报的状态（终审 2）。
+#[test]
+fn a_withdrawn_status_means_the_agent_is_gone() {
+    let p = paths("cp5");
+    let _c = Cleanup(p.clone());
+    let root = repo("cp5");
+    let wait = |f: &str| format!(r#"select(undef, undef, undef, 0.1) until -e "{f}";"#);
+    let report = |s: &str| format!(r#"print "\e]7501;{s}\e\\";"#);
+    let steps = [
+        BRACKETED.to_string(),
+        report("state=working:app=x"),
+        wait("rest"),
+        report("state=idle:app=x"),
+        wait("quit"),
+        report("state=clear:app=x"),
+        wait("again"),
+        report("state=idle:app=x"),
+        "sleep 30;".into(),
+    ];
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    let id = pane_in(&p, &root, &perl_agent("cp5", &steps));
+    let go = |f: &str| std::fs::write(root.join(f), "").unwrap();
+    wait_for("working", 15, || status(&p, &id)["state"] == "working");
+    go("rest");
+    wait_for("idle", 15, || status(&p, &id)["state"] == "idle");
+    prompt(&p, &id, "x").expect("resting is not gone");
+    go("quit");
+    wait_for("refusal", 15, || prompt(&p, &id, "rm -rf /").is_err());
+    go("again");
+    wait_for("back", 15, || prompt(&p, &id, "x").is_ok());
+}

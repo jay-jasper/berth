@@ -52,6 +52,21 @@ pub struct AgentState {
     last_hook: Option<Instant>,
     seen_osc: bool,
     session_id: Option<String>,
+    /// 正等用户回答的那些工具调用：(工具, 输入)。并行的工具里只有它们自己做完才说明答过了。
+    waiting: Vec<(Value, Value)>,
+    /// 开始等之后，OSC 7501 最后说的状态。
+    osc_since: Option<ProtoState>,
+}
+
+/// 是不是同一次调用。提问、交计划的工具做完时，输入里已经添上了用户的回答：只看工具名。
+fn same_call(asked: &(Value, Value), done: &(Value, Value)) -> bool {
+    let asks = |t: &Value| matches!(t.as_str(), Some("AskUserQuestion" | "ExitPlanMode"));
+    asked.0 == done.0 && (asks(&asked.0) || asked.1 == done.1)
+}
+
+/// hook 载荷说的是哪次工具调用。
+fn call_of(v: &Value) -> Option<(Value, Value)> {
+    Some((v.get("tool_name")?.clone(), v.get("tool_input")?.clone()))
 }
 
 impl Default for AgentState {
@@ -183,6 +198,8 @@ impl AgentState {
             last_hook: None,
             seen_osc: false,
             session_id: None,
+            waiting: Vec::new(),
+            osc_since: None,
         }
     }
 
@@ -267,6 +284,17 @@ impl AgentState {
                     if self.state() != ProtoState::Blocked {
                         return false;
                     }
+                    // 并行的另一个工具做完了，用户还没答：仍然在等。答了「不」的那次不会有 PostToolUse，
+                    // 靠程序自己报的状态认（它不再说在等了）。
+                    if !self.waiting.is_empty() {
+                        if let Some(done) = call_of(&v) {
+                            self.waiting.retain(|w| !same_call(w, &done));
+                        }
+                        if !self.waiting.is_empty() && self.osc_since != Some(ProtoState::Working) {
+                            return false;
+                        }
+                        self.waiting.clear();
+                    }
                     self.hook_at = Some(now);
                     self.esc_deadline = None;
                     let working = View {
@@ -281,11 +309,18 @@ impl AgentState {
                 };
                 self.hook_at = Some(now);
                 self.esc_deadline = None;
+                if view.state == ProtoState::Blocked {
+                    self.waiting.extend(call_of(&v));
+                    self.osc_since = None;
+                } else {
+                    self.waiting.clear();
+                }
                 self.set(&view, StatusSource::Hook, wall_ms)
             }
             Signal::Osc7501(record) => {
                 self.seen_osc = true;
                 let view = osc_view(record);
+                self.osc_since = Some(view.state);
                 if self.hook_fresh(now) {
                     // hook 优先：只更新消息与进度。hook 的权限 / 提问消息不让终端输出改写（那段文字
                     // 是用户批准时看的，终端输出可以伪造）。
@@ -340,6 +375,7 @@ impl AgentState {
                 self.set(&done, StatusSource::Osc9, wall_ms)
             }
             Signal::Exited => {
+                self.waiting.clear();
                 self.hook_at = None;
                 self.last_hook = None;
                 self.esc_deadline = None;
@@ -370,6 +406,8 @@ impl AgentState {
             self.hook_at = None;
         }
         match self.osc.clone() {
+            // hook 说在等用户、之后 OSC 7501 再没说过话：它手上那条是等之前的，不能拿来说「在跑」。
+            Some(_) if self.state() == ProtoState::Blocked && self.osc_since.is_none() => false,
             Some(view) if view.state != self.state() || esc_due => {
                 self.hook_at = None;
                 self.set(&view, StatusSource::Osc7501, wall_ms)
@@ -494,13 +532,59 @@ mod tests {
             s.msg
         );
         a.apply(
-            hook("claude", "PostToolUse", r#"{"tool_name":"Bash"}"#),
+            hook(
+                "claude",
+                "PostToolUse",
+                r#"{"tool_name":"Bash","tool_input":{"command":"rm -rf build"},"tool_response":{}}"#,
+            ),
             at(2.0),
             0,
         );
         assert_eq!(state(&a), S::Working as i32);
         a.apply(hook("claude", "Stop", "{}"), at(3.0), 0);
         assert_eq!(a.status().turn, 2);
+    }
+
+    /// 并行的别的工具做完了不算答过；程序自己说又在跑了才算（用户答了「不」，那次调用不会有 PostToolUse）。
+    #[test]
+    fn only_the_blocked_call_or_the_program_itself_ends_the_wait() {
+        let record = |state| rec(state, None);
+        let ls = r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+        let rm = r#"{"tool_name":"Bash","tool_input":{"command":"rm x"}}"#;
+        let mut a = AgentState::new();
+        a.apply(
+            Signal::Osc7501(Some(&record(ProgramState::Working))),
+            at(0.0),
+            0,
+        );
+        a.apply(hook("claude", "PermissionRequest", rm), at(1.0), 0);
+        a.apply(hook("claude", "PostToolUse", ls), at(2.0), 0);
+        assert_eq!(state(&a), S::Blocked as i32);
+        // 很久没有 hook：手上那条「在跑」是等之前说的，不拿来用。
+        a.tick(at(500.0), 0);
+        assert_eq!(state(&a), S::Blocked as i32);
+        a.apply(hook("claude", "PermissionRequest", rm), at(501.0), 0);
+        a.apply(
+            Signal::Osc7501(Some(&record(ProgramState::Blocked))),
+            at(502.0),
+            0,
+        );
+        a.apply(hook("claude", "PostToolUse", ls), at(503.0), 0);
+        assert_eq!(state(&a), S::Blocked as i32);
+        a.apply(
+            Signal::Osc7501(Some(&record(ProgramState::Working))),
+            at(504.0),
+            0,
+        );
+        a.apply(hook("claude", "PostToolUse", ls), at(505.0), 0);
+        assert_eq!(state(&a), S::Working as i32);
+        // 提问的工具做完时，输入里多了答案。
+        let ask = r#"{"tool_name":"AskUserQuestion","tool_input":{"q":1}}"#;
+        let answered = r#"{"tool_name":"AskUserQuestion","tool_input":{"q":1,"answers":{}}}"#;
+        a.apply(hook("claude", "PreToolUse", ask), at(506.0), 0);
+        assert_eq!(state(&a), S::Blocked as i32);
+        a.apply(hook("claude", "PostToolUse", answered), at(507.0), 0);
+        assert_eq!(state(&a), S::Working as i32);
     }
 
     #[test]

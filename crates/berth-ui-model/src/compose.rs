@@ -4,6 +4,8 @@ use std::collections::{HashMap, VecDeque};
 
 /// 每个 pane 记多少条发过的。
 const MAX_HISTORY: usize = 50;
+/// 记着多少个 pane 的草稿之后，丢掉不在了的。
+const MAX_DRAFTS: usize = 100;
 /// 最多列几个候选。
 const MAX_PICKS: usize = 8;
 /// `@` 后面最多看多少个字。
@@ -29,7 +31,10 @@ pub enum Input {
     Escape,
     Send,
     /// 发送的结果；Err 是给用户看的原因。
-    Sent(Result<(), String>),
+    Sent {
+        pane: String,
+        result: Result<(), String>,
+    },
     /// 文件名单到了（取不到时是空的）。
     Files {
         pane: String,
@@ -59,6 +64,10 @@ struct Draft {
     sent: VecDeque<String>,
     /// 正停在倒数第几条历史上。
     browsing: Option<usize>,
+    /// 正在发的文字。
+    sending: Option<String>,
+    /// (一句话, 是不是错误)。
+    status: (String, bool),
 }
 
 /// 画弹层要的东西。
@@ -89,9 +98,6 @@ pub struct Compose {
     current: usize,
     /// 用户按 Esc 收起了候选：这个 `@` 从第几个字节开始。
     dismissed: Option<usize>,
-    /// 正在发的：(哪个 pane, 文字)。
-    sending: Option<(String, String)>,
-    status: (String, bool),
 }
 
 fn utf16_to_byte(text: &str, at: usize) -> usize {
@@ -182,18 +188,17 @@ impl Compose {
         }
     }
 
-    /// 已经不在的 pane：草稿与历史都不留。
-    pub fn keep_only(&mut self, alive: &dyn Fn(&str) -> bool) {
-        self.drafts.retain(|pane, _| alive(pane));
+    /// 已经不在的 pane 可能还会恢复（撤销关闭）：草稿先留着，攒多了才丢。
+    pub fn tidy(&mut self, alive: &dyn Fn(&str) -> bool) {
+        if self.drafts.len() > MAX_DRAFTS {
+            self.drafts.retain(|pane, _| alive(pane));
+        }
     }
 
     pub fn handle(&mut self, input: Input) -> Vec<Output> {
         let mut out = Vec::new();
         match input {
             Input::Open(pane) => {
-                if self.pane.as_ref() != Some(&pane) {
-                    self.status = Default::default();
-                }
                 self.pane = Some(pane);
                 self.files = None;
                 self.dismissed = None;
@@ -213,8 +218,8 @@ impl Compose {
                 (d.text, d.caret) = (text, caret);
                 if changed {
                     d.browsing = None;
-                    if self.sending.is_none() {
-                        self.status = Default::default();
+                    if d.sending.is_none() {
+                        d.status = Default::default();
                     }
                 }
                 self.complete(&mut out);
@@ -247,19 +252,22 @@ impl Compose {
                 }
             }
             Input::Send => {
-                let Some(pane) = self.pane.clone().filter(|_| self.sending.is_none()) else {
+                let Some(pane) = self.pane.clone() else {
                     return out;
                 };
-                let text = self.draft().map(|d| d.text.clone()).unwrap_or_default();
+                let Some(d) = self.draft().filter(|d| d.sending.is_none()) else {
+                    return out;
+                };
+                let text = d.text.clone();
                 if text.trim().is_empty() {
                     return out;
                 }
-                self.sending = Some((pane.clone(), text.clone()));
-                self.status = ("正在发送…".into(), false);
+                d.sending = Some(text.clone());
+                d.status = ("正在发送…".into(), false);
                 out.push(Output::Send { pane, text });
                 out.push(Output::Redraw);
             }
-            Input::Sent(result) => self.sent(result, &mut out),
+            Input::Sent { pane, result } => self.sent(&pane, result, &mut out),
             Input::Files { pane, paths } => {
                 if self.files.as_ref().is_some_and(|f| f.0 == pane) {
                     self.files = Some((pane, paths));
@@ -275,7 +283,6 @@ impl Compose {
         if self.pane.take().is_some() {
             self.files = None;
             self.picks.clear();
-            self.status = Default::default();
             out.push(Output::Redraw);
             out.push(Output::Closed);
         }
@@ -344,21 +351,17 @@ impl Compose {
         }
     }
 
-    fn sent(&mut self, result: Result<(), String>, out: &mut Vec<Output>) {
-        let Some((pane, text)) = self.sending.take() else {
+    fn sent(&mut self, pane: &str, result: Result<(), String>, out: &mut Vec<Output>) {
+        let here = self.pane.as_deref() == Some(pane);
+        let Some(d) = self.drafts.get_mut(pane) else {
             return;
         };
-        let here = self.pane.as_ref() == Some(&pane);
+        let Some(text) = d.sending.take() else { return };
         match result {
-            Err(why) if here => self.status = (why, true),
-            Err(_) => {}
+            // 人已经走开了也记着：回来时看得到为什么没发。
+            Err(why) => d.status = (why, true),
             Ok(()) => {
-                if here {
-                    self.status = Default::default();
-                }
-                let Some(d) = self.drafts.get_mut(&pane) else {
-                    return;
-                };
+                d.status = Default::default();
                 d.sent.retain(|old| *old != text);
                 d.sent.push_front(text.clone());
                 d.sent.truncate(MAX_HISTORY);
@@ -388,7 +391,7 @@ impl Compose {
             picks: self.picks.clone(),
             current: self.current,
             arrows: !self.picks.is_empty() || (idle && has_history),
-            status: self.status.clone(),
+            status: d.map(|d| d.status.clone()).unwrap_or_default(),
         })
     }
 }
@@ -413,7 +416,15 @@ mod tests {
     fn send(c: &mut Compose, text: &str) {
         typed(c, text);
         c.handle(Input::Send);
-        c.handle(Input::Sent(Ok(())));
+        let pane = c.pane().unwrap().to_string();
+        sent(c, &pane, Ok(()));
+    }
+
+    fn sent(c: &mut Compose, pane: &str, result: Result<(), String>) -> Vec<Output> {
+        c.handle(Input::Sent {
+            pane: pane.into(),
+            result,
+        })
     }
 
     fn start(c: &Compose) -> String {
@@ -434,9 +445,15 @@ mod tests {
         assert!(c.view().is_none());
         c.handle(Input::Open("a".into()));
         assert_eq!((start(&c).as_str(), c.view().unwrap().caret), ("第一", 2));
-        c.keep_only(&|p| p != "b");
+        // 不在了的先留着（可能会恢复），攒多了才丢。
+        c.tidy(&|p| p != "b");
         c.handle(Input::Open("b".into()));
-        assert_eq!(start(&c), "");
+        assert_eq!(start(&c), "second");
+        for i in 0..MAX_DRAFTS {
+            c.handle(Input::Open(format!("p{i}")));
+        }
+        c.tidy(&|p| p == "a");
+        assert_eq!(c.drafts.len(), 1);
     }
 
     #[test]
@@ -451,7 +468,7 @@ mod tests {
         };
         assert!(out.contains(&want));
         assert!(c.handle(Input::Send).is_empty(), "one at a time");
-        c.handle(Input::Sent(Err("agent 正在等你回答".into())));
+        sent(&mut c, "a", Err("agent 正在等你回答".into()));
         assert_eq!(
             c.view().unwrap().status,
             ("agent 正在等你回答".into(), true)
@@ -460,7 +477,7 @@ mod tests {
         assert!(typed(&mut c, "go on").contains(&Output::Redraw));
         assert_eq!(c.view().unwrap().status.0, "");
         c.handle(Input::Send);
-        assert!(c.handle(Input::Sent(Ok(()))).contains(&Output::Closed));
+        assert!(sent(&mut c, "a", Ok(())).contains(&Output::Closed));
         c.handle(Input::Open("a".into()));
         assert_eq!(start(&c), "");
     }
@@ -471,17 +488,35 @@ mod tests {
         typed(&mut c, "one");
         c.handle(Input::Send);
         typed(&mut c, "one two");
-        assert!(!c.handle(Input::Sent(Ok(()))).contains(&Output::Closed));
+        assert!(!sent(&mut c, "a", Ok(())).contains(&Output::Closed));
         c.remount();
         assert_eq!(start(&c), "one two");
         c.handle(Input::Send);
         c.handle(Input::Open("b".into()));
         typed(&mut c, "one two");
-        assert!(!c.handle(Input::Sent(Ok(()))).contains(&Output::Closed));
+        assert!(!sent(&mut c, "a", Ok(())).contains(&Output::Closed));
         c.remount();
         assert_eq!(start(&c), "one two", "the other pane's draft is its own");
         c.handle(Input::Open("a".into()));
         assert_eq!(start(&c), "");
+    }
+
+    #[test]
+    fn one_slow_send_does_not_hold_up_another_pane() {
+        let mut c = open("a");
+        typed(&mut c, "one");
+        c.handle(Input::Send);
+        c.handle(Input::Open("b".into()));
+        assert_eq!(c.view().unwrap().status.0, "");
+        typed(&mut c, "two");
+        assert!(!c.handle(Input::Send).is_empty());
+        // 走开之后才知道没发成：回来时看得到原因，字也还在。
+        sent(&mut c, "a", Err("不行".into()));
+        assert_eq!(c.view().unwrap().status.0, "正在发送…");
+        assert!(sent(&mut c, "b", Ok(())).contains(&Output::Closed));
+        c.handle(Input::Open("a".into()));
+        let v = c.view().unwrap();
+        assert_eq!((v.text.as_str(), v.status), ("one", ("不行".into(), true)));
     }
 
     #[test]

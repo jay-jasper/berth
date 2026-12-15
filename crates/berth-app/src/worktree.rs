@@ -255,6 +255,9 @@ fn request_once(paths: &Paths, req: WorktreeRequest) -> Result<WorktreeReply, St
     }
 }
 
+/// 交文字、取文件名单最多等多久。
+const PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// 把一段文字交给 pane 里的 agent（S5d）；Err 是给用户看的原因。
 pub fn send_prompt(paths: &Paths, pane: String, text: String) -> Result<(), String> {
     let mut c = Client::connect(paths, ClientKind::App).map_err(|e| error_text(&e))?;
@@ -263,7 +266,7 @@ pub fn send_prompt(paths: &Paths, pane: String, text: String) -> Result<(), Stri
         text,
         no_submit: false,
     });
-    match c.request(req, TIMEOUT) {
+    match c.request(req, PROMPT_TIMEOUT) {
         Ok(response::Resp::Prompt(_)) => Ok(()),
         Ok(_) => Err("意外的响应".into()),
         Err(e) => Err(error_text(&e)),
@@ -273,7 +276,8 @@ pub fn send_prompt(paths: &Paths, pane: String, text: String) -> Result<(), Stri
 /// pane 的当前目录底下的文件；取不到（不在仓库里、没有 git）时是空的。
 pub fn list_files(paths: &Paths, pane: String) -> Vec<String> {
     let req = request::Req::Files(term_proto::msg::FilesRequest { pane });
-    let reply = Client::connect(paths, ClientKind::App).and_then(|mut c| c.request(req, TIMEOUT));
+    let reply =
+        Client::connect(paths, ClientKind::App).and_then(|mut c| c.request(req, PROMPT_TIMEOUT));
     match reply {
         Ok(response::Resp::Files(f)) => f.paths,
         Ok(_) => Vec::new(),

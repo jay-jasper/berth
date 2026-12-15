@@ -112,6 +112,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     let daemon = Daemon {
         closed: Default::default(),
         next_closed: 0,
+        listing: 0,
         paths,
         store,
         holder_src,

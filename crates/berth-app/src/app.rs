@@ -997,7 +997,12 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::Form(submit) if self.asks.borrow().contains_key(&w) => {
-                self.answer(w, submit.action == crate::ask::YES);
+                // 只认它自己的两个按钮：刚被它盖住的弹层可能还有一个动作在路上。
+                match submit.action.as_str() {
+                    crate::ask::YES => self.answer(w, true),
+                    berth_shell::form::CANCEL => self.answer(w, false),
+                    _ => {}
+                }
             }
             SidebarAction::Form(submit) if self.find_shown(w) => self.find_input(w, &submit),
             SidebarAction::Form(submit) if self.compose_shown(w) => {
@@ -1143,8 +1148,7 @@ impl App {
             let mut all = self.composes.borrow_mut();
             let mut todo = Vec::new();
             for (w, c) in all.iter_mut() {
-                // 断线时列表还在；重连后不在了的才忘掉。
-                c.keep_only(&|pane| model.panes().iter().any(|p| p.id == pane));
+                c.tidy(&|pane| model.panes().iter().any(|p| p.id == pane));
                 let Some(pane) = c.pane() else { continue };
                 match model.selected(*w) {
                     Some(now) if now == pane => {}
@@ -1172,9 +1176,9 @@ impl App {
             match o {
                 Output::Send { pane, text } => {
                     std::thread::spawn(move || {
-                        let sent = crate::worktree::send_prompt(&paths, pane, text);
+                        let result = crate::worktree::send_prompt(&paths, pane.clone(), text);
                         post_ui(Box::new(move || {
-                            with_app(|a| a.compose(w, Input::Sent(sent)));
+                            with_app(|a| a.compose(w, Input::Sent { pane, result }));
                         }));
                     });
                 }
@@ -1234,10 +1238,11 @@ impl App {
                     false => Event::FindStep { window: w, up },
                 });
             }
-            _ => {
+            berth_shell::form::CANCEL => {
                 self.apply(Event::FindClose(w));
                 self.focus_canvas(w);
             }
+            _ => {}
         }
     }
 
