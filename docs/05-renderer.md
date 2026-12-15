@@ -136,6 +136,15 @@ pub trait FontBackend: Send {
 - 线段、块元素、阴影、圆角：在 fragment shader 里按 cell 内坐标算解析几何，缩放时保持锐利（设计）；Ghostty 的做法是在 CPU 上程序化光栅化放进图集（sprite font，`src/font/sprite/draw/box.zig`，已确认），实现更简单。**折中（设计）**：首版先全部走 CPU sprite 进图集（与 Ghostty 一致，风险最低），shader 解析几何作为之后的优化。
 - 盲文和 Legacy Computing 这类复杂字形一律走 CPU sprite。
 
+### 5.1 终端图片（S4c 计划 3，`berth-render/src/images.rs`）
+
+每张图一个 RGBA8 纹理（预乘、sRGB 编码），按句柄存，几个窗口共用，合计 256 MiB；超了先丢最久没画的，屏幕上看得见的不丢，
+都看得见还放不下的画成占位框。字节由 `berth-ui-model` 的 `ImageLoader` 一块一块取（同时最多两张），后台线程解码
+（`berth-app/src/images.rs`），边长超过设备纹理上限的按整数倍缩小。换连接时全部作废：句柄只在一个 daemon 进程里不重复。
+
+画的时候复用网格的管线，只换绑定组（纹理与线性采样器）。顺序：`z < -2³⁰` 的图、单元格背景、`z < 0` 的图、光标与文字与线、
+其余的图、预编辑。没有图片时仍是一次 draw。已知限制：没有 mipmap，大幅缩小时有锯齿；在 UI 线程上传，最大的图会顿一下。
+
 ## 6. 三平台 surface、DPI、帧节奏
 
 宿主视图的完整嵌入方式见 [06](06-shell-nsh.md)，这里只讲渲染相关部分。
