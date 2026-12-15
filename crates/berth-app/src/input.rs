@@ -1,6 +1,7 @@
 //! 外壳层的 `KeyInput` → term-core 的 `KeyEvent`（计划 4 接 PTY 时直接复用）。
 
-use berth_shell::keys::{KeyCode, KeyInput, MouseButton, MouseInput, MouseKind};
+use berth_shell::keys::{KeyCode, KeyInput, Mods, MouseButton, MouseInput, MouseKind};
+use berth_ui_model::model::ScrollBy;
 use term_core::keys::{Key, KeyEvent, Modifiers};
 
 /// 字符键：有文字且没按 Ctrl 时用文字（保留 Shift 后的大写与符号），否则用键位；
@@ -169,6 +170,37 @@ pub fn to_proto_mouse(
         alt: ev.mods.alt,
         ctrl: ev.mods.ctrl,
     })
+}
+
+/// 竖直滚轮的一格：(往上吗, 几行)。按着 Shift 时 macOS 把竖直的滚动报成水平的，这里换回来。
+/// 不是滚轮、或者真的是水平滚动时是 None。
+pub fn wheel_step(ev: &MouseInput) -> Option<(bool, u8)> {
+    let up = match ev.button? {
+        MouseButton::WheelUp => true,
+        MouseButton::WheelDown => false,
+        MouseButton::WheelLeft if ev.mods.shift => true,
+        MouseButton::WheelRight if ev.mods.shift => false,
+        _ => return None,
+    };
+    Some((up, if ev.precise { 1 } else { 3 }))
+}
+
+/// 翻看历史的按键（Cmd 的那几个在快捷键表里）：Shift 加 PageUp / PageDown / Home / End。
+pub fn scroll_key(key: &KeyInput) -> Option<ScrollBy> {
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    if key.release || key.mods != shift {
+        return None;
+    }
+    match key.code {
+        KeyCode::PageUp => Some(ScrollBy::HalfPageUp),
+        KeyCode::PageDown => Some(ScrollBy::HalfPageDown),
+        KeyCode::Home => Some(ScrollBy::Top),
+        KeyCode::End => Some(ScrollBy::Bottom),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

@@ -42,6 +42,11 @@ pub trait InputHandler {
 - **死键**：交给系统/IME 组合，不发送中间态。
 - **Windows win32-input-mode**：ConPTY 会请求 DECSET 9001，term-core 支持其编码（待验证细节，见 [03](03-daemon.md)）。
 
+**滚轮与翻看（S5a 计划 1，`berth-ui-model` 的 `AppModel::wheel`）**：翻看中或按着 Shift → 翻看；程序要鼠标 → 程序；备用屏 →
+方向键（`?1007l` 可关）；其余翻看。触控板一格一行，鼠标滚轮一格三行。快捷键：macOS `Cmd+↑/↓` 半屏、`Cmd+Home/End` 到顶到底；
+其他平台 `Shift+PageUp/PageDown/Home/End`（没有历史可翻时照样给程序）。打字、粘贴回到底部。粘贴是 `Cmd+V` / `Ctrl+Shift+V`，
+三个宿主各自直接读系统剪贴板。
+
 ## 3. 三平台 IME
 
 | 项 | macOS | Windows | Linux |

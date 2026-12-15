@@ -70,6 +70,8 @@ pub struct MouseInput {
     pub x: f64,
     pub y: f64,
     pub mods: Mods,
+    /// 滚轮的一格来自触控板之类的精细设备：一格只算一行。别的事件恒为假。
+    pub precise: bool,
 }
 
 /// 按下已经交给输入处理器（或输入法）的键：只有它们的松开才送。快捷键吃掉的按下、输入法组合中的

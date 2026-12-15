@@ -24,9 +24,9 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAccessibilityTextAreaRole, NSApplication, NSApplicationDidBecomeActiveNotification,
-    NSApplicationDidResignActiveNotification, NSCursor, NSEvent, NSEventModifierFlags,
-    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification,
+    NSApplicationDidResignActiveNotification, NSCursor, NSEvent, NSEventModifierFlags, NSEventType,
+    NSPasteboard, NSPasteboardTypeString, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification,
     NSWindowDidResignKeyNotification,
 };
 use objc2_foundation::{
@@ -613,6 +613,8 @@ impl CanvasView {
             x: (p.x - b.origin.x) * scale,
             y: (b.origin.y + b.size.height - p.y) * scale,
             mods: mods_of(event.modifierFlags().0 as u64),
+            precise: event.r#type() == NSEventType::ScrollWheel
+                && event.hasPreciseScrollingDeltas(),
         };
         if self.with_handler(|h| h.mouse(&ev)) {
             self.redraw();
@@ -814,6 +816,14 @@ impl CanvasHost for MacCanvas {
             }
             window.makeKeyAndOrderFront(None);
             window.makeFirstResponder(Some(&self.view));
+        }
+    }
+
+    fn read_clipboard(&self, done: Box<dyn FnOnce(String)>) {
+        // SAFETY: 系统给的常量字符串。
+        let kind = unsafe { NSPasteboardTypeString };
+        if let Some(text) = NSPasteboard::generalPasteboard().stringForType(kind) {
+            done(text.to_string());
         }
     }
 

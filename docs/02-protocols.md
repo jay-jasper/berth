@@ -242,7 +242,8 @@ pub fn encode_key(ev: &KeyEvent, flags: KittyFlags, legacy: &LegacyModes) -> Sma
   打开、白名单、悬停提示都还没有（S5）。
 - OSC 52：写请求变成 `TermEvent::Clipboard`（解码后最多 100 KiB），daemon 现在不消费它——系统剪贴板不会被程序改。
   读请求（`?`）在内核里就丢了，不应答。
-- 粘贴：bracketed paste 的包裹与 `ESC [ 201 ~` 的剥除在 daemon（S1b 起就有）；多行粘贴的提示没有。
+- 粘贴：bracketed paste 的包裹与 `ESC [ 201 ~` 的剥除在 daemon（S1b 起就有）；换行、回车、制表以外的控制字符都去掉
+  （S5a 计划 1）：藏在剪贴板里的 ESC、Ctrl+C 操纵不了终端。多行粘贴的提示还没有（S5a 计划 2）。
 
 ### 6.1 终端图片（Kitty 图形协议）的安全约束
 

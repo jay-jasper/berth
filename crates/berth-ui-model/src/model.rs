@@ -427,6 +427,13 @@ impl AppModel {
         self.windows.get(&w).is_some_and(|w| w.top.is_some())
     }
 
+    /// 有历史可以翻看（主屏、对方支持、历史不空）。
+    pub fn can_scroll(&self, w: WindowId) -> bool {
+        self.mirror(w)
+            .and_then(ScreenMirror::history)
+            .is_some_and(|h| h.first < h.end)
+    }
+
     fn scroll(&mut self, w: WindowId, by: ScrollBy, fx: &mut Vec<Effect>) {
         let Some((range, rows)) = self
             .mirror(w)

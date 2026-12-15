@@ -31,7 +31,9 @@ use berth_shell::nsh::{
 };
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::images::{Got, ImageLoader};
-use berth_ui_model::model::{AppModel, ConnState, Effect, Event, ScreenFrameIn, WindowId};
+use berth_ui_model::model::{
+    AppModel, ConnState, Effect, Event, ScreenFrameIn, ScrollBy, WindowId,
+};
 use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
 use berth_ui_model::wtui::Input as WtInput;
 use term_core::graphics::ImagePlacement;
@@ -43,7 +45,7 @@ use term_proto::msg::{
 
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
-use crate::input::{mouse_is_local, to_proto_key, to_proto_mouse};
+use crate::input::{mouse_is_local, scroll_key, to_proto_key, to_proto_mouse, wheel_step};
 use crate::message::{message_grid, with_notice};
 use crate::sidebar;
 use crate::smoke;
@@ -53,6 +55,16 @@ const MAIN: WindowId = 1;
 const NEW_PANE: ShortcutId = ShortcutId(1);
 const CLOSE_PANE: ShortcutId = ShortcutId(2);
 const NEW_WINDOW: ShortcutId = ShortcutId(3);
+const PASTE: ShortcutId = ShortcutId(4);
+/// macOS 上翻看历史的快捷键（别的平台是 Shift 加翻页键，见 `input::scroll_key`）。
+const SCROLLS: [(KeyCode, ShortcutId, ScrollBy); 4] = [
+    (KeyCode::Up, ShortcutId(10), ScrollBy::HalfPageUp),
+    (KeyCode::Down, ShortcutId(11), ScrollBy::HalfPageDown),
+    (KeyCode::Home, ShortcutId(12), ScrollBy::Top),
+    (KeyCode::End, ShortcutId(13), ScrollBy::Bottom),
+];
+/// 一次最多粘贴多少字节。
+const MAX_PASTE: usize = 8 * 1024 * 1024;
 
 fn slot(w: WindowId) -> SlotId {
     SlotId(u32::try_from(w).unwrap_or(u32::MAX))
@@ -265,8 +277,8 @@ impl App {
         let canvases = self.canvases.borrow();
         canvases
             .keys()
-            .filter_map(|w| model.mirror(*w))
-            .flat_map(|m| m.images().iter().map(|p| p.handle))
+            .flat_map(|w| model.screen_images(*w))
+            .map(|p| p.handle)
             .collect()
     }
 
@@ -278,15 +290,16 @@ impl App {
             if model.conn() != ConnState::Connected || model.is_stale(w) {
                 return;
             }
-            let (Some(pane), Some(m)) = (model.selected(w), model.mirror(w)) else {
+            let Some(pane) = model.selected(w) else {
                 return;
             };
-            if m.images().is_empty() {
+            let images = model.screen_images(w);
+            if images.is_empty() {
                 return;
             }
             let mut textures = self.textures.borrow_mut();
             textures.forget_full(&self.visible_images());
-            let handles = m.images().iter().map(|p| p.handle);
+            let handles = images.iter().map(|p| p.handle);
             self.images
                 .borrow_mut()
                 .want(pane, handles, |h| textures.contains(h))
@@ -532,6 +545,24 @@ impl App {
             window: w,
             argv,
             cwd,
+        });
+    }
+
+    /// 把系统剪贴板里的文字粘给窗口 `w` 选中的 pane。
+    fn paste(&self, w: WindowId) {
+        self.shell.with_canvas(slot(w), |c| {
+            c.read_clipboard(Box::new(move |text| {
+                // 外壳的画布表正借着：下一轮再交给模型。
+                post_ui(Box::new(move || {
+                    if text.is_empty() {
+                        return;
+                    }
+                    if text.len() > MAX_PASTE {
+                        return set_status("剪贴板里的内容超过 8 MiB，没有粘贴");
+                    }
+                    with_app(|a| a.apply(Event::Paste { window: w, text }));
+                }));
+            }));
         });
     }
 
@@ -906,6 +937,20 @@ impl CanvasInput {
 
 impl InputHandler for CanvasInput {
     fn key(&mut self, key: &KeyInput) -> bool {
+        // 备用屏没有历史可翻：这几个键照样给程序。
+        if let Some(by) = scroll_key(key) {
+            let mut taken = false;
+            with_app(|a| {
+                taken = a.model.borrow().can_scroll(self.w);
+                if taken {
+                    a.touch(self.w);
+                    a.apply(Event::Scroll { window: self.w, by });
+                }
+            });
+            if taken {
+                return false;
+            }
+        }
         let Some(k) = to_proto_key(key) else {
             return false;
         };
@@ -929,7 +974,9 @@ impl InputHandler for CanvasInput {
                 let Some(c) = canvases.get_mut(&w) else {
                     return;
                 };
-                if mouse_is_local(&mut c.mouse_local, ev) {
+                let local = mouse_is_local(&mut c.mouse_local, ev);
+                let wheel = wheel_step(ev);
+                if local && wheel.is_none() {
                     return;
                 }
                 let Some(m) = c
@@ -946,9 +993,23 @@ impl InputHandler for CanvasInput {
                 } else {
                     c.last_move = None;
                 }
-                m
+                match wheel {
+                    Some((up, lines)) => Event::Wheel {
+                        window: w,
+                        mouse: term_proto::msg::MouseInput {
+                            button: if up { 4 } else { 5 },
+                            ..m
+                        },
+                        lines,
+                        local,
+                    },
+                    None => Event::Mouse {
+                        window: w,
+                        mouse: m,
+                    },
+                }
             };
-            a.apply(Event::Mouse { window: w, mouse });
+            a.apply(mouse);
         });
         false
     }
@@ -1024,8 +1085,7 @@ fn new_pane_hint() -> &'static str {
 /// 这一帧要画的网格，以及它是否来自 pane 的镜像（冒烟用）。
 fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool) {
     let model = app.model.borrow();
-    if let Some(g) = model.grid(w) {
-        let mut g = g.clone();
+    if let Some(mut g) = model.screen(w) {
         let stale = model.is_stale(w);
         if stale {
             dim(&mut g);
@@ -1152,15 +1212,16 @@ fn draw_app(
         let model = app.model.borrow();
         let offline = model.conn() != ConnState::Connected;
         let usable = from_pane || offline;
-        let mirror = model.mirror(w).filter(|_| usable);
-        mirror.map_or_else(Vec::new, |m| {
-            let mut out: Vec<_> = m.images().iter().map(placement).collect();
-            if offline {
-                // 别盖住底行「正在重连」的提示。
-                out.iter_mut().for_each(|p| p.z = p.z.min(-1));
-            }
-            out
-        })
+        let mut out: Vec<_> = if usable {
+            model.screen_images(w).iter().map(placement).collect()
+        } else {
+            Vec::new()
+        };
+        if offline {
+            // 别盖住底行「正在重连」的提示。
+            out.iter_mut().for_each(|p| p.z = p.z.min(-1));
+        }
+        out
     };
     let mut textures = app.textures.borrow_mut();
     let images = (!placements.is_empty()).then_some((&mut *textures, &placements[..]));
@@ -1347,9 +1408,18 @@ pub fn setup(shell: &NshShellHost) {
         ('t', false, NEW_PANE),
         ('w', true, CLOSE_PANE),
         ('n', false, NEW_WINDOW),
+        ('v', false, PASTE),
     ] {
         if let Err(e) = table.insert(chord(c, shift), id) {
             eprintln!("berth: shortcut {c}: {e}");
+        }
+    }
+    if ShortcutStyle::current() == ShortcutStyle::MacCmd {
+        for (code, id, _) in SCROLLS {
+            let mods = chord('v', false).mods;
+            if let Err(e) = table.insert(Chord { code, mods }, id) {
+                eprintln!("berth: shortcut {code:?}: {e}");
+            }
         }
     }
     shell.register_shortcuts(&table);
@@ -1365,6 +1435,10 @@ pub fn setup(shell: &NshShellHost) {
                 a.close_selected(w);
             } else if id == NEW_WINDOW {
                 a.new_window();
+            } else if id == PASTE {
+                a.paste(w);
+            } else if let Some((_, _, by)) = SCROLLS.into_iter().find(|s| s.1 == id) {
+                a.apply(Event::Scroll { window: w, by });
             }
         });
     }));
