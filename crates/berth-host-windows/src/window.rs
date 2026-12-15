@@ -20,7 +20,9 @@ use berth_shell::types::{AccessibleSnapshot, NativeView, RectPx};
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle, Win32WindowHandle, WindowsDisplayHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT, ScreenToClient};
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::Ime::{
     CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_CURSORPOS,
@@ -284,6 +286,7 @@ fn deliver_mouse(
         x: f64::from(at.0),
         y: f64::from(at.1),
         mods: mods(),
+        precise: false,
     };
     if with_handler(st, |h| h.mouse(&ev)) {
         redraw(hwnd, st);
@@ -678,6 +681,31 @@ impl Drop for WinCanvas {
     }
 }
 
+/// 剪贴板里的文字（`CF_UNICODETEXT`）。别的程序正占着剪贴板时当作没有。
+fn clipboard_text(hwnd: HWND) -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    // SAFETY: 打开成功后一定关上；数据的句柄归剪贴板所有，只在关上之前、锁着的时候读；
+    // 长度以内存块的大小为限，不依赖对方写了结尾的 0。
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let mut text = None;
+        if !handle.is_null() {
+            let data = GlobalLock(handle).cast::<u16>();
+            if !data.is_null() {
+                let units = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
+                let end = units.iter().position(|u| *u == 0).unwrap_or(units.len());
+                text = Some(String::from_utf16_lossy(&units[..end]));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        text
+    }
+}
+
 impl CanvasHost for WinCanvas {
     fn set_size(&mut self, size_px: (u32, u32), scale: f64) {
         self.size = (size_px, scale);
@@ -700,6 +728,12 @@ impl CanvasHost for WinCanvas {
     fn request_focus(&mut self) {
         // SAFETY: 本线程的窗口。
         unsafe { SetFocus(self.hwnd) };
+    }
+
+    fn read_clipboard(&self, done: Box<dyn FnOnce(String)>) {
+        if let Some(text) = clipboard_text(self.hwnd) {
+            done(text);
+        }
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

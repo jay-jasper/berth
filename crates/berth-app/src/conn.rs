@@ -15,6 +15,7 @@ pub fn frame_to_event(f: Frame) -> Option<Event> {
         Frame::ScreenSnapshot(s) => Some(Event::Screen(ScreenFrameIn::Snapshot(s))),
         Frame::ScreenDelta(d) => Some(Event::Screen(ScreenFrameIn::Delta(d))),
         Frame::PaneActivity(a) => Some(Event::Activity(a)),
+        Frame::HistoryRows(h) => Some(Event::History(h)),
         Frame::CommandReply(r) => match r.reply {
             Some(command_reply::Reply::Ack(a)) => Some(Event::CommandAck {
                 cmd_id: a.cmd_id,

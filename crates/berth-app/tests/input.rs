@@ -172,6 +172,7 @@ fn proto_mouse_maps_pixels_to_cells() {
         x,
         y,
         mods,
+        precise: false,
     };
     let at = |x, y| {
         let m = to_proto_mouse(&ev(x, y, Mods::default()), (8, 16), (80, 24)).unwrap();
@@ -203,6 +204,7 @@ fn shift_ownership_is_decided_at_press() {
             shift,
             ..Mods::default()
         },
+        precise: false,
     };
     let left = Some(MouseButton::Left);
     // 没按 Shift 按下 → 归程序；拖动中按了 Shift，拖动与松开仍然归程序（不然程序以为键一直按着）。
@@ -241,4 +243,47 @@ fn shift_ownership_is_decided_at_press() {
         &mut held,
         &ev(MouseKind::Release, left, false)
     ));
+}
+
+#[test]
+fn wheel_steps_and_scroll_keys() {
+    use berth_app::input::{scroll_key, wheel_step};
+    use berth_shell::keys::{MouseButton, MouseInput, MouseKind};
+    use berth_ui_model::model::ScrollBy;
+    let shift = |shift| Mods {
+        shift,
+        ..Mods::default()
+    };
+    let step = |button, with_shift, precise| {
+        wheel_step(&MouseInput {
+            kind: MouseKind::Press,
+            button: Some(button),
+            x: 0.0,
+            y: 0.0,
+            mods: shift(with_shift),
+            precise,
+        })
+    };
+    assert_eq!(step(MouseButton::WheelUp, false, false), Some((true, 3)));
+    assert_eq!(step(MouseButton::WheelDown, false, true), Some((false, 1)));
+    // macOS 按着 Shift 把竖直滚动报成水平的。
+    assert_eq!(step(MouseButton::WheelLeft, true, true), Some((true, 1)));
+    assert_eq!(step(MouseButton::WheelLeft, false, true), None);
+    assert_eq!(step(MouseButton::Left, false, false), None);
+    let key = |code, with_shift, release| {
+        scroll_key(&KeyInput {
+            code,
+            mods: shift(with_shift),
+            text: None,
+            repeat: false,
+            release,
+        })
+    };
+    assert_eq!(
+        key(KeyCode::PageUp, true, false),
+        Some(ScrollBy::HalfPageUp)
+    );
+    assert_eq!(key(KeyCode::PageUp, false, false), None);
+    assert_eq!(key(KeyCode::PageUp, true, true), None);
+    assert_eq!(key(KeyCode::Up, true, false), None);
 }

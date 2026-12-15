@@ -330,6 +330,7 @@ fn deliver_mouse(
         x: at.0 * scale,
         y: at.1 * scale,
         mods: mods(state),
+        precise: false,
     };
     with_handler(widget, |h| h.mouse(&ev));
 }
@@ -377,7 +378,16 @@ fn scrolled(widget: &CanvasWidget, dx: f64, dy: f64, pixels: bool, state: gdk::M
     ] {
         let button = if n > 0 { positive } else { negative };
         for _ in 0..n.abs() {
-            deliver_mouse(widget, MouseKind::Press, Some(button), at, state);
+            let scale = scale_of(widget);
+            let ev = MouseInput {
+                kind: MouseKind::Press,
+                button: Some(button),
+                x: at.0 * scale,
+                y: at.1 * scale,
+                mods: mods(state),
+                precise: pixels,
+            };
+            with_handler(widget, |h| h.mouse(&ev));
         }
     }
 }
@@ -623,6 +633,15 @@ impl CanvasHost for LinuxCanvas {
 
     fn request_focus(&mut self) {
         self.widget.grab_focus();
+    }
+
+    fn read_clipboard(&self, done: Box<dyn FnOnce(String)>) {
+        let clipboard = self.widget.clipboard();
+        clipboard.read_text_async(None::<&gtk::gio::Cancellable>, move |text| {
+            if let Ok(Some(text)) = text {
+                done(text.to_string());
+            }
+        });
     }
 
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback) {

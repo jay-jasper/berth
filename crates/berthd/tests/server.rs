@@ -598,3 +598,51 @@ fn the_pty_window_size_carries_pixels() {
     }
     panic!("{last}");
 }
+
+// ---- S5a：翻看历史 ----
+
+#[cfg(unix)]
+#[test]
+fn history_is_fetched_by_absolute_row() {
+    let d = start_in_process("hist1");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(
+        &mut c,
+        sh("i=0; while [ $i -lt 700 ]; do echo row $i; i=$((i+1)); done; echo done; cat"),
+    );
+    wait_capture(&mut c, &id, "done");
+    let w = Window::open(&d, &id);
+    w.send(Frame::Subscribe(Subscribe {
+        pane: id.clone(),
+        ..Default::default()
+    }));
+    let range = w.next(|f| match f {
+        Frame::ScreenSnapshot(s) => s.history,
+        _ => None,
+    });
+    assert_eq!(range.first, 0);
+    assert!(range.end > 680, "{range:?}");
+    let fetch = |pane: &str, epoch, from, count| {
+        w.send(Frame::HistoryFetch(HistoryFetch {
+            pane: pane.into(),
+            epoch,
+            from,
+            count,
+        }));
+        w.next(|f| match f {
+            Frame::HistoryRows(r) => Some(r),
+            _ => None,
+        })
+    };
+    let got = fetch(&id, range.epoch, 100, 3);
+    let text: Vec<&str> = got.rows.iter().map(|r| r.runs[0].text.as_str()).collect();
+    assert_eq!(
+        (got.from, &text[..]),
+        (100, &["row 100", "row 101", "row 102"][..])
+    );
+    // 一次最多 512 行；过期的 epoch、不存在的 pane 也要答，只是没有行。
+    assert_eq!(fetch(&id, range.epoch, 0, u32::MAX).rows.len(), 512);
+    assert!(fetch(&id, range.epoch + 1, 0, 10).rows.is_empty());
+    assert!(fetch(&id, range.epoch, u64::MAX, 10).rows.is_empty());
+    assert!(fetch("nope", 0, 0, 10).rows.is_empty());
+}

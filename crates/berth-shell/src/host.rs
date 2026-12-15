@@ -52,6 +52,8 @@ pub trait CanvasHost {
     /// 画布当前是否有键盘焦点（布局重建把它换到另一个容器后，外壳据此把焦点还给它）。
     fn has_focus(&self) -> bool;
     fn raw_shortcut_fallback(&mut self, cb: ShortcutFallback);
+    /// 读系统剪贴板里的文字，读到了交给 `done`（可能晚一点才调；没有文字时不调）。
+    fn read_clipboard(&self, _done: Box<dyn FnOnce(String)>) {}
     fn native_view(&self) -> NativeView;
 }
 

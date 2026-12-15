@@ -270,7 +270,8 @@ pub struct ColdPage {
 - 上限按实际占用的字节（默认 16 MiB，`Terminal::with_scrollback` 可改）；超了从最旧的一端整块（约 64 KiB）丢。`ED 3` 清空。
 - resize：主屏变矮时让出来的行进历史，变高时从历史取回（光标所在的行保住）。历史里的行不重排（宽度是存的时候的）。
 - 读：`TermEngine::scrollback()`（行数与字节数）、`history_row(i)`（0 = 最旧）。`berth pane capture --lines N` 用它拿
-  屏幕上面的 N 行（不带 `--lines` 只有屏幕）。窗口里翻看历史在 S5。
+  屏幕上面的 N 行（不带 `--lines` 只有屏幕）。窗口里翻看历史（S5a 计划 1）用绝对行号：
+  `Terminal::history_range()` 给 `first` / `end` / `epoch`，同一个 `epoch` 里一个行号的内容不变；取回行、清空之后 `epoch` 加一。
 
 ### 4.3 Screen 与 alt screen
 
