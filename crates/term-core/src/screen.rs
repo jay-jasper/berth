@@ -376,6 +376,21 @@ impl Screen {
         }
     }
 
+    /// 上下边距之内的每一行，从第 `x` 列到右边距这一段左挪（`left`）或右挪 n 列，
+    /// 空出来的用当前画笔擦掉。DECIC / DECDC / DECFI / DECBI / SL / SR 共用。
+    fn shift_columns(&mut self, x: u16, n: u16, left: bool) {
+        let end = self.right + 1;
+        for y in self.scroll_top..=self.scroll_bottom {
+            if left {
+                self.grid.delete_chars_until(x, y, n, end, self.pen);
+            } else {
+                self.grid.insert_blanks_until(x, y, n, end, self.pen);
+            }
+        }
+        self.mark_rows(self.scroll_top, self.scroll_bottom);
+        self.wrap_pending = false;
+    }
+
     /// IL：在光标行插入 n 个空行；光标回到左边距（DEC STD 070，xterm 同）。
     fn insert_lines(&mut self, n: u16) {
         if self.in_scroll_region() {
@@ -1230,6 +1245,17 @@ impl Perform for Screen {
                 }
                 // DECSCA：1 打开保护属性，0 / 2 关上。
                 (None, b"\"", b'q') => self.protect(Protection::Dec, raw(0) == 1),
+                // DECIC / DECDC：在光标所在的列插入 / 删除 n 列（上下边距之内的每一行，到右边距为止）。
+                // 光标在边距之外时不做。
+                (None, b"'", b'}') if self.in_scroll_region() => {
+                    self.shift_columns(self.x, arg(0, 1), false);
+                }
+                (None, b"'", b'~') if self.in_scroll_region() => {
+                    self.shift_columns(self.x, arg(0, 1), true);
+                }
+                // SL / SR：边距围出的矩形整个左 / 右挪 n 列。
+                (None, b" ", b'@') => self.shift_columns(self.left, arg(0, 1), true),
+                (None, b" ", b'A') => self.shift_columns(self.left, arg(0, 1), false),
                 _ => {}
             }
             // DECRQM：`CSI Ps $ p`（ANSI）、`CSI ? Ps $ p`（DEC）→ `CSI [?] Ps ; Pm $ y`。
@@ -1400,6 +1426,22 @@ impl Perform for Screen {
         match byte {
             b'7' => self.save_cursor(),
             b'8' => self.restore_saved_cursor(),
+            // DECBI / DECFI：光标左 / 右移一格；已经在左 / 右边距上（并且在上下边距之内）时，
+            // 边距围出的矩形整个右 / 左挪一列。在边距之外的屏幕边上不动。
+            b'6' => {
+                if self.x == self.left && self.in_scroll_region() {
+                    self.shift_columns(self.left, 1, false);
+                } else if self.x > 0 {
+                    self.move_to(self.x - 1, self.y);
+                }
+            }
+            b'9' => {
+                if self.x == self.right && self.in_scroll_region() {
+                    self.shift_columns(self.left, 1, true);
+                } else if self.x < self.cols() - 1 {
+                    self.move_to(self.x + 1, self.y);
+                }
+            }
             // DECID：和 DA1 一样。
             b'Z' => self.report_primary_attributes(),
             // HTS：在光标这一列设制表位。
