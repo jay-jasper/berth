@@ -233,6 +233,9 @@ pub struct RowMeta {
 
 ### 4.2 PageList 与滚动内存（设计）
 
+> **没有照下面做（S4b 计划 3，2026-12-15）**：屏幕仍是 `Grid`，历史是成块的紧凑行（`src/history.rs`），不用 PageList、不用通用压缩；
+> 理由与实测见 S4b 规格 5.4。下面是当初的设计。
+
 ```rust
 pub struct PageList {
     pages: VecDeque<PageSlot>,       // 最旧在前
@@ -264,7 +267,7 @@ pub struct ColdPage {
 
 - 只有主屏产生：整屏的滚动区（上边距在第一行）往上滚出去的行进历史；备用屏、局部滚动区不进。
 - 每行存成紧凑的样子：文字、每格的字节数、样式 run、行的标记（软换行、OSC 133 的标记）。行尾默认样式的空白不存。
-- 上限按估算的字节数（默认 8 MiB，`Terminal::with_scrollback` 可改）；超了从最旧的一行开始丢。`ED 3` 清空。
+- 上限按实际占用的字节（默认 16 MiB，`Terminal::with_scrollback` 可改）；超了从最旧的一端整块（约 64 KiB）丢。`ED 3` 清空。
 - resize：主屏变矮时让出来的行进历史，变高时从历史取回（光标所在的行保住）。历史里的行不重排（宽度是存的时候的）。
 - 读：`TermEngine::scrollback()`（行数与字节数）、`history_row(i)`（0 = 最旧）。`berth pane capture --lines N` 用它拿
   屏幕上面的 N 行（不带 `--lines` 只有屏幕）。窗口里翻看历史在 S5。
@@ -424,7 +427,7 @@ SM / RM / DECSET / DECRST 由 `modes.rs` 的一张静态表驱动，DECRQM（`CS
 终端图片（Kitty 图形协议，S4c）：内核（`src/graphics/`）、daemon、窗口（[05](05-renderer.md) 第 5.1 节）都已落地；Windows 上不开（ConPTY 是否透传没验证过）。
 没有声明能画图片的窗口连着时图片命令忽略、不应答，程序判定为不支持。内核管：命令解析与分块、图片与放置的账本
 （主屏、备用屏各一份）、编号、删除、配额（两个屏合计 256 MiB，先丢没放置的）、光标、跟着文字滚动与进历史、应答与特性查询。
-它不碰像素：解压、核对尺寸、读文件、存字节由宿主的 `ImageHost` 做。边距里的滚动把会伸出去的图整个删掉（规范是裁剪，S4b）。
+它不碰像素：解压、核对尺寸、读文件、存字节由宿主的 `ImageHost` 做。边距里的滚动把伸出去的部分裁掉。
 不做：动画、共享内存传输、Unicode 占位符、相对放置、索引色（答 `EINVAL`，特性查询里不出现）。规格见
 `docs/superpowers/specs/2026-12-14-s4c-kitty-graphics-design.md`。
 

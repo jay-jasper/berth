@@ -532,9 +532,27 @@ fn region_scrolling_moves_only_images_inside() {
     let mut t = term();
     t.feed(&(img("1;1") + &img("2;3") + &img("5;5") + "\x1b[3;8r\x1b[8;1H\n"));
     assert_eq!(t.at(), [(0, 0), (2, 1), (4, 3)]);
-    // 动了会伸出去的删掉。
+    // 伸出去的部分裁掉：剩下的是原图的下半截；全出去了就没了。
     t.feed("\n\n");
+    assert_eq!(t.at(), [(0, 0), (2, 1), (4, 2)]);
+    let p = t.t.images()[2];
+    assert_eq!((p.y, p.height, p.source), (0.0, 1.0, [0, 20, 10, 20]));
+    t.feed("\n");
     assert_eq!(t.at(), [(0, 0), (2, 1)]);
+    // 一行一行地来回滚，和一次滚到位裁得一样（每次都从原图算）。
+    let mut t = term();
+    t.feed(&format!("\x1b[4;1H{}", g("a=T,f=100,C=1,i=1,r=3", "7x5")));
+    t.feed("\x1b[3;8r\x1b[S\x1b[S\x1b[T\x1b[T\x1b[T\x1b[T");
+    let p = t.t.images()[0];
+    assert_eq!(
+        (p.row, p.y, p.height, p.source),
+        (6, 0.0, 2.0, [0, 2, 7, 3])
+    );
+    t.feed("\x1b[T");
+    let p = t.t.images()[0];
+    assert_eq!((p.row, p.height, p.source), (7, 1.0, [0, 2, 7, 1]));
+    t.feed("\x1b[T");
+    assert!(t.at().is_empty());
     // 左右边距也算。
     let mut t = term();
     t.feed(&(img("5;5") + &img("5;15") + "\x1b[?69h\x1b[3;10s\x1b[8;5H\x1b[S"));
