@@ -573,6 +573,13 @@ impl Daemon {
             .map(|w| w.id.clone())
             .collect();
         for w in &s.wts {
+            if self
+                .state
+                .worktree(&w.id)
+                .is_some_and(|old| old.branch != w.branch)
+            {
+                self.pr_branch_changed(&w.id);
+            }
             if let Some(rt) = self.wt.rt.get_mut(&w.id) {
                 rt.missing = false;
             }
