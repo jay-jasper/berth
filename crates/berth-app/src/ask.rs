@@ -21,6 +21,17 @@ pub enum Ask {
         panes: Vec<(String, String)>,
         agents: Vec<String>,
     },
+    /// 连接哪台远端（S6e）：配置里的名字。
+    Remote { names: Vec<String> },
+}
+
+/// 远端表单上一台机器的按钮动作。
+pub fn remote_choice(ask: &Ask, s: &Submit) -> Option<String> {
+    let Ask::Remote { names } = ask else {
+        return None;
+    };
+    let i: usize = s.action.strip_prefix("remote:")?.parse().ok()?;
+    names.get(i).cloned()
 }
 
 /// 「确定」那个按钮的动作名。
@@ -54,6 +65,37 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
 }
 
 pub fn form(ask: &Ask) -> Form {
+    if let Ask::Remote { names } = ask {
+        let items = match names.is_empty() {
+            true => vec![
+                Item::Muted("配置文件里还没有远端。加一段：".into()),
+                Item::Text("[[remote]]\nname = \"dev\"\nssh = \"me@devbox\"".into()),
+                Item::Muted(
+                    "远端要装好同一版本的 Berth，ssh 要能免密码登录（密钥或 agent）。".into(),
+                ),
+            ],
+            false => vec![Item::Muted("在新窗口里连这台机器上的 Berth：".into())],
+        };
+        let mut buttons = vec![Button::new("取消", CANCEL)];
+        buttons.extend(
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| Button::new(&sidebar::clean(n), &format!("remote:{i}"))),
+        );
+        return Form {
+            id: "remote".into(),
+            title: "连接远端".into(),
+            items,
+            status: None,
+            buttons,
+            submit: String::new(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
+        };
+    }
     if let Ask::Restore { panes, agents } = ask {
         let mut items = vec![Item::Muted(
             "Berth 上次关闭后，这些 pane 的进程已经不在了：".into(),
@@ -102,7 +144,7 @@ pub fn form(ask: &Ask) -> Form {
             items.extend(preview(text));
             ("让程序写剪贴板？".into(), items, "允许", false)
         }
-        Ask::Restore { .. } => unreachable!("built above"),
+        Ask::Restore { .. } | Ask::Remote { .. } => unreachable!("built above"),
         Ask::Link { uri, why, reveal } => {
             let items = vec![
                 Item::Danger((*why).into()),
@@ -365,5 +407,35 @@ mod tests {
             Some((vec![], some(&["p1", "p2"]), vec![]))
         );
         assert_eq!(choose(CANCEL, &[]), None);
+    }
+
+    #[test]
+    fn the_remote_form_lists_remotes_and_hands_back_the_pick() {
+        let ask = Ask::Remote {
+            names: vec!["dev".into(), "gpu".into()],
+        };
+        let f = form(&ask);
+        let actions: Vec<&str> = f.buttons.iter().map(|b| b.action.as_str()).collect();
+        assert_eq!(actions, [CANCEL, "remote:0", "remote:1"]);
+        let pick = |action: &str| {
+            remote_choice(
+                &ask,
+                &Submit {
+                    action: action.into(),
+                    values: Default::default(),
+                },
+            )
+        };
+        assert_eq!(pick("remote:1").as_deref(), Some("gpu"));
+        assert_eq!(pick("remote:9"), None);
+        assert_eq!(pick(CANCEL), None);
+        // 还没配置远端：告诉用户怎么写。
+        let empty = form(&Ask::Remote { names: Vec::new() });
+        assert!(
+            empty
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Text(t) if t.contains("[[remote]]")))
+        );
     }
 }

@@ -270,6 +270,12 @@ pub enum ReverseResp { Clipboard(Bytes), Confirmed(bool), ResumeDecision(Vec<(Re
 
 ### 4.1 远端：proxy 模式
 
+**落地（S6e）**：[S6e 规格](superpowers/specs/2026-12-18-s6e-remote-design.md)。`berth daemon proxy --stdio` 原样搬字节；`berth-client` 的 `Client::connect_command` 经任意传输命令连接（握手 20 秒时限，传输命令的 stderr 作为错误原因）。
+配置 `[[remote]]`（`ssh` 或 `command`），窗口按 `Cmd+Shift+R` 选一台，**另起一个 Berth 进程**连它（一个进程一个 daemon，不混排）。
+ssh 用 `BatchMode=yes`、`ConnectTimeout=10`、保活与压缩；认证失败、版本不对、远端没装 Berth 不重试。linger 只检测、提示；没做 zstd、自动安装、端口转发。
+
+下面是原设计：
+
 - 客户端执行 `ssh host berth daemon proxy --stdio`。proxy 不持有状态，只做帧转发：远端已有 daemon 就连它的 UDS / Named Pipe，没有就先拉起一个，再转发。
 - SSH 断开时 proxy 跟着退出，远端 daemon 和各 `berth-pty` 照常运行；重连走第 2 节的 `(instance, epoch)` 追平。
 - 认证和加密由 SSH 承担。**远端 server 自己没有鉴权**，所以不开放裸 TCP（Rex 的远程 server 目前也是靠 SSH 或 Tailscale，已确认，见 [14](14-references.md)）。
