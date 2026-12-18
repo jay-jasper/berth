@@ -1,4 +1,4 @@
-//! 改尺寸（S4a 规格 6.3）：不重排。变窄截断、变宽补空；主屏变矮时保住光标所在的行；
+//! 改尺寸（S4a 规格 6.3；S6b 起改宽度时重排）：变窄把折到下一行的重新折，变宽拼回去；主屏变矮时保住光标所在的行；
 //! 备用屏只夹紧光标；滚动区域回到整屏。（变矮时顶上去掉的行进滚动历史、变高时取回，在计划 4。）
 
 use term_core::{TermEngine, Terminal};
@@ -23,13 +23,17 @@ fn feed(t: &mut Terminal, s: &str) {
 const FIVE: &str = "one\r\ntwo\r\nthree\r\nfour\r\nfive";
 
 #[test]
-fn narrower_truncates_and_wider_pads() {
-    let mut t = term(10, 2, "0123456789\r\nabc");
+fn narrower_rewraps_and_wider_joins_back() {
+    let mut t = term(10, 4, "0123456789\r\nabc");
+    t.resize(4, 4);
+    assert_eq!(lines(&t), ["0123", "4567", "89", "abc"]);
+    t.resize(10, 4);
+    assert_eq!(lines(&t), ["0123456789", "abc", "", ""]);
+    // 屏幕放不下的进历史，变宽时又回来。
     t.resize(4, 2);
-    assert_eq!(lines(&t), ["0123", "abc"]);
-    // 截掉的字回不来（不重排，也不留着）。
+    assert_eq!(lines(&t), ["89", "abc"]);
     t.resize(10, 2);
-    assert_eq!(lines(&t), ["0123", "abc"]);
+    assert_eq!(lines(&t), ["0123456789", "abc"]);
 }
 
 #[test]
@@ -107,21 +111,24 @@ fn pending_wrap_is_reconsidered_at_the_new_width() {
     t.resize(4, 3);
     feed(&mut t, "e");
     assert_eq!(lines(&t), ["abcd", "e", ""]);
-    // 变窄把光标挤到新的最后一列上：不再待换行，接着写覆盖那一格。
+    // 变窄：写满的那一段重新折，光标仍在最后那个字后面，接着写换到下一行。
     let mut t = term(6, 2, "abcdef");
     t.resize(3, 2);
     feed(&mut t, "Z");
-    assert_eq!(lines(&t), ["abZ", ""]);
+    assert_eq!(lines(&t), ["def", "Z"]);
 }
 
 #[test]
 fn wide_characters_cut_by_the_edge_leave_no_half() {
-    let mut t = term(6, 1, "ab中文");
-    t.resize(5, 1);
-    assert_eq!(lines(&t), ["ab中"]);
+    let mut t = term(6, 3, "ab中文");
+    t.resize(5, 3);
+    assert_eq!(lines(&t), ["ab中", "文", ""]);
+    t.resize(3, 3);
+    // 「中」放不下第 3 列：整个挪到下一行，那一格空着，不切开。
+    assert_eq!(lines(&t), ["ab", "中", "文"]);
+    t.resize(6, 3);
+    assert_eq!(lines(&t), ["ab中文", "", ""]);
     t.resize(3, 1);
-    // 「中」占第 3、4 列：只剩第 3 列放不下，整个去掉。
-    assert_eq!(lines(&t), ["ab"]);
     feed(&mut t, "\x1b[1;1H\x1b[6n");
     assert_eq!(t.take_replies(), b"\x1b[1;1R");
 }

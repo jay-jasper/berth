@@ -914,6 +914,29 @@ impl Graphics {
         self.drop_lost(alt, history, Some(rows));
     }
 
+    /// 一屏上各个放置的锚点 (相对屏幕顶的行, 列)。
+    pub(crate) fn anchors(&mut self, alt: bool) -> Vec<(i32, u16)> {
+        let all = &self.store(alt).placements;
+        all.iter().map(|p| (p.view.row, p.view.col)).collect()
+    }
+
+    /// 主屏的放置按 `place` 换到新的位置（重排用）：传入、传出都是 (相对屏幕顶的行, 列)。
+    pub(crate) fn remap(
+        &mut self,
+        place: impl Fn(i32, u16) -> (i32, u16),
+        history: usize,
+        rows: u16,
+    ) {
+        for p in &mut self.store(false).placements {
+            let (row, col) = place(p.view.row, p.view.col);
+            let dr = row - p.view.row;
+            (p.view.row, p.view.col) = (row, col);
+            p.whole.row += dr;
+            p.whole.col = col;
+        }
+        self.drop_lost(false, history, Some(rows));
+    }
+
     /// 行已经不在了的放置：比最旧的历史还旧，或者在屏幕底下面。
     fn drop_lost(&mut self, alt: bool, history: usize, rows: Option<u16>) {
         let floor = -i32::try_from(history).unwrap_or(i32::MAX);

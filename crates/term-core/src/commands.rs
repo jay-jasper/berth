@@ -182,6 +182,13 @@ impl Commands {
             .collect()
     }
 
+    /// 各条命令的输出起止（重排时一起换算）。
+    pub(crate) fn points_mut(&mut self) -> impl Iterator<Item = &mut Point> {
+        self.map
+            .values_mut()
+            .flat_map(|c| c.start.iter_mut().chain(c.end.iter_mut()))
+    }
+
     /// 全复位：命令都没了，编号接着数。
     pub fn clear(&mut self) {
         *self = Commands {
