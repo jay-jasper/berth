@@ -184,6 +184,17 @@ pub struct ClosePane {
     pub undo: bool,
 }
 
+/// 机器重启后：恢复哪些 pane、丢掉哪些；以后自动恢复哪些 agent（只认窗口发来的）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Restore {
+    #[prost(string, repeated, tag = "1")]
+    pub restore: Vec<String>,
+    #[prost(string, repeated, tag = "2")]
+    pub discard: Vec<String>,
+    #[prost(string, repeated, tag = "3")]
+    pub auto: Vec<String>,
+}
+
 /// 恢复一个刚关掉的 pane（S5d）。`Ack.pane` 是它的 id。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct UndoClose {
@@ -221,7 +232,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -259,6 +270,9 @@ pub mod command_envelope {
         SetFocus(super::SetFocus),
         #[prost(message, tag = "21")]
         UndoClose(super::UndoClose),
+        /// 恢复或丢掉进程已经不在的 pane（S6c）。
+        #[prost(message, tag = "22")]
+        Restore(super::Restore),
     }
 }
 
@@ -346,6 +360,12 @@ pub struct PaneState {
     /// shell 报的当前目录（S5c）。程序给的，只用来显示。空 = 没报过。
     #[prost(string, tag = "15")]
     pub now_in: String,
+    /// 进程已经不在了（机器重启过），可以恢复（S6c）。
+    #[prost(bool, tag = "16")]
+    pub restorable: bool,
+    /// 恢复时接着哪个 agent 的会话：`claude`、`codex`；空 = 只在原目录开 shell。
+    #[prost(string, tag = "17")]
+    pub resume: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

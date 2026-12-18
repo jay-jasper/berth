@@ -93,3 +93,26 @@ fn a_closed_pane_keeps_its_deadline_until_it_is_saved_again() {
     assert_eq!(ids(&s).len(), 1);
     let _ = std::fs::remove_file(&dir);
 }
+
+#[test]
+fn resume_details_follow_their_pane() {
+    let dir = std::env::temp_dir().join(format!("bex{}", std::process::id()));
+    let _ = std::fs::remove_file(&dir);
+    let mut s = Store::open(&dir).unwrap();
+    s.apply(&Persist::Save(pane("a", 1))).unwrap();
+    s.set_dir("a", "/src/app").unwrap();
+    s.set_session("a", "claude", "abc-123").unwrap();
+    s.set_dir("a", "/src/app/sub").unwrap();
+    drop(s);
+    let mut s = Store::open(&dir).unwrap();
+    let e = &s.extras().unwrap()["a"];
+    assert_eq!(
+        (e.dir.as_str(), e.agent.as_str(), e.session.as_str()),
+        ("/src/app/sub", "claude", "abc-123")
+    );
+    s.set_session("a", "", "").unwrap();
+    assert_eq!(s.extras().unwrap()["a"].agent, "");
+    s.apply(&Persist::Delete("a".into())).unwrap();
+    assert!(s.extras().unwrap().is_empty());
+    let _ = std::fs::remove_file(&dir);
+}

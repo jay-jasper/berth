@@ -150,7 +150,11 @@ daemon 重启后的屏幕恢复（设计）：P2 先做「空屏 + 抖动一次 
   - **落地（S5d 计划 1）**：默认 60 秒（不是 600：这段时间进程真的在跑，占端口、改文件、花 token），配置 `[pane] undo_close_secs`。
     由 daemon 记着，不是 `berth-pty`：记录从状态里拿掉（客户端看到的就是没了），终端照收输出；到期时刻存在 SQLite。到期、daemon 停止、删 worktree
     时结束；daemon 崩溃后重启，没到期的接着等、过期的结束。最多留 20 个。和持有进程的连接断着时不当作「已经没了」：一直重连，直到结束了它或者确认它不在。`berth pane close` 仍是立刻结束，`--undo` 才留。
-- **Agent 休眠**（P3，默认关闭，[ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md)）：后台空闲且可 resume 的 agent 超过阈值时，结束最久未用的那个，pane 显示占位符；用户回到该 pane 时按原生 resume 拉起。
+- **重启后恢复（S6c）**：持有进程确认不在、又没收到过退出码的 pane 标为「可恢复」。窗口连上后问一次（每个 pane 一个开关、每种 agent 一个「以后自动恢复」）；
+  恢复 = 在原来的目录（shell 最后报的）起默认 shell，等第一个提示符（没有集成的等 2 秒）把 `claude --resume <id>` / `codex resume <id>` 当作打的一行送进去，
+  名字跟原来的走，旧记录删掉。目录 1 秒内看不到的不恢复。会话号与最后的目录存在 `pane_extra` 表里；会话结束（`SessionEnd`、程序撤回 OSC 7501）就删掉会话号。
+  以 root 运行时只开 shell。
+- **Agent 休眠**（P4，默认关闭，[ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md)）：后台空闲且可 resume 的 agent 超过阈值时，结束最久未用的那个，pane 显示占位符；用户回到该 pane 时按原生 resume 拉起。
 
 ### 4.3 ConPTY 在 v1，以及它和透传的关系
 

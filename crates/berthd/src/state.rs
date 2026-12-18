@@ -31,6 +31,10 @@ pub struct PaneRec {
     pub worktree: String,
     /// shell 报的当前目录（OSC 7；易失）。程序给的，只拿来显示、当新 shell 的起始目录。
     pub now_in: String,
+    /// 进程已经不在了，可以恢复（S6c；易失）。
+    pub restorable: bool,
+    /// 恢复时接着哪个 agent 的会话（S6c）。
+    pub resume: String,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -74,6 +78,8 @@ impl PaneRec {
             status: None,
             worktree: String::new(),
             now_in: String::new(),
+            restorable: false,
+            resume: String::new(),
         }
     }
 
@@ -95,6 +101,8 @@ impl PaneRec {
             status: self.status.clone(),
             worktree: self.worktree.clone(),
             now_in: self.now_in.clone(),
+            restorable: self.restorable,
+            resume: self.resume.clone(),
         }
     }
 }

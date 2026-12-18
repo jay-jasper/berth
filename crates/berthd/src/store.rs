@@ -18,6 +18,14 @@ pub enum StoreError {
     Corrupt(String),
 }
 
+/// 恢复要用的（S6c）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Extra {
+    pub dir: String,
+    pub agent: String,
+    pub session: String,
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -43,6 +51,12 @@ impl Store {
                  created_unix_ms INTEGER NOT NULL,
                  until_ms INTEGER NOT NULL,
                  seq INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS pane_extra (
+                 id TEXT PRIMARY KEY,
+                 dir TEXT NOT NULL DEFAULT '',
+                 agent TEXT NOT NULL DEFAULT '',
+                 session TEXT NOT NULL DEFAULT ''
              );
              CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS worktrees (
@@ -135,6 +149,8 @@ impl Store {
             }
             Persist::Delete(id) => {
                 self.conn
+                    .execute("DELETE FROM pane_extra WHERE id = ?1", params![id])?;
+                self.conn
                     .execute("DELETE FROM panes WHERE id = ?1", params![id])?;
                 self.conn
                     .execute("DELETE FROM closed_panes WHERE id = ?1", params![id])?;
@@ -167,6 +183,45 @@ impl Store {
                 created_unix_ms: r.get::<_, i64>(4)? as u64,
                 closed_until_ms: r.get::<_, i64>(5)? as u64,
             })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // ---- 恢复要用的（S6c）：最后的目录、agent 的会话。
+
+    pub fn set_dir(&self, id: &str, dir: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO pane_extra (id, dir) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET dir = excluded.dir",
+            params![id, dir],
+        )?;
+        Ok(())
+    }
+
+    /// `agent` 空 = 会话结束了，忘掉它。
+    pub fn set_session(&self, id: &str, agent: &str, session: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO pane_extra (id, agent, session) VALUES (?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET agent = excluded.agent, session = excluded.session",
+            params![id, agent, session],
+        )?;
+        Ok(())
+    }
+
+    /// pane id → (最后的目录, agent, 会话)。
+    pub fn extras(&self) -> Result<std::collections::HashMap<String, Extra>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, dir, agent, session FROM pane_extra")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                Extra {
+                    dir: r.get(1)?,
+                    agent: r.get(2)?,
+                    session: r.get(3)?,
+                },
+            ))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

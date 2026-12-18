@@ -43,6 +43,9 @@ fn pane_state() -> PaneState {
         worktree: String::new(),
         // S5c 新增；v1 样本为空。
         now_in: String::new(),
+        // S6c 新增。
+        restorable: false,
+        resume: String::new(),
     }
 }
 
@@ -95,6 +98,28 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 daemon_version: s("0.1.0"),
                 proto_minor: 3,
                 rejected: s("too old"),
+            }),
+        ),
+        // S6c：重启后恢复。
+        (
+            "Command.Restore",
+            command(command_envelope::Command::Restore(Restore {
+                restore: vec![s("p1")],
+                discard: vec![s("p2")],
+                auto: vec![s("claude")],
+            })),
+        ),
+        (
+            "StatePatch.UpsertPane.restorable",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        restorable: true,
+                        resume: s("codex"),
+                        ..pane_state()
+                    })),
+                }],
+                ..Default::default()
             }),
         ),
         // S5d 计划 3：状态解释。

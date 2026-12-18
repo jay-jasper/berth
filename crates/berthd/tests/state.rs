@@ -18,6 +18,8 @@ fn rec(id: &str) -> PaneRec {
         size_owner: None,
         status: None,
         now_in: String::new(),
+        restorable: false,
+        resume: String::new(),
     }
 }
 

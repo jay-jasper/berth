@@ -13,9 +13,9 @@ use term_proto::msg::{
     CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState,
-    ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe, TextData,
-    TextFetch, ThemeColors, UndoClose, WorktreeState, command_envelope, delta_op, pane_input,
-    state_op,
+    Restore, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe,
+    TextData, TextFetch, ThemeColors, UndoClose, WorktreeState, command_envelope, delta_op,
+    pane_input, state_op,
 };
 
 use crate::find::Find;
@@ -182,6 +182,10 @@ pub struct PaneView {
     pub dir: String,
     /// 新建时的目录。
     pub cwd: String,
+    /// 进程已经不在了，可以恢复（S6c）。
+    pub restorable: bool,
+    /// 恢复时接着哪个 agent 的会话；空 = 只开 shell。
+    pub resume: String,
     created: u64,
 }
 
@@ -205,6 +209,8 @@ impl PaneView {
             worktree: p.worktree.clone(),
             dir: p.now_in.clone(),
             cwd: p.cwd.clone(),
+            restorable: p.restorable,
+            resume: p.resume.clone(),
             created: p.created_unix_ms,
         }
     }
@@ -362,6 +368,12 @@ pub enum Event {
     },
     /// 恢复最近关掉的 pane。
     UndoClose(WindowId),
+    /// 机器重启后：恢复哪些、丢掉哪些、以后自动恢复哪些 agent（S6c）。
+    Restore {
+        restore: Vec<String>,
+        discard: Vec<String>,
+        auto: Vec<String>,
+    },
     ReconnectFailed,
 }
 
@@ -2216,6 +2228,18 @@ impl AppModel {
                 if let (Some(cmd_id), Some(w)) = (self.command(cmd, &mut fx), self.focused) {
                     self.pending_close.insert(cmd_id, (w, name));
                 }
+            }
+            Event::Restore {
+                restore,
+                discard,
+                auto,
+            } => {
+                let cmd = command_envelope::Command::Restore(Restore {
+                    restore,
+                    discard,
+                    auto,
+                });
+                self.command(cmd, &mut fx);
             }
             Event::UndoClose(window) => {
                 let cmd = command_envelope::Command::UndoClose(UndoClose {
