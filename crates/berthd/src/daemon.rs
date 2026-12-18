@@ -46,6 +46,8 @@ const MAX_LISTING: usize = 4;
 const AUTO_RESUME: &str = "auto_resume";
 /// 没有 shell 集成的 shell 不报提示符：恢复出来之后等这么久就送那一行。
 const TYPE_FALLBACK: Duration = Duration::from_secs(2);
+/// 有集成的 shell 会报提示符：只有它半天没报（启动脚本很慢）才这样送。
+const TYPE_PATIENCE: Duration = Duration::from_secs(30);
 
 /// daemon 是不是以 root 运行（S6c：那样不接 agent 的会话）。
 fn running_as_root() -> bool {
@@ -59,11 +61,14 @@ fn running_as_root() -> bool {
     }
 }
 
-/// 会话号只认字母、数字、`_`、`-`，最长 128：它要拼进打给 shell 的一行里。
+/// 会话号要拼进打给 shell 的一行里：只认 UUID（`8-4-4-4-12` 个十六进制字符）。
 fn valid_session(s: &str) -> bool {
-    (1..=128).contains(&s.len())
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    // 两家都发 UUID：只认这个样子。随便的字母数字加 `-` 不行：`--dangerously-skip-permissions` 也合那个规矩（终审 I1）。
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && parts
+            .iter()
+            .all(|p| p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// 最多留多少个关掉的 pane（S5d）。
@@ -381,6 +386,8 @@ pub(crate) struct PaneRt {
     prompted: bool,
     /// 恢复出来的 pane：等第一个提示符出来，把这一行当作用户打的送进去（S6c）。
     type_line: Option<String>,
+    /// 这个 pane 里正跑着 Codex（它退出时什么都不报：回到 shell 提示符就算退出了）。
+    codex_live: bool,
 }
 
 /// 界面上关掉、还能恢复的 pane（S5d）。`PaneRt` 照旧留着：输出照收。
@@ -714,6 +721,9 @@ impl Daemon {
         if let Err(e) = self.store.set_session(id, &h.agent, session) {
             log::error!("persist: {e}");
         }
+        if let Some(rt) = self.panes.get_mut(id) {
+            rt.codex_live |= h.agent == "codex";
+        }
         let extra = self.extras.entry(id.to_string()).or_default();
         (extra.agent, extra.session) = (h.agent.clone(), session.to_string());
         let agent = h.agent.clone();
@@ -758,6 +768,20 @@ impl Daemon {
             ("codex", true) => Some(format!("codex resume {}", extra.session)),
             _ => None,
         };
+        let title = match extra.title.as_str() {
+            "" => rec.title.clone(),
+            t => t.to_string(),
+        };
+        // 有集成的 shell 会报提示符，等它；没有的等一小会儿就送。
+        let shell = berth_session::locate::default_shell();
+        let name = shell[0]
+            .to_string_lossy()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let marks = self.config.shell_integration && matches!(name.as_str(), "zsh" | "bash");
+        let patience = if marks { TYPE_PATIENCE } else { TYPE_FALLBACK };
         // 不会再恢复第二次。
         self.update(old, |r| r.restorable = false);
         let tx = self.tx.clone();
@@ -775,20 +799,38 @@ impl Daemon {
                     cwd: dir,
                     cols: u32::from(rec.cols.max(20)),
                     rows: u32::from(rec.rows.max(5)),
-                    title: rec.title.clone(),
+                    title: title.clone(),
                     ..Default::default()
                 };
                 let Some(id) = d.new_pane(0, 0, np) else {
                     return;
                 };
                 if let Some(rt) = d.panes.get_mut(&id) {
+                    rt.codex_live = line.as_deref().is_some_and(|l| l.starts_with("codex "));
                     rt.type_line = line;
+                }
+                // 新 pane 接着用旧的那份：再重启一次还能恢复（终审 M3）。
+                if let Err(e) = d.store.copy_extra(&old, &id) {
+                    log::error!("persist: {e}");
+                }
+                if let Some(mut e) = d.extras.get(&old).cloned() {
+                    e.exited = false;
+                    let agent = match valid_session(&e.session) {
+                        true => e.agent.clone(),
+                        false => String::new(),
+                    };
+                    d.extras.insert(id.clone(), e);
+                    // 这时多半还在启动：记录在 `pending_recs` 里。
+                    if let Some(r) = d.pending_recs.get_mut(&id) {
+                        r.resume = agent.clone();
+                    }
+                    d.update(&id, |r| r.resume = agent);
                 }
                 d.remove(&old);
                 // 没有 shell 集成（不报提示符）的：等一阵就送。
                 let tx = d.tx.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(TYPE_FALLBACK).await;
+                    tokio::time::sleep(patience).await;
                     let _ = tx.send(ToDaemon::Continue(Box::new(move |d: &mut Daemon| {
                         d.type_now(&id);
                     })));
@@ -954,6 +996,7 @@ impl Daemon {
                     cwd_sent: None,
                     prompted: false,
                     type_line: None,
+                    codex_live: false,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -2020,7 +2063,13 @@ impl Daemon {
                 };
                 self.close_pane_now(&id, grace);
             }
-            Command::SetTitle(c) => self.update(&id, |r| r.title = c.title),
+            Command::SetTitle(c) => {
+                if let Err(e) = self.store.set_title(&id, &c.title) {
+                    log::error!("persist: {e}");
+                }
+                self.extras.entry(id.clone()).or_default().title = c.title.clone();
+                self.update(&id, |r| r.title = c.title);
+            }
             Command::ClaimSizeOwner(_) => self.update(&id, |r| r.size_owner = Some(conn)),
             Command::NewPane(_)
             | Command::StopDaemon(_)
@@ -2161,6 +2210,7 @@ impl Daemon {
                 cwd_sent: None,
                 prompted: false,
                 type_line: None,
+                codex_live: false,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -2380,6 +2430,14 @@ impl Daemon {
                     rt.prompted = p;
                 }
                 if prompted == Some(true) {
+                    // Codex 退出时什么都不报：shell 的提示符又出来了，就是它退出了（终审 I3）。
+                    let codex_left = self
+                        .panes
+                        .get_mut(id)
+                        .is_some_and(|rt| std::mem::take(&mut rt.codex_live));
+                    if codex_left {
+                        self.forget_session(id);
+                    }
                     self.type_now(id);
                 }
                 if status_changed {
@@ -2421,6 +2479,11 @@ impl Daemon {
                 self.after_output(id);
             }
             PaneEvent::Exited(code) => {
+                // 程序自己退出的，不是「机器重启弄没的」：以后不当作可恢复（终审 I2）。
+                if let Err(e) = self.store.set_exited(id) {
+                    log::error!("persist: {e}");
+                }
+                self.extras.entry(id.to_string()).or_default().exited = true;
                 // 退出前最后的输出也要送到订阅端（不等节流）。
                 self.flush_pane(id);
                 // working / blocked 不能永远亮着：丢掉 OSC 7501 的临时记录，hook 来源的也清掉。
@@ -2543,11 +2606,12 @@ impl Daemon {
                     );
                 }
                 // 没收到过退出码就没了（机器重启过）：可以恢复（S6c）。
+                let exited = self.extras.get(id).is_some_and(|e| e.exited);
                 self.update(id, |r| {
                     r.alive = false;
                     r.attached = false;
                     r.size_owner = None;
-                    r.restorable = r.exit_code.is_none();
+                    r.restorable = r.exit_code.is_none() && !exited;
                 });
                 let auto = self
                     .state
@@ -3268,6 +3332,8 @@ impl Daemon {
         let Some(rt) = self.panes.get_mut(&id) else {
             return;
         };
+        // 恢复出来的 pane：用户已经自己打字了，不再替他打那一行。
+        rt.type_line = None;
         let (Some(io), Some(term)) = (&rt.io, rt.term.as_mut()) else {
             return;
         };

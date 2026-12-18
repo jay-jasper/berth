@@ -24,6 +24,9 @@ pub struct Extra {
     pub dir: String,
     pub agent: String,
     pub session: String,
+    /// 程序自己退出过（不是机器重启弄没的）。
+    pub exited: bool,
+    pub title: String,
 }
 
 pub struct Store {
@@ -56,7 +59,9 @@ impl Store {
                  id TEXT PRIMARY KEY,
                  dir TEXT NOT NULL DEFAULT '',
                  agent TEXT NOT NULL DEFAULT '',
-                 session TEXT NOT NULL DEFAULT ''
+                 session TEXT NOT NULL DEFAULT '',
+                 exited INTEGER NOT NULL DEFAULT 0,
+                 title TEXT NOT NULL DEFAULT ''
              );
              CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS worktrees (
@@ -79,6 +84,20 @@ impl Store {
             conn.execute_batch(
                 "ALTER TABLE worktrees ADD COLUMN no_setup INTEGER NOT NULL DEFAULT 0;",
             )?;
+        }
+        // 早先建的 pane_extra 没有这两列（S6c 终审）。
+        for (col, decl) in [
+            ("exited", "INTEGER NOT NULL DEFAULT 0"),
+            ("title", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            let has = conn
+                .prepare(&format!(
+                    "SELECT 1 FROM pragma_table_info('pane_extra') WHERE name = '{col}'"
+                ))?
+                .exists([])?;
+            if !has {
+                conn.execute_batch(&format!("ALTER TABLE pane_extra ADD COLUMN {col} {decl};"))?;
+            }
         }
         let version: Option<String> = conn
             .query_row(
@@ -208,11 +227,40 @@ impl Store {
         Ok(())
     }
 
+    /// pane 里的程序退出了：它不是「进程不在了、可以恢复」的那种。
+    pub fn set_exited(&self, id: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO pane_extra (id, exited) VALUES (?1, 1)
+             ON CONFLICT(id) DO UPDATE SET exited = 1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO pane_extra (id, title) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title",
+            params![id, title],
+        )?;
+        Ok(())
+    }
+
+    /// 恢复出来的新 pane 接着用旧的那份（还没退出）。
+    pub fn copy_extra(&self, from: &str, to: &str) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO pane_extra (id, dir, agent, session, exited, title)
+             SELECT ?2, dir, agent, session, 0, title FROM pane_extra WHERE id = ?1",
+            params![from, to],
+        )?;
+        Ok(())
+    }
+
     /// pane id → (最后的目录, agent, 会话)。
     pub fn extras(&self) -> Result<std::collections::HashMap<String, Extra>, StoreError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, dir, agent, session FROM pane_extra")?;
+            .prepare("SELECT id, dir, agent, session, exited, title FROM pane_extra")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get(0)?,
@@ -220,6 +268,8 @@ impl Store {
                     dir: r.get(1)?,
                     agent: r.get(2)?,
                     session: r.get(3)?,
+                    exited: r.get::<_, i64>(4)? != 0,
+                    title: r.get(5)?,
                 },
             ))
         })?;
