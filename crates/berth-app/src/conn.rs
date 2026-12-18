@@ -45,14 +45,19 @@ pub enum ConnMsg {
     Connected {
         snapshot: Snapshot,
         writer: ClientWriter,
+        /// daemon 握手时说的要告诉用户的事（远端没开 linger）。
+        warnings: Vec<String>,
     },
     Event(Event),
     /// 一块图片的字节。
     Image(ImageData),
     /// 连接断了（只投递一次）。
     Lost,
-    /// 没连上。
-    Failed(String),
+    /// 没连上。`retry`：等一会儿再试有用（认证失败、版本不对、远端没装 Berth 这类不重试）。
+    Failed {
+        text: String,
+        retry: bool,
+    },
 }
 
 /// 在新线程里连接（`autostart` 时先确保 daemon 在运行）。每条消息都带发起时的 `generation`：
@@ -66,22 +71,84 @@ pub fn spawn_connect(
 ) {
     std::thread::spawn(move || {
         if autostart && let Err(e) = ensure_daemon(&paths) {
-            deliver(generation, ConnMsg::Failed(e));
+            deliver(
+                generation,
+                ConnMsg::Failed {
+                    text: e,
+                    retry: true,
+                },
+            );
             return;
         }
         let client = match base {
             Some(b) => Client::connect_resume(&paths, ClientKind::App, b),
             None => Client::connect(&paths, ClientKind::App),
         };
-        let client = match client {
-            Ok(c) => c,
-            Err(e) => {
-                deliver(generation, ConnMsg::Failed(e.to_string()));
-                return;
-            }
+        run(generation, client, deliver);
+    });
+}
+
+/// 经传输命令连远端（S6e）：`argv` 是 `ssh … berth daemon proxy --stdio` 或配置里的自定义命令。
+pub fn spawn_connect_command(
+    generation: u64,
+    argv: Vec<String>,
+    base: Option<Snapshot>,
+    deliver: impl Fn(u64, ConnMsg) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let Some((program, args)) = argv.split_first() else {
+            deliver(
+                generation,
+                ConnMsg::Failed {
+                    text: "远端的传输命令是空的".into(),
+                    retry: false,
+                },
+            );
+            return;
         };
-        let (snapshot, writer, frames) = client.split();
-        deliver(generation, ConnMsg::Connected { snapshot, writer });
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args);
+        let client = Client::connect_command(cmd, ClientKind::App, base, HANDSHAKE);
+        run(generation, client, deliver);
+    });
+}
+
+/// 远端握手最多等多久（ssh 自己连 10 秒，再加远端拉起 daemon 的时间）。
+const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// 连上了就一直收帧，断了投递 `Lost`。
+fn run(
+    generation: u64,
+    client: Result<Client, berth_client::client::ClientError>,
+    deliver: impl Fn(u64, ConnMsg),
+) {
+    use berth_client::client::ClientError;
+    let client = match client {
+        Ok(c) => c,
+        Err(e) => {
+            // 传输命令自己说了为什么（认证失败、找不到 berth）、版本不对：再试也一样。
+            let retry = !matches!(e, ClientError::Transport(_) | ClientError::Refused(_));
+            deliver(
+                generation,
+                ConnMsg::Failed {
+                    text: e.to_string(),
+                    retry,
+                },
+            );
+            return;
+        }
+    };
+    let warnings = client.warnings().to_vec();
+    let (snapshot, writer, frames) = client.split();
+    deliver(
+        generation,
+        ConnMsg::Connected {
+            snapshot,
+            writer,
+            warnings,
+        },
+    );
+    {
         for item in frames {
             match item {
                 Ok(Frame::ImageData(d)) => deliver(generation, ConnMsg::Image(d)),
@@ -94,7 +161,7 @@ pub fn spawn_connect(
             }
         }
         deliver(generation, ConnMsg::Lost);
-    });
+    }
 }
 
 /// UI 线程上的写端。写失败一次之后就不再写（调用方把第一次失败当作断开）。

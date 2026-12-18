@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use berth_app::conn::{ConnMsg, Link, spawn_connect};
+use berth_app::conn::{ConnMsg, Link, spawn_connect, spawn_connect_command};
 use berth_client::client::Client;
 use berth_client::paths::Paths;
 use berth_ui_model::model::{Event, ScreenFrameIn};
@@ -119,7 +119,10 @@ fn connect_delivers_snapshot_then_screen_events() {
     let p = start("c1");
     let id = new_pane(&p);
     let rx = collect(7, &p, false);
-    let ConnMsg::Connected { snapshot, writer } = next(&rx) else {
+    let ConnMsg::Connected {
+        snapshot, writer, ..
+    } = next(&rx)
+    else {
         panic!("expected Connected");
     };
     assert!(snapshot.panes.iter().any(|x| x.id == id));
@@ -164,7 +167,7 @@ fn lost_connection_reports_once() {
 fn failed_connect_is_reported() {
     let p = paths("c3");
     let rx = collect(7, &p, false);
-    assert!(matches!(next(&rx), ConnMsg::Failed(_)));
+    assert!(matches!(next(&rx), ConnMsg::Failed { .. }));
 }
 
 #[test]
@@ -186,12 +189,38 @@ fn write_failure_is_reported_as_lost() {
     assert!(!link.send(&ping));
 }
 
+/// S6e：传输命令自己说了为什么连不上（认证失败）：不重试；只是断了（没说话）：重试。
+#[cfg(unix)]
+#[test]
+fn transport_failures_say_whether_to_retry() {
+    let run = |script: &str| {
+        let (tx, rx) = channel();
+        let argv = vec!["/bin/sh".to_string(), "-c".into(), script.into()];
+        spawn_connect_command(1, argv, None, move |_, m| {
+            let _ = tx.send(m);
+        });
+        match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+            ConnMsg::Failed { text, retry } => (text, retry),
+            other => panic!("unexpected {}", name(&other)),
+        }
+    };
+    let (text, retry) = run("echo 'Permission denied (publickey).' >&2; exit 255");
+    assert!(
+        text.contains("Permission denied") && !retry,
+        "{text} {retry}"
+    );
+    let (_, retry) = run("exit 1");
+    assert!(retry);
+    let (_, retry) = run("");
+    assert!(retry);
+}
+
 fn name(m: &ConnMsg) -> &'static str {
     match m {
         ConnMsg::Connected { .. } => "Connected",
         ConnMsg::Event(_) => "Event",
         ConnMsg::Image(_) => "Image",
         ConnMsg::Lost => "Lost",
-        ConnMsg::Failed(_) => "Failed",
+        ConnMsg::Failed { .. } => "Failed",
     }
 }

@@ -64,6 +64,11 @@ impl Settings {
         };
     }
 
+    /// 配置里的远端（S6e）。
+    pub fn remotes(&self) -> Vec<berth_client::config::Remote> {
+        self.config().remotes
+    }
+
     fn config(&self) -> Config {
         self.config.clone().unwrap_or_else(Config::cautious)
     }

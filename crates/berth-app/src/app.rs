@@ -85,6 +85,26 @@ const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
 const COMPOSE: ShortcutId = ShortcutId(42);
 const HAND_OFF: ShortcutId = ShortcutId(43);
+/// 连接远端…（S6e）。
+const REMOTE: ShortcutId = ShortcutId(44);
+
+/// 在新的 Berth 进程里连 `name` 这台远端（一个进程只连一个 daemon，S6e 计划 2）。
+fn open_remote(name: &str) {
+    let spawned = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .args(["--remote", name])
+            .stdin(std::process::Stdio::null())
+            .spawn()
+    });
+    if let Err(e) = spawned {
+        set_status(&format!("开不了远端窗口：{e}"));
+    }
+}
+
+/// 表单上点了一台远端，或者取消：收起表单。
+fn picked_or_cancel(s: &berth_shell::form::Submit) -> bool {
+    s.action.starts_with("remote:") || s.action == berth_shell::form::CANCEL
+}
 /// 查找框里停了这么久没打字才找。
 const FIND_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 /// 链接的地址至少在画面上显示了这么久，点了才打开。
@@ -222,6 +242,41 @@ pub struct App {
     shutting_down: Cell<bool>,
     /// 上次显示的连接错误（同样的错误不重复刷新状态行）。
     last_error: RefCell<String>,
+    /// 这个进程连的远端（S6e：`--remote NAME`）；None = 本机。一个进程只连一个 daemon。
+    remote: Option<RemoteTarget>,
+}
+
+/// 远端：配置里的名字，和连它的命令（配置里没有这个名字时是 None）。
+struct RemoteTarget {
+    name: String,
+    argv: Option<Vec<String>>,
+}
+
+/// `--remote NAME`（S6e）。
+pub fn remote_arg() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let i = args.iter().position(|a| a == "--remote")?;
+    args.get(i + 1).cloned()
+}
+
+/// 地址指向「这台机器自己」：远端窗口里这样的地址在本机打开是错的（S6e）。
+fn local_address(uri: &str) -> bool {
+    let Some((_, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    }
+    .to_ascii_lowercase();
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.starts_with("127.")
+        || host == "0.0.0.0"
+        || host == "::1"
+        || host == "::"
 }
 
 fn with_app(f: impl FnOnce(&Rc<App>)) {
@@ -247,9 +302,16 @@ impl App {
         let generation = self.generation.get() + 1;
         self.generation.set(generation);
         let base = self.snapshot.borrow().clone();
-        spawn_connect(generation, self.paths.clone(), base, true, |g, msg| {
-            post_ui(Box::new(move || with_app(|a| a.on_conn(g, msg))));
-        });
+        let deliver = |g, msg| post_ui(Box::new(move || with_app(|a| a.on_conn(g, msg))));
+        match &self.remote {
+            None => spawn_connect(generation, self.paths.clone(), base, true, deliver),
+            Some(RemoteTarget {
+                argv: Some(argv), ..
+            }) => crate::conn::spawn_connect_command(generation, argv.clone(), base, deliver),
+            Some(RemoteTarget { name, argv: None }) => {
+                set_status(&format!("配置文件里没有叫 {} 的远端", sidebar::clean(name)));
+            }
+        }
     }
 
     fn on_conn(self: &Rc<App>, generation: u64, msg: ConnMsg) {
@@ -257,10 +319,19 @@ impl App {
             return; // 旧连接的消息（`Connected` 带的写端随之丢弃，daemon 收到 Bye）
         }
         match msg {
-            ConnMsg::Connected { snapshot, writer } => {
+            ConnMsg::Connected {
+                snapshot,
+                writer,
+                warnings,
+            } => {
                 if !self.last_error.borrow().is_empty() {
                     self.last_error.borrow_mut().clear();
                     set_status(&self.settings.borrow().problem);
+                }
+                // 远端的提示（没开 linger）：本机的 daemon 也会说，但那是给远端机器准备的话。
+                if self.remote.is_some() && !warnings.is_empty() {
+                    let text: Vec<String> = warnings.iter().map(|w| sidebar::clean(w)).collect();
+                    set_status(&text.join("；"));
                 }
                 *self.link.borrow_mut() = Some(Link::new(writer));
                 *self.images.borrow_mut() = ImageLoader::default();
@@ -308,7 +379,7 @@ impl App {
             }
             ConnMsg::Image(d) => self.image_arrived(d),
             ConnMsg::Lost => self.lost(),
-            ConnMsg::Failed(e) => {
+            ConnMsg::Failed { text: e, retry } => {
                 log::warn!("connect: {e}");
                 if self.smoke {
                     eprintln!("berth: connect failed: {e}");
@@ -316,7 +387,15 @@ impl App {
                 // 侧栏状态行写明原因（例如找不到 berthd），同样的错误不重复刷新（审查 I3）。
                 if *self.last_error.borrow() != e {
                     set_status(&format!("连不上 daemon：{e}"));
-                    *self.last_error.borrow_mut() = e;
+                    *self.last_error.borrow_mut() = e.clone();
+                }
+                if !retry {
+                    // 再试也一样（认证失败、远端没装 Berth、版本不对）：说清楚，不再试。重开窗口再连。
+                    let to = self.remote.as_ref().map_or(String::new(), |r| {
+                        format!("连不上 {}：", sidebar::clean(&r.name))
+                    });
+                    set_status(&format!("{to}{}", sidebar::clean(&e)));
+                    return;
                 }
                 let first = self.model.borrow().conn() == ConnState::Connecting;
                 self.apply(if first {
@@ -814,8 +893,8 @@ impl App {
                     });
                 }));
             }
-            // 恢复表单的选择在 `on_sidebar` 里就交出去了。
-            Some(Ask::Restore { .. }) => {}
+            // 恢复、远端表单的选择在 `on_sidebar` 里就交出去了。
+            Some(Ask::Restore { .. } | Ask::Remote { .. }) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
                     Some(path) => c.reveal(path),
@@ -887,6 +966,16 @@ impl App {
     /// `clicked`：用户在画面上点的（地址被窗口截断时先问）；false = 程序要开的（`berth open`）。
     fn open_link(&self, w: WindowId, uri: String, clicked: bool) {
         use berth_ui_model::links::{Verdict, judge};
+        if let Some(r) = &self.remote
+            && local_address(&uri)
+        {
+            let name = sidebar::clean(&r.name);
+            set_status(&format!(
+                "这是 {name} 上的地址，本机打不开：{}",
+                berth_ui_model::links::shown(&uri)
+            ));
+            return;
+        }
         match judge(&uri) {
             Verdict::Open if clicked && !self.model.borrow().link_is_readable(w) => self.ask(
                 w,
@@ -1002,6 +1091,16 @@ impl App {
                 worktree,
             }),
             // 地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
+            SidebarAction::OpenPort(port) if self.remote.is_some() => {
+                let name = self
+                    .remote
+                    .as_ref()
+                    .map(|r| sidebar::clean(&r.name))
+                    .unwrap_or_default();
+                set_status(&format!(
+                    "端口 {port} 在 {name} 上，本机打不开（转发以后再做）"
+                ));
+            }
             SidebarAction::OpenPort(port) => {
                 let uri = format!("http://localhost:{port}/");
                 post_ui(Box::new(move || {
@@ -1075,6 +1174,21 @@ impl App {
                     worktree: id,
                 });
                 self.focus_canvas(w);
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Remote { .. })) =>
+            {
+                let picked = self
+                    .asks
+                    .borrow()
+                    .get(&w)
+                    .and_then(|a| crate::ask::remote_choice(a, &submit));
+                if let Some(name) = picked {
+                    open_remote(&name);
+                }
+                if picked_or_cancel(&submit) {
+                    self.answer(w, false);
+                }
             }
             SidebarAction::Form(submit) if self.asks.borrow().contains_key(&w) => {
                 let restoring = self.asks.borrow().get(&w).and_then(|a| match a {
@@ -2063,6 +2177,7 @@ pub fn setup(shell: &NshShellHost) {
     let paths = Paths::from_env();
     let mut settings = Settings::new(berth_client::config::default_path());
     settings.reload();
+    let remotes = settings.remotes();
     set_status(&settings.problem);
     let app = Rc::new(App {
         shell: shell.clone(),
@@ -2098,6 +2213,10 @@ pub fn setup(shell: &NshShellHost) {
         smoke_created: Cell::new(false),
         shutting_down: Cell::new(false),
         last_error: RefCell::new(String::new()),
+        remote: remote_arg().map(|name| RemoteTarget {
+            argv: remotes.iter().find(|r| r.name == name).map(|r| r.argv()),
+            name,
+        }),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
@@ -2143,6 +2262,7 @@ pub fn setup(shell: &NshShellHost) {
             (undo, UNDO_CLOSE),
             (chord('e', true), COMPOSE),
             (chord('a', true), HAND_OFF),
+            (chord('r', true), REMOTE),
         ])
     {
         if let Err(e) = table.insert(chord, id) {
@@ -2166,6 +2286,15 @@ pub fn setup(shell: &NshShellHost) {
                 a.paste(w, false);
             } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
                 a.zoom(w, by);
+            } else if id == REMOTE {
+                let names = a
+                    .settings
+                    .borrow()
+                    .remotes()
+                    .into_iter()
+                    .map(|r| r.name)
+                    .collect();
+                a.ask(w, Ask::Remote { names });
             } else if id == HAND_OFF {
                 let key = CommandKey::HandOff;
                 a.apply(Event::Command { window: w, key });
@@ -2219,4 +2348,32 @@ pub fn setup(shell: &NshShellHost) {
 
     app.open_canvas(MAIN, shell.main_window());
     app.connect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_address;
+
+    #[test]
+    fn addresses_of_this_machine_are_told_apart() {
+        for yes in [
+            "http://localhost:5173/",
+            "http://LOCALHOST/",
+            "http://127.0.0.1:8000/x",
+            "http://[::1]:3000/",
+            "http://0.0.0.0:8080",
+            "http://app.localhost/",
+            "http://user@localhost:1/",
+        ] {
+            assert!(local_address(yes), "{yes}");
+        }
+        for no in [
+            "https://github.com/o/r/pull/1",
+            "http://devbox:8080/",
+            "mailto:a@b",
+            "http://localhost.example.com/",
+        ] {
+            assert!(!local_address(no), "{no}");
+        }
+    }
 }
