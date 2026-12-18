@@ -422,7 +422,15 @@ fn a_slow_holder_is_not_shown_as_exited_for_good() {
     let live = |s: &term_proto::msg::Snapshot| s.panes.iter().filter(|p| p.alive).count() == 2;
     c.wait(Duration::from_secs(30), live).unwrap();
     for id in [&closed, &open] {
-        let tick = max_tick(&c.capture(id, 0).unwrap()).unwrap_or(0);
+        // 刚连上时画面可能还没回来：先等到有数，再等它往上走。
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let tick = loop {
+            if let Some(t) = max_tick(&c.capture(id, 0).unwrap()) {
+                break t;
+            }
+            assert!(std::time::Instant::now() < deadline, "no tick in {id}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
         wait_capture(&mut c, id, &format!("tick{}", tick + 5));
     }
     end(&mut c, &[closed, open], child);
