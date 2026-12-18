@@ -46,6 +46,8 @@ fn pane_state() -> PaneState {
         // S6c 新增。
         restorable: false,
         resume: String::new(),
+        // S6d 新增。
+        ports: Vec::new(),
     }
 }
 
@@ -120,6 +122,40 @@ fn v1() -> Vec<(&'static str, Frame)> {
                     })),
                 }],
                 ..Default::default()
+            }),
+        ),
+        // S6d：端口与 `berth open`。
+        (
+            "StatePatch.UpsertPane.ports",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        ports: vec![ListenPort {
+                            port: 5173,
+                            addr: s("127.0.0.1"),
+                            name: s("node"),
+                        }],
+                        ..pane_state()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
+        (
+            "Request.Open",
+            Frame::Request(Request {
+                req_id: 8,
+                req: Some(request::Req::Open(OpenRequest {
+                    pane: s("p1"),
+                    url: s("http://localhost:5173/"),
+                })),
+            }),
+        ),
+        (
+            "Response.Open",
+            Frame::Response(Response {
+                req_id: 8,
+                resp: Some(response::Resp::Open(OpenReply { delivered: true })),
             }),
         ),
         // S5d 计划 3：状态解释。
@@ -432,9 +468,10 @@ fn variant(f: &Frame) -> usize {
         Frame::CommandInfo(_) => 30,
         Frame::FindFetch(_) => 31,
         Frame::FindHits(_) => 32,
+        Frame::OpenUrl(_) => 33,
     }
 }
-const VARIANTS: usize = 33;
+const VARIANTS: usize = 34;
 
 fn command_mark() -> CommandMark {
     CommandMark {
@@ -790,6 +827,13 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     end_row: 121,
                     end_col: 2,
                 }],
+            }),
+        ),
+        (
+            "OpenUrl",
+            Frame::OpenUrl(OpenUrl {
+                pane: s("p1"),
+                url: s("http://localhost:5173/"),
             }),
         ),
         (

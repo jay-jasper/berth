@@ -20,6 +20,7 @@ fn rec(id: &str) -> PaneRec {
         now_in: String::new(),
         restorable: false,
         resume: String::new(),
+        ports: Vec::new(),
     }
 }
 

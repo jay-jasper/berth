@@ -1,0 +1,107 @@
+//! 端口（S6d 计划 1）：pane 里的程序开始监听，`PaneState.ports` 里就有它；关了就没了。
+
+mod common;
+
+use std::time::Duration;
+
+use berthd::client::Client;
+use common::*;
+use term_proto::frame_msg::Frame;
+use term_proto::msg::*;
+
+/// 监听 `port` 4 秒再关掉、之后进程还在（pane 不结束）。
+fn listener(port: u16) -> Option<Vec<String>> {
+    if cfg!(windows) {
+        let script = format!(
+            "$l=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,{port});\
+             $l.Start();'listening';Start-Sleep 4;$l.Stop();Start-Sleep 60"
+        );
+        return Some(vec![
+            "powershell".into(),
+            "-NoProfile".into(),
+            "-Command".into(),
+            script,
+        ]);
+    }
+    // 没有 python3 的机器跳过。
+    std::process::Command::new("python3")
+        .arg("-c")
+        .arg("pass")
+        .status()
+        .ok()
+        .filter(|s| s.success())?;
+    Some(sh(&format!(
+        "python3 -c \"import socket,time;s=socket.socket();s.bind(('127.0.0.1',{port}));\
+         s.listen();print('listening',flush=True);time.sleep(4);s.close();time.sleep(60)\""
+    )))
+}
+
+fn has(s: &Snapshot, id: &str, port: u16) -> bool {
+    s.panes
+        .iter()
+        .any(|p| p.id == id && p.ports.iter().any(|l| l.port == u32::from(port)))
+}
+
+#[test]
+fn a_listening_program_shows_up_and_goes_away() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let Some(argv) = listener(port) else {
+        eprintln!("no python3: skipped");
+        return;
+    };
+    let d = start_in_process("ports");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, argv);
+    wait_capture(&mut c, &id, "listening");
+    // 没有 shell 集成：按「一直在跑」每 10 秒扫一次。
+    c.wait(Duration::from_secs(30), |s| has(s, &id, port))
+        .unwrap_or_else(|e| panic!("port {port} never listed: {e:?}"));
+    let p = c
+        .snapshot()
+        .panes
+        .iter()
+        .find(|p| p.id == id)
+        .unwrap()
+        .ports[0]
+        .clone();
+    assert_eq!(p.addr, "127.0.0.1");
+    c.wait(Duration::from_secs(30), |s| !has(s, &id, port))
+        .unwrap_or_else(|e| panic!("port {port} still listed: {e:?}"));
+    d.finish();
+}
+
+fn open(c: &mut Client, url: &str) -> bool {
+    let req = request::Req::Open(OpenRequest {
+        pane: String::new(),
+        url: url.into(),
+    });
+    match c.request(req, Duration::from_secs(5)).unwrap() {
+        response::Resp::Open(r) => r.delivered,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn berth_open_goes_to_a_window_if_there_is_one() {
+    let d = start_in_process("open");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    // 只有命令行连着：没人能开，调用方自己处理。
+    assert!(!open(&mut c, "http://localhost:5173/"));
+    let (_, _writer, frames) = Client::connect(&d.paths, ClientKind::App).unwrap().split();
+    assert!(open(&mut c, "http://localhost:5173/"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let got = loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if let Frame::OpenUrl(o) = frames.recv_timeout(left).unwrap().unwrap() {
+            break o;
+        }
+    };
+    assert_eq!(got.url, "http://localhost:5173/");
+    // 带控制字符的不转。
+    assert!(!open(&mut c, "http://x/\u{7}"));
+    d.finish();
+}

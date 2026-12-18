@@ -224,6 +224,23 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                 unread: model.is_unread(window, &p.id),
                 selected: selected == Some(p.id.as_str()),
                 cards: feed_cards(model, &p.id),
+                ports: p
+                    .ports
+                    .iter()
+                    .map(|(port, addr, name)| {
+                        let who = if name.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} · ", clean(name))
+                        };
+                        let addr = if addr.contains(':') {
+                            format!("[{addr}]")
+                        } else {
+                            addr.clone()
+                        };
+                        (*port, format!("{who}{addr}:{port}"))
+                    })
+                    .collect(),
             }
         })
         .collect()
@@ -468,6 +485,29 @@ mod tests {
             rows: 24,
         });
         m
+    }
+
+    #[test]
+    fn ports_are_listed_under_their_pane() {
+        let mut p = pane("p1aaaaaaaa", "/bin/zsh", true, None, 1);
+        p.ports = vec![
+            term_proto::msg::ListenPort {
+                port: 5173,
+                addr: "127.0.0.1".into(),
+                name: "node\u{202e}".into(),
+            },
+            term_proto::msg::ListenPort {
+                port: 99_999,
+                addr: "::".into(),
+                name: String::new(),
+            },
+        ];
+        let r = rows(&model(vec![p]), 1);
+        // 进程名是外来的：控制字符去掉。超出范围的端口不显示。
+        assert_eq!(
+            r[0].ports,
+            vec![(5173, "node · 127.0.0.1:5173".to_string())]
+        );
     }
 
     #[test]

@@ -165,6 +165,8 @@ ImageData 8 len
 ImageFetch 1 len
 ImageFetch 2 varint
 ImageFetch 3 varint
+OpenUrl 1 len
+OpenUrl 2 len
 PaneActivity 1 len
 PaneActivity 2 varint
 PaneInput 1 len
@@ -212,6 +214,7 @@ Request 14 len
 Request 15 len
 Request 16 len
 Request 17 len
+Request 18 len
 Request.10 1 len
 Request.10 2 varint
 Request.11 1 len
@@ -303,6 +306,8 @@ Request.15 2 len
 Request.15 3 varint
 Request.16 1 len
 Request.17 1 len
+Request.18 1 len
+Request.18 2 len
 Response 1 varint
 Response 10 len
 Response 11 len
@@ -313,6 +318,7 @@ Response 15 len
 Response 16 len
 Response 17 len
 Response 18 len
+Response 19 len
 Response.11 1 varint
 Response.11 2 varint
 Response.11 3 len
@@ -445,6 +451,7 @@ Response.18 9 varint
 Response.18.8 1 len
 Response.18.8 2 len
 Response.18.8 3 varint
+Response.19 1 varint
 ScreenDelta 1 len
 ScreenDelta 10 len
 ScreenDelta 11 len
@@ -703,6 +710,7 @@ StatePatch.2.1 11 varint
 StatePatch.2.1 15 len
 StatePatch.2.1 16 varint
 StatePatch.2.1 17 len
+StatePatch.2.1 18 len
 StatePatch.2.1 2 len
 StatePatch.2.1 3 len
 StatePatch.2.1 4 varint
@@ -711,6 +719,9 @@ StatePatch.2.1 6 len
 StatePatch.2.1 7 varint
 StatePatch.2.1 8 varint
 StatePatch.2.1 9 varint
+StatePatch.2.1.18 1 varint
+StatePatch.2.1.18 2 len
+StatePatch.2.1.18 3 len
 StatePatch.2.10 1 len
 StatePatch.2.11 1 len
 StatePatch.2.11 10 len

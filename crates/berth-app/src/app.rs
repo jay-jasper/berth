@@ -527,6 +527,7 @@ impl App {
                     };
                     self.compose(window, fill);
                 }
+                Effect::OpenLink { window, url } => self.open_link(window, url, false),
                 Effect::SetClipboard {
                     window,
                     text,
@@ -876,17 +877,18 @@ impl App {
                     .is_some_and(|(shown, since)| *shown == uri && since.elapsed() >= LINK_SETTLE)
             };
             if seen {
-                self.open_link(w, uri);
+                self.open_link(w, uri, true);
             }
         }
         true
     }
 
     /// 用户点了一个链接。
-    fn open_link(&self, w: WindowId, uri: String) {
+    /// `clicked`：用户在画面上点的（地址被窗口截断时先问）；false = 程序要开的（`berth open`）。
+    fn open_link(&self, w: WindowId, uri: String, clicked: bool) {
         use berth_ui_model::links::{Verdict, judge};
         match judge(&uri) {
-            Verdict::Open if !self.model.borrow().link_is_readable(w) => self.ask(
+            Verdict::Open if clicked && !self.model.borrow().link_is_readable(w) => self.ask(
                 w,
                 Ask::Link {
                     uri,
@@ -993,6 +995,13 @@ impl App {
             }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Review(pane) => self.open_review(pane),
+            // 地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
+            SidebarAction::OpenPort(port) => {
+                let uri = format!("http://localhost:{port}/");
+                post_ui(Box::new(move || {
+                    with_app(|a| a.shell.with_canvas(slot(w), |c| c.open_url(&uri)));
+                }));
+            }
             SidebarAction::New => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {

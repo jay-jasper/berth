@@ -10,6 +10,7 @@ pub mod images;
 pub mod inbox;
 pub mod lock;
 pub mod pane;
+pub mod ports;
 pub mod procs;
 pub mod recover;
 pub mod repoconf;

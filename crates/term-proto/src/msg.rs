@@ -366,6 +366,22 @@ pub struct PaneState {
     /// 恢复时接着哪个 agent 的会话：`claude`、`codex`；空 = 只在原目录开 shell。
     #[prost(string, tag = "17")]
     pub resume: String,
+    /// pane 里的程序正在监听的 TCP 端口（S6d），按端口号排好。
+    #[prost(message, repeated, tag = "18")]
+    pub ports: Vec<ListenPort>,
+}
+
+/// 一个正在监听的 TCP 端口（S6d）。
+#[derive(Clone, PartialEq, Eq, prost::Message)]
+pub struct ListenPort {
+    #[prost(uint32, tag = "1")]
+    pub port: u32,
+    /// 监听的地址（`127.0.0.1`、`::`、`0.0.0.0`…）。
+    #[prost(string, tag = "2")]
+    pub addr: String,
+    /// 监听它的进程名。
+    #[prost(string, tag = "3")]
+    pub name: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -574,7 +590,7 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14, 15, 16, 17")]
+    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14, 15, 16, 17, 18")]
     pub req: Option<request::Req>,
 }
 
@@ -604,6 +620,9 @@ pub mod request {
         /// pane 的 agent 状态依据什么（S5d）。
         #[prost(message, tag = "17")]
         Explain(super::ExplainRequest),
+        /// 打开一个链接（`berth open`，S6d）。
+        #[prost(message, tag = "18")]
+        Open(super::OpenRequest),
     }
 }
 
@@ -611,7 +630,10 @@ pub mod request {
 pub struct Response {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "response::Resp", tags = "10, 11, 12, 13, 14, 15, 16, 17, 18")]
+    #[prost(
+        oneof = "response::Resp",
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
+    )]
     pub resp: Option<response::Resp>,
 }
 
@@ -636,6 +658,8 @@ pub mod response {
         Files(super::FilesReply),
         #[prost(message, tag = "18")]
         Explain(super::ExplainReply),
+        #[prost(message, tag = "19")]
+        Open(super::OpenReply),
     }
 }
 
@@ -669,6 +693,23 @@ pub struct FilesReply {
     /// 太多，只给了一部分。
     #[prost(bool, tag = "2")]
     pub truncated: bool,
+}
+
+/// `berth open <url>`（S6d）：交给窗口按链接的规矩打开。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct OpenRequest {
+    /// 从哪个 pane 里发的（`BERTH_PANE_ID`）；空 = 不在 pane 里。
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub url: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct OpenReply {
+    /// 交给了一个窗口。false = 没有窗口连着，调用方自己处理。
+    #[prost(bool, tag = "1")]
+    pub delivered: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -1648,6 +1689,16 @@ pub struct ClipboardWrite {
     /// 写主选区（只有 Linux 有；别的平台当普通剪贴板）。
     #[prost(bool, tag = "3")]
     pub primary: bool,
+}
+
+/// daemon → 窗口：pane 里的程序要打开一个链接（`berth open`，S6d）。窗口按链接的规矩判断（安全的才直接开）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct OpenUrl {
+    /// 从哪个 pane 里来的；空 = 不知道。
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub url: String,
 }
 
 /// 屏幕上的图片，按画的顺序（先画的在下面）。

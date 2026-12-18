@@ -12,10 +12,10 @@ use term_proto::msg::{
     AgentBlockedKind, AgentState, AnswerFeed, AttentionItem, ClipboardWrite, ClosePane,
     CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
-    NamedKey, NewPane, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus, RepoState,
-    Restore, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource, Subscribe,
-    TextData, TextFetch, ThemeColors, UndoClose, WorktreeState, command_envelope, delta_op,
-    pane_input, state_op,
+    NamedKey, NewPane, OpenUrl, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus,
+    RepoState, Restore, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource,
+    Subscribe, TextData, TextFetch, ThemeColors, UndoClose, WorktreeState, command_envelope,
+    delta_op, pane_input, state_op,
 };
 
 use crate::find::Find;
@@ -186,6 +186,8 @@ pub struct PaneView {
     pub restorable: bool,
     /// 恢复时接着哪个 agent 的会话；空 = 只开 shell。
     pub resume: String,
+    /// 里面的程序正在监听的端口（S6d）：(端口, 地址, 进程名)。
+    pub ports: Vec<(u16, String, String)>,
     created: u64,
 }
 
@@ -211,6 +213,11 @@ impl PaneView {
             cwd: p.cwd.clone(),
             restorable: p.restorable,
             resume: p.resume.clone(),
+            ports: p
+                .ports
+                .iter()
+                .filter_map(|l| Some((u16::try_from(l.port).ok()?, l.addr.clone(), l.name.clone())))
+                .collect(),
             created: p.created_unix_ms,
         }
     }
@@ -276,6 +283,8 @@ pub enum Event {
     },
     /// pane 里的程序要写系统剪贴板。
     ProgramClipboard(ClipboardWrite),
+    /// pane 里的程序要打开一个链接（`berth open`，S6d）。
+    OpenUrl(OpenUrl),
     /// `Effect::Toast` 的时间到了。
     ToastExpired {
         window: WindowId,
@@ -380,6 +389,11 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Send(Frame),
+    /// 程序要打开的链接（S6d）：在这个窗口里按链接的规矩判断、要问就问。
+    OpenLink {
+        window: WindowId,
+        url: String,
+    },
     RedrawCanvas(WindowId),
     RedrawSidebar,
     /// 把一段话放进 `target` 这个 agent pane 的 Compose 框（S6a），状态行写 `note`。
@@ -2084,6 +2098,19 @@ impl AppModel {
                 }
             }
             Event::ProgramClipboard(c) => self.on_program_clipboard(c, &mut fx),
+            Event::OpenUrl(o) => {
+                // 正显示这个 pane 的窗口，否则有焦点的，否则随便一个。
+                let window = self
+                    .windows
+                    .keys()
+                    .copied()
+                    .find(|w| self.selected(*w) == Some(o.pane.as_str()))
+                    .or(self.focused)
+                    .or_else(|| self.windows.keys().next().copied());
+                if let Some(window) = window {
+                    fx.push(Effect::OpenLink { window, url: o.url });
+                }
+            }
             Event::ToastExpired { window, id } => {
                 if let Some(win) = self.windows.get_mut(&window)
                     && win.toast.as_ref().is_some_and(|(i, _)| *i == id)
