@@ -51,6 +51,10 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
   - **落地（S5d 计划 2）**：`Cmd+Shift+E`（别的平台 `Ctrl+Shift+E`）打开，贴着窗口底边。`Cmd+回车` 发送、回车换行；草稿与最近 50 条发过的按 pane 记在
     窗口内存里；`@` 补全 pane 当前目录底下的文件，插入 `@路径`。agent 正在干活时照发（Claude Code 会排队，Codex 插进当前这一轮）；前台是 shell、没检测到
     agent、没开括号粘贴、agent 正等用户回答时不发，原因写在框里。粘贴、拖入图片还没有做。
+- **交给 agent（S6a）**：`Cmd+Shift+A`（别的平台 `Ctrl+Shift+A`）把当前这条命令（没跳过就是最近跑完的）的命令行、退出码、输出的最后 200 行（最多 16 KiB）
+  放进同一 worktree（没有 worktree 时同一目录）里最近看过的那个 agent 的 Compose 框，加在草稿后面，并切到那个 pane；不自动发。交出去之前把像密钥、
+  口令、私钥块的内容换成「«已隐去»」，状态行写明隐去了几处：这是减少意外，不是保证。
+- **顶上那条（S6a）**：翻看历史、画面第一行落在某条命令的输出里时，第一行写着那条命令（失败的带 `✕ 退出码`），点它跳回命令开头。
 - **Undo Close**：关闭 pane 后有一段时间可以撤销（[03](03-daemon.md) 第 4.2 节）。
 
 ## 3. Code Review 块

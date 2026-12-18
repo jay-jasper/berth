@@ -15,6 +15,12 @@ const MAX_QUERY: usize = 100;
 pub enum Input {
     /// 在这个 pane 上打开。
     Open(String),
+    /// 在这个 pane 上打开，把 `text` 加在草稿后面；状态行写 `note`（S6a）。
+    Prefill {
+        pane: String,
+        text: String,
+        note: String,
+    },
     Close,
     /// 框里的字或光标变了。`caret` 是 UTF-16 的位置（外壳报的就是它）。
     Typed {
@@ -205,6 +211,19 @@ impl Compose {
                 self.remount();
                 self.complete(&mut out);
                 out.push(Output::Redraw);
+            }
+            Input::Prefill { pane, text, note } => {
+                out = self.handle(Input::Open(pane));
+                if let Some(d) = self.draft() {
+                    let old = d.text.trim_end();
+                    let text = match old {
+                        "" => text,
+                        old => format!("{old}\n\n{text}"),
+                    };
+                    d.status = (note, false);
+                    let end = text.len();
+                    self.reset(text, end);
+                }
             }
             Input::Close => self.close(&mut out),
             Input::Typed { text, caret } => {
@@ -517,6 +536,27 @@ mod tests {
         c.handle(Input::Open("a".into()));
         let v = c.view().unwrap();
         assert_eq!((v.text.as_str(), v.status), ("one", ("不行".into(), true)));
+    }
+
+    #[test]
+    fn handed_off_text_joins_the_draft() {
+        let mut c = open("a");
+        typed(&mut c, "先看这个");
+        c.handle(Input::Close);
+        let fill = |c: &mut Compose, text: &str| {
+            c.handle(Input::Prefill {
+                pane: "a".into(),
+                text: text.into(),
+                note: "隐去了 1 处".into(),
+            })
+        };
+        assert!(fill(&mut c, "失败了\n").contains(&Output::Redraw));
+        let v = c.view().unwrap();
+        assert_eq!((v.text.as_str(), v.caret), ("先看这个\n\n失败了\n", 10));
+        assert_eq!(v.status, ("隐去了 1 处".into(), false));
+        c.handle(Input::Open("b".into()));
+        fill(&mut c, "x");
+        assert_eq!(c.pane(), Some("a"));
     }
 
     #[test]

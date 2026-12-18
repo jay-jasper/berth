@@ -66,6 +66,27 @@ const UNDO_KEYS: &str = if cfg!(target_os = "macos") {
     "Ctrl+Shift+Z"
 };
 
+/// 要来的一段文字拿去做什么（不写 = 复制选区）。
+#[derive(Debug)]
+enum Label {
+    /// 复制一条命令的输出：提示里怎么叫它。
+    Output(String),
+    /// 交给 agent。
+    HandOff(Box<HandOff>),
+}
+
+#[derive(Debug)]
+struct HandOff {
+    target: String,
+    /// 还有几个可以交的。
+    others: usize,
+    dir: String,
+    command: String,
+    exit: Option<i32>,
+    running: bool,
+    skipped: u64,
+}
+
 /// 提示里的命令最多写多少个字。
 const MAX_LABEL: usize = 30;
 
@@ -91,6 +112,10 @@ pub enum CommandKey {
     Next,
     /// 复制输出；再按一次复制命令本身。
     CopyOutput,
+    /// 交给同一个 worktree 里的 agent（S6a）。
+    HandOff,
+    /// 画面顶上那条（不是用户按的键）。
+    Sticky,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +180,8 @@ pub struct PaneView {
     pub worktree: String,
     /// 现在在哪个目录（shell 报的；空 = 没报过）。
     pub dir: String,
+    /// 新建时的目录。
+    pub cwd: String,
     created: u64,
 }
 
@@ -177,6 +204,7 @@ impl PaneView {
             status: p.status.as_ref().and_then(AgentView::from_status),
             worktree: p.worktree.clone(),
             dir: p.now_in.clone(),
+            cwd: p.cwd.clone(),
             created: p.created_unix_ms,
         }
     }
@@ -343,6 +371,13 @@ pub enum Effect {
     RedrawCanvas(WindowId),
     RedrawSidebar,
     /// 选区的文本写进系统剪贴板；`primary`：写进 Linux 的主选区。`truncated`：太长，只有开头。
+    /// 把一段话放进 `target` 这个 agent pane 的 Compose 框（S6a），状态行写 `note`。
+    HandOff {
+        window: WindowId,
+        target: String,
+        text: String,
+        note: String,
+    },
     SetClipboard {
         window: WindowId,
         text: String,
@@ -412,6 +447,10 @@ struct Window {
     current: Option<(u64, u64)>,
     /// 刚复制过输出的那条命令：(编号, 选中的那一段)。
     copied: Option<(u32, Span)>,
+    /// 画面顶上显示的那条命令：(提示符的行, 怎么写)。
+    sticky: Option<(u64, String)>,
+    /// 问顶上那条时画面又动了：答完再问一次。
+    sticky_again: bool,
     /// 正开着的查找：(第几次打开的, 状态)。
     find: Option<(u64, Find)>,
     /// 上次找的是什么。
@@ -456,11 +495,13 @@ pub struct AppModel {
     /// 窗口的主题色：订阅时告诉 daemon（程序查询颜色时答的就是它们）。
     theme: Option<ThemeColors>,
     /// 在路上的 `CommandFetch`：(哪个窗口, 哪个 pane, 按哪个 `epoch` 问的, 为了什么)。一次只有一个。
-    finding: Option<(WindowId, String, u64, CommandKey)>,
+    finding: VecDeque<(WindowId, String, u64, CommandKey)>,
+    /// 最近看过的 pane，最近的在最后（交给 agent 时挑哪个）。
+    recent: Vec<String>,
     /// 要复制的选区：(请求, 哪个窗口, 是不是主选区)。最前面的那个已经发出去了，答复到了才发下一个：
     /// 一条文本最多 8 MiB，按住 Cmd+C 一串发出去会把连接的队列撑满。
     /// 复制的是一条命令的输出时，最后是那条命令的叫法。
-    texts: VecDeque<(TextFetch, WindowId, bool, Option<String>)>,
+    texts: VecDeque<(TextFetch, WindowId, bool, Option<Label>)>,
     /// 选完就写主选区（Linux 的惯例）。
     primary: bool,
     /// 选完就复制到剪贴板（用户的设置）。
@@ -588,7 +629,8 @@ impl AppModel {
             focus_sent: None,
             focus_told: String::new(),
             theme: None,
-            finding: None,
+            finding: VecDeque::new(),
+            recent: Vec::new(),
             texts: VecDeque::new(),
             primary: false,
             copy_on_select: false,
@@ -635,6 +677,9 @@ impl AppModel {
         let (cols, rows) = win.visible(&grid);
         if win.behind {
             put_label(&mut grid, cols, rows - 1, true, NEW_OUTPUT);
+        }
+        if let (Some((_, text)), Some(_)) = (&win.sticky, win.top) {
+            put_label(&mut grid, cols, 0, false, text);
         }
         if let Some((_, text)) = &win.toast {
             put_label(&mut grid, cols, 0, true, text);
@@ -718,6 +763,7 @@ impl AppModel {
         if let Some(pane) = self.windows[&w].selected.clone() {
             self.fetch_history(&pane, fx);
         }
+        self.refresh_sticky(w, fx);
     }
 
     /// 回到底部（用户打了字、粘贴了、点了提示）。
@@ -923,6 +969,14 @@ impl AppModel {
         if matches!(what, Pointer::Press { .. }) && self.scrolled(w) && self.on_hint(w, &at) {
             return self.follow(w, fx);
         }
+        // 点顶上那条：跳到那条命令。
+        let sticky = self
+            .windows
+            .get(&w)
+            .and_then(|w| w.sticky.as_ref().map(|s| s.0));
+        if let (Pointer::Press { .. }, 0, Some(row)) = (what, y, sticky) {
+            return self.scroll(w, ScrollBy::To(row), fx);
+        }
         let Some((rows, epoch)) = self
             .mirror(w)
             .and_then(|m| Some((i32::from(m.grid()?.rows), m.history()?.epoch)))
@@ -1029,7 +1083,7 @@ impl AppModel {
         fetch: TextFetch,
         w: WindowId,
         primary: bool,
-        label: Option<String>,
+        label: Option<Label>,
         fx: &mut Vec<Effect>,
     ) {
         // 还在排队的同一种复制换成新的；发出去了的那个等它的答复。
@@ -1058,6 +1112,17 @@ impl AppModel {
         if let Some((next, ..)) = self.texts.front() {
             fx.push(Effect::Send(Frame::TextFetch(next.clone())));
         }
+        if let Some(Label::HandOff(h)) = label {
+            // 空的：请求在路上时行号作废了。
+            if asked.pane == t.pane && !t.text.is_empty() {
+                self.deliver_hand_off(window, *h, Some(&t.text), fx);
+            }
+            return;
+        }
+        let label = match label {
+            Some(Label::Output(l)) => Some(l),
+            _ => None,
+        };
         if let Some(label) = label.filter(|_| asked.pane == t.pane && !t.text.is_empty()) {
             if !t.truncated && t.text.ends_with('\n') {
                 t.text.pop();
@@ -1095,8 +1160,9 @@ impl AppModel {
     }
 
     fn find_command(&mut self, w: WindowId, key: CommandKey, fx: &mut Vec<Effect>) {
-        // 上一个还没答：这一下不算。
-        if self.conn != ConnState::Connected || self.finding.is_some() {
+        // 上一个还没答：这一下不算（画面顶上那条不是用户按的，不挡）。
+        let pressed = |f: &(WindowId, String, u64, CommandKey)| f.3 != CommandKey::Sticky;
+        if self.conn != ConnState::Connected || self.finding.iter().any(pressed) {
             return;
         }
         let Some((range, rows)) = self
@@ -1125,7 +1191,8 @@ impl AppModel {
                     .or(top.map(|top| top.wrapping_sub(1)))
                     .unwrap_or(range.end + rows),
             ),
-            CommandKey::CopyOutput => match self.current_row(w) {
+            CommandKey::Sticky => (CommandWhich::Above, top.unwrap_or(range.end) + 1),
+            CommandKey::CopyOutput | CommandKey::HandOff => match self.current_row(w) {
                 Some(row) => (CommandWhich::At, row),
                 None => (CommandWhich::Last, 0),
             },
@@ -1136,13 +1203,16 @@ impl AppModel {
             row,
             which: which as i32,
         })));
-        self.finding = Some((w, pane, range.epoch, key));
+        self.finding.push_back((w, pane, range.epoch, key));
     }
 
     fn on_command(&mut self, c: CommandInfo, fx: &mut Vec<Effect>) {
-        let Some((w, pane, asked, key)) = self.finding.take() else {
+        let Some((w, pane, asked, key)) = self.finding.pop_front() else {
             return;
         };
+        if key == CommandKey::Sticky {
+            return self.on_sticky(w, &pane, asked, c, fx);
+        }
         // 请求在路上时换了 pane、行号作废了：当作没按。
         let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
         if self.selected(w) != Some(pane.as_str())
@@ -1158,13 +1228,16 @@ impl AppModel {
                 CommandKey::Next if first => self.scroll(w, ScrollBy::Bottom, fx),
                 CommandKey::Next => self.toast(w, "下面没有命令了".into(), fx),
                 CommandKey::Previous if first => self.toast(w, "上面没有命令了".into(), fx),
-                CommandKey::CopyOutput if self.current_row(w).is_some() => {
+                CommandKey::CopyOutput | CommandKey::HandOff if self.current_row(w).is_some() => {
                     self.toast(w, "那条命令已经不在了".into(), fx);
                 }
                 _ => self.toast(w, "现在的画面没有命令标记".into(), fx),
             }
             return;
         };
+        if key == CommandKey::HandOff {
+            return self.hand_off(w, pane, c, fx);
+        }
         if key != CommandKey::CopyOutput {
             self.scroll(w, ScrollBy::To(c.row), fx);
             if let Some(win) = self.windows.get_mut(&w) {
@@ -1214,7 +1287,184 @@ impl AppModel {
             end_col: u32::from(span.end.1),
             block: false,
         };
-        self.ask_text(fetch, w, false, Some(label), fx);
+        self.ask_text(fetch, w, false, Some(Label::Output(label)), fx);
+    }
+
+    /// 画面顶上那条该不该换：跟着底部时不要；翻看时问 daemon 画面第一行在哪条命令里。一次只问一个。
+    fn refresh_sticky(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        if win.top.is_none() {
+            if win.sticky.take().is_some() {
+                fx.push(Effect::RedrawCanvas(w));
+            }
+            return;
+        }
+        let asking =
+            |f: &(WindowId, String, u64, CommandKey)| (f.0, f.3) == (w, CommandKey::Sticky);
+        if self.finding.iter().any(asking) {
+            win.sticky_again = true;
+            return;
+        }
+        win.sticky_again = false;
+        self.find_command(w, CommandKey::Sticky, fx);
+    }
+
+    fn on_sticky(
+        &mut self,
+        w: WindowId,
+        pane: &str,
+        asked: u64,
+        c: CommandInfo,
+        fx: &mut Vec<Effect>,
+    ) {
+        let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let fresh =
+            win.selected.as_deref() == Some(pane) && epoch == Some(c.epoch) && asked == c.epoch;
+        let sticky = c.mark.filter(|_| fresh).and_then(|mark| {
+            let top = win.top?;
+            // 提示符就在第一行（或下面）、输出在画面之前就结束了：不用提示。
+            let end = c.output.map(|o| o.end_row);
+            let inside = c.row < top && (mark.running || end.is_some_and(|e| e > top));
+            let failed = mark.exit.filter(|e| !matches!(e, 0 | 130 | 141));
+            let text = match c
+                .text
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                Some(t) => format!("$ {}", command_label(t)),
+                None => "$ （命令）".into(),
+            };
+            let text = match failed {
+                Some(code) => format!("✕ {code}  {text}"),
+                None => text,
+            };
+            inside.then_some((c.row, text))
+        });
+        if win.sticky != sticky {
+            win.sticky = sticky;
+            fx.push(Effect::RedrawCanvas(w));
+        }
+        if std::mem::take(&mut win.sticky_again) {
+            self.refresh_sticky(w, fx);
+        }
+    }
+
+    /// 交给哪个 agent：同一个 worktree（没有 worktree 时同一个目录）里活着的、检测到 agent 的 pane，最近看过的在前。
+    fn hand_off_targets(&self, from: &str) -> Vec<String> {
+        let Some(src) = self.pane(from) else {
+            return Vec::new();
+        };
+        let place = |p: &PaneView| match p.worktree.as_str() {
+            "" => match p.dir.as_str() {
+                "" => p.cwd.clone(),
+                d => d.to_string(),
+            },
+            w => format!("\0{w}"),
+        };
+        let here = place(src);
+        let mut out: Vec<&PaneView> = self
+            .panes
+            .iter()
+            .filter(|p| p.id != from && p.alive && !here.is_empty() && place(p) == here)
+            .filter(|p| {
+                p.status
+                    .as_ref()
+                    .is_some_and(|s| s.state != AgentState::None)
+            })
+            .collect();
+        let seen = |p: &&PaneView| self.recent.iter().position(|r| *r == p.id);
+        out.sort_by_key(|p| std::cmp::Reverse(seen(p)));
+        out.into_iter().map(|p| p.id.clone()).collect()
+    }
+
+    fn hand_off(&mut self, w: WindowId, pane: String, c: CommandInfo, fx: &mut Vec<Effect>) {
+        let targets = self.hand_off_targets(&pane);
+        let Some(target) = targets.first().cloned() else {
+            return self.toast(w, "这个 worktree 里没有 agent".into(), fx);
+        };
+        let mark = c.mark.unwrap_or_default();
+        let dir = self
+            .pane(&pane)
+            .map_or(String::new(), |p| match p.dir.as_str() {
+                "" => p.cwd.clone(),
+                d => d.to_string(),
+            });
+        let mut h = HandOff {
+            target,
+            others: targets.len() - 1,
+            dir,
+            command: c.text,
+            exit: mark.exit,
+            running: mark.running,
+            skipped: 0,
+        };
+        let Some(o) = c
+            .output
+            .filter(|o| (o.start_row, o.start_col) != (o.end_row, o.end_col))
+        else {
+            let known = c.output.is_some();
+            return self.deliver_hand_off(w, h, known.then_some(""), fx);
+        };
+        // 只取最后那一段：失败的原因多半在最后。
+        let from = o
+            .start_row
+            .max(o.end_row.saturating_sub(crate::handoff::MAX_LINES));
+        h.skipped = from - o.start_row;
+        let fetch = TextFetch {
+            pane,
+            epoch: c.epoch,
+            start_row: from,
+            start_col: if from == o.start_row { o.start_col } else { 0 },
+            end_row: o.end_row,
+            end_col: o.end_col,
+            block: false,
+        };
+        self.ask_text(fetch, w, false, Some(Label::HandOff(Box::new(h))), fx);
+    }
+
+    fn deliver_hand_off(
+        &mut self,
+        w: WindowId,
+        h: HandOff,
+        output: Option<&str>,
+        fx: &mut Vec<Effect>,
+    ) {
+        let (output, cut) = match output {
+            Some(o) => {
+                let (kept, cut) = crate::handoff::tail(o);
+                (Some(kept), cut as u64)
+            }
+            None => (None, 0),
+        };
+        let ran = crate::handoff::Ran {
+            dir: &h.dir,
+            command: &h.command,
+            exit: h.exit,
+            running: h.running,
+            output,
+            skipped: h.skipped + cut,
+        };
+        let (text, hidden) = crate::handoff::message(&ran);
+        let mut note = Vec::new();
+        if hidden > 0 {
+            note.push(format!("隐去了 {hidden} 处像密钥的内容"));
+        }
+        if h.others > 0 {
+            note.push(format!("同一个 worktree 里还有 {} 个 agent", h.others));
+        }
+        fx.push(Effect::HandOff {
+            window: w,
+            target: h.target,
+            text,
+            note: note.join("；"),
+        });
     }
 
     fn find_open(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
@@ -1495,6 +1745,15 @@ impl AppModel {
             }
             self.fetch_history(pane, fx);
         }
+        let watching: Vec<WindowId> = self
+            .windows
+            .iter()
+            .filter(|(_, w)| w.selected.as_deref() == Some(pane))
+            .map(|(id, _)| *id)
+            .collect();
+        for w in watching {
+            self.refresh_sticky(w, fx);
+        }
     }
 
     /// 窗口画默认前景、背景、光标用的颜色（`0xRRGGBB`）。之后的每次订阅都带上它。
@@ -1607,7 +1866,7 @@ impl AppModel {
             Event::Disconnected => {
                 self.conn = ConnState::Disconnected;
                 self.texts.clear();
-                self.finding = None;
+                self.finding.clear();
                 self.pending_close.clear();
                 self.pending_undo.clear();
                 for w in self.windows.values_mut() {
@@ -1658,6 +1917,8 @@ impl AppModel {
                         current: None,
                         copied: None,
                         find: None,
+                        sticky: None,
+                        sticky_again: false,
                         last_find: String::new(),
                     },
                 );
@@ -2546,6 +2807,10 @@ impl AppModel {
 
     /// 改变一个窗口显示的 pane；选中即把它的输出记为已看。
     fn set_selection(&mut self, w: WindowId, pane: Option<String>, fx: &mut Vec<Effect>) {
+        if let Some(id) = &pane {
+            self.recent.retain(|r| r != id);
+            self.recent.push(id.clone());
+        }
         let out_seq = pane
             .as_deref()
             .and_then(|id| self.pane(id))
@@ -2560,6 +2825,7 @@ impl AppModel {
             return;
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
+        win.sticky = None;
         (win.top, win.behind, win.selection) = (None, false, None);
         (win.current, win.copied) = (None, None);
         win.find = None;

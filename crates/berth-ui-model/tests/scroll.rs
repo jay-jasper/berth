@@ -1025,8 +1025,9 @@ impl Rig {
     /// 按一下，「daemon」当场答。返回写进剪贴板的。
     fn press(&mut self, key: CommandKey) -> Option<String> {
         let mut fx = self.handle(Event::Command { window: W, key });
-        if let Some(c) = self.answer_command() {
-            fx = c;
+        // 画面顶上那条的请求也在队里：都答完。
+        while let Some(c) = self.answer_command() {
+            fx.extend(c);
         }
         let direct = fx.into_iter().find_map(|e| match e {
             Effect::SetClipboard { text, .. } => Some(text),
@@ -1433,4 +1434,157 @@ fn a_stale_epoch_waits_for_the_next_frame() {
     r.frame();
     while r.answer_find() {}
     assert!(r.status().starts_with("第 1 处"), "{}", r.status());
+}
+
+// ---- 交给 agent、顶上那条（S6a） ----
+
+impl Rig {
+    /// 再加一个 pane（同一个 daemon）。
+    fn add(&mut self, p: PaneState) {
+        use term_proto::msg::{StateOp, StatePatch, state_op};
+        self.handle(Event::Patch(StatePatch {
+            epoch: 2,
+            ops: vec![StateOp {
+                op: Some(state_op::Op::UpsertPane(p)),
+            }],
+        }));
+    }
+
+    /// 按交给 agent 的键，「daemon」当场答。返回 (交给谁, 文字, 状态行)。
+    fn hand_off(&mut self) -> Option<(String, String, String)> {
+        let key = CommandKey::HandOff;
+        let mut fx = self.handle(Event::Command { window: W, key });
+        while let Some(more) = self.answer_command() {
+            fx.extend(more);
+        }
+        let is_text = |f: &Frame| matches!(f, Frame::TextFetch(_));
+        if let Some(i) = self.sent.iter().position(is_text) {
+            let Frame::TextFetch(f) = self.sent.remove(i) else {
+                unreachable!()
+            };
+            let data = selection_text(&f.pane, &self.term, &f);
+            fx.extend(self.handle(Event::SelectionText(data)));
+        }
+        fx.into_iter().find_map(|e| match e {
+            Effect::HandOff {
+                target, text, note, ..
+            } => Some((target, text, note)),
+            _ => None,
+        })
+    }
+}
+
+fn agent(id: &str, worktree: &str) -> PaneState {
+    use term_proto::msg::{AgentState, PaneStatus};
+    PaneState {
+        id: id.into(),
+        argv: vec!["claude".into()],
+        alive: true,
+        worktree: worktree.into(),
+        status: Some(PaneStatus {
+            state: AgentState::Idle as i32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_failed_command_goes_to_the_agent_in_the_same_worktree() {
+    let mut r = Rig::new(50, 6, 1 << 20);
+    let me = PaneState {
+        id: "p".into(),
+        argv: vec!["sh".into()],
+        alive: true,
+        worktree: "w1".into(),
+        now_in: "/src/app".into(),
+        ..Default::default()
+    };
+    r.add(me);
+    r.write(&(shell_run("make test", &numbered(0..300), 2) + PROMPT));
+    assert_eq!(r.hand_off(), None);
+    assert!(r.says("这个 worktree 里没有 agent"));
+    r.add(agent("elsewhere", "w2"));
+    r.add(agent("a1", "w1"));
+    r.add(agent("a2", "w1"));
+    // 最近看过的那个在前。
+    r.handle(Event::Select {
+        window: W,
+        pane: "a2".into(),
+    });
+    r.handle(Event::Select {
+        window: W,
+        pane: "p".into(),
+    });
+    // 回来时重新订阅：「daemon」给一份新快照。
+    r.sub = Subscription::new();
+    r.frame();
+    r.settle();
+    let (to, text, note) = r.hand_off().unwrap();
+    assert_eq!(to, "a2");
+    assert!(
+        text.starts_with(
+            "我在 /src/app 跑了 `make test`，退出码 2。输出的最后 200 行（前面还有 100 行没带上）："
+        ),
+        "{text}"
+    );
+    assert!(text.contains("line 299\n```"), "{text}");
+    assert!(!text.contains("line 99\n"));
+    assert_eq!(note, "同一个 worktree 里还有 1 个 agent");
+    // 没有输出的、跳到的那条。
+    r.write(&(shell_run("true", "", 0) + PROMPT));
+    r.press(CommandKey::Previous);
+    let (_, text, _) = r.hand_off().unwrap();
+    assert!(text.contains("`true`，退出码 0，没有输出"), "{text}");
+}
+
+#[test]
+fn the_command_being_read_stays_on_top() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&(shell_run("make test", &numbered(0..30), 2) + &shell_run("ls", "a\r\n", 0) + PROMPT));
+    assert!(!r.lines()[0].contains("make test"));
+    // 翻到「make test」的输出中间。
+    r.scroll(ScrollBy::To(10));
+    while r.answer_command().is_some() {}
+    r.settle();
+    assert!(
+        r.lines()[0].starts_with("✕ 2  $ make test"),
+        "{:?}",
+        r.lines()
+    );
+    // 提示符就在第一行：不用提示。
+    r.scroll(ScrollBy::To(0));
+    while r.answer_command().is_some() {}
+    assert!(r.lines()[0].starts_with("$ make test"), "{:?}", r.lines());
+    assert!(!r.lines()[0].starts_with("✕"));
+    // 点它跳到那条命令。
+    r.scroll(ScrollBy::To(12));
+    while r.answer_command().is_some() {}
+    r.handle(Event::Pointer {
+        window: W,
+        what: Pointer::Press {
+            clicks: 1,
+            block: false,
+        },
+        y: 0,
+        cell: 3,
+        edge: 3,
+    });
+    r.settle();
+    while r.answer_command().is_some() {}
+    assert!(r.lines()[0].starts_with("$ make test"), "{:?}", r.lines());
+    // 回到底部就没有了；一次只问一个。
+    for top in 2..20 {
+        r.scroll(ScrollBy::To(top));
+    }
+    let asked = r
+        .sent
+        .iter()
+        .filter(|f| matches!(f, Frame::CommandFetch(_)))
+        .count();
+    assert_eq!(asked, 1);
+    while r.answer_command().is_some() {}
+    r.scroll(ScrollBy::Bottom);
+    while r.answer_command().is_some() {}
+    assert!(!r.lines()[0].starts_with("✕"));
 }
