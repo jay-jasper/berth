@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use berth_app::conn::{ConnMsg, Link, spawn_connect, spawn_connect_command};
+use berth_app::conn::{ConnMsg, Link, spawn_connect};
 use berth_client::client::Client;
 use berth_client::paths::Paths;
 use berth_ui_model::model::{Event, ScreenFrameIn};
@@ -196,7 +196,7 @@ fn transport_failures_say_whether_to_retry() {
     let run = |script: &str| {
         let (tx, rx) = channel();
         let argv = vec!["/bin/sh".to_string(), "-c".into(), script.into()];
-        spawn_connect_command(1, argv, None, move |_, m| {
+        berth_app::conn::spawn_connect_command(1, argv, None, move |_, m| {
             let _ = tx.send(m);
         });
         match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
