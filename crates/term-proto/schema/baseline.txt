@@ -121,6 +121,7 @@ HelloAck 2 varint
 HelloAck 3 len
 HelloAck 4 varint
 HelloAck 5 len
+HelloAck 6 len
 HistoryFetch 1 len
 HistoryFetch 2 varint
 HistoryFetch 3 varint

@@ -14,6 +14,7 @@ use term_proto::msg::*;
 
 use crate::ids::new_instance_id;
 use crate::paths::Paths;
+use crate::pipe::Pipe;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -31,6 +32,9 @@ pub enum ClientError {
     Unexpected(String),
     #[error("timed out")]
     Timeout,
+    /// 传输命令（`ssh …`）没连上就退出了：它在 stderr 上说的话（S6e）。
+    #[error("{0}")]
+    Transport(String),
 }
 
 pub fn connect_stream(socket: &str) -> std::io::Result<Stream> {
@@ -54,8 +58,8 @@ fn rejected(r: Rejected) -> ClientError {
     }
 }
 
-/// `&Stream` 同时实现 Read 与 Write：读线程与调用方共享同一个连接。
-struct Shared(Arc<Stream>);
+/// `&Pipe` 同时实现 Read 与 Write：读线程与调用方共享同一个连接。
+struct Shared(Arc<Pipe>);
 
 impl std::io::Read for Shared {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -66,7 +70,7 @@ impl std::io::Read for Shared {
 /// 阻塞客户端。帧由一个后台线程读进通道：等待用通道的超时实现，不依赖 socket 的读超时
 /// （Windows 命名管道不支持 `set_recv_timeout`）。丢弃时发 `Bye`，daemon 随即关闭连接，读线程结束。
 pub struct Client {
-    stream: Arc<Stream>,
+    stream: Arc<Pipe>,
     frames: Receiver<Result<Frame, ClientError>>,
     snapshot: Snapshot,
     next_id: u64,
@@ -74,6 +78,8 @@ pub struct Client {
     handed_off: bool,
     /// 收到但还没被 `next_screen` 取走的屏幕帧与 `PaneActivity`（别的读帧路径遇到也放进来）。
     screen: VecDeque<ScreenFrame>,
+    /// daemon 握手时说的要告诉用户的事（S6e）。
+    warnings: Vec<String>,
 }
 
 /// 屏幕订阅的帧与 pane 的输出计数（S1b）。
@@ -104,7 +110,7 @@ pub enum AttachEvent {
 /// attach 端的写入句柄：与会话共享同一个连接，可交给另一个线程。
 #[derive(Clone)]
 pub struct AttachWriter {
-    stream: Arc<Stream>,
+    stream: Arc<Pipe>,
     pane: String,
     /// 输入线程与主线程都会写：一帧要整块写完，不能交错。
     lock: Arc<std::sync::Mutex<()>>,
@@ -210,7 +216,7 @@ impl AttachSession {
     }
 }
 
-fn spawn_reader(stream: Arc<Stream>) -> Receiver<Result<Frame, ClientError>> {
+fn spawn_reader(stream: Arc<Pipe>) -> Receiver<Result<Frame, ClientError>> {
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let mut frames = FrameStream::new(Shared(stream));
@@ -291,13 +297,65 @@ impl Client {
         Client::handshake(paths, kind, Some(base))
     }
 
+    /// 经一个传输命令连（S6e：`ssh host berth daemon proxy --stdio`）：它的 stdin/stdout 就是帧通道。
+    /// `cmd` 的标准输入输出由这里设成管道。`base`：上次的快照（断线后追平）。
+    pub fn connect_command(
+        mut cmd: std::process::Command,
+        kind: ClientKind,
+        base: Option<Snapshot>,
+    ) -> Result<Client, ClientError> {
+        use std::process::Stdio;
+        let child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(ClientError::Connect)?;
+        let pipe = Arc::new(Pipe::child(child).map_err(ClientError::Connect)?);
+        Client::handshake_on(pipe.clone(), kind, base).map_err(|e| {
+            // 握手没走完：多半是传输命令自己出了错（认证失败、远端没有 berth），它的话比「连接关闭」有用。
+            let said = || {
+                // stderr 由另一个线程读：给它一点时间读完。
+                std::thread::sleep(Duration::from_millis(100));
+                pipe.stderr_tail()
+            };
+            match e {
+                ClientError::Closed | ClientError::Frame(_) => match said() {
+                    s if s.is_empty() => e,
+                    s => ClientError::Transport(s),
+                },
+                e => e,
+            }
+        })
+    }
+
+    /// daemon 握手时说的要告诉用户的事（远端没开 linger）。
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// 传输子进程的 pid（本机连接为 None）。
+    pub fn transport_pid(&self) -> Option<u32> {
+        self.stream.transport_pid()
+    }
+
     fn handshake(
         paths: &Paths,
         kind: ClientKind,
         base: Option<Snapshot>,
     ) -> Result<Client, ClientError> {
         let socket = paths.daemon_socket().map_err(ClientError::Connect)?;
-        let stream = Arc::new(connect_stream(&socket).map_err(ClientError::Connect)?);
+        let stream = Arc::new(Pipe::Local(
+            connect_stream(&socket).map_err(ClientError::Connect)?,
+        ));
+        Client::handshake_on(stream, kind, base)
+    }
+
+    fn handshake_on(
+        stream: Arc<Pipe>,
+        kind: ClientKind,
+        base: Option<Snapshot>,
+    ) -> Result<Client, ClientError> {
         write_frame(
             &mut &*stream,
             &Frame::Hello(Hello {
@@ -339,6 +397,7 @@ impl Client {
             next_id: 1,
             handed_off: false,
             screen: VecDeque::new(),
+            warnings: ack.warnings.clone(),
         };
         while client.snapshot.epoch < ack.epoch {
             client.next()?;
@@ -590,7 +649,7 @@ impl Client {
 /// `Client::split` 交出的写端：可克隆、可跨线程；一帧在锁内整块写完。
 #[derive(Clone)]
 pub struct ClientWriter {
-    stream: Arc<Stream>,
+    stream: Arc<Pipe>,
     lock: Arc<std::sync::Mutex<()>>,
     _bye: Arc<ByeOnDrop>,
 }
@@ -604,7 +663,7 @@ impl ClientWriter {
 }
 
 /// 最后一个写端被丢弃时告诉 daemon 正常断开。
-struct ByeOnDrop(Arc<Stream>);
+struct ByeOnDrop(Arc<Pipe>);
 
 impl Drop for ByeOnDrop {
     fn drop(&mut self) {

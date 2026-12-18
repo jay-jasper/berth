@@ -6,3 +6,4 @@ pub mod config;
 pub mod ids;
 pub mod launch;
 pub mod paths;
+pub mod pipe;

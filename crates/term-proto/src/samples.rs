@@ -100,6 +100,19 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 daemon_version: s("0.1.0"),
                 proto_minor: 3,
                 rejected: s("too old"),
+                // S6e 新增；v1 样本为空。
+                warnings: Vec::new(),
+            }),
+        ),
+        (
+            "HelloAck.warnings",
+            Frame::HelloAck(HelloAck {
+                instance: s("inst"),
+                epoch: 6,
+                daemon_version: s("0.1.0"),
+                proto_minor: 3,
+                rejected: String::new(),
+                warnings: vec![s("linger")],
             }),
         ),
         // S6c：重启后恢复。

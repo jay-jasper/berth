@@ -429,6 +429,8 @@ pub(crate) struct Daemon {
     pub(crate) auto_resume: std::collections::BTreeSet<String>,
     pub(crate) port_scan: PortScan,
     pub(crate) prs: crate::prs::PrPoll,
+    /// 握手时告诉每个客户端的事（S6e：没开 linger）。
+    pub(crate) warnings: Vec<String>,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -1463,6 +1465,7 @@ impl Daemon {
             daemon_version: env!("CARGO_PKG_VERSION").to_string(),
             proto_minor: PROTO_MINOR,
             rejected: String::new(),
+            warnings: self.warnings.clone(),
         }));
         match self.state.catch_up(hello.resume.as_ref()) {
             CatchUp::Snapshot(mut s) => {

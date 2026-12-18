@@ -111,8 +111,58 @@ fn lock_is_free(paths: &Paths) -> bool {
     f.try_lock().is_ok()
 }
 
+/// `berth daemon proxy --stdio`（S6e）：stdin/stdout 与本机 daemon 的 socket 之间原样搬字节，不解析帧。
+/// 任何一边关了就退出（SSH 断了，proxy 跟着走；daemon 与 pane 照常跑）。
+fn proxy(paths: &Paths) -> Result<(), Fail> {
+    use std::io::{Read, Write};
+    // 确保 daemon 在跑（这条连接马上就放掉）。
+    drop(connect(paths)?);
+    let socket = paths
+        .daemon_socket()
+        .map_err(|e| Fail::new(format!("socket：{e}")))?;
+    let stream = std::sync::Arc::new(
+        berth_client::client::connect_stream(&socket)
+            .map_err(|e| Fail::new(format!("连不上 berthd：{e}")))?,
+    );
+    let up = stream.clone();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if (&*up).write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        // 客户端那头走了：整个 proxy 结束（daemon 看到连接断开）。
+        std::process::exit(0);
+    });
+    let mut stdout = std::io::stdout().lock();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match (&*stream).read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if stdout
+                    .write_all(&buf[..n])
+                    .and_then(|()| stdout.flush())
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+    std::process::exit(0);
+}
+
 fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
     match action {
+        DaemonCmd::Proxy { .. } => proxy(paths),
         DaemonCmd::Start => {
             if Client::connect(paths, ClientKind::Cli).is_ok() {
                 println!("berthd 已在运行");
