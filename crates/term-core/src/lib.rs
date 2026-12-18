@@ -17,6 +17,7 @@ mod osc;
 pub mod palette;
 pub mod parser;
 mod rect;
+mod reflow;
 mod reports;
 mod screen;
 pub mod selection;

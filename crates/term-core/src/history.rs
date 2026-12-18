@@ -111,6 +111,19 @@ struct Chunk {
     pens: Vec<Pen>,
 }
 
+/// 画笔在这一块里的编号：最近用过的就复用，没有就加一支。
+fn intern(pens: &mut Vec<Pen>, pen: Pen) -> u16 {
+    let recent = pens.len().saturating_sub(PEN_WINDOW);
+    let n = match pens[recent..].iter().rposition(|p| *p == pen) {
+        Some(i) => recent + i,
+        None => {
+            pens.push(pen);
+            pens.len() - 1
+        }
+    };
+    n as u16
+}
+
 /// 找重复的画笔时往回看几支：日志之类的输出来回用的就是那么几支。
 const PEN_WINDOW: usize = 16;
 
@@ -149,27 +162,68 @@ impl Chunk {
         let (text, lens) = (self.text.len(), self.lens.len());
         let (runs, pens) = (&mut self.runs, &mut self.pens);
         row.encode(&mut self.text, &mut self.lens, |x, pen| {
-            let recent = pens.len().saturating_sub(PEN_WINDOW);
-            let n = match pens[recent..].iter().rposition(|p| *p == pen) {
-                Some(i) => recent + i,
-                None => {
-                    pens.push(pen);
-                    pens.len() - 1
-                }
-            };
-            runs.push((x, n as u16));
+            runs.push((x, intern(pens, pen)));
         });
-        // 每格正好一个字节：长度表是多余的。（宽字符的头至少两个字节，不会凑巧相等又混着别的长度：
-        // 那样的行一定有 0 或大于 1 的长度。）
-        if self.text.len() - text == row.len() && self.lens[lens..].iter().all(|n| *n == 1) {
-            self.lens.truncate(lens);
+        self.finish_row(text, lens, row.len(), meta);
+    }
+
+    /// 同 `push`，从展开的格子写（重排用：不必先放进一个网格）。
+    fn push_cells(&mut self, cells: &[FullCell], meta: RowMeta) {
+        let used = cells
+            .iter()
+            .rposition(|c| *c != FullCell::BLANK)
+            .map_or(0, |i| i + 1);
+        let (text, lens) = (self.text.len(), self.lens.len());
+        let mut last = Pen::DEFAULT;
+        for (x, cell) in cells[..used].iter().enumerate() {
+            if cell.pen != last {
+                last = cell.pen;
+                let n = intern(&mut self.pens, cell.pen);
+                self.runs.push((x as u16, n));
+            }
+            let s = cell.text.as_str();
+            self.text.push_str(s);
+            self.lens.push(s.len() as u8);
+        }
+        self.finish_row(text, lens, used, meta);
+    }
+
+    /// 把 `src` 的第 `i` 行原样搬过来（重排时用：不展开、不重新编码）。
+    fn copy_row(&mut self, src: &Chunk, i: usize) {
+        let (from, to) = (src.before(i), src.rows[i]);
+        self.text
+            .push_str(&src.text[from.text as usize..to.text as usize]);
+        self.lens
+            .extend_from_slice(&src.lens[from.lens as usize..to.lens as usize]);
+        for (x, n) in &src.runs[from.runs as usize..to.runs as usize] {
+            let pen = src.pens[usize::from(*n)];
+            let n = intern(&mut self.pens, pen);
+            self.runs.push((*x, n));
         }
         self.rows.push(Entry {
             text: self.text.len() as u32,
             lens: self.lens.len() as u32,
             runs: self.runs.len() as u32,
             pens: self.pens.len() as u32,
-            used: row.len() as u16,
+            used: to.used,
+            meta: to.meta,
+        });
+    }
+
+    /// 记下刚写完的一行。
+    fn finish_row(&mut self, text: usize, lens: usize, used: usize, meta: RowMeta) {
+        // 每格正好一个字节：长度表是多余的。（宽字符的头至少两个字节，不会凑巧相等又混着别的长度：
+        // 那样的行一定有 0 或大于 1 的长度。）
+        if self.text.len() - text == used && self.lens[lens..].iter().all(|n| *n == 1) {
+            self.lens.truncate(lens);
+        }
+        let row_len = used;
+        self.rows.push(Entry {
+            text: self.text.len() as u32,
+            lens: self.lens.len() as u32,
+            runs: self.runs.len() as u32,
+            pens: self.pens.len() as u32,
+            used: row_len as u16,
             meta,
         });
     }
@@ -186,6 +240,37 @@ impl Chunk {
         self.lens.truncate(end.lens as usize);
         self.runs.truncate(end.runs as usize);
         self.pens.truncate(end.pens as usize);
+    }
+
+    /// 第 `i` 行存着的各格，一格一格地给（不分配：重排时一行一行读整个历史）。
+    fn cells(&self, i: usize) -> impl Iterator<Item = FullCell> + '_ {
+        let (from, to) = (self.before(i), self.rows[i]);
+        let mut text = &self.text[from.text as usize..to.text as usize];
+        let lens = &self.lens[from.lens as usize..to.lens as usize];
+        let mut runs = self.runs[from.runs as usize..to.runs as usize]
+            .iter()
+            .peekable();
+        let len_at = move |x: usize| usize::from(lens.get(x).copied().unwrap_or(1));
+        let used = usize::from(to.used);
+        let mut pen = Pen::DEFAULT;
+        (0..used).map(move |x| {
+            while let Some((_, n)) = runs.next_if(|(start, _)| usize::from(*start) <= x) {
+                pen = self.pens[usize::from(*n)];
+            }
+            let (s, rest) = text.split_at(len_at(x));
+            text = rest;
+            FullCell {
+                text: CellText::from_str(s),
+                pen,
+                width: if s.is_empty() {
+                    CellWidth::WideTail
+                } else if x + 1 < used && len_at(x + 1) == 0 {
+                    CellWidth::WideHead
+                } else {
+                    CellWidth::Narrow
+                },
+            }
+        })
     }
 
     /// 把第 `i` 行展开成 `cols` 格宽：短了补空白，长了截断（切到宽字符中间的整个去掉）。
@@ -229,6 +314,15 @@ impl Chunk {
     }
 }
 
+/// 正在拼的一行：拼到第几格了、现在的画笔、这一行的文字与长度表从哪里开始。
+#[derive(Clone, Copy, Debug)]
+struct Build {
+    x: u16,
+    pen: Pen,
+    text: usize,
+    lens: usize,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct History {
     /// 最旧的在前；最后一块还在往里加。没有空的块。
@@ -239,6 +333,8 @@ pub(crate) struct History {
     /// 一块都没有时，下一行是第几行。
     next: usize,
     epoch: u64,
+    /// 正在拼的一行（重排的快路）。
+    build: Option<Build>,
 }
 
 impl History {
@@ -249,6 +345,7 @@ impl History {
             limit,
             next: 0,
             epoch: 0,
+            build: None,
         }
     }
 
@@ -291,6 +388,19 @@ impl History {
             .map_or(self.next, |c| c.first + c.rows.len())
     }
 
+    /// 一个空的历史，行号从这一份的第一行接着编、`epoch` 加一（重排用：内容换了，旧行号作废）。
+    pub fn renumbered(&self) -> History {
+        let range = self.range();
+        History {
+            chunks: VecDeque::new(),
+            closed: 0,
+            limit: self.limit,
+            next: range.first as usize,
+            epoch: self.epoch + 1,
+            build: None,
+        }
+    }
+
     /// 全丢掉。行号接着往下数，不归零。
     pub fn clear(&mut self) {
         self.next = self.end();
@@ -301,8 +411,169 @@ impl History {
 
     /// 一行滚出了屏幕。放不下就从最旧的一端整块丢；一行自己就比上限大的不留。
     pub fn push(&mut self, row: Row<'_>, meta: RowMeta) {
-        if self.limit == 0 {
+        if let Some(chunk) = self.open_chunk() {
+            chunk.push(row, meta);
+            self.trim();
+        }
+    }
+
+    /// 同 `push`，从展开的格子写（重排用）。
+    pub(crate) fn push_cells(&mut self, cells: &[FullCell], meta: RowMeta) {
+        if let Some(chunk) = self.open_chunk() {
+            chunk.push_cells(cells, meta);
+            self.trim();
+        }
+    }
+
+    /// 把 `src` 的第 `index` 行原样搬过来（重排用）。
+    pub(crate) fn copy_row_from(&mut self, src: &History, index: usize) {
+        let Some((chunk, i)) = src.locate(index) else {
             return;
+        };
+        if let Some(dst) = self.open_chunk() {
+            dst.copy_row(chunk, i);
+            self.trim();
+        }
+    }
+
+    /// 第 `index` 行在哪一块的第几行。
+    fn locate(&self, index: usize) -> Option<(&Chunk, usize)> {
+        let at = self.chunks.front()?.first + index;
+        let i = self.chunks.partition_point(|c| c.first <= at) - 1;
+        let chunk = &self.chunks[i];
+        let row = at - chunk.first;
+        (row < chunk.rows.len()).then_some((chunk, row))
+    }
+
+    /// 第 `index` 行存着的各格（行尾的空白没存）与它的标记，一格一格地给。
+    pub(crate) fn row_cells(
+        &self,
+        index: usize,
+    ) -> Option<(impl Iterator<Item = FullCell> + '_, RowMeta)> {
+        let (chunk, i) = self.locate(index)?;
+        Some((chunk.cells(i), chunk.rows[i].meta))
+    }
+
+    /// 第 `index` 行第 `x` 格的画笔。
+    pub(crate) fn pen_at(&self, index: usize, x: u16) -> Pen {
+        let Some((chunk, i)) = self.locate(index) else {
+            return Pen::DEFAULT;
+        };
+        let (from, to) = (chunk.before(i), chunk.rows[i]);
+        chunk.runs[from.runs as usize..to.runs as usize]
+            .iter()
+            .take_while(|(rx, _)| *rx <= x)
+            .last()
+            .map_or(Pen::DEFAULT, |(_, n)| chunk.pens[usize::from(*n)])
+    }
+
+    /// 开始拼一行（重排的快路：`append_cells`、`append_spaces`，最后 `finish_row`）。
+    pub(crate) fn begin_row(&mut self) {
+        if let Some(dst) = self.open_chunk() {
+            let (text, lens) = (dst.text.len(), dst.lens.len());
+            self.build = Some(Build {
+                x: 0,
+                pen: Pen::DEFAULT,
+                text,
+                lens,
+            });
+        }
+    }
+
+    /// 把 `src` 第 `index` 行的第 `from..to` 格接到正在拼的行后面（按字节搬，不展开）。
+    /// 调用的一方保证不切开宽字符。
+    pub(crate) fn append_cells(&mut self, src: &History, index: usize, from: u16, to: u16) {
+        let (Some(mut b), Some((chunk, i))) = (self.build, src.locate(index)) else {
+            return;
+        };
+        let Some(dst) = self.chunks.back_mut() else {
+            return;
+        };
+        let (start, end) = (chunk.before(i), chunk.rows[i]);
+        let runs = &chunk.runs[start.runs as usize..end.runs as usize];
+        // `from` 那一格的画笔，与这一段里换画笔的地方。
+        let at_from = runs
+            .iter()
+            .take_while(|(rx, _)| *rx <= from)
+            .last()
+            .map_or(Pen::DEFAULT, |(_, n)| chunk.pens[usize::from(*n)]);
+        let changes = std::iter::once((from, at_from)).chain(
+            runs.iter()
+                .filter(|(rx, _)| *rx > from && *rx < to)
+                .map(|(rx, n)| (*rx, chunk.pens[usize::from(*n)])),
+        );
+        for (rx, p) in changes {
+            if p != b.pen {
+                b.pen = p;
+                let n = intern(&mut dst.pens, p);
+                dst.runs.push((b.x + (rx - from), n));
+            }
+        }
+        let text = &chunk.text[start.text as usize..end.text as usize];
+        let lens = &chunk.lens[start.lens as usize..end.lens as usize];
+        let (from, to) = (usize::from(from), usize::from(to));
+        let (a, z) = match lens.is_empty() {
+            // 每格一个字节。
+            true => {
+                dst.lens.extend(std::iter::repeat_n(1, to - from));
+                (from, to)
+            }
+            false => {
+                dst.lens.extend_from_slice(&lens[from..to]);
+                let a: usize = lens[..from].iter().map(|n| usize::from(*n)).sum();
+                let n: usize = lens[from..to].iter().map(|n| usize::from(*n)).sum();
+                (a, a + n)
+            }
+        };
+        dst.text.push_str(&text[a..z]);
+        b.x += (to - from) as u16;
+        self.build = Some(b);
+    }
+
+    /// 正在拼的行后面接 `n` 个用 `pen` 的空格。
+    pub(crate) fn append_spaces(&mut self, n: u16, pen: Pen) {
+        let (Some(mut b), Some(dst)) = (self.build, self.chunks.back_mut()) else {
+            return;
+        };
+        if n == 0 {
+            return;
+        }
+        if pen != b.pen {
+            let k = intern(&mut dst.pens, pen);
+            dst.runs.push((b.x, k));
+            b.pen = pen;
+        }
+        dst.text.extend(std::iter::repeat_n(' ', usize::from(n)));
+        dst.lens.extend(std::iter::repeat_n(1, usize::from(n)));
+        b.x += n;
+        self.build = Some(b);
+    }
+
+    /// 拼到第几格了。
+    pub(crate) fn built(&self) -> u16 {
+        self.build.map_or(0, |b| b.x)
+    }
+
+    /// 拼完一行。
+    pub(crate) fn finish_row(&mut self, meta: RowMeta) {
+        let (Some(b), Some(dst)) = (self.build.take(), self.chunks.back_mut()) else {
+            return;
+        };
+        dst.finish_row(b.text, b.lens, usize::from(b.x), meta);
+        self.trim();
+    }
+
+    /// 第 `index` 行存了几格、标记（不展开）。
+    pub(crate) fn shape(&self, index: usize) -> Option<(u16, RowMeta)> {
+        let (chunk, i) = self.locate(index)?;
+        let e = chunk.rows[i];
+        Some((e.used, e.meta))
+    }
+
+    /// 要写的那一块（满了就开新的）；不留历史时是 None。
+    fn open_chunk(&mut self) -> Option<&mut Chunk> {
+        if self.limit == 0 {
+            return None;
         }
         let target = CHUNK_BYTES.min(self.limit / 8);
         if self.chunks.back().is_none_or(|c| c.full(target)) {
@@ -316,9 +587,11 @@ impl History {
                 ..Chunk::default()
             });
         }
-        if let Some(last) = self.chunks.back_mut() {
-            last.push(row, meta);
-        }
+        self.chunks.back_mut()
+    }
+
+    /// 超了上限：从最旧的一端整块丢。
+    fn trim(&mut self) {
         while self.bytes() > self.limit {
             if self.chunks.len() == 1 {
                 // 只剩正在写的这一块还超：缓冲翻倍时多要了，或者这一行自己比上限还大（上限很小时才会，

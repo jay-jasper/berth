@@ -560,9 +560,16 @@ impl Screen {
         // 左右边距回到整行（模式留着；程序收到 SIGWINCH 会重新设）。
         self.left = 0;
         self.right = cols - 1;
+        // 宽度变了：主屏与历史重排（S6b），行数也一起定下来。备用屏不重排：程序自己会重画。
+        let reflowed = cols != old_cols;
+        if reflowed {
+            self.reflow_main(cols, rows);
+            if self.alt {
+                self.graphics.shifted(true, 0, false, 0, rows);
+            }
         // 主屏的行数变化：变矮让出顶上的行（进滚动历史），变高从历史取回。
         // 主屏的「光标行」：在主屏时就是光标；在备用屏时是 `?1049h` 存下的那个位置。
-        if self.alt {
+        } else if self.alt {
             let shift = fit_rows(&mut self.other, &mut self.history, self.other_saved.y, rows);
             self.graphics
                 .shifted(false, shift, true, self.history.len(), rows);
@@ -585,7 +592,9 @@ impl Screen {
         self.other_saved.y = self.other_saved.y.min(rows - 1);
         // 「待换行」按新的宽度重新看：变宽了，光标落在刚写的那个字后面（接着写不会盖住它）；
         // 宽度没变，状态照旧；变窄了，光标夹在新的最后一列上，不再待换行。
-        if self.wrap_pending && cols > old_cols {
+        if reflowed && !self.alt {
+            // 主屏的光标已经跟着内容走了（`reflow_main`）。
+        } else if self.wrap_pending && cols > old_cols {
             self.x += 1;
             self.wrap_pending = false;
         } else if cols != old_cols {
@@ -595,6 +604,70 @@ impl Screen {
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
         self.dirty = vec![true; rows as usize];
+    }
+
+    /// 主屏与历史按新的宽度重排（S6b）；光标、保存的光标、命令起止、主屏的图片跟着内容走。
+    fn reflow_main(&mut self, cols: u16, rows: u16) {
+        let range = self.history.range();
+        let end = range.end as i64;
+        let abs = |row: i32, col: u16| ((end + i64::from(row)).max(0) as u64, col);
+        // 在备用屏时，主屏的光标是进备用屏时存下的那个（`?1049h`）。
+        // 「待换行」的光标算在那个字后面：重排之后接着写不会盖住它。
+        let after = |x: u16, pending: bool| x + u16::from(pending);
+        let (cursor, saved) = match self.alt {
+            true => {
+                let s = self.other_saved;
+                ((after(s.x, s.wrap_pending), s.y), None)
+            }
+            false => ((after(self.x, self.wrap_pending), self.y), Some(self.saved)),
+        };
+        let mut points: Vec<crate::reflow::Point> = Vec::new();
+        if let Some(s) = saved {
+            points.push(abs(i32::from(s.y), s.x));
+        }
+        let commands: Vec<_> = self.commands.points_mut().map(|p| *p).collect();
+        points.extend(&commands);
+        let images = self.graphics.anchors(false);
+        points.extend(images.iter().map(|(row, col)| abs(*row, *col)));
+        let main = if self.alt { &self.other } else { &self.grid };
+        let r = crate::reflow::reflow(&self.history, main, cursor, &points, cols, rows);
+        self.history = r.history;
+        let new_end = self.history.range().end as i64;
+        let main = if self.alt {
+            &mut self.other
+        } else {
+            &mut self.grid
+        };
+        main.resize(cols, rows);
+        for (y, (cells, meta)) in r.screen.iter().enumerate() {
+            main.set_row(y as u16, cells, *meta);
+        }
+        let mut moved = r.points.into_iter();
+        let (x, y, pending) = r.cursor;
+        match self.alt {
+            true => (self.other_saved.x, self.other_saved.y) = (x, y),
+            false => {
+                (self.x, self.y, self.wrap_pending) = (x, y, pending);
+                if let Some(p) = moved.next() {
+                    let y = (p.0 as i64 - new_end).clamp(0, i64::from(rows) - 1);
+                    (self.saved.x, self.saved.y) = (p.1.min(cols - 1), y as u16);
+                }
+            }
+        }
+        for (old, new) in self.commands.points_mut().zip(moved.by_ref()) {
+            *old = new;
+        }
+        let placed: std::collections::HashMap<(i32, u16), (i32, u16)> = images
+            .into_iter()
+            .zip(moved)
+            .map(|(was, (row, col))| (was, ((row as i64 - new_end) as i32, col)))
+            .collect();
+        let history = self.history.len();
+        self.graphics.remap(
+            |row, col| placed.get(&(row, col)).copied().unwrap_or((row, col)),
+            history,
+            rows,
+        );
     }
 
     fn cursor_state(&self) -> SavedCursor {

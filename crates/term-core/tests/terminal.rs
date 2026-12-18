@@ -236,11 +236,18 @@ fn overwriting_half_of_a_wide_char_leaves_no_orphan() {
 }
 
 #[test]
-fn resize_drops_a_wide_char_cut_at_the_right_edge() {
-    let mut t = term(3, 1, "a中");
-    t.resize(2, 1);
-    assert_eq!(widths(&t, 0), "nn");
-    assert_eq!(t.row_text(0), "a");
+fn resize_moves_a_wide_char_that_no_longer_fits() {
+    // 重排（S6b）：放不下的宽字符整个挪到下一行，不切成半个、也不丢。
+    let mut t = term(3, 2, "a中");
+    t.resize(2, 2);
+    assert_eq!(
+        (widths(&t, 0), widths(&t, 1)),
+        ("nn".to_string(), "HT".to_string())
+    );
+    assert_eq!(
+        (t.row_text(0), t.row_text(1)),
+        ("a".to_string(), "中".to_string())
+    );
 }
 
 #[test]
