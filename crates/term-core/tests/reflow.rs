@@ -304,3 +304,21 @@ fn a_redrawing_shell_leaves_exactly_one_prompt() {
         }
     }
 }
+
+#[test]
+fn a_prompt_reflowed_while_away_is_forgotten() {
+    // 在备用屏里改了宽度：提示符的行号作废，回来后再改宽度不能清掉上面的输出。
+    let a = "A".repeat(36);
+    let b = "B".repeat(38);
+    let line = "P> ".to_string() + &"x".repeat(41);
+    let mut t = Terminal::with_scrollback(40, 8, 1 << 20);
+    feed(
+        &mut t,
+        &format!("{a}\r\n{b}\r\n\x1b]133;A;redraw=1\x07{line}\x1b[?1049h"),
+    );
+    t.resize(20, 8);
+    feed(&mut t, "\x1b[?1049l");
+    t.resize(15, 8);
+    let text: String = all_rows(&t).into_iter().map(|r| r.0).collect();
+    assert_eq!(text, format!("{a}{b}{line}"));
+}

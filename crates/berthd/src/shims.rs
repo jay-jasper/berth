@@ -143,9 +143,12 @@ if [[ -o interactive && -n "${BERTH_SHIM_DIR-}" ]]; then
   }
   autoload -Uz add-zsh-hook && add-zsh-hook precmd __berth_shim_first
 fi
-# 命令的边界与当前目录（S5c）：OSC 133 与 OSC 7。不碰提示符；配置里 [shell] integration = false 关掉。
+# 命令的边界与当前目录（S5c）：OSC 133 与 OSC 7；配置里 [shell] integration = false 关掉。
+# 提示符前面加一个 `133;A;redraw=1`（S6b）：zsh 每次重画提示符（改宽度、后台任务结束、Ctrl-L）都会再发一遍，
+# Berth 由此知道提示符现在从哪一行开始，改宽度时先清掉旧的；命令开始时拿掉。
 if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
   typeset -g __berth_running=
+  typeset -g __berth_mark=$'%{\e]133;A;redraw=1\a%}'
   # 按字节百分号编码，结果在 REPLY 里。
   __berth_encode() {
     emulate -L zsh
@@ -173,6 +176,9 @@ if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
     __berth_running=
   }
   __berth_precmd() {
+    # 关了 prompt_percent 的，`%{ %}` 会原样显示：那就不加。
+    local percent=
+    [[ -o promptpercent ]] && percent=1
     emulate -L zsh
     setopt noxtrace
     # 排到最后：用户的 precmd 打印的东西不算进提示符。
@@ -181,14 +187,15 @@ if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
     fi
     local REPLY
     __berth_encode $PWD
-    # redraw=1：改宽度时 zsh 会重画提示符，Berth 先把旧的清掉（S6b）。
-    builtin print -rn -- $'\e]133;A;redraw=1\a\e]7;file://'$REPLY$'\a'
+    builtin print -rn -- $'\e]133;A\a\e]7;file://'$REPLY$'\a'
+    [[ -n $percent ]] && PS1=$__berth_mark${PS1#"$__berth_mark"}
   }
   __berth_preexec() {
     emulate -L zsh
     setopt noxtrace
     # 用户的 .zshrc 给 precmd_functions 整个赋了值的话，我们的没了：放回去。
     (( ${precmd_functions[(I)__berth_done]} )) || precmd_functions=(__berth_done $precmd_functions __berth_precmd)
+    PS1=${PS1#"$__berth_mark"}
     local REPLY
     __berth_running=1
     __berth_encode "$1"

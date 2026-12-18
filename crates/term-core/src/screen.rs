@@ -626,6 +626,8 @@ impl Screen {
                 *p >= range.end && *p <= at
             }),
         };
+        // 用不上的（在备用屏、已经滚进历史）：重排后行号就不对了，丢掉；shell 下次画提示符会再说。
+        self.redraw_prompt = prompt;
         let (cursor, saved) = match self.alt {
             true => {
                 let s = self.other_saved;
@@ -701,6 +703,7 @@ impl Screen {
     fn clear_prompt(&mut self, row: u64, down: u64, rows: u16) {
         let end = self.history.range().end;
         let Some(top) = row.checked_sub(end).filter(|y| *y < u64::from(rows)) else {
+            self.redraw_prompt = None;
             return;
         };
         let (mut top, down) = (top as u16, down.min(u64::from(rows - 1)) as u16);
