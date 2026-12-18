@@ -9,6 +9,8 @@ use berthd::client::{Client, ClientError};
 use common::*;
 use term_proto::msg::ClientKind;
 
+const T: Duration = Duration::from_secs(20);
+
 /// 跑本机的 proxy、连到测试 daemon 的传输命令。
 fn proxy(p: &berthd::paths::Paths) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_berth"));
@@ -44,7 +46,7 @@ fn a_proxied_connection_works_and_catches_up_after_a_drop() {
         &d.paths,
         sh(&format!("echo hello-remote && {}", sleep_cmd(60))),
     );
-    let mut c = Client::connect_command(proxy(&d.paths), ClientKind::App, None).unwrap();
+    let mut c = Client::connect_command(proxy(&d.paths), ClientKind::App, None, T).unwrap();
     assert!(c.snapshot().panes.iter().any(|p| p.id == id));
     wait_text(&mut c, &id, "hello-remote");
     let pid = c.transport_pid().expect("proxy pid");
@@ -61,7 +63,7 @@ fn a_proxied_connection_works_and_catches_up_after_a_drop() {
     drop(c);
     // 期间又多了一个 pane：重连后追平，原来的 pane 还在跑。
     let second = new_pane(&d.paths, sh(&sleep_cmd(60)));
-    let mut c = Client::connect_command(proxy(&d.paths), ClientKind::App, Some(before)).unwrap();
+    let mut c = Client::connect_command(proxy(&d.paths), ClientKind::App, Some(before), T).unwrap();
     let ids: Vec<&str> = c.snapshot().panes.iter().map(|p| p.id.as_str()).collect();
     assert!(
         ids.contains(&id.as_str()) && ids.contains(&second.as_str()),
@@ -84,10 +86,47 @@ fn a_failing_transport_says_why() {
         c
     };
     cmd.env("X", "1");
-    match Client::connect_command(cmd, ClientKind::App, None) {
+    match Client::connect_command(cmd, ClientKind::App, None, T) {
         Err(ClientError::Transport(said)) => assert!(said.contains("Permission denied"), "{said}"),
         Err(e) => panic!("{e:?}"),
         Ok(_) => panic!("connected"),
+    }
+}
+
+fn sh_cmd(script: &str) -> Command {
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", script]);
+    c
+}
+
+/// 终审：传输命令卡住（等输入、网络不通）时不一直等，超时后它被结束。
+#[cfg(unix)]
+#[test]
+fn a_stuck_transport_times_out() {
+    let start = Instant::now();
+    let r = Client::connect_command(
+        sh_cmd("sleep 30"),
+        ClientKind::App,
+        None,
+        Duration::from_secs(1),
+    );
+    assert!(matches!(r, Err(ClientError::Timeout)), "{:?}", r.err());
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+/// 终审：关了 stdout 之后才说话的也认得出来；远端 shell 先往输出里写了东西的，说明白、不当作「断了」。
+#[cfg(unix)]
+#[test]
+fn late_words_and_stdout_noise_are_explained() {
+    let late = sh_cmd("exec 1>&-; sleep 0.5; echo 'Permission denied' >&2; exit 255");
+    match Client::connect_command(late, ClientKind::App, None, T) {
+        Err(ClientError::Transport(s)) => assert!(s.contains("Permission denied"), "{s}"),
+        other => panic!("{:?}", other.err()),
+    }
+    let noise = sh_cmd("echo hello from bashrc; exec cat");
+    match Client::connect_command(noise, ClientKind::App, None, Duration::from_secs(3)) {
+        Err(ClientError::Transport(s)) => assert!(s.contains("启动文件"), "{s}"),
+        other => panic!("{:?}", other.err()),
     }
 }
 

@@ -299,32 +299,45 @@ impl Client {
 
     /// 经一个传输命令连（S6e：`ssh host berth daemon proxy --stdio`）：它的 stdin/stdout 就是帧通道。
     /// `cmd` 的标准输入输出由这里设成管道。`base`：上次的快照（断线后追平）。
+    /// 握手最多等 `timeout`（传输命令卡在连接、等输入时不会一直等），超时就结束它。
     pub fn connect_command(
         mut cmd: std::process::Command,
         kind: ClientKind,
         base: Option<Snapshot>,
+        timeout: Duration,
     ) -> Result<Client, ClientError> {
         use std::process::Stdio;
-        let child = cmd
-            .stdin(Stdio::piped())
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(ClientError::Connect)?;
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // 从窗口程序起 ssh.exe：不弹控制台窗口。
+            cmd.creation_flags(0x0800_0000);
+        }
+        let child = cmd.spawn().map_err(ClientError::Connect)?;
         let pipe = Arc::new(Pipe::child(child).map_err(ClientError::Connect)?);
-        Client::handshake_on(pipe.clone(), kind, base).map_err(|e| {
+        let deadline = Instant::now() + timeout;
+        Client::handshake_on(pipe.clone(), kind, base, Some(deadline)).map_err(|e| {
+            if matches!(e, ClientError::Timeout) {
+                pipe.kill();
+                return e;
+            }
             // 握手没走完：多半是传输命令自己出了错（认证失败、远端没有 berth），它的话比「连接关闭」有用。
-            let said = || {
-                // stderr 由另一个线程读：给它一点时间读完。
-                std::thread::sleep(Duration::from_millis(100));
-                pipe.stderr_tail()
-            };
-            match e {
-                ClientError::Closed | ClientError::Frame(_) => match said() {
-                    s if s.is_empty() => e,
-                    s => ClientError::Transport(s),
-                },
-                e => e,
+            // 等它退出、stderr 读完再看（终审 I2）。
+            pipe.settle(Duration::from_secs(2));
+            match (e, pipe.stderr_tail()) {
+                (ClientError::Closed | ClientError::Frame(_) | ClientError::Unexpected(_), said)
+                    if !said.is_empty() =>
+                {
+                    ClientError::Transport(said)
+                }
+                // 帧对不上：远端在 berth 开始之前往标准输出写了东西（shell 的启动文件打印了什么）。重试也没用。
+                (ClientError::Frame(_) | ClientError::Unexpected(_), _) => ClientError::Transport(
+                    "远端在 berth 开始之前往输出里写了别的东西（多半是 shell 的启动文件），连接用不了".into(),
+                ),
+                (e, _) => e,
             }
         })
     }
@@ -348,13 +361,14 @@ impl Client {
         let stream = Arc::new(Pipe::Local(
             connect_stream(&socket).map_err(ClientError::Connect)?,
         ));
-        Client::handshake_on(stream, kind, base)
+        Client::handshake_on(stream, kind, base, None)
     }
 
     fn handshake_on(
         stream: Arc<Pipe>,
         kind: ClientKind,
         base: Option<Snapshot>,
+        deadline: Option<Instant>,
     ) -> Result<Client, ClientError> {
         write_frame(
             &mut &*stream,
@@ -371,7 +385,14 @@ impl Client {
             }),
         )?;
         let frames = spawn_reader(stream.clone());
-        let recv = || frames.recv().unwrap_or(Err(ClientError::Closed));
+        let recv = || match deadline {
+            None => frames.recv().unwrap_or(Err(ClientError::Closed)),
+            Some(d) => match frames.recv_timeout(d.saturating_duration_since(Instant::now())) {
+                Ok(item) => item,
+                Err(RecvTimeoutError::Timeout) => Err(ClientError::Timeout),
+                Err(RecvTimeoutError::Disconnected) => Err(ClientError::Closed),
+            },
+        };
         let ack = match recv()? {
             Frame::HelloAck(a) if a.rejected.is_empty() => a,
             Frame::HelloAck(a) => return Err(ClientError::Refused(a.rejected)),

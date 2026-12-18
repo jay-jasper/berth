@@ -124,40 +124,43 @@ fn proxy(paths: &Paths) -> Result<(), Fail> {
         berth_client::client::connect_stream(&socket)
             .map_err(|e| Fail::new(format!("连不上 berthd：{e}")))?,
     );
+    // 退出码：一边正常读到结尾是 0；读写出错（daemon 没了、管道坏了）是 1。
     let up = stream.clone();
     std::thread::spawn(move || {
         let mut stdin = std::io::stdin().lock();
         let mut buf = [0u8; 64 * 1024];
-        loop {
+        let code = loop {
             match stdin.read(&mut buf) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break 0,
+                Err(_) => break 1,
                 Ok(n) => {
                     if (&*up).write_all(&buf[..n]).is_err() {
-                        break;
+                        break 1;
                     }
                 }
             }
-        }
+        };
         // 客户端那头走了：整个 proxy 结束（daemon 看到连接断开）。
-        std::process::exit(0);
+        std::process::exit(code);
     });
     let mut stdout = std::io::stdout().lock();
     let mut buf = [0u8; 64 * 1024];
-    loop {
+    let code = loop {
         match (&*stream).read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break 0,
+            Err(_) => break 1,
             Ok(n) => {
                 if stdout
                     .write_all(&buf[..n])
                     .and_then(|()| stdout.flush())
                     .is_err()
                 {
-                    break;
+                    break 1;
                 }
             }
         }
-    }
-    std::process::exit(0);
+    };
+    std::process::exit(code);
 }
 
 fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {

@@ -39,6 +39,91 @@ pub struct Config {
     pub shell_integration: bool,
     /// 界面上关掉的 pane 留多少秒可以恢复；0 = 立刻结束（S5d）。
     pub undo_close_secs: u32,
+    /// 远端（S6e）：`[[remote]]`。
+    pub remotes: Vec<Remote>,
+}
+
+/// 一台远端机器（S6e 规格 5.2）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remote {
+    pub name: String,
+    pub via: RemoteVia,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteVia {
+    /// 交给 `ssh` 的目标（`me@host` 或 `~/.ssh/config` 里的别名）。
+    Ssh(String),
+    /// 自定义传输：stdin/stdout 就是帧通道。
+    Command(Vec<String>),
+}
+
+impl Remote {
+    /// 连它要跑的命令（argv）。
+    pub fn argv(&self) -> Vec<String> {
+        match &self.via {
+            RemoteVia::Ssh(target) => [
+                "ssh",
+                "-T",
+                // 要输密码的连不上：窗口里没有地方输（决定 2），先配好密钥或 agent。
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                "-o",
+                "ServerAliveInterval=15",
+                "-o",
+                "ServerAliveCountMax=3",
+                // 压缩交给 SSH（决定 4）。
+                "-o",
+                "Compression=yes",
+                target,
+                "berth",
+                "daemon",
+                "proxy",
+                "--stdio",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            RemoteVia::Command(argv) => argv.clone(),
+        }
+    }
+}
+
+/// `[[remote]]` 的一项。
+fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
+    let t = v.as_table().ok_or("要写成 [[remote]]")?;
+    let name = t
+        .get("name")
+        .and_then(|n| n.as_str())
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && n.chars().count() <= 40 && !n.chars().any(char::is_control))
+        .ok_or("要有 name（不超过 40 个字）")?
+        .to_string();
+    let via = match (t.get("ssh"), t.get("command")) {
+        (Some(s), None) => {
+            let target = s.as_str().map(str::trim).unwrap_or("");
+            // `-` 开头的会被 ssh 当成选项（`-oProxyCommand=…`）。
+            if target.is_empty()
+                || target.starts_with('-')
+                || target.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err("ssh 要写成 user@host 或主机别名");
+            }
+            RemoteVia::Ssh(target.to_string())
+        }
+        (None, Some(c)) => {
+            let argv: Option<Vec<String>> = c
+                .as_array()
+                .and_then(|a| a.iter().map(|x| Some(x.as_str()?.to_string())).collect());
+            match argv {
+                Some(a) if !a.is_empty() && !a[0].is_empty() => RemoteVia::Command(a),
+                _ => return Err("command 要写成一串字符串"),
+            }
+        }
+        _ => return Err("ssh 与 command 要写其中一个"),
+    };
+    Ok(Remote { name, via })
 }
 
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
@@ -63,6 +148,7 @@ impl Default for Config {
             copy_on_select: false,
             shell_integration: true,
             undo_close_secs: 60,
+            remotes: Vec::new(),
         }
     }
 }
@@ -155,6 +241,22 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
     };
     let mut warnings = Vec::new();
     for (section, value) in &table {
+        if section == "remote" {
+            let items = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
+            if value.as_array().is_none() {
+                warnings.push("remote 要写成 [[remote]]".into());
+            }
+            for (i, item) in items.iter().enumerate() {
+                match remote(item) {
+                    Ok(r) if c.remotes.iter().any(|x| x.name == r.name) => {
+                        warnings.push(format!("remote 第 {} 项：名字和前面的重了", i + 1));
+                    }
+                    Ok(r) => c.remotes.push(r),
+                    Err(why) => warnings.push(format!("remote 第 {} 项：{why}", i + 1)),
+                }
+            }
+            continue;
+        }
         let Some(items) = value.as_table() else {
             warnings.push(format!("不认识 {}", shown(section)));
             continue;
@@ -307,6 +409,7 @@ mod tests {
                 copy_on_select: true,
                 shell_integration: false,
                 undo_close_secs: 5,
+                remotes: Vec::new(),
             }
         );
         assert_eq!(parse("").0, Some(Config::default()));
@@ -375,5 +478,40 @@ mod tests {
             assert_eq!(load(&fifo).1, ["配置文件不是普通文件"]);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remotes_are_read_and_checked() {
+        let (c, warnings) = parse(
+            r#"
+            [[remote]]
+            name = "dev"
+            ssh = "me@devbox"
+
+            [[remote]]
+            name = "fly"
+            command = ["fly", "ssh", "console", "-C", "berth daemon proxy --stdio"]
+
+            [[remote]]
+            name = "bad"
+            ssh = "-oProxyCommand=evil"
+
+            [[remote]]
+            name = "dev"
+            ssh = "other"
+            "#,
+        );
+        let c = c.unwrap();
+        assert_eq!(c.remotes.len(), 2);
+        assert_eq!(c.remotes[0].name, "dev");
+        let argv = c.remotes[0].argv();
+        assert_eq!(argv[0], "ssh");
+        assert!(argv.contains(&"BatchMode=yes".to_string()));
+        assert_eq!(
+            &argv[argv.len() - 5..],
+            ["me@devbox", "berth", "daemon", "proxy", "--stdio"]
+        );
+        assert_eq!(c.remotes[1].argv()[0], "fly");
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
     }
 }
