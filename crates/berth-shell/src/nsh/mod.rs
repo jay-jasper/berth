@@ -331,6 +331,8 @@ pub struct WorktreeLine {
     /// 原样带回去——批准的就是卡片上画着的这几条。
     pub pending: Vec<(String, String)>,
     pub can_retry: bool,
+    /// 分支的 PR（S6d）：(文字, 地址, 有失败的 check)。
+    pub pr: Option<(String, String, bool)>,
 }
 
 /// 侧栏自上而下的条目（S3c：仓库 → worktree → pane）。
@@ -373,6 +375,10 @@ pub enum SidebarAction {
     Review(String),
     /// 点了 pane 下面的端口（S6d）：用浏览器打开 `http://localhost:<端口>/`。
     OpenPort(u16),
+    /// 点了 worktree 的 PR（S6d）：打开这个地址（按链接的规矩）。
+    OpenPr(String),
+    /// PR 的「交给 agent」（S6d）：把失败的 check 交给这个 worktree 里的 agent。
+    FixChecks(String),
     /// 「+ 新建」：调用方打开新建弹层（`open_new_pane_popover`）。
     New,
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
@@ -1804,6 +1810,26 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         ));
     }
     list = list.child(head);
+    if let Some((label, url, failed)) = w.pr {
+        let mut row = view().flex_row().child(
+            view()
+                .flex_1()
+                .child(text(format!("   {label}")).text_color(rgb(if failed {
+                    0xe03131
+                } else {
+                    0x1971c2
+                })))
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPr(url.clone()))),
+        );
+        if failed {
+            row = row.child(side_button(
+                handle,
+                "交给 agent",
+                SidebarAction::FixChecks(w.id.clone()),
+            ));
+        }
+        list = list.child(row);
+    }
     if let Some((line, is_error)) = w.progress {
         let mut row = view().flex_row().child(view().flex_1().child(
             text(format!("   {line}")).text_color(rgb(if is_error { 0xe03131 } else { GRAY })),

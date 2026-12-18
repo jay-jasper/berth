@@ -124,6 +124,28 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 ..Default::default()
             }),
         ),
+        // S6d：worktree 的 PR。
+        (
+            "StatePatch.UpsertWorktree.pr",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertWorktree(WorktreeState {
+                        pr: Some(PrState {
+                            number: 12,
+                            state: s("OPEN"),
+                            draft: true,
+                            url: s("https://github.com/o/r/pull/12"),
+                            passed: 3,
+                            failed: 1,
+                            pending: 2,
+                            failed_names: vec![s("test (ubuntu)")],
+                        }),
+                        ..worktree_state()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
         // S6d：端口与 `berth open`。
         (
             "StatePatch.UpsertPane.ports",
@@ -524,6 +546,7 @@ fn worktree_state() -> WorktreeState {
         }),
         pending: vec![repo_command()],
         notes: vec![s("n")],
+        pr: None,
     }
 }
 

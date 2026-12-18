@@ -274,6 +274,7 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
                     .map(|c| (format!("[{}] {}", c.kind, c.text), c.hash.clone()))
                     .collect(),
                 can_retry: w.can_retry,
+                pr: w.pr,
             })),
             Node::Pane { id } => {
                 rows.iter()

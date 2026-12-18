@@ -32,6 +32,25 @@ pub struct WorktreeRow {
     pub pending: Vec<Cmd>,
     /// 可以「重试」（新建停在某一步并且有错误）。
     pub can_retry: bool,
+    /// 分支的 PR（S6d）：(「PR #12 · ✓3 ✗1 …2」, 地址, 有失败的 check)。
+    pub pr: Option<(String, String, bool)>,
+}
+
+/// PR 那一行的文字（S6d）。
+pub fn pr_label(p: &term_proto::msg::PrState) -> String {
+    let mut s = format!("PR #{}", p.number);
+    match p.state.as_str() {
+        "MERGED" => return s + " 已合并",
+        "CLOSED" => return s + " 已关闭",
+        _ if p.draft => s.push_str(" 草稿"),
+        _ => {}
+    }
+    for (n, mark) in [(p.passed, "✓"), (p.failed, "✗"), (p.pending, "…")] {
+        if n > 0 {
+            s.push_str(&format!(" {mark}{n}"));
+        }
+    }
+    s
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +118,13 @@ fn row(w: &WorktreeState) -> WorktreeRow {
         status: w.status.clone(),
         comment: w.comment.clone(),
         can_retry: w.progress.as_ref().is_some_and(|p| !p.error.is_empty()) && !w.main,
+        pr: w.pr.as_ref().map(|p| {
+            (
+                pr_label(p),
+                p.url.clone(),
+                p.failed > 0 && p.state == "OPEN",
+            )
+        }),
         progress,
         notes: w.notes.clone(),
         pending: w

@@ -996,6 +996,11 @@ impl App {
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Review(pane) => self.open_review(pane),
             // 地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
+            SidebarAction::OpenPr(url) => self.open_link(w, url, false),
+            SidebarAction::FixChecks(worktree) => self.apply(Event::FixChecks {
+                window: w,
+                worktree,
+            }),
             SidebarAction::OpenPort(port) => {
                 let uri = format!("http://localhost:{port}/");
                 post_ui(Box::new(move || {

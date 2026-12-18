@@ -145,6 +145,8 @@ pub(crate) struct WtRt {
     pub notes: Vec<String>,
     /// git 还列着它，但目录找不到了。
     pub missing: bool,
+    /// 分支的 PR（S6d，问 `gh` 得来）。
+    pub pr: Option<term_proto::msg::PrState>,
 }
 
 fn step(text: &str) -> Option<WorktreeProgress> {
@@ -204,6 +206,7 @@ pub(crate) fn to_state(
             .map(|r| r.pending.iter().map(proto_cmd).collect())
             .unwrap_or_default(),
         notes: rt.map(|r| r.notes.clone()).unwrap_or_default(),
+        pr: rt.and_then(|r| r.pr.clone()),
     }
 }
 
@@ -628,7 +631,7 @@ impl Daemon {
     }
 
     /// 重新生成一个 worktree 的状态（元数据或运行时状态变了之后）。
-    fn wt_touch(&mut self, id: &str) {
+    pub(crate) fn wt_touch(&mut self, id: &str) {
         let Some(cur) = self.state.worktree(id).cloned() else {
             return;
         };

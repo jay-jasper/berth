@@ -428,6 +428,7 @@ pub(crate) struct Daemon {
     /// 用户选了「以后自动恢复」的 agent。
     pub(crate) auto_resume: std::collections::BTreeSet<String>,
     pub(crate) port_scan: PortScan,
+    pub(crate) prs: crate::prs::PrPoll,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -2434,8 +2435,8 @@ impl Daemon {
                 let mut clips = Vec::new();
                 let mut cwd = None;
                 let mut prompted = None;
-                // 命令开始了 / 结束了（S6d：扫端口）。
-                let (mut started, mut busy) = (false, None);
+                // 命令开始了 / 结束了（S6d：扫端口；`git push` 之类结束后问 PR）。
+                let (mut started, mut busy, mut ended) = (false, None, false);
                 let mut title = None;
                 for e in events {
                     match e {
@@ -2460,7 +2461,7 @@ impl Daemon {
                         TermEvent::Mark {
                             kind: term_core::MarkKind::CommandEnd,
                             ..
-                        } => busy = Some(false),
+                        } => (busy, ended) = (Some(false), true),
                         _ => {}
                     }
                 }
@@ -2469,6 +2470,23 @@ impl Daemon {
                 }
                 if let (Some(p), Some(rt)) = (prompted, self.panes.get_mut(id)) {
                     rt.prompted = p;
+                }
+                if ended {
+                    let text = self
+                        .panes
+                        .get(id)
+                        .and_then(|rt| rt.term.as_ref())
+                        .and_then(|t| t.term.find_command(term_core::commands::Which::Last))
+                        .map(|f| f.text)
+                        .unwrap_or_default();
+                    if crate::prs::touches_pr(&text) {
+                        let wt = self
+                            .state
+                            .pane(id)
+                            .map(|p| p.worktree.clone())
+                            .unwrap_or_default();
+                        self.pr_soon(&wt);
+                    }
                 }
                 if let (Some(now), Some(rt)) = (busy, self.panes.get_mut(id)) {
                     let was = std::mem::replace(&mut rt.busy, now);

@@ -1650,3 +1650,59 @@ fn the_top_line_catches_up_after_a_key() {
     });
     assert!(r.lines()[0].starts_with("✕ 2"));
 }
+
+// ---- PR 上失败的 check 交给 agent（S6d） ----
+
+#[test]
+fn failed_checks_go_to_the_worktrees_agent() {
+    use term_proto::msg::{PrState, StateOp, StatePatch, WorktreeState, state_op};
+    let mut r = Rig::new(50, 6, 1 << 20);
+    let ask = |r: &mut Rig| {
+        r.handle(Event::FixChecks {
+            window: W,
+            worktree: "w1".into(),
+        })
+    };
+    let pr = PrState {
+        number: 7,
+        state: "OPEN".into(),
+        failed: 2,
+        failed_names: vec![
+            "test".into(),
+            "token ghp_0123456789abcdefghijklmnopqrstuvwxyzAB".into(),
+        ],
+        ..Default::default()
+    };
+    r.handle(Event::Patch(StatePatch {
+        epoch: 2,
+        ops: vec![StateOp {
+            op: Some(state_op::Op::UpsertWorktree(WorktreeState {
+                id: "w1".into(),
+                branch: "feat".into(),
+                pr: Some(pr.clone()),
+                ..Default::default()
+            })),
+        }],
+    }));
+    assert_eq!(berth_ui_model::wtree::pr_label(&pr), "PR #7 ✗2");
+    // 没有 agent：不交，只说一声。
+    let fx = ask(&mut r);
+    assert!(!fx.iter().any(|e| matches!(e, Effect::HandOff { .. })));
+    r.add(agent("a1", "w1"));
+    r.add(agent("a2", "w2"));
+    let fx = ask(&mut r);
+    let (target, text) = fx
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::HandOff { target, text, .. } => Some((target, text)),
+            _ => None,
+        })
+        .expect("handed off");
+    assert_eq!(target, "a1");
+    assert!(
+        text.contains("PR #7") && text.contains("test") && text.contains("gh pr checks 7"),
+        "{text}"
+    );
+    // check 的名字是别人起的：像密钥的照样隐去。
+    assert!(!text.contains("ghp_0123456789"), "{text}");
+}
