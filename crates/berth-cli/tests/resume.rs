@@ -92,6 +92,28 @@ fn agent_pane(p: &Paths, dir: &Path, session: &str) -> String {
     ok(out).trim().to_string()
 }
 
+/// 先报会话号、再跑 `then`（同一个 pane 里）。`session` 空 = 用默认的那个。
+fn agent_pane_then(p: &Paths, dir: &Path, session: &str, then: &str) -> String {
+    let session = if session.is_empty() {
+        "4f7a1e1e-1111-4222-8333-944444444444"
+    } else {
+        session
+    };
+    let payload = format!(r#"{{"session_id":"{session}"}}"#);
+    let script = format!(
+        "printf '%s' '{payload}' | '{b}' hook SessionStart --agent claude; sleep 1; {then}; sleep 60",
+        b = env!("CARGO_BIN_EXE_berth")
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["pane", "new", "--cwd"])
+        .arg(dir)
+        .args(["--", "/bin/sh", "-c", &script])
+        .envs(envs(p))
+        .output()
+        .unwrap();
+    ok(out).trim().to_string()
+}
+
 fn restore(p: &Paths, kind: ClientKind, r: Restore) {
     let mut c = Client::connect(p, kind).unwrap();
     c.command(Cmd::Restore(r)).unwrap();
@@ -106,9 +128,9 @@ fn an_agent_session_comes_back_after_a_reboot() {
     std::fs::create_dir_all(&work).unwrap();
     let d = daemon(&p, &bin);
     let mut c = Client::connect(&p, ClientKind::Cli).unwrap();
-    let id = agent_pane(&p, &work, "abc-123");
+    let id = agent_pane(&p, &work, "0f8fad5b-d9cb-469f-a165-70867728950e");
     // 会话号不合规的不记。
-    let bad = agent_pane(&p, &work, "x;rm -rf ~");
+    let bad = agent_pane(&p, &work, "--dangerously-skip-permissions");
     wait(&mut c, "session recorded", |s| {
         s.panes.iter().any(|x| x.id == id && x.resume == "claude")
     });
@@ -145,13 +167,19 @@ fn an_agent_session_comes_back_after_a_reboot() {
     );
     let args = work.join("args");
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !std::fs::read_to_string(&args).is_ok_and(|t| t.contains("abc-123")) {
+    while !std::fs::read_to_string(&args)
+        .is_ok_and(|t| t.contains("0f8fad5b-d9cb-469f-a165-70867728950e"))
+    {
         assert!(Instant::now() < deadline, "the session was not resumed");
         std::thread::sleep(Duration::from_millis(100));
     }
     // 经过 Berth 的 claude 包装脚本：前面带上 hook 的配置。
     let got = std::fs::read_to_string(&args).unwrap();
-    assert!(got.trim().ends_with(" --resume abc-123"), "{got}");
+    assert!(
+        got.trim()
+            .ends_with(" --resume 0f8fad5b-d9cb-469f-a165-70867728950e"),
+        "{got}"
+    );
     let now = panes(&mut c);
     assert!(
         now.iter().all(|x| x.id != id && x.id != bad),
@@ -170,7 +198,9 @@ fn an_agent_session_comes_back_after_a_reboot() {
     reboot(&p, d);
     let d = daemon(&p, &bin);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !std::fs::read_to_string(&args).is_ok_and(|t| t.contains("abc-123")) {
+    while !std::fs::read_to_string(&args)
+        .is_ok_and(|t| t.contains("0f8fad5b-d9cb-469f-a165-70867728950e"))
+    {
         assert!(Instant::now() < deadline, "not resumed automatically");
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -188,20 +218,20 @@ fn an_ended_session_or_a_lost_directory_is_not_resumed() {
     std::fs::create_dir_all(&b).unwrap();
     let d = daemon(&p, &bin);
     let mut c = Client::connect(&p, ClientKind::Cli).unwrap();
-    let ended = agent_pane(&p, &a, "s-1");
-    let lost = agent_pane(&p, &b, "s-2");
+    let ended = agent_pane(&p, &a, "7c9e6679-7425-40de-944b-e07fc1f90ae7");
+    let lost = agent_pane(&p, &b, "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed");
     wait(&mut c, "sessions", |s| {
         s.panes.iter().filter(|x| x.resume == "claude").count() == 2
     });
-    // 用户自己退出了 agent。
+    // 用户自己退出了 agent：SessionEnd 是 agent 那个进程报的（在同一个 pane 里）。
     let end = format!(
         "printf '{{}}' | '{}' hook SessionEnd --agent claude",
         env!("CARGO_BIN_EXE_berth")
     );
-    ok(berth(
-        &p,
-        &["pane", "send", &ended, "--text", &end, "--enter"],
-    ));
+    let quit = agent_pane_then(&p, &a, &"0".repeat(0), &end);
+    wait(&mut c, "session forgotten", |s| {
+        s.panes.iter().any(|x| x.id == quit && x.resume.is_empty())
+    });
     let _ = ended;
     drop(c);
     reboot(&p, d);
@@ -209,8 +239,10 @@ fn an_ended_session_or_a_lost_directory_is_not_resumed() {
     let d = daemon(&p, &bin);
     let mut c = Client::connect(&p, ClientKind::Cli).unwrap();
     wait(&mut c, "restorable", |s| {
-        s.panes.iter().filter(|x| x.restorable).count() == 2
+        s.panes.iter().filter(|x| x.restorable).count() == 3
     });
+    let back = panes(&mut c);
+    assert_eq!(back.iter().find(|x| x.id == quit).unwrap().resume, "");
     restore(
         &p,
         ClientKind::App,
@@ -234,4 +266,32 @@ fn an_ended_session_or_a_lost_directory_is_not_resumed() {
 fn stop(p: &Paths, mut d: Child) {
     shutdown(p);
     let _ = d.wait();
+}
+
+/// 只重启 daemon：本来就退出了的 pane 不算「进程不在了、可以恢复」（终审 I2）。
+#[test]
+fn a_pane_that_exited_by_itself_is_not_restorable() {
+    let p = paths("rs3");
+    let base = tmp("3");
+    let bin = fake_bin(&base);
+    let d = daemon(&p, &bin);
+    let mut c = Client::connect(&p, ClientKind::Cli).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["pane", "new", "--", "/bin/sh", "-c", "exit 3"])
+        .envs(envs(&p))
+        .output()
+        .unwrap();
+    let id = ok(out).trim().to_string();
+    wait(&mut c, "exited", |s| {
+        s.panes.iter().any(|x| x.id == id && x.exit_code == Some(3))
+    });
+    drop(c);
+    reboot(&p, d);
+    let d = daemon(&p, &bin);
+    let mut c = Client::connect(&p, ClientKind::Cli).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let pane = panes(&mut c).into_iter().find(|x| x.id == id).unwrap();
+    assert!(!pane.restorable);
+    drop(c);
+    stop(&p, d);
 }
