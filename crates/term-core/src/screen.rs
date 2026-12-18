@@ -623,7 +623,7 @@ impl Screen {
         };
         let mut points: Vec<crate::reflow::Point> = Vec::new();
         if let Some(s) = saved {
-            points.push(abs(i32::from(s.y), s.x));
+            points.push(abs(i32::from(s.y), after(s.x, s.wrap_pending)));
         }
         let commands: Vec<_> = self.commands.points_mut().map(|p| *p).collect();
         points.extend(&commands);
@@ -645,22 +645,26 @@ impl Screen {
         let mut moved = r.points.into_iter();
         let (x, y, pending) = r.cursor;
         match self.alt {
-            true => (self.other_saved.x, self.other_saved.y) = (x, y),
+            true => {
+                let s = &mut self.other_saved;
+                (s.x, s.y, s.wrap_pending) = (x, y, pending);
+            }
             false => {
                 (self.x, self.y, self.wrap_pending) = (x, y, pending);
-                if let Some(p) = moved.next() {
+                if let Some((p, pending)) = moved.next() {
                     let y = (p.0 as i64 - new_end).clamp(0, i64::from(rows) - 1);
-                    (self.saved.x, self.saved.y) = (p.1.min(cols - 1), y as u16);
+                    let s = &mut self.saved;
+                    (s.x, s.y, s.wrap_pending) = (p.1.min(cols - 1), y as u16, pending);
                 }
             }
         }
-        for (old, new) in self.commands.points_mut().zip(moved.by_ref()) {
+        for (old, (new, _)) in self.commands.points_mut().zip(moved.by_ref()) {
             *old = new;
         }
         let placed: std::collections::HashMap<(i32, u16), (i32, u16)> = images
             .into_iter()
             .zip(moved)
-            .map(|(was, (row, col))| (was, ((row as i64 - new_end) as i32, col)))
+            .map(|(was, ((row, col), _))| (was, ((row as i64 - new_end) as i32, col)))
             .collect();
         let history = self.history.len();
         self.graphics.remap(

@@ -22,8 +22,8 @@ pub(crate) struct Reflowed {
     pub screen: Vec<(Vec<FullCell>, RowMeta)>,
     /// 光标的新位置与它是不是「待换行」。
     pub cursor: (u16, u16, bool),
-    /// 和传进来的点一一对应的新位置（绝对行号按新的编法）。
-    pub points: Vec<Point>,
+    /// 和传进来的点一一对应的新位置（绝对行号按新的编法），与它是不是「待换行」。
+    pub points: Vec<(Point, bool)>,
 }
 
 fn blank(c: &FullCell) -> bool {
@@ -48,7 +48,7 @@ struct Writer<'a> {
     committed: u64,
     /// 读到屏幕的行了：之后切出来的都先留着。
     holding: bool,
-    points: Vec<Point>,
+    points: Vec<(Point, bool)>,
     cursor: Option<(u64, u16, bool)>,
     /// 正在切的这一行。
     cur: Vec<FullCell>,
@@ -201,7 +201,7 @@ impl Writer<'_> {
     fn place(&mut self, i: usize, at: (u64, u16), pending: bool) {
         match i {
             CURSOR => self.cursor = Some((at.0, at.1, pending)),
-            i => self.points[i] = at,
+            i => self.points[i] = (at, pending),
         }
     }
 
@@ -277,7 +277,8 @@ fn fast_run(
         }
     }
     let rows = range.first + index as u64..=range.first + last as u64;
-    (!wanted.iter().any(|p| rows.contains(&p.0))).then_some(last)
+    // `wanted` 按行排好，第一个就是这一行或更后面的点。
+    (!wanted.first().is_some_and(|p| p.0 <= *rows.end())).then_some(last)
 }
 
 pub(crate) fn reflow(
@@ -299,7 +300,7 @@ pub(crate) fn reflow(
         first,
         committed: 0,
         holding: false,
-        points: points.to_vec(),
+        points: points.iter().map(|p| (*p, false)).collect(),
         cursor: None,
         cur: Vec::with_capacity(usize::from(cols)),
         line_meta: None,
