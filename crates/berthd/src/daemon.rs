@@ -47,6 +47,18 @@ const AUTO_RESUME: &str = "auto_resume";
 /// 没有 shell 集成的 shell 不报提示符：恢复出来之后等这么久就送那一行。
 const TYPE_FALLBACK: Duration = Duration::from_secs(2);
 
+/// daemon 是不是以 root 运行（S6c：那样不接 agent 的会话）。
+fn running_as_root() -> bool {
+    #[cfg(unix)]
+    {
+        rustix::process::getuid().is_root()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
 /// 会话号只认字母、数字、`_`、`-`，最长 128：它要拼进打给 shell 的一行里。
 fn valid_session(s: &str) -> bool {
     (1..=128).contains(&s.len())
@@ -739,7 +751,7 @@ impl Daemon {
             d => d.to_string(),
         };
         // root 的会话不接：只开 shell。
-        let root = cfg!(unix) && rustix::process::getuid().is_root();
+        let root = running_as_root();
         let line = match (extra.agent.as_str(), valid_session(&extra.session)) {
             _ if root => None,
             ("claude", true) => Some(format!("claude --resume {}", extra.session)),
