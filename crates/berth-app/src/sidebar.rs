@@ -295,6 +295,7 @@ pub fn footer(conn: ConnState) -> String {
         ConnState::Connected => "已连接",
         ConnState::Disconnected => "已断开，正在重连…",
         ConnState::Connecting => "正在连接…",
+        ConnState::Stopped => "连不上，已停止重试（原因见上；改了配置会再试）",
     }
     .to_string()
 }

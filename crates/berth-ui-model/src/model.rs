@@ -123,6 +123,8 @@ pub enum ConnState {
     Connecting,
     Connected,
     Disconnected,
+    /// 连不上、再试也一样（认证失败、远端没装 Berth、版本不对）：不再自己重试（S6e）。
+    Stopped,
 }
 
 /// pane 里 agent 的状态（S2a；daemon 仲裁后的结果）。
@@ -228,6 +230,8 @@ pub enum Event {
     /// 握手完成，带着 daemon 的状态快照。
     Connected(Snapshot),
     Disconnected,
+    /// 连不上、不再自己重试（S6e）。
+    ConnectStopped,
     Patch(StatePatch),
     Activity(PaneActivity),
     WindowOpened {
@@ -1991,6 +1995,13 @@ impl AppModel {
                 fx.push(Effect::Reconnect {
                     after: self.backoff,
                 });
+                fx.push(Effect::RedrawSidebar);
+                for w in self.windows.keys() {
+                    fx.push(Effect::RedrawCanvas(*w));
+                }
+            }
+            Event::ConnectStopped => {
+                self.conn = ConnState::Stopped;
                 fx.push(Effect::RedrawSidebar);
                 for w in self.windows.keys() {
                     fx.push(Effect::RedrawCanvas(*w));

@@ -6,11 +6,6 @@ use std::time::Duration;
 use berth_app::{app, smoke};
 use berth_shell::types::{SlotId, WindowSpec};
 
-/// 标题里的名字来自命令行：控制字符去掉，太长截断。
-fn berth_app_clean(name: &str) -> String {
-    name.chars().filter(|c| !c.is_control()).take(40).collect()
-}
-
 fn main() -> ExitCode {
     env_logger::init();
     if std::env::args().any(|a| a == "--smoke") {
@@ -26,7 +21,7 @@ fn main() -> ExitCode {
         WindowSpec {
             // 远端窗口（S6e）：标题写明是哪台机器。
             title: match app::remote_arg() {
-                Some(name) => format!("Berth — {}", berth_app_clean(&name)),
+                Some(_) => app::window_title(),
                 None => "Berth".into(),
             },
             size_pt: (1200, 800),

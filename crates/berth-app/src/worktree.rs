@@ -3,10 +3,10 @@
 //! 请求走一条短连接，用 `ClientKind::App` 握手：daemon 只接受窗口、或用户自己在终端里运行的命令行
 //! 批准仓库命令，而窗口进程没有控制终端。
 
+use crate::conn::DaemonAt;
 use std::time::Duration;
 
-use berth_client::client::{Client, ClientError};
-use berth_client::paths::Paths;
+use berth_client::client::ClientError;
 use berth_shell::form::{Button, CANCEL, Form, Item, Submit};
 use berth_ui_model::wtree::status_text;
 use berth_ui_model::wtui::{Input, Popup, RemoveInfo, WtUi};
@@ -246,8 +246,8 @@ fn error_text(e: &ClientError) -> String {
     }
 }
 
-fn request_once(paths: &Paths, req: WorktreeRequest) -> Result<WorktreeReply, String> {
-    let mut c = Client::connect(paths, ClientKind::App).map_err(|e| error_text(&e))?;
+fn request_once(at: &DaemonAt, req: WorktreeRequest) -> Result<WorktreeReply, String> {
+    let mut c = at.client(ClientKind::App).map_err(|e| error_text(&e))?;
     match c.request(request::Req::Worktree(req), TIMEOUT) {
         Ok(response::Resp::Worktree(r)) => Ok(r),
         Ok(_) => Err("意外的响应".into()),
@@ -259,8 +259,8 @@ fn request_once(paths: &Paths, req: WorktreeRequest) -> Result<WorktreeReply, St
 const PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// 把一段文字交给 pane 里的 agent（S5d）；Err 是给用户看的原因。
-pub fn send_prompt(paths: &Paths, pane: String, text: String) -> Result<(), String> {
-    let mut c = Client::connect(paths, ClientKind::App).map_err(|e| error_text(&e))?;
+pub fn send_prompt(at: &DaemonAt, pane: String, text: String) -> Result<(), String> {
+    let mut c = at.client(ClientKind::App).map_err(|e| error_text(&e))?;
     let req = request::Req::Prompt(term_proto::msg::PromptRequest {
         pane,
         text,
@@ -274,10 +274,11 @@ pub fn send_prompt(paths: &Paths, pane: String, text: String) -> Result<(), Stri
 }
 
 /// pane 的当前目录底下的文件；取不到（不在仓库里、没有 git）时是空的。
-pub fn list_files(paths: &Paths, pane: String) -> Vec<String> {
+pub fn list_files(at: &DaemonAt, pane: String) -> Vec<String> {
     let req = request::Req::Files(term_proto::msg::FilesRequest { pane });
-    let reply =
-        Client::connect(paths, ClientKind::App).and_then(|mut c| c.request(req, PROMPT_TIMEOUT));
+    let reply = at
+        .client(ClientKind::App)
+        .and_then(|mut c| c.request(req, PROMPT_TIMEOUT));
     match reply {
         Ok(response::Resp::Files(f)) => f.paths,
         Ok(_) => Vec::new(),
@@ -290,11 +291,11 @@ pub fn list_files(paths: &Paths, pane: String) -> Vec<String> {
 
 /// 在后台线程里发请求，结果交给 `deliver`（由调用方送回 UI 线程）。
 pub fn spawn_request(
-    paths: Paths,
+    at: DaemonAt,
     req: WorktreeRequest,
     deliver: impl FnOnce(Result<WorktreeReply, String>) + Send + 'static,
 ) {
-    std::thread::spawn(move || deliver(request_once(&paths, req)));
+    std::thread::spawn(move || deliver(request_once(&at, req)));
 }
 
 #[cfg(test)]

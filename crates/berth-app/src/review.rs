@@ -1,10 +1,10 @@
 //! 审查窗口的接线（S3b）：把模型的页面照搬给外壳、把外壳的动作变成模型的输入、在后台线程里发请求。
 //! 请求走一条短连接（与 `berth` 命令行一样），不动窗口与 daemon 之间的长连接。
 
+use crate::conn::DaemonAt;
 use std::time::Duration;
 
-use berth_client::client::{Client, ClientError};
-use berth_client::paths::Paths;
+use berth_client::client::ClientError;
 use berth_shell::review_page as rp;
 use berth_ui_model::diffview::LineKind;
 use berth_ui_model::review as rm;
@@ -156,8 +156,8 @@ fn error_text(e: &ClientError) -> String {
 }
 
 /// 发一个请求（阻塞）；`Error` 响应也当作失败。
-pub fn request_once(paths: &Paths, req: request::Req) -> Result<response::Resp, String> {
-    let mut c = Client::connect(paths, ClientKind::Cli).map_err(|e| error_text(&e))?;
+pub fn request_once(at: &DaemonAt, req: request::Req) -> Result<response::Resp, String> {
+    let mut c = at.client(ClientKind::Cli).map_err(|e| error_text(&e))?;
     match c.request(req, TIMEOUT) {
         Ok(response::Resp::Error(e)) => Err(e.message),
         Ok(r) => Ok(r),
@@ -167,11 +167,11 @@ pub fn request_once(paths: &Paths, req: request::Req) -> Result<response::Resp, 
 
 /// 在后台线程里发请求，结果交给 `deliver`（由调用方送回 UI 线程）。
 pub fn spawn_request(
-    paths: Paths,
+    at: DaemonAt,
     req: request::Req,
     deliver: impl FnOnce(Result<response::Resp, String>) + Send + 'static,
 ) {
-    std::thread::spawn(move || deliver(request_once(&paths, req)));
+    std::thread::spawn(move || deliver(request_once(&at, req)));
 }
 
 #[cfg(test)]

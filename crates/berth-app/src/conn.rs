@@ -116,6 +116,60 @@ pub fn spawn_connect_command(
 /// 远端握手最多等多久（ssh 自己连 10 秒，再加远端拉起 daemon 的时间）。
 const HANDSHAKE: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// 这个进程连的 daemon（S6e）：本机的，或经传输命令连的远端。旁路的请求（Compose、审查、worktree）也连它，
+/// 不连本机。
+#[derive(Clone, Debug)]
+pub enum DaemonAt {
+    Local(Paths),
+    Remote(Vec<String>),
+}
+
+impl DaemonAt {
+    /// 新开一条连接（远端：每次起一个传输命令）。
+    pub fn client(&self, kind: ClientKind) -> Result<Client, berth_client::client::ClientError> {
+        match self {
+            DaemonAt::Local(paths) => Client::connect(paths, kind),
+            DaemonAt::Remote(argv) => {
+                let Some((program, args)) = argv.split_first() else {
+                    return Err(berth_client::client::ClientError::Transport(
+                        "配置里没有这个远端".into(),
+                    ));
+                };
+                let mut cmd = std::process::Command::new(program);
+                cmd.args(args);
+                Client::connect_command(cmd, kind, None, HANDSHAKE)
+            }
+        }
+    }
+}
+
+/// 连不上时再试有没有用（终审 C1）：默认要再试（网断、DNS、超时、合盖之后都会好）；
+/// 只有这几种再试也一样——版本不对、远端 shell 先往输出里写了东西、认证失败、主机密钥不对、远端没装 berth、
+/// 传输命令本身找不到。
+pub fn worth_retrying(e: &berth_client::client::ClientError) -> bool {
+    use berth_client::client::ClientError;
+    match e {
+        ClientError::Refused(_) => false,
+        ClientError::Connect(io) => io.kind() != std::io::ErrorKind::NotFound,
+        ClientError::Transport(said) => {
+            let said = said.to_ascii_lowercase();
+            ![
+                "permission denied",
+                "host key verification failed",
+                "remote host identification has changed",
+                "command not found",
+                "berth: not found",
+                "no such file or directory",
+                "too many authentication failures",
+            ]
+            .iter()
+            .any(|p| said.contains(p))
+                && !said.contains("启动文件")
+        }
+        _ => true,
+    }
+}
+
 /// 连上了就一直收帧，断了投递 `Lost`。
 fn run(
     generation: u64,
@@ -126,8 +180,14 @@ fn run(
     let client = match client {
         Ok(c) => c,
         Err(e) => {
-            // 传输命令自己说了为什么（认证失败、找不到 berth）、版本不对：再试也一样。
-            let retry = !matches!(e, ClientError::Transport(_) | ClientError::Refused(_));
+            let retry = worth_retrying(&e);
+            let e = match e {
+                // 传输命令找不到：多半是从程序坞打开的窗口程序 PATH 很短。
+                ClientError::Connect(io) if io.kind() == std::io::ErrorKind::NotFound => {
+                    ClientError::Transport("找不到传输命令：配置里的 command 写成完整路径".into())
+                }
+                e => e,
+            };
             deliver(
                 generation,
                 ConnMsg::Failed {
