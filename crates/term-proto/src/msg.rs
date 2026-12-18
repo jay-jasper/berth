@@ -126,6 +126,9 @@ pub struct HelloAck {
     /// 非空表示拒绝连接，内容是原因。
     #[prost(string, tag = "5")]
     pub rejected: String,
+    /// 要告诉用户的事（S6e：远端没开 linger）。
+    #[prost(string, repeated, tag = "6")]
+    pub warnings: Vec<String>,
 }
 
 /// 主版本不同拒绝连接（docs/08 第 2 节）；次版本差异靠 caps。

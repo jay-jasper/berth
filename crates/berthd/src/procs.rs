@@ -35,6 +35,28 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// Linux 上 systemd 没给这个用户开 linger：用户全部退出登录后，daemon 与 pane 会被清掉（S6e 规格 5.1）。
+/// 远端机器上尤其要紧；查不到（没有 loginctl）就不说。
+#[cfg(target_os = "linux")]
+pub fn linger_warning() -> Option<String> {
+    let uid = rustix::process::getuid().as_raw().to_string();
+    let out = std::process::Command::new("loginctl")
+        .args(["show-user", &uid, "--property=Linger", "--value"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && value == "no").then(|| {
+        "这台机器的 systemd 没给你开 linger：退出全部登录后 Berth 与 pane 会被清掉。可以运行 `loginctl enable-linger`".to_string()
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn linger_warning() -> Option<String> {
+    None
+}
+
 /// 全部进程的父进程，一次读出来（S6d：扫端口时要问很多个）。只有 Windows 这样做划算：别的平台为 None，逐个问。
 #[cfg(windows)]
 pub fn parent_map() -> Option<HashMap<u32, u32>> {

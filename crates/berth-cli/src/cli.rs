@@ -164,6 +164,11 @@ pub enum DaemonCmd {
         #[arg(long)]
         json: bool,
     },
+    /// 把 stdin/stdout 接到本机 daemon（远端用：`ssh host berth daemon proxy --stdio`；没在跑就先拉起）
+    Proxy {
+        #[arg(long, required = true)]
+        stdio: bool,
+    },
 }
 
 #[derive(Subcommand)]
