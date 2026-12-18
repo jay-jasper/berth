@@ -1588,3 +1588,65 @@ fn the_command_being_read_stays_on_top() {
     while r.answer_command().is_some() {}
     assert!(!r.lines()[0].starts_with("✕"));
 }
+
+/// 终审：结果在路上时换了 pane，不把窗口拽到 agent 那边；顶上那条被按键挡住过也会补上。
+#[test]
+fn late_answers_do_not_move_the_window() {
+    let mut r = Rig::new(50, 6, 1 << 20);
+    r.add(PaneState {
+        id: "p".into(),
+        argv: vec!["sh".into()],
+        alive: true,
+        worktree: "w1".into(),
+        ..Default::default()
+    });
+    r.add(agent("a1", "w1"));
+    r.add(PaneState {
+        id: "q".into(),
+        alive: true,
+        ..Default::default()
+    });
+    r.write(&(shell_run("make", &numbered(0..30), 2) + PROMPT));
+    let key = CommandKey::HandOff;
+    r.handle(Event::Command { window: W, key });
+    while r.answer_command().is_some() {}
+    r.handle(Event::Select {
+        window: W,
+        pane: "q".into(),
+    });
+    let is_text = |f: &Frame| matches!(f, Frame::TextFetch(_));
+    let i = r.sent.iter().position(is_text).unwrap();
+    let Frame::TextFetch(f) = r.sent.remove(i) else {
+        unreachable!()
+    };
+    let fx = r.handle(Event::SelectionText(selection_text(&f.pane, &r.term, &f)));
+    assert!(!fx.iter().any(|e| matches!(e, Effect::HandOff { .. })));
+}
+
+#[test]
+fn the_top_line_catches_up_after_a_key() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&(shell_run("make test", &numbered(0..30), 2) + PROMPT));
+    let key = CommandKey::CopyOutput;
+    r.handle(Event::Command { window: W, key });
+    r.scroll(ScrollBy::To(10));
+    while r.answer_command().is_some() {}
+    r.settle();
+    assert!(
+        r.lines()[0].starts_with("✕ 2  $ make test"),
+        "{:?}",
+        r.lines()
+    );
+    // 点在那几格右边：不是点它。
+    r.handle(Event::Pointer {
+        window: W,
+        what: Pointer::Press {
+            clicks: 1,
+            block: false,
+        },
+        y: 0,
+        cell: 39,
+        edge: 39,
+    });
+    assert!(r.lines()[0].starts_with("✕ 2"));
+}

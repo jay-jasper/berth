@@ -370,7 +370,6 @@ pub enum Effect {
     Send(Frame),
     RedrawCanvas(WindowId),
     RedrawSidebar,
-    /// 选区的文本写进系统剪贴板；`primary`：写进 Linux 的主选区。`truncated`：太长，只有开头。
     /// 把一段话放进 `target` 这个 agent pane 的 Compose 框（S6a），状态行写 `note`。
     HandOff {
         window: WindowId,
@@ -378,6 +377,7 @@ pub enum Effect {
         text: String,
         note: String,
     },
+    /// 选区的文本写进系统剪贴板；`primary`：写进 Linux 的主选区。`truncated`：太长，只有开头。
     SetClipboard {
         window: WindowId,
         text: String,
@@ -451,6 +451,8 @@ struct Window {
     sticky: Option<(u64, String)>,
     /// 问顶上那条时画面又动了：答完再问一次。
     sticky_again: bool,
+    /// 上次问顶上那条时，画面第一行与 `epoch`。
+    sticky_at: Option<(u64, u64)>,
     /// 正开着的查找：(第几次打开的, 状态)。
     find: Option<(u64, Find)>,
     /// 上次找的是什么。
@@ -970,11 +972,10 @@ impl AppModel {
             return self.follow(w, fx);
         }
         // 点顶上那条：跳到那条命令。
-        let sticky = self
-            .windows
-            .get(&w)
-            .and_then(|w| w.sticky.as_ref().map(|s| s.0));
-        if let (Pointer::Press { .. }, 0, Some(row)) = (what, y, sticky) {
+        let sticky = self.windows.get(&w).and_then(|w| w.sticky.as_ref());
+        let on_label = sticky.filter(|(_, text)| usize::from(cell) < label_cells(text).len());
+        if let (Pointer::Press { clicks: 1, .. }, 0, Some((row, _))) = (what, y, on_label) {
+            let row = *row;
             return self.scroll(w, ScrollBy::To(row), fx);
         }
         let Some((rows, epoch)) = self
@@ -1113,11 +1114,15 @@ impl AppModel {
             fx.push(Effect::Send(Frame::TextFetch(next.clone())));
         }
         if let Some(Label::HandOff(h)) = label {
-            // 空的：请求在路上时行号作废了。
-            if asked.pane == t.pane && !t.text.is_empty() {
-                self.deliver_hand_off(window, *h, Some(&t.text), fx);
+            // 人已经去看别的 pane 了：不把窗口拽走。
+            if self.selected(window) != Some(asked.pane.as_str()) || asked.pane != t.pane {
+                return;
             }
-            return;
+            // 空的：请求在路上时行号作废了。
+            if t.text.is_empty() {
+                return self.toast(window, "那条命令已经不在了".into(), fx);
+            }
+            return self.deliver_hand_off(window, *h, Some(&t.text), fx);
         }
         let label = match label {
             Some(Label::Output(l)) => Some(l),
@@ -1213,6 +1218,10 @@ impl AppModel {
         if key == CommandKey::Sticky {
             return self.on_sticky(w, &pane, asked, c, fx);
         }
+        // 按键挡住过的顶上那条，现在问。
+        if self.windows.get(&w).is_some_and(|w| w.sticky_again) {
+            self.refresh_sticky(w, fx);
+        }
         // 请求在路上时换了 pane、行号作废了：当作没按。
         let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
         if self.selected(w) != Some(pane.as_str())
@@ -1307,7 +1316,18 @@ impl AppModel {
             win.sticky_again = true;
             return;
         }
+        let pressed = |f: &(WindowId, String, u64, CommandKey)| f.3 != CommandKey::Sticky;
+        if self.finding.iter().any(pressed) {
+            // 用户按的键还没答：答完再问。
+            win.sticky_again = true;
+            return;
+        }
         win.sticky_again = false;
+        let epoch = self
+            .mirrors
+            .get(win.selected.as_deref().unwrap_or_default())
+            .and_then(|m| Some(m.history()?.epoch));
+        win.sticky_at = win.top.zip(epoch);
         self.find_command(w, CommandKey::Sticky, fx);
     }
 
@@ -1752,7 +1772,11 @@ impl AppModel {
             .map(|(id, _)| *id)
             .collect();
         for w in watching {
-            self.refresh_sticky(w, fx);
+            let win = &self.windows[&w];
+            let now = win.top.zip(range.map(|r| r.epoch));
+            if win.sticky_at != now {
+                self.refresh_sticky(w, fx);
+            }
         }
     }
 
@@ -1919,6 +1943,7 @@ impl AppModel {
                         find: None,
                         sticky: None,
                         sticky_again: false,
+                        sticky_at: None,
                         last_find: String::new(),
                     },
                 );
