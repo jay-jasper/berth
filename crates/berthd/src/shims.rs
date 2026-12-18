@@ -551,11 +551,12 @@ mod tests {
         let it = install(&d, &berth).unwrap();
         let claude = std::fs::read_to_string(it.shim_dir.join(script_name("claude"))).unwrap();
         assert!(claude.contains("shim claude --"), "{claude}");
-        let open = std::fs::read_to_string(it.shim_dir.join(open_script_name())).unwrap();
-        assert!(
-            open.contains("berth' open") || open.contains("berth\" open"),
-            "{open}"
-        );
+        // Windows 不装（BROWSER 也不设）。
+        #[cfg(unix)]
+        {
+            let open = std::fs::read_to_string(it.shim_dir.join(open_script_name())).unwrap();
+            assert!(open.contains("berth' open"), "{open}");
+        }
         // BROWSER：没设的设成它，用户设了的不动。
         let mut env: Vec<(OsString, OsString)> = Vec::new();
         rewrite(&["/bin/sh".into()], &mut env, &it);
