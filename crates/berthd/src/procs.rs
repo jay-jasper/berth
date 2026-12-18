@@ -37,14 +37,23 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
 
 /// Linux 上 systemd 没给这个用户开 linger：用户全部退出登录后，daemon 与 pane 会被清掉（S6e 规格 5.1）。
 /// 远端机器上尤其要紧；查不到（没有 loginctl）就不说。
+/// 最多等 2 秒（logind、D-Bus 卡住时不拖住 daemon 启动）。
+/// shortcut: 只在 daemon 起来时查一次，用户开了 linger 后要等 daemon 重启提示才消失。
 #[cfg(target_os = "linux")]
 pub fn linger_warning() -> Option<String> {
     let uid = rustix::process::getuid().as_raw().to_string();
-    let out = std::process::Command::new("loginctl")
-        .args(["show-user", &uid, "--property=Linger", "--value"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let out = std::process::Command::new("loginctl")
+            .args(["show-user", &uid, "--property=Linger", "--value"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
+        let _ = tx.send(out);
+    });
+    let out = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .ok()?
         .ok()?;
     let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && value == "no").then(|| {
