@@ -211,6 +211,19 @@ fn transport_failures_say_whether_to_retry() {
     );
     let (_, retry) = run("exit 1");
     assert!(retry);
+    // 终审 C1：网断、DNS、超时都要再试（合上笔记本再打开时就是这样）。
+    for said in [
+        "ssh: Could not resolve hostname devbox: nodename nor servname provided, or not known",
+        "ssh: connect to host devbox port 22: Operation timed out",
+        "ssh: connect to host devbox port 22: Network is unreachable",
+        "kex_exchange_identification: read: Connection reset by peer",
+    ] {
+        let (text, retry) = run(&format!("echo '{said}' >&2; exit 255"));
+        assert!(retry, "{text}");
+    }
+    // 远端没装 berth：不再试。
+    let (_, retry) = run("echo 'bash: line 1: berth: command not found' >&2; exit 127");
+    assert!(!retry);
     let (_, retry) = run("");
     assert!(retry);
 }

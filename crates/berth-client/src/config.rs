@@ -97,8 +97,13 @@ fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
         .get("name")
         .and_then(|n| n.as_str())
         .map(str::trim)
-        .filter(|n| !n.is_empty() && n.chars().count() <= 40 && !n.chars().any(char::is_control))
-        .ok_or("要有 name（不超过 40 个字）")?
+        .filter(|n| {
+            !n.is_empty()
+                && !n.starts_with('-')
+                && n.chars().count() <= 40
+                && !n.chars().any(char::is_control)
+        })
+        .ok_or("要有 name（不超过 40 个字，不以 - 开头）")?
         .to_string();
     let via = match (t.get("ssh"), t.get("command")) {
         (Some(s), None) => {

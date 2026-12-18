@@ -93,6 +93,7 @@ fn a_failing_transport_says_why() {
     }
 }
 
+#[cfg(unix)]
 fn sh_cmd(script: &str) -> Command {
     let mut c = Command::new("/bin/sh");
     c.args(["-c", script]);

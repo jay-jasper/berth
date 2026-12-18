@@ -44,6 +44,7 @@ use term_proto::msg::{
 };
 
 use crate::ask::Ask;
+use crate::conn::DaemonAt;
 use crate::conn::{ConnMsg, Link, spawn_connect};
 use crate::fonts::platform_fonts;
 use crate::input::{
@@ -96,8 +97,12 @@ fn open_remote(name: &str) {
             .stdin(std::process::Stdio::null())
             .spawn()
     });
-    if let Err(e) = spawned {
-        set_status(&format!("开不了远端窗口：{e}"));
+    match spawned {
+        // 它退出时收掉，不留僵尸进程。
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => set_status(&format!("开不了远端窗口：{e}")),
     }
 }
 
@@ -246,10 +251,25 @@ pub struct App {
     remote: Option<RemoteTarget>,
 }
 
-/// 远端：配置里的名字，和连它的命令（配置里没有这个名字时是 None）。
+/// 远端：配置里的名字（连它的命令每次连的时候从配置里找，改了配置就用新的）。
 struct RemoteTarget {
     name: String,
-    argv: Option<Vec<String>>,
+}
+
+/// 外来的文字放进状态行：去掉控制字符，最多 300 个字。
+fn short(text: &str) -> String {
+    sidebar::clean(text).chars().take(300).collect()
+}
+
+/// 窗口标题：远端进程写上机器名（名字来自命令行：去掉控制字符与改变书写方向的字符，最多 40 个字）。
+pub fn window_title() -> String {
+    match remote_arg() {
+        Some(name) => format!(
+            "Berth — {}",
+            sidebar::clean(&name).chars().take(40).collect::<String>()
+        ),
+        None => "Berth".into(),
+    }
 }
 
 /// `--remote NAME`（S6e）。
@@ -260,23 +280,43 @@ pub fn remote_arg() -> Option<String> {
 }
 
 /// 地址指向「这台机器自己」：远端窗口里这样的地址在本机打开是错的（S6e）。
+/// shortcut: 解析到本机的域名（`localtest.me`、`*.nip.io`）认不出（要查 DNS）。
 fn local_address(uri: &str) -> bool {
-    let Some((_, rest)) = uri.split_once("://") else {
+    let Some((scheme, rest)) = uri.split_once("://") else {
         return false;
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // 远端的文件路径在本机没有意义（终审 I3）。
+    if scheme.eq_ignore_ascii_case("file") {
+        return true;
+    }
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
     let host = authority.rsplit('@').next().unwrap_or("");
     let host = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
+        Some(v6) => {
+            let v6 = v6.split(']').next().unwrap_or("");
+            return v6.parse::<std::net::Ipv6Addr>().is_ok_and(|a| {
+                a.is_loopback()
+                    || a.is_unspecified()
+                    || a.to_ipv4_mapped()
+                        .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+            });
+        }
         None => host.split(':').next().unwrap_or(""),
     }
+    .trim_end_matches('.')
     .to_ascii_lowercase();
+    // 全是数字（十进制、十六进制、八进制、点分不全）的：浏览器当成 IPv4 地址，可能就是本机。一律不开。
+    let numeric = !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '.' || c == 'x');
+    let dotted_digits = host
+        .split('.')
+        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
     host == "localhost"
         || host.ends_with(".localhost")
-        || host.starts_with("127.")
-        || host == "0.0.0.0"
-        || host == "::1"
-        || host == "::"
+        || host.is_empty()
+        || (numeric && (dotted_digits || host.starts_with("0x") || !host.contains('.')))
 }
 
 fn with_app(f: impl FnOnce(&Rc<App>)) {
@@ -303,14 +343,36 @@ impl App {
         self.generation.set(generation);
         let base = self.snapshot.borrow().clone();
         let deliver = |g, msg| post_ui(Box::new(move || with_app(|a| a.on_conn(g, msg))));
-        match &self.remote {
-            None => spawn_connect(generation, self.paths.clone(), base, true, deliver),
-            Some(RemoteTarget {
-                argv: Some(argv), ..
-            }) => crate::conn::spawn_connect_command(generation, argv.clone(), base, deliver),
-            Some(RemoteTarget { name, argv: None }) => {
-                set_status(&format!("配置文件里没有叫 {} 的远端", sidebar::clean(name)));
+        match self.daemon_at() {
+            DaemonAt::Local(paths) => spawn_connect(generation, paths, base, true, deliver),
+            DaemonAt::Remote(argv) if !argv.is_empty() => {
+                crate::conn::spawn_connect_command(generation, argv, base, deliver)
             }
+            DaemonAt::Remote(_) => {
+                let name = self
+                    .remote
+                    .as_ref()
+                    .map(|r| sidebar::clean(&r.name))
+                    .unwrap_or_default();
+                set_status(&format!("配置文件里没有叫 {name} 的远端（改了配置会再试）"));
+                self.apply(Event::ConnectStopped);
+            }
+        }
+    }
+
+    /// 这个进程连的 daemon：本机，或配置里的那台远端（没有这个名字时是空的命令）。
+    fn daemon_at(&self) -> DaemonAt {
+        match &self.remote {
+            None => DaemonAt::Local(self.paths.clone()),
+            Some(r) => DaemonAt::Remote(
+                self.settings
+                    .borrow()
+                    .remotes()
+                    .into_iter()
+                    .find(|x| x.name == r.name)
+                    .map(|x| x.argv())
+                    .unwrap_or_default(),
+            ),
         }
     }
 
@@ -330,8 +392,14 @@ impl App {
                 }
                 // 远端的提示（没开 linger）：本机的 daemon 也会说，但那是给远端机器准备的话。
                 if self.remote.is_some() && !warnings.is_empty() {
-                    let text: Vec<String> = warnings.iter().map(|w| sidebar::clean(w)).collect();
-                    set_status(&text.join("；"));
+                    let text: Vec<String> = warnings.iter().map(|w| short(w)).collect();
+                    let problem = self.settings.borrow().problem.clone();
+                    let all: Vec<String> = [problem]
+                        .into_iter()
+                        .filter(|p| !p.is_empty())
+                        .chain(text)
+                        .collect();
+                    set_status(&all.join("；"));
                 }
                 *self.link.borrow_mut() = Some(Link::new(writer));
                 *self.images.borrow_mut() = ImageLoader::default();
@@ -386,15 +454,16 @@ impl App {
                 }
                 // 侧栏状态行写明原因（例如找不到 berthd），同样的错误不重复刷新（审查 I3）。
                 if *self.last_error.borrow() != e {
-                    set_status(&format!("连不上 daemon：{e}"));
+                    set_status(&format!("连不上 daemon：{}", short(&e)));
                     *self.last_error.borrow_mut() = e.clone();
                 }
                 if !retry {
-                    // 再试也一样（认证失败、远端没装 Berth、版本不对）：说清楚，不再试。重开窗口再连。
+                    // 再试也一样（认证失败、远端没装 Berth、版本不对）：说清楚，停下；改了配置会再试。
                     let to = self.remote.as_ref().map_or(String::new(), |r| {
                         format!("连不上 {}：", sidebar::clean(&r.name))
                     });
-                    set_status(&format!("{to}{}", sidebar::clean(&e)));
+                    set_status(&format!("{to}{}", short(&e)));
+                    self.apply(Event::ConnectStopped);
                     return;
                 }
                 let first = self.model.borrow().conn() == ConnState::Connecting;
@@ -749,7 +818,7 @@ impl App {
         for o in outputs {
             match o {
                 Output::Request { req_id, req } => {
-                    crate::worktree::spawn_request(self.paths.clone(), req, move |result| {
+                    crate::worktree::spawn_request(self.daemon_at(), req, move |result| {
                         post_ui(Box::new(move || {
                             with_app(|a| a.wt_input(w, Input::Reply { req_id, result }));
                         }));
@@ -966,6 +1035,11 @@ impl App {
     /// `clicked`：用户在画面上点的（地址被窗口截断时先问）；false = 程序要开的（`berth open`）。
     fn open_link(&self, w: WindowId, uri: String, clicked: bool) {
         use berth_ui_model::links::{Verdict, judge};
+        // 远端窗口里的本机文件：说的是远端的路径。
+        if self.remote.is_some() && matches!(judge(&uri), Verdict::Reveal(_)) {
+            set_status("这是远端机器上的文件，本机打不开");
+            return;
+        }
         if let Some(r) = &self.remote
             && local_address(&uri)
         {
@@ -1025,6 +1099,10 @@ impl App {
         // 上次的说明也在这里清掉。连不上 daemon 的说明更要紧，不盖它。
         if self.last_error.borrow().is_empty() {
             set_status(&problem);
+        }
+        // 停下来不再重试的：配置改了（远端的写法可能修好了），再试一次。
+        if self.model.borrow().conn() == ConnState::Stopped {
+            self.connect();
         }
         self.apply(Event::ThemeChanged);
         self.redraw_all();
@@ -1287,7 +1365,7 @@ impl App {
         for o in outputs {
             match o {
                 ReviewOutput::Request { req_id, req } => {
-                    crate::review::spawn_request(self.paths.clone(), req, move |result| {
+                    crate::review::spawn_request(self.daemon_at(), req, move |result| {
                         post_ui(Box::new(move || {
                             with_app(|a| a.review_input(h, ReviewInput::Reply { req_id, result }));
                         }));
@@ -1385,7 +1463,7 @@ impl App {
             .or_default()
             .handle(input);
         for o in outputs {
-            let paths = self.paths.clone();
+            let paths = self.daemon_at();
             match o {
                 Output::Send { pane, text } => {
                     std::thread::spawn(move || {
@@ -1516,7 +1594,7 @@ impl App {
     /// Cmd+N：开一个新窗口（侧栏 + 画布，独立选择 pane）。
     fn new_window(self: &Rc<App>) {
         let h = self.shell.open_window(WindowSpec {
-            title: "Berth".into(),
+            title: window_title(),
             size_pt: (1000, 700),
         });
         self.open_canvas(window_of(h), h);
@@ -1878,6 +1956,14 @@ fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool
     let grid = match model.conn() {
         ConnState::Disconnected => message_grid(cols, rows, &["daemon 已断开，正在重连…"]),
         ConnState::Connecting => message_grid(cols, rows, &["正在连接 daemon…"]),
+        ConnState::Stopped => message_grid(
+            cols,
+            rows,
+            &[
+                "连不上，已停止重试",
+                "原因写在侧栏的状态行；改了配置文件会再试",
+            ],
+        ),
         ConnState::Connected if model.panes().is_empty() => {
             let mut lines = vec![new_pane_hint()];
             lines.extend(model.toast_text(w));
@@ -2177,7 +2263,6 @@ pub fn setup(shell: &NshShellHost) {
     let paths = Paths::from_env();
     let mut settings = Settings::new(berth_client::config::default_path());
     settings.reload();
-    let remotes = settings.remotes();
     set_status(&settings.problem);
     let app = Rc::new(App {
         shell: shell.clone(),
@@ -2213,10 +2298,7 @@ pub fn setup(shell: &NshShellHost) {
         smoke_created: Cell::new(false),
         shutting_down: Cell::new(false),
         last_error: RefCell::new(String::new()),
-        remote: remote_arg().map(|name| RemoteTarget {
-            argv: remotes.iter().find(|r| r.name == name).map(|r| r.argv()),
-            name,
-        }),
+        remote: remote_arg().map(|name| RemoteTarget { name }),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
@@ -2364,6 +2446,20 @@ mod tests {
             "http://0.0.0.0:8080",
             "http://app.localhost/",
             "http://user@localhost:1/",
+        ] {
+            assert!(local_address(yes), "{yes}");
+        }
+        // 终审 I3：各种写法的本机地址，与远端的文件。
+        for yes in [
+            "http://localhost./",
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://0177.0.0.1/",
+            "http://0/",
+            "http://127.1/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[0:0:0:0:0:0:0:1]/",
+            "file:///etc/hosts",
         ] {
             assert!(local_address(yes), "{yes}");
         }
