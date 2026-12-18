@@ -12,6 +12,7 @@ pub mod lock;
 pub mod pane;
 pub mod ports;
 pub mod procs;
+mod prs;
 pub mod recover;
 pub mod repoconf;
 pub mod review;

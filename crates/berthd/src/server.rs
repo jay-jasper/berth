@@ -116,6 +116,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         extras: Default::default(),
         auto_resume: Default::default(),
         port_scan: Default::default(),
+        prs: Default::default(),
         paths,
         store,
         holder_src,
@@ -161,6 +162,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         daemon.restore(records);
         // 仓库与 worktree（S3c）：读元数据，扫描记住的仓库。
         daemon.wt_init();
+        daemon.pr_start();
         daemon
     })
     .await

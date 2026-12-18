@@ -2143,6 +2143,32 @@ pub struct WorktreeState {
     /// 新建时要告诉用户的事（本地文件只复制了一部分、共享目录没链接上）。
     #[prost(string, repeated, tag = "12")]
     pub notes: Vec<String>,
+    /// 分支对应的 GitHub PR（S6d；问 `gh` 得来）。None = 没有、没问过或问不了。
+    #[prost(message, optional, tag = "13")]
+    pub pr: Option<PrState>,
+}
+
+/// worktree 分支的 PR 与 check 汇总（S6d）。
+#[derive(Clone, PartialEq, Eq, prost::Message)]
+pub struct PrState {
+    #[prost(uint32, tag = "1")]
+    pub number: u32,
+    /// `OPEN` / `MERGED` / `CLOSED`
+    #[prost(string, tag = "2")]
+    pub state: String,
+    #[prost(bool, tag = "3")]
+    pub draft: bool,
+    #[prost(string, tag = "4")]
+    pub url: String,
+    #[prost(uint32, tag = "5")]
+    pub passed: u32,
+    #[prost(uint32, tag = "6")]
+    pub failed: u32,
+    #[prost(uint32, tag = "7")]
+    pub pending: u32,
+    /// 失败的 check 的名字（最多 20 个）。
+    #[prost(string, repeated, tag = "8")]
+    pub failed_names: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

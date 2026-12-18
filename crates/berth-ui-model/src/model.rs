@@ -258,6 +258,11 @@ pub enum Event {
         window: WindowId,
         pane: String,
     },
+    /// 把 worktree 的 PR 上失败的 check 交给那里的 agent（S6d）。
+    FixChecks {
+        window: WindowId,
+        worktree: String,
+    },
     Screen(ScreenFrameIn),
     /// 翻看历史要来的行。
     History(HistoryRows),
@@ -1403,6 +1408,62 @@ impl AppModel {
     }
 
     /// 交给哪个 agent：同一个 worktree（没有 worktree 时同一个目录）里活着的、检测到 agent 的 pane，最近看过的在前。
+    /// PR 上失败的 check 交给这个 worktree 里的 agent（S6d）：选中的优先，其次最近看过的。只预填，用户确认才发。
+    fn fix_checks(&mut self, w: WindowId, worktree: &str, fx: &mut Vec<Effect>) {
+        let Some(pr) = self
+            .worktrees
+            .iter()
+            .find(|t| t.id == worktree)
+            .and_then(|t| t.pr.clone())
+            .filter(|p| p.failed > 0)
+        else {
+            return;
+        };
+        let selected = self.selected(w).map(str::to_string);
+        let mut agents: Vec<&PaneView> = self
+            .panes
+            .iter()
+            .filter(|p| p.worktree == worktree && p.alive)
+            .filter(|p| {
+                p.status
+                    .as_ref()
+                    .is_some_and(|s| s.state != AgentState::None)
+            })
+            .collect();
+        let rank = |p: &&PaneView| {
+            let picked = selected.as_deref() == Some(p.id.as_str());
+            (
+                !picked,
+                self.recent
+                    .iter()
+                    .position(|r| *r == p.id)
+                    .map_or(usize::MAX, |i| usize::MAX - 1 - i),
+            )
+        };
+        agents.sort_by_key(rank);
+        let Some(target) = agents.first().map(|p| p.id.clone()) else {
+            self.toast(w, " 这个 worktree 里没有 agent ".into(), fx);
+            return;
+        };
+        let names: Vec<String> = pr
+            .failed_names
+            .iter()
+            .map(|n| crate::handoff::redact(n).0)
+            .collect();
+        let text = format!(
+            "PR #{n} 上这些 check 失败了：{}。\n用 `gh pr checks {n}` 看是哪一步、日志说了什么，找出原因并修好。",
+            names.join("、"),
+            n = pr.number
+        );
+        let note = format!("PR #{} 的 {} 个失败 check", pr.number, pr.failed);
+        fx.push(Effect::HandOff {
+            window: w,
+            target,
+            text,
+            note,
+        });
+    }
+
     fn hand_off_targets(&self, from: &str) -> Vec<String> {
         let Some(src) = self.pane(from) else {
             return Vec::new();
@@ -2075,6 +2136,7 @@ impl AppModel {
                     self.command(cmd, &mut fx);
                 }
             }
+            Event::FixChecks { window, worktree } => self.fix_checks(window, &worktree, &mut fx),
             Event::Select { window, pane } => {
                 if self.windows.contains_key(&window) && self.pane(&pane).is_some() {
                     self.set_selection(window, Some(pane), &mut fx);

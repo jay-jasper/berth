@@ -176,7 +176,15 @@ pub enum DiffBase {
 
 影子仓库保存了每一轮的 baseline 与 head，所以可以对当前文件做「按轮的 blame」：每一行最后是在哪一轮被改动的，Review 的 gutter 据此标出「本轮 / 第 N 轮 / 回合之外（用户或其他进程）」（参考 Orca 的 AI Attribution，它只存在本地、不进 git，已确认）。只在本地计算，不写入用户仓库；轮次被保留策略清理后，对应的行显示为「未知」。
 
-### 3.6 PR 状态（设计，P3）
+### 3.6 PR 状态（S6d 计划 2 落地）
+
+**落地的做法**（[S6d 规格](superpowers/specs/2026-12-18-s6d-ports-pr-design.md)，决定 2、3）：不自己发请求、不读令牌，在 worktree 目录里跑用户登录好的
+`gh pr view --json number,state,isDraft,url,statusCheckRollup`（`berthd/src/prs.rs`；`BERTH_GH` 可指定 `gh` 的位置）。有窗口连着时每个 worktree 60 秒问一次，
+没有时 5 分钟，PR 合并或关闭后 30 分钟，±10%；`git push`、`gh pr …` 结束后几秒内再问。找不到 `gh` 或没登录时不显示，30 分钟后再看。
+结果是 `WorktreeState.pr`。侧栏的「交给 agent」把失败的 check 名字（像密钥的隐去）预填进这个 worktree 里 agent 的 Compose 框，用户确认才发。
+与下面原设计的差别：不区分侧栏里看不看得到（daemon 不知道），按有没有窗口连着算。
+
+下面是原设计：
 
 侧栏显示 worktree 分支对应的 PR 编号、状态和 checks（参考 cmux，已确认）：
 
