@@ -35,6 +35,38 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// 全部进程的父进程，一次读出来（S6d：扫端口时要问很多个）。只有 Windows 这样做划算：别的平台为 None，逐个问。
+#[cfg(windows)]
+pub fn parent_map() -> Option<HashMap<u32, u32>> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: 快照句柄用完即关；结构体的 dwSize 按要求设置。
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut map = HashMap::new();
+        let mut ok = Process32FirstW(snap, &mut e);
+        while ok != 0 {
+            map.insert(e.th32ProcessID, e.th32ParentProcessID);
+            ok = Process32NextW(snap, &mut e);
+        }
+        CloseHandle(snap);
+        Some(map)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn parent_map() -> Option<HashMap<u32, u32>> {
+    None
+}
+
 #[cfg(windows)]
 pub fn parent_pid(pid: u32) -> Option<u32> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};

@@ -17,18 +17,20 @@ pub fn run(urls: Vec<String>, paths: &Paths) -> Result<(), Fail> {
     // 不为了开一个链接去起 daemon。
     let mut client = Client::connect(paths, ClientKind::Cli).ok();
     for url in urls {
-        let delivered = client.as_mut().is_some_and(|c| {
-            let req = request::Req::Open(OpenRequest {
-                pane: pane.clone(),
-                url: url.clone(),
-            });
-            matches!(
-                c.request(req, Duration::from_secs(5)),
-                Ok(response::Resp::Open(r)) if r.delivered
-            )
-        });
-        if !delivered {
+        let Some(c) = client.as_mut() else {
             open_here(&url)?;
+            continue;
+        };
+        let req = request::Req::Open(OpenRequest {
+            pane: pane.clone(),
+            url: url.clone(),
+        });
+        // 只在 daemon 明说「没有窗口」时自己开：没收到回答时可能已经开了，不再开第二次。
+        match c.request(req, Duration::from_secs(5)) {
+            Ok(response::Resp::Open(r)) if r.delivered => {}
+            Ok(response::Resp::Open(_)) => open_here(&url)?,
+            Ok(_) => return Err(Fail::new("意外的响应")),
+            Err(e) => return Err(Fail::new(format!("没有交给 Berth：{e}"))),
         }
     }
     Ok(())
@@ -44,12 +46,16 @@ fn open_here(url: &str) -> Result<(), Fail> {
     let mut cmd = if cfg!(target_os = "macos") {
         std::process::Command::new("open")
     } else if cfg!(windows) {
-        // 不经 cmd 的 `start`：地址里的 `&` 会被当成命令分隔符。
-        std::process::Command::new("explorer")
+        // 不经 cmd 的 `start`（地址里的 `&` 会被当成命令分隔符），也不用 explorer（它把逗号当成参数分隔）。
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
     } else {
         std::process::Command::new("xdg-open")
     };
-    cmd.arg(url)
+    // BROWSER 指着我们自己：xdg-open 在没有桌面环境时会用它，就又回到这里，一直调下去。
+    cmd.env_remove("BROWSER")
+        .arg(url)
         .status()
         .map_err(|e| Fail::new(format!("打不开 {url}：{e}")))?;
     Ok(())
