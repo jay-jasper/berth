@@ -252,3 +252,55 @@ fn without_history_the_saved_cursor_still_follows_its_text() {
     feed(&mut t, "\x1b8*");
     assert_eq!(t.row_text(0).trim_end(), "C*EF");
 }
+
+/// zsh 收到 SIGWINCH：按旧宽度算，光标在提示符下面几行就往上移几行，`\r`、`\e[J`，再把提示符和输入画一遍
+///（2026-12-18 在真的 zsh 5.9 里看到的）。
+fn zsh_redraw(t: &mut Terminal, line: &str, old_cols: usize) {
+    let up = line.chars().count() / old_cols;
+    let up = if up > 0 {
+        format!("\x1b[{up}A")
+    } else {
+        String::new()
+    };
+    feed(t, &format!("{up}\r\x1b[J{line}"));
+}
+
+#[test]
+fn a_redrawing_shell_leaves_exactly_one_prompt() {
+    let prompt = "long-prompt-/some/where/deep/in/a/tree-abcdefghij> ";
+    let line = format!("{prompt}echo some typed text");
+    for redraw in [true, false] {
+        let mut t = Terminal::with_scrollback(40, 6, 1 << 20);
+        let mark = if redraw {
+            "\x1b]133;A;redraw=1\x07"
+        } else {
+            "\x1b]133;A\x07"
+        };
+        feed(&mut t, &format!("out1\r\nout2\r\n{mark}{line}"));
+        let mut old = 40;
+        for cols in [20u16, 40, 15, 33] {
+            t.resize(cols, 6);
+            if redraw {
+                zsh_redraw(&mut t, &line, old);
+            }
+            old = usize::from(cols);
+            let text: Vec<String> = all_rows(&t).into_iter().map(|r| r.0).collect();
+            let expect: Vec<String> = ["out1", "out2"]
+                .into_iter()
+                .map(String::from)
+                .chain(
+                    line.chars()
+                        .collect::<Vec<_>>()
+                        .chunks(old)
+                        .map(|c| c.iter().collect()),
+                )
+                .collect();
+            if redraw {
+                assert_eq!(text, expect, "at {cols} columns");
+            } else {
+                // 没说会重画的 shell：不清，只重排。
+                assert_eq!(text, expect, "at {cols} columns, nothing cleared");
+            }
+        }
+    }
+}
