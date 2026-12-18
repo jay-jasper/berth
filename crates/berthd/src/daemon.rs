@@ -400,6 +400,8 @@ pub(crate) struct PortScan {
     again: bool,
     /// 「有命令在跑就每 10 秒扫一次」的链条在转。
     ticking: bool,
+    /// 最近一个命令开始的时刻；「开始后 1、3、10 秒」的链条在转时为 Some。新的开始只挪这个时刻，不另起链条。
+    started: Option<Instant>,
 }
 
 /// 有命令在跑时多久扫一次端口。
@@ -2331,7 +2333,10 @@ impl Daemon {
                 if self.state.pane(id).is_some() {
                     // 持有进程起来了但连不上：保留记录（标为已退出），用户能看到并关闭它。
                     log::warn!("pane {id}: holder started but connect failed: {e}");
-                    self.update(id, |r| r.alive = false);
+                    self.update(id, |r| {
+                        r.alive = false;
+                        r.ports.clear();
+                    });
                     if closing {
                         self.reconnect(id);
                     }
@@ -2567,6 +2572,7 @@ impl Daemon {
                     rt.io = None;
                     self.update(id, |r| {
                         r.alive = false;
+                        r.ports.clear();
                         r.exit_code = Some(code);
                         r.attached = false;
                         r.size_owner = None;
@@ -2654,6 +2660,7 @@ impl Daemon {
                 let exited = self.extras.get(id).is_some_and(|e| e.exited);
                 self.update(id, |r| {
                     r.alive = false;
+                    r.ports.clear();
                     r.attached = false;
                     r.size_owner = None;
                     r.restorable = r.exit_code.is_none() && !exited;
@@ -3546,20 +3553,44 @@ impl Daemon {
     }
 
     /// 命令开始了：过 1、3、10 秒各扫一次（服务起来要时间），之后有命令在跑就每 10 秒一次。
+    /// 程序可以不停地发「命令开始」：只挪开始的时刻，任何时候只有一条等着的链条。
     fn ports_command_started(&mut self) {
+        let chain = self.port_scan.started.is_none();
+        self.port_scan.started = Some(Instant::now());
+        if chain {
+            self.port_burst_later(Duration::from_secs(PORT_AFTER_START[0]));
+        }
+        self.ports_watch();
+    }
+
+    fn port_burst_later(&self, after: Duration) {
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let mut waited = 0;
-            for at in PORT_AFTER_START {
-                tokio::time::sleep(Duration::from_secs(at - waited)).await;
-                waited = at;
-                let scan: Cont = Box::new(|d: &mut Daemon| d.scan_ports());
-                if tx.send(ToDaemon::Continue(scan)).is_err() {
-                    return;
-                }
-            }
+            tokio::time::sleep(after).await;
+            let _ = tx.send(ToDaemon::Continue(Box::new(|d: &mut Daemon| {
+                d.port_burst()
+            })));
         });
-        self.ports_watch();
+    }
+
+    /// 「开始后 1、3、10 秒」到了一个：扫，再等下一个（按最近一次开始算）。
+    fn port_burst(&mut self) {
+        let Some(started) = self.port_scan.started else {
+            return;
+        };
+        let since = started.elapsed();
+        // 还没到第一个（期间又有命令开始）：等到它。
+        let next = PORT_AFTER_START
+            .iter()
+            .map(|s| Duration::from_secs(*s))
+            .find(|at| *at > since + Duration::from_millis(100));
+        if since + Duration::from_millis(100) >= Duration::from_secs(PORT_AFTER_START[0]) {
+            self.scan_ports();
+        }
+        match next {
+            Some(at) => self.port_burst_later(at - since),
+            None => self.port_scan.started = None,
+        }
     }
 
     /// 扫一次本机的监听端口，按父进程链归到 pane（在别的线程里扫，扫完回来更新）。
@@ -3569,9 +3600,11 @@ impl Daemon {
             return;
         }
         self.port_scan.running = true;
+        // 只算还连着的：退出了的 pane，它的 pid 可能已经给了别的进程。
         let roots: HashMap<u32, String> = self
             .panes
             .iter()
+            .filter(|(_, rt)| rt.io.is_some())
             .filter_map(|(id, rt)| rt.root_pid.map(|p| (p, id.clone())))
             .collect();
         let tx = self.tx.clone();
@@ -3979,8 +4012,14 @@ impl Daemon {
 fn pane_ports(roots: &HashMap<u32, String>) -> HashMap<String, Vec<term_proto::msg::ListenPort>> {
     let mut names: HashMap<u32, String> = HashMap::new();
     let mut out: HashMap<String, Vec<term_proto::msg::ListenPort>> = HashMap::new();
+    // 父进程一次读全（Windows 上每问一个就是一次全系统快照）。
+    let parents = crate::procs::parent_map();
+    let parent = |p: u32| match &parents {
+        Some(m) => m.get(&p).copied(),
+        None => crate::procs::parent_pid(p),
+    };
     for l in crate::ports::listeners() {
-        let Some(pane) = crate::procs::owner_pane(l.pid, roots, crate::procs::parent_pid) else {
+        let Some(pane) = crate::procs::owner_pane(l.pid, roots, parent) else {
             continue;
         };
         let name = names

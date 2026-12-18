@@ -98,17 +98,10 @@ pub fn open_script_name() -> &'static str {
 }
 
 fn open_script(berth: &Path) -> String {
-    if cfg!(windows) {
-        format!(
-            "@echo off\r\n{} open %*\r\nexit /b %errorlevel%\r\n",
-            quoted(berth)
-        )
-    } else {
-        format!(
-            "#!/bin/sh\n# Berth：程序要开浏览器时交给 Berth（S6d）。\nexec {} open \"$@\"\n",
-            quoted(berth)
-        )
-    }
+    format!(
+        "#!/bin/sh\n# Berth：程序要开浏览器时交给 Berth（S6d）。\nexec {} open \"$@\"\n",
+        quoted(berth)
+    )
 }
 
 fn shim_script(agent: &str, berth: &Path, shim_dir: &Path) -> String {
@@ -396,11 +389,13 @@ pub fn install(data_dir: &Path, berth: &Path) -> io::Result<Integration> {
             true,
         )?;
     }
-    write_if_changed(
-        &it.shim_dir.join(open_script_name()),
-        open_script(berth).as_bytes(),
-        true,
-    )?;
+    if cfg!(unix) {
+        write_if_changed(
+            &it.shim_dir.join(open_script_name()),
+            open_script(berth).as_bytes(),
+            true,
+        )?;
+    }
     let settings = serde_json::to_vec_pretty(&claude_settings_json(berth))?;
     write_if_changed(&it.claude_settings, &settings, false)?;
     write_if_changed(&it.zsh_dir.join(".zshenv"), ZSHENV.as_bytes(), false)?;
@@ -489,10 +484,10 @@ fn rewrite_for(
     set_var(env, "PATH", path.into(), windows);
     set_var(env, "BERTH_SHIM_DIR", shim.into(), windows);
     set_var(env, "BERTH_CLI", it.berth.clone().into_os_string(), windows);
-    // 程序要开浏览器时交给 Berth（S6d）；用户自己设了 BROWSER 的不动。
-    if get_var(env, "BROWSER", windows).is_none_or(|b| b.is_empty()) {
-        let script = it.shim_dir.join(open_script_name()).into_os_string();
-        set_var(env, "BROWSER", script, windows);
+    // 程序要开浏览器时交给 Berth（S6d）；用户自己设了 BROWSER 的不动。只写名字（shim 目录在 PATH 最前面）：
+    // macOS 的数据目录带空格，有的程序按空白切 BROWSER。Windows 不设：`.cmd` 由 cmd.exe 解释，地址里的 `&` 会被当成命令。
+    if !windows && get_var(env, "BROWSER", windows).is_none_or(|b| b.is_empty()) {
+        set_var(env, "BROWSER", open_script_name().into(), windows);
     }
     let Some(arg0) = argv.first() else {
         return argv.to_vec();
@@ -565,8 +560,8 @@ mod tests {
         let mut env: Vec<(OsString, OsString)> = Vec::new();
         rewrite(&["/bin/sh".into()], &mut env, &it);
         assert_eq!(
-            get(&env, "BROWSER"),
-            Some(&it.shim_dir.join(open_script_name()).into_os_string())
+            get(&env, "BROWSER").map(|b| b.to_string_lossy().into_owned()),
+            (!cfg!(windows)).then(|| open_script_name().to_string())
         );
         let mut env: Vec<(OsString, OsString)> = vec![("BROWSER".into(), "firefox".into())];
         rewrite(&["/bin/sh".into()], &mut env, &it);
