@@ -256,12 +256,16 @@ impl Screen {
                     let at = (self.history.range().end + u64::from(self.y), self.x);
                     match kind {
                         MarkKind::PromptStart => {
+                            // kitty 的约定：`redraw=1` 是说改尺寸时 shell 自己会重画提示符。
+                            let redraw = rest.split(';').any(|p| p == "redraw=1");
+                            self.redraw_prompt = redraw.then_some(at.0);
                             let here = self.grid.row_meta(self.y).command;
                             let id = self.commands.prompt(here);
                             self.grid.row_meta_mut(self.y).command = id;
                         }
                         MarkKind::CommandStart => {}
                         MarkKind::OutputStart => {
+                            self.redraw_prompt = None;
                             let text = crate::commands::command_line(rest);
                             self.commands.start(at, text);
                         }

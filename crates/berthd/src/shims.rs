@@ -181,7 +181,8 @@ if [[ -o interactive && -n "${BERTH_SHELL_INTEGRATION-}" ]]; then
     fi
     local REPLY
     __berth_encode $PWD
-    builtin print -rn -- $'\e]133;A\a\e]7;file://'$REPLY$'\a'
+    # redraw=1：改宽度时 zsh 会重画提示符，Berth 先把旧的清掉（S6b）。
+    builtin print -rn -- $'\e]133;A;redraw=1\a\e]7;file://'$REPLY$'\a'
   }
   __berth_preexec() {
     emulate -L zsh

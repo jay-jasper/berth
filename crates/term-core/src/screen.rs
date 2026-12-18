@@ -161,6 +161,9 @@ pub(crate) struct Screen {
     protection: Protection,
     scroll_top: u16,
     scroll_bottom: u16,
+    /// 正在等输入的提示符从哪一行开始（绝对行号），只记说过「我会重画」（`133;A;redraw=1`）的 shell。
+    /// 改宽度时清掉它，让 shell 画一个干净的（S6b 规格 5.3）。
+    pub(crate) redraw_prompt: Option<u64>,
 }
 
 impl Screen {
@@ -225,6 +228,7 @@ impl Screen {
             protection: Protection::Off,
             scroll_top: 0,
             scroll_bottom: rows - 1,
+            redraw_prompt: None,
         }
     }
 
@@ -614,6 +618,14 @@ impl Screen {
         // 在备用屏时，主屏的光标是进备用屏时存下的那个（`?1049h`）。
         // 「待换行」的光标算在那个字后面：重排之后接着写不会盖住它。
         let after = |x: u16, pending: bool| x + u16::from(pending);
+        // 等输入的提示符（shell 会重画）：它从哪一行开始、光标在它下面第几行（按旧宽度）。
+        let prompt = match self.alt {
+            true => None,
+            false => self.redraw_prompt.filter(|p| {
+                let at = range.end + u64::from(self.y);
+                *p >= range.end && *p <= at
+            }),
+        };
         let (cursor, saved) = match self.alt {
             true => {
                 let s = self.other_saved;
@@ -622,6 +634,7 @@ impl Screen {
             false => ((after(self.x, self.wrap_pending), self.y), Some(self.saved)),
         };
         let mut points: Vec<crate::reflow::Point> = Vec::new();
+        points.extend(prompt.map(|p| (p, 0)));
         if let Some(s) = saved {
             points.push(abs(i32::from(s.y), after(s.x, s.wrap_pending)));
         }
@@ -643,6 +656,12 @@ impl Screen {
             main.set_row(y as u16, cells, *meta);
         }
         let mut moved = r.points.into_iter();
+        // 提示符的新行；光标原先在它下面几行（shell 按旧宽度算，会往上移这么多行再重画）。
+        // `and_then`：没有提示符时不能多拿一个点。
+        let redraw = prompt.and_then(|p| {
+            let ((row, _), _) = moved.next()?;
+            Some((row, (end as u64 + u64::from(self.y)).saturating_sub(p)))
+        });
         let (x, y, pending) = r.cursor;
         match self.alt {
             true => {
@@ -672,6 +691,30 @@ impl Screen {
             history,
             rows,
         );
+        if let Some((row, down)) = redraw {
+            self.clear_prompt(row, down, rows);
+        }
+    }
+
+    /// 清掉从提示符起到屏幕底的内容，光标放在提示符下面 `down` 行：shell 往上移 `down` 行，正好回到
+    /// 提示符开头，再从那里重画。放不下就先把屏幕往上滚。
+    fn clear_prompt(&mut self, row: u64, down: u64, rows: u16) {
+        let end = self.history.range().end;
+        let Some(top) = row.checked_sub(end).filter(|y| *y < u64::from(rows)) else {
+            return;
+        };
+        let (mut top, down) = (top as u16, down.min(u64::from(rows - 1)) as u16);
+        let over = (top + down).saturating_sub(rows - 1).min(top);
+        if over > 0 {
+            let bottom = std::mem::replace(&mut self.scroll_bottom, rows - 1);
+            self.scroll_up(0, over, true);
+            self.scroll_bottom = bottom;
+            top -= over;
+        }
+        (self.x, self.y, self.wrap_pending) = (0, top, false);
+        self.erase_display(0, false);
+        self.y = (top + down).min(rows - 1);
+        self.redraw_prompt = Some(self.history.range().end + u64::from(top));
     }
 
     fn cursor_state(&self) -> SavedCursor {
