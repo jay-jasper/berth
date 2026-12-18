@@ -101,7 +101,7 @@ fn agent_pane_then(p: &Paths, dir: &Path, session: &str, then: &str) -> String {
     };
     let payload = format!(r#"{{"session_id":"{session}"}}"#);
     let script = format!(
-        "printf '%s' '{payload}' | '{b}' hook SessionStart --agent claude; sleep 1; {then}; sleep 60",
+        "printf '%s' '{payload}' | '{b}' hook SessionStart --agent claude; sleep 2; {then}; sleep 60",
         b = env!("CARGO_BIN_EXE_berth")
     );
     let out = Command::new(env!("CARGO_BIN_EXE_berth"))
@@ -229,6 +229,10 @@ fn an_ended_session_or_a_lost_directory_is_not_resumed() {
         env!("CARGO_BIN_EXE_berth")
     );
     let quit = agent_pane_then(&p, &a, &"0".repeat(0), &end);
+    // 先等会话号报上来（一开始本来就是空的），再等它被忘掉。
+    wait(&mut c, "session recorded", |s| {
+        s.panes.iter().any(|x| x.id == quit && x.resume == "claude")
+    });
     wait(&mut c, "session forgotten", |s| {
         s.panes.iter().any(|x| x.id == quit && x.resume.is_empty())
     });
