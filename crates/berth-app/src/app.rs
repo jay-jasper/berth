@@ -514,6 +514,10 @@ impl App {
                     // 先切到那个 agent：发之前人总得看它一眼；Compose 框跟着选中的 pane 走。
                     let pane = target.clone();
                     self.apply(Event::Select { window, pane });
+                    // 那个 pane 刚好没了：选不过去，就别在别的 pane 上打开框。
+                    if self.model.borrow().selected(window) != Some(target.as_str()) {
+                        continue;
+                    }
                     let fill = berth_ui_model::compose::Input::Prefill {
                         pane: target,
                         text,

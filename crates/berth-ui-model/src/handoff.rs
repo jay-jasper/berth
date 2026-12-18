@@ -6,8 +6,8 @@ pub const MAX_BYTES: usize = 16 * 1024;
 
 const HIDDEN: &str = "«已隐去»";
 
-/// 令牌的前缀：后面至少还有这么多个令牌字符才算。
-const PREFIXES: [&str; 12] = [
+/// 令牌的前缀：后面至少还有 `MIN_TAIL` 个令牌字符才算。
+const PREFIXES: [&str; 19] = [
     "ghp_",
     "gho_",
     "ghu_",
@@ -15,14 +15,22 @@ const PREFIXES: [&str; 12] = [
     "ghr_",
     "github_pat_",
     "sk-",
+    "sk_live_",
+    "rk_live_",
     "xoxb-",
     "xoxp-",
+    "xoxa-",
+    "xapp-",
     "AKIA",
+    "ASIA",
+    "AIza",
     "glpat-",
+    // 下面两个另有要求（`special`）。
     "npm_",
+    "eyJ",
 ];
 const MIN_TAIL: usize = 12;
-/// 这些名字后面跟 `=` 或 `:` 的值隐去。
+/// 名字里含这些（`DB_PASSWORD`、`STRIPE_SECRET_KEY`）、后面跟 `=` 或 `:` 的，值隐去。
 const KEYS: [&str; 9] = [
     "password",
     "passwd",
@@ -32,7 +40,7 @@ const KEYS: [&str; 9] = [
     "apikey",
     "access_key",
     "private_key",
-    "client_secret",
+    "credential",
 ];
 
 fn token_char(c: char) -> bool {
@@ -76,9 +84,42 @@ pub fn redact(text: &str) -> (String, usize) {
     (out, hidden + n)
 }
 
+/// 有的前缀还要更多证据：npm 的令牌是 36 个字母数字；JWT 有两个点。
+fn special(prefix: &str, token: &str) -> bool {
+    match prefix {
+        "npm_" => {
+            let tail = &token[4..];
+            tail.len() >= 36 && tail.chars().all(|c| c.is_ascii_alphanumeric())
+        }
+        "eyJ" => token.matches('.').count() >= 2 && token.len() >= 30,
+        _ => true,
+    }
+}
+
+fn ident_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// 值到哪里为止：引号开头的到对应的引号；否则到空白或这几个标点。不用 `token_end`：口令里常有 `@`、`$`、`!`。
+fn value_end(text: &str, from: usize, quote: Option<char>) -> usize {
+    let stop = |c: char| match quote {
+        Some(q) => c == q || c == '\n',
+        None => c.is_whitespace() || matches!(c, '"' | '\'' | '&' | ',' | ';' | ')' | ']' | '}'),
+    };
+    text[from..]
+        .char_indices()
+        .find(|(_, c)| stop(*c))
+        .map_or(text.len(), |(i, _)| from + i)
+}
+
 fn redact_tokens(text: &str) -> (String, usize) {
     let lower = text.to_ascii_lowercase();
     let (mut out, mut hidden, mut at) = (String::with_capacity(text.len()), 0, 0);
+    let mut hide = |out: &mut String, keep: &str| {
+        out.push_str(keep);
+        out.push_str(HIDDEN);
+        hidden += 1;
+    };
     while at < text.len() {
         let here = &text[at..];
         // 一个词的开头：前面不是令牌字符。
@@ -86,45 +127,69 @@ fn redact_tokens(text: &str) -> (String, usize) {
             .chars()
             .next_back()
             .is_none_or(|c| !token_char(c));
+        let end = token_end(text, at);
         let prefix = PREFIXES.iter().find(|p| {
-            starts && here.starts_with(**p) && token_end(text, at) - at >= p.len() + MIN_TAIL
+            starts
+                && here.starts_with(**p)
+                && end - at >= p.len() + MIN_TAIL
+                && special(p, &text[at..end])
         });
         if prefix.is_some() {
-            out.push_str(HIDDEN);
-            hidden += 1;
-            at = token_end(text, at);
+            hide(&mut out, "");
+            at = end;
             continue;
         }
-        // `名字 = 值`、`名字: 值`、`Bearer 值`。
-        // 名字可以是更长的名字的一截（`GITHUB_TOKEN`）。
-        let key_starts = text[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_ascii_alphanumeric());
-        let named = KEYS
-            .iter()
-            .chain(&["authorization: bearer", "bearer"])
-            .find(|k| key_starts && lower[at..].starts_with(**k));
+        // URL 里的口令：`scheme://user:口令@host`。
+        if let Some(auth) = here.strip_prefix("://") {
+            let stop = auth.find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#'));
+            let auth = &auth[..stop.unwrap_or(auth.len())];
+            if let Some(at_sign) = auth.rfind('@')
+                && let Some(colon) = auth[..at_sign].find(':')
+                && colon + 1 < at_sign
+            {
+                hide(&mut out, &here[..3 + colon + 1]);
+                at += 3 + at_sign;
+                continue;
+            }
+        }
+        // `名字 = 值`、`名字: 值`：名字可以是更长的标识符的一截（`PGPASSWORD`），但要是它的结尾。
+        let named = KEYS.iter().find(|k| lower[at..].starts_with(**k));
         if let Some(name) = named {
-            let len = name.len();
-            let mut value = at + len;
-            let skip = |s: &str, i: usize| {
-                i + s[i..]
-                    .chars()
-                    .take_while(|c| matches!(c, ' ' | '"' | '\'' | ':' | '='))
-                    .map(char::len_utf8)
-                    .sum::<usize>()
+            let after = at + name.len();
+            let rest = &text[after..];
+            // 只接 `_` 开头的（`SECRET_KEY`）：「passwords」「tokens」是普通的词。
+            let ident_tail = match rest.starts_with('_') {
+                true => rest.chars().take_while(|c| ident_char(*c)).count(),
+                false => 0,
             };
-            let after_name = text[value..].chars().next();
-            let separated = matches!(after_name, Some(' ' | ':' | '=' | '"' | '\''));
-            value = skip(text, value);
+            let plain_word = rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+            // `SECRET_KEY`、`TOKEN_VALUE` 这种：名字后面还接着标识符的，把它们也算进名字。
+            let name_end = after + ident_tail;
+            let sep: String = text[name_end..]
+                .chars()
+                .take_while(|c| matches!(c, ' ' | '"' | '\'' | ':' | '='))
+                .collect();
+            let value = name_end + sep.len();
+            let quote = sep.chars().rfind(|c| matches!(c, '"' | '\''));
+            let end = value_end(text, value, quote);
+            if !plain_word && sep.contains([':', '=']) && end > value {
+                hide(&mut out, &text[at..value]);
+                at = end;
+                continue;
+            }
+        }
+        // `Bearer 值`、`Basic 值`：后面得真像一个令牌，「the bearer token was rejected」不算。
+        let scheme = ["bearer ", "basic "]
+            .iter()
+            .find(|k| starts && lower[at..].starts_with(**k));
+        if let Some(k) = scheme {
+            let value = at + k.len();
             let end = token_end(text, value);
-            // 要有 `=` 或 `:`（「the token was invalid」不算）；Bearer 后面跟空格就是值。
-            let assigned = name.ends_with("bearer") || text[at + len..value].contains([':', '=']);
-            if separated && assigned && end - value >= 4 {
-                out.push_str(&text[at..value]);
-                out.push_str(HIDDEN);
-                hidden += 1;
+            if end - value >= 16 {
+                hide(&mut out, &text[at..value]);
                 at = end;
                 continue;
             }
@@ -227,13 +292,30 @@ mod tests {
                 "export GITHUB_TOKEN=abc123def456",
                 "export GITHUB_TOKEN=«已隐去»",
             ),
-            ("password: hunter2!", "password: «已隐去»!"),
+            ("password: hunter2!", "password: «已隐去»"),
+            ("password=p@ssw0rd! next", "password=«已隐去» next"),
+            ("DB_PASSWORD=ab$cdefgh", "DB_PASSWORD=«已隐去»"),
+            ("PGPASSWORD=x1", "PGPASSWORD=«已隐去»"),
+            ("SECRET_KEY='django-insecure x'", "SECRET_KEY='«已隐去»'"),
+            (
+                "STRIPE_SECRET_KEY=sk_live_abcdefghijklmnop",
+                "STRIPE_SECRET_KEY=«已隐去»",
+            ),
             ("\"api_key\": \"AbCd1234\"", "\"api_key\": \"«已隐去»\""),
             (
-                "Authorization: Bearer eyJhbGciOi.xx",
+                "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc",
                 "Authorization: Bearer «已隐去»",
             ),
+            (
+                "Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==",
+                "Authorization: Basic «已隐去»",
+            ),
             ("key AKIAABCDEFGHIJKLMNOP done", "key «已隐去» done"),
+            ("k AIzaSyA-abcdefghijklmnop", "k «已隐去»"),
+            (
+                "DATABASE_URL=postgres://admin:S3cret@db/app",
+                "DATABASE_URL=postgres://admin:«已隐去»@db/app",
+            ),
             (
                 "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIx\n-----END RSA PRIVATE KEY-----\nb",
                 "a\n«已隐去»\nb",
@@ -251,6 +333,10 @@ mod tests {
             "passwords: none set",
             "-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----",
             "task-runner sk-learn",
+            "npm_config_cache=/Users/x/.npm",
+            "the bearer token was rejected",
+            "see https://example.com:8080/path and git@github.com:a/b",
+            "the token was invalid; passwords: none set",
             "中文 输出 没有密钥",
         ] {
             assert_eq!(redact(plain), (plain.to_string(), 0), "{plain}");
