@@ -40,6 +40,7 @@ pub enum Frame {
     CommandInfo(CommandInfo),
     FindFetch(FindFetch),
     FindHits(FindHits),
+    OpenUrl(OpenUrl),
 }
 
 fn decode<M: Message + Default>(payload: &[u8]) -> Result<M, FrameError> {
@@ -94,6 +95,7 @@ impl Frame {
             Frame::CommandInfo(_) => FrameKind::CommandInfo,
             Frame::FindFetch(_) => FrameKind::FindFetch,
             Frame::FindHits(_) => FrameKind::FindHits,
+            Frame::OpenUrl(_) => FrameKind::OpenUrl,
         }
     }
 
@@ -132,6 +134,7 @@ impl Frame {
             Frame::CommandInfo(m) => m.encode_to_vec(),
             Frame::FindFetch(m) => m.encode_to_vec(),
             Frame::FindHits(m) => m.encode_to_vec(),
+            Frame::OpenUrl(m) => m.encode_to_vec(),
         }
     }
 
@@ -179,6 +182,7 @@ impl Frame {
             FrameKind::CommandInfo => Frame::CommandInfo(decode(p)?),
             FrameKind::FindFetch => Frame::FindFetch(decode(p)?),
             FrameKind::FindHits => Frame::FindHits(decode(p)?),
+            FrameKind::OpenUrl => Frame::OpenUrl(decode(p)?),
             FrameKind::FetchRows
             | FrameKind::Rows
             | FrameKind::ReverseReq

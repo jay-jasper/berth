@@ -50,10 +50,11 @@ pub enum FrameKind {
     CommandInfo = 34,
     FindFetch = 35,
     FindHits = 36,
+    OpenUrl = 37,
 }
 
 impl FrameKind {
-    const ALL: [FrameKind; 37] = [
+    const ALL: [FrameKind; 38] = [
         FrameKind::Hello,
         FrameKind::HelloAck,
         FrameKind::Command,
@@ -91,6 +92,7 @@ impl FrameKind {
         FrameKind::CommandInfo,
         FrameKind::FindFetch,
         FrameKind::FindHits,
+        FrameKind::OpenUrl,
     ];
 
     pub fn from_u8(v: u8) -> Option<FrameKind> {

@@ -81,6 +81,53 @@ pub fn foreground_name(pid: u32) -> Option<String> {
     Some(comm.trim().to_string())
 }
 
+/// 进程自己的名字（S6d：列端口时显示是谁在监听）。
+#[cfg(target_os = "linux")]
+pub fn process_name(pid: u32) -> Option<String> {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    Some(comm.trim().to_string())
+}
+
+#[cfg(target_os = "macos")]
+pub fn process_name(pid: u32) -> Option<String> {
+    let me = bsd_info(i32::try_from(pid).ok()?)?;
+    Some(comm(&me))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn process_name(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn comm(info: &libc::proc_bsdinfo) -> String {
+    let name: Vec<u8> = info
+        .pbi_comm
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    String::from_utf8_lossy(&name).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+fn bsd_info(pid: i32) -> Option<libc::proc_bsdinfo> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: 缓冲区大小如实传入；只读进程信息。
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    // SAFETY: 调用成功时整个结构已填好。
+    (n == size).then(|| unsafe { info.assume_init() })
+}
+
 #[cfg(target_os = "macos")]
 pub fn foreground_name(pid: u32) -> Option<String> {
     fn info(pid: i32) -> Option<libc::proc_bsdinfo> {

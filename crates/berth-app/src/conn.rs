@@ -20,6 +20,7 @@ pub fn frame_to_event(f: Frame) -> Option<Event> {
         Frame::CommandInfo(c) => Some(Event::CommandFound(c)),
         Frame::FindHits(h) => Some(Event::Found(h)),
         Frame::ClipboardWrite(c) => Some(Event::ProgramClipboard(c)),
+        Frame::OpenUrl(o) => Some(Event::OpenUrl(o)),
         Frame::CommandReply(r) => match r.reply {
             Some(command_reply::Reply::Ack(a)) => Some(Event::CommandAck {
                 cmd_id: a.cmd_id,

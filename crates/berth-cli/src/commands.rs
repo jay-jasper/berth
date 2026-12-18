@@ -429,6 +429,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         Cmd::Repo { action } => crate::worktree::repo(action, paths),
         Cmd::Turns { pane, dir, json } => crate::diff::turns(pane, dir, json, paths),
         Cmd::Agent { action } => crate::agent::run(action, paths),
+        Cmd::Open { urls } => crate::open::run(urls, paths),
         Cmd::Review { action } => crate::review::run(action, paths),
         Cmd::Notify { pane, title, body } => {
             let pane = pane

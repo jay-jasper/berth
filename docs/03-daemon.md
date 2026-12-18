@@ -198,7 +198,14 @@ pub trait ProcessReaper: Send {           // 在 berth-pty 内实现，daemon �
 // 实现：CgroupReaper / SubreaperReaper（Linux）、PollingReaper（macOS）、JobObjectReaper（Windows）
 ```
 
-### 5.4 端口扫描与归属（设计，P3）
+### 5.4 端口扫描与归属（S6d 计划 1 落地）
+
+**落地的做法**（[S6d 规格](superpowers/specs/2026-12-18-s6d-ports-pr-design.md)）：不经 `berth-pty`，由 daemon 一次读出本机所有监听的 TCP socket 与 pid（`berthd/src/ports.rs`，读法见下表），
+再用 hook 归属已有的父进程链（`procs::owner_pane`）归到 pane。命令开始（OSC 133 `C`、新开 pane）后 1、3、10 秒各扫一次，有命令在跑时每 10 秒一次，
+命令结束扫一次，都歇着就不扫；macOS 上 800 个进程一次约 7 毫秒。结果是 `PaneState.ports`（不是单独的 `PortsChanged` 消息）。
+脱离了 pane、被 init 收养的服务认不出（决定 1 的代价）。`BROWSER` 指向 shim 目录里的 `berth-open`，用户设了的不覆盖。
+
+下面是原设计：
 
 `berth-pty` 知道本 pane 的完整进程树，所以由它扫描这些进程的监听 socket，把端口归属到 pane 和 worktree（参考 cmux 直接从内核读、不起 `lsof`；Orca 按 cwd 与命令归属，均已确认）：
 

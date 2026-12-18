@@ -8,6 +8,7 @@ mod diff;
 mod feed;
 mod hook;
 mod inbox;
+mod open;
 mod review;
 mod shim;
 mod skill;

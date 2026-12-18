@@ -35,6 +35,8 @@ pub struct PaneRec {
     pub restorable: bool,
     /// 恢复时接着哪个 agent 的会话（S6c）。
     pub resume: String,
+    /// 正在监听的端口（S6d；易失）。
+    pub ports: Vec<term_proto::msg::ListenPort>,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -80,6 +82,7 @@ impl PaneRec {
             now_in: String::new(),
             restorable: false,
             resume: String::new(),
+            ports: Vec::new(),
         }
     }
 
@@ -103,6 +106,7 @@ impl PaneRec {
             now_in: self.now_in.clone(),
             restorable: self.restorable,
             resume: self.resume.clone(),
+            ports: self.ports.clone(),
         }
     }
 }

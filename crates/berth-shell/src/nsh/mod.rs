@@ -284,6 +284,8 @@ pub struct SidebarRow {
     pub selected: bool,
     /// 这个 pane 挂着的 Feed 请求（S2b）。
     pub cards: Vec<FeedCard>,
+    /// 里面的程序正在监听的端口（S6d）：(端口, 悬停提示)。点了用浏览器打开。
+    pub ports: Vec<(u16, String)>,
 }
 
 /// Feed 卡片上的一个按钮（S2b）。
@@ -369,6 +371,8 @@ pub enum SidebarAction {
     Close(String),
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
+    /// 点了 pane 下面的端口（S6d）：用浏览器打开 `http://localhost:<端口>/`。
+    OpenPort(u16),
     /// 「+ 新建」：调用方打开新建弹层（`open_new_pane_popover`）。
     New,
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
@@ -1880,6 +1884,18 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         line = line.bg(rgb(0xcfd8e6));
     }
     list = list.child(line);
+    if !row.ports.is_empty() {
+        let mut ports = view().flex_row().child(text(format!("{pad}   ")));
+        for (port, hint) in row.ports {
+            ports = ports.child(
+                view()
+                    .child(text(format!(":{port} ")).text_color(rgb(0x1971c2)))
+                    .tooltip(text(hint))
+                    .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPort(port))),
+            );
+        }
+        list = list.child(ports);
+    }
     for card in row.cards {
         let id = card.id;
         let c = view()

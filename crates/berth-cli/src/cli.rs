@@ -126,6 +126,11 @@ pub enum Cmd {
         title: String,
         body: Option<String>,
     },
+    /// 用 Berth 打开链接（pane 里的 BROWSER 指向它）；没有 Berth 窗口时只开 http(s)
+    Open {
+        #[arg(required = true)]
+        urls: Vec<String>,
+    },
     /// Berth 的 pane 里 agent 包装脚本调用的入口（S2a；不直接使用）
     #[command(hide = true)]
     Shim {

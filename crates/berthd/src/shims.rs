@@ -88,6 +88,29 @@ pub fn claude_settings_json(berth: &Path) -> Value {
 /// 包装脚本里的标记行（`berth shim` 找真命令时据此跳过任何 Berth 的包装脚本，防止自己调用自己）。
 pub const SHIM_MARKER: &str = "berth-shim";
 
+/// `BROWSER` 指向的脚本（S6d）：程序要开浏览器时交给 `berth open`。
+pub fn open_script_name() -> &'static str {
+    if cfg!(windows) {
+        "berth-open.cmd"
+    } else {
+        "berth-open"
+    }
+}
+
+fn open_script(berth: &Path) -> String {
+    if cfg!(windows) {
+        format!(
+            "@echo off\r\n{} open %*\r\nexit /b %errorlevel%\r\n",
+            quoted(berth)
+        )
+    } else {
+        format!(
+            "#!/bin/sh\n# Berth：程序要开浏览器时交给 Berth（S6d）。\nexec {} open \"$@\"\n",
+            quoted(berth)
+        )
+    }
+}
+
 fn shim_script(agent: &str, berth: &Path, shim_dir: &Path) -> String {
     if cfg!(windows) {
         format!(
@@ -373,6 +396,11 @@ pub fn install(data_dir: &Path, berth: &Path) -> io::Result<Integration> {
             true,
         )?;
     }
+    write_if_changed(
+        &it.shim_dir.join(open_script_name()),
+        open_script(berth).as_bytes(),
+        true,
+    )?;
     let settings = serde_json::to_vec_pretty(&claude_settings_json(berth))?;
     write_if_changed(&it.claude_settings, &settings, false)?;
     write_if_changed(&it.zsh_dir.join(".zshenv"), ZSHENV.as_bytes(), false)?;
@@ -461,6 +489,11 @@ fn rewrite_for(
     set_var(env, "PATH", path.into(), windows);
     set_var(env, "BERTH_SHIM_DIR", shim.into(), windows);
     set_var(env, "BERTH_CLI", it.berth.clone().into_os_string(), windows);
+    // 程序要开浏览器时交给 Berth（S6d）；用户自己设了 BROWSER 的不动。
+    if get_var(env, "BROWSER", windows).is_none_or(|b| b.is_empty()) {
+        let script = it.shim_dir.join(open_script_name()).into_os_string();
+        set_var(env, "BROWSER", script, windows);
+    }
     let Some(arg0) = argv.first() else {
         return argv.to_vec();
     };
@@ -523,6 +556,21 @@ mod tests {
         let it = install(&d, &berth).unwrap();
         let claude = std::fs::read_to_string(it.shim_dir.join(script_name("claude"))).unwrap();
         assert!(claude.contains("shim claude --"), "{claude}");
+        let open = std::fs::read_to_string(it.shim_dir.join(open_script_name())).unwrap();
+        assert!(
+            open.contains("berth' open") || open.contains("berth\" open"),
+            "{open}"
+        );
+        // BROWSER：没设的设成它，用户设了的不动。
+        let mut env: Vec<(OsString, OsString)> = Vec::new();
+        rewrite(&["/bin/sh".into()], &mut env, &it);
+        assert_eq!(
+            get(&env, "BROWSER"),
+            Some(&it.shim_dir.join(open_script_name()).into_os_string())
+        );
+        let mut env: Vec<(OsString, OsString)> = vec![("BROWSER".into(), "firefox".into())];
+        rewrite(&["/bin/sh".into()], &mut env, &it);
+        assert_eq!(get(&env, "BROWSER"), Some(&OsString::from("firefox")));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

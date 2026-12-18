@@ -388,7 +388,26 @@ pub(crate) struct PaneRt {
     type_line: Option<String>,
     /// 这个 pane 里正跑着 Codex（它退出时什么都不报：回到 shell 提示符就算退出了）。
     codex_live: bool,
+    /// 有命令在跑（OSC 133 `C` 之后、`D` / `A` 之前）。没有 shell 集成的一直算在跑（S6d：要扫端口）。
+    busy: bool,
 }
+
+/// 端口扫描的进度（S6d 规格 5.1）。
+#[derive(Default)]
+pub(crate) struct PortScan {
+    running: bool,
+    /// 扫的时候又要扫：扫完再来一次。
+    again: bool,
+    /// 「有命令在跑就每 10 秒扫一次」的链条在转。
+    ticking: bool,
+}
+
+/// 有命令在跑时多久扫一次端口。
+const PORT_TICK: Duration = Duration::from_secs(10);
+/// 命令开始后第几秒扫（服务起来要时间）。
+const PORT_AFTER_START: [u64; 3] = [1, 3, 10];
+/// 一个 pane 最多列多少个端口。
+const MAX_PORTS: usize = 32;
 
 /// 界面上关掉、还能恢复的 pane（S5d）。`PaneRt` 照旧留着：输出照收。
 pub(crate) struct Closed {
@@ -406,6 +425,7 @@ pub(crate) struct Daemon {
     pub(crate) extras: HashMap<String, crate::store::Extra>,
     /// 用户选了「以后自动恢复」的 agent。
     pub(crate) auto_resume: std::collections::BTreeSet<String>,
+    pub(crate) port_scan: PortScan,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -997,6 +1017,7 @@ impl Daemon {
                     prompted: false,
                     type_line: None,
                     codex_live: false,
+                    busy: true,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -1006,6 +1027,7 @@ impl Daemon {
                     status_pending: false,
                 },
             );
+            self.ports_watch();
             if r.closed_until_ms == 0 {
                 let (id, alive) = (r.rec.id.clone(), r.rec.alive);
                 let mut rec = r.rec;
@@ -2211,6 +2233,7 @@ impl Daemon {
                 prompted: false,
                 type_line: None,
                 codex_live: false,
+                busy: true,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -2220,6 +2243,8 @@ impl Daemon {
                 status_pending: false,
             },
         );
+        // 新开的 pane 就是一个命令开始了。
+        self.ports_command_started();
         let rec = PaneRec {
             id: id.clone(),
             holder: self.paths.holder_id(&id),
@@ -2245,6 +2270,7 @@ impl Daemon {
             now_in: String::new(),
             restorable: false,
             resume: String::new(),
+            ports: Vec::new(),
         };
         // cwd 在一个还不认识的仓库里：把它加进来（S3c 规格 5.1），pane 的归属随后补上。
         if rec.worktree.is_empty() && std::path::Path::new(&cwd).is_absolute() {
@@ -2403,6 +2429,8 @@ impl Daemon {
                 let mut clips = Vec::new();
                 let mut cwd = None;
                 let mut prompted = None;
+                // 命令开始了 / 结束了（S6d：扫端口）。
+                let (mut started, mut busy) = (false, None);
                 let mut title = None;
                 for e in events {
                     match e {
@@ -2419,7 +2447,15 @@ impl Daemon {
                         TermEvent::Mark {
                             kind: term_core::MarkKind::PromptStart,
                             ..
-                        } => prompted = Some(true),
+                        } => (prompted, busy) = (Some(true), Some(false)),
+                        TermEvent::Mark {
+                            kind: term_core::MarkKind::OutputStart,
+                            ..
+                        } => (started, busy) = (true, Some(true)),
+                        TermEvent::Mark {
+                            kind: term_core::MarkKind::CommandEnd,
+                            ..
+                        } => busy = Some(false),
                         _ => {}
                     }
                 }
@@ -2428,6 +2464,15 @@ impl Daemon {
                 }
                 if let (Some(p), Some(rt)) = (prompted, self.panes.get_mut(id)) {
                     rt.prompted = p;
+                }
+                if let (Some(now), Some(rt)) = (busy, self.panes.get_mut(id)) {
+                    let was = std::mem::replace(&mut rt.busy, now);
+                    if started {
+                        self.ports_command_started();
+                    } else if was && !now {
+                        // 命令结束了：它开的端口多半关了。
+                        self.scan_ports();
+                    }
                 }
                 if prompted == Some(true) {
                     // Codex 退出时什么都不报：shell 的提示符又出来了，就是它退出了（终审 I3）。
@@ -2782,6 +2827,7 @@ impl Daemon {
                 }
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
+            Some(request::Req::Open(o)) => self.on_open(o),
             Some(request::Req::Explain(e)) => match self.find(&e.pane) {
                 Ok(id) => response::Resp::Explain(self.explain(id)),
                 Err((reason, message)) => self.reject(req.req_id, reason, message),
@@ -3473,6 +3519,122 @@ impl Daemon {
         self.send_bulk(conn, Frame::HistoryRows(reply));
     }
 
+    /// 有 pane 可能在跑东西：转起「每 10 秒扫一次」的链条（已经在转就不动）。
+    fn ports_watch(&mut self) {
+        if !self.port_scan.ticking {
+            self.port_scan.ticking = true;
+            self.port_tick_later();
+        }
+    }
+
+    fn port_tick_later(&self) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(PORT_TICK).await;
+            let _ = tx.send(ToDaemon::Continue(Box::new(|d: &mut Daemon| d.port_tick())));
+        });
+    }
+
+    /// 有命令在跑就扫，接着等下一次；都歇着了链条就停，等下一个命令开始。
+    fn port_tick(&mut self) {
+        if self.panes.values().any(|rt| rt.busy && rt.io.is_some()) {
+            self.scan_ports();
+            self.port_tick_later();
+        } else {
+            self.port_scan.ticking = false;
+        }
+    }
+
+    /// 命令开始了：过 1、3、10 秒各扫一次（服务起来要时间），之后有命令在跑就每 10 秒一次。
+    fn ports_command_started(&mut self) {
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let mut waited = 0;
+            for at in PORT_AFTER_START {
+                tokio::time::sleep(Duration::from_secs(at - waited)).await;
+                waited = at;
+                let scan: Cont = Box::new(|d: &mut Daemon| d.scan_ports());
+                if tx.send(ToDaemon::Continue(scan)).is_err() {
+                    return;
+                }
+            }
+        });
+        self.ports_watch();
+    }
+
+    /// 扫一次本机的监听端口，按父进程链归到 pane（在别的线程里扫，扫完回来更新）。
+    fn scan_ports(&mut self) {
+        if self.port_scan.running {
+            self.port_scan.again = true;
+            return;
+        }
+        self.port_scan.running = true;
+        let roots: HashMap<u32, String> = self
+            .panes
+            .iter()
+            .filter_map(|(id, rt)| rt.root_pid.map(|p| (p, id.clone())))
+            .collect();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let found = tokio::task::spawn_blocking(move || pane_ports(&roots))
+                .await
+                .unwrap_or_default();
+            let done: Cont = Box::new(move |d: &mut Daemon| d.ports_found(found));
+            let _ = tx.send(ToDaemon::Continue(done));
+        });
+    }
+
+    fn ports_found(&mut self, mut found: HashMap<String, Vec<term_proto::msg::ListenPort>>) {
+        self.port_scan.running = false;
+        let ids: Vec<String> = self.panes.keys().cloned().collect();
+        for id in ids {
+            let ports = found.remove(&id).unwrap_or_default();
+            if self.state.pane(&id).is_some_and(|r| r.ports != ports) {
+                self.update(&id, |r| r.ports = ports);
+            }
+        }
+        if std::mem::take(&mut self.port_scan.again) {
+            self.scan_ports();
+        }
+    }
+
+    /// `berth open`（S6d）：交给正显示这个 pane 的窗口，没有就交给随便一个窗口；窗口按链接的规矩判断。
+    /// 一个窗口都没有：告诉调用方，它自己处理。
+    fn on_open(&mut self, o: term_proto::msg::OpenRequest) -> response::Resp {
+        // 太长的、带控制字符的不是正常的链接。
+        if o.url.len() > 8192 || o.url.chars().any(char::is_control) {
+            return response::Resp::Open(term_proto::msg::OpenReply { delivered: false });
+        }
+        let pane = self.find(&o.pane).unwrap_or_default();
+        let apps = |want: &dyn Fn(u64, &str) -> bool| -> Option<u64> {
+            self.focus
+                .iter()
+                .filter(|(c, p)| self.conn_kinds.get(c) == Some(&ClientKind::App) && want(**c, p))
+                .map(|(c, _)| *c)
+                .min()
+        };
+        let to = apps(&|_, p| !pane.is_empty() && p == pane.as_str()).or_else(|| {
+            apps(&|_, _| true).or_else(|| {
+                self.conn_kinds
+                    .iter()
+                    .filter(|(_, k)| **k == ClientKind::App)
+                    .map(|(c, _)| *c)
+                    .min()
+            })
+        });
+        let Some(conn) = to else {
+            return response::Resp::Open(term_proto::msg::OpenReply { delivered: false });
+        };
+        self.send(
+            conn,
+            Frame::OpenUrl(term_proto::msg::OpenUrl {
+                pane: pane.clone(),
+                url: o.url,
+            }),
+        );
+        response::Resp::Open(term_proto::msg::OpenReply { delivered: true })
+    }
+
     /// pane 里的程序要写剪贴板（OSC 52）。只有它正显示在有焦点的窗口里才转过去：后台的 pane 不能悄悄改
     /// 用户的剪贴板。太频繁的丢掉。丢掉的只记一句，不记内容。
     fn on_clipboard(&mut self, id: &str, selection: term_core::ClipboardSelection, data: Vec<u8>) {
@@ -3811,6 +3973,37 @@ impl Daemon {
             rec.rows = rows;
         });
     }
+}
+
+/// 本机的监听端口按 pane 分好：同一个端口（IPv4、IPv6 各一个）只留一个，按端口号排，每个 pane 最多 `MAX_PORTS` 个。
+fn pane_ports(roots: &HashMap<u32, String>) -> HashMap<String, Vec<term_proto::msg::ListenPort>> {
+    let mut names: HashMap<u32, String> = HashMap::new();
+    let mut out: HashMap<String, Vec<term_proto::msg::ListenPort>> = HashMap::new();
+    for l in crate::ports::listeners() {
+        let Some(pane) = crate::procs::owner_pane(l.pid, roots, crate::procs::parent_pid) else {
+            continue;
+        };
+        let name = names
+            .entry(l.pid)
+            .or_insert_with(|| crate::procs::process_name(l.pid).unwrap_or_default())
+            .clone();
+        out.entry(pane.clone())
+            .or_default()
+            .push(term_proto::msg::ListenPort {
+                port: u32::from(l.port),
+                addr: l.addr.to_string(),
+                name,
+            });
+    }
+    for ports in out.values_mut() {
+        // IPv4 在前：显示的地址用它。
+        ports.sort_by(|a, b| {
+            (a.port, a.addr.contains(':'), &a.addr).cmp(&(b.port, b.addr.contains(':'), &b.addr))
+        });
+        ports.dedup_by_key(|p| p.port);
+        ports.truncate(MAX_PORTS);
+    }
+    out
 }
 
 #[cfg(test)]
