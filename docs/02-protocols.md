@@ -157,6 +157,8 @@ flowchart TD
 - 只通过该 pane 初始程序的环境变量 `OSC7577_TOKEN` 传递；不得在其他任何地方暴露；**不得继承**自己环境里已有的 `OSC7577_TOKEN`（Berth 被嵌套在别的终端里时先清掉）。
 - 威胁模型：防的是不受信文本（`cat` 日志）和远端进程；不防同用户的其他本地进程（可读 `/proc/<pid>/environ`）和 root（规范原文，已确认）。因此程序不得把 token 经 ssh 或容器转发出本机。
 
+> **S6c 的实际做法**：OSC 7577 还没有实现，恢复只用 hook 报的 session id，见 [ADR-0014](decisions/ADR-0014-native-resume-signed-approval.md) 的修订。
+
 ### 3.4 恢复执行（设计，依规范 Restoring 与 Threat model 的建议，细节待逐条核对）
 
 - **何时需要恢复**：daemon 重启本身不需要——进程挂在 `berth-pty` 下继续运行（[ADR-0009](decisions/ADR-0009-pty-holder-process.md)）。只有 `berth-pty` 退出或机器重启后，才对记录执行恢复。

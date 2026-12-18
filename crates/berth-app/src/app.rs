@@ -207,6 +207,8 @@ pub struct App {
     composes: RefCell<HashMap<WindowId, berth_ui_model::compose::Compose>>,
     /// 各窗口现在的弹层的 id（空 = 没有）。
     form_shown: RefCell<HashMap<WindowId, String>>,
+    /// 问过要不要恢复的 pane（S6c）：这次运行不再问。
+    restore_asked: RefCell<std::collections::HashSet<String>>,
     /// 查找框里动过多少次（打字停下来才找）。
     find_typed: Cell<u64>,
     /// 终端图片：正在取的，与取好的纹理（S4c 计划 3）。换连接时都作废。
@@ -613,6 +615,8 @@ impl App {
                 sidebar::footer(model.conn()),
                 ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
+            // 机器重启后能恢复的 pane：只问一次（S6c），问在第一个窗口里。
+            self.ask_restore(&model, *w);
             // worktree 的弹层（S3c）。
             let asks = self.asks.borrow();
             let form = match asks.get(w) {
@@ -741,6 +745,44 @@ impl App {
         });
     }
 
+    /// 有进程已经不在、还没问过的 pane：在这个窗口问一次。别的弹层开着时先不问。
+    fn ask_restore(&self, model: &AppModel, w: WindowId) {
+        let fresh: Vec<&berth_ui_model::model::PaneView> = model
+            .panes()
+            .iter()
+            .filter(|p| p.restorable && !self.restore_asked.borrow().contains(&p.id))
+            .collect();
+        let busy = self
+            .asks
+            .borrow()
+            .values()
+            .any(|a| matches!(a, Ask::Restore { .. }));
+        if fresh.is_empty() || busy || self.asks.borrow().contains_key(&w) {
+            return;
+        }
+        let mut agents: Vec<String> = Vec::new();
+        let panes = fresh
+            .iter()
+            .map(|p| {
+                self.restore_asked.borrow_mut().insert(p.id.clone());
+                let dir = sidebar::clean(if p.dir.is_empty() { &p.cwd } else { &p.dir });
+                let label = match p.resume.as_str() {
+                    "" => format!("{} · {dir} · 在原来的目录打开", p.name),
+                    agent => {
+                        if !agents.iter().any(|a| a == agent) {
+                            agents.push(agent.to_string());
+                        }
+                        format!("{agent} · {dir} · 接着上次的会话")
+                    }
+                };
+                (p.id.clone(), label)
+            })
+            .collect();
+        self.asks
+            .borrow_mut()
+            .insert(w, Ask::Restore { panes, agents });
+    }
+
     fn ask(&self, w: WindowId, ask: Ask) {
         self.asks.borrow_mut().insert(w, ask);
         self.update_sidebar();
@@ -771,6 +813,8 @@ impl App {
                     });
                 }));
             }
+            // 恢复表单的选择在 `on_sidebar` 里就交出去了。
+            Some(Ask::Restore { .. }) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
                     Some(path) => c.reveal(path),
@@ -1018,6 +1062,25 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::Form(submit) if self.asks.borrow().contains_key(&w) => {
+                let restoring = self.asks.borrow().get(&w).and_then(|a| match a {
+                    Ask::Restore { .. } => Some(crate::ask::restore_choice(a, &submit)),
+                    _ => None,
+                });
+                if let Some(choice) = restoring {
+                    let answered = choice.is_some();
+                    if let Some((restore, discard, auto)) = choice {
+                        self.apply(Event::Restore {
+                            restore,
+                            discard,
+                            auto,
+                        });
+                    }
+                    // 关掉（Esc、取消）也收起：这次运行不再问，下次启动再问。
+                    if answered || submit.action == berth_shell::form::CANCEL {
+                        self.answer(w, false);
+                    }
+                    return;
+                }
                 // 只认它自己的两个按钮：刚被它盖住的弹层可能还有一个动作在路上。
                 match submit.action.as_str() {
                     crate::ask::YES => self.answer(w, true),
@@ -2009,6 +2072,7 @@ pub fn setup(shell: &NshShellHost) {
         composes: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),
+        restore_asked: RefCell::new(Default::default()),
         images: RefCell::new(ImageLoader::default()),
         textures: RefCell::new(ImageTextures::new(IMAGE_TEXTURES)),
         wtui: RefCell::new(HashMap::new()),

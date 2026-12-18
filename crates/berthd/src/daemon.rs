@@ -42,6 +42,18 @@ const MAX_FILES: usize = 50_000;
 const MAX_FILES_BYTES: usize = 4 << 20;
 /// 同时最多取几份文件名单。
 const MAX_LISTING: usize = 4;
+/// 选了「以后自动恢复」的 agent 记在数据目录的这个文件里（S6c）。
+const AUTO_RESUME: &str = "auto_resume";
+/// 没有 shell 集成的 shell 不报提示符：恢复出来之后等这么久就送那一行。
+const TYPE_FALLBACK: Duration = Duration::from_secs(2);
+
+/// 会话号只认字母、数字、`_`、`-`，最长 128：它要拼进打给 shell 的一行里。
+fn valid_session(s: &str) -> bool {
+    (1..=128).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 /// 最多留多少个关掉的 pane（S5d）。
 const MAX_CLOSED: usize = 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -355,6 +367,8 @@ pub(crate) struct PaneRt {
     pub(crate) cwd_sent: Option<Instant>,
     /// 程序上次报状态（OSC 7501）之后，又出来过 shell 提示符（OSC 133 A）。
     prompted: bool,
+    /// 恢复出来的 pane：等第一个提示符出来，把这一行当作用户打的送进去（S6c）。
+    type_line: Option<String>,
 }
 
 /// 界面上关掉、还能恢复的 pane（S5d）。`PaneRt` 照旧留着：输出照收。
@@ -369,6 +383,10 @@ pub(crate) struct Daemon {
     pub(crate) next_closed: u64,
     /// 正在取几份文件名单（S5d）。
     pub(crate) listing: usize,
+    /// 恢复要用的（S6c）：pane → 最后的目录、agent 的会话。
+    pub(crate) extras: HashMap<String, crate::store::Extra>,
+    /// 用户选了「以后自动恢复」的 agent。
+    pub(crate) auto_resume: std::collections::BTreeSet<String>,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -661,6 +679,126 @@ impl Daemon {
         }
     }
 
+    /// hook 报了会话号（S6c）：存起来，机器重启后用它接回会话。只存号，不存提示词。
+    fn note_session(&mut self, id: &str, h: &Hook) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&h.payload) else {
+            return;
+        };
+        let session = match h.agent.as_str() {
+            "claude" => v.get("session_id"),
+            "codex" => v.get("thread-id"),
+            _ => None,
+        };
+        let Some(session) = session
+            .and_then(|s| s.as_str())
+            .filter(|s| valid_session(s))
+        else {
+            return;
+        };
+        let known = self.extras.get(id);
+        if known.is_some_and(|e| e.agent == h.agent && e.session == session) {
+            return;
+        }
+        if let Err(e) = self.store.set_session(id, &h.agent, session) {
+            log::error!("persist: {e}");
+        }
+        let extra = self.extras.entry(id.to_string()).or_default();
+        (extra.agent, extra.session) = (h.agent.clone(), session.to_string());
+        let agent = h.agent.clone();
+        self.update(id, |r| r.resume = agent);
+    }
+
+    /// agent 退出了：不再恢复它的会话，目录留着。
+    fn forget_session(&mut self, id: &str) {
+        let Some(extra) = self.extras.get_mut(id).filter(|e| !e.agent.is_empty()) else {
+            return;
+        };
+        (extra.agent, extra.session) = (String::new(), String::new());
+        if let Err(e) = self.store.set_session(id, "", "") {
+            log::error!("persist: {e}");
+        }
+        self.update(id, |r| r.resume = String::new());
+    }
+
+    fn save_auto_resume(&self) {
+        let text: String = self.auto_resume.iter().map(|a| format!("{a}\n")).collect();
+        if let Err(e) = std::fs::write(self.paths.data_dir.join(AUTO_RESUME), text) {
+            log::error!("persist: {e}");
+        }
+    }
+
+    /// 把一个进程已经不在的 pane 恢复出来：同一个目录、同一个名字，起默认 shell；有会话的，
+    /// 等提示符出来再把接回会话的那一行打进去。目录看不到的不恢复。
+    fn restore_pane(&mut self, old: &str) {
+        let Some(rec) = self.state.pane(old).filter(|r| r.restorable).cloned() else {
+            return;
+        };
+        let extra = self.extras.get(old).cloned().unwrap_or_default();
+        let dir = match extra.dir.as_str() {
+            "" => rec.cwd.clone(),
+            d => d.to_string(),
+        };
+        // root 的会话不接：只开 shell。
+        let root = cfg!(unix) && rustix::process::getuid().is_root();
+        let line = match (extra.agent.as_str(), valid_session(&extra.session)) {
+            _ if root => None,
+            ("claude", true) => Some(format!("claude --resume {}", extra.session)),
+            ("codex", true) => Some(format!("codex resume {}", extra.session)),
+            _ => None,
+        };
+        // 不会再恢复第二次。
+        self.update(old, |r| r.restorable = false);
+        let tx = self.tx.clone();
+        let old = old.to_string();
+        tokio::spawn(async move {
+            let inside = PathBuf::from(&dir).join(".");
+            let look = tokio::task::spawn_blocking(move || inside.is_dir());
+            let here = matches!(tokio::time::timeout(CWD_PATIENCE, look).await, Ok(Ok(true)));
+            let cont: Cont = Box::new(move |d: &mut Daemon| {
+                if !here {
+                    log::warn!("pane {old}: {dir} is gone; not restoring");
+                    return;
+                }
+                let np = NewPane {
+                    cwd: dir,
+                    cols: u32::from(rec.cols.max(20)),
+                    rows: u32::from(rec.rows.max(5)),
+                    title: rec.title.clone(),
+                    ..Default::default()
+                };
+                let Some(id) = d.new_pane(0, 0, np) else {
+                    return;
+                };
+                if let Some(rt) = d.panes.get_mut(&id) {
+                    rt.type_line = line;
+                }
+                d.remove(&old);
+                // 没有 shell 集成（不报提示符）的：等一阵就送。
+                let tx = d.tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(TYPE_FALLBACK).await;
+                    let _ = tx.send(ToDaemon::Continue(Box::new(move |d: &mut Daemon| {
+                        d.type_now(&id);
+                    })));
+                });
+            });
+            let _ = tx.send(ToDaemon::Continue(cont));
+        });
+    }
+
+    /// 恢复出来的 pane：把接回会话的那一行送进去（只送一次）。
+    fn type_now(&mut self, id: &str) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        if rt.io.is_none() {
+            return;
+        }
+        if let (Some(line), Some(io)) = (rt.type_line.take(), &rt.io) {
+            io.write(format!("{line}\r").into_bytes());
+        }
+    }
+
     /// 界面上关掉一个 pane：留一阵，期间可以恢复。返回留多少秒；0 = 没什么可留的，已经在结束了。
     fn close_with_undo(&mut self, id: &str) -> u32 {
         self.read_config();
@@ -765,6 +903,15 @@ impl Daemon {
             )
         };
         let recovered = crate::recover::recover(&self.paths, records, &mut sink);
+        self.extras = self.store.extras().unwrap_or_else(|e| {
+            log::error!("load: {e}");
+            Default::default()
+        });
+        self.auto_resume = std::fs::read_to_string(self.paths.data_dir.join(AUTO_RESUME))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
         self.next_generation = next;
         for r in recovered {
             let id = r.rec.id.clone();
@@ -794,6 +941,7 @@ impl Daemon {
                     cwd: String::new(),
                     cwd_sent: None,
                     prompted: false,
+                    type_line: None,
                     attach: None,
                     lagging: false,
                     screen: ScreenRt::default(),
@@ -805,7 +953,14 @@ impl Daemon {
             );
             if r.closed_until_ms == 0 {
                 let (id, alive) = (r.rec.id.clone(), r.rec.alive);
-                let change = self.state.upsert(r.rec);
+                let mut rec = r.rec;
+                if let Some(e) = self.extras.get(&id) {
+                    rec.now_in = e.dir.clone();
+                    if valid_session(&e.session) {
+                        rec.resume = e.agent.clone();
+                    }
+                }
+                let change = self.state.upsert(rec);
                 self.commit(change);
                 // 没连上的：可能只是一时没有回音。
                 if !alive {
@@ -1323,6 +1478,7 @@ impl Daemon {
                 payload: h.payload.clone(),
             },
         );
+        self.note_session(&id, h);
         if h.wait && h.agent == "claude" {
             // 关掉的 pane：没有人会在卡片上答，交还给 agent 自己的界面。
             if self.closed.contains_key(&id) {
@@ -1375,8 +1531,9 @@ impl Daemon {
             ("claude", "UserPromptSubmit") => true,
             ("claude", "Stop" | "StopFailure") => false,
             ("claude", "SessionEnd") => {
-                // 会话结束：之后不往这个 pane 发批注，排队的作废（审查 C1）。
+                // 会话结束：之后不往这个 pane 发批注，排队的作废（审查 C1）。也不再恢复它（S6c）。
                 self.sessions_ended.insert(id.to_string());
+                self.forget_session(id);
                 self.pending_sends.remove(id);
                 self.git_job(GitJob::End {
                     pane: id.to_string(),
@@ -1583,6 +1740,9 @@ impl Daemon {
         }
         rt.cwd_sent = Some(now);
         let cwd = rt.cwd.clone();
+        if let Err(e) = self.store.set_dir(id, &cwd) {
+            log::error!("persist: {e}");
+        }
         self.update(id, |rec| rec.now_in = cwd);
     }
 
@@ -1667,6 +1827,29 @@ impl Daemon {
         }
         if let Command::NewPane(np) = cmd {
             self.new_pane_near(conn, cmd_id, np);
+            return Flow::Continue;
+        }
+        if let Command::Restore(r) = cmd {
+            // 「以后自动恢复」只认窗口发来的（CLI 不提供这个命令）。
+            let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
+            if window && !r.auto.is_empty() {
+                let known = |a: &String| matches!(a.as_str(), "claude" | "codex");
+                self.auto_resume
+                    .extend(r.auto.iter().filter(|a| known(a)).cloned());
+                self.save_auto_resume();
+            }
+            let ids = |list: &[String], d: &Daemon| -> Vec<String> {
+                list.iter().filter_map(|p| d.find(p).ok()).collect()
+            };
+            for id in ids(&r.discard, self) {
+                if self.state.pane(&id).is_some_and(|p| p.restorable) {
+                    self.remove(&id);
+                }
+            }
+            for id in ids(&r.restore, self) {
+                self.restore_pane(&id);
+            }
+            self.ack(conn, cmd_id, String::new());
             return Flow::Continue;
         }
         if let Command::UndoClose(u) = cmd {
@@ -1794,7 +1977,8 @@ impl Daemon {
             | Command::Notify(_)
             | Command::AnswerFeed(_)
             | Command::SetFocus(_)
-            | Command::UndoClose(_) => unreachable!(),
+            | Command::UndoClose(_)
+            | Command::Restore(_) => unreachable!(),
         };
         let id = match self.find(pane) {
             Ok(id) => id,
@@ -1834,7 +2018,8 @@ impl Daemon {
             | Command::Notify(_)
             | Command::AnswerFeed(_)
             | Command::SetFocus(_)
-            | Command::UndoClose(_) => unreachable!(),
+            | Command::UndoClose(_)
+            | Command::Restore(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
         Flow::Continue
@@ -1963,6 +2148,7 @@ impl Daemon {
                 cwd: String::new(),
                 cwd_sent: None,
                 prompted: false,
+                type_line: None,
                 attach: None,
                 lagging: false,
                 screen: ScreenRt::default(),
@@ -1995,6 +2181,8 @@ impl Daemon {
                 worktree
             },
             now_in: String::new(),
+            restorable: false,
+            resume: String::new(),
         };
         // cwd 在一个还不认识的仓库里：把它加进来（S3c 规格 5.1），pane 的归属随后补上。
         if rec.worktree.is_empty() && std::path::Path::new(&cwd).is_absolute() {
@@ -2179,6 +2367,9 @@ impl Daemon {
                 if let (Some(p), Some(rt)) = (prompted, self.panes.get_mut(id)) {
                     rt.prompted = p;
                 }
+                if prompted == Some(true) {
+                    self.type_now(id);
+                }
                 if status_changed {
                     // 程序自己撤回了记录（歇着的报 idle，不撤回）：会话结束了，再报才算又有了。
                     // 提示符出来时丢掉的不算：Claude Code 自己也发那个标记。
@@ -2189,6 +2380,7 @@ impl Daemon {
                         }
                         Some((false, true)) => {
                             self.sessions_ended.insert(id.to_string());
+                            self.forget_session(id);
                         }
                         _ => {}
                     }
@@ -2338,11 +2530,20 @@ impl Daemon {
                         }),
                     );
                 }
+                // 没收到过退出码就没了（机器重启过）：可以恢复（S6c）。
                 self.update(id, |r| {
                     r.alive = false;
                     r.attached = false;
                     r.size_owner = None;
+                    r.restorable = r.exit_code.is_none();
                 });
+                let auto = self
+                    .state
+                    .pane(id)
+                    .is_some_and(|p| p.restorable && self.auto_resume.contains(&p.resume));
+                if auto {
+                    self.restore_pane(id);
+                }
             }
         }
     }

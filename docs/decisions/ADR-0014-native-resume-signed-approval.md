@@ -28,6 +28,15 @@
 
 **Agent 休眠**（依赖本 ADR）：后台空闲且可 resume 的 agent 超过阈值（默认 12，设计值）时，结束最久未用的那个，pane 显示占位符；用户回到该 pane 时按上面的路径拉起。默认关闭。
 
+## 修订（2026-12-18，S6c，负责人批准）
+
+- **只用 hook 报的 session id**（Claude Code 的 `session_id`、Codex `notify` 的 `thread-id`）。OSC 7577 与 detect 规则移到 P4。
+- **不做 HMAC 签名与钥匙串**：恢复的命令完全由 Berth 拼（`claude --resume <id>`、`codex resume <id>`），程序能影响的只有 id，而 id 只认
+  `[A-Za-z0-9_-]`、最长 128，没有可伪造的命令行。「以后自动恢复」按 agent 记，只认窗口连接发来的。同一用户的程序能冒充窗口、也能直接写记录文件：
+  这和它能改 `.zshrc` 一样，不在防的范围里。
+- 恢复时在新的 shell 里把那一行当作用户打的送进去，不直接执行：用的是用户自己的环境，agent 退出后回到 shell。
+- agent 休眠移到 P4。
+
 ## 理由
 
 - 覆盖主流 agent 的真实恢复能力，不等待它们实现 7577；

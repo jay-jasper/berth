@@ -113,6 +113,8 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         closed: Default::default(),
         next_closed: 0,
         listing: 0,
+        extras: Default::default(),
+        auto_resume: Default::default(),
         paths,
         store,
         holder_src,

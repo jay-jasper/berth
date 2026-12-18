@@ -16,6 +16,11 @@ pub enum Ask {
         why: &'static str,
         reveal: Option<String>,
     },
+    /// 机器重启后，进程已经不在的 pane：(id, 怎么写)，与涉及的 agent（S6c）。
+    Restore {
+        panes: Vec<(String, String)>,
+        agents: Vec<String>,
+    },
 }
 
 /// 「确定」那个按钮的动作名。
@@ -24,7 +29,65 @@ pub const YES: &str = "yes";
 const LINES: usize = 5;
 const WIDTH: usize = 60;
 
+/// 恢复表单的「都不要」。
+pub const RESTORE_NONE: &str = "restore.none";
+
+/// 用户在恢复表单上选了什么：(恢复, 丢掉, 以后自动恢复)。没选的留着，下次再问。
+pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
+    let Ask::Restore { panes, agents } = ask else {
+        return None;
+    };
+    let ids = || panes.iter().map(|(id, _)| id.clone());
+    match s.action.as_str() {
+        RESTORE_NONE => Some((Vec::new(), ids().collect(), Vec::new())),
+        YES => {
+            let picked = ids().filter(|id| s.on(&format!("pane:{id}"))).collect();
+            let auto = agents
+                .iter()
+                .filter(|a| s.on(&format!("auto:{a}")))
+                .cloned()
+                .collect();
+            Some((picked, Vec::new(), auto))
+        }
+        _ => None,
+    }
+}
+
 pub fn form(ask: &Ask) -> Form {
+    if let Ask::Restore { panes, agents } = ask {
+        let mut items = vec![Item::Muted(
+            "Berth 上次关闭后，这些 pane 的进程已经不在了：".into(),
+        )];
+        for (id, label) in panes {
+            items.push(Item::Toggle {
+                key: format!("pane:{id}"),
+                label: label.clone(),
+                on: true,
+            });
+        }
+        for agent in agents {
+            items.push(Item::Toggle {
+                key: format!("auto:{agent}"),
+                label: format!("以后自动恢复 {agent} 的会话"),
+                on: false,
+            });
+        }
+        return Form {
+            id: "restore".into(),
+            title: "恢复上次的 pane？".into(),
+            items,
+            status: None,
+            buttons: vec![
+                Button::new("都不要", RESTORE_NONE).danger(),
+                Button::new("恢复", YES),
+            ],
+            submit: String::new(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
+        };
+    }
     let (title, items, yes, danger) = match ask {
         Ask::Paste { text, .. } => {
             let mut items = vec![Item::Danger(
@@ -39,6 +102,7 @@ pub fn form(ask: &Ask) -> Form {
             items.extend(preview(text));
             ("让程序写剪贴板？".into(), items, "允许", false)
         }
+        Ask::Restore { .. } => unreachable!("built above"),
         Ask::Link { uri, why, reveal } => {
             let items = vec![
                 Item::Danger((*why).into()),
@@ -266,5 +330,40 @@ mod tests {
             let parsed = berth_shell::nsh::valid_keystroke(stroke);
             assert!(parsed, "{stroke}");
         }
+    }
+
+    #[test]
+    fn the_restore_form_says_what_to_do() {
+        let ask = Ask::Restore {
+            panes: vec![
+                ("p1".into(), "claude · ~/app".into()),
+                ("p2".into(), "zsh · ~".into()),
+            ],
+            agents: vec!["claude".into()],
+        };
+        let f = form(&ask);
+        let choose = |action: &str, edited: &[(&str, &str)]| {
+            let edited = edited
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let s = Submit {
+                action: action.into(),
+                values: f.values(&edited),
+            };
+            restore_choice(&ask, &s)
+        };
+        let some = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            choose(YES, &[]),
+            Some((some(&["p1", "p2"]), vec![], vec![]))
+        );
+        let (picked, _, auto) = choose(YES, &[("pane:p2", "0"), ("auto:claude", "1")]).unwrap();
+        assert_eq!((picked, auto), (some(&["p1"]), some(&["claude"])));
+        assert_eq!(
+            choose(RESTORE_NONE, &[]),
+            Some((vec![], some(&["p1", "p2"]), vec![]))
+        );
+        assert_eq!(choose(CANCEL, &[]), None);
     }
 }
