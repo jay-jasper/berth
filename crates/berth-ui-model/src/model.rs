@@ -1407,7 +1407,6 @@ impl AppModel {
         }
     }
 
-    /// 交给哪个 agent：同一个 worktree（没有 worktree 时同一个目录）里活着的、检测到 agent 的 pane，最近看过的在前。
     /// PR 上失败的 check 交给这个 worktree 里的 agent（S6d）：选中的优先，其次最近看过的。只预填，用户确认才发。
     fn fix_checks(&mut self, w: WindowId, worktree: &str, fx: &mut Vec<Effect>) {
         let Some(pr) = self
@@ -1464,6 +1463,7 @@ impl AppModel {
         });
     }
 
+    /// 交给哪个 agent：同一个 worktree（没有 worktree 时同一个目录）里活着的、检测到 agent 的 pane，最近看过的在前。
     fn hand_off_targets(&self, from: &str) -> Vec<String> {
         let Some(src) = self.pane(from) else {
             return Vec::new();

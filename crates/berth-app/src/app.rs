@@ -995,12 +995,13 @@ impl App {
             }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Review(pane) => self.open_review(pane),
-            // 地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
+            // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
             SidebarAction::OpenPr(url) => self.open_link(w, url, false),
             SidebarAction::FixChecks(worktree) => self.apply(Event::FixChecks {
                 window: w,
                 worktree,
             }),
+            // 地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
             SidebarAction::OpenPort(port) => {
                 let uri = format!("http://localhost:{port}/");
                 post_ui(Box::new(move || {

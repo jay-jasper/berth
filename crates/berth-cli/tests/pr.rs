@@ -97,6 +97,16 @@ fn a_worktree_shows_its_pr() {
         calls.lines().filter(|l| l.starts_with("pr view")).count(),
         "asked again too soon: {again}"
     );
+    // 分离 HEAD：旧分支的 PR 撤掉（终审 I2）。`worktree ls` 会重新扫一遍。
+    git(&root, &["checkout", "-q", "--detach"]);
+    ok(berth(
+        &d.paths,
+        &["worktree", "ls", "--repo", root.to_str().unwrap()],
+    ));
+    c.wait(Duration::from_secs(20), |s| {
+        s.worktrees.iter().all(|w| w.pr.is_none())
+    })
+    .unwrap_or_else(|e| panic!("PR of the old branch kept: {e:?}"));
     drop(c);
     drop(d);
 }

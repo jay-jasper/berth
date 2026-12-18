@@ -62,8 +62,10 @@ fn locate_gh() -> Option<PathBuf> {
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
 
-/// 跑一次 `gh`：(退出码是 0, 标准输出)。起不来、超时为 None。
-fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
+/// 跑一次 `gh`：(退出码是 0, 标准输出, 标准错误)。起不来、超时为 None。
+/// 在自己的进程组里：超时时连它起的子进程一起结束（`gh` 可能是个包装脚本）；读输出也有时限，
+/// 留在后台占着管道的孙进程不会让这里一直等（终审 I1）。
+fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>, Vec<u8>)> {
     use std::io::Read;
     let mut cmd = Command::new(gh);
     cmd.args(args)
@@ -73,7 +75,12 @@ fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -81,42 +88,102 @@ fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>)> {
         cmd.creation_flags(0x0800_0000);
     }
     let mut child = cmd.spawn().ok()?;
-    let mut out = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out.by_ref().take(4 << 20).read_to_end(&mut buf);
-        buf
-    });
+    let read = |pipe: Option<Box<dyn Read + Send>>, cap: u64| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = pipe {
+                let _ = p.take(cap).read_to_end(&mut buf);
+            }
+            let _ = tx.send(buf);
+        });
+        rx
+    };
+    let out = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        4 << 20,
+    );
+    let err = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        64 << 10,
+    );
     let deadline = Instant::now() + GH_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             _ => {
+                #[cfg(unix)]
+                if let Ok(pid) = i32::try_from(child.id()) {
+                    // SAFETY: 只是给我们自己建的进程组发信号。
+                    unsafe {
+                        libc::kill(-pid, libc::SIGKILL);
+                    }
+                }
+                // shortcut: Windows 上只结束 gh 自己（没有用 Job 对象），它起的子进程可能留下；读输出有时限，不会卡住。
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
             }
         }
     };
-    let buf = reader.join().unwrap_or_default();
-    status.map(|s| (s.success(), buf))
+    let status = status?;
+    let wait = Duration::from_secs(2);
+    let out = out.recv_timeout(wait).ok()?;
+    let err = err.recv_timeout(wait).unwrap_or_default();
+    Some((status.success(), out, err))
 }
 
-/// 有 `gh` 并且登录了。
+/// 有 `gh` 并且能用 github.com。
 fn ready_gh() -> Option<PathBuf> {
     let gh = locate_gh()?;
     let home = std::env::temp_dir();
-    matches!(run_gh(&gh, &home, &["auth", "status"]), Some((true, _))).then_some(gh)
+    // 只看 github.com：别的主机上的旧令牌失效时，`gh auth status` 整体也会失败（终审）。
+    let args = ["auth", "status", "--hostname", "github.com"];
+    matches!(run_gh(&gh, &home, &args), Some((true, _, _))).then_some(gh)
 }
 
-/// 问 `dir` 所在分支的 PR。Ok(None)：没有 PR（或不是 GitHub 的仓库）；Err：没问成（超时、起不来），保留上次的。
-fn view(gh: &Path, dir: &Path) -> Result<Option<PrState>, ()> {
+/// 问一次的结果。
+#[derive(Debug, PartialEq)]
+pub(crate) enum Asked {
+    /// 有 PR，或者明确说了没有（None）。
+    Pr(Option<PrState>),
+    /// 这个仓库不在 GitHub 上：很久之后再问。
+    NotGitHub,
+    /// 没问成（离线、限流、超时）：保留上次的。
+    Failed,
+    /// `gh` 起不来（被卸载了？）：重新找。
+    Gone,
+}
+
+/// 问 `dir` 所在分支的 PR。
+fn view(gh: &Path, dir: &Path) -> Asked {
     let fields = "number,state,isDraft,url,statusCheckRollup";
+    if !gh.is_file() {
+        return Asked::Gone;
+    }
     match run_gh(gh, dir, &["pr", "view", "--json", fields]) {
-        Some((true, out)) => Ok(parse(&out)),
-        Some((false, _)) => Ok(None),
-        None => Err(()),
+        Some((true, out, _)) => Asked::Pr(parse(&out)),
+        Some((false, _, err)) => classify(&String::from_utf8_lossy(&err)),
+        None => Asked::Failed,
+    }
+}
+
+/// `gh pr view` 失败时说了什么。
+pub(crate) fn classify(err: &str) -> Asked {
+    let err = err.to_ascii_lowercase();
+    if err.contains("no pull requests found") || err.contains("no open pull requests") {
+        Asked::Pr(None)
+    } else if err.contains("none of the git remotes") || err.contains("not a git repository") {
+        Asked::NotGitHub
+    } else {
+        Asked::Failed
     }
 }
 
@@ -151,8 +218,7 @@ pub(crate) fn parse(json: &[u8]) -> Option<PrState> {
             | "STARTUP_FAILURE" => {
                 pr.failed += 1;
                 if pr.failed_names.len() < MAX_FAILED_NAMES {
-                    pr.failed_names
-                        .push(name.chars().filter(|c| !c.is_control()).take(200).collect());
+                    pr.failed_names.push(clean(&name));
                 }
             }
             _ => pr.pending += 1,
@@ -161,19 +227,48 @@ pub(crate) fn parse(json: &[u8]) -> Option<PrState> {
     Some(pr)
 }
 
+/// 别人起的名字：去掉控制字符与看不见的格式字符（改变书写方向、零宽的），最多 200 个字。
+fn clean(name: &str) -> String {
+    let invisible = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    name.chars()
+        .filter(|c| !c.is_control() && !invisible(*c))
+        .take(200)
+        .collect()
+}
+
 /// `secs` 上下浮动 10%（不让所有 worktree 挤在同一刻问）。
 fn jittered(secs: u64) -> Duration {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let frac = f64::from(nanos % 1000) / 1000.0;
+    use std::hash::BuildHasher;
+    // 每次新的随机种子（macOS 的时钟只到微秒，拿纳秒的尾数当随机数总是 0）。
+    let r = std::collections::hash_map::RandomState::new().hash_one(Instant::now());
+    let frac = (r % 1000) as f64 / 1000.0;
     Duration::from_secs_f64(secs as f64 * (0.9 + 0.2 * frac))
 }
 
-/// 这条命令跑完可能改了 PR：马上问一次。
+/// 这条命令跑完可能改了 PR：马上问一次。`a && b`、`X=1 git push`、`git -C dir push` 都算。
 pub(crate) fn touches_pr(cmdline: &str) -> bool {
-    let words: Vec<&str> = cmdline.split_whitespace().collect();
-    matches!(words.as_slice(), ["git", "push", ..] | ["gh", "pr", ..])
+    cmdline.split(['&', '|', ';']).any(|part| {
+        let mut words = part
+            .split_whitespace()
+            .skip_while(|w| w.contains('=') && !w.starts_with('-'));
+        match words.next() {
+            Some("gh") => words.next() == Some("pr"),
+            Some("git") => {
+                let mut rest = words;
+                while let Some(w) = rest.next() {
+                    match w {
+                        "-C" | "-c" => {
+                            rest.next();
+                        }
+                        w if w.starts_with('-') => {}
+                        w => return w == "push",
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    })
 }
 
 impl Daemon {
@@ -190,10 +285,40 @@ impl Daemon {
         });
     }
 
+    /// `gh` 用不了了：撤掉显示着的 PR，下次重新找。
+    fn pr_lost(&mut self) {
+        self.prs.gh = None;
+        let ids: Vec<String> = self
+            .wt
+            .rt
+            .iter()
+            .filter(|(_, r)| r.pr.is_some())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Some(r) = self.wt.rt.get_mut(&id) {
+                r.pr = None;
+            }
+            self.wt_touch(&id);
+        }
+    }
+
+    /// worktree 换了分支（或分离了）：旧分支的 PR 撤掉，下次就问新的（终审 I2）。
+    pub(crate) fn pr_branch_changed(&mut self, worktree: &str) {
+        self.prs.due.remove(worktree);
+        if let Some(r) = self.wt.rt.get_mut(worktree) {
+            r.pr = None;
+        }
+    }
+
     /// `worktree` 里刚跑完 `git push` / `gh pr …`：过一会儿就问（push 之后 GitHub 要一点时间）。
     pub(crate) fn pr_soon(&mut self, worktree: &str) {
         if worktree.is_empty() {
             return;
+        }
+        // 先前没找到 `gh`（或没登录）：用户可能刚登录，马上再找一次。
+        if matches!(self.prs.gh, Some(None)) {
+            self.prs.gh = None;
         }
         self.prs.due.insert(
             worktree.to_string(),
@@ -243,13 +368,18 @@ impl Daemon {
             }
         };
         let now = Instant::now();
-        let due: Vec<(String, PathBuf)> = self
+        // 不在了的 worktree 不再记着。
+        let known: std::collections::HashSet<String> =
+            self.state.worktrees().map(|w| w.id.clone()).collect();
+        self.prs.due.retain(|id, _| known.contains(id));
+        // 问的时候记下分支：回来时分支换了，结果作废（终审 I2）。
+        let due: Vec<(String, String, PathBuf)> = self
             .state
             .worktrees()
             .filter(|w| !w.branch.is_empty() && w.progress.is_none())
             .filter(|w| self.prs.due.get(&w.id).is_none_or(|t| *t <= now))
             .take(PER_TICK)
-            .map(|w| (w.id.clone(), PathBuf::from(&w.path)))
+            .map(|w| (w.id.clone(), w.branch.clone(), PathBuf::from(&w.path)))
             .collect();
         if due.is_empty() {
             return;
@@ -259,7 +389,7 @@ impl Daemon {
         tokio::spawn(async move {
             let found = tokio::task::spawn_blocking(move || {
                 due.into_iter()
-                    .map(|(id, dir)| (id, view(&gh, &dir)))
+                    .map(|(id, branch, dir)| (id, branch, view(&gh, &dir)))
                     .collect::<Vec<_>>()
             })
             .await
@@ -269,20 +399,32 @@ impl Daemon {
         });
     }
 
-    fn pr_found(&mut self, found: Vec<(String, Result<Option<PrState>, ()>)>) {
+    fn pr_found(&mut self, found: Vec<(String, String, Asked)>) {
         self.prs.running = false;
         let window = self.conn_kinds.values().any(|k| *k == ClientKind::App);
-        for (id, r) in found {
-            if self.state.worktree(&id).is_none() {
+        for (id, branch, asked) in found {
+            if self.state.worktree(&id).is_none_or(|w| w.branch != branch) {
                 self.prs.due.remove(&id);
                 continue;
             }
             let old = self.wt.rt.get(&id).and_then(|r| r.pr.clone());
-            let pr = r.unwrap_or_else(|()| old.clone());
-            let every = match pr.as_ref().map(|p| p.state.as_str()) {
-                Some("MERGED" | "CLOSED") => ENDED,
-                _ if window => WITH_WINDOW,
-                _ => WITHOUT_WINDOW,
+            // 有打开的 PR 才常问；没有 PR 的分支等 `git push` / `gh pr create` 来提醒（终审 I3）。
+            let (pr, every) = match asked {
+                Asked::Pr(Some(p)) if matches!(p.state.as_str(), "MERGED" | "CLOSED") => {
+                    (Some(p), ENDED)
+                }
+                Asked::Pr(Some(p)) => (Some(p), if window { WITH_WINDOW } else { WITHOUT_WINDOW }),
+                Asked::Pr(None) => (None, WITHOUT_WINDOW),
+                Asked::NotGitHub => (None, ENDED),
+                Asked::Failed => (
+                    old.clone(),
+                    if window { WITH_WINDOW } else { WITHOUT_WINDOW },
+                ),
+                Asked::Gone => {
+                    // `gh` 不在了：重新找，显示着的都撤掉。
+                    self.pr_lost();
+                    return;
+                }
             };
             self.prs
                 .due
@@ -322,13 +464,39 @@ mod tests {
     fn push_and_pr_commands_trigger_a_refresh() {
         assert!(touches_pr("git push -u origin feat/x"));
         assert!(touches_pr("  gh pr create --fill"));
+        assert!(touches_pr("cd a && git push"));
+        assert!(touches_pr("GIT_TRACE=1 git -C sub push"));
+        assert!(touches_pr("git -c http.x=y push"));
+        assert!(!touches_pr("git status; echo push"));
         assert!(!touches_pr("git pushd"));
         assert!(!touches_pr("echo git push"));
     }
 
     #[test]
     fn jitter_stays_within_ten_percent() {
-        let d = jittered(100).as_secs_f64();
-        assert!((90.0..=110.0).contains(&d), "{d}");
+        let all: Vec<f64> = (0..200).map(|_| jittered(100).as_secs_f64()).collect();
+        assert!(all.iter().all(|d| (90.0..=110.0).contains(d)), "{all:?}");
+        // 真的在变（终审：macOS 上曾经总是 90）。
+        assert!(all.iter().any(|d| *d > 95.0) && all.iter().any(|d| *d < 105.0));
+        assert!(all.iter().any(|d| (*d - all[0]).abs() > 0.5));
+    }
+
+    #[test]
+    fn gh_errors_are_told_apart() {
+        assert_eq!(
+            classify("no pull requests found for branch \"x\""),
+            Asked::Pr(None)
+        );
+        assert_eq!(
+            classify(
+                "none of the git remotes configured for this repository point to a known GitHub host"
+            ),
+            Asked::NotGitHub
+        );
+        assert_eq!(
+            classify("error connecting to api.github.com"),
+            Asked::Failed
+        );
+        assert_eq!(clean("a\u{202e}b\u{200b}c\u{7}"), "abc");
     }
 }
