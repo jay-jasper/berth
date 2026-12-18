@@ -573,6 +573,8 @@ impl History {
     /// 要写的那一块（满了就开新的）；不留历史时是 None。
     fn open_chunk(&mut self) -> Option<&mut Chunk> {
         if self.limit == 0 {
+            // 不留历史也照样编号：滚走的行占一个号，屏幕上的行号才跟着走。
+            self.next += 1;
             return None;
         }
         let target = CHUNK_BYTES.min(self.limit / 8);

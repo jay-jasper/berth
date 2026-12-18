@@ -223,3 +223,32 @@ fn a_long_history_rewraps_quickly() {
             .starts_with("2026-12-18T10:00:00Z INFO")
     );
 }
+
+#[test]
+fn a_pending_saved_cursor_stays_after_the_last_char() {
+    // 主屏保存的光标（DECSC）。
+    let mut t = Terminal::with_scrollback(11, 3, 1 << 20);
+    feed(&mut t, "abcdefghijk\x1b7");
+    t.resize(15, 3);
+    feed(&mut t, "\x1b8*");
+    assert_eq!(t.row_text(0).trim_end(), "abcdefghijk*");
+    // 进备用屏时存下的主屏光标（?1049h）。
+    let mut t = Terminal::with_scrollback(5, 3, 1 << 20);
+    feed(&mut t, "abcde\x1b[?1049h");
+    t.resize(3, 3);
+    feed(&mut t, "\x1b[?1049lZ");
+    let rows: Vec<_> = (0..3)
+        .map(|y| t.row_text(y).trim_end().to_string())
+        .collect();
+    assert_eq!(rows, ["abc", "deZ", ""]);
+}
+
+#[test]
+fn without_history_the_saved_cursor_still_follows_its_text() {
+    // 变窄后上面三行滚走（不留历史）：保存的光标在 D 上，D 落在屏幕第一行。
+    let mut t = Terminal::with_scrollback(10, 3, 0);
+    feed(&mut t, "0123456789ABCDEFGHIJ\x1b[2;4H\x1b7\x1b[3;1H");
+    t.resize(4, 3);
+    feed(&mut t, "\x1b8*");
+    assert_eq!(t.row_text(0).trim_end(), "C*EF");
+}
