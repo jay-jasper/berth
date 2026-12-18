@@ -84,6 +84,7 @@ const COPY_OUTPUT: ShortcutId = ShortcutId(32);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
 const COMPOSE: ShortcutId = ShortcutId(42);
+const HAND_OFF: ShortcutId = ShortcutId(43);
 /// 查找框里停了这么久没打字才找。
 const FIND_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 /// 链接的地址至少在画面上显示了这么久，点了才打开。
@@ -503,6 +504,22 @@ impl App {
                     if crate::notice::fresh(unix_ms, crate::notice::now_ms()) {
                         berth_shell::nsh::show_notice(id, title, body);
                     }
+                }
+                Effect::HandOff {
+                    window,
+                    target,
+                    text,
+                    note,
+                } => {
+                    // 先切到那个 agent：发之前人总得看它一眼；Compose 框跟着选中的 pane 走。
+                    let pane = target.clone();
+                    self.apply(Event::Select { window, pane });
+                    let fill = berth_ui_model::compose::Input::Prefill {
+                        pane: target,
+                        text,
+                        note,
+                    };
+                    self.compose(window, fill);
                 }
                 Effect::SetClipboard {
                     window,
@@ -2042,6 +2059,7 @@ pub fn setup(shell: &NshShellHost) {
             (output, COPY_OUTPUT),
             (undo, UNDO_CLOSE),
             (chord('e', true), COMPOSE),
+            (chord('a', true), HAND_OFF),
         ])
     {
         if let Err(e) = table.insert(chord, id) {
@@ -2065,6 +2083,9 @@ pub fn setup(shell: &NshShellHost) {
                 a.paste(w, false);
             } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
                 a.zoom(w, by);
+            } else if id == HAND_OFF {
+                let key = CommandKey::HandOff;
+                a.apply(Event::Command { window: w, key });
             } else if id == COMPOSE {
                 let pane = a.model.borrow().selected(w).map(str::to_owned);
                 if let Some(pane) = pane {
