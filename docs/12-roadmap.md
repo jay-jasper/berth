@@ -96,7 +96,7 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
 - **流程**：`gh workflow run release --ref main -f version=<版本>`。版本必须等于根 `Cargo.toml` 的
   `workspace.package.version`（改版本号走普通提交），tag 或 Release 已存在时失败。产出 `Berth-<版本>-arm64.dmg`、
   `berth-<版本>-{x86_64,aarch64}-linux.tar.gz`（musl 静态链接，只有 `berth`、`berthd`、`berth-pty`，各在同架构的 runner 上
-  解开后真跑一遍；两个包也放进 app 的 `Contents/Resources/remote/`，给 `berth remote install` 用，dmg 因此约多 11 MB）与
+  解开后真跑一遍；两个包也放进 app 的 `Contents/Resources/remote/`，给 `berth remote install` 用，dmg 因此从约 17 MB 涨到约 29 MB）与
   `SHA256SUMS`，挂在**草稿** Release 上；负责人看过后在 GitHub 上点发布，这时才建 tag。
 - **签名与公证**：仓库 Secrets 里有下面这些时自动做，没有就出 ad-hoc 签名的包，日志里写明「未签名」：
   - `MACOS_CERT_P12`：Developer ID Application 证书连私钥导出的 .p12，base64 编码；`MACOS_CERT_PASSWORD`：导出时设的密码；
@@ -104,7 +104,7 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
   - `MACOS_NOTARY_KEY`：App Store Connect →「用户和访问」→「集成」里建的 API key（.p8），base64 编码；
     `MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`：同一页上的 Key ID 与 Issuer ID。
   - 签名用 hardened runtime，不需要额外的 entitlements。第一次带证书跑多半要调几处（验收清单第 77 项）。
-- **试跑（2026-12-20）**：版本 0.1.0 跑通，两个包都产出，Linux 包在 runner 上自检通过；草稿建好后已删掉，没有留 tag。
+- **试跑（2026-12-20）**：版本 0.1.0 跑通（第二次加了 aarch64 远端包，arm runner 可用），两个包都产出，Linux 包在 runner 上自检通过；草稿建好后已删掉，没有留 tag。
   第一次试跑在建草稿时报过一次 `HTTP 403: Resource not accessible by integration`（token 确实有 `contents: write`），
   原样再跑就过了，原因没查明；那次触发后 main 上又推了提交，可能有关。再遇到就重跑 `publish`。
 - **还没有**：Intel Mac、Windows 安装包、Linux 桌面安装包、图标、自动更新。
