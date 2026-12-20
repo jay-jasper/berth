@@ -9,6 +9,8 @@ use term_proto::msg::{AgentBlockedKind, AgentState as ProtoState, PaneStatus, St
 
 /// hook 给出的状态在这么久内优先于 OSC 7501。
 pub const HOOK_FRESH: Duration = Duration::from_secs(120);
+/// `prompt` 最多留多少个字。
+const PROMPT_MAX: usize = 2000;
 /// hook 说在跑、OSC 7501 说不在跑（按 Esc 中断不触发 Stop）：等这么久还没有 hook 就按 OSC 7501。
 pub const ESC_GRACE: Duration = Duration::from_secs(3);
 /// 超过这个大小的 hook payload 当作畸形（权限请求带着完整的工具输入，写大文件时可以很大）。
@@ -57,6 +59,8 @@ pub struct AgentState {
     last_hook: Option<Instant>,
     seen_osc: bool,
     session_id: Option<String>,
+    /// 用户这一轮说的话（Claude Code 的 `UserPromptSubmit`，最多 2000 个字）：pane 命名的 agent 总结用。
+    prompt: Option<String>,
     /// 正等用户回答的那些工具调用：(工具, 输入)。并行的工具里只有它们自己做完才说明答过了。
     waiting: Vec<(Value, Value)>,
     /// 开始等之后，OSC 7501 最后说的状态。
@@ -278,6 +282,7 @@ impl AgentState {
             last_hook: None,
             seen_osc: false,
             session_id: None,
+            prompt: None,
             waiting: Vec::new(),
             osc_since: None,
             heard: Default::default(),
@@ -332,6 +337,11 @@ impl AgentState {
 
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    /// 用户最近一轮说的话（只有 Claude Code 的 hook 带）。
+    pub fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
     }
 
     fn state(&self) -> ProtoState {
@@ -394,6 +404,12 @@ impl AgentState {
                     && let Some(id) = v.get("session_id").and_then(Value::as_str)
                 {
                     self.session_id = Some(id.to_string());
+                }
+                if agent == "claude"
+                    && event == "UserPromptSubmit"
+                    && let Some(p) = v.get("prompt").and_then(Value::as_str)
+                {
+                    self.prompt = Some(p.chars().take(PROMPT_MAX).collect());
                 }
                 // PostToolUse：只在等批准时有意义（用户在 agent 自己的界面里回答了）。
                 if agent == "claude" && event == "PostToolUse" {

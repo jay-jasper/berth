@@ -241,3 +241,57 @@ fn mouse_focus_and_extended_keys_reach_the_program() {
     let text = wait(&off, "end");
     assert!(text.contains("ready") && !text.contains("^["), "{text}");
 }
+
+/// pane 命名规格：用户起的名字与程序标题分开放，名字在 daemon 重启后还在。
+#[cfg(unix)]
+#[test]
+fn rename_keeps_the_given_name_apart_from_the_program_title() {
+    let p = paths("rn");
+    let id = new_pane(
+        &p,
+        sh(&format!(
+            "printf '\\033]2;prog-title\\007'; {}",
+            sleep_cmd(60)
+        )),
+    );
+    let pane = |p: &berthd::paths::Paths| {
+        let v = json(&ok(berth(p, &["ls", "--json"])));
+        v["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id.as_str())
+            .cloned()
+            .unwrap()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while pane(&p)["title"] != "prog-title" {
+        assert!(std::time::Instant::now() < deadline, "{}", pane(&p));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    ok(berth(&p, &["pane", "rename", &id, "mine"]));
+    let v = pane(&p);
+    assert_eq!(
+        (v["name"].as_str(), v["title"].as_str()),
+        (Some("mine"), Some("prog-title"))
+    );
+    assert!(ok(berth(&p, &["ls"])).contains("— mine"));
+
+    // daemon 重启：起的名字还在。
+    ok(berth(&p, &["daemon", "stop"]));
+    assert_eq!(pane(&p)["name"], "mine");
+
+    ok(berth(&p, &["pane", "rename", &id, ""]));
+    assert_eq!(pane(&p)["name"], "");
+    assert!(
+        !berth(&p, &["pane", "rename", "nosuchpane", "x"])
+            .status
+            .success()
+    );
+    assert!(
+        !berth(&p, &["pane", "rename", &id, "a\u{7}b"])
+            .status
+            .success()
+    );
+    shutdown(&p);
+}

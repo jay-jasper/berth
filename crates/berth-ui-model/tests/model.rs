@@ -441,6 +441,17 @@ fn close_pane_sends_the_command() {
         Frame::Command(c) if matches!(&c.command, Some(command_envelope::Command::ClosePane(p)) if p.pane == "p1"))));
 }
 
+#[test]
+fn rename_sends_set_title() {
+    let mut m = connected(&["p1"]);
+    let fx = m.handle(Event::Rename {
+        pane: "p1".into(),
+        name: "api".into(),
+    });
+    assert!(sent(&fx).iter().any(|f| matches!(f,
+        Frame::Command(c) if matches!(&c.command, Some(command_envelope::Command::SetTitle(t)) if t.pane == "p1" && t.title == "api"))));
+}
+
 /// 关掉之后说能恢复多久、按什么；恢复回来的选中它；没有可恢复的也说一声。
 #[test]
 fn a_closed_pane_can_be_brought_back() {

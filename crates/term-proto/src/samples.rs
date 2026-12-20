@@ -48,6 +48,9 @@ fn pane_state() -> PaneState {
         resume: String::new(),
         // S6d 新增。
         ports: Vec::new(),
+        // pane 命名新增。
+        name: String::new(),
+        summary: String::new(),
     }
 }
 
@@ -170,6 +173,20 @@ fn v1() -> Vec<(&'static str, Frame)> {
                             addr: s("127.0.0.1"),
                             name: s("node"),
                         }],
+                        ..pane_state()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
+        // pane 命名：用户起的名字与 agent 总结的名字。
+        (
+            "StatePatch.UpsertPane.name",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        name: s("api 重构"),
+                        summary: s("fix login"),
                         ..pane_state()
                     })),
                 }],

@@ -10,7 +10,7 @@ use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, Notify,
-    PaneStatus, Reason, StatusSource, UndoClose, pane_input,
+    PaneStatus, Reason, SetTitle, StatusSource, UndoClose, pane_input,
 };
 
 use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, RemoteCmd, SkillCmd};
@@ -391,6 +391,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
                             "id": p.id, "alive": p.alive, "exit_code": p.exit_code,
                             "cols": p.cols, "rows": p.rows, "attached": p.attached,
                             "argv": p.argv, "cwd": p.cwd, "title": p.title,
+                            "name": p.name, "summary": p.summary,
                             "worktree": p.worktree,
                             "status": p.status.as_ref().map(status_json),
                         })
@@ -399,8 +400,22 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
                 println!("{}", serde_json::json!({ "panes": list }));
             } else {
                 for p in panes {
+                    // 有名字时接在命令后面（起的 → 总结的 → 程序标题；后两样是外来的，去掉控制字符）。
+                    let name: String = [&p.name, &p.summary, &p.title]
+                        .into_iter()
+                        .find(|n| !n.trim().is_empty())
+                        .map(|n| {
+                            let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+                            n.chars().filter(|c| !c.is_control() && !bidi(*c)).take(40).collect()
+                        })
+                        .unwrap_or_default();
+                    let name = if name.is_empty() {
+                        name
+                    } else {
+                        format!("  — {name}")
+                    };
                     println!(
-                        "{}  {}  {}  {}x{}  {}  {}",
+                        "{}  {}  {}  {}x{}  {}  {}{name}",
                         p.id,
                         status_text(p),
                         p.status.as_ref().map(agent_text).unwrap_or_default(),
@@ -551,6 +566,16 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 "{}",
                 reply(c.command(Command::UndoClose(UndoClose { pane }))?)?
             );
+        }
+        PaneCmd::Rename { pane, name } => {
+            let name = name.trim();
+            if name.chars().count() > 80 || name.chars().any(char::is_control) {
+                return Err(Fail::new("名字最多 80 个字，不能有控制字符"));
+            }
+            reply(c.command(Command::SetTitle(SetTitle {
+                pane,
+                title: name.to_string(),
+            }))?)?;
         }
         PaneCmd::Close { pane, grace, undo } => {
             let grace = parse_duration(&grace)?;

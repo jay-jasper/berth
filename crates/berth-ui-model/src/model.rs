@@ -13,9 +13,9 @@ use term_proto::msg::{
     CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, OpenUrl, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus,
-    RepoState, Restore, ScreenDelta, ScreenSnapshot, SetFocus, Snapshot, StatePatch, StatusSource,
-    Subscribe, TextData, TextFetch, ThemeColors, UndoClose, WorktreeState, command_envelope,
-    delta_op, pane_input, state_op,
+    RepoState, Restore, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, Snapshot, StatePatch,
+    StatusSource, Subscribe, TextData, TextFetch, ThemeColors, UndoClose, WorktreeState,
+    command_envelope, delta_op, pane_input, state_op,
 };
 
 use crate::find::Find;
@@ -168,8 +168,11 @@ impl AgentView {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneView {
     pub id: String,
-    /// 命令名：argv[0] 的文件名。
+    /// 显示的名字（pane 命名规格 2）：用户起的 → agent 总结的 → 程序设的标题 → argv[0] 的文件名。
+    /// 后两样是外来的，显示前要去掉控制字符。
     pub name: String,
+    /// 用户起的名字（空 = 没起过）：改名表单预填它。
+    pub given: String,
     pub alive: bool,
     pub exit_code: Option<i32>,
     pub attached: bool,
@@ -195,14 +198,31 @@ pub struct PaneView {
 
 impl PaneView {
     fn from_state(p: &PaneState) -> PaneView {
-        let name = p
-            .argv
-            .first()
-            .map(|a| a.rsplit(['/', '\\']).next().unwrap_or(a).to_string())
-            .unwrap_or_default();
+        let command = || {
+            p.argv
+                .first()
+                .map(|a| a.rsplit(['/', '\\']).next().unwrap_or(a).to_string())
+                .unwrap_or_default()
+        };
+        // 后三样可能是程序设的：在这里洗一次，用到名字的地方（侧栏、状态行、表单、窗口标题、提示）都不用再管。
+        let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        let clean = |n: &str| -> String {
+            n.chars()
+                .filter(|c| !c.is_control() && !bidi(*c))
+                .take(80)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        let name = [&p.name, &p.summary, &p.title]
+            .into_iter()
+            .map(|n| clean(n))
+            .find(|n| !n.is_empty())
+            .unwrap_or_else(command);
         PaneView {
             id: p.id.clone(),
             name,
+            given: clean(&p.name),
             alive: p.alive,
             exit_code: p.exit_code,
             attached: p.attached,
@@ -373,6 +393,11 @@ pub enum Event {
         worktree: String,
     },
     ClosePane(String),
+    /// 给 pane 起名字；空 = 清掉，回到 agent 总结或程序标题（pane 命名规格 3.3）。
+    Rename {
+        pane: String,
+        name: String,
+    },
     /// daemon 对某个命令的确认（`CommandReply::Ack`）。
     CommandAck {
         cmd_id: u64,
@@ -2317,6 +2342,10 @@ impl AppModel {
                 if let Some(cmd_id) = self.command(cmd, &mut fx) {
                     self.pending_new.insert(cmd_id, window);
                 }
+            }
+            Event::Rename { pane, name } => {
+                let cmd = command_envelope::Command::SetTitle(SetTitle { pane, title: name });
+                self.command(cmd, &mut fx);
             }
             Event::ClosePane(pane) => {
                 let name = self.pane(&pane).map_or(String::new(), |p| p.name.clone());

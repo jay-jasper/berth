@@ -88,6 +88,8 @@ const COMPOSE: ShortcutId = ShortcutId(42);
 const HAND_OFF: ShortcutId = ShortcutId(43);
 /// 连接远端…（S6e）。
 const REMOTE: ShortcutId = ShortcutId(44);
+/// 给当前 pane 起名字（pane 命名规格 3.3）。
+const RENAME: ShortcutId = ShortcutId(45);
 
 /// 在新的 Berth 进程里连 `name` 这台远端（一个进程只连一个 daemon，S6e 计划 2）。
 fn open_remote(name: &str) {
@@ -1071,8 +1073,8 @@ impl App {
                     });
                 }));
             }
-            // 恢复、远端表单的选择在 `on_sidebar` 里就交出去了。
-            Some(Ask::Restore { .. } | Ask::Remote { .. }) => {}
+            // 恢复、远端、改名表单的选择在 `on_sidebar` 里就交出去了。
+            Some(Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. }) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
                     Some(path) => c.reveal(path),
@@ -1362,6 +1364,20 @@ impl App {
                     open_remote(&name);
                 }
                 if picked_or_cancel(&submit) {
+                    self.answer(w, false);
+                }
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Rename { .. })) =>
+            {
+                let pane = match self.asks.borrow().get(&w) {
+                    Some(Ask::Rename { pane, .. }) => pane.clone(),
+                    _ => String::new(),
+                };
+                if let Some(name) = crate::ask::rename_choice(&submit) {
+                    self.apply(Event::Rename { pane, name });
+                    self.answer(w, false);
+                } else if submit.action == berth_shell::form::CANCEL {
                     self.answer(w, false);
                 }
             }
@@ -2550,6 +2566,7 @@ pub fn setup(shell: &NshShellHost) {
             (chord('e', true), COMPOSE),
             (chord('a', true), HAND_OFF),
             (chord('r', true), REMOTE),
+            (chord('l', true), RENAME),
         ])
     {
         if let Err(e) = table.insert(chord, id) {
@@ -2582,6 +2599,16 @@ pub fn setup(shell: &NshShellHost) {
                     .map(|r| r.name)
                     .collect();
                 a.ask(w, Ask::Remote { names });
+            } else if id == RENAME {
+                let model = a.model.borrow();
+                let picked = model.selected(w).and_then(|id| {
+                    let p = model.panes().iter().find(|p| p.id == id)?;
+                    Some((p.id.clone(), p.given.clone()))
+                });
+                drop(model);
+                if let Some((pane, current)) = picked {
+                    a.ask(w, Ask::Rename { pane, current });
+                }
             } else if id == HAND_OFF {
                 let key = CommandKey::HandOff;
                 a.apply(Event::Command { window: w, key });

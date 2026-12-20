@@ -40,7 +40,14 @@ fn locate_gh() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("BERTH_GH").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+    locate(if cfg!(windows) { "gh.exe" } else { "gh" })
+}
+
+/// 一个程序在哪：PATH 里，再看几个常见的安装位置（`gh`；pane 命名的 agent 命令也用）。
+pub(crate) fn locate(name: &str) -> Option<PathBuf> {
+    if Path::new(name).is_absolute() {
+        return Some(PathBuf::from(name));
+    }
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
@@ -58,6 +65,10 @@ fn locate_gh() -> Option<PathBuf> {
             ]
             .map(PathBuf::from),
         );
+        // Claude Code 的原生安装放在这里。
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join(".local/bin"));
+        }
     }
     dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
 }
@@ -66,16 +77,30 @@ fn locate_gh() -> Option<PathBuf> {
 /// 在自己的进程组里：超时时连它起的子进程一起结束（`gh` 可能是个包装脚本）；读输出也有时限，
 /// 留在后台占着管道的孙进程不会让这里一直等（终审 I1）。
 fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>, Vec<u8>)> {
-    use std::io::Read;
     let mut cmd = Command::new(gh);
     cmd.args(args)
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("NO_COLOR", "1");
+    run_captured(cmd, None, GH_TIMEOUT)
+}
+
+/// 跑一个命令：`input` 写进 stdin（None = 空），(退出码是 0, 标准输出, 标准错误)。起不来、超时为 None。
+/// 在自己的进程组里：超时时连它起的子进程一起结束；读输出也有时限。
+pub(crate) fn run_captured(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Option<(bool, Vec<u8>, Vec<u8>)> {
+    use std::io::{Read, Write};
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -88,6 +113,11 @@ fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>, Vec<u8
         cmd.creation_flags(0x0800_0000);
     }
     let mut child = cmd.spawn().ok()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
     let read = |pipe: Option<Box<dyn Read + Send>>, cap: u64| {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -113,7 +143,7 @@ fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>, Vec<u8
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
         64 << 10,
     );
-    let deadline = Instant::now() + GH_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),

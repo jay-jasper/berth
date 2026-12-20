@@ -79,5 +79,7 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 - **和远端之间拷文件、转端口**（只支持 `ssh` 配的远端）：`berth cp ./a dev:~/x`、`berth cp dev:~/logs ./`（文件与目录都行，
   先写到临时位置再改名）；`berth forward dev 3000[:8080]` 把远端的端口转到本机 127.0.0.1（Ctrl-C 结束）。
   远端窗口里点侧栏的端口会自动转发并在本机浏览器打开。
+- **pane 的名字**：侧栏显示程序设的终端标题（Claude Code 会设成任务摘要）；`Cmd+Shift+L` 或 `berth pane rename <pane> <名字>`
+  手动起名。配置 `[naming] summarize = true` 时，Claude Code 每轮结束后用它自己的命令行总结出名字（默认关：每轮多一次模型调用）。
 
 没有 LICENSE：许可证由项目负责人另行决定。

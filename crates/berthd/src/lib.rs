@@ -9,6 +9,7 @@ pub mod holder_exe;
 pub mod images;
 pub mod inbox;
 pub mod lock;
+mod naming;
 pub mod pane;
 pub mod ports;
 pub mod procs;

@@ -41,7 +41,20 @@ pub struct Config {
     pub undo_close_secs: u32,
     /// 远端（S6e）：`[[remote]]`。
     pub remotes: Vec<Remote>,
+    /// agent 一轮结束时让它自己的命令行总结出 pane 名（pane 命名规格 3.4；默认关：多一次模型调用、提问再发一遍）。
+    pub naming_summarize: bool,
+    /// 总结用的命令；这轮的提问从 stdin 给。
+    pub naming_command: Vec<String>,
 }
+
+/// `[naming] command` 的缺省值。
+pub const DEFAULT_NAMING_COMMAND: [&str; 5] = [
+    "claude",
+    "-p",
+    "--model",
+    "haiku",
+    "--no-session-persistence",
+];
 
 /// 一台远端机器（S6e 规格 5.2）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -224,6 +237,8 @@ impl Default for Config {
             shell_integration: true,
             undo_close_secs: 60,
             remotes: Vec::new(),
+            naming_summarize: false,
+            naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
         }
     }
 }
@@ -417,6 +432,15 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .ok_or("要 0 到 3600 的整数")?;
         }
         "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
+        "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
+        "naming.command" => {
+            let argv: Option<Vec<String>> = v
+                .as_array()
+                .and_then(|a| a.iter().map(|s| Some(s.as_str()?.to_string())).collect());
+            c.naming_command = argv
+                .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
+                .ok_or("要写成一串字符串，第一个是程序")?;
+        }
         _ => return Err(""),
     }
     Ok(())
@@ -463,6 +487,9 @@ mod tests {
             integration = false
             [pane]
             undo_close_secs = 5
+            [naming]
+            summarize = true
+            command = ["my-agent", "-q"]
             "##,
         );
         let c = c.unwrap();
@@ -485,6 +512,8 @@ mod tests {
                 shell_integration: false,
                 undo_close_secs: 5,
                 remotes: Vec::new(),
+                naming_summarize: true,
+                naming_command: vec!["my-agent".into(), "-q".into()],
             }
         );
         assert_eq!(parse("").0, Some(Config::default()));

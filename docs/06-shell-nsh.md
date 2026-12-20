@@ -241,7 +241,11 @@ integration = true      # 让 zsh / bash 报告命令的边界与当前目录（
 
 [pane]
 undo_close_secs = 60    # 界面上关掉的 pane 留多少秒可以恢复（0–3600；0 = 立刻结束）
+
+[naming]
+summarize = false       # Claude Code 一轮结束时让它给 pane 起名（每轮多一次模型调用，提问会再发给模型一次）
+command = ["claude", "-p", "--model", "haiku", "--no-session-persistence"]  # 总结用的命令，提问从 stdin 给
 ```
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
-`image_files`、`[shell]`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。
+`image_files`、`[shell]`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane；`[naming]` 在下一次新建 pane（daemon 那时重读配置）或 daemon 重启后对所有 pane 生效。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。

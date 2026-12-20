@@ -178,7 +178,7 @@ pub fn status_line(model: &AppModel, window: WindowId) -> Option<String> {
 /// `<id 前 6 位> <命令名>`。
 pub fn label(p: &PaneView) -> String {
     let short: String = p.id.chars().take(6).collect();
-    let name = truncate(&p.name, NAME_MAX);
+    let name = truncate(&clean(&p.name), NAME_MAX);
     format!("{short} {name}")
 }
 
@@ -525,6 +525,36 @@ mod tests {
         assert_eq!(
             r[0].ports,
             vec![(5173, "node · 127.0.0.1:5173".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_name_prefers_given_then_summary_then_program_title() {
+        let label_of = |f: &dyn Fn(&mut term_proto::msg::PaneState)| {
+            let mut p = pane("p1aaaaaaaa", "/bin/zsh", true, None, 1);
+            f(&mut p);
+            rows(&model(vec![p]), 1)[0].label.clone()
+        };
+        assert_eq!(label_of(&|_| {}), "p1aaaa zsh");
+        // 程序标题是外来的：控制字符、改书写方向的字符去掉。
+        assert_eq!(
+            label_of(&|p| p.title = "✳ fix\u{1b}[31m login\u{202e}".into()),
+            "p1aaaa ✳ fix[31m login"
+        );
+        assert_eq!(
+            label_of(&|p| {
+                p.title = "t".into();
+                p.summary = "s".into();
+            }),
+            "p1aaaa s"
+        );
+        assert_eq!(
+            label_of(&|p| {
+                p.title = "t".into();
+                p.summary = "s".into();
+                p.name = "mine".into();
+            }),
+            "p1aaaa mine"
         );
     }
 

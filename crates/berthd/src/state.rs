@@ -37,6 +37,10 @@ pub struct PaneRec {
     pub resume: String,
     /// 正在监听的端口（S6d；易失）。
     pub ports: Vec<term_proto::msg::ListenPort>,
+    /// 用户起的名字（`SetTitle`；存在 `pane_extra.title` 里）。`title` 只放程序设的标题。
+    pub name: String,
+    /// agent 总结的名字（易失）。
+    pub summary: String,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -83,6 +87,8 @@ impl PaneRec {
             restorable: false,
             resume: String::new(),
             ports: Vec::new(),
+            name: String::new(),
+            summary: String::new(),
         }
     }
 
@@ -107,6 +113,8 @@ impl PaneRec {
             restorable: self.restorable,
             resume: self.resume.clone(),
             ports: self.ports.clone(),
+            name: self.name.clone(),
+            summary: self.summary.clone(),
         }
     }
 }

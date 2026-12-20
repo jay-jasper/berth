@@ -23,6 +23,15 @@ pub enum Ask {
     },
     /// 连接哪台远端（S6e）：配置里的名字。
     Remote { names: Vec<String> },
+    /// 给 pane 起名字（pane 命名规格 3.3）：现在起的名字（没有就空）。
+    Rename { pane: String, current: String },
+}
+
+pub const RENAME: &str = "rename";
+
+/// 改名表单交上来的名字：点了「改名」或在输入框里回车时是 Some（空 = 清掉）。
+pub fn rename_choice(s: &Submit) -> Option<String> {
+    (s.action == RENAME).then(|| s.text("name").trim().to_string())
 }
 
 /// 远端表单上一台机器的按钮动作。
@@ -65,6 +74,24 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
 }
 
 pub fn form(ask: &Ask) -> Form {
+    if let Ask::Rename { current, .. } = ask {
+        return Form {
+            id: "rename".into(),
+            title: "给 pane 起名字".into(),
+            items: vec![Item::Input {
+                key: "name".into(),
+                label: "侧栏里显示它；空着就用 agent 或程序给的名字".into(),
+                initial: current.clone(),
+            }],
+            status: None,
+            buttons: vec![Button::new("取消", CANCEL), Button::new("改名", RENAME)],
+            submit: RENAME.into(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
+        };
+    }
     if let Ask::Remote { names } = ask {
         let items = match names.is_empty() {
             true => vec![
@@ -144,7 +171,9 @@ pub fn form(ask: &Ask) -> Form {
             items.extend(preview(text));
             ("让程序写剪贴板？".into(), items, "允许", false)
         }
-        Ask::Restore { .. } | Ask::Remote { .. } => unreachable!("built above"),
+        Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } => {
+            unreachable!("built above")
+        }
         Ask::Link { uri, why, reveal } => {
             let items = vec![
                 Item::Danger((*why).into()),
@@ -320,6 +349,26 @@ fn preview(text: &str) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_rename_form_starts_from_the_given_name() {
+        let f = form(&Ask::Rename {
+            pane: "p1".into(),
+            current: "api".into(),
+        });
+        assert!(matches!(&f.items[0], Item::Input { initial, .. } if initial == "api"));
+        assert_eq!(f.submit, RENAME);
+        let submit = |action: &str, name: &str| Submit {
+            action: action.into(),
+            values: [("name".to_string(), name.to_string())].into(),
+        };
+        assert_eq!(
+            rename_choice(&submit(RENAME, "  web  ")).as_deref(),
+            Some("web")
+        );
+        assert_eq!(rename_choice(&submit(RENAME, "")).as_deref(), Some(""));
+        assert_eq!(rename_choice(&submit(CANCEL, "web")), None);
+    }
+
     use super::*;
 
     #[test]

@@ -228,6 +228,8 @@ pub enum PaneCmd {
     },
     /// 恢复刚关掉的 pane（在窗口里关的、`close --undo` 关的）；不写是哪个就恢复最近的
     UndoClose { pane: Option<String> },
+    /// 给 pane 起名字（侧栏里显示它，优先于程序设的标题）；名字给 "" 时清掉
+    Rename { pane: String, name: String },
     /// 向 pane 输入
     Send {
         pane: String,

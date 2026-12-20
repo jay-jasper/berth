@@ -390,6 +390,9 @@ pub(crate) struct PaneRt {
     codex_live: bool,
     /// 有命令在跑（OSC 133 `C` 之后、`D` / `A` 之前）。没有 shell 集成的一直算在跑（S6d：要扫端口）。
     busy: bool,
+    /// pane 命名的 agent 总结：上次拿哪轮的提问总结过、现在是不是正在总结。
+    named_from: Option<String>,
+    naming: bool,
 }
 
 /// 端口扫描的进度（S6d 规格 5.1）。
@@ -794,7 +797,7 @@ impl Daemon {
             _ => None,
         };
         let title = match extra.title.as_str() {
-            "" => rec.title.clone(),
+            "" => rec.name.clone(),
             t => t.to_string(),
         };
         // 有集成的 shell 会报提示符，等它；没有的等一小会儿就送。
@@ -824,12 +827,15 @@ impl Daemon {
                     cwd: dir,
                     cols: u32::from(rec.cols.max(20)),
                     rows: u32::from(rec.rows.max(5)),
-                    title: title.clone(),
                     ..Default::default()
                 };
                 let Some(id) = d.new_pane(0, 0, np) else {
                     return;
                 };
+                // 用户起的名字跟着恢复（库里的那份由下面的 copy_extra 带过去）。
+                if let Some(r) = d.pending_recs.get_mut(&id) {
+                    r.name = title.clone();
+                }
                 if let Some(rt) = d.panes.get_mut(&id) {
                     rt.codex_live = line.as_deref().is_some_and(|l| l.starts_with("codex "));
                     rt.type_line = line;
@@ -1022,6 +1028,8 @@ impl Daemon {
                     prompted: false,
                     type_line: None,
                     codex_live: false,
+                    named_from: None,
+                    naming: false,
                     busy: true,
                     attach: None,
                     lagging: false,
@@ -1038,6 +1046,7 @@ impl Daemon {
                 let mut rec = r.rec;
                 if let Some(e) = self.extras.get(&id) {
                     rec.now_in = e.dir.clone();
+                    rec.name = e.title.clone();
                     if valid_session(&e.session) {
                         rec.resume = e.agent.clone();
                     }
@@ -1055,7 +1064,11 @@ impl Daemon {
                 .min(Duration::from_secs(3600));
             let id = r.rec.id.clone();
             let connected = self.panes.get(&id).is_some_and(|rt| rt.io.is_some());
-            self.keep_closed(r.rec, left);
+            let mut rec = r.rec;
+            if let Some(e) = self.extras.get(&id) {
+                rec.name = e.title.clone();
+            }
+            self.keep_closed(rec, left);
             if left.is_zero() {
                 self.close_pane_now(&id, DEFAULT_GRACE);
             } else if !connected {
@@ -1769,6 +1782,7 @@ impl Daemon {
             // 关掉的 pane 不打扰人（S5d）。
             if important && !self.closed.contains_key(id) {
                 self.maybe_deliver(id);
+                self.maybe_summarize(id);
                 let name = self.command_name(id);
                 let ev = crate::inbox::from_status(id, &name, &before, &after);
                 if let Some(item) = ev.item {
@@ -1844,6 +1858,7 @@ impl Daemon {
         if changed {
             self.publish_status(id, true);
             self.maybe_deliver(id);
+            self.maybe_summarize(id);
         } else if let Some(due) = pending_due {
             if now >= due {
                 self.publish_status(id, false);
@@ -2091,12 +2106,18 @@ impl Daemon {
                 };
                 self.close_pane_now(&id, grace);
             }
-            Command::SetTitle(c) => {
+            Command::SetTitle(mut c) => {
+                // 名字只用来显示：去掉控制字符与改书写方向的字符，最多 80 个字（谁发来的都一样）。
+                c.title = clean_name(&c.title);
+                // 还在启动的 pane 不在 state 里：记在待发的记录上。
+                if let Some(r) = self.pending_recs.get_mut(&id) {
+                    r.name = c.title.clone();
+                }
                 if let Err(e) = self.store.set_title(&id, &c.title) {
                     log::error!("persist: {e}");
                 }
                 self.extras.entry(id.clone()).or_default().title = c.title.clone();
-                self.update(&id, |r| r.title = c.title);
+                self.update(&id, |r| r.name = c.title);
             }
             Command::ClaimSizeOwner(_) => self.update(&id, |r| r.size_owner = Some(conn)),
             Command::NewPane(_)
@@ -2239,6 +2260,8 @@ impl Daemon {
                 prompted: false,
                 type_line: None,
                 codex_live: false,
+                named_from: None,
+                naming: false,
                 busy: true,
                 attach: None,
                 lagging: false,
@@ -2262,7 +2285,10 @@ impl Daemon {
             created_unix_ms: now_ms(),
             cols,
             rows,
-            title: np.title.clone(),
+            // `NewPane.title`：开始时的标签（worktree 的「准备」、仓库配置的 tab 名），程序设了标题就换成程序的。
+            title: clean_name(&np.title),
+            name: String::new(),
+            summary: String::new(),
             exit_code: None,
             alive: true,
             attached: false,
@@ -3235,6 +3261,53 @@ impl Daemon {
         })
     }
 
+    /// 一轮结束了：配置打开了 agent 总结、这轮的提问还没总结过，就在后台让 agent 的命令行起个名字（pane 命名规格 3.4）。
+    fn maybe_summarize(&mut self, pane: &str) {
+        let state = self.agent_state(pane);
+        // agent 退出了：它的总结不再代表这个 pane（之后可能在跑 vim），回到程序标题。
+        if matches!(state, AgentState::Idle | AgentState::None) {
+            if let Some(rt) = self.panes.get_mut(pane) {
+                rt.named_from = None;
+            }
+            if self.state.pane(pane).is_some_and(|r| !r.summary.is_empty()) {
+                self.update(pane, |r| r.summary.clear());
+            }
+            return;
+        }
+        if !self.config.naming_summarize || state != AgentState::Done {
+            return;
+        }
+        let Some(rt) = self.panes.get_mut(pane) else {
+            return;
+        };
+        let Some(prompt) = rt.agent.prompt().map(str::to_string) else {
+            return;
+        };
+        if rt.naming || rt.named_from.as_deref() == Some(prompt.as_str()) {
+            return;
+        }
+        rt.naming = true;
+        // 同一轮的提问只试一次：失败了也不反复调模型。
+        rt.named_from = Some(prompt.clone());
+        let command = self.config.naming_command.clone();
+        let tx = self.tx.clone();
+        let pane = pane.to_string();
+        std::thread::spawn(move || {
+            let name = crate::naming::summarize(&command, &prompt);
+            let cont: Cont = Box::new(move |d: &mut Daemon| {
+                if let Some(rt) = d.panes.get_mut(&pane) {
+                    rt.naming = false;
+                }
+                if let Some(name) = name {
+                    d.update(&pane, |r| r.summary = name);
+                }
+                // 跑的时候又结束了一轮（提问不同）：接着总结新的。
+                d.maybe_summarize(&pane);
+            });
+            let _ = tx.send(ToDaemon::Continue(cont));
+        });
+    }
+
     /// agent 的状态变了：有排队的发送、而它现在空闲 / 完成 / 出错，就投递。
     fn maybe_deliver(&mut self, pane: &str) {
         use crate::gitwork::{GitJob, ReviewIntent};
@@ -4064,6 +4137,16 @@ fn pane_ports(roots: &HashMap<u32, String>) -> HashMap<String, Vec<term_proto::m
         ports.truncate(MAX_PORTS);
     }
     out
+}
+
+/// 名字、标签只用来显示：去掉控制字符与改书写方向的字符，最多 80 个字。
+fn clean_name(text: &str) -> String {
+    let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.trim()
+        .chars()
+        .filter(|c| !c.is_control() && !bidi(*c))
+        .take(80)
+        .collect()
 }
 
 #[cfg(test)]

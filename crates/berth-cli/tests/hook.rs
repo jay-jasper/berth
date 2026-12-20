@@ -183,3 +183,102 @@ fn inbox_read_and_unread() {
     let o = berth(&p, &["inbox", "read", "nope"]);
     assert_eq!(o.status.code(), Some(4));
 }
+
+/// pane 命名规格 3.4：一轮结束时跑配置里的总结命令（这里是假的），同一轮的提问只总结一次；默认关时不跑。
+#[cfg(unix)]
+fn summary_case(tag: &str, on: bool) -> (berth_client::paths::Paths, String, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let p = paths(tag);
+    std::fs::create_dir_all(&p.data_dir).unwrap();
+    let agent = p.data_dir.join("fake-agent");
+    let calls = p.data_dir.join("calls");
+    std::fs::write(
+        &agent,
+        format!(
+            "#!/bin/sh\ncat >> '{}'\necho '---' >> '{}'\necho '\"Fix login redirect\".'\n",
+            calls.display(),
+            calls.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        p.data_dir.join("config.toml"),
+        format!(
+            "[naming]\nsummarize = {on}\ncommand = ['{}']\n",
+            agent.display()
+        ),
+    )
+    .unwrap();
+    let b = quote(berth_exe());
+    let turn = format!(
+        "{b} hook UserPromptSubmit --agent claude '{{\"prompt\":\"please fix the login redirect\"}}' < /dev/null && \
+         {b} hook Stop --agent claude '{{}}' < /dev/null"
+    );
+    // 第二轮等第一轮的总结跑完再来（测的是「同样的提问不再总结」，不是「正在总结时不再起」）；
+    // 再过一会儿 Claude 退出（SessionEnd）：总结的名字该清掉。
+    let id = pane(
+        &p,
+        &format!(
+            "{turn} && n=0; while [ ! -s '{calls}' ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done; \
+             sleep 1 && {turn} && sleep 3 && {b} hook SessionEnd --agent claude '{{}}' < /dev/null; sleep 30",
+            calls = calls.display()
+        ),
+    );
+    (p, id, calls)
+}
+
+#[cfg(unix)]
+fn summary_of(p: &berth_client::paths::Paths, id: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(&ok(berth(p, &["ls", "--json"]))).unwrap();
+    v["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id)
+        .and_then(|x| x["summary"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_finished_turn_is_summarized_once_when_enabled() {
+    let (p, id, calls) = summary_case("hk-sum", true);
+    let _c = Cleanup(p.clone());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while summary_of(&p, &id) != "Fix login redirect" {
+        assert!(
+            Instant::now() < deadline,
+            "summary: {:?}",
+            summary_of(&p, &id)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // 第二轮同样的提问：不再调一次。
+    std::thread::sleep(Duration::from_secs(3));
+    let got = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(got.matches("---").count(), 1, "{got}");
+    assert!(got.contains("please fix the login redirect"), "{got}");
+    // agent 退出：总结不再代表这个 pane。
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !summary_of(&p, &id).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "summary kept: {:?}",
+            summary_of(&p, &id)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn summaries_are_off_by_default() {
+    let (p, id, calls) = summary_case("hk-nosum", false);
+    let _c = Cleanup(p.clone());
+    wait_state(&p, &id, "done");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(summary_of(&p, &id), "");
+    assert!(!calls.exists());
+}

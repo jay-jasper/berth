@@ -119,6 +119,11 @@ flowchart LR
 
 回合结束时调用该 agent 自己的 CLI（非交互模式）把对话总结成 2–5 个词，作为 worktree 或 pane 的显示名；用户手动命名后不再覆盖（参考 cmux、Rex）。
 
+**落地（2026-12-20，[规格](superpowers/specs/2026-12-20-pane-naming-design.md)）**：只给 pane 起名。侧栏的名字依次取用户起的
+（`berth pane rename`、`Cmd+Shift+L`，持久化）→ agent 总结的 → 程序设的终端标题（OSC 0 / 2，Claude Code 会设成任务摘要）→
+命令名。agent 总结默认关（`[naming] summarize`），只用 Claude Code `UserPromptSubmit` hook 里这一轮的提问，不读对话记录文件；
+同一轮的提问只总结一次，失败只记日志。
+
 ## 6. 阶段
 
 | 功能 | 阶段 |

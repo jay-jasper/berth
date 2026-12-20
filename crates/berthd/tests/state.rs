@@ -21,6 +21,8 @@ fn rec(id: &str) -> PaneRec {
         restorable: false,
         resume: String::new(),
         ports: Vec::new(),
+        name: String::new(),
+        summary: String::new(),
     }
 }
 

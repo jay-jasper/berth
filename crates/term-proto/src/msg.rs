@@ -372,6 +372,12 @@ pub struct PaneState {
     /// pane 里的程序正在监听的 TCP 端口（S6d），按端口号排好。
     #[prost(message, repeated, tag = "18")]
     pub ports: Vec<ListenPort>,
+    /// 用户起的名字（`SetTitle`；持久化）。空 = 没起过。`title` 只放程序设的标题（pane 命名规格 3.1）。
+    #[prost(string, tag = "19")]
+    pub name: String,
+    /// agent 总结的名字（配置 `[naming] summarize`，默认关；不持久化）。空 = 没有。
+    #[prost(string, tag = "20")]
+    pub summary: String,
 }
 
 /// 一个正在监听的 TCP 端口（S6d）。
