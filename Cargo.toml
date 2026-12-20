@@ -5,6 +5,7 @@ members = ["crates/*", "tools/berth-rec", "tools/gen-unicode"]
 exclude = ["tools/oracle", "fuzz"]
 
 [workspace.package]
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
