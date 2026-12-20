@@ -1,0 +1,164 @@
+name: release
+
+# 只手动触发（S6f）：gh workflow run release --ref main -f version=0.1.0
+# 产出 macOS 的 dmg 与 Linux 远端用的静态包，挂在一个草稿 Release 上；看过之后由负责人在 GitHub 上点发布。
+# 签名与公证：仓库 Secrets 里有证书时才做，没有就出 ad-hoc 签名的包（docs/12 第 4 节写了怎么准备）。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（与 Cargo.toml 的 workspace.package.version 一致，如 0.1.0）"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version matches the workspace
+        run: |
+          case $VERSION in
+            *[!0-9.]* | "" ) echo "版本号只能是数字和点：$VERSION"; exit 1 ;;
+          esac
+          want=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$want" != "$VERSION" ]; then
+            echo "输入的版本 $VERSION 与 Cargo.toml 的 $want 不一致：先提交改版本号"
+            exit 1
+          fi
+      - name: No such tag or release yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "tag v$VERSION 已经存在"; exit 1
+          fi
+          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION 已经存在（可能是草稿）"; exit 1
+          fi
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh
+
+  macos:
+    needs: check
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup toolchain install
+      - name: Bundle
+        run: scripts/bundle-macos.sh --release --target aarch64-apple-darwin target/dist
+      - name: Signing certificate
+        id: cert
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          if [ -z "$CERT" ] || [ -z "$IDENTITY" ]; then
+            echo "没有签名证书：出 ad-hoc 签名的包"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/berth.keychain-db"
+          password=$(uuidgen)
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "BERTH_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          if [ -n "$NOTARY_KEY" ] && [ -n "$NOTARY_KEY_ID" ] && [ -n "$NOTARY_ISSUER" ]; then
+            echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+            {
+              echo "BERTH_NOTARY_KEY=$RUNNER_TEMP/notary.p8"
+              echo "BERTH_NOTARY_KEY_ID=$NOTARY_KEY_ID"
+              echo "BERTH_NOTARY_ISSUER=$NOTARY_ISSUER"
+            } >> "$GITHUB_ENV"
+          else
+            echo "没有公证凭据：签名但不公证"
+          fi
+      - name: Package
+        run: scripts/package-macos.sh target/dist/Berth.app "$VERSION" target/out
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/berth.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: target/out/*.dmg
+          if-no-files-found: error
+
+  linux-remote:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      CC_x86_64_unknown_linux_musl: musl-gcc
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - name: musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET" -p berth-cli -p berthd -p berth-pty
+      - name: Package
+        run: |
+          name="berth-$VERSION-x86_64-linux"
+          mkdir -p "target/out/$name"
+          for exe in berth berthd berth-pty; do
+            cp "target/$TARGET/release/$exe" "target/out/$name/"
+          done
+          tar -czf "target/out/$name.tar.gz" -C target/out "$name"
+      - name: Check the package
+        run: scripts/check-remote-package.sh "target/out/berth-$VERSION-x86_64-linux.tar.gz" "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-remote
+          path: target/out/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [macos, linux-remote]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/* --draft \
+            -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Berth $VERSION" \
+            --notes "草稿：由 release 流程生成（$GITHUB_SHA）。安装说明见 README。"

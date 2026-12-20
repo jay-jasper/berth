@@ -2,7 +2,9 @@
 # 开发用：把 Berth 打成 macOS 的 Berth.app（S2b 计划 3）。系统通知要求应用带 bundle id，
 # 直接运行裸二进制时不弹通知。ad-hoc 签名，只在本机用。
 #
-# 用法：scripts/bundle-macos.sh [--release] [OUT_DIR]   （OUT_DIR 默认 target）
+# 发布时（S6f）由 scripts/package-macos.sh 接着签名、打 dmg。
+#
+# 用法：scripts/bundle-macos.sh [--release] [--target TRIPLE] [OUT_DIR]   （OUT_DIR 默认 target）
 set -eu
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -12,11 +14,22 @@ fi
 
 profile=debug
 cargo_flags=""
-if [ "${1:-}" = "--release" ]; then
-  profile=release
-  cargo_flags="--release"
-  shift
-fi
+triple=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --release)
+      profile=release
+      cargo_flags="$cargo_flags --release"
+      shift
+      ;;
+    --target)
+      triple=$2
+      cargo_flags="$cargo_flags --target $2"
+      shift 2
+      ;;
+    *) break ;;
+  esac
+done
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-"$root/target"}
@@ -24,13 +37,13 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 app="$out/Berth.app"
 
-# shellcheck disable=SC2086 # cargo_flags 是空或一个参数
+# shellcheck disable=SC2086 # cargo_flags 是几个不带空格的参数
 cargo build --manifest-path "$root/Cargo.toml" $cargo_flags \
   -p berth-app -p berthd -p berth-cli -p berth-pty
 
 target_dir=$(cargo metadata --manifest-path "$root/Cargo.toml" --format-version 1 --no-deps |
   sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-bin="$target_dir/$profile"
+bin="$target_dir/${triple:+$triple/}$profile"
 version=$(cargo metadata --manifest-path "$root/Cargo.toml" --format-version 1 --no-deps |
   sed -n 's/.*"name":"berth-app","version":"\([^"]*\)".*/\1/p')
 [ -n "$version" ] || version=0.0.0
@@ -66,6 +79,10 @@ cat > "$app/Contents/Info.plist" <<EOF
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Berth contributors</string>
 </dict>
 </plist>
 EOF

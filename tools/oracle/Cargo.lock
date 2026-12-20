@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "berth-pty"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "interprocess",
  "libc",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "berth-rec"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "berth-pty",
  "libc",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "term-core"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"
