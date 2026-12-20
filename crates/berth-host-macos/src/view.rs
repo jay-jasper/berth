@@ -23,15 +23,19 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, class, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSAccessibilityTextAreaRole, NSApplication, NSApplicationDidBecomeActiveNotification,
-    NSApplicationDidResignActiveNotification, NSCursor, NSEvent, NSEventModifierFlags, NSEventType,
-    NSPasteboard, NSPasteboardTypeString, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification,
+    NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+    NSAccessibilityPostNotification, NSAccessibilityPostNotificationWithUserInfo,
+    NSAccessibilityPriorityKey, NSAccessibilityPriorityLevel, NSAccessibilityTextAreaRole,
+    NSAccessibilityValueChangedNotification, NSApplication,
+    NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification, NSCursor,
+    NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString,
+    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSWindowDidBecomeKeyNotification, NSWindowDidChangeOcclusionStateNotification,
     NSWindowDidResignKeyNotification, NSWorkspace,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSPoint, NSRange, NSRect,
-    NSSize, NSString, NSURL,
+    NSArray, NSAttributedString, NSDictionary, NSNotification, NSNotificationCenter, NSNumber,
+    NSPoint, NSRange, NSRect, NSSize, NSString, NSURL,
 };
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
@@ -56,8 +60,9 @@ struct CanvasShared {
     current_key: Option<KeyInput>,
     /// 这个按键的 handleEvent 期间输入法已经上屏过文字。
     inserted: bool,
-    /// 无障碍：当前行文本。
-    accessible: String,
+    /// 无障碍：窗口给的快照（不含播报）与拼好的文字。
+    accessible: AccessibleSnapshot,
+    text: crate::a11y::Text,
     /// 按下交出去了的键（只有它们的松开才送）。
     pressed: PressedKeys,
 }
@@ -245,7 +250,56 @@ define_class!(
 
         #[unsafe(method_id(accessibilityValue))]
         fn accessibility_value(&self) -> Option<Retained<NSString>> {
-            Some(NSString::from_str(&self.ivars().shared.borrow().accessible))
+            Some(NSString::from_str(&self.ivars().shared.borrow().text.value))
+        }
+
+        #[unsafe(method(accessibilityNumberOfCharacters))]
+        fn accessibility_number_of_characters(&self) -> isize {
+            self.ivars().shared.borrow().text.len() as isize
+        }
+
+        #[unsafe(method(accessibilityVisibleCharacterRange))]
+        fn accessibility_visible_character_range(&self) -> NSRange {
+            NSRange::new(0, self.ivars().shared.borrow().text.len())
+        }
+
+        #[unsafe(method_id(accessibilitySelectedText))]
+        fn accessibility_selected_text(&self) -> Option<Retained<NSString>> {
+            Some(NSString::from_str(&self.ivars().shared.borrow().accessible.selection))
+        }
+
+        /// 读屏只看插入点：选区在画面上的位置不报，选中的文字由上一个方法给。
+        #[unsafe(method(accessibilitySelectedTextRange))]
+        fn accessibility_selected_text_range(&self) -> NSRange {
+            NSRange::new(self.insertion_point(), 0)
+        }
+
+        #[unsafe(method(accessibilityInsertionPointLineNumber))]
+        fn accessibility_insertion_point_line_number(&self) -> isize {
+            let shared = self.ivars().shared.borrow();
+            shared.text.line_for_index(self.insertion_point()) as isize
+        }
+
+        #[unsafe(method(accessibilityLineForIndex:))]
+        fn accessibility_line_for_index(&self, index: isize) -> isize {
+            let shared = self.ivars().shared.borrow();
+            shared.text.line_for_index(index.max(0) as usize) as isize
+        }
+
+        #[unsafe(method(accessibilityRangeForLine:))]
+        fn accessibility_range_for_line(&self, line: isize) -> NSRange {
+            let shared = self.ivars().shared.borrow();
+            let (start, len) = usize::try_from(line)
+                .ok()
+                .and_then(|l| shared.text.range_for_line(l))
+                .unwrap_or((shared.text.len(), 0));
+            NSRange::new(start, len)
+        }
+
+        #[unsafe(method_id(accessibilityStringForRange:))]
+        fn accessibility_string_for_range(&self, range: NSRange) -> Option<Retained<NSString>> {
+            let shared = self.ivars().shared.borrow();
+            Some(NSString::from_str(&shared.text.slice(range.location, range.length)))
         }
 
         #[unsafe(method(keyDown:))]
@@ -384,6 +438,15 @@ define_class!(
 );
 
 impl CanvasView {
+    /// 光标在读屏文字里的下标；没有光标时在末尾。
+    fn insertion_point(&self) -> usize {
+        let shared = self.ivars().shared.borrow();
+        match shared.accessible.cursor {
+            Some(at) => shared.text.index_of(at),
+            None => shared.text.len(),
+        }
+    }
+
     fn new(mtm: MainThreadMarker, shared: Rc<RefCell<CanvasShared>>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             shared,
@@ -834,7 +897,43 @@ impl CanvasHost for MacCanvas {
     }
 
     fn set_accessible_text(&mut self, text: AccessibleSnapshot) {
-        self.shared.borrow_mut().accessible = text.line;
+        let announce = text.new_output.join("\n");
+        let changed = {
+            let mut shared = self.shared.borrow_mut();
+            let rows = shared.accessible.rows != text.rows;
+            if rows {
+                shared.text = crate::a11y::Text::new(&text.rows);
+            }
+            let changed = rows || shared.accessible.cursor != text.cursor;
+            shared.accessible = AccessibleSnapshot {
+                new_output: Vec::new(),
+                ..text
+            };
+            changed
+        };
+        let element: &AnyObject = &self.view;
+        if changed {
+            // SAFETY: 画布是 NSView，AppKit 导出的常量。
+            unsafe {
+                NSAccessibilityPostNotification(element, NSAccessibilityValueChangedNotification)
+            };
+        }
+        if !announce.is_empty() {
+            let text = NSString::from_str(&announce);
+            let priority = NSNumber::new_isize(NSAccessibilityPriorityLevel::Medium.0);
+            // SAFETY: 同上；键是 AppKit 导出的常量，值是 NSString / NSNumber。
+            unsafe {
+                let info = NSDictionary::<NSString, AnyObject>::from_slices(
+                    &[NSAccessibilityAnnouncementKey, NSAccessibilityPriorityKey],
+                    &[&**text as &AnyObject, &**priority as &AnyObject],
+                );
+                NSAccessibilityPostNotificationWithUserInfo(
+                    element,
+                    NSAccessibilityAnnouncementRequestedNotification,
+                    Some(&info),
+                );
+            }
+        }
     }
 
     fn request_focus(&mut self) {

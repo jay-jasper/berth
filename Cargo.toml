@@ -37,7 +37,7 @@ futures-channel = "0.3"
 futures-core = "0.3"
 env_logger = "0.11"
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString", "NSNotification", "NSRange", "NSArray", "NSAttributedString", "NSURL"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString", "NSNotification", "NSRange", "NSArray", "NSAttributedString", "NSURL", "NSDictionary", "NSValue"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSView", "NSResponder", "NSEvent", "NSWindow", "NSGraphics", "NSApplication", "NSTextInputClient", "NSTextInputContext", "NSAccessibility", "NSAccessibilityConstants", "NSAccessibilityProtocols", "NSCursor", "NSTrackingArea", "NSPasteboard", "NSWorkspace"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
 dispatch2 = "0.3.1"

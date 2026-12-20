@@ -172,6 +172,12 @@ struct CanvasState {
     /// 按键 → 收到屏幕帧、收到 → 取到画布、取到 → 提交完成。
     stages: [LatencyStats; 3],
     ime_sent: Option<(RectPx, String)>,
+    /// 无障碍：上一帧的画面、上次交给画布的快照（不含播报）、待播报的新输出。
+    a11y_seen: Option<crate::a11y::Seen>,
+    a11y_sent: AccessibleSnapshot,
+    announcer: crate::a11y::Announcer,
+    /// 补播报已经排好了：同时只有一条。
+    a11y_timer: bool,
 }
 
 impl CanvasState {
@@ -197,6 +203,10 @@ impl CanvasState {
             stage: None,
             stages: std::array::from_fn(|_| LatencyStats::new(1000)),
             ime_sent: None,
+            a11y_seen: None,
+            a11y_sent: AccessibleSnapshot::default(),
+            announcer: crate::a11y::Announcer::default(),
+            a11y_timer: false,
         }
     }
 }
@@ -335,6 +345,26 @@ fn home() -> PathBuf {
 }
 
 impl App {
+    /// 限流时攒下的新输出，到时候了补播。
+    fn flush_announcements(&self, w: WindowId) {
+        let snap = {
+            let mut canvases = self.canvases.borrow_mut();
+            let Some(c) = canvases.get_mut(&w) else {
+                return;
+            };
+            c.a11y_timer = false;
+            let Some(lines) = c.announcer.take(Instant::now()) else {
+                return;
+            };
+            AccessibleSnapshot {
+                new_output: lines,
+                ..c.a11y_sent.clone()
+            }
+        };
+        self.shell
+            .with_canvas(slot(w), |cv| cv.set_accessible_text(snap));
+    }
+
     fn connect(self: &Rc<App>) {
         if self.shutting_down.get() {
             return;
@@ -1917,6 +1947,85 @@ pub fn terminal_size(size_px: (u32, u32), grid: (u16, u16)) -> Option<(u16, u16)
     (size_px.0 > 0 && size_px.1 > 0).then_some(grid)
 }
 
+/// 把这一帧交给读屏：画面变了、或者有到时候的新输出才交。`history`：跟着底部的主屏（或备用屏）
+/// 才有，这时挑新输出；翻看历史时只更新画面。
+fn accessible(
+    w: WindowId,
+    c: &mut CanvasState,
+    grid: &RenderGrid,
+    cursor: Option<(u16, u16)>,
+    selected: &[[u16; 3]],
+    history: Option<Option<(u64, u64)>>,
+) {
+    let rows: Vec<String> = (0..grid.rows).map(|y| line_text(grid, y)).collect();
+    let selection = selected
+        .iter()
+        .map(|&[y, from, to]| {
+            (from..to.min(grid.cols))
+                .map(|x| grid.cell(x, y).text())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let snap = AccessibleSnapshot {
+        line: cursor
+            .and_then(|(_, y)| rows.get(usize::from(y)).cloned())
+            .unwrap_or_default(),
+        cursor: cursor.map(|(x, y)| {
+            let before: String = (0..x.min(grid.cols))
+                .map(|x| grid.cell(x, y).text())
+                .collect();
+            let len = rows
+                .get(usize::from(y))
+                .map_or(0, |r| r.encode_utf16().count());
+            let col = before.encode_utf16().count().min(len);
+            (y, u16::try_from(col).unwrap_or(u16::MAX))
+        }),
+        rows,
+        selection,
+        new_output: Vec::new(),
+    };
+    match history {
+        Some(history) => {
+            let seen = crate::a11y::Seen {
+                rows: snap.rows.clone(),
+                cursor: cursor.map(|(_, y)| usize::from(y)),
+                history,
+            };
+            if let Some(prev) = c.a11y_seen.replace(seen.clone()) {
+                c.announcer.push(crate::a11y::new_lines(&prev, &seen));
+            }
+        }
+        None => c.a11y_seen = None,
+    }
+    let now = Instant::now();
+    let out = c.announcer.take(now);
+    if snap != c.a11y_sent || out.is_some() {
+        c.a11y_sent = snap.clone();
+        let snap = AccessibleSnapshot {
+            new_output: out.unwrap_or_default(),
+            ..snap
+        };
+        // 画帧时注册表可能正被借用：下一轮再交给画布。
+        post_ui(Box::new(move || {
+            with_app(|a| {
+                a.shell
+                    .with_canvas(slot(w), |cv| cv.set_accessible_text(snap))
+            });
+        }));
+    }
+    if let Some(after) = c.announcer.wait(now)
+        && !std::mem::replace(&mut c.a11y_timer, true)
+    {
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            post_ui(Box::new(move || with_app(|a| a.flush_announcements(w))));
+        });
+    }
+}
+
 fn line_text(grid: &RenderGrid, y: u16) -> String {
     (0..grid.cols)
         .map(|x| grid.cell(x, y).text())
@@ -2110,6 +2219,21 @@ fn draw_app(
     gpu.queue.submit([cmd]);
     sink.present(frame);
     c.last_skip = None;
+    if c.focused {
+        let model = app.model.borrow();
+        let following = from_pane && !model.scrolled(w);
+        let history = model
+            .mirror(w)
+            .and_then(|m| m.history())
+            .map(|h| (h.epoch, h.end));
+        let selected = if from_pane {
+            model.selected_cells(w)
+        } else {
+            Vec::new()
+        };
+        drop(model);
+        accessible(w, c, &grid, cursor, &selected, following.then_some(history));
+    }
     let link = app
         .model
         .borrow()
@@ -2174,7 +2298,6 @@ fn draw_app(
                 with_app(|a| {
                     a.shell.with_canvas(slot(w), |canvas| {
                         canvas.set_ime_cursor_rect(ime.0);
-                        canvas.set_accessible_text(AccessibleSnapshot { line: ime.1 });
                     });
                 });
             }));

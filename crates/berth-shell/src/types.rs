@@ -27,10 +27,19 @@ pub struct RectPx {
     pub h: u32,
 }
 
-/// 无障碍快照（P0a 占位：只有当前行）。
+/// 给读屏的快照（docs/07 第 6 节）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AccessibleSnapshot {
+    /// 光标所在的行。
     pub line: String,
+    /// 画面上的各行，行尾空白已裁。
+    pub rows: Vec<String>,
+    /// 光标：(行, 在这一行文字里的 UTF-16 下标)。
+    pub cursor: Option<(u16, u16)>,
+    /// 画面上选中的文字，没有为空。
+    pub selection: String,
+    /// 要播报的新输出（已合并限流）。
+    pub new_output: Vec<String>,
 }
 
 /// 画布的平台原生视图，供外壳挂进容器。指针在画布存活期间有效。
