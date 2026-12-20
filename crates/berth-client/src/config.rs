@@ -62,32 +62,66 @@ impl Remote {
     /// 连它要跑的命令（argv）。
     pub fn argv(&self) -> Vec<String> {
         match &self.via {
-            RemoteVia::Ssh(target) => [
-                "ssh",
-                "-T",
-                // 要输密码的连不上：窗口里没有地方输（决定 2），先配好密钥或 agent。
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "-o",
-                "ServerAliveInterval=15",
-                "-o",
-                "ServerAliveCountMax=3",
-                // 压缩交给 SSH（决定 4）。
-                "-o",
-                "Compression=yes",
-                target,
-                "berth",
-                "daemon",
-                "proxy",
-                "--stdio",
-            ]
-            .map(str::to_string)
-            .to_vec(),
+            RemoteVia::Ssh(target) => ssh_argv(target, &proxy_command(VERSION)),
             RemoteVia::Command(argv) => argv.clone(),
         }
     }
+}
+
+/// 这个 Berth 的版本：远端装好的那份按它找（远端自动安装规格 3.2）。
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// `berth remote install` 装到远端的目录（相对远端的 HOME）。
+pub const REMOTE_BIN_DIR: &str = ".local/share/berth/bin";
+
+/// 经 ssh 在 `target` 上跑 `remote_command`（一整条交给远端登录 shell 的命令）。
+pub fn ssh_argv(target: &str, remote_command: &str) -> Vec<String> {
+    [
+        "ssh",
+        "-T",
+        // 要输密码的连不上：窗口里没有地方输（决定 2），先配好密钥或 agent。
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        // 压缩交给 SSH（决定 4）。
+        "-o",
+        "Compression=yes",
+        target,
+        remote_command,
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// 远端跑 `sh -c '<script>' berth <args…>`：远端登录 shell 是 fish 也能跑。
+/// `script` 里不能有单引号和反斜杠（fish 的单引号里反斜杠也转义）；`args` 不能有空白与引号。
+pub fn remote_sh(script: &str, args: &[&str]) -> String {
+    debug_assert!(!script.contains(['\'', '\\']));
+    debug_assert!(
+        args.iter()
+            .all(|a| !a.contains(|c: char| c.is_whitespace() || "'\"\\$`".contains(c)))
+    );
+    let mut out = format!("sh -c '{script}' berth");
+    for a in args {
+        out.push(' ');
+        out.push_str(a);
+    }
+    out
+}
+
+/// 连远端时的远端命令：优先用 `berth remote install` 装的同版本，没有就用 PATH 里的。
+pub fn proxy_command(version: &str) -> String {
+    remote_sh(
+        &format!(
+            "p=\"$HOME/{REMOTE_BIN_DIR}/$1/berth\"; [ -x \"$p\" ] && exec \"$p\" daemon proxy --stdio; exec berth daemon proxy --stdio"
+        ),
+        &[version],
+    )
 }
 
 /// `[[remote]]` 的一项。
@@ -512,11 +546,55 @@ mod tests {
         let argv = c.remotes[0].argv();
         assert_eq!(argv[0], "ssh");
         assert!(argv.contains(&"BatchMode=yes".to_string()));
-        assert_eq!(
-            &argv[argv.len() - 5..],
-            ["me@devbox", "berth", "daemon", "proxy", "--stdio"]
-        );
+        assert_eq!(argv[argv.len() - 2], "me@devbox");
+        assert_eq!(argv[argv.len() - 1], proxy_command(VERSION));
         assert_eq!(c.remotes[1].argv()[0], "fly");
         assert_eq!(warnings.len(), 2, "{warnings:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_proxy_command_prefers_the_installed_copy() {
+        let cmd = proxy_command("9.9.9");
+        assert!(
+            cmd.starts_with("sh -c '") && cmd.ends_with("' berth 9.9.9"),
+            "{cmd}"
+        );
+        // 按远端登录 shell 的方式解析这条命令，`berth` 换成 echo 看走了哪条路。
+        let home = std::env::temp_dir().join(format!("berth-proxy-cmd-{}", std::process::id()));
+        let bin = home.join(REMOTE_BIN_DIR).join("9.9.9");
+        // 远端登录 shell 各式各样：这台机器上有的都试一遍。
+        let shells: Vec<&str> = [
+            "/bin/sh",
+            "/bin/bash",
+            "/bin/zsh",
+            "/bin/dash",
+            "/usr/bin/fish",
+            "/opt/homebrew/bin/fish",
+            "/usr/local/bin/fish",
+        ]
+        .into_iter()
+        .filter(|s| std::path::Path::new(s).exists())
+        .collect();
+        let run = |shell: &str| {
+            let out = std::process::Command::new(shell)
+                .args(["-c", &cmd.replace("exec berth", "exec echo path-berth")])
+                .env("HOME", &home)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        for shell in &shells {
+            assert_eq!(run(shell), "path-berth daemon proxy --stdio\n", "{shell}");
+        }
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("berth");
+        std::fs::write(&exe, "#!/bin/sh\necho installed \"$@\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for shell in &shells {
+            assert_eq!(run(shell), "installed daemon proxy --stdio\n", "{shell}");
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

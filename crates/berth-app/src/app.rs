@@ -393,6 +393,17 @@ impl App {
         }
     }
 
+    /// 连的是 `ssh` 配的远端时它的名字。
+    fn ssh_remote(&self) -> Option<String> {
+        let name = &self.remote.as_ref()?.name;
+        self.settings
+            .borrow()
+            .remotes()
+            .into_iter()
+            .find(|x| &x.name == name && matches!(x.via, berth_client::config::RemoteVia::Ssh(_)))
+            .map(|x| x.name)
+    }
+
     /// 这个进程连的 daemon：本机，或配置里的那台远端（没有这个名字时是空的命令）。
     fn daemon_at(&self) -> DaemonAt {
         match &self.remote {
@@ -495,7 +506,11 @@ impl App {
                     let to = self.remote.as_ref().map_or(String::new(), |r| {
                         format!("连不上 {}：", sidebar::clean(&r.name))
                     });
-                    set_status(&format!("{to}{}", short(&e)));
+                    set_status(&format!(
+                        "{to}{}{}",
+                        short(&e),
+                        install_hint(self.ssh_remote().as_deref(), &e)
+                    ));
                     self.apply(Event::ConnectStopped);
                     return;
                 }
@@ -2572,6 +2587,25 @@ pub fn setup(shell: &NshShellHost) {
     app.connect();
 }
 
+/// 远端没装 Berth、或版本对不上时的下一步（远端自动安装规格 2）。`ssh_remote`：连的是 `ssh` 配的远端时它的名字
+/// （`command` 配的远端装不了，不提示）。
+fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
+    let lower = error.to_ascii_lowercase();
+    let Some(name) = ssh_remote.map(sidebar::clean) else {
+        return String::new();
+    };
+    if lower.contains("not found") {
+        format!("。装同版本：在 Mac 上跑 berth remote install {name}")
+    } else if lower.contains("refused") {
+        // proxy 连的是远端已经在跑的 daemon：只装新的不够，旧 daemon 也要停掉。
+        format!(
+            "。两边主版本要相同：在 Mac 上跑 berth remote install {name}，再在远端停掉旧的 daemon（berth daemon stop）"
+        )
+    } else {
+        String::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::local_address;
@@ -2611,5 +2645,23 @@ mod tests {
         ] {
             assert!(!local_address(no), "{no}");
         }
+    }
+
+    #[test]
+    fn the_install_hint_only_follows_a_missing_or_mismatched_berth() {
+        let hint = super::install_hint;
+        assert!(
+            hint(Some("dev"), "sh: 1: exec: berth: not found").contains("berth remote install dev")
+        );
+        assert!(
+            hint(Some("dev"), "daemon refused the connection: major version")
+                .contains("install dev")
+        );
+        assert_eq!(hint(Some("dev"), "Permission denied (publickey)."), "");
+        assert!(
+            hint(Some("dev"), "daemon refused the connection: major version")
+                .contains("daemon stop")
+        );
+        assert_eq!(hint(None, "berth: not found"), "");
     }
 }

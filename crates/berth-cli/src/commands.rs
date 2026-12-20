@@ -13,7 +13,7 @@ use term_proto::msg::{
     PaneStatus, Reason, StatusSource, UndoClose, pane_input,
 };
 
-use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, SkillCmd};
+use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, RemoteCmd, SkillCmd};
 use crate::tty;
 use berth_client::launch;
 
@@ -415,6 +415,9 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         }
         Cmd::Pane { action } => pane(action, paths),
         Cmd::Daemon { action } => daemon(action, paths),
+        Cmd::Remote {
+            action: RemoteCmd::Install { name, from },
+        } => crate::remote::install(&name, from),
         Cmd::Shim { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
         Cmd::Skill {
             action: SkillCmd::Install { agent },

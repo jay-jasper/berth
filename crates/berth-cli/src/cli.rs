@@ -151,6 +151,23 @@ pub enum Cmd {
         #[command(subcommand)]
         action: PaneCmd,
     },
+    /// 远端机器（配置里的 [[remote]]）
+    Remote {
+        #[command(subcommand)]
+        action: RemoteCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum RemoteCmd {
+    /// 经 SSH 把同版本的 Berth 装到远端（~/.local/share/berth/bin/<版本>/）
+    Install {
+        /// 配置里 [[remote]] 的 name
+        name: String,
+        /// 远端包（berth-<版本>-<架构>-linux.tar.gz）；缺省用 app 里带的
+        #[arg(long)]
+        from: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

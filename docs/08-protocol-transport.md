@@ -280,7 +280,7 @@ ssh 用 `BatchMode=yes`、`ConnectTimeout=10`、保活与压缩；认证失败�
 - SSH 断开时 proxy 跟着退出，远端 daemon 和各 `berth-pty` 照常运行；重连走第 2 节的 `(instance, epoch)` 追平。
 - 认证和加密由 SSH 承担。**远端 server 自己没有鉴权**，所以不开放裸 TCP（Rex 的远程 server 目前也是靠 SSH 或 Tailscale，已确认，见 [14](14-references.md)）。
 - 远端保活（设计）：有 systemd 时，`KillUserProcesses` 或用户 systemd 实例停止会清掉用户进程，因此把 daemon 作为 `systemd-run --user` 单元启动，并要求开启 linger（`loginctl enable-linger`；多数发行版的 polkit 默认允许用户为自己开启，待验证）；没有 systemd 时用 `setsid` 脱离会话。`berth doctor` 检测这一项并提示。
-- 远端安装：v1 由用户在远端手动安装，严格检查版本（主版本不同拒绝并提示升级）；P4 再做客户端自动上传同版本 `berthd` 到 `~/.local/share/berth/bin/<版本>/`。
+- 远端安装：严格检查版本（主版本不同拒绝并提示升级）。`ssh` 配的远端由用户在 Mac 上跑 `berth remote install <name>`，把 app 里带的同版本远端包装到 `~/.local/share/berth/bin/<版本>/`；连接时的远端命令优先跑那里的 `berth`，没有再用 PATH 里的（[远端自动安装规格](superpowers/specs/2026-12-20-remote-install-design.md)，2026-12-20）。连接时不自动装。
 
 - 自定义传输（参考 herdr `--via`，已确认）：远端条目可以指定任意命令作为传输，例如 `--via 'fly ssh console -C "berth daemon proxy --stdio"'`、WSL、沙箱的 helper；该命令的 stdin/stdout 即帧通道。
 - 认证失败的重连退避（参考 herdr）：2 分钟、5 分钟，之后每 10 分钟一次，避免触发 fail2ban；普通断线按 1、2、4…最长 60 s 的指数退避。

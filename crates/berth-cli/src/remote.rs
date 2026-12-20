@@ -1,0 +1,159 @@
+//! `berth remote install`（远端自动安装规格）：把同版本的 Linux 远端包经 SSH 装到远端的
+//! `~/.local/share/berth/bin/<版本>/`。连远端时优先用这份（`config::proxy_command`）。
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use berth_client::config::{self, REMOTE_BIN_DIR, RemoteVia, VERSION};
+
+use crate::commands::Fail;
+
+/// 远端跑的安装脚本：`$1` 是版本，包从 stdin 来。不能有单引号与反斜杠（见 `config::remote_sh`）；
+/// 每行都是完整的命令，发出去时用 `; ` 连成一行（csh 系的登录 shell 不认单引号里的换行）。
+/// 临时目录在退出、断线、中断时都删掉；旧版本先挪开，新的放不进去时挪回来。
+/// 变量后面紧跟中文时要加花括号：有的 sh 会把多字节字符当成变量名的一部分。
+const INSTALL: &str = r#"v=$1
+root="$HOME/LOCAL_BIN"
+mkdir -p "$root" || exit 1
+tmp=$(mktemp -d "$root/.install-XXXXXX") || exit 1
+cleanup() { rm -rf "$tmp"; }
+bail() { cleanup; exit 1; }
+trap cleanup EXIT
+trap bail HUP INT TERM
+fail() { echo "$1" >&2; exit 1; }
+tar -xzf - -C "$tmp" || fail "解不开远端包"
+set -- "$tmp"/berth-*/berth
+[ -x "$1" ] || fail "远端包里没有 berth"
+new=$(dirname "$1")
+got=$("$new/berth" --version 2>&1) || fail "远端包里的 berth 在这台机器上跑不起来：${got}"
+[ "$got" = "berth $v" ] || fail "远端包的版本是 ${got}，要的是 berth ${v}"
+if [ -e "$root/$v" ]; then mv "$root/$v" "$tmp/old" || fail "挪不开旧的 ${root}/${v}"; fi
+if ! mv "$new" "$root/$v"; then [ -e "$tmp/old" ] && mv "$tmp/old" "$root/$v"; fail "放不进 ${root}/${v}"; fi
+echo "BERTH-INSTALLED $root/$v""#;
+
+pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
+    let path = config::default_path().ok_or_else(|| Fail::new("找不到配置文件的位置"))?;
+    let (cfg, _) = config::load(&path);
+    let cfg = cfg.ok_or_else(|| Fail::new(format!("读不了配置 {}", path.display())))?;
+    let remote = cfg
+        .remotes
+        .iter()
+        .find(|r| r.name == name)
+        .ok_or_else(|| Fail::new(format!("配置里没有叫 {name} 的远端（[[remote]]）")))?;
+    let RemoteVia::Ssh(target) = &remote.via else {
+        return Err(Fail::new(format!(
+            "{name} 用的是 command，不知道怎么经它传文件：在远端手动装（见 README）"
+        )));
+    };
+
+    let out = Command::new("ssh")
+        .args(&config::ssh_argv(target, "uname -sm")[1..])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+    if !out.status.success() {
+        return Err(Fail::new(format!(
+            "连不上 {name}：{}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let arch = arch_of(&String::from_utf8_lossy(&out.stdout))?;
+
+    let tarball = match from {
+        Some(p) => p,
+        None => bundled(arch)?,
+    };
+    let file = std::fs::read(&tarball)
+        .map_err(|e| Fail::new(format!("读不了 {}：{e}", tarball.display())))?;
+
+    let script = INSTALL
+        .replace("LOCAL_BIN", REMOTE_BIN_DIR)
+        .replace('\n', "; ");
+    let mut child = Command::new("ssh")
+        .args(&config::ssh_argv(target, &config::remote_sh(&script, &[VERSION]))[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    // 另起线程写：远端先报错退出时不卡在写上。
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&file);
+    });
+    let out = child
+        .wait_with_output()
+        .map_err(|e| Fail::new(format!("ssh：{e}")))?;
+    let _ = writer.join();
+    if !out.status.success() {
+        return Err(Fail::new(format!(
+            "装到 {name} 失败：{}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    // 远端 shell 的启动文件可能先往输出里写了别的：只认脚本最后打的那行。
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let at = stdout
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("BERTH-INSTALLED "))
+        .unwrap_or("");
+    println!("已装到 {name}:{at}");
+    Ok(())
+}
+
+/// `uname -sm` 的输出对应的远端包架构。
+fn arch_of(uname: &str) -> Result<&'static str, Fail> {
+    // 远端 shell 的启动文件可能先往输出里写了别的：看最后一行。
+    let last = uname
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    match last.split_whitespace().collect::<Vec<_>>()[..] {
+        ["Linux", "x86_64"] => Ok("x86_64"),
+        ["Linux", "aarch64" | "arm64"] => Ok("aarch64"),
+        _ => Err(Fail::new(format!(
+            "只支持 Linux（x86_64、aarch64）远端，这台是 {}",
+            uname.trim()
+        ))),
+    }
+}
+
+/// app 里带的远端包：`Berth.app/Contents/MacOS/berth` 旁边的 `../Resources/remote/`。
+fn bundled(arch: &str) -> Result<PathBuf, Fail> {
+    let name = format!("berth-{VERSION}-{arch}-linux.tar.gz");
+    // 解开符号链接：README 让用户把 app 里的 berth 链到 ~/.local/bin。
+    let exe = std::env::current_exe()
+        .and_then(|e| e.canonicalize())
+        .map_err(|e| Fail::new(format!("找不到自己：{e}")))?;
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    let path = dir.join("../Resources/remote").join(&name);
+    if path.is_file() {
+        return Ok(path);
+    }
+    Err(Fail::new(format!(
+        "这个 Berth 没带 {name}（开发构建）：用 --from 指定远端包"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arch_follows_uname() {
+        assert_eq!(arch_of("Linux x86_64\n").ok(), Some("x86_64"));
+        assert_eq!(arch_of("Linux aarch64").ok(), Some("aarch64"));
+        assert_eq!(arch_of("Linux arm64").ok(), Some("aarch64"));
+        assert!(arch_of("Darwin arm64").is_err());
+        assert!(arch_of("").is_err());
+        assert_eq!(arch_of("welcome!\nLinux x86_64\n").ok(), Some("x86_64"));
+    }
+
+    #[test]
+    fn the_install_script_survives_the_remote_shell() {
+        assert!(!INSTALL.contains(['\'', '\\']));
+    }
+}

@@ -45,15 +45,21 @@ jobs:
         run: shellcheck scripts/*.sh
 
   macos:
-    needs: check
+    needs: [check, linux-remote]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
         run: rustup toolchain install
+      # app 里带上 Linux 远端包，`berth remote install` 从那里取（远端自动安装规格 3.3）。
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: linux-remote-*
+          path: target/remote
+          merge-multiple: true
       - name: Bundle
-        run: scripts/bundle-macos.sh --release --target aarch64-apple-darwin target/dist
+        run: scripts/bundle-macos.sh --release --target aarch64-apple-darwin --remote-dir target/remote target/dist
       - name: Signing certificate
         id: cert
         env:
@@ -104,11 +110,20 @@ jobs:
 
   linux-remote:
     needs: check
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      TARGET: x86_64-unknown-linux-musl
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
       CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
@@ -121,17 +136,17 @@ jobs:
         run: cargo build --release --locked --target "$TARGET" -p berth-cli -p berthd -p berth-pty
       - name: Package
         run: |
-          name="berth-$VERSION-x86_64-linux"
+          name="berth-$VERSION-$ARCH-linux"
           mkdir -p "target/out/$name"
           for exe in berth berthd berth-pty; do
             cp "target/$TARGET/release/$exe" "target/out/$name/"
           done
           tar -czf "target/out/$name.tar.gz" -C target/out "$name"
       - name: Check the package
-        run: scripts/check-remote-package.sh "target/out/berth-$VERSION-x86_64-linux.tar.gz" "$VERSION"
+        run: scripts/check-remote-package.sh "target/out/berth-$VERSION-$ARCH-linux.tar.gz" "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-remote
+          name: linux-remote-${{ matrix.arch }}
           path: target/out/*.tar.gz
           if-no-files-found: error
 

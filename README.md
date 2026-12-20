@@ -71,7 +71,10 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   「系统设置 → 隐私与安全性」，在底部点「仍要打开」（macOS 15 起右键「打开」已经不够）。
 - **命令行 `berth`**：在应用里，不在 PATH 上。要在终端里用：
   `ln -s /Applications/Berth.app/Contents/MacOS/berth ~/.local/bin/berth`（`~/.local/bin` 要在 PATH 里）。
-- **远端 Linux 机器**（配合配置文件里的 `[[remote]]`）：解开 `berth-<版本>-x86_64-linux.tar.gz`，把 `berth`、`berthd`、
-  `berth-pty` 三个文件放进同一个在 PATH 上的目录，例如 `~/.local/bin`。静态链接，不挑发行版；远端和本机要同一个主版本。
+- **远端 Linux 机器**（配合配置文件里的 `[[remote]]`）：用 `ssh = "…"` 配的远端，在 Mac 上跑
+  `berth remote install <name>`，它把 app 里带的同版本远端包（x86_64 或 aarch64，静态链接，不挑发行版）经 SSH 装到远端的
+  `~/.local/share/berth/bin/<版本>/`，以后连它时优先用这份。用 `command = [...]` 配的远端要手动装：解开
+  `berth-<版本>-<架构>-linux.tar.gz`，把 `berth`、`berthd`、`berth-pty` 放进同一个在 PATH 上的目录，例如 `~/.local/bin`；
+  远端和本机要同一个主版本。
 
 没有 LICENSE：许可证由项目负责人另行决定。

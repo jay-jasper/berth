@@ -4,7 +4,8 @@
 #
 # 发布时（S6f）由 scripts/package-macos.sh 接着签名、打 dmg。
 #
-# 用法：scripts/bundle-macos.sh [--release] [--target TRIPLE] [OUT_DIR]   （OUT_DIR 默认 target）
+# 用法：scripts/bundle-macos.sh [--release] [--target TRIPLE] [--remote-dir DIR] [OUT_DIR]   （OUT_DIR 默认 target）
+#   --remote-dir：把 DIR 里的 Linux 远端包（*.tar.gz）放进 app，`berth remote install` 从那里取。
 set -eu
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -15,6 +16,7 @@ fi
 profile=debug
 cargo_flags=""
 triple=""
+remote_dir=""
 while [ $# -gt 0 ]; do
   case $1 in
     --release)
@@ -25,6 +27,10 @@ while [ $# -gt 0 ]; do
     --target)
       triple=$2
       cargo_flags="$cargo_flags --target $2"
+      shift 2
+      ;;
+    --remote-dir)
+      remote_dir=$2
       shift 2
       ;;
     *) break ;;
@@ -55,6 +61,17 @@ mkdir -p "$app/Contents/MacOS"
 for exe in berth-app berthd berth berth-pty; do
   cp "$bin/$exe" "$app/Contents/MacOS/$exe"
 done
+
+if [ -n "$remote_dir" ]; then
+  mkdir -p "$app/Contents/Resources/remote"
+  found=0
+  for pkg in "$remote_dir"/*.tar.gz; do
+    [ -f "$pkg" ] || continue
+    cp "$pkg" "$app/Contents/Resources/remote/"
+    found=1
+  done
+  [ $found = 1 ] || { echo "bundle-macos.sh: $remote_dir 里没有远端包" >&2; exit 1; }
+fi
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

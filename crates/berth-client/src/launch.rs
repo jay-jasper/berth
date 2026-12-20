@@ -61,7 +61,10 @@ fn berthd_exe() -> Result<PathBuf, String> {
     } else {
         "berthd"
     };
-    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    // 解开符号链接：README 让用户把 app 里的 berth 链到 ~/.local/bin，berthd 在链接指向的目录里。
+    let exe = std::env::current_exe()
+        .and_then(|e| e.canonicalize())
+        .map_err(|e| format!("current_exe: {e}"))?;
     let path = exe.with_file_name(name);
     if path.is_file() {
         Ok(path)

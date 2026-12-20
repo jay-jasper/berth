@@ -2,7 +2,7 @@
 # 发布用（S6f）：检查 Linux 远端包能用。解开、看版本、经 proxy 拉起 daemon、开一个 pane 跑命令、
 # 停掉 daemon。全部用临时目录，不碰这台机器上已有的 Berth。
 #
-# 用法：scripts/check-remote-package.sh <berth-版本-x86_64-linux.tar.gz> <版本>
+# 用法：scripts/check-remote-package.sh <berth-版本-架构-linux.tar.gz> <版本>   （在同架构的 Linux 上跑）
 set -eu
 
 if [ $# -ne 2 ]; then
@@ -18,7 +18,7 @@ cleanup() {
   "$bin/berth" daemon stop >/dev/null 2>&1 || true
   rm -rf "$work"
 }
-bin="$work/berth-$version-x86_64-linux"
+bin="$work/$(basename "$tarball" .tar.gz)"
 trap cleanup EXIT
 tar -xzf "$tarball" -C "$work"
 
