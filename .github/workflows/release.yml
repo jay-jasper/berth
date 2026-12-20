@@ -152,6 +152,7 @@ jobs:
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_DEBUG: api
         run: |
           # 草稿只有有写权限的才看得见，所以在这个 job 里查。
           if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
