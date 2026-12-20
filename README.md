@@ -76,5 +76,8 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   `~/.local/share/berth/bin/<版本>/`，以后连它时优先用这份。用 `command = [...]` 配的远端要手动装：解开
   `berth-<版本>-<架构>-linux.tar.gz`，把 `berth`、`berthd`、`berth-pty` 放进同一个在 PATH 上的目录，例如 `~/.local/bin`；
   远端和本机要同一个主版本。
+- **和远端之间拷文件、转端口**（只支持 `ssh` 配的远端）：`berth cp ./a dev:~/x`、`berth cp dev:~/logs ./`（文件与目录都行，
+  先写到临时位置再改名）；`berth forward dev 3000[:8080]` 把远端的端口转到本机 127.0.0.1（Ctrl-C 结束）。
+  远端窗口里点侧栏的端口会自动转发并在本机浏览器打开。
 
 没有 LICENSE：许可证由项目负责人另行决定。

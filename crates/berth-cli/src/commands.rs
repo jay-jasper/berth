@@ -415,6 +415,8 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         }
         Cmd::Pane { action } => pane(action, paths),
         Cmd::Daemon { action } => daemon(action, paths),
+        Cmd::Cp { args } => crate::cp::run(&args),
+        Cmd::Forward { name, port } => crate::remote::forward(&name, &port),
         Cmd::Remote {
             action: RemoteCmd::Install { name, from },
         } => crate::remote::install(&name, from),

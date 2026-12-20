@@ -168,7 +168,8 @@ impl FakeRemote {
         };
         script(
             "ssh",
-            "while [ $# -gt 1 ]; do case $1 in -o) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done\nexec /bin/sh -c \"$*\"",
+            // `-N`（berth forward）：只记下参数。
+            "case \" $* \" in *\" -N \"*) printf '%s\\n' \"$@\" > \"$HOME/ssh-args\"; exit 0 ;; esac\nwhile [ $# -gt 1 ]; do case $1 in -o|-L) shift 2 ;; -*) shift ;; *) shift; break ;; esac; done\nexec /bin/sh -c \"$*\"",
         );
         script("uname", &format!("echo {uname}"));
         // PATH 里没有 berth：连上了就说明用的是装好的那份。
@@ -199,6 +200,14 @@ impl FakeRemote {
     }
 
     fn install(&self, p: &berthd::paths::Paths, from: &std::path::Path) -> std::process::Output {
+        self.berth(
+            p,
+            &["remote", "install", "dev", "--from", from.to_str().unwrap()],
+        )
+    }
+
+    /// 带着「dev = 这台假远端」的配置跑 berth。
+    fn berth(&self, p: &berthd::paths::Paths, args: &[&str]) -> std::process::Output {
         std::fs::create_dir_all(&p.data_dir).unwrap();
         std::fs::write(
             p.data_dir.join("config.toml"),
@@ -206,8 +215,7 @@ impl FakeRemote {
         )
         .unwrap();
         Command::new(env!("CARGO_BIN_EXE_berth"))
-            .args(["remote", "install", "dev", "--from"])
-            .arg(from)
+            .args(args)
             .envs(envs(p))
             .env("HOME", &self.home)
             .env("PATH", &self.path)
@@ -306,5 +314,218 @@ fn remote_install_refuses_a_wrong_version_and_a_non_linux_host() {
     let out = mac.install(&p, &mac.tarball(&fake));
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("只支持 Linux"));
+    let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
+}
+
+#[cfg(unix)]
+fn ok_out(o: std::process::Output) {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[cfg(unix)]
+fn read(p: &std::path::Path) -> String {
+    std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// 目录里有没有 `.berth-cp-*` 残留。
+#[cfg(unix)]
+fn staging_left(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".berth-cp-"))
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn cp_uploads_files_and_directories() {
+    let p = paths("cu");
+    let r = FakeRemote::new("cu", "Linux x86_64");
+    let local = r.root.join("local");
+    let odd = "a b'c\"$d.txt";
+    std::fs::create_dir_all(local.join("dir/sub")).unwrap();
+    std::fs::write(local.join(odd), "odd").unwrap();
+    std::fs::write(local.join("dir/sub/f"), "nested").unwrap();
+    std::fs::write(local.join("two"), "2").unwrap();
+    let l = |n: &str| local.join(n).to_str().unwrap().to_string();
+
+    // 文件改名放到远端；路径里有空格、引号、$。
+    ok_out(r.berth(&p, &["cp", &l(odd), &format!("dev:~/{odd} copy")]));
+    assert_eq!(read(&r.home.join(format!("{odd} copy"))), "odd");
+    // 覆盖已有文件。
+    std::fs::write(local.join(odd), "odd2").unwrap();
+    ok_out(r.berth(&p, &["cp", &l(odd), &format!("dev:{odd} copy")]));
+    assert_eq!(read(&r.home.join(format!("{odd} copy"))), "odd2");
+    // 多个源放进远端已有的目录（`dev:` = 远端 HOME）。
+    ok_out(r.berth(&p, &["cp", &l("dir"), &l("two"), "dev:"]));
+    assert_eq!(read(&r.home.join("dir/sub/f")), "nested");
+    assert_eq!(read(&r.home.join("two")), "2");
+    // 目录整个替换，不合并。
+    std::fs::write(r.home.join("dir/stale"), "x").unwrap();
+    ok_out(r.berth(&p, &["cp", &l("dir"), "dev:~"]));
+    assert!(!r.home.join("dir/stale").exists());
+    assert_eq!(read(&r.home.join("dir/sub/f")), "nested");
+    assert!(
+        staging_left(&r.home).is_empty(),
+        "{:?}",
+        staging_left(&r.home)
+    );
+
+    // 失败：远端没有目标目录；多个源但目标不是目录；两边都是远端；两边都是本机。
+    let o = r.berth(&p, &["cp", &l("two"), "dev:nope/x"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("远端没有目录"),
+        "{o:?}"
+    );
+    let o = r.berth(&p, &["cp", &l("two"), &l("dir"), "dev:newname"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("目标要是远端已有的目录"),
+        "{o:?}"
+    );
+    let o = r.berth(&p, &["cp", "dev:two", "dev:three"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("两边都是远端"),
+        "{o:?}"
+    );
+    let o = r.berth(&p, &["cp", &l("two"), &l("three")]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("要有一边是远端"),
+        "{o:?}"
+    );
+    assert!(staging_left(&r.home).is_empty());
+    let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn cp_downloads_files_and_directories() {
+    let p = paths("cd");
+    let r = FakeRemote::new("cd", "Linux x86_64");
+    let local = r.root.join("local");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::create_dir_all(r.home.join("logs/old")).unwrap();
+    std::fs::write(r.home.join("logs/old/a.log"), "a").unwrap();
+    std::fs::write(r.home.join("-tricky name"), "t").unwrap();
+    let l = |n: &str| local.join(n).to_str().unwrap().to_string();
+
+    ok_out(r.berth(&p, &["cp", "dev:-tricky name", &l("renamed")]));
+    assert_eq!(read(&local.join("renamed")), "t");
+    ok_out(r.berth(&p, &["cp", "dev:~/logs", "dev:-tricky name", &l("")]));
+    assert_eq!(read(&local.join("logs/old/a.log")), "a");
+    assert_eq!(read(&local.join("-tricky name")), "t");
+    // 目录整个替换。
+    std::fs::write(local.join("logs/stale"), "x").unwrap();
+    ok_out(r.berth(&p, &["cp", "dev:logs", &l("")]));
+    assert!(!local.join("logs/stale").exists());
+
+    let o = r.berth(&p, &["cp", "dev:missing", &l("")]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("远端没有"),
+        "{o:?}"
+    );
+    assert!(
+        staging_left(&local).is_empty(),
+        "{:?}",
+        staging_left(&local)
+    );
+    let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn forward_runs_ssh_with_a_local_only_tunnel() {
+    let p = paths("fw");
+    let r = FakeRemote::new("fw", "Linux x86_64");
+    ok_out(r.berth(&p, &["forward", "dev", "3000:8080"]));
+    let args = read(&r.home.join("ssh-args"));
+    let args: Vec<&str> = args.lines().collect();
+    let l = args.iter().position(|a| *a == "-L").expect("-L");
+    assert_eq!(args[l + 1], "127.0.0.1:8080:localhost:3000");
+    assert!(args.contains(&"ExitOnForwardFailure=yes"));
+    assert_eq!(args[args.len() - 2..], ["-N", "me@devbox"]);
+    let o = r.berth(&p, &["forward", "dev", "0"]);
+    assert!(!o.status.success());
+    let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
+}
+
+/// 终审：会丢数据的几种情况都不动目标。
+#[cfg(unix)]
+#[test]
+fn cp_never_loses_the_target() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = paths("cl");
+    let r = FakeRemote::new("cl", "Linux x86_64");
+    let local = r.root.join("local");
+    std::fs::create_dir_all(local.join("proj")).unwrap();
+    std::fs::write(local.join("proj/a"), "a2").unwrap();
+    std::fs::write(local.join("proj/b"), "b2").unwrap();
+    std::fs::create_dir_all(r.home.join("proj")).unwrap();
+    std::fs::write(r.home.join("proj/a"), "a").unwrap();
+    std::fs::write(r.home.join("proj/b"), "b").unwrap();
+    let l = |n: &str| local.join(n).to_str().unwrap().to_string();
+
+    // 本机有文件读不了：打包失败，远端的目录原样不动。
+    let b = local.join("proj/b");
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let o = r.berth(&p, &["cp", &l("proj"), "dev:"]);
+    std::fs::set_permissions(&b, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!o.status.success());
+    assert_eq!(read(&r.home.join("proj/b")), "b");
+
+    // 文件不替换目录，目录也不替换文件：两个方向都不动。
+    std::fs::write(local.join("notes"), "file").unwrap();
+    std::fs::create_dir_all(r.home.join("notes")).unwrap();
+    std::fs::write(r.home.join("notes/keep"), "k").unwrap();
+    let o = r.berth(&p, &["cp", &l("notes"), "dev:"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("是目录"),
+        "{o:?}"
+    );
+    assert_eq!(read(&r.home.join("notes/keep")), "k");
+    let o = r.berth(&p, &["cp", "dev:notes", &l("")]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("不能用目录替换"),
+        "{o:?}"
+    );
+    assert_eq!(read(&local.join("notes")), "file");
+
+    // 两个源同名、远端路径写成 . 或 ..：拒绝。
+    std::fs::create_dir_all(local.join("x")).unwrap();
+    std::fs::write(local.join("x/proj"), "dup").unwrap();
+    let o = r.berth(&p, &["cp", &l("proj"), &l("x/proj"), "dev:"]);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("都叫"), "{o:?}");
+    let o = r.berth(&p, &["cp", "dev:proj/..", &l("")]);
+    assert!(!o.status.success());
+
+    assert!(
+        staging_left(&r.home).is_empty(),
+        "{:?}",
+        staging_left(&r.home)
+    );
+    assert!(
+        staging_left(&local).is_empty(),
+        "{:?}",
+        staging_left(&local)
+    );
+    let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn cp_handles_dotfiles_both_ways() {
+    let p = paths("cdot");
+    let r = FakeRemote::new("cdot", "Linux x86_64");
+    let local = r.root.join("local");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join(".env"), "e").unwrap();
+    std::fs::write(local.join("..odd"), "o").unwrap();
+    let l = |n: &str| local.join(n).to_str().unwrap().to_string();
+    ok_out(r.berth(&p, &["cp", &l(".env"), &l("..odd"), "dev:"]));
+    assert_eq!(read(&r.home.join(".env")), "e");
+    assert_eq!(read(&r.home.join("..odd")), "o");
+    std::fs::remove_file(local.join(".env")).unwrap();
+    ok_out(r.berth(&p, &["cp", "dev:.env", &l("")]));
+    assert_eq!(read(&local.join(".env")), "e");
     let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
 }

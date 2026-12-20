@@ -259,6 +259,8 @@ pub struct App {
     last_error: RefCell<String>,
     /// 这个进程连的远端（S6e：`--remote NAME`）；None = 本机。一个进程只连一个 daemon。
     remote: Option<RemoteTarget>,
+    /// 点远端端口时建的转发（远端复制与转发规格 3.4）。
+    forwards: RefCell<crate::forward::Forwards>,
 }
 
 /// 远端：配置里的名字（连它的命令每次连的时候从配置里找，改了配置就用新的）。
@@ -395,13 +397,68 @@ impl App {
 
     /// 连的是 `ssh` 配的远端时它的名字。
     fn ssh_remote(&self) -> Option<String> {
+        self.ssh_target().map(|(name, _)| name)
+    }
+
+    /// 连的是 `ssh` 配的远端时它的名字与 ssh 目标。
+    fn ssh_target(&self) -> Option<(String, String)> {
         let name = &self.remote.as_ref()?.name;
         self.settings
             .borrow()
             .remotes()
             .into_iter()
-            .find(|x| &x.name == name && matches!(x.via, berth_client::config::RemoteVia::Ssh(_)))
-            .map(|x| x.name)
+            .find(|x| &x.name == name)
+            .and_then(|x| match x.via {
+                berth_client::config::RemoteVia::Ssh(target) => Some((x.name, target)),
+                berth_client::config::RemoteVia::Command(_) => None,
+            })
+    }
+
+    /// 点了远端 pane 的端口：转到本机（已转发的直接用），再在本机打开。
+    fn open_remote_port(&self, w: WindowId, port: u16) {
+        let Some((name, target)) = self.ssh_target() else {
+            set_status(&format!(
+                "端口 {port} 在远端上；用 command 配的远端不能转发到本机"
+            ));
+            return;
+        };
+        let name = sidebar::clean(&name);
+        let started = self.forwards.borrow_mut().ensure(&target, port);
+        match started {
+            Ok((local, None)) => open_port(w, FORWARDED, local),
+            Ok((local, Some(ssh))) => {
+                set_status(&format!("正在把 {name} 的端口 {port} 转到本机 :{local}…"));
+                std::thread::spawn(move || {
+                    let ready =
+                        crate::forward::wait_ready(local, &ssh, std::time::Duration::from_secs(10));
+                    post_ui(Box::new(move || {
+                        with_app(|a| a.forward_ready(w, port, local, &ssh, ready));
+                    }));
+                });
+            }
+            Err(e) => set_status(&format!("转发 {name} 的端口 {port}：{e}")),
+        }
+    }
+
+    fn forward_ready(
+        &self,
+        w: WindowId,
+        port: u16,
+        local: u16,
+        ssh: &crate::forward::Ssh,
+        ready: Result<(), String>,
+    ) {
+        match ready {
+            Ok(()) => {
+                set_status(&format!("远端端口 {port} 已转到本机 :{local}"));
+                open_port(w, FORWARDED, local);
+            }
+            Err(e) => {
+                self.forwards.borrow_mut().drop_port(port, ssh);
+                set_status(&format!("转发端口 {port} 没建成：{}", short(&e)));
+            }
+        }
+        self.update_sidebar();
     }
 
     /// 这个进程连的 daemon：本机，或配置里的那台远端（没有这个名字时是空的命令）。
@@ -645,6 +702,8 @@ impl App {
 
     /// 连接断了（读到结尾或写失败）：作废这一代，交给模型排重连。
     fn lost(self: &Rc<App>) {
+        // 断开时转发一起结束（规格 3.4）；重连后再点端口会重建。
+        self.forwards.borrow_mut().stop_all();
         *self.link.borrow_mut() = None;
         self.generation.set(self.generation.get() + 1);
         self.apply(Event::Disconnected);
@@ -798,9 +857,11 @@ impl App {
         for w in self.canvases.borrow().keys() {
             let wtui = self.wtui.borrow();
             let ui = wtui.get(w);
+            let mut entries = sidebar::entries(&model, *w);
+            sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
             set_sidebar(
                 handle(*w),
-                sidebar::entries(&model, *w),
+                entries,
                 (
                     sidebar::inbox_title(&model),
                     self.inbox_open
@@ -1218,21 +1279,9 @@ impl App {
             }),
             // 地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
             SidebarAction::OpenPort(port) if self.remote.is_some() => {
-                let name = self
-                    .remote
-                    .as_ref()
-                    .map(|r| sidebar::clean(&r.name))
-                    .unwrap_or_default();
-                set_status(&format!(
-                    "端口 {port} 在 {name} 上，本机打不开（转发以后再做）"
-                ));
+                self.open_remote_port(w, port)
             }
-            SidebarAction::OpenPort(port) => {
-                let uri = format!("http://localhost:{port}/");
-                post_ui(Box::new(move || {
-                    with_app(|a| a.shell.with_canvas(slot(w), |c| c.open_url(&uri)));
-                }));
-            }
+            SidebarAction::OpenPort(port) => open_port(w, "localhost", port),
             SidebarAction::New => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
@@ -2454,6 +2503,7 @@ pub fn setup(shell: &NshShellHost) {
         shutting_down: Cell::new(false),
         last_error: RefCell::new(String::new()),
         remote: remote_arg().map(|name| RemoteTarget { name }),
+        forwards: RefCell::new(crate::forward::Forwards::default()),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
@@ -2585,6 +2635,17 @@ pub fn setup(shell: &NshShellHost) {
 
     app.open_canvas(MAIN, shell.main_window());
     app.connect();
+}
+
+/// 转发只监听 127.0.0.1：打开时也写 127.0.0.1，`localhost` 可能先解析到 ::1 上本机自己的服务。
+const FORWARDED: &str = "127.0.0.1";
+
+/// 在本机浏览器打开 `http://<host>:<port>/`。地址是我们自己拼的（只有端口号来自外面）：不用过链接判断。
+fn open_port(w: WindowId, host: &'static str, port: u16) {
+    let uri = format!("http://{host}:{port}/");
+    post_ui(Box::new(move || {
+        with_app(|a| a.shell.with_canvas(slot(w), |c| c.open_url(&uri)));
+    }));
 }
 
 /// 远端没装 Berth、或版本对不上时的下一步（远端自动安装规格 2）。`ssh_remote`：连的是 `ssh` 配的远端时它的名字

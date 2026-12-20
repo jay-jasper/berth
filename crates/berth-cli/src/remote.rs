@@ -32,23 +32,62 @@ if [ -e "$root/$v" ]; then mv "$root/$v" "$tmp/old" || fail "挪不开旧的 ${r
 if ! mv "$new" "$root/$v"; then [ -e "$tmp/old" ] && mv "$tmp/old" "$root/$v"; fail "放不进 ${root}/${v}"; fi
 echo "BERTH-INSTALLED $root/$v""#;
 
-pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
+/// 配置里叫 `name` 的远端的 ssh 目标。没有这个远端时 Ok(None)；`command` 配的远端报错（`what`：要做的事）。
+pub fn ssh_target(name: &str, what: &str) -> Result<Option<String>, Fail> {
     let path = config::default_path().ok_or_else(|| Fail::new("找不到配置文件的位置"))?;
     let (cfg, _) = config::load(&path);
     let cfg = cfg.ok_or_else(|| Fail::new(format!("读不了配置 {}", path.display())))?;
-    let remote = cfg
-        .remotes
-        .iter()
-        .find(|r| r.name == name)
-        .ok_or_else(|| Fail::new(format!("配置里没有叫 {name} 的远端（[[remote]]）")))?;
-    let RemoteVia::Ssh(target) = &remote.via else {
-        return Err(Fail::new(format!(
-            "{name} 用的是 command，不知道怎么经它传文件：在远端手动装（见 README）"
-        )));
+    let Some(remote) = cfg.remotes.into_iter().find(|r| r.name == name) else {
+        return Ok(None);
     };
+    match remote.via {
+        RemoteVia::Ssh(target) => Ok(Some(target)),
+        RemoteVia::Command(_) => Err(Fail::new(format!(
+            "{name} 用的是 command，不知道怎么经它{what}：只支持 ssh 配的远端"
+        ))),
+    }
+}
 
-    let out = Command::new("ssh")
-        .args(&config::ssh_argv(target, "uname -sm")[1..])
+fn require_ssh(name: &str, what: &str) -> Result<String, Fail> {
+    ssh_target(name, what)?
+        .ok_or_else(|| Fail::new(format!("配置里没有叫 {name} 的远端（[[remote]]）")))
+}
+
+/// 跑一条 ssh（argv 来自 `config`），stdin、stdout、stderr 由调用方设。
+pub fn ssh(argv: &[String]) -> Command {
+    let mut c = Command::new(&argv[0]);
+    c.args(&argv[1..]);
+    c
+}
+
+/// `berth forward <name> <远端端口>[:<本机端口>]`：前台跑 `ssh -N -L`，Ctrl-C 结束。
+pub fn forward(name: &str, spec: &str) -> Result<(), Fail> {
+    let target = require_ssh(name, "转发端口")?;
+    let port = |s: &str| {
+        s.parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or_else(|| Fail::new(format!("端口要写成 1–65535 的数：{s}")))
+    };
+    let (remote, local) = match spec.split_once(':') {
+        Some((r, l)) => (port(r)?, port(l)?),
+        None => (port(spec)?, port(spec)?),
+    };
+    eprintln!("把 {name} 上的 localhost:{remote} 转到本机 127.0.0.1:{local}（Ctrl-C 结束）");
+    let status = ssh(&config::forward_argv(&target, remote, local, None))
+        .status()
+        .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Fail::new(format!("转发结束了（ssh {status}）")))
+    }
+}
+
+pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
+    let target = &require_ssh(name, "传文件")?;
+
+    let out = ssh(&config::ssh_argv(target, "uname -sm"))
         .stdin(Stdio::null())
         .output()
         .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
@@ -70,13 +109,15 @@ pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
     let script = INSTALL
         .replace("LOCAL_BIN", REMOTE_BIN_DIR)
         .replace('\n', "; ");
-    let mut child = Command::new("ssh")
-        .args(&config::ssh_argv(target, &config::remote_sh(&script, &[VERSION]))[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+    let mut child = ssh(&config::ssh_argv(
+        target,
+        &config::remote_sh(&script, &[VERSION]),
+    ))
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     // 另起线程写：远端先报错退出时不卡在写上。
     let writer = std::thread::spawn(move || {

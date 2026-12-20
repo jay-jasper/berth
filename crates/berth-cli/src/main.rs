@@ -4,6 +4,7 @@ mod agent;
 mod attach;
 mod cli;
 mod commands;
+mod cp;
 mod diff;
 mod feed;
 mod hook;

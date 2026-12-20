@@ -151,6 +151,19 @@ pub enum Cmd {
         #[command(subcommand)]
         action: PaneCmd,
     },
+    /// 在本机与远端之间复制文件或目录：berth cp ./a dev:~/x，berth cp dev:~/log ./
+    Cp {
+        /// 源…… 目标；远端的写成 <远端名>:<路径>（相对远端的 HOME）
+        #[arg(required = true, num_args = 2..)]
+        args: Vec<String>,
+    },
+    /// 把远端的端口转到本机：berth forward dev 3000[:8080]（前台运行，Ctrl-C 结束）
+    Forward {
+        /// 配置里 [[remote]] 的 name
+        name: String,
+        /// <远端端口>[:<本机端口>]
+        port: String,
+    },
     /// 远端机器（配置里的 [[remote]]）
     Remote {
         #[command(subcommand)]

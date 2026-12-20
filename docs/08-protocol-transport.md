@@ -284,7 +284,7 @@ ssh 用 `BatchMode=yes`、`ConnectTimeout=10`、保活与压缩；认证失败�
 
 - 自定义传输（参考 herdr `--via`，已确认）：远端条目可以指定任意命令作为传输，例如 `--via 'fly ssh console -C "berth daemon proxy --stdio"'`、WSL、沙箱的 helper；该命令的 stdin/stdout 即帧通道。
 - 认证失败的重连退避（参考 herdr）：2 分钟、5 分钟，之后每 10 分钟一次，避免触发 fail2ban；普通断线按 1、2、4…最长 60 s 的指数退避。
-- 便利功能（P4，参考 Rex，已确认）：经同一连接复制文件（`berth cp`，原子写入）、端口转发（`berth forward`，可直接指定 pane，自动找到其中程序监听的端口，[03](03-daemon.md) 第 5.4 节）。
+- 便利功能（P4，参考 Rex，已确认）：复制文件（`berth cp`，先写临时位置再改名）、端口转发（`berth forward`；远端窗口里点 pane 的端口自动转发并打开，[03](03-daemon.md) 第 5.4 节）。2026-12-20 落地时改为走 SSH 而不是 Berth 自己的连接，只支持 `ssh` 配的远端（[规格](superpowers/specs/2026-12-20-remote-cp-forward-design.md) 3.1）。
 
 ### 4.2 一个客户端连多个 daemon
 

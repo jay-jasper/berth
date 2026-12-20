@@ -6,6 +6,7 @@ pub mod ask;
 pub mod command;
 pub mod conn;
 pub mod fonts;
+pub mod forward;
 pub mod images;
 pub mod input;
 pub mod message;

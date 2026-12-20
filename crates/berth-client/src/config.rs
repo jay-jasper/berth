@@ -74,10 +74,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `berth remote install` 装到远端的目录（相对远端的 HOME）。
 pub const REMOTE_BIN_DIR: &str = ".local/share/berth/bin";
 
-/// 经 ssh 在 `target` 上跑 `remote_command`（一整条交给远端登录 shell 的命令）。
-pub fn ssh_argv(target: &str, remote_command: &str) -> Vec<String> {
+/// 连远端用的 ssh 选项（不含程序名与主机）。
+fn ssh_options() -> Vec<String> {
     [
-        "ssh",
         "-T",
         // 要输密码的连不上：窗口里没有地方输（决定 2），先配好密钥或 agent。
         "-o",
@@ -91,11 +90,48 @@ pub fn ssh_argv(target: &str, remote_command: &str) -> Vec<String> {
         // 压缩交给 SSH（决定 4）。
         "-o",
         "Compression=yes",
-        target,
-        remote_command,
     ]
     .map(str::to_string)
     .to_vec()
+}
+
+/// 经 ssh 在 `target` 上跑 `remote_command`（一整条交给远端登录 shell 的命令）。
+pub fn ssh_argv(target: &str, remote_command: &str) -> Vec<String> {
+    let mut argv = vec!["ssh".to_string()];
+    argv.extend(ssh_options());
+    argv.push(target.to_string());
+    argv.push(remote_command.to_string());
+    argv
+}
+
+/// 把远端的 `localhost:<remote>` 转到本机 `127.0.0.1:<local>`（远端复制与转发规格 3.1）。
+/// `remote_command`：None = `-N`（前台跑，Ctrl-C 结束）；Some = 远端跑它，它结束时转发跟着结束
+/// （窗口用 `cat >/dev/null`：窗口进程没了 stdin 就关，ssh 随之退出，不留孤儿）。
+pub fn forward_argv(
+    target: &str,
+    remote: u16,
+    local: u16,
+    remote_command: Option<&str>,
+) -> Vec<String> {
+    let mut argv = vec!["ssh".to_string()];
+    argv.extend(ssh_options());
+    argv.extend([
+        "-o".to_string(),
+        "ExitOnForwardFailure=yes".to_string(),
+        "-L".to_string(),
+        format!("127.0.0.1:{local}:localhost:{remote}"),
+    ]);
+    match remote_command {
+        None => {
+            argv.push("-N".to_string());
+            argv.push(target.to_string());
+        }
+        Some(cmd) => {
+            argv.push(target.to_string());
+            argv.push(cmd.to_string());
+        }
+    }
+    argv
 }
 
 /// 远端跑 `sh -c '<script>' berth <args…>`：远端登录 shell 是 fish 也能跑。

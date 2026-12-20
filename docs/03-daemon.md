@@ -217,7 +217,7 @@ pub trait ProcessReaper: Send {           // 在 berth-pty 内实现，daemon �
 
 - 触发：shell prompt 时（OSC 133）、子进程变化时，合并 200 ms 内的触发后扫描几次，不常驻轮询。
 - 结果作为 `PortsChanged` 发给客户端（[08](08-protocol-transport.md)），侧栏显示；终端里打印的 `http://localhost:…` URL 记为该端口的展示地址。
-- 远端 pane：一键经连接转发到本机（P4 的 `berth forward`）。
+- 远端 pane：点端口经 `ssh -L` 转到本机再打开（2026-12-20，`berth forward`；[规格](superpowers/specs/2026-12-20-remote-cp-forward-design.md)）。
 - `BROWSER` 环境变量指向 `berth open`：程序要打开链接时由 Berth 处理，远端的 localhost 链接先自动转发再在本机打开（参考 Rex `BROWSER=rex-open`，已确认）。
 
 ## 6. daemon IPC 概要

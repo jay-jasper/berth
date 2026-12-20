@@ -246,6 +246,22 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
         .collect()
 }
 
+/// 已经转发到本机的远端端口：端口一行注上本机端口（远端复制与转发规格 3.4）。
+pub fn mark_forwarded(
+    entries: &mut [SidebarEntry],
+    forwarded: &std::collections::HashMap<u16, u16>,
+) {
+    for e in entries {
+        if let SidebarEntry::Pane { row, .. } = e {
+            for (port, label) in &mut row.ports {
+                if let Some(local) = forwarded.get(port) {
+                    label.push_str(&format!(" → 本机 :{local}"));
+                }
+            }
+        }
+    }
+}
+
 /// 侧栏自上而下的条目（S3c）：仓库 → worktree → pane，没有仓库时就是一列 pane。
 pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
     let rows = rows(model, window);
@@ -510,6 +526,30 @@ mod tests {
             r[0].ports,
             vec![(5173, "node · 127.0.0.1:5173".to_string())]
         );
+    }
+
+    #[test]
+    fn forwarded_ports_show_their_local_port() {
+        let mut p = pane("p1aaaaaaaa", "/bin/zsh", true, None, 1);
+        p.ports = vec![
+            term_proto::msg::ListenPort {
+                port: 3000,
+                addr: "127.0.0.1".into(),
+                name: String::new(),
+            },
+            term_proto::msg::ListenPort {
+                port: 5173,
+                addr: "127.0.0.1".into(),
+                name: String::new(),
+            },
+        ];
+        let mut e = entries(&model(vec![p]), 1);
+        mark_forwarded(&mut e, &[(3000, 3001)].into_iter().collect());
+        let SidebarEntry::Pane { row, .. } = &e[0] else {
+            panic!("{e:?}");
+        };
+        assert_eq!(row.ports[0].1, "127.0.0.1:3000 → 本机 :3001");
+        assert_eq!(row.ports[1].1, "127.0.0.1:5173");
     }
 
     #[test]
