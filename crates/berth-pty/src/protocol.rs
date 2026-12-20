@@ -355,6 +355,18 @@ pub fn negotiate(min_version: u16, max_version: u16) -> Option<u16> {
 }
 
 /// 写一帧。超过 `MAX_FRAME` 的帧返回 `InvalidInput`，不会写出任何字节。
+/// 把一个 Output 帧编进 `out`（先清空），字节可以分成两段（环形缓冲的两半）。
+/// 持有进程每条连接复用同一块 `out`，发输出时不再每帧分配。
+pub fn encode_output(out: &mut Vec<u8>, offset: u64, parts: [&[u8]; 2]) {
+    let n = parts[0].len() + parts[1].len();
+    out.clear();
+    out.extend_from_slice(&u32::try_from(9 + n).unwrap_or(u32::MAX).to_le_bytes());
+    out.push(kind::OUTPUT);
+    out.extend_from_slice(&offset.to_le_bytes());
+    out.extend_from_slice(parts[0]);
+    out.extend_from_slice(parts[1]);
+}
+
 pub fn write_frame(w: &mut impl Write, f: &Frame) -> io::Result<()> {
     let bytes = f.encode();
     if bytes.len() - 4 > MAX_FRAME as usize {
@@ -381,4 +393,20 @@ pub fn read_frame(r: &mut impl Read) -> Result<Frame, ProtocolError> {
     let mut buf = vec![0u8; len as usize];
     r.read_exact(&mut buf)?;
     Frame::decode(buf[0], &buf[1..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_output_matches_frame_encode() {
+        let mut out = vec![9; 3];
+        encode_output(&mut out, 42, [b"ab", b"cde"]);
+        let frame = Frame::Output {
+            offset: 42,
+            bytes: b"abcde".to_vec(),
+        };
+        assert_eq!(out, frame.encode());
+    }
 }

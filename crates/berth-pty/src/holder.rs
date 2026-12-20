@@ -13,8 +13,8 @@
 //! 同一时间只有一个客户端：新客户端完成握手就取代旧客户端，旧客户端收到 `Detached`。
 
 use crate::protocol::{
-    Frame, MAX_CHUNK, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, ProtocolError, error_code, negotiate,
-    read_frame, write_frame,
+    Frame, MAX_CHUNK, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION, ProtocolError, encode_output,
+    error_code, negotiate, read_frame, write_frame,
 };
 use crate::pty::Pty;
 use crate::socket::to_name;
@@ -137,11 +137,16 @@ impl Ring {
         self.end += bytes.len() as u64;
     }
 
-    /// 从绝对偏移 `offset`（必须在 `start..=end` 内）起最多 `max` 个字节。
-    fn read(&self, offset: u64, max: usize) -> Vec<u8> {
+    /// 从绝对偏移 `offset`（必须在 `start..=end` 内）起最多 `max` 个字节，按缓冲的两半分成两段。
+    fn slices(&self, offset: u64, max: usize) -> [&[u8]; 2] {
         let from = (offset - self.start()) as usize;
         let to = self.buf.len().min(from + max);
-        self.buf.range(from..to).copied().collect()
+        let (a, b) = self.buf.as_slices();
+        let (lo, hi) = (from.saturating_sub(a.len()), to.saturating_sub(a.len()));
+        [
+            &a[from.min(a.len())..to.min(a.len())],
+            &b[lo.min(b.len())..hi.min(b.len())],
+        ]
     }
 }
 
@@ -390,7 +395,8 @@ pub fn start(spec: &SpawnSpec, socket: &str, options: HolderOptions) -> io::Resu
     };
     let state = State {
         ring: Ring {
-            buf: VecDeque::new(),
+            // 一次要足：逐步翻倍会在分配器里留下一串用过的空块；没写到的页不占内存。
+            buf: VecDeque::with_capacity(options.ring_bytes),
             cap: options.ring_bytes,
             end: 0,
         },
@@ -730,7 +736,8 @@ fn serve_connection(shared: &Arc<Shared>, stream: Stream) {
 }
 
 enum Next {
-    Output(u64, Vec<u8>),
+    /// 已编进连接缓冲的 Output 帧，以及发完之后的偏移。
+    Output(u64),
     Exited(i32),
     Farewell,
 }
@@ -743,6 +750,7 @@ fn serve_output(shared: &Shared, conn: &Conn) {
 }
 
 fn send_until_done(shared: &Shared, conn: &Conn) {
+    let mut frame = Vec::new();
     loop {
         let next = {
             let mut st = shared.lock();
@@ -753,7 +761,9 @@ fn send_until_done(shared: &Shared, conn: &Conn) {
                 // 落后到缓冲之外时从最早的字节继续；客户端从偏移的跳变看出缺口。
                 let from = client.sent.max(st.ring.start());
                 if from < st.ring.end {
-                    break Next::Output(from, st.ring.read(from, MAX_CHUNK));
+                    let parts = st.ring.slices(from, MAX_CHUNK);
+                    encode_output(&mut frame, from, parts);
+                    break Next::Output(from + (parts[0].len() + parts[1].len()) as u64);
                 }
                 // 读线程手里还有没放进缓冲的字节时先不发 Exited。
                 if let Some(code) = st.exited.filter(|_| st.backlog == 0) {
@@ -766,9 +776,8 @@ fn send_until_done(shared: &Shared, conn: &Conn) {
             }
         };
         match next {
-            Next::Output(offset, bytes) => {
-                let end = offset + bytes.len() as u64;
-                if write_frame(&mut &conn.stream, &Frame::Output { offset, bytes }).is_err() {
+            Next::Output(end) => {
+                if (&conn.stream).write_all(&frame).is_err() {
                     shared.detach(conn, None);
                     return;
                 }
@@ -800,6 +809,34 @@ fn send_until_done(shared: &Shared, conn: &Conn) {
                 }
                 return;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_slices_follow_offsets_across_the_wrap() {
+        let mut ring = Ring {
+            buf: VecDeque::with_capacity(8),
+            cap: 8,
+            end: 0,
+        };
+        for chunk in [&b"abcdef"[..], b"ghij", b"kl"] {
+            ring.push(chunk);
+        }
+        // 只留最近 8 字节：偏移 4..12 = "efghijkl"。
+        assert_eq!((ring.start(), ring.end), (4, 12));
+        for (from, max) in [(4, 8), (5, 3), (7, 100), (12, 4), (10, 1)] {
+            let want = &b"efghijkl"[(from - 4) as usize..];
+            let want = &want[..want.len().min(max)];
+            assert_eq!(
+                ring.slices(from, max).concat(),
+                want,
+                "from {from} max {max}"
+            );
         }
     }
 }
