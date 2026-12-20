@@ -103,4 +103,7 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
   - `MACOS_NOTARY_KEY`：App Store Connect →「用户和访问」→「集成」里建的 API key（.p8），base64 编码；
     `MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`：同一页上的 Key ID 与 Issuer ID。
   - 签名用 hardened runtime，不需要额外的 entitlements。第一次带证书跑多半要调几处（验收清单第 77 项）。
+- **试跑（2026-12-20）**：版本 0.1.0 跑通，两个包都产出，Linux 包在 runner 上自检通过；草稿建好后已删掉，没有留 tag。
+  第一次试跑在建草稿时报过一次 `HTTP 403: Resource not accessible by integration`（token 确实有 `contents: write`），
+  原样再跑就过了，原因没查明；那次触发后 main 上又推了提交，可能有关。再遇到就重跑 `publish`。
 - **还没有**：Intel Mac、Windows 安装包、Linux 桌面安装包、aarch64 的远端包、图标、自动更新。
