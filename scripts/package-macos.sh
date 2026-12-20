@@ -55,10 +55,10 @@ fi
 if [ -n "$notary_key" ]; then
   result=$(xcrun notarytool submit "$dmg" --key "$notary_key" \
     --key-id "${BERTH_NOTARY_KEY_ID:?}" --issuer "${BERTH_NOTARY_ISSUER:?}" \
-    --wait --output-format json)
+    --wait --output-format json) || true
   echo "$result"
   # notarytool 在公证被拒（Invalid）时也可能返回 0：按结果里的状态判断。
-  case $result in
+  case $(printf '%s' "$result" | tr -d ' \n') in
     *'"status":"Accepted"'*) ;;
     *)
       echo "package-macos.sh: 公证没有通过（用 notarytool log <id> 看原因）" >&2

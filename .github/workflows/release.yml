@@ -36,15 +36,10 @@ jobs:
             echo "输入的版本 $VERSION 与 Cargo.toml 的 $want 不一致：先提交改版本号"
             exit 1
           fi
-      - name: No such tag or release yet
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: No such tag yet
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
             echo "tag v$VERSION 已经存在"; exit 1
-          fi
-          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v$VERSION 已经存在（可能是草稿）"; exit 1
           fi
       - name: Shell scripts
         run: shellcheck scripts/*.sh
@@ -158,6 +153,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 草稿只有有写权限的才看得见，所以在这个 job 里查。
+          if gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION 已经存在（可能是草稿）：先删掉或换版本号"; exit 1
+          fi
           gh release create "v$VERSION" dist/* --draft \
             -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Berth $VERSION" \

@@ -51,12 +51,19 @@ impl Text {
         }
     }
 
-    /// 一段 UTF-16 范围里的文字（越界的部分截掉，切在代理对中间的那半个丢掉）。
+    /// 一段 UTF-16 范围里的文字（越界的部分截掉；两头切在代理对中间时，那半个字不要）。
     pub fn slice(&self, start: usize, len: usize) -> String {
         let units: Vec<u16> = self.value.encode_utf16().collect();
-        let start = start.min(units.len());
-        let end = start.saturating_add(len).min(units.len());
-        String::from_utf16_lossy(&units[start..end]).replace('\u{fffd}', "")
+        let low = |i: usize| units.get(i).is_some_and(|u| (0xDC00..0xE000).contains(u));
+        let mut start = start.min(units.len());
+        let mut end = start.saturating_add(len).min(units.len());
+        if low(start) {
+            start += 1;
+        }
+        if end > start && low(end) {
+            end -= 1;
+        }
+        String::from_utf16_lossy(&units[start..end.max(start)])
     }
 }
 
@@ -102,5 +109,7 @@ mod tests {
         assert_eq!(t.range_for_line(0), Some((0, 5)));
         assert_eq!(t.slice(1, 2), "😀");
         assert_eq!(t.slice(1, 1), "");
+        assert_eq!(t.slice(2, 2), "b");
+        assert_eq!(text(&["\u{fffd}"]).slice(0, 1), "\u{fffd}");
     }
 }

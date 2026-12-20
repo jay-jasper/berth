@@ -18,9 +18,9 @@ cleanup() {
   "$bin/berth" daemon stop >/dev/null 2>&1 || true
   rm -rf "$work"
 }
-tar -xzf "$tarball" -C "$work"
 bin="$work/berth-$version-x86_64-linux"
 trap cleanup EXIT
+tar -xzf "$tarball" -C "$work"
 
 for exe in berth berthd berth-pty; do
   [ -x "$bin/$exe" ] || { echo "缺 $exe" >&2; exit 1; }

@@ -10,6 +10,8 @@ pub const EVERY: Duration = Duration::from_millis(500);
 /// 上一帧看到的画面。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
+    /// 哪个 pane：换了 pane 不算新输出。
+    pub pane: Option<String>,
     pub rows: Vec<String>,
     /// 光标在哪一行。
     pub cursor: Option<usize>,
@@ -21,7 +23,7 @@ pub struct Seen {
 /// 移过之后旧画面留下的非空行对不上，就是整屏重画（vim、htop），不播报。
 pub fn new_lines(prev: &Seen, now: &Seen) -> Vec<String> {
     let n = now.rows.len();
-    if prev.rows.len() != n {
+    if prev.pane != now.pane || prev.rows.len() != n {
         return Vec::new();
     }
     let shift = match (prev.history, now.history) {
@@ -83,6 +85,7 @@ mod tests {
 
     fn seen(rows: &[&str], cursor: usize, end: u64) -> Seen {
         Seen {
+            pane: Some("p".into()),
             rows: rows.iter().map(|s| s.to_string()).collect(),
             cursor: Some(cursor),
             history: Some((1, end)),
@@ -116,6 +119,7 @@ mod tests {
         prev.rows[..29].iter_mut().for_each(String::clear);
         let rows: Vec<String> = (10..40).map(|i| i.to_string()).collect();
         let now = Seen {
+            pane: Some("p".into()),
             rows: rows.clone(),
             cursor: None,
             history: Some((1, 40)),
@@ -136,6 +140,12 @@ mod tests {
         };
         assert!(new_lines(&seen(&["", "", ""], 0, 5), &other).is_empty());
         assert!(new_lines(&seen(&["", ""], 0, 5), &seen(&["", "x", ""], 0, 5)).is_empty());
+        // 同一个窗口换了 pane。
+        let busy = Seen {
+            pane: Some("q".into()),
+            ..seen(&["a", "b", ""], 2, 50)
+        };
+        assert!(new_lines(&seen(&["", "", ""], 0, 5), &busy).is_empty());
     }
 
     #[test]

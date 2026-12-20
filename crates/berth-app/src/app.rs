@@ -353,7 +353,10 @@ impl App {
                 return;
             };
             c.a11y_timer = false;
-            let Some(lines) = c.announcer.take(Instant::now()) else {
+            let now = Instant::now();
+            let Some(lines) = c.announcer.take(now) else {
+                // 中间有一帧先播过了、又攒了新的：接着排。
+                schedule_flush(w, c, now);
                 return;
             };
             AccessibleSnapshot {
@@ -1947,15 +1950,18 @@ pub fn terminal_size(size_px: (u32, u32), grid: (u16, u16)) -> Option<(u16, u16)
     (size_px.0 > 0 && size_px.1 > 0).then_some(grid)
 }
 
-/// 把这一帧交给读屏：画面变了、或者有到时候的新输出才交。`history`：跟着底部的主屏（或备用屏）
-/// 才有，这时挑新输出；翻看历史时只更新画面。
+/// 跟着底部时：(pane, 历史的 epoch 与 end)。
+type Follow = (Option<String>, Option<(u64, u64)>);
+
+/// 把这一帧交给读屏：画面变了、或者有到时候的新输出才交。`follow`：(pane, 历史的 epoch 与 end)，
+/// 跟着底部时才有，这时挑新输出；翻看历史时只更新画面。
 fn accessible(
     w: WindowId,
     c: &mut CanvasState,
     grid: &RenderGrid,
     cursor: Option<(u16, u16)>,
     selected: &[[u16; 3]],
-    history: Option<Option<(u64, u64)>>,
+    follow: Option<Follow>,
 ) {
     let rows: Vec<String> = (0..grid.rows).map(|y| line_text(grid, y)).collect();
     let selection = selected
@@ -1987,9 +1993,10 @@ fn accessible(
         selection,
         new_output: Vec::new(),
     };
-    match history {
-        Some(history) => {
+    match follow {
+        Some((pane, history)) => {
             let seen = crate::a11y::Seen {
+                pane,
                 rows: snap.rows.clone(),
                 cursor: cursor.map(|(_, y)| usize::from(y)),
                 history,
@@ -2016,6 +2023,11 @@ fn accessible(
             });
         }));
     }
+    schedule_flush(w, c, now);
+}
+
+/// 有攒着、还没到时候的新输出：排一次补播（同时只有一条）。
+fn schedule_flush(w: WindowId, c: &mut CanvasState, now: Instant) {
     if let Some(after) = c.announcer.wait(now)
         && !std::mem::replace(&mut c.a11y_timer, true)
     {
@@ -2231,8 +2243,13 @@ fn draw_app(
         } else {
             Vec::new()
         };
+        let pane = model.selected(w).map(str::to_owned);
         drop(model);
-        accessible(w, c, &grid, cursor, &selected, following.then_some(history));
+        let follow = following.then_some((pane, history));
+        accessible(w, c, &grid, cursor, &selected, follow);
+    } else {
+        // 没有焦点时不看画面：回来时从头对齐，不把这期间的输出当新的播。
+        c.a11y_seen = None;
     }
     let link = app
         .model
