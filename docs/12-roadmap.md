@@ -90,3 +90,17 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
 | P1 结束 | 自用反馈：状态环、回合 diff、批注回传是否真的有用，决定 P2/P3 的优先级；内存基线实测，定下整体内存的相对目标；`berth-ui-model` 视图层代码量，修订换外壳成本 |
 | P2 结束 | 回放语料与 esctest2 通过率是否达标；决定 P3 范围是否收缩 |
 | P3 结束 | 三平台日用两周后发布第一个内部版本；按各平台成熟度决定对外发布顺序（[13](13-risks.md) Q3） |
+
+## 5. 发布（S6f 落地，2026-12-20）
+
+- **流程**：`gh workflow run release --ref main -f version=<版本>`。版本必须等于根 `Cargo.toml` 的
+  `workspace.package.version`（改版本号走普通提交），tag 或 Release 已存在时失败。产出 `Berth-<版本>-arm64.dmg`、
+  `berth-<版本>-x86_64-linux.tar.gz`（musl 静态链接，只有 `berth`、`berthd`、`berth-pty`，CI 里解开后真跑一遍）与
+  `SHA256SUMS`，挂在**草稿** Release 上；负责人看过后在 GitHub 上点发布，这时才建 tag。
+- **签名与公证**：仓库 Secrets 里有下面这些时自动做，没有就出 ad-hoc 签名的包，日志里写明「未签名」：
+  - `MACOS_CERT_P12`：Developer ID Application 证书连私钥导出的 .p12，base64 编码；`MACOS_CERT_PASSWORD`：导出时设的密码；
+    `MACOS_SIGN_IDENTITY`：身份名，形如 `Developer ID Application: 名字 (TEAMID)`。
+  - `MACOS_NOTARY_KEY`：App Store Connect →「用户和访问」→「集成」里建的 API key（.p8），base64 编码；
+    `MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`：同一页上的 Key ID 与 Issuer ID。
+  - 签名用 hardened runtime，不需要额外的 entitlements。第一次带证书跑多半要调几处（验收清单第 77 项）。
+- **还没有**：Intel Mac、Windows 安装包、Linux 桌面安装包、aarch64 的远端包、图标、自动更新。

@@ -63,6 +63,15 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 
 调研日期为 2026-12-06（迪拜时间）。nsh 建仓于 2026-10-14、API 每周在变，涉及 nsh 的结论都以当时的 main 分支为准，实施前要重新核对。
 
-## 目前没有的东西
+## 安装
 
-没有代码、没有 Cargo workspace、没有 LICENSE。许可证由项目负责人另行决定。
+发布包在 GitHub Releases（由 `release` 流程生成，见 docs/12 第 5 节）。现在只有 Apple 芯片的 macOS 版与 Linux 远端用的命令行包。
+
+- **macOS**：打开 `Berth-<版本>-arm64.dmg`，把 Berth 拖进「应用程序」。包没有签名时，第一次打开会被系统拦下：到
+  「系统设置 → 隐私与安全性」，在底部点「仍要打开」（macOS 15 起右键「打开」已经不够）。
+- **命令行 `berth`**：在应用里，不在 PATH 上。要在终端里用：
+  `ln -s /Applications/Berth.app/Contents/MacOS/berth ~/.local/bin/berth`（`~/.local/bin` 要在 PATH 里）。
+- **远端 Linux 机器**（配合配置文件里的 `[[remote]]`）：解开 `berth-<版本>-x86_64-linux.tar.gz`，把 `berth`、`berthd`、
+  `berth-pty` 三个文件放进同一个在 PATH 上的目录，例如 `~/.local/bin`。静态链接，不挑发行版；远端和本机要同一个主版本。
+
+没有 LICENSE：许可证由项目负责人另行决定。
