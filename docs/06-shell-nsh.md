@@ -245,7 +245,12 @@ undo_close_secs = 60    # 界面上关掉的 pane 留多少秒可以恢复（0�
 [naming]
 summarize = false       # Claude Code 一轮结束时让它给 pane 起名（每轮多一次模型调用，提问会再发给模型一次）
 command = ["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", ""]  # 总结用的命令，提问从 stdin 给
+
+[notify]
+command = []            # 该提醒人时跑的命令，内容是 stdin 上的一行 JSON；空 = 不用
+events = ["blocked", "error", "done"]  # 另有 "message"（berth notify 发的）
+delay_secs = 10         # 等这么久，期间看过了就不跑（0–3600）
 ```
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
-`image_files`、`[shell]`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane；`[naming]` 在下一次新建 pane（daemon 那时重读配置）或 daemon 重启后对所有 pane 生效。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。
+`image_files`、`[shell]`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane；`[notify]` 立刻；`[naming]` 在下一次新建 pane 或收件箱有新条目（daemon 那时重读配置）或 daemon 重启后对所有 pane 生效。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。

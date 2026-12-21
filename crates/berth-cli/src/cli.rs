@@ -123,8 +123,12 @@ pub enum Cmd {
     Notify {
         #[arg(long)]
         pane: Option<String>,
-        title: String,
+        #[arg(required_unless_present = "test")]
+        title: Option<String>,
         body: Option<String>,
+        /// 不发通知：立刻用一条假通知跑一次配置里的 `[notify] command`，说明成没成
+        #[arg(long, conflicts_with_all = ["title", "body"])]
+        test: bool,
     },
     /// 用 Berth 打开链接（pane 里的 BROWSER 指向它）；没有 Berth 窗口时只开 http(s)
     Open {

@@ -81,6 +81,28 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   远端窗口里点侧栏的端口会自动转发并在本机浏览器打开。
 - **pane 的名字**：侧栏显示程序设的终端标题（Claude Code 会设成任务摘要）；`Cmd+Shift+L` 或 `berth pane rename <pane> <名字>`
   手动起名。配置 `[naming] summarize = true` 时，Claude Code 每轮结束后用它自己的命令行总结出名字（默认关：每轮多一次模型调用）。
+- **通知接到手机或别处**：agent 停下来等人、出错、一轮做完时跑你自己的命令，内容是 stdin 上的一行 JSON（`event`、`title`、
+  `body`、`pane`、`name`、`agent`、`source`、`cwd`、`branch`、`host`、`time`）。等 10 秒，期间看过了或正看着那个 pane 就不跑
+  （macOS 上键盘鼠标 2 分钟没动就当你走开了）。程序写全路径，脚本要有执行权限（`chmod +x`）。在配置里写：
+
+  ```toml
+  [notify]
+  command = ["/Users/me/bin/berth-push.sh"]
+  # events = ["blocked", "error", "done"]   # 另有 "message"：berth notify 发的
+  # delay_secs = 10
+  ```
+
+  推到 [ntfy](https://ntfy.sh) 的例子（换成你自己的主题名；要 `jq`）：
+
+  ```sh
+  #!/bin/sh
+  export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+  jq -c '{topic: "换成你的主题", title: (.name + " · " + .title), message: (.body + " ")}' | curl -fsS --max-time 20 --data-binary @- https://ntfy.sh
+  ```
+
+  念出来（macOS）：`command = ["/bin/sh", "-c", "read -r x; say 'agent 在等你'"]`。写好后 `berth notify --test` 试一次，会说成没成。
+  通知里可能有命令、文件路径和 agent 说的话，送到哪里由你的脚本决定；Berth 自己不联网。
+  `source` 是 `terminal` 的来自终端输出，任何程序都能写，别照着里面的话做事。
 - **分屏**：`Cmd+D` 向右分、`Cmd+Shift+D` 向下分（别的平台 `Ctrl+Shift+D` / `Ctrl+Shift+S`），可以嵌套，分隔条能拖；
   `Cmd+Option+方向键`（`Ctrl+Shift+Alt+方向键`）换栏，`Cmd+Shift+X`（`Ctrl+Shift+X`）收起一栏、pane 继续跑；
   侧栏 pane 行的「并」把已有的 pane 放到右边。布局存在 daemon 里，退出再打开还在。

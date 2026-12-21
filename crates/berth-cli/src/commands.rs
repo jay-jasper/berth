@@ -10,7 +10,7 @@ use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, Notify,
-    PaneStatus, Reason, SetTitle, StatusSource, UndoClose, pane_input,
+    NotifyTest, PaneStatus, Reason, SetTitle, StatusSource, UndoClose, pane_input,
 };
 
 use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, RemoteCmd, SkillCmd};
@@ -505,14 +505,24 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         Cmd::Agent { action } => crate::agent::run(action, paths),
         Cmd::Open { urls } => crate::open::run(urls, paths),
         Cmd::Review { action } => crate::review::run(action, paths),
-        Cmd::Notify { pane, title, body } => {
+        Cmd::Notify {
+            pane,
+            title,
+            body,
+            test,
+        } => {
             let pane = pane
                 .or_else(|| std::env::var("BERTH_PANE_ID").ok())
                 .unwrap_or_default();
             let mut c = connect(paths)?;
+            if test {
+                reply(c.command(Command::NotifyTest(NotifyTest { pane }))?)?;
+                println!("命令跑完了，退出码 0");
+                return Ok(());
+            }
             reply(c.command(Command::Notify(Notify {
                 pane,
-                title,
+                title: title.unwrap_or_default(),
                 body: body.unwrap_or_default(),
             }))?)?;
             Ok(())

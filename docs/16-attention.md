@@ -113,7 +113,8 @@ flowchart LR
 
 - 来源标注（`Origin`）贯穿到 UI：来自终端输出或远端的通知显示「来自终端输出」或主机名，防止伪造「请输入密码」一类的诱导（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）。
 - 规则（设计默认值）：`blocked` 与 Feed 请求 → 收件箱 + 系统通知 + 声音；`error` → 收件箱 + 系统通知；`done` → 收件箱（应用在后台时加系统通知）；普通 OSC 通知 → 收件箱。聚焦的 pane 不弹系统通知；可按 pane 静音。
-- 用户命令钩子：配置一个外部命令，stdin 收到 JSON 信封（通知、来源、pane、agent、拟执行的效果），可以输出修改后的效果（参考 cmux notification hooks，[ADR-0016](decisions/ADR-0016-extension-model.md)）。P3。
+- 用户命令钩子（参考 cmux notification hooks，[ADR-0016](decisions/ADR-0016-extension-model.md)）：**2026-12-21 做了**，配置 `[notify] command`，stdin 收到一行 JSON；
+  看过了就不跑（人走开了不算在看：macOS 上键盘鼠标 2 分钟没动），输出不改变 Berth 的行为（[规格](superpowers/specs/2026-12-21-notify-command-design.md)）。
 
 ## 5. 自动命名（P4，默认关闭）
 

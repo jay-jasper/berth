@@ -98,6 +98,9 @@ const SIDES: [(KeyCode, ShortcutId, Side); 4] = [
 ];
 /// 沿分的方向不到这么长（点）的一栏不再分：每栏至少 100 点（nsh 的下限），加上分隔条。
 const MIN_SPLIT_PT: f64 = 202.0;
+/// 键盘鼠标这么久没动就当人走开了。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 /// 布局停下来多久没变才存。
 const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
@@ -267,6 +270,8 @@ pub struct App {
     smoke_review_seen: Cell<bool>,
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
+    /// 人走开了（`check_presence`）。
+    away: Cell<bool>,
     gpu: Rc<GpuContext>,
     /// 等用户确认的事（粘贴、剪贴板、链接），每一栏一件。
     asks: RefCell<HashMap<WindowId, Ask>>,
@@ -1726,10 +1731,27 @@ impl App {
     /// 键盘输入来自窗口 `w`：它就是当前窗口（点标题栏、Cmd+` 切换窗口时画布收不到
     /// 焦点通知，只能靠输入判断）。
     fn touch(self: &Rc<App>, w: WindowId) {
-        if self.current.get() != w {
+        // 走开过：一动键盘就算回来了，不等下一次查看。
+        if self.current.get() != w || self.away.replace(false) {
             self.activate(w);
             self.apply(Event::WindowFocused(w));
         }
+    }
+
+    /// 每隔几秒看一次人在不在。走开了，窗口还停在那个 pane 上也不算「正在看」：
+    /// 它的新条目不会自动标为已读，该提醒的照常提醒（通知接外部命令规格 3.2）。
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn check_presence(self: &Rc<App>, idle: std::time::Duration) {
+        let w = self.current.get();
+        let focused = self.canvases.borrow().get(&w).is_some_and(|c| c.focused);
+        let away = idle >= AWAY_AFTER;
+        if self.away.replace(away) == away || !focused {
+            return;
+        }
+        self.apply(match away {
+            true => Event::WindowBlurred(w),
+            false => Event::WindowFocused(w),
+        });
     }
 
     /// 栏所在的系统窗口。已经是系统窗口的编号时原样返回（它的第一栏可能已经收起）。
@@ -2330,6 +2352,7 @@ impl InputHandler for CanvasInput {
             }
             if focused {
                 a.refresh_settings();
+                a.away.set(false);
                 a.activate(w);
                 a.apply(Event::WindowFocused(w));
             } else {
@@ -2930,6 +2953,7 @@ pub fn setup(shell: &NshShellHost) {
         wtui: RefCell::new(HashMap::new()),
         smoke_tree_seen: Cell::new(false),
         current: Cell::new(MAIN),
+        away: Cell::new(false),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
@@ -3060,6 +3084,15 @@ pub fn setup(shell: &NshShellHost) {
 
     app.open_canvas(MAIN, shell.main_window());
     app.connect();
+    // 别的平台还没有接：窗口有焦点就算在看。
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let idle = berth_host_macos::idle();
+            post_ui(Box::new(move || with_app(|a| a.check_presence(idle))));
+        }
+    });
 }
 
 /// 转发只监听 127.0.0.1：打开时也写 127.0.0.1，`localhost` 可能先解析到 ::1 上本机自己的服务。

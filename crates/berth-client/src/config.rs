@@ -45,7 +45,16 @@ pub struct Config {
     pub naming_summarize: bool,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
+    /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
+    pub notify_command: Vec<String>,
+    /// 哪几种事：`NOTIFY_EVENTS` 里的。
+    pub notify_events: Vec<String>,
+    /// 等这么多秒，期间看过了就不跑。
+    pub notify_delay_secs: u32,
 }
+
+/// `[notify] events` 能写的；缺省是前三个。
+pub const NOTIFY_EVENTS: [&str; 4] = ["blocked", "error", "done", "message"];
 
 /// `[naming] command` 的缺省值。
 pub const DEFAULT_NAMING_COMMAND: [&str; 7] = [
@@ -242,6 +251,9 @@ impl Default for Config {
             remotes: Vec::new(),
             naming_summarize: false,
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
+            notify_command: Vec::new(),
+            notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
+            notify_delay_secs: 10,
         }
     }
 }
@@ -437,16 +449,35 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
         "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
         "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
         "naming.command" => {
-            let argv: Option<Vec<String>> = v
-                .as_array()
-                .and_then(|a| a.iter().map(|s| Some(s.as_str()?.to_string())).collect());
-            c.naming_command = argv
+            c.naming_command = strings(v)
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
                 .ok_or("要写成一串字符串，第一个是程序")?;
+        }
+        "notify.command" => {
+            c.notify_command = strings(v)
+                .filter(|a| a.first().is_none_or(|p| !p.is_empty()))
+                .ok_or("要写成一串字符串，第一个是程序；空的 [] = 不用")?;
+        }
+        "notify.events" => {
+            c.notify_events = strings(v)
+                .filter(|l| l.iter().all(|e| NOTIFY_EVENTS.contains(&e.as_str())))
+                .ok_or("只能写 \"blocked\"、\"error\"、\"done\"、\"message\"")?;
+        }
+        "notify.delay_secs" => {
+            c.notify_delay_secs = v
+                .as_integer()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n <= 3600)
+                .ok_or("要 0 到 3600 的整数")?;
         }
         _ => return Err(""),
     }
     Ok(())
+}
+
+fn strings(v: &toml::Value) -> Option<Vec<String>> {
+    let list = v.as_array()?.iter();
+    list.map(|s| Some(s.as_str()?.to_string())).collect()
 }
 
 /// `"#rrggbb"` 或者整数 `0xRRGGBB`。
@@ -493,6 +524,10 @@ mod tests {
             [naming]
             summarize = true
             command = ["my-agent", "-q"]
+            [notify]
+            command = ["/bin/push", "-x"]
+            events = ["message"]
+            delay_secs = 0
             "##,
         );
         let c = c.unwrap();
@@ -517,6 +552,9 @@ mod tests {
                 remotes: Vec::new(),
                 naming_summarize: true,
                 naming_command: vec!["my-agent".into(), "-q".into()],
+                notify_command: vec!["/bin/push".into(), "-x".into()],
+                notify_events: vec!["message".into()],
+                notify_delay_secs: 0,
             }
         );
         assert_eq!(parse("").0, Some(Config::default()));
@@ -524,6 +562,16 @@ mod tests {
             parse("[font]\nfamily = 'One'").0.unwrap().font_family,
             ["One"]
         );
+    }
+
+    #[test]
+    fn bad_notify_settings_keep_the_defaults() {
+        let (c, w) =
+            parse("[notify]\ncommand = 'push'\nevents = ['blocked', 'feed']\ndelay_secs = 9999\n");
+        assert_eq!(c, Some(Config::default()));
+        assert_eq!(w.len(), 3, "{w:?}");
+        let (c, w) = parse("[notify]\ncommand = []\n");
+        assert_eq!((c, w.len()), (Some(Config::default()), 0));
     }
 
     #[test]

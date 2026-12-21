@@ -23,16 +23,16 @@ pub(crate) fn summarize(command: &[String], prompt: &str) -> Option<String> {
         // 不是哪个 pane 里的 agent：Berth 的 hook 不认它。
         .env_remove("BERTH_PANE_ID");
     let input = format!("{INSTRUCTION}{prompt}\n").into_bytes();
-    let Some((ok, out, err)) = crate::prs::run_captured(cmd, Some(input), TIMEOUT) else {
+    let Ok((status, out, err)) = crate::prs::run_captured(cmd, Some(input), TIMEOUT) else {
         log::info!("naming: {program} did not finish");
         return None;
     };
-    if !ok {
+    if !status.success() {
         let err = String::from_utf8_lossy(&err);
         log::info!("naming: {program} failed: {}", err.trim());
         return None;
     }
-    tidy(&String::from_utf8_lossy(&out))
+    tidy(&String::from_utf8_lossy(&out?))
 }
 
 /// 输出的第一行非空文字：去掉控制字符与改书写方向的字符、两头的引号与 Markdown 记号、句末标点，最多 40 个字。

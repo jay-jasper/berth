@@ -115,6 +115,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         listing: 0,
         extras: Default::default(),
         auto_resume: Default::default(),
+        notify: Default::default(),
         port_scan: Default::default(),
         prs: Default::default(),
         warnings: crate::procs::linger_warning().into_iter().collect(),

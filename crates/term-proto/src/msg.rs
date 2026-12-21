@@ -285,7 +285,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -330,6 +330,8 @@ pub mod command_envelope {
         RespawnPane(super::RespawnPane),
         #[prost(message, tag = "24")]
         SaveLayout(super::SaveLayout),
+        #[prost(message, tag = "25")]
+        NotifyTest(super::NotifyTest),
     }
 }
 
@@ -2004,6 +2006,14 @@ pub struct Notify {
     pub title: String,
     #[prost(string, tag = "3")]
     pub body: String,
+}
+
+/// `berth notify --test`：不进收件箱，立刻用一条假通知跑一次 `[notify] command`，跑完才回复
+/// （失败时 `Rejected` 带原因）。单独一个命令：旧 daemon 会说不认识，不会当成普通通知收下。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct NotifyTest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]

@@ -1537,6 +1537,12 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             })),
         ),
         (
+            "Command.NotifyTest",
+            command(command_envelope::Command::NotifyTest(NotifyTest {
+                pane: s("p1"),
+            })),
+        ),
+        (
             "Snapshot.attention",
             Frame::Snapshot(Snapshot {
                 layouts: vec![],

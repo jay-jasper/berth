@@ -11,6 +11,7 @@ pub mod inbox;
 mod layouts;
 pub mod lock;
 mod naming;
+mod notifycmd;
 pub mod pane;
 pub mod ports;
 pub mod procs;

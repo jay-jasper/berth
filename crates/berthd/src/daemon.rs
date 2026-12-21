@@ -434,6 +434,8 @@ pub(crate) struct Daemon {
     pub(crate) extras: HashMap<String, crate::store::Extra>,
     /// 用户选了「以后自动恢复」的 agent。
     pub(crate) auto_resume: std::collections::BTreeSet<String>,
+    /// 通知接外部命令：在等的、在跑的。
+    pub(crate) notify: crate::notifycmd::NotifyCmd,
     pub(crate) port_scan: PortScan,
     pub(crate) prs: crate::prs::PrPoll,
     /// 握手时告诉每个客户端的事（S6e：没开 linger）。
@@ -1298,7 +1300,7 @@ impl Daemon {
     }
 
     /// 用户正看着这个 pane：某个窗口报告的焦点是它，或它正被 attach。
-    fn watched(&self, pane: &str) -> bool {
+    pub(crate) fn watched(&self, pane: &str) -> bool {
         self.focus.values().any(|p| p == pane)
             || self.panes.get(pane).is_some_and(|rt| rt.attach.is_some())
     }
@@ -1364,6 +1366,10 @@ impl Daemon {
     fn inbox_push(&mut self, item: crate::inbox::NewItem) {
         let changes = self.inbox.push(item, Instant::now(), now_unix_ms());
         // `push` 产生的 Upsert 只有新建的那一条：按规则决定要不要通知（规格 5.7）。
+        let added = changes.iter().find_map(|c| match c {
+            crate::inbox::Change::Upsert(it) => Some(it.clone()),
+            crate::inbox::Change::Remove(_) => None,
+        });
         let notices: Vec<NotifyEvent> = changes
             .iter()
             .filter_map(|c| match c {
@@ -1376,10 +1382,29 @@ impl Daemon {
             let change = self.state.notify(n);
             self.commit(Some(change));
         }
+        if let Some(it) = added {
+            self.notify_later(&it);
+        }
+    }
+
+    pub(crate) fn reply_test(&self, conn: u64, cmd_id: u64, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.ack(conn, cmd_id, String::new()),
+            Err(e) => {
+                let f = rejected(cmd_id, Reason::Internal, e, self.state.epoch());
+                self.send(conn, f);
+            }
+        }
     }
 
     /// pane 的命令名（`app` 为空时收件箱标题用）。
-    fn command_name(&self, id: &str) -> String {
+    /// pane 里的 agent 叫什么；没有为空。
+    pub(crate) fn agent_name(&self, id: &str) -> String {
+        let rt = self.panes.get(id);
+        rt.map(|rt| rt.agent.name().to_string()).unwrap_or_default()
+    }
+
+    pub(crate) fn command_name(&self, id: &str) -> String {
         self.state
             .pane(id)
             .and_then(|r| r.argv.first())
@@ -2110,6 +2135,12 @@ impl Daemon {
             self.ack(conn, cmd_id, String::new());
             return Flow::Continue;
         }
+        if let Command::NotifyTest(n) = cmd {
+            // 在哪个 pane 里跑的只用来填内容，认不出来就空着。
+            let pane = self.find(&n.pane).unwrap_or_default();
+            self.notify_test(conn, cmd_id, &pane);
+            return Flow::Continue;
+        }
         if let Command::Notify(n) = cmd {
             let pane = if n.pane.is_empty() {
                 String::new()
@@ -2149,6 +2180,7 @@ impl Daemon {
             | Command::UndoClose(_)
             | Command::RespawnPane(_)
             | Command::SaveLayout(_)
+            | Command::NotifyTest(_)
             | Command::Restore(_) => unreachable!(),
         };
         let id = match self.find(pane) {
@@ -2204,6 +2236,7 @@ impl Daemon {
             | Command::UndoClose(_)
             | Command::RespawnPane(_)
             | Command::SaveLayout(_)
+            | Command::NotifyTest(_)
             | Command::Restore(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
@@ -3160,7 +3193,7 @@ impl Daemon {
         })
     }
 
-    fn agent_state(&self, pane: &str) -> AgentState {
+    pub(crate) fn agent_state(&self, pane: &str) -> AgentState {
         self.panes
             .get(pane)
             .map(|rt| rt.agent.status().state)

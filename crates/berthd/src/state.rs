@@ -194,6 +194,12 @@ impl State {
         &self.instance
     }
 
+    /// worktree 的分支名；不认识、分离头指针为空。
+    pub fn branch_of(&self, worktree: &str) -> String {
+        let w = self.worktrees.get(worktree);
+        w.map(|w| w.branch.clone()).unwrap_or_default()
+    }
+
     pub fn epoch(&self) -> u64 {
         self.epoch
     }

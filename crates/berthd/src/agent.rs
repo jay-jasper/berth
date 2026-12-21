@@ -57,6 +57,8 @@ pub struct AgentState {
     esc_deadline: Option<Instant>,
     /// 最近一次合法 hook 的时间（任何事件；用于抑制原始 OSC 通知与 OSC 9 兜底）。
     last_hook: Option<Instant>,
+    /// 最近一次 hook 是哪个 agent 报的（`claude`、`codex`）。
+    hook_agent: String,
     seen_osc: bool,
     session_id: Option<String>,
     /// 用户这一轮说的话（Claude Code 的 `UserPromptSubmit`，最多 2000 个字）：pane 命名的 agent 总结用。
@@ -280,6 +282,7 @@ impl AgentState {
             osc: None,
             esc_deadline: None,
             last_hook: None,
+            hook_agent: String::new(),
             seen_osc: false,
             session_id: None,
             prompt: None,
@@ -337,6 +340,14 @@ impl AgentState {
 
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    /// 里面的 agent 叫什么：hook 说的，没有就用 OSC 7501 报的。
+    pub fn name(&self) -> &str {
+        match self.hook_agent.as_str() {
+            "" => &self.status.app,
+            a => a,
+        }
     }
 
     /// 用户最近一轮说的话（只有 Claude Code 的 hook 带）。
@@ -397,6 +408,7 @@ impl AgentState {
                 }
                 // 任何合法的 hook 都说明这个 agent 接上了 hook：OSC 9 兜底与原始 OSC 通知暂停。
                 self.last_hook = Some(now);
+                self.hook_agent = agent.to_string();
                 let name: String = truncate(event).chars().take(40).collect();
                 self.heard[0] = Some((name, now));
                 if agent == "claude"

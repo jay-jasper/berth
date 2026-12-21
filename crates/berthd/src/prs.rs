@@ -83,16 +83,28 @@ fn run_gh(gh: &Path, dir: &Path, args: &[&str]) -> Option<(bool, Vec<u8>, Vec<u8
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1");
-    run_captured(cmd, None, GH_TIMEOUT)
+    let (status, out, err) = run_captured(cmd, None, GH_TIMEOUT).ok()?;
+    Some((status.success(), out?, err))
 }
 
-/// 跑一个命令：`input` 写进 stdin（None = 空），(退出码是 0, 标准输出, 标准错误)。起不来、超时为 None。
+/// `run_captured` 没跑成。
+#[derive(Debug)]
+pub(crate) enum RunError {
+    /// 起不来（没有执行权限、解释器不在……）。
+    Start(std::io::Error),
+    TimedOut,
+}
+
+/// 退出状态、标准输出（留在后台的孙进程占着、读不完为 None）、标准错误（读到多少算多少）。
+pub(crate) type Captured = (std::process::ExitStatus, Option<Vec<u8>>, Vec<u8>);
+
+/// 跑一个命令：`input` 写进 stdin（None = 空）。
 /// 在自己的进程组里：超时时连它起的子进程一起结束；读输出也有时限。
 pub(crate) fn run_captured(
     mut cmd: Command,
     input: Option<Vec<u8>>,
     timeout: Duration,
-) -> Option<(bool, Vec<u8>, Vec<u8>)> {
+) -> Result<Captured, RunError> {
     use std::io::{Read, Write};
     cmd.stdin(if input.is_some() {
         Stdio::piped()
@@ -112,31 +124,36 @@ pub(crate) fn run_captured(
         // 不弹控制台窗口。
         cmd.creation_flags(0x0800_0000);
     }
-    let mut child = cmd.spawn().ok()?;
+    let mut child = cmd.spawn().map_err(RunError::Start)?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
             let _ = stdin.write_all(&input);
         });
     }
+    // 读到的随时放进共享的缓冲；读完了发个信号。
     let read = |pipe: Option<Box<dyn Read + Send>>, cap: u64| {
+        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let (tx, rx) = std::sync::mpsc::channel();
+        let into = buf.clone();
         std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(p) = pipe {
-                let _ = p.take(cap).read_to_end(&mut buf);
+            let mut chunk = [0u8; 8192];
+            if let Some(mut p) = pipe.map(|p| p.take(cap)) {
+                while let Ok(n @ 1..) = p.read(&mut chunk) {
+                    into.lock().expect("pipe").extend_from_slice(&chunk[..n]);
+                }
             }
-            let _ = tx.send(buf);
+            let _ = tx.send(());
         });
-        rx
+        (buf, rx)
     };
-    let out = read(
+    let (out, out_done) = read(
         child
             .stdout
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
         4 << 20,
     );
-    let err = read(
+    let (err, err_done) = read(
         child
             .stderr
             .take()
@@ -163,11 +180,12 @@ pub(crate) fn run_captured(
             }
         }
     };
-    let status = status?;
+    let status = status.ok_or(RunError::TimedOut)?;
     let wait = Duration::from_secs(2);
-    let out = out.recv_timeout(wait).ok()?;
-    let err = err.recv_timeout(wait).unwrap_or_default();
-    Some((status.success(), out, err))
+    let whole = out_done.recv_timeout(wait).is_ok();
+    let _ = err_done.recv_timeout(wait);
+    let take = |b: &std::sync::Mutex<Vec<u8>>| std::mem::take(&mut *b.lock().expect("pipe"));
+    Ok((status, whole.then(|| take(&out)), take(&err)))
 }
 
 /// 有 `gh` 并且能用 github.com。
