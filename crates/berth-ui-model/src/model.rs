@@ -14,11 +14,11 @@ use term_proto::msg::{
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, OpenUrl, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus,
     RepoState, Restore, SaveLayout, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, Snapshot,
-    StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors, UndoClose,
-    WorktreeState, command_envelope, delta_op, pane_input, state_op,
+    StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors, ToggleBookmark,
+    UndoClose, WorktreeState, command_envelope, delta_op, pane_input, state_op,
 };
 
-use crate::find::Find;
+use crate::find::{Find, Scope};
 use crate::links::{Hit, link_at, origin_len, shown};
 use crate::mirror::{Applied, ScreenMirror};
 use crate::selection::{Selection, Unit};
@@ -116,6 +116,38 @@ pub enum CommandKey {
     HandOff,
     /// 画面顶上那条（不是用户按的键）。
     Sticky,
+    /// 打开查找时问能只在哪条命令里找（不是用户按的键）。
+    FindScope,
+}
+
+impl CommandKey {
+    /// 用户按的键：没答之前别的键不算。
+    fn pressed(self) -> bool {
+        !matches!(self, CommandKey::Sticky | CommandKey::FindScope)
+    }
+}
+
+/// 查找框里的开关（过滤规格 3.1）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindOption {
+    Regex,
+    /// 只看匹配的行。
+    List,
+    /// 只在这条命令里。
+    Scope,
+}
+
+/// 查找的弹层该写什么。
+#[derive(Clone, Debug, PartialEq)]
+pub struct FindView {
+    /// 第几次打开的：换了就是新的输入框。
+    pub id: u64,
+    pub text: String,
+    pub status: String,
+    pub regex: bool,
+    pub list: bool,
+    /// (命令怎么写, 开没开)；没有命令边界时没有这一项。
+    pub scope: Option<(String, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,6 +390,15 @@ pub enum Event {
         window: WindowId,
         text: String,
     },
+    /// 给一行打上、去掉书签（哪一行见 `bookmark_target`）。
+    ToggleBookmark(WindowId),
+    /// 查找框里的一个开关按了一下。
+    FindOption {
+        window: WindowId,
+        what: FindOption,
+    },
+    /// 列着的时候：回到原文，翻到现在这一处。
+    FindShow(WindowId),
     /// 上一处（更旧）、下一处。
     FindStep {
         window: WindowId,
@@ -447,6 +488,8 @@ pub enum Event {
     ReconnectFailed,
 }
 
+// `Frame` 里的屏幕快照很大，但窗口从不发它；一次就几个效果，装箱不值得。
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Send(Frame),
@@ -552,8 +595,14 @@ struct Window {
     sticky_at: Option<(u64, u64)>,
     /// 正开着的查找：(第几次打开的, 状态)。
     find: Option<(u64, Find)>,
-    /// 上次找的是什么。
+    /// 按着还没松开、不该送给程序的键；下一个 Esc 是关查找（见 `hold_back`）。
+    held: Option<i32>,
+    esc_closes: bool,
+    /// 走到的书签在哪一行：(绝对行号, 属于哪个 `epoch`)。
+    bookmark: Option<(u64, u64)>,
+    /// 上次找的是什么、是不是正则。
     last_find: String,
+    find_regex: bool,
 }
 
 pub struct AppModel {
@@ -570,6 +619,8 @@ pub struct AppModel {
     mirrors: HashMap<String, ScreenMirror>,
     backoff: Duration,
     next_cmd: u64,
+    /// 打书签的命令 id → 在哪个窗口按的。
+    pending_marks: HashMap<u64, WindowId>,
     /// 新建命令 id → 发起的窗口。
     pending_new: HashMap<u64, WindowId>,
     /// 关 pane 的命令 id → (在哪个窗口提示, 那个 pane 叫什么)。
@@ -650,6 +701,11 @@ impl Window {
     }
 }
 
+/// 「只看匹配的行」左边写位置的那几格。
+const LIST_MARGIN: u16 = 7;
+/// 列表里一次最多复制多少行（daemon 一次最多给这么多）。
+const MAX_COPY_ROWS: usize = 500;
+
 /// 画面边上一句话的各格。颜色是写死的：程序能改默认的前景与背景，改成同色就把提示藏起来了。
 fn label_cells(text: &str) -> Vec<RenderCell> {
     let cell = |text: &str, width| {
@@ -719,6 +775,7 @@ impl AppModel {
             mirrors: HashMap::new(),
             backoff: BACKOFF_START,
             next_cmd: 1,
+            pending_marks: HashMap::new(),
             pending_new: HashMap::new(),
             pending_close: HashMap::new(),
             pending_undo: Default::default(),
@@ -771,6 +828,9 @@ impl AppModel {
 
     /// 窗口现在该画的画面：跟着底部时是屏幕本身，翻看时是历史与屏幕拼起来的一屏（没有光标）。
     pub fn screen(&self, w: WindowId) -> Option<RenderGrid> {
+        if self.listing(w) {
+            return self.list_screen(w);
+        }
         let (win, mirror) = (self.windows.get(&w)?, self.mirror(w)?);
         let mut grid = match win.top {
             Some(top) => mirror.view(top)?,
@@ -803,6 +863,9 @@ impl AppModel {
         let (Some(win), Some(mirror)) = (self.windows.get(&w), self.mirror(w)) else {
             return Vec::new();
         };
+        if self.listing(w) {
+            return Vec::new();
+        }
         let mut images = match win.top {
             Some(top) => mirror.view_images(top),
             None => mirror.images().to_vec(),
@@ -820,7 +883,7 @@ impl AppModel {
 
     /// 在翻看历史（不是跟着底部）。
     pub fn scrolled(&self, w: WindowId) -> bool {
-        self.windows.get(&w).is_some_and(|w| w.top.is_some())
+        self.listing(w) || self.windows.get(&w).is_some_and(|w| w.top.is_some())
     }
 
     /// 有历史可以翻看（主屏、对方支持、历史不空）。
@@ -831,6 +894,9 @@ impl AppModel {
     }
 
     fn scroll(&mut self, w: WindowId, by: ScrollBy, fx: &mut Vec<Effect>) {
+        if self.listing(w) {
+            return self.list_scroll(w, by, fx);
+        }
         let Some((range, rows)) = self
             .mirror(w)
             .and_then(|m| Some((m.history()?, i64::from(m.grid()?.rows))))
@@ -914,7 +980,8 @@ impl AppModel {
 
     /// 重新看鼠标底下是不是链接（鼠标动了、画面变了）。
     fn find_link(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
-        let found = self.windows.get(&w).and_then(|win| {
+        let listing = self.listing(w);
+        let found = self.windows.get(&w).filter(|_| !listing).and_then(|win| {
             let (y, cell) = win.hover?;
             let m = self.mirrors.get(win.selected.as_deref()?)?;
             let top = win.top.unwrap_or(m.history()?.end);
@@ -1019,6 +1086,9 @@ impl AppModel {
         let (Some(grid), Some(range)) = (m.grid(), m.history()) else {
             return Vec::new();
         };
+        if self.listing(w) {
+            return Vec::new();
+        }
         let top = win.top.unwrap_or(range.end);
         (0..grid.rows)
             .filter(|y| {
@@ -1031,6 +1101,24 @@ impl AppModel {
 
     /// 画面上选中的那些格：(行, 从第几格, 到第几格)。
     pub fn selected_cells(&self, w: WindowId) -> Vec<[u16; 3]> {
+        if self.listing(w) {
+            let find = self.windows.get(&w).and_then(|w| w.find.as_ref());
+            let list = find.and_then(|(_, f)| f.list.as_ref());
+            let Some((a, b)) = list.and_then(|l| l.picked.filter(|_| l.dragged)) else {
+                return Vec::new();
+            };
+            let cols = self
+                .mirror(w)
+                .and_then(|m| Some(m.grid()?.cols))
+                .unwrap_or(0);
+            let picked = a.min(b)..=a.max(b);
+            return (0..)
+                .zip(self.listed(w))
+                .filter(|(_, (row, _))| picked.contains(row))
+                .map(|(y, _)| [y, LIST_MARGIN.min(cols), cols])
+                .filter(|c| c[1] < c[2])
+                .collect();
+        }
         let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
             return Vec::new();
         };
@@ -1063,6 +1151,9 @@ impl AppModel {
         (cell, edge): (u16, u16),
         fx: &mut Vec<Effect>,
     ) {
+        if self.listing(w) {
+            return self.list_pointer(w, what, y, fx);
+        }
         let at = MouseInput {
             x: u32::from(cell),
             y: u32::try_from(y).unwrap_or(0),
@@ -1157,6 +1248,9 @@ impl AppModel {
     fn copy(&mut self, w: WindowId, primary: bool, fx: &mut Vec<Effect>) {
         if self.conn != ConnState::Connected {
             return;
+        }
+        if self.listing(w) {
+            return self.list_copy(w, fx);
         }
         let Some((pane, s)) = self
             .windows
@@ -1258,6 +1352,9 @@ impl AppModel {
 
     /// 跳到的那条命令在画面的第几行（画竖条）。
     pub fn current_command(&self, w: WindowId) -> Option<u16> {
+        if self.listing(w) {
+            return None;
+        }
         let m = self.mirror(w)?;
         let top = self.windows.get(&w)?.top.unwrap_or(m.history()?.end);
         let y = u16::try_from(self.current_row(w)?.checked_sub(top)?).ok()?;
@@ -1266,7 +1363,7 @@ impl AppModel {
 
     fn find_command(&mut self, w: WindowId, key: CommandKey, fx: &mut Vec<Effect>) {
         // 上一个还没答：这一下不算（画面顶上那条不是用户按的，不挡）。
-        let pressed = |f: &(WindowId, String, u64, CommandKey)| f.3 != CommandKey::Sticky;
+        let pressed = |f: &(WindowId, String, u64, CommandKey)| f.3.pressed();
         if self.conn != ConnState::Connected || self.finding.iter().any(pressed) {
             return;
         }
@@ -1285,6 +1382,8 @@ impl AppModel {
         };
         // 当前那条滚出画面了：从画面的边上找起。
         let shown = self.current_command(w).and_then(|_| self.current_row(w));
+        let find = self.windows.get(&w).and_then(|w| w.find.as_ref());
+        let reseek = find.and_then(|(_, f)| f.wants_scope());
         let (which, row) = match key {
             CommandKey::Previous => (
                 CommandWhich::Above,
@@ -1297,10 +1396,17 @@ impl AppModel {
                     .unwrap_or(range.end + rows),
             ),
             CommandKey::Sticky => (CommandWhich::Above, top.unwrap_or(range.end) + 1),
-            CommandKey::CopyOutput | CommandKey::HandOff => match self.current_row(w) {
-                Some(row) => (CommandWhich::At, row),
-                None => (CommandWhich::Last, 0),
-            },
+            // 重新定位：从最近的一条起一条一条往上找。
+            CommandKey::FindScope if reseek.is_some() => (
+                CommandWhich::Above,
+                reseek.flatten().unwrap_or(range.end + rows),
+            ),
+            CommandKey::CopyOutput | CommandKey::HandOff | CommandKey::FindScope => {
+                match self.current_row(w) {
+                    Some(row) => (CommandWhich::At, row),
+                    None => (CommandWhich::Last, 0),
+                }
+            }
         };
         fx.push(Effect::Send(Frame::CommandFetch(CommandFetch {
             pane: pane.clone(),
@@ -1318,9 +1424,13 @@ impl AppModel {
         if key == CommandKey::Sticky {
             return self.on_sticky(w, &pane, asked, c, fx);
         }
+        self.ask_scope(w, fx);
         // 按键挡住过的顶上那条，现在问。
         if self.windows.get(&w).is_some_and(|w| w.sticky_again) {
             self.refresh_sticky(w, fx);
+        }
+        if key == CommandKey::FindScope {
+            return self.on_find_scope(w, &pane, asked, c, fx);
         }
         // 请求在路上时换了 pane、行号作废了：当作没按。
         let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
@@ -1399,6 +1509,542 @@ impl AppModel {
         self.ask_text(fetch, w, false, Some(Label::Output(label)), fx);
     }
 
+    fn on_find_scope(
+        &mut self,
+        w: WindowId,
+        pane: &str,
+        asked: u64,
+        c: CommandInfo,
+        fx: &mut Vec<Effect>,
+    ) {
+        let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
+        // 问的时候行号还是旧的：等下一次再问。
+        if c.pane != pane || asked != c.epoch || epoch != Some(c.epoch) {
+            return;
+        }
+        let new = c.mark.zip(c.output).map(|(mark, out)| Scope {
+            id: mark.id,
+            label: command_label(&c.text),
+            rows: Some(match mark.running {
+                // 还在跑的：后面来的输出也算它的，结束了再问。
+                true => c.row..u64::MAX,
+                // 终点在一行的开头：那一行是下一条的提示符。
+                false => c.row..out.end_row + u64::from(out.end_col > 0),
+            }),
+            running: mark.running,
+            seek: None,
+        });
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let Some((_, f)) = &mut win.find else { return };
+        let still = f.found_scope(c.mark.map(|m| m.id), new, c.row);
+        fx.push(Effect::RedrawSidebar);
+        if !still {
+            self.toast(w, "那条命令已经不在了，改为全部查找".into(), fx);
+        }
+        self.run_find(w, None, fx);
+        self.ask_scope(w, fx);
+    }
+
+    /// 「只在这条命令里」的那条命令要重新定位时，问一次。同时只有一个在路上。
+    fn ask_scope(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        let key = CommandKey::FindScope;
+        let asking = self.finding.iter().any(|f| (f.0, f.3) == (w, key));
+        let find = self.windows.get(&w).and_then(|w| w.find.as_ref());
+        if !asking && find.is_some_and(|(_, f)| f.wants_scope().is_some()) {
+            self.find_command(w, key, fx);
+        }
+    }
+
+    /// 正「只看匹配的行」。
+    pub fn listing(&self, w: WindowId) -> bool {
+        let find = self.windows.get(&w).and_then(|w| w.find.as_ref());
+        find.is_some_and(|(_, f)| f.list.is_some())
+    }
+
+    fn list_height(&self, w: WindowId) -> usize {
+        self.windows
+            .get(&w)
+            .zip(self.mirror(w).and_then(ScreenMirror::grid))
+            .map_or(1, |(win, g)| usize::from(win.visible(g).1))
+    }
+
+    /// 列表里看得见的各行：(绝对行号, 从第几格画起)。命中太靠右、放不下时往右挪。
+    fn listed(&self, w: WindowId) -> Vec<(u64, u16)> {
+        let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
+            return Vec::new();
+        };
+        let (Some((_, f)), Some(grid)) = (&win.find, m.grid()) else {
+            return Vec::new();
+        };
+        let (cols, rows) = win.visible(grid);
+        let room = cols.saturating_sub(LIST_MARGIN).max(1);
+        f.listed(usize::from(rows))
+            .into_iter()
+            .map(|row| {
+                let current = f.current().filter(|h| h.0.0 == row);
+                let hit =
+                    current.or_else(|| f.within(row..row + 1).find(|h| h.0.0 == row).copied());
+                let (from, to) = hit.map_or((0, 0), |h| {
+                    let to = if h.1.0 == row { h.1.1 } else { grid.cols };
+                    (h.0.1, to)
+                });
+                let skip = match to <= room {
+                    true => 0,
+                    false => from.saturating_sub(room / 4),
+                };
+                (row, skip)
+            })
+            .collect()
+    }
+
+    fn list_screen(&self, w: WindowId) -> Option<RenderGrid> {
+        let (win, m) = (self.windows.get(&w)?, self.mirror(w)?);
+        let (grid, range) = (m.grid()?, m.history()?);
+        let (cols, rows) = (usize::from(grid.cols), usize::from(grid.rows));
+        let mut out = RenderGrid {
+            cols: grid.cols,
+            rows: grid.rows,
+            cells: vec![label_blank(); cols * rows],
+            cursor: None,
+        };
+        let last = range.end + u64::from(grid.rows) - 1;
+        let gray = Color::Rgb(0x86, 0x8e, 0x96);
+        for ((row, skip), line) in self.listed(w).into_iter().zip(out.cells.chunks_mut(cols)) {
+            let mark = format!(
+                "{:>1$} ",
+                last.saturating_sub(row),
+                usize::from(LIST_MARGIN) - 1
+            );
+            let mark = mark
+                .chars()
+                .rev()
+                .take(LIST_MARGIN.into())
+                .collect::<Vec<_>>();
+            for (cell, c) in line.iter_mut().zip(mark.into_iter().rev()) {
+                let c = c.to_string();
+                *cell = RenderCell::new(&c, gray, Color::Default, false, false, CellWidth::Narrow);
+            }
+            let Some((cells, _)) = m.line(row) else {
+                continue;
+            };
+            let room = line.iter_mut().skip(LIST_MARGIN.into());
+            for (to, from) in room.zip(cells.iter().skip(skip.into())) {
+                to.clone_from(from);
+            }
+            // 切在宽字符中间的那一头换成空白。
+            if let Some(first) = line.get_mut(usize::from(LIST_MARGIN))
+                && first.width() == CellWidth::WideTail
+            {
+                *first = label_blank();
+            }
+            if let Some(end) = line.last_mut()
+                && end.width() == CellWidth::WideHead
+            {
+                *end = label_blank();
+            }
+        }
+        let shown = win.visible(grid).0;
+        if self.listed(w).is_empty() {
+            put_label(&mut out, shown, 0, false, "没有匹配的行");
+        }
+        if let Some((_, text)) = &win.toast {
+            put_label(&mut out, shown, 0, true, text);
+        }
+        Some(out)
+    }
+
+    /// 列表里各处命中的格子，与现在这一处的。
+    fn list_found(&self, w: WindowId) -> (Vec<[u16; 3]>, Vec<[u16; 3]>) {
+        let mut out = (Vec::new(), Vec::new());
+        let find = self.windows.get(&w).and_then(|w| w.find.as_ref());
+        let (Some((_, f)), Some(cols)) = (find, self.mirror(w).and_then(|m| Some(m.grid()?.cols)))
+        else {
+            return out;
+        };
+        let place = |x: usize, skip: u16| {
+            let x = u16::try_from(x).unwrap_or(u16::MAX).saturating_sub(skip);
+            x.saturating_add(LIST_MARGIN).min(cols)
+        };
+        for (y, (row, skip)) in (0..).zip(self.listed(w)) {
+            for hit in f.within(row..row + 1) {
+                let span = Span {
+                    start: hit.0,
+                    end: hit.1,
+                    block: false,
+                };
+                let c = span.columns(row, cols);
+                let cells = [y, place(c.start, skip), place(c.end, skip)];
+                if cells[1] < cells[2] {
+                    match Some(*hit) == f.current() {
+                        true => out.1.push(cells),
+                        false => out.0.push(cells),
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn list_scroll(&mut self, w: WindowId, by: ScrollBy, fx: &mut Vec<Effect>) {
+        let height = self.list_height(w);
+        let half = (height as i64 / 2).max(1);
+        let by = match by {
+            ScrollBy::Lines(n) => n,
+            ScrollBy::HalfPageUp => half,
+            ScrollBy::HalfPageDown => -half,
+            ScrollBy::Top => i64::from(i32::MAX),
+            ScrollBy::Bottom => -i64::from(i32::MAX),
+            ScrollBy::To(_) => return,
+        };
+        self.with_list(w, fx, |f| f.scroll_list(by, height));
+    }
+
+    /// 改了列表之后：重画、把新看得见的行要来。
+    fn with_list(&mut self, w: WindowId, fx: &mut Vec<Effect>, change: impl FnOnce(&mut Find)) {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        if let Some((_, f)) = &mut win.find {
+            change(f);
+        }
+        let pane = win.selected.clone().unwrap_or_default();
+        fx.push(Effect::RedrawCanvas(w));
+        fx.push(Effect::RedrawSidebar);
+        self.fetch_history(&pane, fx);
+    }
+
+    /// 列着的时候键盘归列表，不送给程序。
+    fn list_key(&mut self, w: WindowId, key: &KeyInput, fx: &mut Vec<Effect>) {
+        if key.kind == 2 {
+            return;
+        }
+        let height = self.list_height(w);
+        match NamedKey::try_from(key.key) {
+            Ok(NamedKey::Up) => self.with_list(w, fx, |f| f.step_list(true, height)),
+            Ok(NamedKey::Down) => self.with_list(w, fx, |f| f.step_list(false, height)),
+            Ok(NamedKey::PageUp) => self.list_scroll(w, ScrollBy::HalfPageUp, fx),
+            Ok(NamedKey::PageDown) => self.list_scroll(w, ScrollBy::HalfPageDown, fx),
+            Ok(NamedKey::Home) => self.list_scroll(w, ScrollBy::Top, fx),
+            Ok(NamedKey::End) => self.list_scroll(w, ScrollBy::Bottom, fx),
+            Ok(named @ (NamedKey::Enter | NamedKey::Escape)) => {
+                self.list_leave(w, named == NamedKey::Enter, fx);
+                self.hold_back(w, key.key);
+            }
+            _ => {}
+        }
+    }
+
+    /// 用一个键离开了列表：按着不放、松开的那几下不送给程序；紧接着再按一次 Esc 是关查找，不是给程序的
+    /// （在 agent 里 Esc 会打断它）。
+    fn hold_back(&mut self, w: WindowId, key: i32) {
+        if let Some(win) = self.windows.get_mut(&w) {
+            (win.held, win.esc_closes) = (Some(key), win.find.is_some());
+        }
+    }
+
+    /// 这个键该拦下吗（见 `hold_back`）。
+    fn held_back(&mut self, w: WindowId, key: &KeyInput, fx: &mut Vec<Effect>) -> bool {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return false;
+        };
+        if win.held == Some(key.key) && key.kind != 0 {
+            if key.kind == 2 {
+                win.held = None;
+            }
+            return true;
+        }
+        if key.kind != 0 {
+            return false;
+        }
+        win.held = None;
+        let closes = std::mem::take(&mut win.esc_closes) && key.key == NamedKey::Escape as i32;
+        if closes && win.find.take().is_some() {
+            fx.push(Effect::RedrawCanvas(w));
+            fx.push(Effect::RedrawSidebar);
+            win.held = Some(key.key);
+            return true;
+        }
+        false
+    }
+
+    /// 关掉列表。`go`：原文翻到现在这一处，放在画面中间；否则回到打开列表前的位置。
+    fn list_leave(&mut self, w: WindowId, go: bool, fx: &mut Vec<Effect>) {
+        let rows = self.list_height(w) as u64;
+        let Some((_, f)) = self.windows.get_mut(&w).and_then(|w| w.find.as_mut()) else {
+            return;
+        };
+        if f.list.take().is_none() {
+            return;
+        }
+        let row = f.current().map(|h| h.0.0).filter(|_| go);
+        fx.push(Effect::RedrawCanvas(w));
+        fx.push(Effect::RedrawSidebar);
+        if let Some(row) = row {
+            self.scroll(w, ScrollBy::To(row.saturating_sub(rows / 2)), fx);
+        } else if let Some(pane) = self.selected(w).map(str::to_string) {
+            self.fetch_history(&pane, fx);
+        }
+    }
+
+    /// 列表里的鼠标：点一条回到原文，拖着选几条。
+    fn list_pointer(&mut self, w: WindowId, what: Pointer, y: i32, fx: &mut Vec<Effect>) {
+        // 拖出上下边：跟着翻。
+        let height = self.list_height(w) as i32;
+        let over = if y < 0 { y } else { (y - height + 1).max(0) };
+        if what == Pointer::Drag && over != 0 {
+            self.list_scroll(w, ScrollBy::Lines(-i64::from(over.clamp(-5, 5))), fx);
+        }
+        let listed = self.listed(w);
+        let at = usize::try_from(y.max(0)).unwrap_or(0);
+        let outside = at >= listed.len();
+        let row = listed.get(at).or(listed.last()).map(|(row, _)| *row);
+        let mut open = None;
+        self.with_list(w, fx, |f| {
+            let Some(list) = &mut f.list else { return };
+            match (what, row) {
+                (Pointer::Press { .. }, Some(row)) if !outside => {
+                    (list.picked, list.dragged) = (Some((row, row)), false);
+                }
+                (Pointer::Press { .. }, _) => list.picked = None,
+                (Pointer::Drag, Some(row)) => {
+                    if let Some(p) = &mut list.picked {
+                        list.dragged |= p.1 != row;
+                        p.1 = row;
+                    }
+                }
+                (Pointer::Release, _) => {
+                    // 没拖动过就是点击。
+                    if let Some((row, _)) = list.picked.filter(|_| !list.dragged) {
+                        list.picked = None;
+                        open = Some(row);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(row) = open {
+                f.go_to(row);
+            }
+        });
+        if open.is_some() {
+            self.list_leave(w, true, fx);
+        }
+    }
+
+    /// 选着的几条；没选就是现在这一条。没取到的行先去要，到齐了再复制（`finish_list_copy`）。
+    fn list_copy(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let Some((_, f)) = &mut win.find else { return };
+        let picked = f.list.as_ref().and_then(|l| l.picked);
+        let current = f.current().map(|h| (h.0.0, h.0.0));
+        let Some((a, b)) = picked.or(current) else {
+            return;
+        };
+        let mut rows = f.rows();
+        rows.retain(|row| (a.min(b)..=a.max(b)).contains(row));
+        if rows.len() > MAX_COPY_ROWS {
+            return self.toast(w, format!("一次最多复制 {MAX_COPY_ROWS} 行"), fx);
+        }
+        if let Some(list) = &mut f.list {
+            list.copying = rows;
+        }
+        let pane = win.selected.clone().unwrap_or_default();
+        self.finish_list_copy(w, fx);
+        self.fetch_history(&pane, fx);
+    }
+
+    fn finish_list_copy(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let m = win.selected.as_deref().and_then(|p| self.mirrors.get(p));
+        let list = win.find.as_mut().and_then(|(_, f)| f.list.as_mut());
+        let (Some(list), Some(m)) = (list, m) else {
+            return;
+        };
+        let Some(range) = m.history().filter(|_| !list.copying.is_empty()) else {
+            return;
+        };
+        // 等的时候淘汰了的不等了。
+        list.copying.retain(|row| *row >= range.first);
+        let here = |row: &u64| *row >= range.end || m.cache.has(*row);
+        if !list.copying.iter().all(here) {
+            return;
+        }
+        let text = |row: u64| -> Option<String> {
+            let text: String = m.line(row)?.0.iter().map(RenderCell::text).collect();
+            Some(text.trim_end().to_string())
+        };
+        let lines: Vec<String> = std::mem::take(&mut list.copying)
+            .into_iter()
+            .filter_map(text)
+            .collect();
+        let n = lines.len();
+        if n == 0 {
+            return;
+        }
+        fx.push(Effect::SetClipboard {
+            window: w,
+            text: lines.join("\n"),
+            primary: false,
+            truncated: false,
+        });
+        self.toast(w, format!("已复制 {n} 行"), fx);
+    }
+
+    /// 打在哪一行：查找的现在这处、走到的书签、跳到的那条命令、选区的第一行、光标那行；翻看着就是画面中间。
+    fn bookmark_target(&self, w: WindowId) -> Option<u64> {
+        let (win, m) = (self.windows.get(&w)?, self.mirror(w)?);
+        let (grid, range) = (m.grid()?, m.history()?);
+        let top = win.top.unwrap_or(range.end);
+        let shown = top..top + u64::from(win.visible(grid).1);
+        let seen = |row: &u64| shown.contains(row);
+        // 列着的时候看到的就是命中的行，不看原文翻到了哪里。
+        let found = win.find.as_ref().and_then(|(_, f)| Some(f.current()?.0.0));
+        if self.listing(w) {
+            // 只认看得见的那一条，别打在用户看不到的地方。
+            return found.filter(|row| self.listed(w).iter().any(|(r, _)| r == row));
+        }
+        if let Some(row) = found.filter(seen) {
+            return Some(row);
+        }
+        let walked = win.bookmark.filter(|b| b.1 == range.epoch).map(|b| b.0);
+        let picked = win.selection.as_ref().and_then(Selection::span);
+        let first = [walked, self.current_row(w), picked.map(|s| s.start.0)];
+        let first = first.into_iter().flatten().find(seen);
+        first.or(match (win.top, grid.cursor) {
+            (None, Some((_, y))) => Some(range.end + u64::from(y)),
+            _ => Some((shown.start + shown.end) / 2),
+        })
+    }
+
+    fn toggle_bookmark(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
+        let pane = self.selected(w).map(str::to_string);
+        if let (Some(epoch), Some(row), Some(pane)) = (epoch, self.bookmark_target(w), pane) {
+            let cmd =
+                command_envelope::Command::ToggleBookmark(ToggleBookmark { pane, epoch, row });
+            if let Some(cmd_id) = self.command(cmd, fx) {
+                self.pending_marks.insert(cmd_id, w);
+            }
+        }
+    }
+
+    /// 还在的书签（淘汰了的行不算）。
+    fn bookmarks(&self, w: WindowId) -> &[u64] {
+        let Some(m) = self.mirror(w) else { return &[] };
+        let first = m.history().map_or(0, |h| h.first);
+        let all = m.bookmarks();
+        &all[all.partition_point(|row| *row < first)..]
+    }
+
+    fn step_bookmark(&mut self, w: WindowId, up: bool, fx: &mut Vec<Effect>) {
+        // 书签在原文里走。
+        self.list_leave(w, false, fx);
+        let all = self.bookmarks(w).to_vec();
+        let (Some(oldest), Some(newest)) = (all.first(), all.last()) else {
+            let keys = match cfg!(target_os = "macos") {
+                true => "Cmd+B",
+                false => "Ctrl+Shift+B",
+            };
+            return self.toast(w, format!("还没有书签（{keys} 给一行打上）"), fx);
+        };
+        let Some((range, rows)) = self
+            .mirror(w)
+            .and_then(|m| Some((m.history()?, u64::from(m.grid()?.rows))))
+        else {
+            return;
+        };
+        let win = &self.windows[&w];
+        let top = win.top.unwrap_or(range.end);
+        let shown = top..top + rows;
+        // 走过的那个滚出画面了：从画面的边上找起。
+        let at = win.bookmark.filter(|b| b.1 == range.epoch).map(|b| b.0);
+        let at = at.filter(|row| shown.contains(row));
+        // 到头了绕回另一头。
+        let next = if up {
+            let i = all.partition_point(|row| *row < at.unwrap_or(shown.end));
+            *i.checked_sub(1).map_or(newest, |i| &all[i])
+        } else {
+            let i = all.partition_point(|row| at.map_or(*row < top, |at| *row <= at));
+            *all.get(i).unwrap_or(oldest)
+        };
+        if let Some(win) = self.windows.get_mut(&w) {
+            win.bookmark = Some((next, range.epoch));
+        }
+        if !shown.contains(&next) {
+            self.scroll(w, ScrollBy::To(next.saturating_sub(rows / 2)), fx);
+        }
+        fx.push(Effect::RedrawCanvas(w));
+        fx.push(Effect::RedrawSidebar);
+    }
+
+    fn bookmark_status(&self, w: WindowId) -> String {
+        let all = self.bookmarks(w);
+        if all.is_empty() {
+            return String::new();
+        }
+        let epoch = self.mirror(w).and_then(|m| Some(m.history()?.epoch));
+        let at = self.windows.get(&w).and_then(|w| w.bookmark);
+        let at = at.filter(|b| Some(b.1) == epoch);
+        match at.and_then(|b| all.binary_search(&b.0).ok()) {
+            // 和查找一样，从最新的数起。
+            Some(i) => format!("第 {} 个书签，共 {} 个", all.len() - i, all.len()),
+            None => format!("{} 个书签：空着按「上一处」「下一处」走", all.len()),
+        }
+    }
+
+    /// 画面上哪些行有书签（画蓝条）。
+    pub fn bookmarked_rows(&self, w: WindowId) -> Vec<u16> {
+        let all = self.bookmarks(w);
+        if all.is_empty() {
+            return Vec::new();
+        }
+        if self.listing(w) {
+            let rows = (0..).zip(self.listed(w));
+            let marked = rows.filter(|(_, (row, _))| all.binary_search(row).is_ok());
+            return marked.map(|(y, _)| y).collect();
+        }
+        let Some(shown) = self.mirror(w).and_then(|m| {
+            let top = self.windows.get(&w)?.top.unwrap_or(m.history()?.end);
+            Some(top..top + u64::from(m.grid()?.rows))
+        }) else {
+            return Vec::new();
+        };
+        let here = all.iter().filter(|row| shown.contains(row));
+        here.map(|row| (row - shown.start) as u16).collect()
+    }
+
+    fn find_option(&mut self, w: WindowId, what: FindOption, fx: &mut Vec<Effect>) {
+        let height = self.list_height(w);
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
+        let Some((_, f)) = &mut win.find else { return };
+        match what {
+            FindOption::Regex => {
+                win.find_regex = !f.is_regex();
+                f.set_regex(win.find_regex);
+            }
+            FindOption::Scope => {
+                let on = f.scope().is_some_and(|(_, on)| on);
+                f.set_scoped(!on);
+            }
+            FindOption::List if f.list.is_some() => return self.list_leave(w, false, fx),
+            FindOption::List => {
+                f.list = Some(crate::find::List::default());
+                f.show_current(height);
+                win.hover = None;
+                self.find_link(w, fx);
+            }
+        }
+        fx.push(Effect::RedrawSidebar);
+        self.run_find(w, None, fx);
+    }
+
     /// 画面顶上那条该不该换：跟着底部时不要；翻看时问 daemon 画面第一行在哪条命令里。一次只问一个。
     fn refresh_sticky(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
         let Some(win) = self.windows.get_mut(&w) else {
@@ -1416,7 +2062,7 @@ impl AppModel {
             win.sticky_again = true;
             return;
         }
-        let pressed = |f: &(WindowId, String, u64, CommandKey)| f.3 != CommandKey::Sticky;
+        let pressed = |f: &(WindowId, String, u64, CommandKey)| f.3.pressed();
         if self.finding.iter().any(pressed) {
             // 用户按的键还没答：答完再问。
             win.sticky_again = true;
@@ -1659,10 +2305,11 @@ impl AppModel {
             && let Some(pane) = &win.selected
         {
             let bottom = win.top.unwrap_or(range.end) + rows;
-            let find = Find::new(pane, &win.last_find, range, (bottom, 0));
+            let find = Find::new(pane, &win.last_find, win.find_regex, range, (bottom, 0));
             win.find = Some((id, find));
             fx.push(Effect::RedrawSidebar);
             self.run_find(w, None, fx);
+            self.find_command(w, CommandKey::FindScope, fx);
         }
     }
 
@@ -1685,6 +2332,14 @@ impl AppModel {
             fx.push(Effect::RedrawSidebar);
         }
         fx.push(Effect::RedrawCanvas(w));
+        if self.listing(w) {
+            let height = self.list_height(w);
+            return self.with_list(w, fx, |f| {
+                if arrived.is_some() {
+                    f.show_current(height);
+                }
+            });
+        }
         let Some(((row, _), _)) = arrived else { return };
         let Some((end, rows)) = self.mirror(w).and_then(|m| {
             let visible = self.windows.get(&w)?.visible(m.grid()?).1;
@@ -1699,14 +2354,28 @@ impl AppModel {
         }
     }
 
-    /// 查找的弹层该写什么：(第几次打开的, 初始文字, 状态)。
-    pub fn find_view(&self, w: WindowId) -> Option<(u64, &str, String)> {
+    /// 查找的弹层该写什么。
+    pub fn find_view(&self, w: WindowId) -> Option<FindView> {
         let (id, f) = self.windows.get(&w)?.find.as_ref()?;
-        Some((*id, f.text(), f.status()))
+        Some(FindView {
+            id: *id,
+            text: f.text().into(),
+            status: match f.text().is_empty() {
+                true => self.bookmark_status(w),
+                false if f.list.is_some() => format!("{} · 只看匹配的行", f.status()),
+                false => f.status(),
+            },
+            regex: f.is_regex(),
+            list: f.list.is_some(),
+            scope: f.scope().map(|(label, on)| (label.into(), on)),
+        })
     }
 
     /// 画面上的各处命中，与现在这一处。`[行, 起, 止)`。
     pub fn found_cells(&self, w: WindowId) -> (Vec<[u16; 3]>, Vec<[u16; 3]>) {
+        if self.listing(w) {
+            return self.list_found(w);
+        }
         let mut out = (Vec::new(), Vec::new());
         let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
             return out;
@@ -1854,9 +2523,26 @@ impl AppModel {
             .collect()
     }
 
+    /// 「只看匹配的行」的各窗口看得见的行。
+    fn listed_rows(&self, pane: &str) -> Vec<Vec<u64>> {
+        self.windows
+            .iter()
+            .filter(|(w, x)| x.selected.as_deref() == Some(pane) && self.listing(**w))
+            .map(|(w, x)| {
+                let mut rows: Vec<u64> = self.listed(*w).into_iter().map(|(row, _)| row).collect();
+                let list = x.find.as_ref().and_then(|(_, f)| f.list.as_ref());
+                rows.extend(list.iter().flat_map(|l| &l.copying));
+                rows.sort_unstable();
+                rows.dedup();
+                rows
+            })
+            .collect()
+    }
+
     /// 翻看要用的行还没有的：去要一批。
     fn fetch_history(&mut self, pane: &str, fx: &mut Vec<Effect>) {
         let views = self.browsed(pane);
+        let lists = self.listed_rows(pane);
         let connected = self.conn == ConnState::Connected;
         let Some(m) = self.mirrors.get_mut(pane) else {
             return;
@@ -1868,6 +2554,7 @@ impl AppModel {
                 let margin = 4 * (v.end - v.start);
                 v.start.saturating_sub(margin)..v.end + margin
             })
+            .chain(lists.iter().flatten().map(|row| *row..*row + 1))
             .collect();
         let m = &mut *m;
         m.cache.prune(&m.keep);
@@ -1877,6 +2564,12 @@ impl AppModel {
         for view in views {
             let margin = 2 * (view.end - view.start);
             if let Some(f) = m.cache.want(pane, range, view, margin) {
+                fx.push(Effect::Send(Frame::HistoryFetch(f)));
+                return;
+            }
+        }
+        for rows in lists {
+            if let Some(f) = m.cache.want_only(pane, range, &rows) {
                 fx.push(Effect::Send(Frame::HistoryFetch(f)));
                 return;
             }
@@ -1892,9 +2585,16 @@ impl AppModel {
         };
         if m.apply_history(&h) {
             for (id, w) in &self.windows {
-                if w.selected.as_deref() == Some(h.pane.as_str()) && w.top.is_some() {
+                let seen = w.top.is_some() || self.listing(*id);
+                if w.selected.as_deref() == Some(h.pane.as_str()) && seen {
                     fx.push(Effect::RedrawCanvas(*id));
                 }
+            }
+        }
+        let windows: Vec<WindowId> = self.windows.keys().copied().collect();
+        for w in windows {
+            if self.selected(w) == Some(h.pane.as_str()) {
+                self.finish_list_copy(w, fx);
             }
         }
         self.fetch_history(&h.pane, fx);
@@ -1908,6 +2608,8 @@ impl AppModel {
             if w.selected.as_deref() != Some(pane) {
                 continue;
             }
+            // 列着匹配的行也要取历史。
+            browsing |= w.find.as_ref().is_some_and(|(_, f)| f.list.is_some());
             let Some(top) = w.top else { continue };
             w.top = range
                 .map(|r| top.max(r.first))
@@ -2284,6 +2986,13 @@ impl AppModel {
             Event::Command { window, key } => self.find_command(window, key, &mut fx),
             Event::CommandFound(c) => self.on_command(c, &mut fx),
             Event::FindOpen(window) => self.find_open(window, &mut fx),
+            // 列着的时候先回到原文，再关一次才关掉查找。
+            Event::FindClose(window) if self.listing(window) => {
+                self.list_leave(window, false, &mut fx);
+                self.hold_back(window, NamedKey::Escape as i32);
+            }
+            Event::FindOption { window, what } => self.find_option(window, what, &mut fx),
+            Event::FindShow(window) => self.list_leave(window, true, &mut fx),
             Event::FindClose(window) => {
                 if let Some(win) = self.windows.get_mut(&window) {
                     win.find = None;
@@ -2301,7 +3010,14 @@ impl AppModel {
                     self.run_find(window, None, &mut fx);
                 }
             }
+            Event::ToggleBookmark(window) => self.toggle_bookmark(window, &mut fx),
             Event::FindStep { window, up } => {
+                // 没有要找的：在书签之间走。
+                let find = self.windows.get(&window).and_then(|w| w.find.as_ref());
+                if find.is_some_and(|(_, f)| f.text().is_empty()) {
+                    self.step_bookmark(window, up, &mut fx);
+                    return fx;
+                }
                 if let Some((_, f)) = self.windows.get_mut(&window).and_then(|w| w.find.as_mut()) {
                     f.step(up);
                     self.run_find(window, None, &mut fx);
@@ -2327,7 +3043,15 @@ impl AppModel {
                     self.resize_if_owner(window, &mut fx);
                 }
             }
+            Event::Key { window, key } if self.listing(window) => {
+                self.list_key(window, &key, &mut fx);
+            }
+            // 列着的时候不送给程序：看到的不是它的画面。
+            Event::Text { window, .. } | Event::Paste { window, .. } if self.listing(window) => {}
             Event::Key { window, key } => {
+                if self.held_back(window, &key, &mut fx) {
+                    return fx;
+                }
                 // 松开（kind 2）只在程序要时发。旧的 daemon 不认识事件类型，会把松开当成又按了一次；
                 // 它们也不会在屏幕帧里说「要松开」，所以这一条同时挡住了它们。
                 let release = key.kind == 2;
@@ -2339,6 +3063,9 @@ impl AppModel {
                 }
             }
             Event::Text { window, text } => {
+                if let Some(win) = self.windows.get_mut(&window) {
+                    win.esc_closes = false;
+                }
                 self.follow(window, &mut fx);
                 self.input(window, pane_input::Event::Text(text), &mut fx)
             }
@@ -2424,6 +3151,10 @@ impl AppModel {
                 }
             }
             Event::CommandRejected { cmd_id, message } => {
+                if let Some(w) = self.pending_marks.remove(&cmd_id) {
+                    self.toast(w, message, &mut fx);
+                    return fx;
+                }
                 let window = self.pending_new.remove(&cmd_id);
                 self.pending_close.remove(&cmd_id);
                 let Some(window) = window else { return fx };
@@ -2441,6 +3172,7 @@ impl AppModel {
                 pane,
                 undo_secs,
             } => {
+                self.pending_marks.remove(&cmd_id);
                 self.pending_undo.remove(&cmd_id);
                 if let Some((window, name)) = self.pending_close.remove(&cmd_id)
                     && undo_secs > 0
@@ -2718,11 +3450,14 @@ impl AppModel {
                         && let (Some((_, f)), Some(range)) = (&mut w.find, range)
                     {
                         f.on_frame(range);
+                        let m = self.mirrors.get(&pane);
+                        f.scope_finished(|id| m.is_some_and(|m| m.has_finished(id)));
                         finding.push(*id);
                     }
                 }
                 for w in finding {
                     self.run_find(w, None, fx);
+                    self.ask_scope(w, fx);
                 }
                 let hovering: Vec<WindowId> = self
                     .windows
@@ -2802,7 +3537,7 @@ impl AppModel {
             // 终端是重放出来的，行号也从头编：翻看的位置、选区都不作数了。
             for win in self.windows.values_mut() {
                 (win.top, win.behind, win.selection) = (None, false, None);
-                (win.current, win.copied) = (None, None);
+                (win.current, win.copied, win.bookmark) = (None, None, None);
                 win.find = None;
                 win.seen = panes.iter().map(|p| (p.id.clone(), p.out_seq)).collect();
             }
@@ -2842,6 +3577,7 @@ impl AppModel {
         self.settle_awaiting(fx);
         self.awaiting.clear();
         self.pending_new.clear();
+        self.pending_marks.clear();
         let waiting: Vec<WindowId> = self
             .windows
             .iter()
@@ -3213,7 +3949,7 @@ impl AppModel {
         win.waiting &= pane.is_none();
         win.sticky = None;
         (win.top, win.behind, win.selection) = (None, false, None);
-        (win.current, win.copied) = (None, None);
+        (win.current, win.copied, win.bookmark) = (None, None, None);
         win.find = None;
         let pointed = win.link.take().is_some();
         win.hover = None;

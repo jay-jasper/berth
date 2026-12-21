@@ -23,6 +23,8 @@ pub struct Decor {
     pub link: Vec<[u16; 3]>,
     /// 失败的命令的提示符在哪几行：左缘画一条红的，不占列。
     pub failed: Vec<u16>,
+    /// 有书签的行：左缘再画一条蓝的，挨着上面两条的右边。
+    pub bookmarks: Vec<u16>,
     /// 跳到的那条命令的提示符在哪一行：左缘画一条主题色的。也失败了时两条并排。
     pub current: Option<u16>,
     /// 查找命中的格子 `[行, 起, 止)`，按行排；同一行可以有几段。
@@ -325,6 +327,10 @@ pub fn build_instances_decor(
     for y in decor.failed.iter().filter(|y| **y < grid.rows) {
         let y = f32::from(*y) * ch;
         out.push(solid(0.0, y, 2.0 * thick, ch, theme.ansi[9]));
+    }
+    for y in decor.bookmarks.iter().filter(|y| **y < grid.rows) {
+        let y = f32::from(*y) * ch;
+        out.push(solid(4.0 * thick, y, 2.0 * thick, ch, theme.ansi[12]));
     }
     sections.text = out.len() as u32;
     if let Some(o) = overlay {

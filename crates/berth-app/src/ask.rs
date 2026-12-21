@@ -201,30 +201,49 @@ pub fn form(ask: &Ask) -> Form {
     }
 }
 
-/// 查找的弹层（S5c）。`n`：第几次打开的；换了就把焦点给输入框。
-pub fn find_form(n: u64, text: &str, status: String) -> Form {
-    Form {
-        id: format!("find-{n}"),
-        title: "查找".into(),
-        items: vec![Item::Input {
+/// 查找的弹层（S5c；过滤规格 3.1）。
+pub fn find_form(v: berth_ui_model::model::FindView) -> Form {
+    let toggle = |label: String, on: bool, action: &str| Item::Pick {
+        label: format!("{} {label}", if on { "[x]" } else { "[ ]" }),
+        action: action.into(),
+        current: false,
+    };
+    let mut items = vec![
+        Item::Input {
             key: "text".into(),
             label: "回车往上找，Shift+回车往下；有大写字母时区分大小写".into(),
-            initial: text.into(),
-        }],
+            initial: v.text,
+        },
+        toggle("正则".into(), v.regex, FIND_REGEX),
+        toggle("只看匹配的行".into(), v.list, FIND_LIST),
+    ];
+    if let Some((command, on)) = v.scope {
+        let label = format!("只在 {} 里", sidebar::clean(&command));
+        items.push(toggle(label, on, FIND_SCOPE));
+    }
+    let mut buttons = vec![
+        Button::new("上一处", FIND_UP),
+        Button::new("下一处", FIND_DOWN),
+    ];
+    if v.list {
+        buttons.push(Button::new("看原文", FIND_SHOW));
+    }
+    // 列着的时候先回到原来的位置，再按一次才关。
+    buttons.push(Button::new(if v.list { "返回" } else { "关闭" }, CANCEL));
+    Form {
+        id: format!("find-{}", v.id),
+        title: "查找".into(),
+        items,
         // 空着也留一行：弹层的高度不跳。
         status: Some((
-            if status.is_empty() {
+            if v.status.is_empty() {
                 " ".into()
             } else {
-                status
+                v.status
             },
             false,
         )),
-        buttons: vec![
-            Button::new("上一处", FIND_UP),
-            Button::new("下一处", FIND_DOWN),
-            Button::new("关闭", CANCEL),
-        ],
+        buttons,
         submit: FIND_UP.into(),
         submit_shift: FIND_DOWN.into(),
         change: FIND_TYPE.into(),
@@ -233,6 +252,10 @@ pub fn find_form(n: u64, text: &str, status: String) -> Form {
     }
 }
 
+pub const FIND_REGEX: &str = "find.regex";
+pub const FIND_LIST: &str = "find.list";
+pub const FIND_SCOPE: &str = "find.scope";
+pub const FIND_SHOW: &str = "find.show";
 pub const FIND_UP: &str = "find.up";
 pub const FIND_DOWN: &str = "find.down";
 pub const FIND_TYPE: &str = "find.type";

@@ -3,11 +3,13 @@
 use std::collections::VecDeque;
 
 use berth_ui_model::model::{
-    AppModel, CommandKey, Effect, Event, Pointer, ScreenFrameIn, ScrollBy,
+    AppModel, CommandKey, Effect, Event, FindOption, Pointer, ScreenFrameIn, ScrollBy,
 };
 use term_core::{RenderCell, TermEngine, Terminal};
 use term_proto::frame_msg::Frame;
-use term_proto::msg::{HistoryFetch, MouseInput, NamedKey, PaneState, Snapshot, pane_input};
+use term_proto::msg::{
+    HistoryFetch, KeyInput, MouseInput, NamedKey, PaneState, Snapshot, command_envelope, pane_input,
+};
 use term_proto::screen::{
     Subscription, Update, command_info, find_hits, history_rows, next_update, selection_text,
 };
@@ -1231,7 +1233,7 @@ impl Rig {
     }
 
     fn status(&self) -> String {
-        self.model.find_view(W).unwrap().2
+        self.model.find_view(W).unwrap().status
     }
 
     /// 画面上现在这一处的文字。
@@ -1286,7 +1288,7 @@ fn finding_walks_through_the_history() {
     assert!(r.model.found_cells(W).0.is_empty());
     r.handle(Event::FindOpen(W));
     while r.answer_find() {}
-    assert_eq!(r.model.find_view(W).unwrap().1, "line 5");
+    assert_eq!(r.model.find_view(W).unwrap().text, "line 5");
     // 从画面底部往上找：画面还停在最上面，最近的是最旧的那一处。
     assert_eq!(r.status(), "第 11 处，共 11 处");
 }
@@ -1705,4 +1707,531 @@ fn failed_checks_go_to_the_worktrees_agent() {
     );
     // check 的名字是别人起的：像密钥的照样隐去。
     assert!(!text.contains("ghp_0123456789"), "{text}");
+}
+
+// ---- 正则、只看匹配的行、只在这条命令里找（过滤规格） ----
+
+impl Rig {
+    fn option(&mut self, what: FindOption) {
+        self.handle(Event::FindOption { window: W, what });
+        self.settle();
+        while self.answer_find() {}
+    }
+
+    fn list_key(&mut self, key: NamedKey) {
+        self.handle(Event::Key {
+            window: W,
+            key: KeyInput {
+                key: key as i32,
+                ..Default::default()
+            },
+        });
+        self.settle();
+    }
+
+    fn pointer_at(&mut self, what: Pointer, y: i32) -> Vec<Effect> {
+        let fx = self.handle(Event::Pointer {
+            window: W,
+            what,
+            y,
+            cell: 9,
+            edge: 9,
+        });
+        self.settle();
+        fx
+    }
+
+    /// 列表各行去掉左边位置之后的文字（空行不要）。
+    fn listed(&self) -> Vec<String> {
+        assert!(self.model.listing(W));
+        let lines = self.lines().into_iter();
+        let body = lines.map(|l| l.chars().skip(7).collect::<String>().trim_end().to_string());
+        body.filter(|l| !l.is_empty()).collect()
+    }
+}
+
+/// 每 10 行一条 error，其余是杂音。
+fn noisy(range: std::ops::Range<u32>) -> String {
+    range
+        .map(|i| match i % 10 {
+            0 => format!("error: number {i}\r\n"),
+            _ => format!("noise {i}\r\n"),
+        })
+        .collect()
+}
+
+const PRESS: Pointer = Pointer::Press {
+    clicks: 1,
+    block: false,
+};
+
+#[test]
+fn only_matching_lines_are_listed_and_lead_back_to_the_text() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..200));
+    r.handle(Event::FindOpen(W));
+    r.find("error");
+    let before = r.lines();
+    r.option(FindOption::List);
+    // 最新的在最下面，满屏都是命中的行。
+    let want: Vec<String> = [150, 160, 170, 180, 190]
+        .iter()
+        .map(|n| format!("error: number {n}"))
+        .collect();
+    assert_eq!(r.listed()[1..], want[..]);
+    assert!(r.model.screen(W).unwrap().cursor.is_none());
+    assert_eq!(r.now(), "error", "the current hit is highlighted in place");
+    // 一次只要看得见的那几行，不是整段。
+    assert!(r.asked.is_empty());
+    // 上下键按条走，走出画面就跟着滚；不送给程序。
+    r.sent.clear();
+    for _ in 0..8 {
+        r.list_key(NamedKey::Up);
+    }
+    assert!(r.listed()[0].ends_with("110"), "{:?}", r.listed());
+    r.handle(Event::Text {
+        window: W,
+        text: "x".into(),
+    });
+    assert!(!r.sent.iter().any(|f| matches!(f, Frame::PaneInput(_))));
+    assert!(!r.model.program_wants_mouse(W));
+    // 滚轮翻列表。
+    r.wheel(true, false);
+    r.settle();
+    assert!(r.listed()[0].ends_with(" 80"), "{:?}", r.listed());
+    // 回车：回到原文，那一行放在中间，查找还开着。
+    r.list_key(NamedKey::Enter);
+    assert!(!r.model.listing(W));
+    assert_eq!(r.now(), "error");
+    assert!(
+        r.lines()[3].starts_with("error: number 110"),
+        "{:?}",
+        r.lines()
+    );
+    assert!(r.model.find_view(W).is_some());
+    // Esc：先回原文原来的位置，再关查找。
+    r.scroll(ScrollBy::Bottom);
+    let bottom = r.lines();
+    r.option(FindOption::List);
+    r.list_key(NamedKey::Up);
+    r.handle(Event::FindClose(W));
+    r.settle();
+    assert_eq!(r.lines(), bottom);
+    assert!(r.model.find_view(W).is_some());
+    r.handle(Event::FindClose(W));
+    assert!(r.model.find_view(W).is_none());
+    let _ = before;
+}
+
+#[test]
+fn clicking_a_listed_line_opens_it_and_dragging_copies_lines() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..100));
+    r.handle(Event::FindOpen(W));
+    r.find("error");
+    r.option(FindOption::List);
+    // 列着 50、60 … 90 之前的六条：拖第 1 到第 3 条。
+    let lines = r.listed();
+    r.pointer_at(PRESS, 1);
+    r.pointer_at(Pointer::Drag, 3);
+    r.pointer_at(Pointer::Release, 3);
+    assert!(r.model.listing(W), "a drag is not a click");
+    assert_eq!(r.model.selected_cells(W).len(), 3);
+    let fx = r.handle(Event::Copy(W));
+    let copied = fx.iter().find_map(|e| match e {
+        Effect::SetClipboard { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(copied.unwrap(), lines[1..=3].join("\n"));
+    // 点一条。
+    r.pointer_at(PRESS, 2);
+    r.pointer_at(Pointer::Release, 2);
+    assert!(!r.model.listing(W));
+    assert!(
+        r.lines().contains(&format!("{:<40}", lines[2]))
+            || r.lines().iter().any(|l| l.trim_end() == lines[2])
+    );
+}
+
+#[test]
+fn new_output_joins_the_list_without_moving_a_reader() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..200));
+    r.handle(Event::FindOpen(W));
+    r.find("error");
+    r.option(FindOption::List);
+    r.write(&noisy(200..212));
+    r.settle();
+    while r.answer_find() {}
+    assert!(r.listed().last().unwrap().ends_with("210"));
+    // 停在上面看：不动。
+    r.wheel(true, false);
+    r.settle();
+    let view = r.listed();
+    r.write(&noisy(212..260));
+    r.settle();
+    while r.answer_find() {}
+    assert_eq!(r.listed(), view);
+    // 清空历史、换 pane：不留旧东西。
+    r.write("\x1b[3J\x1b[2J\x1b[H");
+    r.settle();
+    while r.answer_find() {}
+    assert!(r.lines()[0].starts_with("没有匹配的行"), "{:?}", r.lines());
+}
+
+#[test]
+fn long_lines_keep_the_hit_in_view() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&format!("{}需要的 needle\r\n", "填".repeat(12)));
+    r.write(&noisy(1..9));
+    r.handle(Event::FindOpen(W));
+    r.find("needle");
+    r.option(FindOption::List);
+    assert_eq!(r.now(), "needle", "{:?}", r.lines());
+}
+
+#[test]
+fn regex_searches_and_explains_mistakes() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write("Warning: a\r\nerror 12\r\nerror x\r\nfine\r\n");
+    r.handle(Event::FindOpen(W));
+    r.option(FindOption::Regex);
+    r.find(r"error \d+|warning");
+    assert_eq!(r.status(), "第 1 处，共 2 处");
+    // `\W` 里的大写不算要区分大小写。
+    r.find(r"ERROR\W".to_lowercase().replace("\\w", "\\W").as_str());
+    assert!(r.status().ends_with("共 2 处"), "{}", r.status());
+    r.find("(");
+    assert!(r.status().starts_with("正则写错了："), "{}", r.status());
+    // 关掉再开，还是正则；切回普通文字。
+    r.handle(Event::FindClose(W));
+    r.handle(Event::FindOpen(W));
+    while r.answer_find() {}
+    assert!(r.model.find_view(W).unwrap().regex);
+    r.option(FindOption::Regex);
+    assert_eq!(r.status(), "没有找到");
+}
+
+#[test]
+fn a_search_can_stay_inside_one_command() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&shell_run("make a", "hit one\r\nhit two\r\n", 0));
+    r.write(&shell_run("make b", "hit three\r\n", 1));
+    r.write(PROMPT);
+    r.write("hit typed");
+    r.handle(Event::FindOpen(W));
+    r.answer_command();
+    r.find("hit");
+    assert!(r.status().ends_with("共 4 处"), "{}", r.status());
+    let scope = r.model.find_view(W).unwrap().scope;
+    assert_eq!(scope, Some(("make b".into(), false)));
+    r.option(FindOption::Scope);
+    assert_eq!(r.status(), "第 1 处，共 1 处");
+    // 有新输出、重找也不越界。
+    r.write("\r\nhit later\r\nhit later\r\n");
+    while r.answer_find() {}
+    assert_eq!(r.status(), "第 1 处，共 1 处");
+    r.option(FindOption::Scope);
+    assert!(r.status().ends_with("共 6 处"), "{}", r.status());
+    // 没有命令边界（agent 的界面、没有注入的 shell）：不给这个开关。
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write("plain\r\n");
+    r.handle(Event::FindOpen(W));
+    r.answer_command();
+    assert_eq!(r.model.find_view(W).unwrap().scope, None);
+}
+
+// ---- 书签（过滤规格 3.3） ----
+
+impl Rig {
+    /// 按一下书签键，「daemon」照做。
+    fn bookmark(&mut self) -> bool {
+        self.sent.clear();
+        self.handle(Event::ToggleBookmark(W));
+        let asked = self.sent.iter().find_map(|f| match f {
+            Frame::Command(c) => match &c.command {
+                Some(command_envelope::Command::ToggleBookmark(t)) => Some(t.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let t = asked.expect("asks the daemon");
+        assert_eq!(t.epoch, self.term.history_range().epoch);
+        let on = self.term.toggle_bookmark(t.row).unwrap();
+        self.frame();
+        while self.answer_find() {}
+        on
+    }
+
+    fn marked(&self) -> Vec<String> {
+        let lines = self.lines();
+        let rows = self.model.bookmarked_rows(W).into_iter();
+        rows.map(|y| lines[usize::from(y)].trim_end().to_string())
+            .collect()
+    }
+}
+
+#[test]
+fn bookmarks_show_and_lead_back() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..200));
+    // 查找的现在这处。
+    r.handle(Event::FindOpen(W));
+    r.find("number 50");
+    assert!(r.bookmark());
+    assert_eq!(r.marked(), ["error: number 50"]);
+    r.find("number 120");
+    assert!(r.bookmark());
+    r.handle(Event::FindClose(W));
+    // 跟着底部：光标那行。
+    r.scroll(ScrollBy::Bottom);
+    r.write("typing");
+    assert!(r.bookmark());
+    assert_eq!(r.marked(), ["typing"]);
+    // 查找框空着：上一处、下一处走书签，到头绕回来。
+    r.write(&noisy(200..260));
+    r.handle(Event::FindOpen(W));
+    r.find("");
+    assert!(r.status().starts_with("3 个书签"), "{}", r.status());
+    r.step(true);
+    assert_eq!(r.status(), "第 1 个书签，共 3 个");
+    r.step(true);
+    assert_eq!(r.marked(), ["error: number 120"]);
+    r.step(true);
+    r.step(true);
+    assert_eq!(r.status(), "第 1 个书签，共 3 个");
+    r.step(false);
+    assert_eq!(r.marked(), ["error: number 50"]);
+    // 停在书签上再按：去掉它。
+    assert!(!r.bookmark());
+    assert!(r.marked().is_empty());
+    assert!(r.status().starts_with("2 个书签"), "{}", r.status());
+    // 列表里也看得见。
+    r.find("error");
+    r.option(FindOption::List);
+    r.list_key(NamedKey::Home);
+    for _ in 0..30 {
+        r.list_key(NamedKey::Up);
+    }
+    r.list_key(NamedKey::Enter);
+    r.find("number 120");
+    r.option(FindOption::List);
+    assert_eq!(r.model.bookmarked_rows(W), [0]);
+}
+
+#[test]
+fn a_bookmark_defaults_to_the_middle_while_reading_back() {
+    let mut r = Rig::new(40, 7, 1 << 20);
+    r.write(&noisy(0..100));
+    r.scroll(ScrollBy::Top);
+    r.settle();
+    assert!(r.bookmark());
+    assert_eq!(r.marked(), ["noise 3"]);
+    // 没有书签时按「上一处」：说怎么打。
+    let mut r = Rig::new(40, 7, 1 << 20);
+    r.write("x\r\n");
+    r.handle(Event::FindOpen(W));
+    r.step(true);
+    assert!(r.says("还没有书签"));
+}
+
+// ---- 终审补的 ----
+
+impl Rig {
+    /// 按一个键（kind：0 按下、1 重复、2 松开），返回有没有送给程序。
+    fn raw_key(&mut self, key: NamedKey, kind: u32) -> bool {
+        self.sent.clear();
+        self.handle(Event::Key {
+            window: W,
+            key: KeyInput {
+                key: key as i32,
+                kind: kind as _,
+                ..Default::default()
+            },
+        });
+        self.settle();
+        let sent = self.sent.iter().any(|f| matches!(f, Frame::PaneInput(_)));
+        while self.answer_find() {}
+        sent
+    }
+
+    fn open_list(&mut self, text: &str) {
+        self.handle(Event::FindOpen(W));
+        self.find(text);
+        self.option(FindOption::List);
+    }
+}
+
+/// 离开列表的那个键不漏给程序：Esc 会打断 agent，回车会把提示发出去。
+#[test]
+fn keys_that_leave_the_list_do_not_reach_the_program() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    // 程序要松开事件（Kitty 键盘协议）。
+    r.write(&(noisy(0..100) + "\x1b[>3u"));
+    r.open_list("error");
+    assert!(!r.raw_key(NamedKey::Enter, 0));
+    assert!(!r.model.listing(W));
+    assert!(!r.raw_key(NamedKey::Enter, 1) && !r.raw_key(NamedKey::Enter, 1));
+    assert!(!r.raw_key(NamedKey::Enter, 2));
+    // 接着按 Esc：关查找。按着不放、松开也不漏。
+    assert!(!r.raw_key(NamedKey::Escape, 0));
+    assert!(r.model.find_view(W).is_none());
+    assert!(!r.raw_key(NamedKey::Escape, 1) && !r.raw_key(NamedKey::Escape, 2));
+    // 之后的 Esc 照常给程序。
+    assert!(r.raw_key(NamedKey::Escape, 0));
+
+    // Esc 两下：先回原文，再关查找。
+    r.open_list("error");
+    assert!(!r.raw_key(NamedKey::Escape, 0));
+    assert!(!r.model.listing(W) && r.model.find_view(W).is_some());
+    assert!(!r.raw_key(NamedKey::Escape, 2) && !r.raw_key(NamedKey::Escape, 0));
+    assert!(r.model.find_view(W).is_none());
+    r.raw_key(NamedKey::Escape, 2);
+    // 中间打过别的：不再拦。
+    r.open_list("error");
+    r.raw_key(NamedKey::Escape, 0);
+    r.raw_key(NamedKey::Escape, 2);
+    assert!(r.raw_key(NamedKey::Up, 0) && r.raw_key(NamedKey::Escape, 0));
+}
+
+/// 要的行刚好没了（清空、改尺寸）：下一帧接着要，不会一直空着。
+#[test]
+fn a_refused_fetch_does_not_leave_the_list_blank() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..200));
+    r.handle(Event::FindOpen(W));
+    r.find("error");
+    let what = FindOption::List;
+    r.handle(Event::FindOption { window: W, what });
+    assert_eq!(r.asked.len(), 1);
+    // 请求在路上时行号作废，空的答复先到。
+    r.term.resize(38, 6);
+    r.answer();
+    r.frame();
+    r.settle();
+    while r.answer_find() {}
+    r.settle();
+    let listed = r.listed();
+    assert_eq!(listed.len(), 6, "{listed:?}");
+}
+
+#[test]
+fn copying_reaches_rows_that_scrolled_out_of_the_list() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..400));
+    r.open_list("error");
+    let tail = r.listed();
+    r.pointer_at(PRESS, 5);
+    // 拖到上边外面：跟着翻，选中的越来越多。
+    for _ in 0..4 {
+        r.pointer_at(Pointer::Drag, -3);
+    }
+    r.pointer_at(Pointer::Release, -3);
+    assert!(r.model.listing(W));
+    // 翻到别处再复制。
+    r.handle(Event::Scroll {
+        window: W,
+        by: ScrollBy::Top,
+    });
+    r.settle();
+    let mut fx = r.handle(Event::Copy(W));
+    while let Some(f) = r.asked.pop_front() {
+        let rows = history_rows("p", &r.term, &f);
+        fx.extend(r.handle(Event::History(rows)));
+    }
+    let copied = fx.iter().find_map(|e| match e {
+        Effect::SetClipboard { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let copied = copied.expect("copied");
+    let lines: Vec<&str> = copied.lines().collect();
+    assert_eq!(lines.len(), 18, "{lines:?}");
+    assert_eq!(*lines.last().unwrap(), tail[5]);
+    assert_eq!(lines[0], "error: number 220");
+}
+
+/// 改了宽度、命令跑完了，「只在这条命令里」还是那条命令。
+#[test]
+fn the_command_scope_follows_its_command() {
+    let answer = |r: &mut Rig| {
+        for _ in 0..20 {
+            while r.answer_find() {}
+            if r.answer_command().is_none() {
+                break;
+            }
+        }
+    };
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&shell_run("make a", "hit one\r\n", 0));
+    r.write(&shell_run("make b", "hit two\r\nhit three\r\n", 0));
+    r.write(PROMPT);
+    r.handle(Event::FindOpen(W));
+    answer(&mut r);
+    r.find("hit");
+    r.option(FindOption::Scope);
+    assert_eq!(r.status(), "第 1 处，共 2 处");
+    // 之后又跑了一条，再改宽度：要往上找回原来那条。
+    r.write(&("hit".to_owned() + &shell_run("make c", "hit four\r\n", 0) + PROMPT));
+    answer(&mut r);
+    assert!(r.status().ends_with("共 2 处"), "{}", r.status());
+    r.term.resize(30, 6);
+    r.frame();
+    answer(&mut r);
+    assert!(r.status().ends_with("共 2 处"), "{}", r.status());
+    assert_eq!(
+        r.model.find_view(W).unwrap().scope,
+        Some(("make b".into(), true))
+    );
+    // 清空历史：那条没了，说明白，改为全部查找。
+    r.write("\x1b[3J\x1b[2J\x1b[Hhit new\r\n");
+    answer(&mut r);
+    assert_eq!(r.model.find_view(W).unwrap().scope, None);
+    assert!(r.status().ends_with("共 1 处"), "{}", r.status());
+}
+
+/// 两栏看同一个 pane：一栏列着，一栏翻原文，互不耽误。
+#[test]
+fn a_list_beside_the_text_of_the_same_pane() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..400));
+    r.handle(Event::Split {
+        window: 100,
+        from: W,
+        show: Some("p".into()),
+        argv: vec![],
+        cwd: String::new(),
+    });
+    r.open_list("error");
+    r.handle(Event::Scroll {
+        window: 100,
+        by: ScrollBy::To(50),
+    });
+    r.settle();
+    r.list_key(NamedKey::Home);
+    let g = r.model.screen(100).unwrap();
+    assert!(text(&g.cells[..40]).starts_with("error: number 50"));
+    assert!(r.listed()[0].ends_with("number 0"), "{:?}", r.listed());
+}
+
+/// 一直有新的命中也不会越攒越多。
+#[test]
+fn hits_are_capped() {
+    let mut r = Rig::new(40, 6, 64 << 20);
+    r.handle(Event::FindOpen(W));
+    r.find("e");
+    for _ in 0..30 {
+        r.write(&"eeeeeeeeee\r\n".repeat(100));
+        while r.answer_find() {}
+    }
+    let status = r.status();
+    assert!(status.contains("共 10000 处以上"), "{status}");
+}
+
+#[test]
+fn switching_panes_or_losing_the_connection_ends_the_list() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&noisy(0..100));
+    r.open_list("error");
+    r.handle(Event::Disconnected);
+    assert!(!r.model.listing(W));
 }

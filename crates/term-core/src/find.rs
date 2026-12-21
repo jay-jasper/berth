@@ -15,6 +15,9 @@ pub const MAX_NEEDLE: usize = 256;
 pub struct Needle {
     text: String,
     kind: Kind,
+    /// 看过多少字节（只有别人给的办法才记）：一行里命中很多时，每一处都要从那里重新看到行尾，
+    /// 花的力气是行长的平方，不能只按行长算。
+    work: std::cell::Cell<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -25,6 +28,18 @@ enum Kind {
     Ascii,
     /// 不分大小写，逐字折成小写比。
     Folded(Vec<char>),
+    Custom(Custom),
+}
+
+#[derive(Clone)]
+struct Custom(FindFn);
+
+type FindFn = std::sync::Arc<dyn Fn(&str, usize) -> Option<Range<usize>> + Send + Sync>;
+
+impl std::fmt::Debug for Custom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Custom")
+    }
 }
 
 fn fold(c: char) -> char {
@@ -51,7 +66,44 @@ impl Needle {
         Some(Needle {
             text: text.to_string(),
             kind,
+            work: Default::default(),
         })
+    }
+
+    /// 用别的办法找（正则由调用方提供：本 crate 不依赖任何 crate）。`find(文字, 从哪个字节起)` 给出第一处；
+    /// 空的匹配会跳过。
+    pub fn custom(
+        find: impl Fn(&str, usize) -> Option<Range<usize>> + Send + Sync + 'static,
+    ) -> Needle {
+        Needle {
+            text: String::new(),
+            kind: Kind::Custom(Custom(std::sync::Arc::new(find))),
+            work: Default::default(),
+        }
+    }
+
+    /// 一批该花多少力气（字节），别占住 daemon。
+    pub(crate) fn batch(&self) -> usize {
+        match self.kind {
+            Kind::Custom(_) => 2 << 20,
+            _ => 1 << 20,
+        }
+    }
+
+    /// 找完 `len` 字节的一段花了多少力气。
+    pub(crate) fn spent(&self, len: usize) -> usize {
+        match self.kind {
+            Kind::Custom(_) => self.work.take(),
+            _ => len,
+        }
+    }
+
+    /// 折行的逻辑行最多拼多少行。力气是长度平方的，拼得短得多：约 4000 格。
+    pub(crate) fn max_join(&self, cols: u16) -> u64 {
+        match self.kind {
+            Kind::Custom(_) => (4000 / u64::from(cols.max(1))).clamp(1, MAX_JOIN),
+            _ => MAX_JOIN,
+        }
     }
 
     /// `hay` 里从 `from` 起的第一处（字节范围）。
@@ -76,6 +128,19 @@ impl Needle {
                         && hay[*i..*i + text.len()].eq_ignore_ascii_case(text)
                 })?;
                 Some(from + at..from + at + text.len())
+            }
+            Kind::Custom(find) => {
+                let mut from = from;
+                loop {
+                    self.work
+                        .set(self.work.get() + hay.len() - from.min(hay.len()));
+                    let m = (find.0)(hay, from)?;
+                    if !m.is_empty() {
+                        return Some(m);
+                    }
+                    // 空的匹配（`a*`）不算，从下一个字接着找。
+                    from = m.end + hay[m.end..].chars().next()?.len_utf8();
+                }
             }
             Kind::Folded(chars) => rest.char_indices().find_map(|(at, _)| {
                 let mut it = rest[at..].chars();

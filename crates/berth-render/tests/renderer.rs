@@ -373,6 +373,25 @@ fn reverse_video_and_cursor_shapes_reach_the_screen() {
     assert_eq!(f.pixel(3, 6), t.fg);
 }
 
+#[test]
+fn a_bookmark_bar_sits_beside_the_others() {
+    use berth_render::batch::Decor;
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let decor = Decor {
+        failed: vec![0],
+        current: Some(0),
+        bookmarks: vec![0],
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"  A", decor, false);
+    assert_eq!(f.pixel(0, 0), t.ansi[9]);
+    assert_eq!(f.pixel(2, 0), t.cursor);
+    assert_eq!(f.pixel(4, 0), t.ansi[12]);
+    assert_eq!(f.pixel(7, 0), t.bg);
+}
+
 /// 分屏里没有焦点的一栏：文字往背景靠，背景不变。
 #[test]
 fn a_dimmed_frame_fades_towards_the_background() {

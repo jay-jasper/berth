@@ -2169,6 +2169,7 @@ impl Daemon {
             Command::ClosePane(c) => &c.pane,
             Command::SetTitle(c) => &c.pane,
             Command::ClaimSizeOwner(c) => &c.pane,
+            Command::ToggleBookmark(c) => &c.pane,
             Command::NewPane(_)
             | Command::StopDaemon(_)
             | Command::Hook(_)
@@ -2225,6 +2226,19 @@ impl Daemon {
                 self.update(&id, |r| r.name = c.title);
             }
             Command::ClaimSizeOwner(_) => self.update(&id, |r| r.size_owner = Some(conn)),
+            Command::ToggleBookmark(c) => {
+                let term = self.panes.get_mut(&id).and_then(|rt| rt.term.as_mut());
+                let done = term
+                    .filter(|t| t.term.history_range().epoch == c.epoch)
+                    .and_then(|t| t.term.toggle_bookmark(c.row));
+                if done.is_none() {
+                    let f = rejected(cmd_id, Reason::Invalid, "这一行打不了书签", epoch);
+                    self.send(conn, f);
+                    return Flow::Continue;
+                }
+                // 没有新输出也要让窗口看到。
+                self.flush_pane(&id);
+            }
             Command::NewPane(_)
             | Command::StopDaemon(_)
             | Command::Hook(_)

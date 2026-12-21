@@ -272,3 +272,41 @@ fn paste_is_bracketed_when_the_mode_is_on() {
     assert!(text.contains("2   0   0   ~"), "{text}");
     d.finish();
 }
+
+/// 书签：没有新输出也马上送到，行号对不上的拒绝。
+#[test]
+fn a_bookmark_reaches_every_window_at_once() {
+    use term_proto::msg::command_envelope::Command;
+    use term_proto::msg::command_reply::Reply;
+    let d = start_in_process("bm");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh("echo ready; sleep 30"));
+    wait_capture(&mut c, &id, "ready");
+    let mut w = Client::connect(&d.paths, ClientKind::App).unwrap();
+    w.subscribe(&id).unwrap();
+    let epoch = loop {
+        match w.next_screen(Duration::from_secs(10)).unwrap().unwrap() {
+            ScreenFrame::Snapshot(s) => break s.history.unwrap().epoch,
+            _ => continue,
+        }
+    };
+    let mut toggle = |epoch, row| {
+        let pane = id.clone();
+        let t = term_proto::msg::ToggleBookmark { pane, epoch, row };
+        let reply = c.command(Command::ToggleBookmark(t)).unwrap();
+        matches!(reply.reply, Some(Reply::Ack(_)))
+    };
+    assert!(!toggle(epoch + 9, 0));
+    assert!(!toggle(epoch, 10_000));
+    assert!(toggle(epoch, 0));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no frame with the bookmark");
+        if let Some(ScreenFrame::Delta(d)) = w.next_screen(Duration::from_millis(500)).unwrap()
+            && let Some(b) = d.bookmarks
+        {
+            assert_eq!(b.rows, [0]);
+            break;
+        }
+    }
+}

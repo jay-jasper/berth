@@ -14,11 +14,11 @@ use term_core::{
 };
 
 use crate::msg::{
-    Cluster, CommandFetch, CommandInfo, CommandMark, CommandWhich, CursorShape, DeltaOp, FindFetch,
-    FindHits, GridSize, HistoryFetch, HistoryRange, HistoryRows, ImagePlacement, ImageTable,
-    LinkDef, OutputRange, PaletteColor, RowPatch, RowsOp, Run, ScreenColor, ScreenColors,
-    ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, TextData, TextFetch, delta_op,
-    screen_color,
+    BookmarkTable, Cluster, CommandFetch, CommandInfo, CommandMark, CommandWhich, CursorShape,
+    DeltaOp, FindFetch, FindHits, GridSize, HistoryFetch, HistoryRange, HistoryRows,
+    ImagePlacement, ImageTable, LinkDef, OutputRange, PaletteColor, RowPatch, RowsOp, Run,
+    ScreenColor, ScreenColors, ScreenCursor, ScreenDelta, ScreenSnapshot, ScreenStyle, TextData,
+    TextFetch, delta_op, screen_color,
 };
 
 /// 默认样式不写（`style` 缺省即默认）。链接不在 `ScreenStyle` 里，走 `Run.link`。
@@ -256,13 +256,22 @@ pub fn find_hits(pane: &str, term: &Terminal, fetch: &FindFetch) -> FindHits {
         epoch,
         from: fetch.end,
         hits: Vec::new(),
+        error: String::new(),
     };
     if fetch.epoch != epoch {
         return out;
     }
-    let Some(needle) = Needle::new(&fetch.text, fetch.match_case) else {
-        out.from = fetch.first;
-        return out;
+    let needle = match fetch.regex {
+        true => regex_needle(&fetch.text, fetch.match_case),
+        false => Needle::new(&fetch.text, fetch.match_case).map(Ok),
+    };
+    let needle = match needle {
+        Some(Ok(n)) => n,
+        bad => {
+            out.from = fetch.first;
+            out.error = bad.and_then(Result::err).unwrap_or_default();
+            return out;
+        }
     };
     let (hits, from) = term.find(&needle, fetch.first, fetch.end, MAX_HITS);
     out.from = from;
@@ -276,6 +285,32 @@ pub fn find_hits(pane: &str, term: &Terminal, fetch: &FindFetch) -> FindHits {
         })
         .collect();
     out
+}
+
+/// 正则编译出来最多多大。
+const MAX_REGEX: usize = 1 << 20;
+
+/// 空的、太长的是 None；写错了、太大的给出原因（英文的，引擎说的）。
+fn regex_needle(text: &str, match_case: bool) -> Option<Result<Needle, String>> {
+    if text.is_empty() || text.len() > term_core::find::MAX_NEEDLE {
+        return None;
+    }
+    let built = regex::RegexBuilder::new(text)
+        .case_insensitive(!match_case)
+        .size_limit(MAX_REGEX)
+        .dfa_size_limit(MAX_REGEX)
+        .build();
+    Some(match built {
+        Ok(re) => Ok(Needle::custom(move |hay, from| {
+            Some(re.find_at(hay, from)?.range())
+        })),
+        // 多行的说明里最后一行是原因，前面是画出来的位置。
+        Err(e) => {
+            let e = e.to_string();
+            let last = e.lines().last().unwrap_or_default();
+            Err(last.trim_start_matches("error: ").to_string())
+        }
+    })
 }
 
 /// 答一个 `CommandFetch`。
@@ -335,11 +370,19 @@ pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> Histor
         .min(from.saturating_add((MAX_HISTORY_CELLS / u64::from(term.size().0)).max(1)));
     let mut bytes = 0;
     let (mut sent, keys) = (HashMap::new(), RandomState::new());
-    for at in from..end {
+    let most = (MAX_HISTORY_CELLS / u64::from(term.size().0)).clamp(1, MAX_HISTORY_ROWS) as usize;
+    let some = fetch.only.iter().copied();
+    let some = some.filter(|at| (from..range.end).contains(at)).take(most);
+    let rows: Vec<u64> = match fetch.only.is_empty() {
+        true => (from..end).collect(),
+        false => some.collect(),
+    };
+    for at in rows {
         let Some(row) = term.history_row((at - range.first) as usize) else {
             break;
         };
-        let mut patch = encode_row((at - from) as u16, &row.cells);
+        let mut patch = encode_row(0, &row.cells);
+        patch.y = u32::try_from(at - from).unwrap_or(u32::MAX);
         patch.wrapped = row.wrapped;
         patch.command = row.command.map(command_mark);
         let links = links_of(term, std::slice::from_ref(&patch), &mut sent, &keys);
@@ -350,6 +393,9 @@ pub fn history_rows(pane: &str, term: &Terminal, fetch: &HistoryFetch) -> Histor
         }
         out.rows.push(patch);
         out.links.extend(links);
+    }
+    if !fetch.only.is_empty() {
+        return out;
     }
     let given = from..from + out.rows.len() as u64;
     out.images = term
@@ -454,6 +500,8 @@ pub struct Subscription {
     colors: ScreenColors,
     /// 上一帧时屏幕上的图片。
     images: ImageTable,
+    /// 上一帧时有书签的行。
+    bookmarks: Vec<u64>,
     /// 这个订阅收到过的超链接：编号 → 内容的指纹（快照时重来）。
     links_sent: HashMap<u32, u64>,
     /// 算指纹用的密钥（每个订阅随机）。
@@ -480,6 +528,7 @@ impl Subscription {
             flags: Flags::default(),
             colors: ScreenColors::default(),
             images: ImageTable::default(),
+            bookmarks: Vec::new(),
             links_sent: HashMap::new(),
             link_keys: RandomState::new(),
             need_snapshot: true,
@@ -561,6 +610,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     };
     let colors = colors_of(term);
     let images = images_of(term);
+    let bookmarks = term.bookmarks();
     let size = Some(GridSize {
         cols: u32::from(cols),
         rows: u32::from(rows),
@@ -580,6 +630,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             key_release,
             colors: (colors != ScreenColors::default()).then(|| colors.clone()),
             images: (!images.placements.is_empty()).then(|| images.clone()),
+            bookmarks: bookmarks.clone(),
             history: Some(history),
             alternate_scroll,
             bracketed_paste,
@@ -594,6 +645,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
         let links = links_of(term, &changed, &mut sub.links_sent, &sub.link_keys);
         let recolored = sub.colors != colors;
         let moved = sub.images != images;
+        let marked = sub.bookmarks != bookmarks;
         let mut ops = Vec::new();
         if !changed.is_empty() {
             ops.push(DeltaOp {
@@ -611,6 +663,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             && sub.flags == flags
             && !recolored
             && !moved
+            && !marked
         {
             return None;
         }
@@ -625,6 +678,9 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             key_release,
             colors: recolored.then(|| colors_diff(&sub.colors, &colors)),
             images: moved.then(|| images.clone()),
+            bookmarks: marked.then(|| BookmarkTable {
+                rows: bookmarks.clone(),
+            }),
             history: Some(history),
             alternate_scroll,
             bracketed_paste,
@@ -642,6 +698,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     sub.flags = flags;
     sub.colors = colors;
     sub.images = images;
+    sub.bookmarks = bookmarks;
     sub.size = Some((cols, rows));
     sub.need_snapshot = false;
     sub.finished = term.finished_commands();
@@ -761,6 +818,7 @@ mod tests {
                     epoch,
                     from,
                     count,
+                    ..Default::default()
                 },
             )
         };
@@ -780,7 +838,80 @@ mod tests {
             epoch,
             from: 0,
             count: 1,
+            ..Default::default()
         };
         assert_eq!(history_rows("p", &t, &f).rows.len(), 1);
+    }
+
+    fn ask(t: &Terminal, text: &str, match_case: bool) -> FindHits {
+        let fetch = FindFetch {
+            epoch: t.history_range().epoch,
+            text: text.into(),
+            match_case,
+            regex: true,
+            end: u64::MAX,
+            ..Default::default()
+        };
+        find_hits("p", t, &fetch)
+    }
+
+    #[test]
+    fn regex_finds_across_folded_rows_and_wide_cells() {
+        let mut t = Terminal::new(10, 4);
+        t.feed(
+            "error: 编译失败 now\r\nWARNING x\r\nok\r\nlast error\r\n".as_bytes(),
+            &mut Vec::new(),
+        );
+        let at = |h: &FindHits| -> Vec<(u64, u32, u64, u32)> {
+            let mut v: Vec<_> = h
+                .hits
+                .iter()
+                .map(|h| (h.start_row, h.start_col, h.end_row, h.end_col))
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        let got = ask(&t, "error|warning", false);
+        assert_eq!(got.error, "");
+        assert_eq!(at(&got), [(0, 0, 0, 5), (2, 0, 2, 7), (4, 5, 4, 10)]);
+        assert_eq!(at(&ask(&t, "error|warning", true)).len(), 2);
+        // 「编译失败」折在第一、二行之间；行首行尾按整段逻辑行算。
+        assert_eq!(at(&ask(&t, "编.*失败", true)), [(0, 7, 1, 6)]);
+        assert_eq!(at(&ask(&t, "^ok$", true)), [(3, 0, 3, 2)]);
+        // 空的匹配不算，也不会转圈。
+        assert!(ask(&t, "x*", true).hits.len() == 1);
+        assert!(ask(&t, "z*", true).hits.is_empty());
+    }
+
+    #[test]
+    fn a_bad_regex_says_why() {
+        let t = Terminal::new(10, 4);
+        for bad in ["(", "[a", "(\\w{200}){200}"] {
+            let got = ask(&t, bad, true);
+            assert!(got.hits.is_empty() && !got.error.is_empty(), "{bad}");
+            assert!(!got.error.contains('\n'), "{}", got.error);
+            assert_eq!(got.from, 0, "nothing left to ask for");
+        }
+    }
+
+    #[test]
+    fn only_the_rows_asked_for_come_back() {
+        let mut t = Terminal::new(10, 4);
+        for i in 0..100 {
+            t.feed(format!("line {i}\r\n").as_bytes(), &mut Vec::new());
+        }
+        let r = t.stored_history();
+        let fetch = HistoryFetch {
+            pane: "p".into(),
+            epoch: r.epoch,
+            from: 3,
+            count: 1,
+            only: vec![3, 40, 90, 5000],
+        };
+        let got = history_rows("p", &t, &fetch);
+        assert_eq!(got.from, 3);
+        let ys: Vec<u32> = got.rows.iter().map(|r| r.y).collect();
+        assert_eq!(ys, [0, 37, 87]);
+        assert!(got.rows[1].runs[0].text.starts_with("line 40"));
     }
 }

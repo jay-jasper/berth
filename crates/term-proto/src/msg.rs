@@ -285,7 +285,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -332,6 +332,8 @@ pub mod command_envelope {
         SaveLayout(super::SaveLayout),
         #[prost(message, tag = "25")]
         NotifyTest(super::NotifyTest),
+        #[prost(message, tag = "26")]
+        ToggleBookmark(super::ToggleBookmark),
     }
 }
 
@@ -1473,6 +1475,9 @@ pub struct ScreenSnapshot {
     /// 程序开了括号粘贴（`?2004`）。每一帧都带。S5a 新增。
     #[prost(bool, tag = "14")]
     pub bracketed_paste: bool,
+    /// 有书签的行（绝对行号，升序）。
+    #[prost(uint64, repeated, tag = "15")]
+    pub bookmarks: Vec<u64>,
 }
 
 /// 程序改过的颜色：盖在窗口的主题上面。颜色是 `0xRRGGBB`。
@@ -1509,6 +1514,13 @@ pub struct ThemeColors {
     pub bg: u32,
     #[prost(uint32, tag = "3")]
     pub cursor: u32,
+}
+
+/// 一个 pane 里有书签的行（绝对行号，升序）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct BookmarkTable {
+    #[prost(uint64, repeated, tag = "1")]
+    pub rows: Vec<u64>,
 }
 
 /// 增量：只在 `seq == 上一帧 + 1` 时应用。标签 4（styles）、5（links）预留给字典。
@@ -1557,6 +1569,9 @@ pub struct ScreenDelta {
     /// 上一帧之后结束的命令：它们的提示符可能已经滚进历史、收到的一方手上的那一行还是旧样子。S5c 新增。
     #[prost(message, repeated, tag = "16")]
     pub finished: Vec<CommandMark>,
+    /// 书签变了：现在的全部。
+    #[prost(message, optional, tag = "17")]
+    pub bookmarks: Option<BookmarkTable>,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。
@@ -1596,6 +1611,9 @@ pub struct HistoryFetch {
     pub from: u64,
     #[prost(uint32, tag = "4")]
     pub count: u32,
+    /// 非空时只要这些行（升序，`from` 是第一个）；答复里各行的 `y` 说明是哪一行，不带图片。
+    #[prost(uint64, repeated, tag = "5")]
+    pub only: Vec<u64>,
 }
 
 /// daemon → 窗口：`HistoryFetch` 的应答，每个请求正好一条。`epoch` 对不上、行已经淘汰时 `rows` 是空的。
@@ -1731,6 +1749,9 @@ pub struct FindFetch {
     /// 到屏幕底为止的给 `u64::MAX`。
     #[prost(uint64, tag = "7")]
     pub end: u64,
+    /// `text` 是正则。旧 daemon 当普通文字找。
+    #[prost(bool, tag = "8")]
+    pub regex: bool,
 }
 
 /// daemon → 窗口：`FindFetch` 的应答，每个请求正好一条。`[from, end)` 找完了；`from` 比 `first` 大就从那里接着要，
@@ -1747,6 +1768,9 @@ pub struct FindHits {
     pub from: u64,
     #[prost(message, repeated, tag = "5")]
     pub hits: Vec<OutputRange>,
+    /// 正则写错了：原因（这时没有 `hits`）。
+    #[prost(string, tag = "6")]
+    pub error: String,
 }
 
 /// daemon → 窗口：pane 里的程序要写系统剪贴板（OSC 52）。只发给正显示着它、并且有焦点的窗口；
@@ -2006,6 +2030,17 @@ pub struct Notify {
     pub title: String,
     #[prost(string, tag = "3")]
     pub body: String,
+}
+
+/// 给一行打上书签，已经有的去掉。`row` 是绝对行号，属于哪个 `epoch`；对不上、行不在了、太多了时拒绝。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ToggleBookmark {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub epoch: u64,
+    #[prost(uint64, tag = "3")]
+    pub row: u64,
 }
 
 /// `berth notify --test`：不进收件箱，立刻用一条假通知跑一次 `[notify] command`，跑完才回复

@@ -632,6 +632,7 @@ fn history_is_fetched_by_absolute_row() {
             epoch,
             from,
             count,
+            ..Default::default()
         }));
         w.next(|f| match f {
             Frame::HistoryRows(r) => Some(r),

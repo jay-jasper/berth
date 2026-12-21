@@ -180,3 +180,35 @@ fn rewrapped_text_is_found_anywhere() {
     assert!(t.history_range().end >= 2);
     assert_eq!(all(&t, "ijKL", false).len(), 1, "in history");
 }
+
+/// 别人给的办法（正则）在很长的一行里命中很多时，每一批花的力气有上限（终审 C1：曾经一批十几秒）。
+#[test]
+fn a_long_line_full_of_hits_does_not_take_one_batch_forever() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut t = Terminal::new(200, 10);
+    t.feed("ab".repeat(100_000).as_bytes(), &mut Vec::new());
+    let work = Arc::new(AtomicUsize::new(0));
+    let seen = work.clone();
+    // 每次都看到行尾，只认一个字：最坏的那种正则。
+    let needle = Needle::custom(move |hay, from| {
+        seen.fetch_add(hay.len() - from, Ordering::Relaxed);
+        let at = hay[from..].find('a')? + from;
+        Some(at..at + 1)
+    });
+    let (mut end, mut hits, mut batches) = (u64::MAX, 0, 0);
+    loop {
+        let (found, from) = t.find(&needle, 0, end, usize::MAX);
+        hits += found.len();
+        batches += 1;
+        let one = work.swap(0, Ordering::Relaxed);
+        assert!(one < 12 << 20, "{one} bytes in one batch");
+        if from == 0 {
+            break;
+        }
+        assert!(from < end);
+        end = from;
+    }
+    assert_eq!(hits, 100_000);
+    assert!(batches > 5);
+}

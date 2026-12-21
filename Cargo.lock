@@ -3239,6 +3239,7 @@ name = "term-proto"
 version = "0.1.0"
 dependencies = [
  "prost",
+ "regex",
  "term-core",
  "thiserror",
 ]

@@ -723,6 +723,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "ScreenSnapshot",
             Frame::ScreenSnapshot(ScreenSnapshot {
+                bookmarks: vec![],
                 pane: s("p1"),
                 seq: 3,
                 size: Some(GridSize { cols: 80, rows: 24 }),
@@ -748,6 +749,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "ScreenDelta",
             Frame::ScreenDelta(ScreenDelta {
+                bookmarks: None,
                 pane: s("p1"),
                 seq: 4,
                 size: Some(GridSize { cols: 80, rows: 24 }),
@@ -810,6 +812,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 epoch: 2,
                 from: 1000,
                 count: 120,
+                only: vec![],
             }),
         ),
         (
@@ -906,6 +909,28 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 match_case: true,
                 first: 100,
                 end: u64::MAX,
+                regex: false,
+            }),
+        ),
+        (
+            "FindFetch.regex",
+            Frame::FindFetch(FindFetch {
+                regex: true,
+                ..Default::default()
+            }),
+        ),
+        (
+            "FindHits.error",
+            Frame::FindHits(FindHits {
+                error: s("unclosed group"),
+                ..Default::default()
+            }),
+        ),
+        (
+            "HistoryFetch.only",
+            Frame::HistoryFetch(HistoryFetch {
+                only: vec![3, 900],
+                ..Default::default()
             }),
         ),
         (
@@ -921,6 +946,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     end_row: 121,
                     end_col: 2,
                 }],
+                error: String::new(),
             }),
         ),
         (
@@ -1535,6 +1561,28 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 title: s("t"),
                 body: s("b"),
             })),
+        ),
+        (
+            "Command.ToggleBookmark",
+            command(command_envelope::Command::ToggleBookmark(ToggleBookmark {
+                pane: s("p1"),
+                epoch: 3,
+                row: 120,
+            })),
+        ),
+        (
+            "ScreenSnapshot.bookmarks",
+            Frame::ScreenSnapshot(ScreenSnapshot {
+                bookmarks: vec![7, 120],
+                ..Default::default()
+            }),
+        ),
+        (
+            "ScreenDelta.bookmarks",
+            Frame::ScreenDelta(ScreenDelta {
+                bookmarks: Some(BookmarkTable { rows: vec![7] }),
+                ..Default::default()
+            }),
         ),
         (
             "Command.NotifyTest",

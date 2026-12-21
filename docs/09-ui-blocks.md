@@ -40,7 +40,7 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
 - 边缘装饰（nsh 控件，位于画布之外，避免 Windows airspace 问题）：标题栏（标题、cwd、状态图标）、右上角动作按钮；覆盖在画布上方的东西（搜索框、命令面板）用独立 popup 窗口（Windows）或同层叠放（macOS、Linux），见 [06](06-shell-nsh.md) 第 7 节。
 - **命令块**（依赖 OSC 133，决定见 [ADR-0015](decisions/ADR-0015-command-blocks-row-marks.md)；参考 Warp Block 的交互，不照搬其每命令一网格）：
   - 上一条/下一条命令跳转；复制某条命令、输出或两者；重跑；
-  - 退出码非 0 的命令在左侧标红；书签（滚动条上有位置标记）；
+  - 退出码非 0 的命令在左侧标红；书签（没有滚动条，不画位置标记）；
   - sticky command header：长输出滚动时把命令行固定在 pane 顶部，点击跳回开头；
   - 限定在一条命令内查找；正则过滤视图（不删行、可反选、可带上下文行）；
   - 「交给 agent」：把某条命令和它的输出作为输入发给同 worktree 的 agent（第 3.2 节）。
@@ -52,6 +52,9 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
     窗口内存里；`@` 补全 pane 当前目录底下的文件，插入 `@路径`。agent 正在干活时照发（Claude Code 会排队，Codex 插进当前这一轮）；前台是 shell、没检测到
     agent、没开括号粘贴、agent 正等用户回答时不发，原因写在框里。粘贴、拖入图片还没有做。
 - **给 pane 起名字（2026-12-20）**：`Cmd+Shift+L`（别的平台 `Ctrl+Shift+L`）弹出输入框，预填现在起的名字，空着提交就清掉（[16](16-attention.md) 第 5 节）。
+- **过滤、正则查找、书签（2026-12-21，[规格](superpowers/specs/2026-12-21-filter-bookmarks-design.md)）**：按行做，不靠命令边界，agent 的 pane 里也能用。
+  列表是界面模型拼出来的一屏，看得见的那几行用 `HistoryFetch.only` 去要；书签记在内核的行标记上，跟着滚动与重排走，整份随帧发给窗口。
+  不存盘。没有反选、上下文行、滚动条。
 - **分屏（2026-12-21，[规格](superpowers/specs/2026-12-21-split-view-design.md)）**：每一栏是 `berth-ui-model` 里的一个「窗口」，哪几栏在哪个系统窗口由
   `berth-app` 的 `splits` 管；同方向连续分的在同一层。快捷键见 README。没有焦点的栏压暗；侧栏里别的栏的 pane 用浅一档的底色。
   布局整份存在 daemon（`SaveLayout`），窗口程序启动后第一次连上时恢复；系统窗口的位置与大小不存。还没有：拖动换位置、放大一栏、tab、diff 放进分栏。

@@ -44,6 +44,8 @@ pub struct ScreenMirror {
     key_release: bool,
     /// 屏幕上的图片，按画的顺序。
     images: Vec<ImagePlacement>,
+    /// 有书签的行（绝对行号，升序）。
+    bookmarks: Vec<u64>,
     /// 程序改过的颜色（盖在主题上面）。
     colors: ScreenColors,
     /// 画面里用到的超链接：单元格的 `link()` → (地址, 程序给的名字)。
@@ -97,6 +99,11 @@ impl ScreenMirror {
     /// 屏幕上的图片，按画的顺序（先画的在下面）。
     pub fn images(&self) -> &[ImagePlacement] {
         &self.images
+    }
+
+    /// 有书签的行（绝对行号，升序）。
+    pub fn bookmarks(&self) -> &[u64] {
+        &self.bookmarks
     }
 
     /// 程序改过的颜色；都没改过时各项是空的。
@@ -167,6 +174,11 @@ impl ScreenMirror {
         Some(self.finished.get(&mark.id).copied().unwrap_or(mark))
     }
 
+    /// 编号是 `id` 的命令结束了（订阅以来看到的）。
+    pub fn has_finished(&self, id: u32) -> bool {
+        self.finished.contains_key(&id)
+    }
+
     /// 那一屏上的图片。
     pub fn view_images(&self, top: u64) -> Vec<ImagePlacement> {
         let Some(range) = self.history else {
@@ -210,9 +222,10 @@ impl ScreenMirror {
                         ..row.clone()
                     },
                 );
-                (line.cells.clone(), row.wrapped, row.command)
+                let at = h.from + u64::from(row.y);
+                (at, (line.cells.clone(), row.wrapped, row.command))
             })
-            .collect();
+            .collect::<Vec<_>>();
         self.learn_links(&h.links);
         self.cache.insert(h.from, rows, h.images.iter().copied());
         self.cache.prune(&self.keep);
@@ -299,6 +312,7 @@ impl ScreenMirror {
         self.mouse = s.mouse;
         self.key_release = s.key_release;
         self.images = s.images.clone().unwrap_or_default().placements;
+        self.bookmarks.clone_from(&s.bookmarks);
         // 快照里的是完整的一份：从空的开始并（顺便把坏掉的对端给的越界项、乱序项理好）。
         self.colors = ScreenColors::default();
         if let Some(full) = &s.colors {
@@ -340,6 +354,9 @@ impl ScreenMirror {
         self.reverse_video = d.reverse_video;
         self.mouse = d.mouse;
         self.key_release = d.key_release;
+        if let Some(b) = &d.bookmarks {
+            self.bookmarks.clone_from(&b.rows);
+        }
         if let Some(images) = &d.images {
             self.images.clone_from(&images.placements);
         }

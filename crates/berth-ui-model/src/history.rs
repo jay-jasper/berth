@@ -23,6 +23,8 @@ struct Cached {
     command: Option<CommandMark>,
     /// daemon 给的。否则是从旧画面上抄下来顶着的（刚滚走、还没取到），仍然要取。
     sure: bool,
+    /// 连着周围一起要来的：盖着它的图片也一起到了。只要这一行时不带图片。
+    whole: bool,
 }
 
 #[derive(Debug, Default)]
@@ -34,6 +36,8 @@ pub(crate) struct HistoryCache {
     waiting: Option<HistoryFetch>,
     /// 刚得到空的答复，而且问的不是过时的范围：新的范围还在路上，等下一帧屏幕再问。
     refused: bool,
+    /// 刚到的答复是 `only` 的。
+    partial: bool,
 }
 
 impl HistoryCache {
@@ -50,6 +54,11 @@ impl HistoryCache {
 
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    /// daemon 给过这一行。
+    pub fn has(&self, at: u64) -> bool {
+        self.rows.get(&at).is_some_and(|r| r.sure)
     }
 
     pub fn row(&self, at: u64) -> Option<(&[RenderCell], bool)> {
@@ -77,12 +86,14 @@ impl HistoryCache {
             wrapped,
             command,
             sure: false,
+            whole: false,
         });
     }
 
     /// `range`：窗口现在知道的范围。答复在路上时范围已经变了的，是问得过时了，可以立刻重新问。
     pub fn answered(&mut self, empty: bool, range: Option<HistoryRange>) {
         let asked = self.waiting.take();
+        self.partial = asked.as_ref().is_some_and(|f| !f.only.is_empty());
         let current = asked
             .zip(range)
             .is_some_and(|(f, r)| f.epoch == r.epoch && f.from >= r.first);
@@ -97,15 +108,16 @@ impl HistoryCache {
     pub fn insert(
         &mut self,
         from: u64,
-        rows: Vec<CachedRow>,
+        rows: impl IntoIterator<Item = (u64, CachedRow)>,
         images: impl Iterator<Item = ImagePlacement>,
     ) {
-        for (at, (cells, wrapped, command)) in (from..).zip(rows) {
+        for (at, (cells, wrapped, command)) in rows {
             let row = Cached {
                 cells,
                 wrapped,
                 command,
                 sure: true,
+                whole: !self.partial || self.rows.get(&at).is_some_and(|r| r.whole),
             };
             self.rows.insert(at, row);
         }
@@ -143,7 +155,7 @@ impl HistoryCache {
         }
         let clamp = |r: Range<u64>| r.start.max(range.first)..r.end.min(range.end);
         let all = clamp(visible.start.saturating_sub(margin)..visible.end.saturating_add(margin));
-        let sure = |at: &u64| self.rows.get(at).is_some_and(|r| r.sure);
+        let sure = |at: &u64| self.rows.get(at).is_some_and(|r| r.sure && r.whole);
         let from = clamp(visible)
             .find(|at| !sure(at))
             .or_else(|| all.clone().find(|at| !sure(at)))?;
@@ -155,6 +167,33 @@ impl HistoryCache {
             epoch: range.epoch,
             from,
             count: (end - from) as u32,
+            only: Vec::new(),
+        };
+        self.waiting = Some(fetch.clone());
+        Some(fetch)
+    }
+
+    /// 只要这几行里还没有的（只看匹配的行时，挨着的不多）。`rows` 升序。
+    pub fn want_only(
+        &mut self,
+        pane: &str,
+        range: HistoryRange,
+        rows: &[u64],
+    ) -> Option<HistoryFetch> {
+        if self.waiting.is_some() || self.refused {
+            return None;
+        }
+        let missing = |at: &u64| {
+            (range.first..range.end).contains(at) && !self.rows.get(at).is_some_and(|r| r.sure)
+        };
+        let only: Vec<u64> = rows.iter().copied().filter(missing).collect();
+        let fetch = HistoryFetch {
+            pane: pane.into(),
+            epoch: range.epoch,
+            from: *only.first()?,
+            // 旧 daemon 不认识 `only`：只给它第一行，下次再要下一行。
+            count: 1,
+            only,
         };
         self.waiting = Some(fetch.clone());
         Some(fetch)
@@ -186,10 +225,18 @@ mod tests {
         assert_eq!(ask(&mut c, r, 500..510), Some(500..530));
         assert_eq!(ask(&mut c, r, 500..510), None, "one in flight");
         c.answered(false, None);
-        c.insert(500, vec![(Vec::new(), false, None); 30], std::iter::empty());
+        c.insert(
+            500,
+            (500..530).map(|at| (at, (Vec::new(), false, None))),
+            std::iter::empty(),
+        );
         assert_eq!(ask(&mut c, r, 500..510), Some(480..500));
         c.answered(false, None);
-        c.insert(480, vec![(Vec::new(), false, None); 20], std::iter::empty());
+        c.insert(
+            480,
+            (480..500).map(|at| (at, (Vec::new(), false, None))),
+            std::iter::empty(),
+        );
         assert_eq!(ask(&mut c, r, 500..510), None, "nothing missing");
         // 不出范围；顶着的行仍然去取。
         assert_eq!(ask(&mut c, r, 95..105), Some(100..125));

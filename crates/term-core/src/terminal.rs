@@ -17,6 +17,9 @@ pub struct Terminal {
     pub(crate) screen: Screen,
 }
 
+/// 一个 pane 最多多少个书签：每一帧都要看一遍有没有变。
+const MAX_BOOKMARKS: usize = 1000;
+
 impl Terminal {
     /// 尺寸被夹到 `1..=MAX_COLS` × `1..=MAX_ROWS`。
     pub fn new(cols: u16, rows: u16) -> Terminal {
@@ -150,6 +153,50 @@ impl Terminal {
     /// 编号是 `id` 的命令。
     pub fn command(&self, id: u32) -> Option<&crate::commands::Command> {
         self.screen.commands.get(id)
+    }
+
+    /// 有书签的行（绝对行号，升序）。备用屏里没有。
+    pub fn bookmarks(&self) -> Vec<u64> {
+        let s = &self.screen;
+        if s.alt {
+            return Vec::new();
+        }
+        let end = s.history.range().end;
+        let here = (0..s.grid.rows()).filter(|y| s.grid.row_meta(*y).marks.bookmarked());
+        let here = here.map(|y| end + u64::from(y));
+        s.history.bookmarks().chain(here).collect()
+    }
+
+    /// 给一行打上书签；已经有的去掉。折行的记在那段逻辑行的头一行上（改宽度时跟着它走）。
+    /// 返回现在有没有；行不在了、在备用屏里、已经有 `MAX_BOOKMARKS` 个时不做，返回 None。
+    pub fn toggle_bookmark(&mut self, row: u64) -> Option<bool> {
+        let range = self.history_range();
+        let last = range.end + u64::from(self.screen.grid.rows());
+        if self.screen.alt || !(range.first..last).contains(&row) {
+            return None;
+        }
+        let s = &mut self.screen;
+        let meta = |s: &crate::screen::Screen, at: u64| match at.checked_sub(range.end) {
+            Some(y) => s.grid.row_meta(y as u16),
+            None => {
+                let index = (at - range.first) as usize;
+                s.history.meta(index).unwrap_or_default()
+            }
+        };
+        let mut at = row;
+        while at > range.first && row - at < crate::find::MAX_JOIN && meta(s, at - 1).wrapped {
+            at -= 1;
+        }
+        let on = !meta(s, at).marks.bookmarked();
+        if on && self.bookmarks().len() >= MAX_BOOKMARKS {
+            return None;
+        }
+        let s = &mut self.screen;
+        match at.checked_sub(range.end) {
+            Some(y) => s.grid.row_meta_mut(y as u16).marks.set_bookmark(on),
+            None => s.history.set_bookmark((at - range.first) as usize, on),
+        }
+        Some(on)
     }
 
     /// 找一条跑过的命令。只看行上的编号，不碰内容。备用屏里没有命令。
@@ -290,11 +337,11 @@ impl Terminal {
         end: u64,
         max: usize,
     ) -> (Vec<crate::find::Hit>, u64) {
-        use crate::find::{Line, MAX_JOIN, find_in_row};
-        /// 一批最多找多少行、多少字节。
+        use crate::find::{Line, find_in_row};
+        /// 一批最多找多少行（多少字节见 `Needle::batch`）。
         const ROWS: u64 = 20_000;
-        const BYTES: usize = 1 << 20;
-        let (range, (_, rows)) = (self.history_range(), self.size());
+        let (range, (cols, rows)) = (self.history_range(), self.size());
+        let join = needle.max_join(cols);
         let first = first.max(range.first);
         let end = end.min(range.end + u64::from(rows));
         let grid = &self.screen.grid;
@@ -305,16 +352,16 @@ impl Terminal {
         };
         let (mut hits, mut line, mut cells) = (Vec::new(), Line::default(), Vec::new());
         let (mut at, mut bytes) = (end, 0);
-        while at > first && hits.len() < max && end - at < ROWS && bytes < BYTES {
+        while at > first && hits.len() < max && end - at < ROWS && bytes < needle.batch() {
             let last = at - 1;
             at = last;
-            while at > range.first && last - at + 1 < MAX_JOIN && wrapped(at - 1) {
+            while at > range.first && last - at + 1 < join && wrapped(at - 1) {
                 at -= 1;
             }
             if at == last && at < range.end {
                 if let Some((text, lens, ..)) = stored(at) {
-                    bytes += text.len();
                     find_in_row(at, text, lens, needle, &mut hits);
+                    bytes += needle.spent(text.len());
                 }
                 continue;
             }
@@ -328,8 +375,8 @@ impl Terminal {
                     line.push_stored(row, text, lens, used, meta);
                 }
             }
-            bytes += line.len();
             line.find(needle, &mut hits);
+            bytes += needle.spent(line.len());
         }
         (hits, at.min(end))
     }

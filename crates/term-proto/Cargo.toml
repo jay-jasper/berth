@@ -10,5 +10,6 @@ workspace = true
 
 [dependencies]
 prost.workspace = true
+regex.workspace = true
 term-core = { path = "../term-core" }
 thiserror.workspace = true

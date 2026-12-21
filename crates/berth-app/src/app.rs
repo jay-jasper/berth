@@ -89,6 +89,8 @@ const COPY_OUTPUT: ShortcutId = ShortcutId(32);
 const SPLIT_RIGHT: ShortcutId = ShortcutId(46);
 const SPLIT_DOWN: ShortcutId = ShortcutId(47);
 const COLLAPSE: ShortcutId = ShortcutId(48);
+/// 给一行打上、去掉书签。
+const BOOKMARK: ShortcutId = ShortcutId(49);
 /// 焦点移到旁边的栏：Cmd+Option / Ctrl+Shift+Alt 加方向键。
 const SIDES: [(KeyCode, ShortcutId, Side); 4] = [
     (KeyCode::Left, ShortcutId(50), Side::Left),
@@ -940,8 +942,7 @@ impl App {
                 })
                 .or_else(|| {
                     views.iter().find_map(|v| {
-                        let (n, text, status) = model.find_view(*v)?;
-                        let mut form = crate::ask::find_form(n, text, status);
+                        let mut form = crate::ask::find_form(model.find_view(*v)?);
                         // 几栏各开各的查找：换一栏就是换一个框。
                         form.id = format!("{}-{v}", form.id);
                         Some((*v, form))
@@ -1682,7 +1683,10 @@ impl App {
     }
 
     fn find_input(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
-        use crate::ask::{FIND_DOWN, FIND_TYPE, FIND_UP};
+        use crate::ask::{
+            FIND_DOWN, FIND_LIST, FIND_REGEX, FIND_SCOPE, FIND_SHOW, FIND_TYPE, FIND_UP,
+        };
+        use berth_ui_model::model::FindOption;
         let text = submit.text("text");
         // 每个动作都让还在等停顿的那一次作废。
         let n = self.find_typed.get() + 1;
@@ -1707,11 +1711,29 @@ impl App {
                     .model
                     .borrow()
                     .find_view(w)
-                    .is_some_and(|(_, old, _)| old != text);
+                    .is_some_and(|v| v.text != text);
                 self.apply(match changed {
                     true => Event::FindText { window: w, text },
                     false => Event::FindStep { window: w, up },
                 });
+            }
+            action @ (FIND_REGEX | FIND_LIST | FIND_SCOPE) => {
+                // 打字的停顿还没到：先把现在的文字交过去，免得按旧的找。
+                self.apply(Event::FindText { window: w, text });
+                let what = match action {
+                    FIND_REGEX => FindOption::Regex,
+                    FIND_LIST => FindOption::List,
+                    _ => FindOption::Scope,
+                };
+                self.apply(Event::FindOption { window: w, what });
+                // 列表用上下键、回车走：键盘给画布。
+                if self.model.borrow().listing(w) {
+                    self.focus_canvas(w);
+                }
+            }
+            FIND_SHOW => {
+                self.apply(Event::FindShow(w));
+                self.focus_canvas(w);
             }
             berth_shell::form::CANCEL => {
                 self.apply(Event::FindClose(w));
@@ -2330,7 +2352,9 @@ impl InputHandler for CanvasInput {
         let mut changed = false;
         with_app(|a| {
             // 翻看时没有光标，组合中的字画不出来：先回到底部。
-            if p.as_ref().is_some_and(|p| !p.text.is_empty()) && a.model.borrow().scrolled(w) {
+            // 列着匹配的行时字不会送给程序，别把列表翻走。
+            let away = a.model.borrow().scrolled(w) && !a.model.borrow().listing(w);
+            if p.as_ref().is_some_and(|p| !p.text.is_empty()) && away {
                 a.apply(Event::Scroll {
                     window: w,
                     by: ScrollBy::Bottom,
@@ -2631,6 +2655,7 @@ fn draw_app(
                     selection: app.model.borrow().selected_cells(w),
                     link: app.model.borrow().link_cells(w),
                     failed: app.model.borrow().failed_rows(w),
+                    bookmarks: app.model.borrow().bookmarked_rows(w),
                     current: app.model.borrow().current_command(w),
                     found,
                     found_now,
@@ -2883,6 +2908,7 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
             (chord('d', false), SPLIT_RIGHT),
             (split_down, SPLIT_DOWN),
             (chord('x', true), COLLAPSE),
+            (chord('b', false), BOOKMARK),
         ])
         .chain(SIDES.map(|(code, id, _)| {
             // Cmd+Option / Ctrl+Shift+Alt。
@@ -3008,6 +3034,8 @@ pub fn setup(shell: &NshShellHost) {
                 a.split(w, Axis::Horizontal, None);
             } else if id == SPLIT_DOWN {
                 a.split(w, Axis::Vertical, None);
+            } else if id == BOOKMARK {
+                a.apply(Event::ToggleBookmark(w));
             } else if id == COLLAPSE {
                 // 正在这个画布的按键回调里：下一轮再拆它。
                 post_ui(Box::new(move || with_app(|a| a.close_view(w))));

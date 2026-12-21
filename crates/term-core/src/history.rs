@@ -66,7 +66,18 @@ impl RowMarks {
     }
 
     pub fn is_empty(self) -> bool {
-        self.0 == 0
+        self.0 & !RowMarks::BOOKMARK == 0
+    }
+
+    /// 用户打的书签（不是程序说的）：和标记一样跟着行走，所以放在一起，不多占地方。
+    const BOOKMARK: u8 = 16;
+
+    pub(crate) fn bookmarked(self) -> bool {
+        self.0 & RowMarks::BOOKMARK != 0
+    }
+
+    pub(crate) fn set_bookmark(&mut self, on: bool) {
+        self.0 = self.0 & !RowMarks::BOOKMARK | if on { RowMarks::BOOKMARK } else { 0 };
     }
 
     pub(crate) fn insert(&mut self, kind: MarkKind) {
@@ -109,6 +120,8 @@ struct Chunk {
     /// 画笔从哪一列起变成 `pens` 里的哪一支；第一段之前是默认画笔。
     runs: Vec<(u16, u16)>,
     pens: Vec<Pen>,
+    /// 有书签的是第几行，升序。
+    bookmarks: Vec<u32>,
 }
 
 /// 画笔在这一块里的编号：最近用过的就复用，没有就加一支。
@@ -208,6 +221,7 @@ impl Chunk {
             used: to.used,
             meta: to.meta,
         });
+        self.note_bookmark();
     }
 
     /// 记下刚写完的一行。
@@ -226,6 +240,14 @@ impl Chunk {
             used: row_len as u16,
             meta,
         });
+        self.note_bookmark();
+    }
+
+    /// 刚加的一行有书签：记下。
+    fn note_bookmark(&mut self) {
+        if self.rows.last().is_some_and(|r| r.meta.marks.bookmarked()) {
+            self.bookmarks.push(self.rows.len() as u32 - 1);
+        }
     }
 
     fn before(&self, i: usize) -> Entry {
@@ -235,6 +257,8 @@ impl Chunk {
     /// 去掉最后一行，连同它带来的画笔（前面的行不会用到后来才有的）：留着的话，画笔里的超链接一直算有人用。
     fn pop(&mut self) {
         self.rows.pop();
+        let left = self.rows.len() as u32;
+        self.bookmarks.pop_if(|i| *i >= left);
         let end = self.before(self.rows.len());
         self.text.truncate(end.text as usize);
         self.lens.truncate(end.lens as usize);
@@ -443,6 +467,31 @@ impl History {
         let chunk = &self.chunks[i];
         let row = at - chunk.first;
         (row < chunk.rows.len()).then_some((chunk, row))
+    }
+
+    /// 有书签的行（绝对行号，升序）。
+    pub(crate) fn bookmarks(&self) -> impl Iterator<Item = u64> + '_ {
+        self.chunks.iter().flat_map(|c| {
+            let at = |i: &u32| (c.first + *i as usize) as u64;
+            c.bookmarks.iter().map(at)
+        })
+    }
+
+    /// 第 `index` 行打上、去掉书签。
+    pub(crate) fn set_bookmark(&mut self, index: usize, on: bool) {
+        let Some((first, i)) = self.locate(index).map(|(c, i)| (c.first, i)) else {
+            return;
+        };
+        let at = self.chunks.partition_point(|c| c.first < first);
+        let c = &mut self.chunks[at];
+        c.rows[i].meta.marks.set_bookmark(on);
+        match (c.bookmarks.binary_search(&(i as u32)), on) {
+            (Err(to), true) => c.bookmarks.insert(to, i as u32),
+            (Ok(from), false) => {
+                c.bookmarks.remove(from);
+            }
+            _ => {}
+        }
     }
 
     /// 第 `index` 行存着的各格（行尾的空白没存）与它的标记，一格一格地给。
