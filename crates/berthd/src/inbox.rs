@@ -107,6 +107,11 @@ impl Inbox {
         out
     }
 
+    /// pane 换了进程，回合从头数：以前去过重的不算。
+    pub fn forget_turns(&mut self, pane: &str) {
+        self.seen.retain(|(p, ..)| p != pane);
+    }
+
     pub fn mark(&mut self, ids: &[u64], read: bool) -> Vec<Change> {
         self.items
             .iter_mut()

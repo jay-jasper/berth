@@ -287,6 +287,7 @@ fn feed_roundtrip() {
         }),
         command_envelope::Command::SetFocus(SetFocus { pane: "p1".into() }),
         command_envelope::Command::Hook(Hook {
+            teams: false,
             agent: "claude".into(),
             event: "PermissionRequest".into(),
             payload: "{}".into(),

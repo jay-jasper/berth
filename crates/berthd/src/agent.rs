@@ -57,6 +57,8 @@ pub struct AgentState {
     esc_deadline: Option<Instant>,
     /// 最近一次合法 hook 的时间（任何事件；用于抑制原始 OSC 通知与 OSC 9 兜底）。
     last_hook: Option<Instant>,
+    /// 最近一次 hook 明说它彻底停下来了、没有后台任务（休眠规格：不知道就当作没停）。
+    settled: bool,
     /// 最近一次 hook 是哪个 agent 报的（`claude`、`codex`）。
     hook_agent: String,
     seen_osc: bool,
@@ -219,6 +221,27 @@ fn non_empty_array(v: &Value, key: &str) -> bool {
         .is_some_and(|a| !a.is_empty())
 }
 
+/// 这个事件之后 agent 是不是彻底停下来了；None = 看不出来，照旧。
+fn settles(agent: &str, event: &str, v: &Value) -> Option<bool> {
+    let source = v.get("source").and_then(Value::as_str);
+    match (agent, event) {
+        ("claude", "Stop") => {
+            Some(!non_empty_array(v, "background_tasks") && !non_empty_array(v, "session_crons"))
+        }
+        // 刚起来的进程没有后台任务；`/clear`、压缩上下文时也有 SessionStart，那时可能还有。
+        ("claude", "SessionStart") => match source {
+            Some("startup" | "resume") => Some(true),
+            _ => None,
+        },
+        // 「等你输入」的提醒不说明又开始干活了。
+        ("claude", "Notification") => None,
+        ("codex", "notify") => {
+            Some(v.get("type").and_then(Value::as_str) == Some("agent-turn-complete"))
+        }
+        _ => Some(false),
+    }
+}
+
 /// hook 事件 → 新的状态判断；None 表示这个事件不改状态。
 fn hook_view(agent: &str, event: &str, v: &Value) -> Option<View> {
     let view = |state, kind, msg: Option<String>| Some(View { state, kind, msg });
@@ -274,6 +297,7 @@ fn hook_view(agent: &str, event: &str, v: &Value) -> Option<View> {
 impl AgentState {
     pub fn new() -> AgentState {
         AgentState {
+            settled: false,
             status: PaneStatus {
                 progress: NO_PROGRESS,
                 ..PaneStatus::default()
@@ -336,6 +360,12 @@ impl AgentState {
             self.decided = Some((rule, now));
         }
         changed
+    }
+
+    /// 停下来了：hook 最后说的是「做完了、没有后台任务」，程序自己之后也没说又在跑、在等。
+    pub fn settled(&self) -> bool {
+        let busy = |o: &View| matches!(o.state, ProtoState::Working | ProtoState::Blocked);
+        self.settled && !self.osc.as_ref().is_some_and(busy)
     }
 
     pub fn session_id(&self) -> Option<&str> {
@@ -409,6 +439,7 @@ impl AgentState {
                 // 任何合法的 hook 都说明这个 agent 接上了 hook：OSC 9 兜底与原始 OSC 通知暂停。
                 self.last_hook = Some(now);
                 self.hook_agent = agent.to_string();
+                self.settled = settles(agent, event, &v).unwrap_or(self.settled);
                 let name: String = truncate(event).chars().take(40).collect();
                 self.heard[0] = Some((name, now));
                 if agent == "claude"
@@ -539,6 +570,7 @@ impl AgentState {
                 self.decide(&done, StatusSource::Osc9, (Rule::Osc9, now), wall_ms)
             }
             Signal::Exited => {
+                self.settled = false;
                 self.waiting.clear();
                 self.hook_at = None;
                 self.last_hook = None;
@@ -862,6 +894,26 @@ mod tests {
             (s.state, s.kind),
             (S::Blocked as i32, AgentBlockedKind::Question as i32)
         );
+    }
+
+    #[test]
+    fn only_a_clean_stop_counts_as_settled() {
+        let mut a = AgentState::new();
+        assert!(!a.settled(), "unknown after a daemon restart");
+        let mut step = |event: &str, payload: &str| {
+            a.apply(hook("claude", event, payload), at(0.0), 0);
+            a.settled()
+        };
+        assert!(step("SessionStart", r#"{"source":"resume"}"#));
+        assert!(!step("UserPromptSubmit", "{}"));
+        assert!(step("Stop", "{}"));
+        assert!(step("Notification", "{}"));
+        assert!(!step("PostToolUse", "{}"));
+        assert!(!step("Stop", r#"{"background_tasks":[{"id":"x"}]}"#));
+        // 有后台任务时压缩上下文也会报 SessionStart。
+        assert!(!step("SessionStart", r#"{"source":"compact"}"#));
+        assert!(step("Stop", r#"{"background_tasks":[]}"#));
+        assert!(!step("StopFailure", "{}"));
     }
 
     #[test]

@@ -13,9 +13,10 @@ use term_proto::msg::{
     CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, OpenUrl, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus,
-    RepoState, Restore, SaveLayout, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, Snapshot,
-    StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors, ToggleBookmark,
-    UndoClose, WorktreeState, command_envelope, delta_op, pane_input, state_op,
+    RepoState, Restore, SaveLayout, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, SleepPane,
+    Snapshot, StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors,
+    ToggleBookmark, UndoClose, WakePane, WorktreeState, command_envelope, delta_op, pane_input,
+    state_op,
 };
 
 use crate::find::{Find, Scope};
@@ -225,6 +226,8 @@ pub struct PaneView {
     pub resume: String,
     /// 它顶替的旧 pane（恢复出来的才有）。
     pub replaces: String,
+    /// 休眠着（规格 F）：选中它就唤醒。
+    pub asleep: bool,
     /// 里面的程序正在监听的端口（S6d）：(端口, 地址, 进程名)。
     pub ports: Vec<(u16, String, String)>,
     created: u64,
@@ -270,6 +273,7 @@ impl PaneView {
             restorable: p.restorable,
             resume: p.resume.clone(),
             replaces: p.replaces.clone(),
+            asleep: p.asleep,
             ports: p
                 .ports
                 .iter()
@@ -461,6 +465,11 @@ pub enum Event {
         worktree: String,
     },
     ClosePane(String),
+    /// 让一个闲着的 agent 休眠；不行的话在 `window` 里说为什么。
+    Sleep {
+        window: WindowId,
+        pane: String,
+    },
     /// 给 pane 起名字；空 = 清掉，回到 agent 总结或程序标题（pane 命名规格 3.3）。
     Rename {
         pane: String,
@@ -3143,6 +3152,12 @@ impl AppModel {
                 let cmd = command_envelope::Command::SetTitle(SetTitle { pane, title: name });
                 self.command(cmd, &mut fx);
             }
+            Event::Sleep { window, pane } => {
+                let cmd = command_envelope::Command::SleepPane(SleepPane { pane });
+                if let Some(id) = self.command(cmd, &mut fx) {
+                    self.pending_marks.insert(id, window);
+                }
+            }
             Event::ClosePane(pane) => {
                 let name = self.pane(&pane).map_or(String::new(), |p| p.name.clone());
                 let cmd = command_envelope::Command::ClosePane(ClosePane {
@@ -3300,7 +3315,15 @@ impl AppModel {
     }
 
     /// 在 `w` 里显示 `pane`；它已经在旁边的一栏里时焦点移过去，不重复显示。返回显示它的那一栏。
+    /// 用户自己要看的（点选、点通知、点收件箱）：休眠着的唤醒。
     fn show(&mut self, w: WindowId, pane: String, fx: &mut Vec<Effect>) -> WindowId {
+        if self.pane(&pane).is_some_and(|p| p.asleep) {
+            let wake = WakePane { pane: pane.clone() };
+            let cmd = command_envelope::Command::WakePane(wake);
+            if let Some(id) = self.command(cmd, fx) {
+                self.pending_marks.insert(id, w);
+            }
+        }
         match self.view_showing(w, &pane).filter(|v| *v != w) {
             Some(v) => {
                 fx.push(Effect::FocusView(v));

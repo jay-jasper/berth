@@ -262,6 +262,11 @@ pub enum PaneCmd {
     },
     /// 恢复刚关掉的 pane（在窗口里关的、`close --undo` 关的）；不写是哪个就恢复最近的
     UndoClose { pane: Option<String> },
+    /// 让闲着的 agent 休眠：停掉进程、省内存，画面留着；唤醒时接回会话。
+    /// 有未读、排队的文字、监听的端口、窗口正显示着它时拒绝
+    Sleep { pane: String },
+    /// 唤醒休眠的 pane
+    Wake { pane: String },
     /// 给 pane 起名字（侧栏里显示它，优先于程序设的标题）；名字给 "" 时清掉
     Rename { pane: String, name: String },
     /// 向 pane 输入

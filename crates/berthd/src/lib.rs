@@ -25,6 +25,7 @@ mod runcmd;
 pub mod screen;
 pub mod server;
 pub mod shims;
+mod sleep;
 pub mod state;
 pub mod store;
 pub mod turns;

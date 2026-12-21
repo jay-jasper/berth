@@ -52,6 +52,8 @@ fn pane_state() -> PaneState {
         // pane 命名新增。
         name: String::new(),
         summary: String::new(),
+        // 休眠新增。
+        asleep: false,
     }
 }
 
@@ -234,6 +236,19 @@ fn v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "StatePatch.UpsertPane.asleep",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        id: s("p1"),
+                        asleep: true,
+                        ..Default::default()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
+        (
             "Request.Open",
             Frame::Request(Request {
                 req_id: 8,
@@ -389,6 +404,25 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 pane: s("p1"),
                 undo: true,
                 ..Default::default()
+            })),
+        ),
+        (
+            "Command.Hook.teams",
+            command(command_envelope::Command::Hook(Hook {
+                teams: true,
+                ..Default::default()
+            })),
+        ),
+        (
+            "Command.SleepPane",
+            command(command_envelope::Command::SleepPane(SleepPane {
+                pane: s("p1"),
+            })),
+        ),
+        (
+            "Command.WakePane",
+            command(command_envelope::Command::WakePane(WakePane {
+                pane: s("p1"),
             })),
         ),
         (
@@ -1064,6 +1098,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Command.Hook",
             command(command_envelope::Command::Hook(Hook {
+                teams: false,
                 wait: false,
                 agent: s("claude"),
                 event: s("Stop"),
@@ -1576,6 +1611,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Command.Hook.wait",
             command(command_envelope::Command::Hook(Hook {
+                teams: false,
                 agent: s("claude"),
                 event: s("PermissionRequest"),
                 payload: s("{}"),

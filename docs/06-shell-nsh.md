@@ -247,6 +247,9 @@ name = "跑单个测试"
 run = "cargo test -p {{crate}}"            # {{…}} 不要写在引号里；值当作位置参数交给登录 shell，不拼进命令
 args = [{ name = "crate", options = ["berthd", "berth-app"], default = "berthd" }]
 
+[agent]
+sleep_after_hours = 0   # 闲着的 agent 过多少小时自动休眠（0–720；0 = 不）
+
 [update]
 check = false           # 窗口每天去 GitHub 查一次有没有新版本（只查，不下载）
 

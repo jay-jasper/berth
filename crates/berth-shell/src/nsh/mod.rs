@@ -300,6 +300,8 @@ pub struct SidebarRow {
     pub selected: bool,
     /// 显示在同一个窗口的另一栏里（分屏）。
     pub beside: bool,
+    /// 闲着、能休眠的 agent：给一个「休」。
+    pub can_rest: bool,
     /// 这个 pane 挂着的 Feed 请求（S2b）。
     pub cards: Vec<FeedCard>,
     /// 里面的程序正在监听的端口（S6d）：(端口, 悬停提示)。点了用浏览器打开。
@@ -391,6 +393,8 @@ pub enum SidebarAction {
     Close(String),
     /// 点了 pane 行的「并」：放到当前栏的右边（分屏）。
     Beside(String),
+    /// 点了 pane 行的「休」：让它休眠。
+    Rest(String),
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
     /// 点了 pane 下面的端口（S6d）：用浏览器打开 `http://localhost:<端口>/`。
@@ -2087,6 +2091,15 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
                 .child(text(" 并 "))
                 .tooltip(text("放到当前栏的右边"))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Beside(id.clone()))),
+        );
+    }
+    if row.can_rest {
+        let id = row.id.clone();
+        line = line.child(
+            view()
+                .child(text(" 休 "))
+                .tooltip(text("休眠：停掉进程省内存，点它时接回会话"))
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Rest(id.clone()))),
         );
     }
     line = line.child(review).child(close);

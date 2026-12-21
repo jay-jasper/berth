@@ -53,6 +53,7 @@ fn report(
         agent,
         event,
         payload,
+        teams: crate::tmux::in_teams(),
     })) {
         Ok(r) => match r.reply {
             Some(Reply::Ack(a)) => a.output,

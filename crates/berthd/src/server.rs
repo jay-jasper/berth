@@ -99,6 +99,22 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
             }
         });
     }
+    {
+        let tx = tx.clone();
+        let tick = match std::env::var_os("BERTH_SLEEP_AFTER_MS") {
+            Some(_) => std::time::Duration::from_millis(200),
+            None => crate::sleep::TICK,
+        };
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(tick).await;
+                let look = Box::new(|d: &mut Daemon| d.sleep_idle());
+                if tx.send(crate::daemon::ToDaemon::Continue(look)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     // agent 包装脚本与 shell 集成：每次启动按当前的 berth CLI 位置重新生成（内容相同不重写）。
     let integration = match crate::shims::locate_cli() {
         Some(cli) => match crate::shims::install(&paths.data_dir, &cli) {
@@ -120,6 +136,9 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         extras: Default::default(),
         auto_resume: Default::default(),
         notify: Default::default(),
+        idle_since: Default::default(),
+        delivering: Default::default(),
+        waking: Default::default(),
         port_scan: Default::default(),
         prs: Default::default(),
         warnings: crate::procs::linger_warning().into_iter().collect(),

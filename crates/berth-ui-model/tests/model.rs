@@ -816,3 +816,46 @@ fn reconnecting_does_not_repeat_focus_in() {
     let fx = m.handle(Event::Connected(snap(&[("p1", 0), ("p2", 0)])));
     assert_eq!(focus(&fx), [("p1".into(), false), ("p2".into(), true)]);
 }
+
+/// 点选休眠的 pane 就唤醒它；别的选中方式（启动时、别的 pane 关掉之后顶上来）不会。
+#[test]
+fn choosing_a_sleeping_pane_wakes_it() {
+    use term_proto::msg::command_envelope::Command;
+    let pane = |id: &str, asleep: bool| PaneState {
+        id: id.into(),
+        argv: vec!["claude".into()],
+        alive: !asleep,
+        asleep,
+        ..Default::default()
+    };
+    let mut m = AppModel::new();
+    m.handle(Event::WindowOpened {
+        window: 1,
+        cols: 80,
+        rows: 24,
+    });
+    let wakes = |fx: Vec<Effect>| -> Vec<String> {
+        let wake = |e| match e {
+            Effect::Send(Frame::Command(c)) => match c.command {
+                Some(Command::WakePane(w)) => Some(w.pane),
+                _ => None,
+            },
+            _ => None,
+        };
+        fx.into_iter().filter_map(wake).collect()
+    };
+    let fx = m.handle(Event::Connected(Snapshot {
+        instance: "i".into(),
+        panes: vec![pane("p1", true), pane("p2", false)],
+        ..Default::default()
+    }));
+    assert!(wakes(fx).is_empty());
+    let select = |m: &mut AppModel, id: &str| {
+        m.handle(Event::Select {
+            window: 1,
+            pane: id.into(),
+        })
+    };
+    assert!(wakes(select(&mut m, "p2")).is_empty());
+    assert_eq!(wakes(select(&mut m, "p1")), ["p1"]);
+}

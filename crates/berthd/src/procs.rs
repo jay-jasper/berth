@@ -480,3 +480,291 @@ mod tests {
         assert_eq!(owner_pane(40, &roots, parent), None);
     }
 }
+
+/// 休眠会结束的一个进程。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: u32,
+    pub parent: u32,
+    /// 什么时候起的（微秒；只用来比先后）。
+    pub start: u64,
+    pub name: String,
+    /// 停了也不丢什么的帮手：在根进程的会话里、标准输入是管道或 socket（MCP 服务是这样接的；它打开的编辑器
+    /// 接着终端，替用户跑的命令自成一个会话），或者是 git 的文件监视。读不到的当作不是。只对 agent 的子孙有意义。
+    pub helper: bool,
+}
+
+/// 休眠之前看的：前台进程组的组长，与结束 pane 时会一起结束的全部进程——和持有进程的 `kill_tree` 同一个范围：
+/// 根进程的会话里的、它的后代、环境里带着这个 pane 的（另立会话、父进程没了的后台任务）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Family {
+    pub leader: u32,
+    pub all: Vec<Proc>,
+}
+
+/// 一次读出来的一个进程。
+struct Raw {
+    proc: Proc,
+    mine: bool,
+}
+
+#[cfg(target_os = "macos")]
+fn terminal_leader(pid: u32) -> Option<u32> {
+    let me = bsd_info(i32::try_from(pid).ok()?)?;
+    let leader = i32::try_from(me.e_tpgid).ok().filter(|p| *p > 0)?;
+    Some(leader as u32)
+}
+
+#[cfg(target_os = "macos")]
+fn pids() -> Vec<u32> {
+    let all = crate::ports::pids().into_iter();
+    all.filter_map(|p| u32::try_from(p).ok()).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn read(pid: u32) -> Option<Raw> {
+    let i = bsd_info(i32::try_from(pid).ok()?)?;
+    // 僵尸（SZOMB）只等着被收走。
+    if i.pbi_status == 5 {
+        return None;
+    }
+    Some(Raw {
+        mine: i.pbi_uid == rustix::process::geteuid().as_raw(),
+        proc: Proc {
+            pid,
+            parent: i.pbi_ppid,
+            start: i.pbi_start_tvsec * 1_000_000 + i.pbi_start_tvusec,
+            name: comm(&i),
+            helper: false,
+        },
+    })
+}
+
+/// `/proc/<pid>/stat`：名字，与 `(comm)` 后面从 state 起的各项。
+#[cfg(target_os = "linux")]
+fn stat_of(pid: u32) -> Option<(String, Vec<String>)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (head, rest) = stat.rsplit_once(')')?;
+    let name = head.split_once('(')?.1.to_string();
+    let rest: Vec<String> = rest.split_whitespace().map(String::from).collect();
+    (rest.len() > 19).then_some((name, rest))
+}
+
+#[cfg(target_os = "linux")]
+fn terminal_leader(pid: u32) -> Option<u32> {
+    // state ppid pgrp session tty_nr tpgid：没有终端时 tpgid 是 -1。
+    stat_of(pid)?.1[5].parse().ok().filter(|p: &u32| *p > 0)
+}
+
+#[cfg(target_os = "linux")]
+fn pids() -> Vec<u32> {
+    let dir = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+    dir.filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn read(pid: u32) -> Option<Raw> {
+    use std::os::unix::fs::MetadataExt;
+    let (name, s) = stat_of(pid)?;
+    if s[0] == "Z" {
+        return None;
+    }
+    let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
+    // SAFETY: sysconf 只读一个系统常数。
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    let ticks: u64 = s[19].parse().ok()?;
+    Some(Raw {
+        mine: uid == rustix::process::geteuid().as_raw(),
+        proc: Proc {
+            pid,
+            parent: s[1].parse().ok()?,
+            start: ticks * 1_000_000 / hz.max(1),
+            name,
+            helper: false,
+        },
+    })
+}
+
+/// 标准输入是不是管道或 socket。
+#[cfg(target_os = "macos")]
+fn piped_stdin(pid: u32) -> bool {
+    let fds = i32::try_from(pid)
+        .map(crate::ports::fds)
+        .unwrap_or_default();
+    fds.iter().find(|f| f.proc_fd == 0).is_some_and(|f| {
+        let kind = f.proc_fdtype as libc::c_int;
+        kind == libc::PROX_FDTYPE_PIPE || kind == libc::PROX_FDTYPE_SOCKET
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn piped_stdin(pid: u32) -> bool {
+    let to = std::fs::read_link(format!("/proc/{pid}/fd/0")).unwrap_or_default();
+    let to = to.to_string_lossy();
+    to.starts_with("pipe:") || to.starts_with("socket:")
+}
+
+/// pane `id`（根进程 `root`）的全部进程。看不出前台是谁时没有。
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn family(root: u32, id: &str) -> Option<Family> {
+    let leader = terminal_leader(root)?;
+    let mark = format!("BERTH_PANE_ID={id}");
+    let session = |pid: u32| {
+        // SAFETY: getsid 只读进程信息；出错返回 -1。
+        let sid = i32::try_from(pid).map_or(-1, |p| unsafe { libc::getsid(p) });
+        (sid > 0).then_some(sid)
+    };
+    let here = session(root)?;
+    let in_session = |pid: u32| session(pid) == Some(here);
+    let (mut known, mut ours) = (HashMap::new(), Vec::new());
+    for pid in pids() {
+        match read(pid) {
+            Some(r) => {
+                known.insert(pid, r);
+            }
+            // 读不到、却在这个会话里：别的用户的（sudo）。
+            None if in_session(pid) => ours.push(Proc {
+                pid,
+                parent: 0,
+                start: u64::MAX,
+                name: process_name(pid).unwrap_or_else(|| "别的用户的程序".into()),
+                helper: false,
+            }),
+            None => {}
+        }
+    }
+    let below = |pid: u32| {
+        let mut at = pid;
+        (0..64).any(|_| {
+            let hit = at == root;
+            at = known.get(&at).map_or(0, |r: &Raw| r.proc.parent);
+            hit
+        })
+    };
+    for r in known.values() {
+        let pid = r.proc.pid;
+        let tagged = || {
+            r.mine
+                && berth_pty::pty::process_has_env(pid, &mark)
+                && !berth_pty::pty::process_has_env(pid, "BERTH_DETACHED=1")
+        };
+        if in_session(pid) || below(pid) || tagged() {
+            let helper = in_session(pid) && piped_stdin(pid)
+                || berth_pty::pty::process_has_arg(pid, "fsmonitor--daemon");
+            ours.push(Proc {
+                helper,
+                ..r.proc.clone()
+            });
+        }
+    }
+    Some(Family { leader, all: ours })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn family(_root: u32, _id: &str) -> Option<Family> {
+    None
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn terminal_leader(_pid: u32) -> Option<u32> {
+    None
+}
+
+/// 调起这个 hook（`pid`）的 agent：它祖先里第一个有终端的，所在终端的前台进程组组长——得也是祖先。
+/// Claude Code 跑 hook 时不给终端，所以不能只看 hook 自己。
+pub fn agent_leader(pid: u32) -> Option<u32> {
+    let mut at = pid;
+    let mut leader = None;
+    for _ in 0..64 {
+        leader = leader.or_else(|| terminal_leader(at));
+        if leader == Some(at) {
+            return leader;
+        }
+        at = parent_pid(at).filter(|p| *p > 1)?;
+    }
+    None
+}
+
+impl Family {
+    /// `pid` 是 agent 或它的子孙：监听的端口（Claude Code 自己、MCP 服务的）随会话一起回来，不算数。
+    pub fn is_agents(&self, pid: u32) -> bool {
+        let find = |pid: u32| self.all.iter().find(|p| p.pid == pid);
+        std::iter::successors(find(pid), |p| find(p.parent))
+            .take(64)
+            .any(|p| p.pid == self.leader)
+    }
+
+    /// 除了 `agent` 自己一家，结束它们时还会带上谁：给出名字。
+    pub fn stranger(&self, agent: u32) -> Option<&str> {
+        let find = |pid: u32| self.all.iter().find(|p| p.pid == pid);
+        let Some(me) = find(agent) else {
+            return Some("看不到 agent");
+        };
+        // 从 `pid` 往上，到顶为止（自己在内）。
+        let chain = |pid: u32| {
+            std::iter::successors(find(pid), |p| find(p.parent).filter(|q| q.pid != p.pid)).take(64)
+        };
+        let fine = |p: &Proc| {
+            if chain(agent).any(|a| a.pid == p.pid) {
+                return true;
+            }
+            if chain(p.pid).any(|a| a.pid == agent) {
+                // 自己、或上面哪一层是它的帮手。`caffeinate`：Claude Code 干活时防止系统睡眠的。
+                let helper = |a: &Proc| a.helper;
+                return p.name == "caffeinate"
+                    || chain(p.pid).take_while(|a| a.pid != agent).any(helper);
+            }
+            // shell 自己的帮手（提示符的后台进程）。
+            p.start < me.start
+                && (crate::daemon::is_shell(&p.name) || p.name.starts_with("gitstatusd"))
+        };
+        self.all.iter().find(|p| !fine(p)).map(|p| p.name.as_str())
+    }
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_agent_and_its_own_helpers_may_go() {
+        const S: u64 = 1_000_000;
+        let p = |pid, parent, start, name: &str| Proc {
+            pid,
+            parent,
+            start,
+            name: name.into(),
+            helper: false,
+        };
+        let with = |extra: Option<Proc>| {
+            let mut all = vec![
+                p(10, 1, 0, "zsh"),
+                p(11, 10, S, "zsh"),
+                p(12, 1, S, "gitstatusd-darwi"),
+                p(20, 10, 100 * S, "claude"),
+                // MCP 服务和它自己起的；干活时起的 caffeinate。
+                Proc {
+                    helper: true,
+                    ..p(21, 20, 109 * S, "npx")
+                },
+                p(22, 21, 130 * S, "node"),
+                p(23, 20, 900 * S, "caffeinate"),
+            ];
+            all.extend(extra);
+            let f = Family { leader: 20, all };
+            assert!(f.is_agents(20) && f.is_agents(22) && !f.is_agents(10));
+            f.stranger(20).map(String::from)
+        };
+        assert_eq!(with(None), None);
+        for bad in [
+            p(30, 10, 50 * S, "vim"),
+            p(31, 1, 200 * S, "cargo"),
+            p(32, 20, 101 * S, "vim"),
+            p(33, 10, 200 * S, "zsh"),
+            p(34, 0, u64::MAX, "别的用户的程序"),
+        ] {
+            assert_eq!(with(Some(bad.clone())), Some(bad.name));
+        }
+    }
+}

@@ -27,6 +27,22 @@ pub struct Extra {
     /// 程序自己退出过（不是机器重启弄没的）。
     pub exited: bool,
     pub title: String,
+    /// 正在让它休眠、进程还没退干净：daemon 这时重启，接着把它停完，会话留着。
+    pub resting: bool,
+}
+
+impl Extra {
+    /// 接回会话要打的那一行；没有能接回的：没有。
+    pub(crate) fn resume_line(&self) -> Option<String> {
+        if !crate::daemon::valid_session(&self.session) {
+            return None;
+        }
+        match self.agent.as_str() {
+            "claude" => Some(format!("claude --resume {}", self.session)),
+            "codex" => Some(format!("codex resume {}", self.session)),
+            _ => None,
+        }
+    }
 }
 
 pub struct Store {
@@ -90,6 +106,7 @@ impl Store {
         for (col, decl) in [
             ("exited", "INTEGER NOT NULL DEFAULT 0"),
             ("title", "TEXT NOT NULL DEFAULT ''"),
+            ("resting", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let has = conn
                 .prepare(&format!(
@@ -238,6 +255,15 @@ impl Store {
         Ok(())
     }
 
+    pub fn set_resting(&self, id: &str, resting: bool) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO pane_extra (id, resting) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET resting = excluded.resting",
+            params![id, i64::from(resting)],
+        )?;
+        Ok(())
+    }
+
     pub fn set_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT INTO pane_extra (id, title) VALUES (?1, ?2)
@@ -261,7 +287,7 @@ impl Store {
     pub fn extras(&self) -> Result<std::collections::HashMap<String, Extra>, StoreError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, dir, agent, session, exited, title FROM pane_extra")?;
+            .prepare("SELECT id, dir, agent, session, exited, title, resting FROM pane_extra")?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get(0)?,
@@ -271,6 +297,7 @@ impl Store {
                     session: r.get(3)?,
                     exited: r.get::<_, i64>(4)? != 0,
                     title: r.get(5)?,
+                    resting: r.get::<_, i64>(6)? != 0,
                 },
             ))
         })?;

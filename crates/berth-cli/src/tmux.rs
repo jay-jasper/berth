@@ -207,6 +207,11 @@ struct Ctx {
     me: String,
 }
 
+/// 是不是在 `berth claude-teams` 里。
+pub fn in_teams() -> bool {
+    Ctx::from_env().is_ok()
+}
+
 impl Ctx {
     fn from_env() -> Result<Ctx, Fail> {
         let tmux = std::env::var("TMUX").unwrap_or_default();

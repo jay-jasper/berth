@@ -28,6 +28,8 @@ Command 23 len
 Command 24 len
 Command 25 len
 Command 26 len
+Command 27 len
+Command 28 len
 Command.10 1 len
 Command.10 2 len
 Command.10 3 varint
@@ -49,6 +51,7 @@ Command.15 1 len
 Command.15 2 len
 Command.15 3 len
 Command.15 4 varint
+Command.15 5 varint
 Command.16 1 len
 Command.16 2 varint
 Command.17 1 len
@@ -87,6 +90,8 @@ Command.25 1 len
 Command.26 1 len
 Command.26 2 varint
 Command.26 3 varint
+Command.27 1 len
+Command.28 1 len
 CommandFetch 1 len
 CommandFetch 2 varint
 CommandFetch 3 varint
@@ -785,6 +790,7 @@ StatePatch.2.1 19 len
 StatePatch.2.1 2 len
 StatePatch.2.1 20 len
 StatePatch.2.1 21 len
+StatePatch.2.1 22 varint
 StatePatch.2.1 3 len
 StatePatch.2.1 4 varint
 StatePatch.2.1 5 varint

@@ -188,6 +188,12 @@ pub enum StateOp {
 >   退出码、输出起止）。每个请求正好一条答复，找不到时没有 `mark`。`PaneState.now_in`：shell 报的当前目录，只用来显示。
 > - 查找（S5c 计划 3）：`FindFetch`（kind 35）给一段行，daemon 从下往上找，`FindHits`（kind 36）给出全部命中的位置与找到了哪一行；
 >   没找完窗口接着要。一批最多 2 万行或 1 MiB 文字，不占住 daemon。
+> - agent 休眠（2026-12-21）：命令 `SleepPane` / `WakePane`，`PaneState.asleep`。休眠是结束进程、留着 pane 与终端状态；唤醒走 `RespawnPane` 那条路，
+>   等提示符出来打一行 `claude --resume …` / `codex resume …`。易失：daemon 重启之后变成 `restorable`。
+>   停之前按 hook 与进程表核对：最近一次 `Stop` 说没有后台任务、前台进程组就是调 hook 的那个 agent、会一起结束的进程
+>   （和持有进程的 `kill_tree` 同一个范围）里除了 agent 的帮手（同一个会话、标准输入接着管道或 socket，
+>   MCP 服务就是这样）与 shell 的帮手没有别的；拿不准就拒绝。
+>   `Hook.teams`：在 `berth claude-teams` 里跑的，不休眠。
 > - 快捷命令（2026-12-21）：请求 `Commands`（列出；带 `run` 时在新 pane 里跑一条）。仓库的命令没批准过时不跑，应答里 `pending` 带全文与哈希，
 >   看过之后带着这个哈希再发一次；只有窗口、或用户自己终端里的命令行能批准。
 > - Compose 框附图片（2026-12-21）：请求 `PutFile`（图片内容 → daemon 那边的路径），只收 `ClientKind::App`。

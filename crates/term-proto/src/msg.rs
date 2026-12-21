@@ -219,6 +219,18 @@ pub struct SaveLayout {
     pub windows: Vec<WindowLayout>,
 }
 
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SleepPane {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WakePane {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
 /// 在原 pane 里换一个进程（tmux 的 `respawn-pane`）：id、名字、侧栏位置不变。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct RespawnPane {
@@ -285,7 +297,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -334,6 +346,11 @@ pub mod command_envelope {
         NotifyTest(super::NotifyTest),
         #[prost(message, tag = "26")]
         ToggleBookmark(super::ToggleBookmark),
+        /// 让一个闲着的 agent pane 休眠；不满足条件时拒绝并说明。
+        #[prost(message, tag = "27")]
+        SleepPane(super::SleepPane),
+        #[prost(message, tag = "28")]
+        WakePane(super::WakePane),
     }
 }
 
@@ -439,6 +456,9 @@ pub struct PaneState {
     /// 机器重启后恢复出来的：它顶替的那个旧 pane 的 id。显示着旧的那一栏换成它（分屏规格 3.5）。
     #[prost(string, tag = "21")]
     pub replaces: String,
+    /// 休眠着（进程停了，画面留着）：`WakePane` 接回会话。
+    #[prost(bool, tag = "22")]
+    pub asleep: bool,
 }
 
 /// 一个正在监听的 TCP 端口（S6d）。
@@ -2060,6 +2080,9 @@ pub struct Hook {
     /// 等回答（Feed，S2b）：daemon 在回答、超时或撤回后才回复。
     #[prost(bool, tag = "4")]
     pub wait: bool,
+    /// 在 `berth claude-teams` 里跑的（`TMUX` 是 Berth 设的）。
+    #[prost(bool, tag = "5")]
+    pub teams: bool,
 }
 
 /// 收件箱条目的种类（S2b）。

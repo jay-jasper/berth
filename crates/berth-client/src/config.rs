@@ -43,6 +43,8 @@ pub struct Config {
     pub remotes: Vec<Remote>,
     /// agent 一轮结束时让它自己的命令行总结出 pane 名（pane 命名规格 3.4；默认关：多一次模型调用、提问再发一遍）。
     pub naming_summarize: bool,
+    /// 闲着的 agent 过多少小时自动休眠；0 = 不（规格 F）。
+    pub sleep_after_hours: u32,
     /// 自己的快捷命令：`[[commands]]`。
     pub commands: Vec<crate::commands::Command>,
     /// 窗口每天去 GitHub 查一次有没有新版本（默认关：Berth 自己不联网）。
@@ -254,6 +256,7 @@ impl Default for Config {
             undo_close_secs: 60,
             remotes: Vec::new(),
             naming_summarize: false,
+            sleep_after_hours: 0,
             commands: Vec::new(),
             update_check: false,
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
@@ -459,6 +462,13 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .ok_or("要 0 到 3600 的整数")?;
         }
         "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
+        "agent.sleep_after_hours" => {
+            c.sleep_after_hours = v
+                .as_integer()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n <= 720)
+                .ok_or("要 0 到 720 的整数（0 = 不自动休眠）")?;
+        }
         "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
         "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
         "naming.command" => {
@@ -537,6 +547,8 @@ mod tests {
             [naming]
             summarize = true
             command = ["my-agent", "-q"]
+            [agent]
+            sleep_after_hours = 8
             [update]
             check = true
             [notify]
@@ -566,6 +578,7 @@ mod tests {
                 undo_close_secs: 5,
                 remotes: Vec::new(),
                 naming_summarize: true,
+                sleep_after_hours: 8,
                 commands: Vec::new(),
                 update_check: true,
                 naming_command: vec!["my-agent".into(), "-q".into()],

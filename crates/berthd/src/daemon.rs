@@ -34,7 +34,7 @@ const MAX_EARLY_HOOKS: usize = 64;
 const IMAGE_CHUNK: usize = 1024 * 1024;
 /// 一条连接上排着没写出去的大块数据（图片、历史、选区文本）最多这么多字节。一条选区文本最多 8 MiB。
 const MAX_QUEUED_BULK_BYTES: usize = 12 * IMAGE_CHUNK;
-const DEFAULT_GRACE: Duration = Duration::from_secs(2);
+pub(crate) const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 /// `RespawnPane` 等旧进程退出的上限（宽限期过后已经强杀，正常用不了这么久）。
 const RESPAWN_PATIENCE: Duration = Duration::from_secs(30);
 /// Compose 框一次最多发多少字节。
@@ -52,7 +52,7 @@ const TYPE_FALLBACK: Duration = Duration::from_secs(2);
 const TYPE_PATIENCE: Duration = Duration::from_secs(30);
 
 /// daemon 是不是以 root 运行（S6c：那样不接 agent 的会话）。
-fn running_as_root() -> bool {
+pub(crate) fn running_as_root() -> bool {
     #[cfg(unix)]
     {
         rustix::process::getuid().is_root()
@@ -64,7 +64,7 @@ fn running_as_root() -> bool {
 }
 
 /// 会话号要拼进打给 shell 的一行里：只认 UUID（`8-4-4-4-12` 个十六进制字符）。
-fn valid_session(s: &str) -> bool {
+pub(crate) fn valid_session(s: &str) -> bool {
     // 两家都发 UUID：只认这个样子。随便的字母数字加 `-` 不行：`--dangerously-skip-permissions` 也合那个规矩（终审 I1）。
     let parts: Vec<&str> = s.split('-').collect();
     parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
@@ -91,7 +91,7 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 /// 把目录告诉窗口的最短间隔。
 const CWD_INTERVAL: Duration = Duration::from_millis(200);
 /// 看目录在不在最多等多久。
-const CWD_PATIENCE: Duration = Duration::from_secs(1);
+pub(crate) const CWD_PATIENCE: Duration = Duration::from_secs(1);
 
 /// OSC 7 里的主机名是不是本机。空的、`localhost` 算本机；别的要和本机的名字一样（不看域名部分与大小写）。
 fn local_host(host: &str) -> bool {
@@ -259,7 +259,7 @@ pub(crate) struct PendingSend {
 }
 
 /// 把终端接到别处去的程序。
-fn is_gateway(name: &str) -> bool {
+pub(crate) fn is_gateway(name: &str) -> bool {
     let n = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let n = n.strip_suffix(".exe").unwrap_or(n);
     matches!(
@@ -283,7 +283,7 @@ fn is_gateway(name: &str) -> bool {
 }
 
 /// 常见的交互式 shell：前台是它们时不往 pane 里粘多行文字。
-fn is_shell(name: &str) -> bool {
+pub(crate) fn is_shell(name: &str) -> bool {
     let n = name.trim_start_matches('-');
     let n = n.rsplit(['/', '\\']).next().unwrap_or(n);
     let n = n.strip_suffix(".exe").unwrap_or(n);
@@ -397,6 +397,28 @@ pub(crate) struct PaneRt {
     naming: bool,
     /// `RespawnPane` 等着旧进程退出：退出后用同一个 id 起它（请求方的连接、命令号、新进程）。
     respawn: Option<(u64, u64, NewPane)>,
+    /// 正在让它休眠：进程退出后 pane 留着。
+    pub(crate) sleeping: bool,
+    /// 还没停好就要它醒：停好了马上唤醒。
+    pub(crate) wake: bool,
+    /// 是唤醒时起的：没起来就还当作休眠着，可以再试。
+    pub(crate) woken: bool,
+    /// 最近一次调 hook 的 agent 是哪个进程（前台进程组的组长）。
+    pub(crate) agent_at: Option<u32>,
+    /// 在 `berth claude-teams` 里：换个 shell 接不回来。
+    pub(crate) teams: bool,
+}
+
+impl PaneRt {
+    /// 不在启动、换进程、关、休眠的途中，也没有等着打进去的字。
+    pub(crate) fn steady(&self) -> bool {
+        self.io.is_some()
+            && !self.closing
+            && !self.connecting
+            && !self.sleeping
+            && self.respawn.is_none()
+            && self.type_line.is_none()
+    }
 }
 
 /// 端口扫描的进度（S6d 规格 5.1）。
@@ -436,6 +458,12 @@ pub(crate) struct Daemon {
     pub(crate) auto_resume: std::collections::BTreeSet<String>,
     /// 通知接外部命令：在等的、在跑的。
     pub(crate) notify: crate::notifycmd::NotifyCmd,
+    /// 从什么时候起随时可以休眠（规格 F；只在打开自动休眠时记）。
+    pub(crate) idle_since: HashMap<String, Instant>,
+    /// 批注正在组装、马上要粘进去的 pane。
+    pub(crate) delivering: std::collections::HashSet<String>,
+    /// 正在看目录、马上要醒的。
+    pub(crate) waking: std::collections::HashSet<String>,
     pub(crate) port_scan: PortScan,
     pub(crate) prs: crate::prs::PrPoll,
     /// 握手时告诉每个客户端的事（S6e：没开 linger）。
@@ -518,7 +546,12 @@ fn bytes_to_os(v: Vec<u8>) -> OsString {
     }
 }
 
-fn rejected(cmd_id: u64, reason: Reason, message: impl Into<String>, epoch: u64) -> Frame {
+pub(crate) fn rejected(
+    cmd_id: u64,
+    reason: Reason,
+    message: impl Into<String>,
+    epoch: u64,
+) -> Frame {
     Frame::CommandReply(CommandReply {
         reply: Some(command_reply::Reply::Rejected(Rejected {
             cmd_id,
@@ -766,6 +799,12 @@ impl Daemon {
 
     /// agent 退出了：不再恢复它的会话，目录留着。
     fn forget_session(&mut self, id: &str) {
+        // 是我们让它停的：会话留着，唤醒时接回。
+        let resting = self.panes.get(id).is_some_and(|rt| rt.sleeping)
+            || self.state.pane(id).is_some_and(|r| r.asleep);
+        if resting {
+            return;
+        }
         let Some(extra) = self.extras.get_mut(id).filter(|e| !e.agent.is_empty()) else {
             return;
         };
@@ -820,27 +859,11 @@ impl Daemon {
             d => d.to_string(),
         };
         // root 的会话不接：只开 shell。
-        let root = running_as_root();
-        let line = match (extra.agent.as_str(), valid_session(&extra.session)) {
-            _ if root => None,
-            ("claude", true) => Some(format!("claude --resume {}", extra.session)),
-            ("codex", true) => Some(format!("codex resume {}", extra.session)),
-            _ => None,
-        };
+        let line = extra.resume_line().filter(|_| !running_as_root());
         let title = match extra.title.as_str() {
             "" => rec.name.clone(),
             t => t.to_string(),
         };
-        // 有集成的 shell 会报提示符，等它；没有的等一小会儿就送。
-        let shell = berth_session::locate::default_shell();
-        let name = shell[0]
-            .to_string_lossy()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        let marks = self.config.shell_integration && matches!(name.as_str(), "zsh" | "bash");
-        let patience = if marks { TYPE_PATIENCE } else { TYPE_FALLBACK };
         // 不会再恢复第二次。
         self.update(old, |r| r.restorable = false);
         let tx = self.tx.clone();
@@ -868,10 +891,6 @@ impl Daemon {
                 if let Some(r) = d.pending_recs.get_mut(&id) {
                     r.name = title.clone();
                 }
-                if let Some(rt) = d.panes.get_mut(&id) {
-                    rt.codex_live = line.as_deref().is_some_and(|l| l.starts_with("codex "));
-                    rt.type_line = line;
-                }
                 // 新 pane 接着用旧的那份：再重启一次还能恢复（终审 M3）。
                 if let Err(e) = d.store.copy_extra(&old, &id) {
                     log::error!("persist: {e}");
@@ -893,16 +912,33 @@ impl Daemon {
                 if let Some(r) = d.pending_recs.get_mut(&id) {
                     r.replaces = old.clone();
                 }
-                // 没有 shell 集成（不报提示符）的：等一阵就送。
-                let tx = d.tx.clone();
-                tokio::spawn(async move {
-                    tokio::time::sleep(patience).await;
-                    let _ = tx.send(ToDaemon::Continue(Box::new(move |d: &mut Daemon| {
-                        d.type_now(&id);
-                    })));
-                });
+                d.type_later(&id, line);
             });
             let _ = tx.send(ToDaemon::Continue(cont));
+        });
+    }
+
+    /// 刚起了默认 shell 的 pane：等提示符出来，把接回会话的那一行打进去。
+    pub(crate) fn type_later(&mut self, id: &str, line: Option<String>) {
+        if let Some(rt) = self.panes.get_mut(id) {
+            rt.type_line = line;
+        }
+        // 有集成的 shell 会报提示符，等它；没有的等一小会儿就送。
+        let shell = berth_session::locate::default_shell();
+        let shell = shell[0].to_string_lossy();
+        let name = shell.rsplit('/').next().unwrap_or_default();
+        let marks = self.config.shell_integration && matches!(name, "zsh" | "bash");
+        let patience = if marks { TYPE_PATIENCE } else { TYPE_FALLBACK };
+        let generation = self.panes.get(id).map(|rt| rt.generation);
+        let (tx, id) = (self.tx.clone(), id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(patience).await;
+            let _ = tx.send(ToDaemon::Continue(Box::new(move |d: &mut Daemon| {
+                // 又换过进程的，有它自己的一次。
+                if d.panes.get(&id).map(|rt| rt.generation) == generation {
+                    d.type_now(&id);
+                }
+            })));
         });
     }
 
@@ -915,6 +951,8 @@ impl Daemon {
             return;
         }
         if let (Some(line), Some(io)) = (rt.type_line.take(), &rt.io) {
+            // 从这时起，提示符再出来才说明 Codex 退出了。
+            rt.codex_live = line.starts_with("codex ");
             io.write(format!("{line}\r").into_bytes());
         }
     }
@@ -1054,6 +1092,13 @@ impl Daemon {
             if r.adopted {
                 log::info!("pane {id}: adopted an unrecorded holder");
             }
+            // 上一个 daemon 正在让它休眠：接着停完。
+            let resting = self.extras.get(&id).is_some_and(|e| e.resting);
+            if let Some(io) = io.as_ref().filter(|_| resting) {
+                io.kill(DEFAULT_GRACE);
+            }
+            // 没连上的，连上了再停、确认没了就算睡着（`on_reconnected`）。
+            let sleeping = resting;
             self.panes.insert(
                 id,
                 PaneRt {
@@ -1082,6 +1127,11 @@ impl Daemon {
                     status_sent: None,
                     status_pending: false,
                     respawn: None,
+                    sleeping,
+                    wake: false,
+                    woken: false,
+                    agent_at: None,
+                    teams: false,
                 },
             );
             self.ports_watch();
@@ -1166,7 +1216,7 @@ impl Daemon {
         }
     }
 
-    fn update(&mut self, id: &str, f: impl FnOnce(&mut PaneRec)) {
+    pub(crate) fn update(&mut self, id: &str, f: impl FnOnce(&mut PaneRec)) {
         // 关掉了、还能恢复的：改留着的那份，不告诉谁。
         if let Some(c) = self.closed.get_mut(id) {
             f(&mut c.rec);
@@ -1585,7 +1635,7 @@ impl Daemon {
         })
     }
 
-    fn ack(&self, conn: u64, cmd_id: u64, pane: String) {
+    pub(crate) fn ack(&self, conn: u64, cmd_id: u64, pane: String) {
         self.ack_with(conn, cmd_id, pane, String::new());
     }
 
@@ -1633,6 +1683,12 @@ impl Daemon {
             log::debug!("hook {} from pid {pid}: not in any pane", h.event);
             return Some(String::new());
         };
+        self.idle_since.remove(&id);
+        let leader = crate::procs::agent_leader(pid);
+        if let Some(rt) = self.panes.get_mut(&id) {
+            rt.agent_at = leader;
+            rt.teams = h.teams;
+        }
         // agent 往下走了（用户在它自己的界面里答了、一轮结束、新的提问）：这个 pane 挂着的卡片收起。
         // 并行的工具：PostToolUse 只收起同一次调用的卡片（审查 I5）。
         if h.event == "PostToolUse" {
@@ -2172,6 +2228,8 @@ impl Daemon {
             Command::SetTitle(c) => &c.pane,
             Command::ClaimSizeOwner(c) => &c.pane,
             Command::ToggleBookmark(c) => &c.pane,
+            Command::SleepPane(c) => &c.pane,
+            Command::WakePane(c) => &c.pane,
             Command::NewPane(_)
             | Command::StopDaemon(_)
             | Command::Hook(_)
@@ -2194,6 +2252,15 @@ impl Daemon {
             }
         };
         match cmd {
+            // 要先看进程、看目录：做完了才回复。
+            Command::SleepPane(_) => {
+                self.sleep_pane(&id, conn, cmd_id);
+                return Flow::Continue;
+            }
+            Command::WakePane(_) => {
+                self.wake_pane(&id, conn, cmd_id);
+                return Flow::Continue;
+            }
             Command::ClosePane(c) if c.undo => {
                 let undo_secs = self.close_with_undo(&id);
                 let ack = Ack {
@@ -2386,8 +2453,14 @@ impl Daemon {
     }
 
     /// 旧进程已经不在了：用同一个 id 起新的，名字、worktree、创建时间沿用。
-    fn start_respawn(&mut self, id: &str, conn: u64, cmd_id: u64, np: NewPane) {
+    pub(crate) fn start_respawn(&mut self, id: &str, conn: u64, cmd_id: u64, np: NewPane) {
         let keep = self.state.pane(id).cloned();
+        // 回合从头数：不然新进程的第一轮会被当成说过的。
+        self.inbox.forget_turns(id);
+        // 正在让它休眠时换了进程：不接着停了。
+        if let Err(e) = self.store.set_resting(id, false) {
+            log::error!("persist: {e}");
+        }
         if let Some(rt) = self.panes.get_mut(id) {
             rt.io = None;
         }
@@ -2498,6 +2571,11 @@ impl Daemon {
                 status_sent: None,
                 status_pending: false,
                 respawn: None,
+                sleeping: false,
+                wake: false,
+                woken: false,
+                agent_at: None,
+                teams: false,
             },
         );
         // 新开的 pane 就是一个命令开始了。
@@ -2532,6 +2610,7 @@ impl Daemon {
             resume: String::new(),
             replaces: String::new(),
             ports: Vec::new(),
+            asleep: false,
         };
         let respawn = keep.is_some();
         let mut rec = rec;
@@ -2606,8 +2685,10 @@ impl Daemon {
                 if self.state.pane(id).is_some() {
                     // 持有进程起来了但连不上：保留记录（标为已退出），用户能看到并关闭它。
                     log::warn!("pane {id}: holder started but connect failed: {e}");
+                    // 唤醒没成：还当作休眠着，可以再试。
+                    let woken = self.panes.get(id).is_some_and(|rt| rt.woken);
                     self.update(id, |r| {
-                        r.alive = false;
+                        (r.alive, r.asleep) = (false, woken);
                         r.ports.clear();
                     });
                     if closing {
@@ -2830,10 +2911,14 @@ impl Daemon {
             }
             PaneEvent::Exited(code) => {
                 // 程序自己退出的，不是「机器重启弄没的」：以后不当作可恢复（终审 I2）。
-                if let Err(e) = self.store.set_exited(id) {
-                    log::error!("persist: {e}");
+                // 让它休眠的也不算：daemon 重启之后还能恢复。
+                let sleeping = self.panes.get(id).is_some_and(|rt| rt.sleeping);
+                if !sleeping {
+                    if let Err(e) = self.store.set_exited(id) {
+                        log::error!("persist: {e}");
+                    }
+                    self.extras.entry(id.to_string()).or_default().exited = true;
                 }
-                self.extras.entry(id.to_string()).or_default().exited = true;
                 // 退出前最后的输出也要送到订阅端（不等节流）。
                 self.flush_pane(id);
                 // working / blocked 不能永远亮着：丢掉 OSC 7501 的临时记录，hook 来源的也清掉。
@@ -2870,6 +2955,8 @@ impl Daemon {
                     self.start_respawn(id, conn, cmd_id, np);
                 } else if rt.closing {
                     self.remove(id);
+                } else if sleeping {
+                    self.fell_asleep(id);
                 } else {
                     rt.io = None;
                     self.update(id, |r| {
@@ -2917,7 +3004,7 @@ impl Daemon {
                     io.set_cell_pixels(term.cell.0, term.cell.1);
                 }
                 rt.root_pid = Some(info.root_pid);
-                if rt.closing {
+                if rt.closing || rt.sleeping {
                     io.kill(DEFAULT_GRACE);
                 }
                 rt.io = Some(io);
@@ -2952,6 +3039,7 @@ impl Daemon {
                 self.start_respawn(id, conn, cmd_id, np);
             }
             Err(_) if rt.closing || closed => self.remove(id),
+            Err(_) if rt.sleeping => self.fell_asleep(id),
             Err(e) => {
                 log::warn!("pane {id}: holder is gone ({e})");
                 if let Some(conn) = rt.attach.take() {
@@ -3002,6 +3090,7 @@ impl Daemon {
         let Some(rt) = self.panes.get_mut(&id) else {
             return self.attach_reply(conn, Reason::Invalid, "pane 已退出");
         };
+        rt.wake |= rt.sleeping;
         if !alive || rt.io.is_none() || rt.term.is_none() {
             return self.attach_reply(conn, Reason::Invalid, "pane 已退出");
         }
@@ -3444,12 +3533,15 @@ impl Daemon {
     }
 
     /// 能不能现在把多行文字安全地交给这个 pane（规格 5.4）：Err 是给用户看的原因。
-    fn deliverable(&self, pane: &str) -> Result<AgentState, String> {
+    pub(crate) fn deliverable(&self, pane: &str) -> Result<AgentState, String> {
         let alive = self.state.pane(pane).is_some_and(|r| r.alive);
         let rt = self.panes.get(pane).filter(|_| alive);
         let Some(rt) = rt else {
             return Err("pane 已经不在了".into());
         };
+        if rt.sleeping {
+            return Err("pane 正在休眠".into());
+        }
         let state = self.agent_state(pane);
         // agent 的会话已经结束（SessionEnd 之后还没开始新的）：pane 里多半回到了 shell（审查 C1）。
         if state == AgentState::None || self.sessions_ended.contains(pane) {
@@ -3509,8 +3601,12 @@ impl Daemon {
             explicit_dir,
             op: ReviewOp::Compose,
             agent_working: false,
-            intent: ReviewIntent::Deliver { pane, no_submit },
+            intent: ReviewIntent::Deliver {
+                pane: pane.clone(),
+                no_submit,
+            },
         });
+        self.delivering.insert(pane);
         None
     }
 
@@ -3621,6 +3717,7 @@ impl Daemon {
                 no_submit: p.no_submit,
             },
         });
+        self.delivering.insert(pane.to_string());
     }
 
     /// 以括号粘贴写进 pane，再另起一次写入发回车。
@@ -3662,6 +3759,10 @@ impl Daemon {
                 );
             }
         };
+        if let ReviewIntent::Deliver { pane, .. } = &intent {
+            self.delivering.remove(pane);
+            self.idle_since.remove(pane);
+        }
         let mut outcome = match result {
             Ok(o) => o,
             Err(mut e) => {
@@ -3763,8 +3864,16 @@ impl Daemon {
         let Some(rt) = self.panes.get_mut(&id) else {
             return;
         };
-        // 恢复出来的 pane：用户已经自己打字了，不再替他打那一行。
-        rt.type_line = None;
+        // 恢复出来的 pane：用户已经自己打字了，不再替他打那一行。鼠标、焦点不算。
+        let typed = match &input.event {
+            Some(pane_input::Event::Mouse(_) | pane_input::Event::Focus(_)) | None => false,
+            Some(_) => true,
+        };
+        if typed {
+            rt.type_line = None;
+            rt.wake |= rt.sleeping;
+        }
+        self.idle_since.remove(&id);
         let (Some(io), Some(term)) = (&rt.io, rt.term.as_mut()) else {
             return;
         };
@@ -4156,6 +4265,9 @@ impl Daemon {
             rt.screen.subs.remove(&conn);
             return;
         }
+        // 正在停的时候有人来看：停好了马上醒。
+        rt.wake |= rt.sleeping;
+        self.idle_since.remove(&id);
         if s.images && self.image_conns.insert(conn) {
             self.refresh_images();
         }

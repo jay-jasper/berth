@@ -17,6 +17,10 @@ pub fn listeners() -> Vec<Listener> {
     out
 }
 
+/// 全部进程。
+#[cfg(target_os = "macos")]
+pub(crate) use platform::{fds, pids};
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::Listener;
@@ -44,7 +48,7 @@ mod platform {
         i32::from_ne_bytes(b[at..at + 4].try_into().expect("4 bytes"))
     }
 
-    fn pids() -> Vec<libc::pid_t> {
+    pub fn pids() -> Vec<libc::pid_t> {
         // SAFETY: 空缓冲只问个数。
         let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
         if n <= 0 {
@@ -59,7 +63,7 @@ mod platform {
         buf
     }
 
-    fn fds(pid: libc::pid_t) -> Vec<libc::proc_fdinfo> {
+    pub fn fds(pid: libc::pid_t) -> Vec<libc::proc_fdinfo> {
         // SAFETY: 空缓冲只问要多大。
         let size =
             unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };

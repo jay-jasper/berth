@@ -1432,6 +1432,7 @@ impl App {
             }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
+            SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
             SidebarAction::Review(pane) => self.open_review(pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
             SidebarAction::OpenPr(url) => self.open_link(w, url, false),

@@ -386,11 +386,30 @@ fn is_zombie(pid: Pid) -> bool {
 /// 环境里是否有 `BERTH_HOLDER=<tag>`。读不到（别的用户、已退出、内核线程，以及 macOS 上
 /// Apple 平台二进制——系统不给别的进程看它们的环境）为 false。
 pub fn process_has_tag(pid: u32, tag: &str) -> bool {
+    process_has_env(pid, &format!("{TAG_VAR}={tag}"))
+}
+
+/// 环境里是否有恰好等于 `entry`（`KEY=VALUE`）的一项；读不到为 false。
+pub fn process_has_env(pid: u32, entry: &str) -> bool {
     let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
         return false;
     };
-    let needle = format!("{TAG_VAR}={tag}");
-    environ_contains(pid, needle.as_bytes(), &mut Vec::new())
+    environ_contains(pid, entry.as_bytes(), &mut Vec::new())
+}
+
+/// 命令行里是否有恰好等于 `arg` 的一个参数；读不到为 false。
+pub fn process_has_arg(pid: u32, arg: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    let args = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let args = {
+        let mut buf = Vec::new();
+        let pid = i32::try_from(pid).ok().and_then(Pid::from_raw);
+        let end = pid.and_then(|p| read_environ(p, &mut buf)).unwrap_or(0);
+        buf.truncate(end);
+        buf
+    };
+    args.split(|b| *b == 0).any(|a| a == arg.as_bytes())
 }
 
 /// 进程环境里是否有恰好等于 `entry` 的一项。`buf` 在多次调用间复用。

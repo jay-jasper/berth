@@ -209,7 +209,9 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
             SidebarRow {
                 id: p.id.clone(),
                 label: label(p),
-                status: if p.alive {
+                status: if p.asleep {
+                    "☾ 休眠".into()
+                } else if p.alive {
                     glyph.to_string()
                 } else {
                     format!("✕ {}", p.exit_code.unwrap_or(-1))
@@ -226,6 +228,12 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                 beside: model
                     .view_showing(window, &p.id)
                     .is_some_and(|v| v != window),
+                can_rest: p.alive
+                    && !p.resume.is_empty()
+                    && model.view_showing(window, &p.id).is_none()
+                    && p.status
+                        .as_ref()
+                        .is_some_and(|s| matches!(s.state, AgentState::Idle | AgentState::Done)),
                 cards: feed_cards(model, &p.id),
                 ports: p
                     .ports
@@ -290,7 +298,18 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
                 pending: w
                     .pending
                     .iter()
-                    .map(|c| (format!("[{}] {}", c.kind, c.text), c.hash.clone()))
+                    .map(|c| {
+                        // 仓库写的：看不见的字符画出来，批准之前看得到。
+                        let dot = |c| {
+                            if berth_shell::form::hidden(c) && c != '\n' {
+                                '·'
+                            } else {
+                                c
+                            }
+                        };
+                        let text: String = c.text.chars().map(dot).collect();
+                        (format!("[{}] {text}", c.kind), c.hash.clone())
+                    })
                     .collect(),
                 can_retry: w.can_retry,
                 pr: w.pr,

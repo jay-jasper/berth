@@ -10,7 +10,8 @@ use term_proto::msg::command_envelope::Command;
 use term_proto::msg::command_reply::Reply;
 use term_proto::msg::{
     AgentBlockedKind, AgentState, ClientKind, ClosePane, EnvVar, MarkSeen, NewPane, Notify,
-    NotifyTest, PaneStatus, Reason, SetTitle, StatusSource, UndoClose, pane_input,
+    NotifyTest, PaneStatus, Reason, SetTitle, SleepPane, StatusSource, UndoClose, WakePane,
+    pane_input,
 };
 
 use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, RemoteCmd, SkillCmd};
@@ -360,7 +361,9 @@ fn agent_text(s: &PaneStatus) -> String {
 }
 
 fn status_text(p: &term_proto::msg::PaneState) -> String {
-    if p.alive {
+    if p.asleep {
+        "asleep".into()
+    } else if p.alive {
         "alive".into()
     } else {
         match p.exit_code {
@@ -389,7 +392,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
                     .iter()
                     .map(|p| {
                         serde_json::json!({
-                            "id": p.id, "alive": p.alive, "exit_code": p.exit_code,
+                            "id": p.id, "alive": p.alive, "asleep": p.asleep, "resume": p.resume, "exit_code": p.exit_code,
                             "cols": p.cols, "rows": p.rows, "attached": p.attached,
                             "argv": p.argv, "cwd": p.cwd, "title": p.title,
                             "name": p.name, "summary": p.summary,
@@ -603,6 +606,12 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 "{}",
                 reply(c.command(Command::UndoClose(UndoClose { pane }))?)?
             );
+        }
+        PaneCmd::Sleep { pane } => {
+            reply(c.command(Command::SleepPane(SleepPane { pane }))?)?;
+        }
+        PaneCmd::Wake { pane } => {
+            reply(c.command(Command::WakePane(WakePane { pane }))?)?;
         }
         PaneCmd::Rename { pane, name } => {
             let name = name.trim();

@@ -27,6 +27,7 @@ berth status  [PANE]                            # 单个 pane 的聚合状态、
 berth attach       PANE                                     # 在当前终端里透传该 pane 的原始输出与输入（ADR-0012）
 berth pane new     [--worktree W] [--cwd D] [--split right|down] -- CMD...
 berth pane close   PANE [--grace 2s | --undo]   # --undo：先留一阵，期间可以恢复
+berth pane sleep | wake PANE                  # agent 休眠 / 唤醒（接回会话）；不满足条件时拒绝并说明；已实现（2026-12-21）
 berth pane undo-close [PANE]                  # 恢复刚关掉的 pane，不写是哪个就恢复最近的
 berth pane send    PANE (--text T | --keys K | --stdin | --raw HEX) [--submit | --submit-when-idle [--timeout 60s]]
                                                             # --keys 用 Kitty 风格键名，由 daemon 按当前模式编码；--submit 原子地粘贴并回车

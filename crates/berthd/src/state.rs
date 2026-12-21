@@ -43,6 +43,8 @@ pub struct PaneRec {
     pub name: String,
     /// agent 总结的名字（易失）。
     pub summary: String,
+    /// 休眠着：进程停了，唤醒时接回会话（规格 F；易失——daemon 重启后当作可恢复的）。
+    pub asleep: bool,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -92,6 +94,7 @@ impl PaneRec {
             ports: Vec::new(),
             name: String::new(),
             summary: String::new(),
+            asleep: false,
         }
     }
 
@@ -119,6 +122,7 @@ impl PaneRec {
             ports: self.ports.clone(),
             name: self.name.clone(),
             summary: self.summary.clone(),
+            asleep: self.asleep,
         }
     }
 }
