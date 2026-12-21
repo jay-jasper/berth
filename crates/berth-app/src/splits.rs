@@ -260,6 +260,26 @@ impl Splits {
         out
     }
 
+    /// 现在看得见的几栏，当前栏在前。
+    pub fn shown(&self, window: WindowId) -> Vec<WindowId> {
+        let active = self.active(window);
+        let mut views = self.views(window);
+        if self.covered(window) > 0 {
+            views.retain(|v| Some(*v) == active);
+        }
+        views.sort_by_key(|v| Some(*v) != active);
+        views
+    }
+
+    /// 没放大时 `view` 占窗口的几分之几：(宽, 高)。
+    pub fn share(&self, view: WindowId) -> Option<(f32, f32)> {
+        let win = self.wins.get(&self.window_of(view)?)?;
+        let mut all = Vec::new();
+        win.root.rects([0.0, 0.0, 1.0, 1.0], &mut all);
+        let r = all.iter().find(|(v, _)| *v == view)?.1;
+        Some((r[2] - r[0], r[3] - r[1]))
+    }
+
     /// 这一栏在哪个系统窗口。
     pub fn window_of(&self, view: WindowId) -> Option<WindowId> {
         self.wins
@@ -582,11 +602,15 @@ mod tests {
         assert!(s.toggle_zoom(1));
         assert_eq!(s.layout(1), Some(LayoutTree::Leaf(crate::app::slot(b))));
         assert_eq!((s.covered(1), s.views(1).len()), (2, 3));
+        assert_eq!(s.shown(1), [b]);
+        let (w, h) = s.share(b).unwrap();
+        assert!((w - 2.0 / 3.0).abs() < 1e-4 && (h - 0.5).abs() < 1e-4);
         assert_eq!(s.save(&|v| Some(format!("p{v}"))), saved, "not saved");
         // 已经是当前栏：不还原。别的栏：还原。
         assert!(!s.focus(b) && s.covered(1) == 2);
         assert!(s.focus(a) && s.covered(1) == 0);
         assert_eq!(s.layout(1), whole);
+        assert_eq!(s.shown(1), [a, 1, b]);
         for change in [
             |s: &mut Splits, v| s.toggle_zoom(s.window_of(v).unwrap()),
             |s: &mut Splits, v| s.split(v, H).is_some(),

@@ -18,6 +18,7 @@
 ```text
 berth daemon  start|stop|status|logs            # 管理本机 daemon
 berth daemon  proxy --stdio                     # 远端用：转发帧到本机 daemon，没有就拉起（08 第 4.1 节）
+berth update                                    # 查 GitHub 上最新发布的版本，不下载；已实现（2026-12-21）
 berth doctor                                    # 诊断（回收方式、ConPTY 来源、wgpu 后端、IM 模块、远端 linger…）
 berth ls      [--worktree W] [--status S]       # 列出 worktree / pane，含状态
 berth status  [PANE]                            # 单个 pane 的聚合状态、各来源的原始信号

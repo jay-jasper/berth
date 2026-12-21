@@ -309,18 +309,22 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
         .collect()
 }
 
-/// `covered`：放大了一栏时，被盖住的还有几栏。
-pub fn footer(conn: ConnState, covered: usize) -> String {
+/// `covered`：放大了一栏时，被盖住的还有几栏。`update`：有这个新版本。
+pub fn footer(conn: ConnState, covered: usize, update: Option<&str>) -> String {
     let text = match conn {
         ConnState::Connected => "已连接",
         ConnState::Disconnected => "已断开，正在重连…",
         ConnState::Connecting => "正在连接…",
         ConnState::Stopped => "连不上，已停止重试（原因见上；改了配置会再试）",
     };
-    match covered {
-        0 => text.into(),
-        n => format!("{text} · 已放大，还有 {n} 栏"),
+    let mut text = text.to_string();
+    if covered > 0 {
+        text += &format!(" · 已放大，还有 {covered} 栏");
     }
+    if let Some(v) = update {
+        text += &format!("\n有新版本 {v}（berth update）");
+    }
+    text
 }
 
 #[cfg(test)]
@@ -887,12 +891,15 @@ mod tests {
 
     #[test]
     fn footer_reflects_connection() {
-        assert_eq!(footer(ConnState::Connected, 0), "已连接");
+        assert_eq!(footer(ConnState::Connected, 0, None), "已连接");
         assert_eq!(
-            footer(ConnState::Connected, 2),
-            "已连接 · 已放大，还有 2 栏"
+            footer(ConnState::Connected, 2, Some("9.0.0")),
+            "已连接 · 已放大，还有 2 栏\n有新版本 9.0.0（berth update）"
         );
-        assert_eq!(footer(ConnState::Disconnected, 0), "已断开，正在重连…");
-        assert_eq!(footer(ConnState::Connecting, 0), "正在连接…");
+        assert_eq!(
+            footer(ConnState::Disconnected, 0, None),
+            "已断开，正在重连…"
+        );
+        assert_eq!(footer(ConnState::Connecting, 0, None), "正在连接…");
     }
 }

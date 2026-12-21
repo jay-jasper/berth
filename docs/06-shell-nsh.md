@@ -242,6 +242,9 @@ integration = true      # 让 zsh / bash 报告命令的边界与当前目录（
 [pane]
 undo_close_secs = 60    # 界面上关掉的 pane 留多少秒可以恢复（0–3600；0 = 立刻结束）
 
+[update]
+check = false           # 窗口每天去 GitHub 查一次有没有新版本（只查，不下载）
+
 [naming]
 summarize = false       # Claude Code 一轮结束时让它给 pane 起名（每轮多一次模型调用，提问会再发给模型一次）
 command = ["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", ""]  # 总结用的命令，提问从 stdin 给

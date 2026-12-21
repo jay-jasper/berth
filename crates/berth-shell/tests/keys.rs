@@ -334,3 +334,16 @@ fn alt_is_only_for_arrows_outside_macos() {
     assert!(t.insert(left, ShortcutId(1)).is_ok());
     assert!(t.insert(letter, ShortcutId(2)).is_err());
 }
+
+/// 来回切换的快捷键按着不放只算一次；别的照常重复。
+#[test]
+fn a_toggle_ignores_key_repeat() {
+    let mut t = mac_table();
+    let mut held = key(KeyCode::Char('t'), CMD, None);
+    held.repeat = true;
+    assert!(!t.ignores(&held, ShortcutId(1)));
+    t.once(ShortcutId(1));
+    assert!(t.ignores(&held, ShortcutId(1)));
+    held.repeat = false;
+    assert!(!t.ignores(&held, ShortcutId(1)));
+}

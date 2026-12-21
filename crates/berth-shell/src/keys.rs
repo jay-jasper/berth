@@ -173,6 +173,7 @@ pub enum ShortcutError {
 pub struct ShortcutTable {
     style: ShortcutStyle,
     entries: Vec<(Chord, ShortcutId)>,
+    once: Vec<ShortcutId>,
 }
 
 fn normalize(code: KeyCode) -> KeyCode {
@@ -187,6 +188,7 @@ impl ShortcutTable {
         ShortcutTable {
             style,
             entries: Vec::new(),
+            once: Vec::new(),
         }
     }
 
@@ -224,6 +226,16 @@ impl ShortcutTable {
         }
         self.entries.push((key, id));
         Ok(())
+    }
+
+    /// 按着不放时只算一次（来回切换的那种）。
+    pub fn once(&mut self, id: ShortcutId) {
+        self.once.push(id);
+    }
+
+    /// 这次是按着不放重复出来的，而它只算一次：吃掉，什么也不做。
+    pub fn ignores(&self, key: &KeyInput, id: ShortcutId) -> bool {
+        key.repeat && self.once.contains(&id)
     }
 
     /// 只比较键位与修饰键，忽略 `text` 与 `repeat`。

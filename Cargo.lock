@@ -208,6 +208,7 @@ dependencies = [
  "berth-pty",
  "interprocess",
  "rustix",
+ "serde_json",
  "term-proto",
  "thiserror",
  "toml 0.8.23",

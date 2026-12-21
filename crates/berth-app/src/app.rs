@@ -283,6 +283,8 @@ pub struct App {
     current: Cell<WindowId>,
     /// 人走开了（`check_presence`）。
     away: Cell<bool>,
+    /// 比现在新的版本（`[update] check` 打开时才会有）。
+    update: RefCell<Option<String>>,
     gpu: Rc<GpuContext>,
     /// 等用户确认的事（粘贴、剪贴板、链接），每一栏一件。
     asks: RefCell<HashMap<WindowId, Ask>>,
@@ -784,7 +786,7 @@ impl App {
     /// 把一个事件交给模型，落地它的效果。
     fn apply(self: &Rc<App>, ev: Event) {
         let effects = self.model.borrow_mut().handle(ev);
-        let mut lost = false;
+        let (mut lost, mut uncovered) = (false, false);
         for fx in effects {
             match fx {
                 Effect::Send(f) => {
@@ -899,7 +901,19 @@ impl App {
                 Effect::ViewGone(v) => {
                     post_ui(Box::new(move || with_app(|a| a.close_view(v))));
                 }
-                Effect::FocusView(v) => self.focus_view(v),
+                Effect::FocusView(v) => {
+                    uncovered |= self.splits.borrow().covered(self.window(v)) > 0;
+                    self.focus_view(v);
+                }
+                // 刚从放大还原：那一栏还没挂回窗口里，等一下再抬。
+                Effect::RaiseWindow(w) if uncovered => {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.shell.with_canvas(slot(w), |c| c.raise()))
+                        }));
+                    });
+                }
                 Effect::RaiseWindow(w) => {
                     post_ui(Box::new(move || {
                         with_app(|a| a.shell.with_canvas(slot(w), |c| c.raise()))
@@ -932,14 +946,17 @@ impl App {
                         .then(|| sidebar::inbox_rows(&model)),
                 ),
                 sidebar::status_line(&model, active),
-                sidebar::footer(model.conn(), splits.covered(win)),
+                sidebar::footer(
+                    model.conn(),
+                    splits.covered(win),
+                    self.update.borrow().as_deref(),
+                ),
                 ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
             // 机器重启后能恢复的 pane：只问一次（S6c），问在第一个窗口里。
             self.ask_restore(&model, active);
-            // 弹层一个窗口只画一个：先看当前栏的，再看别的栏还开着的。
-            let mut views = splits.views(win);
-            views.sort_by_key(|v| *v != active);
+            // 弹层一个窗口只画一个：先看当前栏的，再看别的栏还开着的（被放大的那一栏盖住的不算）。
+            let views = splits.shown(win);
             let asks = self.asks.borrow();
             let form = views
                 .iter()
@@ -1270,6 +1287,33 @@ impl App {
         }
     }
 
+    /// 配置里打开了的话，每天查一次新版本。远端窗口不查：本机的那个会查。
+    fn check_update(&self) {
+        if self.remote.is_some() {
+            return;
+        }
+        if !self.settings.borrow().update_check() {
+            if self.update.take().is_some() {
+                self.update_sidebar();
+            }
+            return;
+        }
+        let dir = self.paths.data_dir.clone();
+        std::thread::spawn(move || {
+            let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+            let new = berth_client::update::daily(&dir, now);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    // 查的时候关掉了：不说。
+                    let new = new.filter(|_| a.settings.borrow().update_check());
+                    if a.update.replace(new.clone()) != new {
+                        a.update_sidebar();
+                    }
+                })
+            }));
+        });
+    }
+
     /// 配置文件变了就重读（窗口得到焦点时看一次，不常驻监听）。
     fn refresh_settings(self: &Rc<App>) {
         let problem = {
@@ -1291,6 +1335,7 @@ impl App {
         }
         self.apply(Event::ThemeChanged);
         self.redraw_all();
+        self.check_update();
     }
 
     fn zoom(&self, w: WindowId, by: Option<f32>) {
@@ -1911,7 +1956,15 @@ impl App {
             Some(c) => (c.size_pt, c.zoom),
             None => return,
         };
-        let Some((width, height)) = size else { return };
+        let Some((mut width, mut height)) = size else {
+            return;
+        };
+        let win = self.window(from);
+        let zoomed = self.splits.borrow().covered(win) > 0;
+        // 放大着的：按还原之后的大小算。
+        if zoomed && let Some((w, h)) = self.splits.borrow().share(from) {
+            (width, height) = (width * f64::from(w), height * f64::from(h));
+        }
         let along = match axis {
             Axis::Horizontal => width,
             Axis::Vertical => height,
@@ -1923,9 +1976,9 @@ impl App {
         let Some(new) = self.splits.borrow_mut().split(from, axis) else {
             return;
         };
-        let win = self.window(from);
         if !self.mount_view(new, win) {
             self.splits.borrow_mut().collapse(new);
+            self.rearranged(win);
             return;
         }
         if let Some(c) = self.canvases.borrow_mut().get_mut(&new) {
@@ -1954,6 +2007,13 @@ impl App {
             return self.apply(Event::ViewKept(v));
         };
         let focused = self.current.get() == v;
+        // 正在别处打字（弹层、审查窗口）的，收起一栏不该把焦点拿回终端。
+        let current = self.current.get();
+        let typing = self
+            .canvases
+            .borrow()
+            .get(&current)
+            .is_some_and(|c| c.focused);
         // 「重启后恢复哪些」这次运行只问一次：问它的那一栏收起时换到旁边接着问。
         let asked = self.asks.borrow_mut().remove(&v);
         if let Some(ask @ Ask::Restore { .. }) = asked {
@@ -1965,6 +2025,8 @@ impl App {
         if focused {
             self.focus_view(next);
             self.refocus_later(next);
+        } else if typing && self.window(current) == win {
+            self.refocus_later(current);
         }
         self.redraw_all();
         self.update_sidebar();
@@ -3003,6 +3065,7 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
             problems.push(format!("{chord:?}: {e}"));
         }
     }
+    table.once(MAXIMIZE);
     (table, problems)
 }
 
@@ -3060,6 +3123,7 @@ pub fn setup(shell: &NshShellHost) {
         smoke_tree_seen: Cell::new(false),
         current: Cell::new(MAIN),
         away: Cell::new(false),
+        update: RefCell::new(None),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
@@ -3203,6 +3267,21 @@ pub fn setup(shell: &NshShellHost) {
 
     app.open_canvas(MAIN, shell.main_window());
     app.connect();
+    std::thread::spawn(|| {
+        loop {
+            // 先重读配置：关掉之后窗口可能一直没再得到焦点，不能照旧的去联网。
+            post_ui(Box::new(|| {
+                with_app(|a| {
+                    let changed = a.settings.borrow().changed();
+                    match changed {
+                        true => a.refresh_settings(),
+                        false => a.check_update(),
+                    }
+                })
+            }));
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    });
     // 别的平台还没有接：窗口有焦点就算在看。
     #[cfg(target_os = "macos")]
     std::thread::spawn(|| {

@@ -43,6 +43,8 @@ pub struct Config {
     pub remotes: Vec<Remote>,
     /// agent 一轮结束时让它自己的命令行总结出 pane 名（pane 命名规格 3.4；默认关：多一次模型调用、提问再发一遍）。
     pub naming_summarize: bool,
+    /// 窗口每天去 GitHub 查一次有没有新版本（默认关：Berth 自己不联网）。
+    pub update_check: bool,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
@@ -250,6 +252,7 @@ impl Default for Config {
             undo_close_secs: 60,
             remotes: Vec::new(),
             naming_summarize: false,
+            update_check: false,
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
@@ -447,6 +450,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .ok_or("要 0 到 3600 的整数")?;
         }
         "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
+        "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
         "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
         "naming.command" => {
             c.naming_command = strings(v)
@@ -524,6 +528,8 @@ mod tests {
             [naming]
             summarize = true
             command = ["my-agent", "-q"]
+            [update]
+            check = true
             [notify]
             command = ["/bin/push", "-x"]
             events = ["message"]
@@ -551,6 +557,7 @@ mod tests {
                 undo_close_secs: 5,
                 remotes: Vec::new(),
                 naming_summarize: true,
+                update_check: true,
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],

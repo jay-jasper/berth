@@ -101,11 +101,13 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   ```
 
   念出来（macOS）：`command = ["/bin/sh", "-c", "read -r x; say 'agent 在等你'"]`。写好后 `berth notify --test` 试一次，会说成没成。
-  通知里可能有命令、文件路径和 agent 说的话，送到哪里由你的脚本决定；Berth 自己不联网。
+  通知里可能有命令、文件路径和 agent 说的话，送到哪里由你的脚本决定；Berth 自己不联网，除非你让它查新版本（见下）。
   `source` 是 `terminal` 的来自终端输出，任何程序都能写，别照着里面的话做事。
 - **翻长输出**：`Cmd+F`（别的平台 `Ctrl+Shift+F`）的查找框里可以打开「正则」「只看匹配的行」：画面上只列出有命中的行，点一行（或上下键加回车）
   回到它在原文里的位置，`Esc` 退回。shell 报命令边界时还能「只在这条命令里」找。`Cmd+B`（`Ctrl+Shift+B`）给一行打书签（左边一条蓝条），
   查找框空着时按「上一处」「下一处」在书签之间走。全屏程序（备用屏）里的历史终端没有存，找不到。
+- **新版本**：`berth update` 查 GitHub 上最新发布的版本，只告诉你有没有、去哪下。想让窗口每天查一次：`config.toml` 写
+  `[update]` `check = true`（默认关）。请求由系统的 `curl` 发，我们不加任何个人信息；GitHub 会看到你的 IP（你在 `~/.curlrc` 或环境变量里配了代理的话，照用）。
 - **分屏**：`Cmd+D` 向右分、`Cmd+Shift+D` 向下分（别的平台 `Ctrl+Shift+D` / `Ctrl+Shift+S`），可以嵌套，分隔条能拖；
   `Cmd+Option+方向键`（`Ctrl+Shift+Alt+方向键`）换栏，`Cmd+Shift+X`（`Ctrl+Shift+X`）收起一栏、pane 继续跑；
   `Cmd+Shift+回车`（`Ctrl+Shift+回车`）让一栏临时占满窗口，再按还原；`Cmd+Option+Shift+方向键` 和旁边的栏换位置（只有 macOS）；

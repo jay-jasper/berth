@@ -101,6 +101,8 @@ pub enum Cmd {
         #[command(subcommand)]
         action: AgentCmd,
     },
+    /// 查 GitHub 上有没有更新的版本（只查，不下载）
+    Update,
     /// 给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
     Skill {
         #[command(subcommand)]

@@ -437,6 +437,14 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             action: RemoteCmd::Install { name, from },
         } => crate::remote::install(&name, from),
         Cmd::Shim { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Update => {
+            use berth_client::update::{CURRENT, PAGE, check};
+            match check().map_err(|msg| Fail { code: 1, msg })? {
+                Some(new) => println!("有新版本 {new}（现在是 {CURRENT}）\n下载：{PAGE}"),
+                None => println!("没有比 {CURRENT} 更新的版本"),
+            }
+            Ok(())
+        }
         Cmd::Skill {
             action: SkillCmd::Install { agent },
         } => {

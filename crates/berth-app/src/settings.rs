@@ -69,6 +69,11 @@ impl Settings {
         self.config().remotes
     }
 
+    /// 要不要每天查一次新版本。
+    pub fn update_check(&self) -> bool {
+        self.config().update_check
+    }
+
     fn config(&self) -> Config {
         self.config.clone().unwrap_or_else(Config::cautious)
     }

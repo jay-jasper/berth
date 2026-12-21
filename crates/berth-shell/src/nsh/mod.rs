@@ -891,7 +891,9 @@ impl ShellHost for NshShellHost {
             let route = route_key(&state.table.borrow(), key, false);
             match route {
                 KeyRoute::Shell(id) => {
-                    state.dispatch(id, slot);
+                    if !state.table.borrow().ignores(key, id) {
+                        state.dispatch(id, slot);
+                    }
                     true
                 }
                 KeyRoute::Ime | KeyRoute::Terminal => false,
