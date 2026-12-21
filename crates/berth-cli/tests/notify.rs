@@ -257,7 +257,14 @@ fn emptying_the_command_midway_does_not_wedge_it() {
     for i in 0..6 {
         send(&format!("晚的 {i}"));
     }
-    assert_eq!(wait_lines(&got, 6).len(), 6);
+    // 机器忙时，「早的」可能在清空之前就到点送出了：只数晚的。
+    let is_late = |l: &serde_json::Value| l["title"].as_str().unwrap().starts_with("晚的");
+    let late = || lines(&got).iter().filter(|l| is_late(l)).count();
+    let until = Instant::now() + Duration::from_secs(20);
+    while late() < 6 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(late(), 6);
     let log = log();
     assert!(
         !log.contains("panicked") && !log.contains("SECRET-TEXT"),
