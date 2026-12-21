@@ -30,6 +30,7 @@ impl GlyphLookup for Fake {
             width: 6,
             height: 10,
             color: text == "E",
+            slanted: false,
         })
     }
 }
@@ -349,4 +350,76 @@ fn reverse_video_swaps_the_default_colors_only() {
         .map(|i| i.color)
         .collect();
     assert_eq!(fgs, [theme.bg, theme.ansi[1]]);
+}
+
+/// 只占一格的 `❤️`：右边空着才用彩色的，有字就用文字样式。
+#[test]
+fn a_narrow_emoji_does_not_cover_its_neighbor() {
+    let texts = |s: &str| -> Vec<String> {
+        let (_, fake) = build(&grid(s.as_bytes(), 6, 1));
+        fake.calls.into_iter().map(|(t, _)| t).collect()
+    };
+    assert_eq!(texts("❤\u{fe0f} a"), ["❤\u{fe0f}", "a"]);
+    assert_eq!(texts("❤\u{fe0f}a"), ["❤", "a"]);
+    // 键帽、接不上的 ZWJ 也一样。
+    assert_eq!(texts("1\u{fe0f}\u{20e3}S"), ["1", "S"]);
+    assert_eq!(texts("❤\u{fe0f}\u{200d}a"), ["❤", "a"]);
+}
+
+/// 几格合起来问一次；字体不认识这个组合、光标在中间时各画各的。
+#[test]
+fn flags_are_asked_as_a_whole() {
+    #[derive(Default)]
+    struct Flags(Vec<String>, bool);
+    impl GlyphLookup for Flags {
+        fn lookup(&mut self, text: &str, _: FontStyle) -> Option<PlacedGlyph> {
+            self.0.push(text.into());
+            None
+        }
+        fn lookup_joined(&mut self, text: &str, style: FontStyle) -> Option<PlacedGlyph> {
+            self.0.push(format!("={text}"));
+            self.1.then(|| Fake::default().lookup("F", style)).flatten()
+        }
+    }
+    let ask = |known: bool, cursor: Option<(u16, u16)>| {
+        let mut g = grid("🇨🇳🇯🇵x".as_bytes(), 12, 1);
+        g.cursor = cursor;
+        let mut f = Flags(Vec::new(), known);
+        let cell = CellMetrics {
+            width: 8,
+            height: 16,
+            baseline: 12,
+        };
+        build_instances(&g, cell, &Theme::default(), &mut f, &mut Vec::new());
+        f.0
+    };
+    assert_eq!(ask(true, None), ["=🇨🇳", "=🇯🇵", "x"]);
+    assert_eq!(ask(false, None), ["=🇨🇳", "🇨", "🇳", "=🇯🇵", "🇯", "🇵", "x"]);
+    let inside = grid("🇨🇳".as_bytes(), 12, 1);
+    let second = if inside.cell(1, 0).text().is_empty() {
+        2
+    } else {
+        1
+    };
+    assert_eq!(ask(true, Some((second, 0)))[..2], ["🇨", "🇳"]);
+}
+
+/// 藏起来的半面国旗也占着一对：后半面不和下一面拼。
+#[test]
+fn a_hidden_half_flag_still_pairs() {
+    #[derive(Default)]
+    struct Asked(Vec<String>);
+    impl GlyphLookup for Asked {
+        fn lookup(&mut self, _: &str, _: FontStyle) -> Option<PlacedGlyph> {
+            None
+        }
+        fn lookup_joined(&mut self, text: &str, _: FontStyle) -> Option<PlacedGlyph> {
+            self.0.push(text.into());
+            None
+        }
+    }
+    let g = grid("\x1b[8m🇨\x1b[0m🇳🇯🇵".as_bytes(), 12, 1);
+    let mut f = Asked::default();
+    build_instances(&g, CELL, &Theme::default(), &mut f, &mut Vec::new());
+    assert_eq!(f.0, ["🇯🇵"]);
 }

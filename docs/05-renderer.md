@@ -121,6 +121,11 @@ pub trait FontBackend: Send {
 | Linux | fontconfig 发现和回退 | v1 用 FreeType（遵循 fontconfig 的 hinting 设置）；纯 Rust 的 swash 以后再评估 |
 
 - **只做灰度抗锯齿（R8 图集）。** 原方案「R8 单通道纹理做亚像素 AA」是错的：亚像素 AA 需要 RGB 三通道的覆盖率，而且 macOS 从 10.14 起系统已关掉亚像素 AA（已确认）。Windows ClearType 和 Linux 子像素渲染在首版不做，可作为后续选项（设计）。
+> **已落地（2026-12-21，`berth-render/src/shape.rs`，[规格](superpowers/specs/2026-12-21-daily-polish-design.md) A）**：只有一格几个码点、或相邻几格其实是一个图形时才塑形，
+> 几个字形合成一张位图进图集；单码点照走按码点查。后端给的是字体文件的路径（映射，不读进内存），不是 `font_bytes`。选字体按整簇选。
+> 深灰的「彩色」符号（`✔️`）换成按文字颜色画；只占一格、右边有字的用文字样式。真斜体有就用，没有的切斜。塑形每帧最多花 8 ms，
+> 没轮到的先画第一个码点，下一帧接着补；图集到了设备上限还装不下的字不画。连字、Linux 的彩色 emoji 没有做。
+
 - 纯 ASCII 跳过塑形，直接按码点查图集；其余按 `(font, style, text run)` 做 LRU 缓存；连字首版关闭（设计）。
 - 字体回退对 CJK、emoji 和 Nerd Font 是最影响观感的部分，三平台各做一份回退测试集（[11](11-testing-perf.md)）。
 

@@ -9,6 +9,7 @@ pub mod images;
 pub mod palette;
 pub mod readback;
 pub mod renderer;
+pub mod shape;
 pub mod sink;
 pub mod sprite;
 pub mod surface;

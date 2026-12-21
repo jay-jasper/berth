@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rustybuzz.workspace = true
+memmap2.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 thiserror.workspace = true

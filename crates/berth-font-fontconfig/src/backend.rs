@@ -6,13 +6,13 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 
 use berth_render::font::{
-    FontBackend, FontError, FontId, FontMetrics, FontQuery, FontStyle, GlyphFormat, GlyphId,
-    RasterGlyph,
+    FaceIn, FontBackend, FontError, FontFile, FontId, FontMetrics, FontQuery, FontStyle,
+    GlyphFormat, GlyphId, RasterGlyph,
 };
 use fontconfig::{
     CharSet, FC_AUTOHINT, FC_CHARSET, FC_FAMILY, FC_HINT_NONE, FC_HINT_SLIGHT, FC_HINT_STYLE,
-    FC_HINTING, FC_LANG, FC_PIXEL_SIZE, FC_WEIGHT, FC_WEIGHT_BOLD, FC_WEIGHT_REGULAR, Fontconfig,
-    Pattern, UnicodeCoverage,
+    FC_HINTING, FC_LANG, FC_PIXEL_SIZE, FC_SLANT, FC_SLANT_ITALIC, FC_SLANT_ROMAN, FC_WEIGHT,
+    FC_WEIGHT_BOLD, FC_WEIGHT_REGULAR, Fontconfig, Pattern, UnicodeCoverage,
 };
 use fontconfig_sys as fcs;
 use freetype::bitmap::PixelMode;
@@ -98,15 +98,28 @@ impl FontconfigFonts {
         &self.faces[(id.0 - 1) as usize]
     }
 
-    fn matched(&self, family: &CStr, weight: i32, size_px: f32) -> Option<Desc> {
+    fn matched(&self, family: &CStr, style: FontStyle, size_px: f32) -> Option<Desc> {
         let mut pat = Pattern::new(&self.fc).ok()?;
         pat.add_string(FC_FAMILY, family).ok()?;
+        let weight = match style.bold() {
+            true => FC_WEIGHT_BOLD,
+            false => FC_WEIGHT_REGULAR,
+        };
+        let slant = match style.italic() {
+            true => FC_SLANT_ITALIC,
+            false => FC_SLANT_ROMAN,
+        };
         pat.add_integer(FC_WEIGHT, weight).ok()?;
+        pat.add_integer(FC_SLANT, slant).ok()?;
         // SAFETY: 模式有效；键是静态 C 字符串。
         unsafe {
             fcs::FcPatternAddDouble(pat.as_mut_ptr(), FC_PIXEL_SIZE.as_ptr(), f64::from(size_px))
         };
         let m = pat.font_match().ok()?;
+        // 要斜体却没有：fontconfig 给的是最接近的正体。
+        if style.italic() && m.get_int(FC_SLANT).ok() == Some(FC_SLANT_ROMAN) {
+            return None;
+        }
         Some(Desc {
             path: m.filename().ok()?.to_owned(),
             index: m.face_index().unwrap_or(0),
@@ -190,7 +203,7 @@ impl FontBackend for FontconfigFonts {
             let Ok(family) = CString::new(name.as_str()) else {
                 continue;
             };
-            if let Some(desc) = self.matched(&family, FC_WEIGHT_REGULAR, query.size_px)
+            if let Some(desc) = self.matched(&family, FontStyle::Regular, query.size_px)
                 && let Some(id) = self.open(desc, family, query.size_px)
             {
                 return Ok(id);
@@ -206,13 +219,19 @@ impl FontBackend for FontconfigFonts {
         if let Some(id) = self.styled.get(&(base, style)) {
             return *id;
         }
-        let (family, size, path) = {
+        let (family, size, own) = {
             let f = self.face(base);
-            (f.family.clone(), f.size_px, f.desc.path.clone())
+            (
+                f.family.clone(),
+                f.size_px,
+                (f.desc.path.clone(), f.desc.index),
+            )
         };
-        let id = match self.matched(&family, FC_WEIGHT_BOLD, size) {
-            // 同一个文件说明没有粗体（P0a 不合成加粗）。
-            Some(desc) if desc.path != path => self.open(desc, family, size).unwrap_or(base),
+        let id = match self.matched(&family, style, size) {
+            // 同一个字体说明没有这个样式（不合成加粗）。
+            Some(desc) if (&desc.path, desc.index) != (&own.0, own.1) => {
+                self.open(desc, family, size).unwrap_or(base)
+            }
             _ => base,
         };
         self.styled.insert((base, style), id);
@@ -262,6 +281,15 @@ impl FontBackend for FontconfigFonts {
             .filter(|&id| self.face(id).face.get_char_index(c as usize).is_some());
         self.fallbacks.insert((base, c), found);
         found
+    }
+
+    fn file(&self, font: FontId) -> Option<FontFile> {
+        let desc = &self.face(font).desc;
+        Some(FontFile {
+            path: desc.path.clone().into(),
+            // 低 16 位是第几个字体，高位是可变字体的实例。
+            face: FaceIn::Index(desc.index as u32 & 0xFFFF),
+        })
     }
 
     fn rasterize(&mut self, glyph: GlyphId) -> Result<RasterGlyph, FontError> {

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use term_core::graphics::ImagePlacement;
 use term_core::{MAX_COLS, MAX_ROWS, RenderGrid};
@@ -16,11 +17,13 @@ use crate::batch::{
     solid,
 };
 use crate::font::{
-    CellMetrics, FontBackend, FontError, FontId, FontQuery, FontStyle, GlyphFormat, GlyphId,
+    CellMetrics, FontBackend, FontError, FontFile, FontId, FontQuery, FontStyle, GlyphFormat,
+    GlyphId,
 };
 use crate::gpu::GpuContext;
 use crate::images::{Draw, ImageTextures, Layers, build_images};
 use crate::palette::Theme;
+use crate::shape::{Shaper, compose, shrink, tinted};
 use crate::sink::FrameTarget;
 use crate::sprite::sprite;
 
@@ -59,7 +62,12 @@ struct Globals {
 struct Fonts {
     backend: Box<dyn FontBackend>,
     base: FontId,
+    /// 粗体、斜体、粗斜体；后两个旁边记着是不是真的斜体（没有的用正体切斜）。
     bold: FontId,
+    italic: (FontId, bool),
+    bold_italic: (FontId, bool),
+    shaper: Shaper,
+    size_px: f32,
     cell: CellMetrics,
 }
 
@@ -73,6 +81,10 @@ impl Fonts {
             backend,
             base: FontId(0),
             bold: FontId(0),
+            italic: (FontId(0), false),
+            bold_italic: (FontId(0), false),
+            shaper: Shaper::default(),
+            size_px: 0.0,
             cell: CellMetrics {
                 width: 1,
                 height: 1,
@@ -89,13 +101,34 @@ impl Fonts {
             size_px: cfg.size_pt * scale as f32,
         };
         self.base = self.backend.resolve(&query)?;
+        self.size_px = query.size_px;
         self.bold = self.backend.styled(self.base, FontStyle::Bold);
+        let italic = self.backend.styled(self.base, FontStyle::Italic);
+        self.italic = (italic, italic != self.base);
+        let both = self.backend.styled(self.base, FontStyle::BoldItalic);
+        // 没有粗斜体：宁可要真的粗体、切斜，不要细的斜体。
+        self.bold_italic = match both != self.base && both != self.bold && both != italic {
+            true => (both, true),
+            false => (self.bold, false),
+        };
         self.cell = self.backend.metrics(self.base).cell();
         Ok(())
     }
 }
 
-type GlyphCache = HashMap<(String, FontStyle), Option<PlacedGlyph>>;
+impl Fonts {
+    fn styled(&self, style: FontStyle) -> (FontId, bool) {
+        match style {
+            FontStyle::Regular => (self.base, false),
+            FontStyle::Bold => (self.bold, false),
+            FontStyle::Italic => self.italic,
+            FontStyle::BoldItalic => self.bold_italic,
+        }
+    }
+}
+
+/// 缓存的键：文字、样式、是不是几格合起来问的。
+type GlyphCache = HashMap<(String, FontStyle, bool), Option<PlacedGlyph>>;
 
 /// 字形查找：sprite → 本字体 → 回退字体；结果进缓存，写满图集时记下标志（不缓存）。
 struct Lookup<'a> {
@@ -104,62 +137,180 @@ struct Lookup<'a> {
     cache: &'a mut GlyphCache,
     queue: &'a wgpu::Queue,
     overflow: bool,
+    give_up: bool,
+    /// 塑形到这时为止；过了的先画第一个码点（`late`），下一帧接着补。
+    deadline: Instant,
+    late: bool,
 }
 
+/// 一张位图，和它是不是真的斜体。
+type Raster = (crate::font::RasterGlyph, bool);
+
 impl Lookup<'_> {
-    fn raster(&mut self, c: char, style: FontStyle) -> Option<crate::font::RasterGlyph> {
+    /// 单个码点。
+    fn raster(&mut self, c: char, style: FontStyle) -> Option<Raster> {
         if let Some(s) = sprite(c, self.fonts.cell) {
-            return Some(s);
+            return Some((s, false));
         }
         let f = &mut *self.fonts;
-        let font = if style == FontStyle::Bold {
-            f.bold
-        } else {
-            f.base
-        };
-        let (font, index) = match f.backend.glyph_index(font, c) {
-            Some(i) => (font, i),
+        let (font, slanted) = f.styled(style);
+        let (font, index, slanted) = match f.backend.glyph_index(font, c) {
+            Some(i) => (font, i, slanted),
             None => {
                 let fb = f.backend.fallback_for(f.base, c)?;
-                (fb, f.backend.glyph_index(fb, c)?)
+                (fb, f.backend.glyph_index(fb, c)?, false)
             }
         };
         match f.backend.rasterize(GlyphId { font, index }) {
-            Ok(r) => Some(r),
+            Ok(r) => Some((r, slanted)),
             Err(e) => {
                 log::debug!("rasterize {c:?}: {e}");
                 None
             }
         }
     }
+
+    /// 几个码点的一簇：找一个能画全它的字体，塑形，合成一张。`single`：必须是一个字形（几格合起来的，
+    /// 字体不认识这个组合时会给出几个并排的，那就各格各画）。
+    fn cluster(&mut self, text: &str, style: FontStyle, single: bool) -> Option<Raster> {
+        // 同一个字体文件可能有好几个编号（每个回退的字各开一次）：按文件认，不重复试。
+        let mut tried = Vec::new();
+        // VS16 要彩色的：emoji 字体排前面。
+        if text.contains('\u{fe0f}')
+            && let Some(emoji) = self.fonts.backend.fallback_for(self.fonts.base, '😀')
+            && let Some(g) = self.shaped(text, emoji, single, &mut tried)
+        {
+            return Some((g, false));
+        }
+        let (own, slanted) = self.fonts.styled(style);
+        if let Some(g) = self.shaped(text, own, single, &mut tried) {
+            return Some((g, slanted));
+        }
+        // 再按簇里各个字的回退字体试；变体选择符、ZWJ 自己不是字。找回退字体不便宜，用到才找。
+        let ignorable = |c: char| matches!(c, '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+        for c in text.chars().filter(|c| !ignorable(*c)) {
+            if let Some(font) = self.fonts.backend.fallback_for(self.fonts.base, c)
+                && let Some(g) = self.shaped(text, font, single, &mut tried)
+            {
+                return Some((g, false));
+            }
+        }
+        None
+    }
+
+    fn shaped(
+        &mut self,
+        text: &str,
+        font: FontId,
+        single: bool,
+        tried: &mut Vec<FontFile>,
+    ) -> Option<crate::font::RasterGlyph> {
+        /// 一格最多画几个字形：叠一堆记号的（zalgo）只画前几个。
+        const MAX_PARTS: usize = 6;
+        let f = &mut *self.fonts;
+        let file = f.backend.file(font)?;
+        if tried.contains(&file) {
+            return None;
+        }
+        let glyphs = f.shaper.shape(&file, f.size_px, text);
+        tried.push(file);
+        let mut parts = Vec::new();
+        for g in glyphs?.iter() {
+            let index = g.index;
+            match f.backend.rasterize(GlyphId { font, index }) {
+                Ok(r) if r.pixels.iter().any(|p| *p > 0) => parts.push((r, g.x, g.y)),
+                Ok(_) => {}
+                Err(e) => log::debug!("rasterize {text:?}: {e}"),
+            }
+            if single && parts.len() > 1 {
+                return None;
+            }
+            if parts.len() == MAX_PARTS {
+                break;
+            }
+        }
+        let (h, base) = (f.cell.height as i32, f.cell.baseline as i32);
+        let limit = (h - base + h / 2, base + h / 2, 4 * f.cell.width as i32);
+        let whole = compose(&parts, limit)?;
+        // 只对本来是文字符号、加了 VS16 的：黑心（🖤）这些本来就该是黑的。
+        let symbol = text.contains('\u{fe0f}') && text.starts_with(|c| c < '\u{10000}');
+        Some(if symbol { tinted(whole) } else { whole })
+    }
+
+    fn place(&mut self, raster: Option<Raster>) -> Result<Option<PlacedGlyph>, ()> {
+        let Some((r, slanted)) = raster.filter(|(r, _)| r.width > 0 && r.height > 0) else {
+            return Ok(None);
+        };
+        let cell = self.fonts.cell;
+        let r = shrink(r, (2 * cell.width, cell.height));
+        let Some(uv) = self.atlas.insert(self.queue, &r) else {
+            // 图集到顶了、刚清过：这个字先不画，记下来，别每一帧都清空重来。
+            if self.give_up {
+                return Ok(None);
+            }
+            self.overflow = true;
+            return Err(());
+        };
+        Ok(Some(PlacedGlyph {
+            uv,
+            left: r.left,
+            top: r.top,
+            width: r.width,
+            height: r.height,
+            color: r.format == GlyphFormat::Color,
+            slanted,
+        }))
+    }
+
+    fn cached(
+        &mut self,
+        text: &str,
+        style: FontStyle,
+        joined: bool,
+        raster: impl FnOnce(&mut Self) -> Option<Raster>,
+    ) -> Option<PlacedGlyph> {
+        let key = (text.to_owned(), style, joined);
+        if let Some(hit) = self.cache.get(&key) {
+            return *hit;
+        }
+        // 已经写满、这一遍要重来：后面的不用白画。
+        if self.overflow {
+            return None;
+        }
+        let costly = joined || text.chars().nth(1).is_some();
+        if costly && Instant::now() >= self.deadline {
+            self.late = true;
+            let mut first = text.chars();
+            first.next();
+            let first = &text[..text.len() - first.as_str().len()];
+            return if joined {
+                None
+            } else {
+                self.lookup(first, style)
+            };
+        }
+        let raster = raster(self);
+        let placed = self.place(raster).ok()?;
+        self.cache.insert(key, placed);
+        placed
+    }
 }
 
 impl GlyphLookup for Lookup<'_> {
     fn lookup(&mut self, text: &str, style: FontStyle) -> Option<PlacedGlyph> {
-        let key = (text.to_owned(), style);
-        if let Some(hit) = self.cache.get(&key) {
-            return *hit;
-        }
-        let c = text.chars().next()?;
-        let placed = match self.raster(c, style) {
-            Some(r) if r.width > 0 && r.height > 0 => match self.atlas.insert(self.queue, &r) {
-                Some(uv) => Some(PlacedGlyph {
-                    uv,
-                    left: r.left,
-                    top: r.top,
-                    width: r.width,
-                    height: r.height,
-                    color: r.format == GlyphFormat::Color,
-                }),
-                None => {
-                    self.overflow = true;
-                    return None;
-                }
-            },
-            _ => None,
-        };
-        self.cache.insert(key, placed);
-        placed
+        self.cached(text, style, false, |l| {
+            let mut chars = text.chars();
+            let first = chars.next()?;
+            let whole = match chars.next() {
+                Some(_) => l.cluster(text, style, false),
+                None => None,
+            };
+            whole.or_else(|| l.raster(first, style))
+        })
+    }
+
+    fn lookup_joined(&mut self, text: &str, style: FontStyle) -> Option<PlacedGlyph> {
+        self.cached(text, style, true, |l| l.cluster(text, style, true))
     }
 }
 
@@ -181,6 +332,12 @@ pub struct Renderer {
     bind_group: wgpu::BindGroup,
     /// 图集已经长到设备上限仍装不下一帧时只警告一次。
     warned_full: bool,
+    /// 见 `Lookup::give_up`；上次因为写满清空图集是什么时候。
+    give_up: bool,
+    cleared: Option<Instant>,
+    /// 见 `Lookup::deadline`、`unfinished`。
+    deadline: Instant,
+    unfinished: bool,
     vertices: Option<(wgpu::Buffer, u64)>,
     instances: Vec<Instance>,
     sections: Sections,
@@ -319,6 +476,10 @@ impl Renderer {
             image_sampler,
             bind_group,
             warned_full: false,
+            give_up: false,
+            cleared: None,
+            deadline: Instant::now(),
+            unfinished: false,
             vertices: None,
             instances: Vec::new(),
             sections: Sections::default(),
@@ -435,6 +596,9 @@ impl Renderer {
             cache: &mut self.cache,
             queue: &self.gpu.queue,
             overflow: false,
+            give_up: self.give_up,
+            deadline: self.deadline,
+            late: false,
         };
         let cell = lookup.fonts.cell;
         self.sections = build_instances_decor(
@@ -446,17 +610,39 @@ impl Renderer {
             overlay,
             &mut self.instances,
         );
+        self.unfinished = lookup.late;
         lookup.overflow
     }
 
-    /// 图集写满：先清空重建；一帧仍装不下就把图集翻倍（不超过设备上限）再建。
+    fn build_what_fits(&mut self, grid: &RenderGrid, overlay: Option<&PreeditOverlay>) {
+        self.give_up = true;
+        self.build(grid, overlay);
+        self.give_up = false;
+    }
+
+    /// 图集写满：先清空重建；一帧仍装不下就把图集翻倍（不超过设备上限）再建。到了上限还装不下的字不画，
+    /// 隔一阵才再清空一次：不然内容不变也会每一帧都从头画一遍，窗口就卡住了。
     fn build_with_room(&mut self, grid: &RenderGrid, overlay: Option<&PreeditOverlay>) {
+        const AGAIN: Duration = Duration::from_secs(2);
+        /// 「没有这个字形」的记录不占图集，不会随清空丢掉：太多了就忘掉。
+        const MAX_CACHED: usize = 100_000;
+        if self.cache.len() > MAX_CACHED {
+            self.cache.retain(|_, g| g.is_some());
+        }
+        /// 一帧最多花多久塑形。
+        const SHAPING: Duration = Duration::from_millis(8);
+        self.deadline = Instant::now() + SHAPING;
         if !self.build(grid, overlay) {
             return;
         }
+        let max = self.gpu.device.limits().max_texture_dimension_2d;
+        let recent = self.cleared.is_some_and(|at| at.elapsed() < AGAIN);
+        if self.atlas.size() >= max && recent {
+            return self.build_what_fits(grid, overlay);
+        }
+        self.cleared = Some(Instant::now());
         self.atlas.clear();
         self.cache.clear();
-        let max = self.gpu.device.limits().max_texture_dimension_2d;
         while self.build(grid, overlay) {
             let size = self.atlas.size();
             if size >= max {
@@ -466,7 +652,7 @@ impl Renderer {
                     );
                     self.warned_full = true;
                 }
-                return;
+                return self.build_what_fits(grid, overlay);
             }
             self.atlas.resize(&self.gpu.device, (size * 2).min(max));
             self.cache.clear();
@@ -479,6 +665,11 @@ impl Renderer {
                 &self.sampler,
             );
         }
+    }
+
+    /// 上一帧还有几个码点的字没来得及画全（先画了第一个码点）：调用方该再要一帧。
+    pub fn unfinished(&self) -> bool {
+        self.unfinished
     }
 
     /// 把网格画进 `target`（先清成主题背景色）；返回待提交的命令。

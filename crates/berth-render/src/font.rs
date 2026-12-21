@@ -7,6 +7,41 @@ pub struct FontId(pub u32);
 pub enum FontStyle {
     Regular,
     Bold,
+    Italic,
+    BoldItalic,
+}
+
+impl FontStyle {
+    pub fn new(bold: bool, italic: bool) -> FontStyle {
+        match (bold, italic) {
+            (false, false) => FontStyle::Regular,
+            (true, false) => FontStyle::Bold,
+            (false, true) => FontStyle::Italic,
+            (true, true) => FontStyle::BoldItalic,
+        }
+    }
+
+    pub fn bold(self) -> bool {
+        matches!(self, FontStyle::Bold | FontStyle::BoldItalic)
+    }
+
+    pub fn italic(self) -> bool {
+        matches!(self, FontStyle::Italic | FontStyle::BoldItalic)
+    }
+}
+
+/// 一个字体在哪个文件里（塑形要直接读它的表）。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FontFile {
+    pub path: std::path::PathBuf,
+    pub face: FaceIn,
+}
+
+/// 是文件里的哪一个（`.ttc` 里有好几个）。
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FaceIn {
+    Index(u32),
+    PostScript(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,12 +114,16 @@ pub enum FontError {
 pub trait FontBackend {
     /// 主字体（常规体）：按 `families` 依次找第一个存在的；`size_px` 已乘过显示缩放。
     fn resolve(&mut self, query: &FontQuery) -> Result<FontId, FontError>;
-    /// 同一字号的粗体；没有粗体时返回 `base` 自己。
+    /// 同一字号的粗体、斜体、粗斜体；没有的返回 `base` 自己（斜体由渲染器把正体切斜）。
     fn styled(&mut self, base: FontId, style: FontStyle) -> FontId;
     fn metrics(&self, font: FontId) -> FontMetrics;
     /// 0 号字形（.notdef）视为没有，返回 None。
     fn glyph_index(&mut self, font: FontId, c: char) -> Option<u32>;
     /// 同字号、包含 `c` 的回退字体；返回的字体保证 `glyph_index(.., c)` 为 Some。
     fn fallback_for(&mut self, base: FontId, c: char) -> Option<FontId>;
+    /// 这个字体在哪个文件里；说不出来的没有塑形，多个码点的一格只画第一个。
+    fn file(&self, _font: FontId) -> Option<FontFile> {
+        None
+    }
     fn rasterize(&mut self, glyph: GlyphId) -> Result<RasterGlyph, FontError>;
 }

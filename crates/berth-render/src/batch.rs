@@ -102,11 +102,17 @@ pub struct PlacedGlyph {
     pub width: u32,
     pub height: u32,
     pub color: bool,
+    /// 已经是真的斜体：不用再切斜。
+    pub slanted: bool,
 }
 
 pub trait GlyphLookup {
     /// `text` 是一格的字素簇；返回 None 表示这一格不画字形。
     fn lookup(&mut self, text: &str, style: FontStyle) -> Option<PlacedGlyph>;
+    /// 相邻几格的文字合起来是不是一个图形（见 `joined`）；不是的返回 None，各格各画。
+    fn lookup_joined(&mut self, _text: &str, _style: FontStyle) -> Option<PlacedGlyph> {
+        None
+    }
 }
 
 pub(crate) fn solid(x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) -> Instance {
@@ -116,6 +122,42 @@ pub(crate) fn solid(x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) -> Instance 
         color,
         kind: KIND_SOLID,
     }
+}
+
+/// 从 (x, y) 起的几格合起来是不是可能是一个图形：国旗（两个区域指示符）、肤色、ZWJ 连着的 emoji。
+/// 程序没有打开「按字素簇算宽度」（模式 2027）时，它们各占各的格子，但用户看到的应该是一个图形。
+/// 返回合起来的文字与到第几格为止。
+fn joined(grid: &RenderGrid, x: u16, y: u16) -> Option<(String, u16)> {
+    const ZWJ: char = '\u{200d}';
+    let flag = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
+    let tone = |c: char| ('\u{1f3fb}'..='\u{1f3ff}').contains(&c);
+    let first = grid.cell(x, y).text();
+    let width = |x: u16| match grid.cell(x, y).width() {
+        CellWidth::WideHead => 2,
+        _ => 1,
+    };
+    // 绝大多数格子在这里就回去了（每帧每格都问，别先分配）。
+    let c = first.chars().next().filter(|c| *c >= '\u{2000}')?;
+    let mut end = x + width(x);
+    let follows = end < grid.cols && {
+        let next = grid.cell(end, y).text().chars().next();
+        flag(c) && next.is_some_and(flag) || next.is_some_and(tone) || first.ends_with(ZWJ)
+    };
+    if !follows {
+        return None;
+    }
+    let mut text = first.to_string();
+    while end < grid.cols && text.chars().count() < 16 {
+        let next = grid.cell(end, y).text();
+        let Some(c) = next.chars().next() else { break };
+        let pair = flag(c) && text.chars().count() == 1 && text.chars().all(flag);
+        if !(pair || tone(c) || text.ends_with(ZWJ)) {
+            break;
+        }
+        text.push_str(next);
+        end += width(end);
+    }
+    Some((text, end))
 }
 
 /// 画在光标处的输入法预编辑：从 (x, y) 起逐个字符占 1 或 2 格，超出行尾的部分不画。
@@ -215,6 +257,8 @@ pub fn build_instances_decor(
             .map_or(0..0, |s| s[1]..s[2]);
         let linked = links.next_if(|s| s[0] == y).map_or(0..0, |s| s[1]..s[2]);
         let (found, now) = (on_row(&decor.found, y), on_row(&decor.found_now, y));
+        // 这一格之前的已经和前面的合起来画过了。
+        let (mut drawn_to, mut asked_to) = (0, 0);
         for x in 0..grid.cols {
             let c = grid.cell(x, y);
             if c.width() == CellWidth::WideTail {
@@ -265,6 +309,10 @@ pub fn build_instances_decor(
             }
             // 隐藏（SGR 8）：背景照画，字与线都不画。
             if c.hidden() {
+                // 藏起来的半面国旗也占着一对。
+                if x >= asked_to {
+                    asked_to = joined(grid, x, y).map_or(x, |(_, end)| end);
+                }
                 continue;
             }
             let under = match c.underline_color() {
@@ -290,12 +338,39 @@ pub fn build_instances_decor(
             if text.trim_matches(' ').is_empty() {
                 continue;
             }
-            let style = if c.bold() {
-                FontStyle::Bold
-            } else {
-                FontStyle::Regular
+            let style = FontStyle::new(c.bold(), c.italic());
+            if x < drawn_to {
+                continue;
+            }
+            // 只占一格的彩色符号（`✔️`）画出来有两格宽：右边有字就用文字样式，别压上去。
+            let tight = c.width() == CellWidth::Narrow
+                && text.contains('\u{fe0f}')
+                && (x + 1 >= grid.cols || !grid.cell(x + 1, y).text().trim().is_empty());
+            // 键帽（`1️⃣`）、接不上的 ZWJ 也一样：只留下本来的字。
+            let plain: String;
+            let text = match tight {
+                true => {
+                    let extra = |c: &char| matches!(c, '\u{fe0f}' | '\u{20e3}' | '\u{200d}');
+                    plain = text.chars().filter(|c| !extra(c)).collect();
+                    plain.as_str()
+                }
+                false => text,
             };
-            let Some(g) = glyphs.lookup(text, style) else {
+            let whole = (x >= asked_to)
+                .then(|| joined(grid, x, y))
+                .flatten()
+                .and_then(|(text, end)| {
+                    // 没画成一个也算问过：后半面国旗不能再和下一面拼。
+                    asked_to = end;
+                    // 光标落在中间时不合：光标得看得见。
+                    if cursor.is_some_and(|(cx, cy)| cy == y && cx > x && cx < end) {
+                        return None;
+                    }
+                    let g = glyphs.lookup_joined(&text, style)?;
+                    drawn_to = end;
+                    Some(g)
+                });
+            let Some(g) = whole.or_else(|| glyphs.lookup(text, style)) else {
                 continue;
             };
             fronts.push(Instance {
@@ -308,7 +383,11 @@ pub fn build_instances_decor(
                 uv: g.uv,
                 color: fg,
                 kind: if g.color { KIND_COLOR } else { KIND_GRAY }
-                    | if c.italic() { KIND_ITALIC } else { 0 },
+                    | if c.italic() && !g.slanted {
+                        KIND_ITALIC
+                    } else {
+                        0
+                    },
             });
         }
     }

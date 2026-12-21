@@ -26,6 +26,8 @@ pollster = "0.4"
 thiserror = "2.0.21"
 prost = "0.14"
 regex = "1"
+rustybuzz = "0.20.1"
+memmap2 = "0.9.12"
 clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
@@ -45,7 +47,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["
 dispatch2 = "0.3.1"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Ime", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry"] }
 bytemuck = { version = "1", features = ["derive"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFCGTypes"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString", "CFCGTypes", "CFURL"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGContext", "CGBitmapContext", "CGColorSpace", "CGImage"] }
 objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontTraits", "objc2-core-graphics"] }
 windows = { version = "0.62", features = ["Win32_Graphics_DirectWrite"] }

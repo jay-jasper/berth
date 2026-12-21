@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 
 use berth_render::font::{
-    FontBackend, FontError, FontId, FontMetrics, FontQuery, FontStyle, GlyphFormat, GlyphId,
-    RasterGlyph,
+    FaceIn, FontBackend, FontError, FontFile, FontId, FontMetrics, FontQuery, FontStyle,
+    GlyphFormat, GlyphId, RasterGlyph,
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::{BOOL, HSTRING, Interface};
@@ -85,13 +85,21 @@ impl DirectWriteFonts {
     fn open(
         &mut self,
         family: IDWriteFontFamily,
-        weight: DWRITE_FONT_WEIGHT,
+        style: FontStyle,
         size_px: f32,
     ) -> Option<FontId> {
+        let weight = match style.bold() {
+            true => DWRITE_FONT_WEIGHT_BOLD,
+            false => DWRITE_FONT_WEIGHT_REGULAR,
+        };
+        let slant = match style.italic() {
+            true => DWRITE_FONT_STYLE_ITALIC,
+            false => DWRITE_FONT_STYLE_NORMAL,
+        };
         // SAFETY: COM 调用，参数都是常量。
         let face = unsafe {
             let font = family
-                .GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)
+                .GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, slant)
                 .ok()?;
             font.CreateFontFace().ok()?
         };
@@ -115,7 +123,7 @@ impl FontBackend for DirectWriteFonts {
     fn resolve(&mut self, query: &FontQuery) -> Result<FontId, FontError> {
         for name in &query.families {
             if let Some(family) = self.family(name)
-                && let Some(id) = self.open(family, DWRITE_FONT_WEIGHT_REGULAR, query.size_px)
+                && let Some(id) = self.open(family, FontStyle::Regular, query.size_px)
             {
                 return Ok(id);
             }
@@ -134,10 +142,8 @@ impl FontBackend for DirectWriteFonts {
             let f = self.face(base);
             (f.family.clone(), f.size_px)
         };
-        // 没有真粗体时 DirectWrite 返回带粗体模拟的字体，CreateFontFace 保留模拟。
-        let id = self
-            .open(family, DWRITE_FONT_WEIGHT_BOLD, size)
-            .unwrap_or(base);
+        // 没有真粗体、真斜体时 DirectWrite 返回带模拟的字体，CreateFontFace 保留模拟。
+        let id = self.open(family, style, size).unwrap_or(base);
         self.styled.insert((base, style), id);
         id
     }
@@ -190,7 +196,7 @@ impl FontBackend for DirectWriteFonts {
                     .is_ok_and(|b| b.as_bool())
             };
             if has {
-                found = self.open(family, DWRITE_FONT_WEIGHT_REGULAR, size);
+                found = self.open(family, FontStyle::Regular, size);
                 if found.is_some() {
                     break;
                 }
@@ -198,6 +204,27 @@ impl FontBackend for DirectWriteFonts {
         }
         self.fallbacks.insert((base, c), found);
         found
+    }
+
+    fn file(&self, font: FontId) -> Option<FontFile> {
+        let face = &self.face(font).face;
+        // SAFETY: COM 调用；键的指针在 `file` 活着时有效，路径缓冲按它说的长度给。
+        unsafe {
+            let (mut count, mut file) = (1u32, None);
+            face.GetFiles(&mut count, Some(&mut file)).ok()?;
+            let file: IDWriteFontFile = file?;
+            let (mut key, mut size) = (std::ptr::null_mut(), 0u32);
+            file.GetReferenceKey(&mut key, &mut size).ok()?;
+            let loader: IDWriteLocalFontFileLoader = file.GetLoader().ok()?.cast().ok()?;
+            let len = loader.GetFilePathLengthFromKey(key, size).ok()?;
+            let mut path = vec![0u16; len as usize + 1];
+            loader.GetFilePathFromKey(key, size, &mut path).ok()?;
+            path.truncate(len as usize);
+            Some(FontFile {
+                path: String::from_utf16(&path).ok()?.into(),
+                face: FaceIn::Index(face.GetIndex()),
+            })
+        }
     }
 
     fn rasterize(&mut self, glyph: GlyphId) -> Result<RasterGlyph, FontError> {

@@ -247,13 +247,18 @@ fn emptying_the_command_midway_does_not_wedge_it() {
     )
     .unwrap();
     send("SECRET-TEXT");
-    std::thread::sleep(Duration::from_millis(800));
+    // 等它真的跑完再换配置：机器忙时会晚。
+    let log = || std::fs::read_to_string(p.data_dir.join("logs/berthd.log")).unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while !log().contains("exit status: 9") && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let got = with_command(&p, "events = [\"message\"]\ndelay_secs = 0");
     for i in 0..6 {
         send(&format!("晚的 {i}"));
     }
     assert_eq!(wait_lines(&got, 6).len(), 6);
-    let log = std::fs::read_to_string(p.data_dir.join("logs/berthd.log")).unwrap();
+    let log = log();
     assert!(
         !log.contains("panicked") && !log.contains("SECRET-TEXT"),
         "{log}"

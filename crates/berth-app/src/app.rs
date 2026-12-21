@@ -2694,6 +2694,9 @@ fn draw_app(
     let cmd = renderer.render_images(&grid, overlay.as_ref(), decor, images, &frame);
     gpu.queue.submit([cmd]);
     sink.present(frame);
+    if renderer.unfinished() {
+        post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(w)))));
+    }
     c.last_skip = None;
     if c.focused {
         let model = app.model.borrow();

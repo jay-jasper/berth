@@ -79,8 +79,9 @@ impl FontBackend for TestFont {
 
     fn styled(&mut self, base: FontId, style: FontStyle) -> FontId {
         match style {
-            FontStyle::Regular => base,
-            FontStyle::Bold => self.find(self.face(base).base, Kind::Bold),
+            // 没有斜体：由渲染器切斜。
+            FontStyle::Regular | FontStyle::Italic => base,
+            FontStyle::Bold | FontStyle::BoldItalic => self.find(self.face(base).base, Kind::Bold),
         }
     }
 
