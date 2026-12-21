@@ -309,14 +309,18 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
         .collect()
 }
 
-pub fn footer(conn: ConnState) -> String {
-    match conn {
+/// `covered`：放大了一栏时，被盖住的还有几栏。
+pub fn footer(conn: ConnState, covered: usize) -> String {
+    let text = match conn {
         ConnState::Connected => "已连接",
         ConnState::Disconnected => "已断开，正在重连…",
         ConnState::Connecting => "正在连接…",
         ConnState::Stopped => "连不上，已停止重试（原因见上；改了配置会再试）",
+    };
+    match covered {
+        0 => text.into(),
+        n => format!("{text} · 已放大，还有 {n} 栏"),
     }
-    .to_string()
 }
 
 #[cfg(test)]
@@ -883,8 +887,12 @@ mod tests {
 
     #[test]
     fn footer_reflects_connection() {
-        assert_eq!(footer(ConnState::Connected), "已连接");
-        assert_eq!(footer(ConnState::Disconnected), "已断开，正在重连…");
-        assert_eq!(footer(ConnState::Connecting), "正在连接…");
+        assert_eq!(footer(ConnState::Connected, 0), "已连接");
+        assert_eq!(
+            footer(ConnState::Connected, 2),
+            "已连接 · 已放大，还有 2 栏"
+        );
+        assert_eq!(footer(ConnState::Disconnected, 0), "已断开，正在重连…");
+        assert_eq!(footer(ConnState::Connecting, 0), "正在连接…");
     }
 }

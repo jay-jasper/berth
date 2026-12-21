@@ -108,6 +108,7 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   查找框空着时按「上一处」「下一处」在书签之间走。全屏程序（备用屏）里的历史终端没有存，找不到。
 - **分屏**：`Cmd+D` 向右分、`Cmd+Shift+D` 向下分（别的平台 `Ctrl+Shift+D` / `Ctrl+Shift+S`），可以嵌套，分隔条能拖；
   `Cmd+Option+方向键`（`Ctrl+Shift+Alt+方向键`）换栏，`Cmd+Shift+X`（`Ctrl+Shift+X`）收起一栏、pane 继续跑；
+  `Cmd+Shift+回车`（`Ctrl+Shift+回车`）让一栏临时占满窗口，再按还原；`Cmd+Option+Shift+方向键` 和旁边的栏换位置（只有 macOS）；
   侧栏 pane 行的「并」把已有的 pane 放到右边。布局存在 daemon 里，退出再打开还在。
 - **Claude Code agent teams**：在 Berth 的 pane 里用 `berth claude-teams [claude 的参数]` 代替 `claude`，每个 teammate
   开成一个 Berth pane（侧栏显示它的状态）。做法是给 Claude 一个假的 tmux，只认 agent teams 用到的命令；

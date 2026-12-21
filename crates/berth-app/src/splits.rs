@@ -32,6 +32,8 @@ enum Node {
 struct Win {
     root: Node,
     active: WindowId,
+    /// 当前栏临时占满窗口。换栏、分栏、收起、换位置时还原；不存进布局。
+    zoomed: bool,
 }
 
 #[derive(Debug)]
@@ -125,6 +127,15 @@ impl Node {
                 children: kept,
                 sizes,
             }),
+        }
+    }
+
+    fn swap(&mut self, a: WindowId, b: WindowId) {
+        match self {
+            Node::Leaf(v) if *v == a => *v = b,
+            Node::Leaf(v) if *v == b => *v = a,
+            Node::Leaf(_) => {}
+            Node::Split { children, .. } => children.iter_mut().for_each(|c| c.swap(a, b)),
         }
     }
 
@@ -225,6 +236,7 @@ impl Splits {
             Win {
                 root: Node::Leaf(window),
                 active: window,
+                zoomed: false,
             },
         );
     }
@@ -266,7 +278,9 @@ impl Splits {
         let Some(w) = self.window_of(view).and_then(|w| self.wins.get_mut(&w)) else {
             return false;
         };
-        std::mem::replace(&mut w.active, view) != view
+        let changed = std::mem::replace(&mut w.active, view) != view;
+        w.zoomed &= !changed;
+        changed
     }
 
     /// 同一个窗口里有别的栏、而且当前栏不是它：画面要压暗。
@@ -284,7 +298,7 @@ impl Splits {
             return None;
         }
         self.next += 1;
-        win.active = new;
+        (win.active, win.zoomed) = (new, false);
         Some(new)
     }
 
@@ -301,10 +315,41 @@ impl Splits {
         let win = self.wins.get_mut(&w)?;
         let root = std::mem::replace(&mut win.root, Node::Leaf(next));
         win.root = root.without(view)?;
+        win.zoomed = false;
         if win.active == view {
             win.active = next;
         }
         Some(win.active)
+    }
+
+    /// 当前栏占满窗口，再来一次还原；只有一栏时什么也不做（false）。
+    pub fn toggle_zoom(&mut self, window: WindowId) -> bool {
+        let many = self.views(window).len() > 1;
+        let Some(w) = self.wins.get_mut(&window).filter(|_| many) else {
+            return false;
+        };
+        w.zoomed = !w.zoomed;
+        true
+    }
+
+    /// 有一栏占满窗口时，被它盖住的还有几栏。
+    pub fn covered(&self, window: WindowId) -> usize {
+        match self.wins.get(&window) {
+            Some(w) if w.zoomed => self.views(window).len() - 1,
+            _ => 0,
+        }
+    }
+
+    /// 与那一边挨着的一栏对调位置；那一边没有时不动（false）。
+    pub fn swap(&mut self, view: WindowId, side: Side) -> bool {
+        let Some(other) = self.neighbor(view, side) else {
+            return false;
+        };
+        let win = self.window_of(view).and_then(|w| self.wins.get_mut(&w));
+        let Some(win) = win else { return false };
+        win.root.swap(view, other);
+        win.zoomed = false;
+        true
     }
 
     /// `view` 那一边挨着的一栏；有几个时取挨着的边最长的。
@@ -348,7 +393,10 @@ impl Splits {
     }
 
     pub fn layout(&self, window: WindowId) -> Option<LayoutTree> {
-        self.wins.get(&window).map(|w| w.root.layout())
+        self.wins.get(&window).map(|w| match w.zoomed {
+            true => Node::Leaf(w.active).layout(),
+            false => w.root.layout(),
+        })
     }
 
     /// 所有窗口的布局，交给 daemon 存。没有 pane 的窗口略去。
@@ -400,7 +448,14 @@ impl Splits {
             .iter()
             .find(|(_, p)| *p == saved.focused)
             .map_or(window, |(v, _)| *v);
-        self.wins.insert(window, Win { root, active });
+        self.wins.insert(
+            window,
+            Win {
+                root,
+                active,
+                zoomed: false,
+            },
+        );
         shown
     }
 }
@@ -516,6 +571,51 @@ mod tests {
         assert_eq!(s.neighbor(1, Side::Right), Some(b), "the longer edge wins");
         assert_eq!(s.neighbor(1, Side::Left), None);
         assert_eq!(s.neighbor(1, Side::Up), None);
+    }
+
+    #[test]
+    fn a_zoomed_column_covers_the_others_until_something_changes() {
+        let (mut s, a, b) = nested();
+        s.set_sizes(1, &[], &[200.0, 400.0]);
+        let whole = s.layout(1);
+        let saved = s.save(&|v| Some(format!("p{v}")));
+        assert!(s.toggle_zoom(1));
+        assert_eq!(s.layout(1), Some(LayoutTree::Leaf(crate::app::slot(b))));
+        assert_eq!((s.covered(1), s.views(1).len()), (2, 3));
+        assert_eq!(s.save(&|v| Some(format!("p{v}"))), saved, "not saved");
+        // 已经是当前栏：不还原。别的栏：还原。
+        assert!(!s.focus(b) && s.covered(1) == 2);
+        assert!(s.focus(a) && s.covered(1) == 0);
+        assert_eq!(s.layout(1), whole);
+        for change in [
+            |s: &mut Splits, v| s.toggle_zoom(s.window_of(v).unwrap()),
+            |s: &mut Splits, v| s.split(v, H).is_some(),
+            |s: &mut Splits, v| s.collapse(v).is_some(),
+            |s: &mut Splits, v| s.swap(v, Side::Left),
+        ] {
+            let (mut s, a, _) = nested();
+            s.focus(a);
+            s.toggle_zoom(1);
+            assert!(change(&mut s, a) && s.covered(1) == 0);
+        }
+        let mut one = Splits::default();
+        one.open(1);
+        assert!(!one.toggle_zoom(1), "a single column has nothing to cover");
+    }
+
+    #[test]
+    fn swapping_moves_the_columns_and_not_the_sizes() {
+        let (mut s, a, b) = nested();
+        s.set_sizes(1, &[], &[200.0, 400.0]);
+        assert!(s.swap(b, Side::Left));
+        assert_eq!((s.views(1), s.active(1)), (vec![b, a, 1], Some(b)));
+        let Some(LayoutTree::Split { sizes_pt, .. }) = s.layout(1) else {
+            panic!()
+        };
+        assert_eq!(sizes_pt, [Some(200.0), Some(400.0)]);
+        assert!(!s.swap(b, Side::Left) && !s.swap(b, Side::Up));
+        assert!(s.swap(a, Side::Down));
+        assert_eq!(s.views(1), [b, 1, a]);
     }
 
     #[test]

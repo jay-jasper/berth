@@ -98,6 +98,15 @@ const SIDES: [(KeyCode, ShortcutId, Side); 4] = [
     (KeyCode::Up, ShortcutId(52), Side::Up),
     (KeyCode::Down, ShortcutId(53), Side::Down),
 ];
+/// 当前栏临时占满窗口：Cmd+Shift / Ctrl+Shift 加回车。
+const MAXIMIZE: ShortcutId = ShortcutId(54);
+/// 和旁边的栏换位置：Cmd+Option+Shift 加方向键（别的平台没有合适的键）。
+const SWAPS: [(KeyCode, ShortcutId, Side); 4] = [
+    (KeyCode::Left, ShortcutId(55), Side::Left),
+    (KeyCode::Right, ShortcutId(56), Side::Right),
+    (KeyCode::Up, ShortcutId(57), Side::Up),
+    (KeyCode::Down, ShortcutId(58), Side::Down),
+];
 /// 沿分的方向不到这么长（点）的一栏不再分：每栏至少 100 点（nsh 的下限），加上分隔条。
 const MIN_SPLIT_PT: f64 = 202.0;
 /// 键盘鼠标这么久没动就当人走开了。
@@ -923,7 +932,7 @@ impl App {
                         .then(|| sidebar::inbox_rows(&model)),
                 ),
                 sidebar::status_line(&model, active),
-                sidebar::footer(model.conn()),
+                sidebar::footer(model.conn(), splits.covered(win)),
                 ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
             // 机器重启后能恢复的 pane：只问一次（S6c），问在第一个窗口里。
@@ -1829,7 +1838,12 @@ impl App {
     /// `v` 成了当前栏。
     fn activate(&self, v: WindowId) {
         self.current.set(v);
+        let win = self.window(v);
+        let zoomed = self.splits.borrow().covered(win) > 0;
         let changed = self.splits.borrow_mut().focus(v);
+        if changed && zoomed {
+            self.rearranged(win);
+        }
         if changed {
             // 压暗的换了一栏。
             self.redraw_all();
@@ -1863,6 +1877,19 @@ impl App {
                 });
             }));
         });
+    }
+
+    /// 栏还是那几栏，摆法变了：重新摆，焦点留在当前栏。
+    fn rearranged(&self, win: WindowId) {
+        self.apply_layout(win);
+        self.refocus_later(self.active(win));
+        // 可能正借着模型、侧栏：下一轮再画。
+        post_ui(Box::new(|| {
+            with_app(|a| {
+                a.redraw_all();
+                a.update_sidebar();
+            })
+        }));
     }
 
     fn apply_layout(&self, win: WindowId) {
@@ -2946,7 +2973,23 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
             (split_down, SPLIT_DOWN),
             (chord('x', true), COLLAPSE),
             (chord('b', false), BOOKMARK),
+            (
+                Chord {
+                    code: KeyCode::Enter,
+                    mods,
+                },
+                MAXIMIZE,
+            ),
         ])
+        .chain(
+            SWAPS
+                .into_iter()
+                .filter(|_| ShortcutStyle::current() == ShortcutStyle::MacCmd)
+                .map(|(code, id, _)| {
+                    let mods = Mods { alt: true, ..mods };
+                    (Chord { code, mods }, id)
+                }),
+        )
         .chain(SIDES.map(|(code, id, _)| {
             // Cmd+Option / Ctrl+Shift+Alt。
             let mods = Mods {
@@ -3080,6 +3123,17 @@ pub fn setup(shell: &NshShellHost) {
                 let next = a.splits.borrow().neighbor(w, side);
                 if let Some(v) = next {
                     a.focus_view(v);
+                }
+            } else if id == MAXIMIZE {
+                let win = a.window(w);
+                let done = a.splits.borrow_mut().toggle_zoom(win);
+                if done {
+                    a.rearranged(win);
+                }
+            } else if let Some((_, _, side)) = SWAPS.into_iter().find(|s| s.1 == id) {
+                let done = a.splits.borrow_mut().swap(w, side);
+                if done {
+                    a.rearranged(a.window(w));
                 }
             } else if id == HAND_OFF {
                 let key = CommandKey::HandOff;
