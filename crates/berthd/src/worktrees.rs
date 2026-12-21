@@ -44,7 +44,7 @@ const OUTPUT_KEEP: usize = 4096;
 /// 给 daemon 设这个环境变量：没有控制终端的命令行（脚本、CI）也可以批准仓库命令。
 const APPROVE_WITHOUT_TTY: &str = "BERTH_APPROVE_WITHOUT_TTY";
 
-type Fail = (Reason, String);
+pub(crate) type Fail = (Reason, String);
 
 fn conflict(msg: impl Into<String>) -> Fail {
     (Reason::Busy, msg.into())
@@ -156,7 +156,7 @@ fn step(text: &str) -> Option<WorktreeProgress> {
     })
 }
 
-fn proto_cmd(c: &RepoCommand) -> ProtoCommand {
+pub(crate) fn proto_cmd(c: &RepoCommand) -> ProtoCommand {
     ProtoCommand {
         kind: c.kind.clone(),
         text: c.text.clone(),
@@ -210,7 +210,7 @@ pub(crate) fn to_state(
     }
 }
 
-fn canon(dir: &Path) -> PathBuf {
+pub(crate) fn canon(dir: &Path) -> PathBuf {
     dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
 }
 
@@ -414,7 +414,10 @@ fn save_copied(path: &Path, map: &BTreeMap<String, String>) -> std::io::Result<(
 }
 
 /// git 线程上的一步：拿到 git 就跑 `f`。
-fn with_git<T>(engine: &Engine, f: impl FnOnce(&Git) -> Result<T, Fail>) -> Result<T, Fail> {
+pub(crate) fn with_git<T>(
+    engine: &Engine,
+    f: impl FnOnce(&Git) -> Result<T, Fail>,
+) -> Result<T, Fail> {
     let git = engine.git_ok().map_err(no_git)?;
     f(&git)
 }
@@ -426,7 +429,7 @@ fn no_git(why: String) -> Fail {
 type AfterScan = Box<dyn FnOnce(&mut Daemon, Result<String, Fail>) + Send>;
 
 impl Daemon {
-    fn git_call(&self, f: impl FnOnce(&mut Engine) -> Cont + Send + 'static) {
+    pub(crate) fn git_call(&self, f: impl FnOnce(&mut Engine) -> Cont + Send + 'static) {
         self.git_job(GitJob::Call(Box::new(f)));
     }
 
@@ -445,7 +448,7 @@ impl Daemon {
         });
     }
 
-    fn approvals(&mut self) -> &mut Approvals {
+    pub(crate) fn approvals(&mut self) -> &mut Approvals {
         let dir = self.paths.data_dir.clone();
         self.wt
             .approvals
@@ -765,10 +768,15 @@ impl Daemon {
         );
     }
 
+    /// 请求方说自己在这个 pane 里。
+    pub(crate) fn claim(&mut self, conn: u64, pane: String) {
+        self.wt.claimed.insert(conn, pane);
+    }
+
     pub(crate) fn on_worktree(&mut self, conn: u64, req_id: u64, r: WorktreeRequest) {
         use worktree_request::Op;
         if !r.from_pane.is_empty() {
-            self.wt.claimed.insert(conn, r.from_pane.clone());
+            self.claim(conn, r.from_pane.clone());
         }
         match r.op {
             Some(Op::List(l)) => self.wt_list(conn, req_id, l),
@@ -1349,7 +1357,7 @@ impl Daemon {
     // ---- 审批（规格 5.6） ----
 
     /// 这个请求方能不能批准仓库命令：窗口；或用户自己在终端里敲的命令行。
-    fn may_approve(&self, conn: u64) -> Result<(), Fail> {
+    pub(crate) fn may_approve(&self, conn: u64) -> Result<(), Fail> {
         if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
             return Ok(());
         }

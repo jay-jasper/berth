@@ -25,6 +25,8 @@ pub enum Ask {
     Remote { names: Vec<String> },
     /// 给 pane 起名字（pane 命名规格 3.3）：现在起的名字（没有就空）。
     Rename { pane: String, current: String },
+    /// 快捷命令。
+    Commands(Box<crate::palette::Palette>),
 }
 
 pub const RENAME: &str = "rename";
@@ -74,6 +76,9 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
 }
 
 pub fn form(ask: &Ask) -> Form {
+    if let Ask::Commands(p) = ask {
+        return p.form();
+    }
     if let Ask::Rename { current, .. } = ask {
         return Form {
             id: "rename".into(),
@@ -171,7 +176,7 @@ pub fn form(ask: &Ask) -> Form {
             items.extend(preview(text));
             ("让程序写剪贴板？".into(), items, "允许", false)
         }
-        Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } => {
+        Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } | Ask::Commands(_) => {
             unreachable!("built above")
         }
         Ask::Link { uri, why, reveal } => {

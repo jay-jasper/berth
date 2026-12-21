@@ -2,6 +2,7 @@
 //!（不链接 SQLite 与 tokio）。
 
 pub mod client;
+pub mod commands;
 pub mod config;
 pub mod ids;
 pub mod launch;

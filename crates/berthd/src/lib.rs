@@ -21,6 +21,7 @@ pub mod recover;
 pub mod repoconf;
 pub mod review;
 mod reviewops;
+mod runcmd;
 pub mod screen;
 pub mod server;
 pub mod shims;

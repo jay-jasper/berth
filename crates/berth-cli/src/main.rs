@@ -12,6 +12,7 @@ mod inbox;
 mod open;
 mod remote;
 mod review;
+mod run;
 mod shim;
 mod skill;
 mod tmux;

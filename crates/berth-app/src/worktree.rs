@@ -289,6 +289,28 @@ pub fn list_files(at: &DaemonAt, pane: String) -> Vec<String> {
     }
 }
 
+/// 快捷命令：列出 `pane` 的当前目录能用的（没有 pane 时是 daemon 那边的主目录），带 `run` 时跑一条。
+pub fn commands(
+    at: &DaemonAt,
+    pane: String,
+    run: Option<term_proto::msg::RunCommand>,
+) -> Result<term_proto::msg::CommandsReply, String> {
+    let req = request::Req::Commands(term_proto::msg::CommandsRequest {
+        pane,
+        run,
+        ..Default::default()
+    });
+    let mut c = at.client(ClientKind::App).map_err(|e| error_text(&e))?;
+    match c.request(req, COMMAND_TIMEOUT) {
+        Ok(response::Resp::Commands(r)) => Ok(r),
+        Ok(_) => Err("意外的响应".into()),
+        Err(e) => Err(error_text(&e)),
+    }
+}
+
+/// 要等 git 列出 worktree。
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// 在后台线程里发请求，结果交给 `deliver`（由调用方送回 UI 线程）。
 pub fn spawn_request(
     at: DaemonAt,

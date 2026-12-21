@@ -477,6 +477,11 @@ pub enum Event {
         cmd_id: u64,
         message: String,
     },
+    /// 旁路的请求开了一个 pane（快捷命令）：出现后在 `window` 里选中。
+    PaneStarted {
+        window: WindowId,
+        pane: String,
+    },
     /// 恢复最近关掉的 pane。
     UndoClose(WindowId),
     /// 机器重启后：恢复哪些、丢掉哪些、以后自动恢复哪些 agent（S6c）。
@@ -3201,13 +3206,10 @@ impl AppModel {
                     self.toast_near(window, text, &mut fx);
                 }
                 if let Some(window) = self.pending_new.remove(&cmd_id) {
-                    if self.pane(&pane).is_some() {
-                        self.set_selection(window, Some(pane), &mut fx);
-                    } else {
-                        self.awaiting.push((window, pane));
-                    }
+                    self.await_pane(window, pane, &mut fx);
                 }
             }
+            Event::PaneStarted { window, pane } => self.await_pane(window, pane, &mut fx),
         }
         fx
     }
@@ -3872,6 +3874,14 @@ impl AppModel {
             }
         }
         fx.push(Effect::RedrawSidebar);
+    }
+
+    /// 刚开的 pane：已经在了就选中，还没有就等它出现。
+    fn await_pane(&mut self, window: WindowId, pane: String, fx: &mut Vec<Effect>) {
+        match self.pane(&pane).is_some() {
+            true => self.set_selection(window, Some(pane), fx),
+            false => self.awaiting.push((window, pane)),
+        }
     }
 
     fn settle_awaiting(&mut self, fx: &mut Vec<Effect>) {

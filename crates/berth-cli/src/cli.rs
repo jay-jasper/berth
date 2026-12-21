@@ -101,6 +101,22 @@ pub enum Cmd {
         #[command(subcommand)]
         action: AgentCmd,
     },
+    /// 跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
+    Run {
+        #[arg(value_name = "NAME [ARG=VALUE]")]
+        words: Vec<String>,
+        /// 只列出来
+        #[arg(long)]
+        list: bool,
+        /// 在哪个目录（缺省：当前目录）
+        #[arg(long)]
+        dir: Option<String>,
+        /// 看过了，直接批准仓库的命令
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// 查 GitHub 上有没有更新的版本（只查，不下载）
     Update,
     /// 给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）

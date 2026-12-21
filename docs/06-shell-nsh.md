@@ -242,6 +242,11 @@ integration = true      # 让 zsh / bash 报告命令的边界与当前目录（
 [pane]
 undo_close_secs = 60    # 界面上关掉的 pane 留多少秒可以恢复（0–3600；0 = 立刻结束）
 
+[[commands]]             # 快捷命令（Cmd+Shift+P、berth run）；仓库的 berth.toml 里同一种写法
+name = "跑单个测试"
+run = "cargo test -p {{crate}}"            # {{…}} 不要写在引号里；值当作位置参数交给登录 shell，不拼进命令
+args = [{ name = "crate", options = ["berthd", "berth-app"], default = "berthd" }]
+
 [update]
 check = false           # 窗口每天去 GitHub 查一次有没有新版本（只查，不下载）
 

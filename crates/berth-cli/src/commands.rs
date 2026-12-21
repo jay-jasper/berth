@@ -437,6 +437,22 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             action: RemoteCmd::Install { name, from },
         } => crate::remote::install(&name, from),
         Cmd::Shim { .. } | Cmd::Hook { .. } => unreachable!("handled in main"),
+        Cmd::Run {
+            words,
+            list,
+            dir,
+            yes,
+            json,
+        } => crate::run::run(
+            crate::run::Args {
+                words,
+                list,
+                dir,
+                yes,
+                json,
+            },
+            paths,
+        ),
         Cmd::Update => {
             use berth_client::update::{CURRENT, PAGE, check};
             match check().map_err(|msg| Fail { code: 1, msg })? {

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
+use crate::palette::{Next, Palette, Step};
 use berth_client::client::apply_patch;
 use berth_client::paths::Paths;
 use berth_render::batch::{Decor, PreeditOverlay};
@@ -42,8 +43,8 @@ use term_core::graphics::ImagePlacement;
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    ClosePane, CommandEnvelope, ImageData, ImageFetch, SaveLayout, Snapshot, StopDaemon,
-    WindowLayout, command_envelope,
+    ClosePane, CommandEnvelope, ImageData, ImageFetch, RunCommand, SaveLayout, Snapshot,
+    StopDaemon, WindowLayout, command_envelope,
 };
 
 use crate::ask::Ask;
@@ -107,6 +108,8 @@ const SWAPS: [(KeyCode, ShortcutId, Side); 4] = [
     (KeyCode::Up, ShortcutId(57), Side::Up),
     (KeyCode::Down, ShortcutId(58), Side::Down),
 ];
+/// 快捷命令：Cmd+Shift+P / Ctrl+Shift+P。
+const COMMANDS: ShortcutId = ShortcutId(59);
 /// 沿分的方向不到这么长（点）的一栏不再分：每栏至少 100 点（nsh 的下限），加上分隔条。
 const MIN_SPLIT_PT: f64 = 202.0;
 /// 键盘鼠标这么久没动就当人走开了。
@@ -283,6 +286,8 @@ pub struct App {
     current: Cell<WindowId>,
     /// 人走开了（`check_presence`）。
     away: Cell<bool>,
+    /// 开过几次快捷命令的弹层。
+    palettes: Cell<u64>,
     /// 比现在新的版本（`[update] check` 打开时才会有）。
     update: RefCell<Option<String>>,
     gpu: Rc<GpuContext>,
@@ -1165,7 +1170,9 @@ impl App {
                 }));
             }
             // 恢复、远端、改名表单的选择在 `on_sidebar` 里就交出去了。
-            Some(Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. }) => {}
+            Some(
+                Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } | Ask::Commands(_),
+            ) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
                     Some(path) => c.reveal(path),
@@ -1173,6 +1180,34 @@ impl App {
                 });
             }
         }
+    }
+
+    /// 取快捷命令的单子，或者跑一条；应答交给 `w` 那一栏开着的弹层。
+    fn command_request(&self, w: WindowId, run: Option<RunCommand>) {
+        let (id, pane) = match self.asks.borrow().get(&w) {
+            Some(Ask::Commands(p)) => (p.id, p.pane.clone()),
+            _ => return,
+        };
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let reply = crate::worktree::commands(&at, pane, run);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    let next = match a.asks.borrow_mut().get_mut(&w) {
+                        Some(Ask::Commands(p)) if p.id == id => p.reply(reply),
+                        // 等的时候关掉了弹层（也许又开了一个）：跑起来的 pane 在侧栏里。
+                        _ => return,
+                    };
+                    match next {
+                        Next::Redraw => a.update_sidebar(),
+                        Next::Started(pane) => {
+                            a.answer(w, false);
+                            a.apply(Event::PaneStarted { window: w, pane });
+                        }
+                    }
+                });
+            }));
+        });
     }
 
     /// 按着 Cmd / Ctrl 的鼠标找链接、点链接。返回 true = 这个事件用掉了。
@@ -1504,6 +1539,23 @@ impl App {
                     self.answer(w, false);
                 } else if submit.action == berth_shell::form::CANCEL {
                     self.answer(w, false);
+                }
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Commands(_))) =>
+            {
+                let step = match self.asks.borrow_mut().get_mut(&w) {
+                    Some(Ask::Commands(p)) => p.submit(&submit),
+                    _ => None,
+                };
+                match step {
+                    None => {}
+                    Some(Step::Redraw) => self.update_sidebar(),
+                    Some(Step::Close) => self.answer(w, false),
+                    Some(Step::Run(run)) => {
+                        self.update_sidebar();
+                        self.command_request(w, Some(run));
+                    }
                 }
             }
             SidebarAction::Form(submit) if self.asks.borrow().contains_key(&w) => {
@@ -3035,6 +3087,7 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
             (split_down, SPLIT_DOWN),
             (chord('x', true), COLLAPSE),
             (chord('b', false), BOOKMARK),
+            (chord('p', true), COMMANDS),
             (
                 Chord {
                     code: KeyCode::Enter,
@@ -3123,6 +3176,7 @@ pub fn setup(shell: &NshShellHost) {
         smoke_tree_seen: Cell::new(false),
         current: Cell::new(MAIN),
         away: Cell::new(false),
+        palettes: Cell::new(0),
         update: RefCell::new(None),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
@@ -3188,6 +3242,13 @@ pub fn setup(shell: &NshShellHost) {
                 if let Some(v) = next {
                     a.focus_view(v);
                 }
+            } else if id == COMMANDS {
+                let pane = a.model.borrow().selected(w).map(str::to_owned);
+                let id = a.palettes.get() + 1;
+                a.palettes.set(id);
+                let palette = Palette::new(id, pane.unwrap_or_default());
+                a.ask(w, Ask::Commands(Box::new(palette)));
+                a.command_request(w, None);
             } else if id == MAXIMIZE {
                 let win = a.window(w);
                 let done = a.splits.borrow_mut().toggle_zoom(win);

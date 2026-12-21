@@ -665,7 +665,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
     )]
     pub req: Option<request::Req>,
 }
@@ -702,6 +702,9 @@ pub mod request {
         /// 存下一张图片（Compose 框里贴的、拖的）；只收窗口发的。
         #[prost(message, tag = "19")]
         PutFile(super::PutFileRequest),
+        /// 快捷命令：列出，或者跑一条。
+        #[prost(message, tag = "20")]
+        Commands(super::CommandsRequest),
     }
 }
 
@@ -711,7 +714,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -741,6 +744,8 @@ pub mod response {
         Open(super::OpenReply),
         #[prost(message, tag = "20")]
         PutFile(super::PutFileReply),
+        #[prost(message, tag = "21")]
+        Commands(super::CommandsReply),
     }
 }
 
@@ -774,6 +779,81 @@ pub struct FilesReply {
     /// 太多，只给了一部分。
     #[prost(bool, tag = "2")]
     pub truncated: bool,
+}
+
+/// `[[commands]]`：哪个目录的仓库、自己的配置里有哪些；带 `run` 时跑一条。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CommandsRequest {
+    /// 这个 pane 的当前目录；空 = 用 `dir`。
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub dir: String,
+    /// 请求方自己在哪个 pane 里（如实上报；pane 里不能批准仓库命令）。
+    #[prost(string, tag = "3")]
+    pub from_pane: String,
+    #[prost(message, optional, tag = "4")]
+    pub run: Option<RunCommand>,
+}
+
+#[derive(Clone, PartialEq, Eq, prost::Message)]
+pub struct RunCommand {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    /// `user` / `repo`；空 = 自己的在前。
+    #[prost(string, tag = "2")]
+    pub source: String,
+    #[prost(message, repeated, tag = "3")]
+    pub args: Vec<CommandValue>,
+    /// 用户看过、同意运行的那一份的哈希（`CommandsReply.pending`）。
+    #[prost(string, tag = "4")]
+    pub approve: String,
+}
+
+#[derive(Clone, PartialEq, Eq, prost::Message)]
+pub struct CommandValue {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(string, tag = "2")]
+    pub value: String,
+}
+
+#[derive(Clone, PartialEq, Eq, prost::Message)]
+pub struct CommandArg {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    /// 只能是其中之一；空 = 随便写。
+    #[prost(string, repeated, tag = "2")]
+    pub options: Vec<String>,
+    #[prost(string, optional, tag = "3")]
+    pub default: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, prost::Message)]
+pub struct SavedCommand {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(string, tag = "2")]
+    pub run: String,
+    /// `user` / `repo`
+    #[prost(string, tag = "3")]
+    pub source: String,
+    #[prost(message, repeated, tag = "4")]
+    pub args: Vec<CommandArg>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CommandsReply {
+    #[prost(message, repeated, tag = "1")]
+    pub commands: Vec<SavedCommand>,
+    #[prost(string, repeated, tag = "2")]
+    pub warnings: Vec<String>,
+    /// 跑起来了：在这个 pane 里。
+    #[prost(string, tag = "3")]
+    pub pane: String,
+    /// 没有跑：仓库的命令要先看过这份全文、同意。
+    #[prost(message, optional, tag = "4")]
+    pub pending: Option<RepoCommand>,
 }
 
 /// 图片的内容（见 `image::check`）。
@@ -2219,7 +2299,7 @@ pub struct RemoveRepo {
 }
 
 /// 一条仓库命令（`berth.toml` 里的，S3c 规格 5.6）。
-#[derive(Clone, PartialEq, prost::Message)]
+#[derive(Clone, PartialEq, Eq, prost::Message)]
 pub struct RepoCommand {
     /// `setup` / `archive` / `tab:<标题>`
     #[prost(string, tag = "1")]

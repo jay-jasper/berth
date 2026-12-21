@@ -43,6 +43,8 @@ pub struct Config {
     pub remotes: Vec<Remote>,
     /// agent 一轮结束时让它自己的命令行总结出 pane 名（pane 命名规格 3.4；默认关：多一次模型调用、提问再发一遍）。
     pub naming_summarize: bool,
+    /// 自己的快捷命令：`[[commands]]`。
+    pub commands: Vec<crate::commands::Command>,
     /// 窗口每天去 GitHub 查一次有没有新版本（默认关：Berth 自己不联网）。
     pub update_check: bool,
     /// 总结用的命令；这轮的提问从 stdin 给。
@@ -252,6 +254,7 @@ impl Default for Config {
             undo_close_secs: 60,
             remotes: Vec::new(),
             naming_summarize: false,
+            commands: Vec::new(),
             update_check: false,
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
@@ -349,6 +352,12 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
     };
     let mut warnings = Vec::new();
     for (section, value) in &table {
+        if section == "commands" {
+            let (list, problems) = crate::commands::parse(value);
+            c.commands = list;
+            warnings.extend(problems);
+            continue;
+        }
         if section == "remote" {
             let items = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
             if value.as_array().is_none() {
@@ -557,6 +566,7 @@ mod tests {
                 undo_close_secs: 5,
                 remotes: Vec::new(),
                 naming_summarize: true,
+                commands: Vec::new(),
                 update_check: true,
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],

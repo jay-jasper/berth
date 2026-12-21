@@ -39,7 +39,7 @@ fn absolute(p: &str) -> Result<String, Fail> {
 }
 
 /// `--repo`：缺省取当前目录。
-fn repo_dir(repo: Option<String>) -> Result<String, Fail> {
+pub fn repo_dir(repo: Option<String>) -> Result<String, Fail> {
     match repo {
         Some(r) => absolute(&r),
         None => std::env::current_dir()
@@ -164,7 +164,7 @@ fn line(w: &WorktreeState) -> String {
 }
 
 /// 在终端上问一句；不是终端（脚本、管道）时要用 `--yes` 明说。
-fn confirm(prompt: &str) -> Result<bool, Fail> {
+pub fn confirm(prompt: &str) -> Result<bool, Fail> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
         return Err(Fail::usage(
@@ -217,9 +217,19 @@ fn print_check(r: &WorktreeReply) {
     }
 }
 
+/// 仓库里写的命令要原样给人看：看不见的、能改写屏幕的字符画成「·」。
+pub fn visible(text: &str) -> String {
+    let mark = |c| match c {
+        '\n' | '\t' => c,
+        c if berth_client::commands::hidden(c) => '·',
+        c => c,
+    };
+    text.chars().map(mark).collect()
+}
+
 fn print_commands(r: &WorktreeReply) {
     for c in &r.commands {
-        println!("  [{}] {}", c.kind, c.text);
+        println!("  [{}] {}", c.kind, visible(&c.text));
     }
 }
 
@@ -250,7 +260,7 @@ fn wait_ready(paths: &Paths, id: &str, repo: &str) -> Result<WorktreeState, Fail
                     "worktree 已建好，但仓库的命令要先批准（berth worktree approve，然后 berth worktree retry）：",
                 );
                 for c in &w.pending {
-                    msg.push_str(&format!("\n  [{}] {}", c.kind, c.text));
+                    msg.push_str(&format!("\n  [{}] {}", c.kind, visible(&c.text)));
                 }
                 return Err(Fail {
                     code: exit::CONFLICT,

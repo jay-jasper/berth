@@ -106,6 +106,19 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 - **翻长输出**：`Cmd+F`（别的平台 `Ctrl+Shift+F`）的查找框里可以打开「正则」「只看匹配的行」：画面上只列出有命中的行，点一行（或上下键加回车）
   回到它在原文里的位置，`Esc` 退回。shell 报命令边界时还能「只在这条命令里」找。`Cmd+B`（`Ctrl+Shift+B`）给一行打书签（左边一条蓝条），
   查找框空着时按「上一处」「下一处」在书签之间走。全屏程序（备用屏）里的历史终端没有存，找不到。
+- **快捷命令**：在仓库的 `berth.toml` 或自己的 `config.toml` 里写 `[[commands]]`，`Cmd+Shift+P`（`Ctrl+Shift+P`）选一条、填参数，在新 pane 里跑；
+  命令行是 `berth run 名字 参数=值`，`berth run --list` 列出来。参数写什么都只是一个参数，不会变成别的命令。
+  仓库里的命令第一次运行、以及改过之后，要你看过全文同意。
+
+  ```toml
+  [[commands]]
+  name = "跑单个测试"
+  run = "cargo test -p {{crate}} {{name}}"
+  args = [
+    { name = "crate", options = ["berthd", "berth-app"] },
+    { name = "name", default = "" },
+  ]
+  ```
 - **新版本**：`berth update` 查 GitHub 上最新发布的版本，只告诉你有没有、去哪下。想让窗口每天查一次：`config.toml` 写
   `[update]` `check = true`（默认关）。请求由系统的 `curl` 发，我们不加任何个人信息；GitHub 会看到你的 IP（你在 `~/.curlrc` 或环境变量里配了代理的话，照用）。
 - **分屏**：`Cmd+D` 向右分、`Cmd+Shift+D` 向下分（别的平台 `Ctrl+Shift+D` / `Ctrl+Shift+S`），可以嵌套，分隔条能拖；

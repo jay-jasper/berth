@@ -25,6 +25,8 @@ pub struct RepoConf {
     /// 认得但不执行（需要 CoW，P3）。
     pub clone_dirs: Vec<String>,
     pub capture: berth_git::Capture,
+    /// 快捷命令（规格 E）。
+    pub commands: Vec<berth_client::commands::Command>,
     /// 给用户看的问题（解析错误、未知的键、超限）。
     pub warnings: Vec<String>,
 }
@@ -97,6 +99,12 @@ pub fn parse(text: &str) -> RepoConf {
                 Some(t) => capture_section(t, &mut c),
                 None => c.warnings.push("berth.toml：[capture] 应该是一个表".into()),
             },
+            "commands" => {
+                let (list, problems) = berth_client::commands::parse(v);
+                c.commands = list;
+                let named = problems.into_iter().map(|w| format!("berth.toml：{w}"));
+                c.warnings.extend(named);
+            }
             other => c
                 .warnings
                 .push(format!("berth.toml：不认识的 [{other}]（忽略）")),
@@ -278,10 +286,10 @@ max_file_bytes = 2097152
             c.warnings
         );
         assert!(c.warnings[0].contains("line"), "{:?}", c.warnings);
-        let c = parse("[worktree]\nsetup = \"x\"\nwat = 1\n[commands]\n");
+        let c = parse("[worktree]\nsetup = \"x\"\nwat = 1\n[commandz]\n");
         assert!(c.warnings.iter().any(|w| w.contains("字符串数组")));
         assert!(c.warnings.iter().any(|w| w.contains("worktree.wat")));
-        assert!(c.warnings.iter().any(|w| w.contains("[commands]")));
+        assert!(c.warnings.iter().any(|w| w.contains("[commandz]")));
     }
 
     #[test]

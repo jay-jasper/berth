@@ -498,7 +498,7 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn home() -> String {
+pub(crate) fn home() -> String {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -3140,6 +3140,7 @@ impl Daemon {
                 }
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
+            Some(request::Req::Commands(c)) => return self.on_commands(conn, req.req_id, c),
             Some(request::Req::PutFile(f)) => {
                 if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
                     return self.put_file(conn, req.req_id, f.data);
@@ -3730,7 +3731,7 @@ impl Daemon {
 
     /// diff / turns 请求指的是哪个 pane、哪个目录。pane 还在：目录默认是它当前所在的目录；
     /// pane 已经不在但给了目录：按原样用（看一个已关闭的 pane 留下的回合）。
-    fn git_target(
+    pub(crate) fn git_target(
         &self,
         pane: &str,
         dir: &str,

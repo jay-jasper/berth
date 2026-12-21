@@ -303,6 +303,51 @@ fn v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.Commands",
+            Frame::Request(Request {
+                req_id: 8,
+                req: Some(request::Req::Commands(CommandsRequest {
+                    pane: s("p1"),
+                    dir: s("/repo"),
+                    from_pane: s("p2"),
+                    run: Some(RunCommand {
+                        name: s("测试"),
+                        source: s("repo"),
+                        args: vec![CommandValue {
+                            name: s("crate"),
+                            value: s("berthd"),
+                        }],
+                        approve: s("ab"),
+                    }),
+                })),
+            }),
+        ),
+        (
+            "Response.Commands",
+            Frame::Response(Response {
+                req_id: 8,
+                resp: Some(response::Resp::Commands(CommandsReply {
+                    commands: vec![SavedCommand {
+                        name: s("测试"),
+                        run: s("cargo test -p {{crate}}"),
+                        source: s("repo"),
+                        args: vec![CommandArg {
+                            name: s("crate"),
+                            options: vec![s("berthd")],
+                            default: Some(s("berthd")),
+                        }],
+                    }],
+                    warnings: vec![s("w")],
+                    pane: s("p3"),
+                    pending: Some(RepoCommand {
+                        kind: s("command:测试"),
+                        text: s("cargo test -p {{crate}}"),
+                        hash: s("ab"),
+                    }),
+                })),
+            }),
+        ),
+        (
             "Request.PutFile",
             Frame::Request(Request {
                 req_id: 7,

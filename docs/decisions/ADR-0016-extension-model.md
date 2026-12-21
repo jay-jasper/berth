@@ -13,7 +13,7 @@
 v1 的扩展面只有三样：
 
 1. **CLI 即 API**：`berth` 的全部命令（`--json`、自描述 schema、带 `seq` 的事件流，[10](../10-agent-cli.md)）就是插件和 agent 的接口；外部程序订阅 `berth events` 并调用 `berth` 命令即可实现自动化。
-2. **声明式配置**：`berth.toml`（仓库级，可提交）与用户级配置，包括 worktree 生命周期脚本、默认 tab、布局模板（`[layouts]`，`berth layout export/apply`）、参数化快捷命令（`[[commands]]`，`{{arg}}` 参数，枚举选项可由命令动态生成）、通知规则。仓库里提交的命令首次执行前要用户审批（[04](../04-git-engine.md) 第 2 节）。
+2. **声明式配置**：`berth.toml`（仓库级，可提交）与用户级配置，包括 worktree 生命周期脚本、默认 tab、布局模板（`[layouts]`，`berth layout export/apply`）、参数化快捷命令（`[[commands]]`，`{{arg}}` 参数，枚举选项可由命令动态生成；2026-12-21 已落地，动态选项没有做）、通知规则。仓库里提交的命令首次执行前要用户审批（[04](../04-git-engine.md) 第 2 节）。
 3. **用户命令钩子**：通知、worktree 事件可以配置一个外部命令，stdin 收到 JSON（参考 cmux notification hooks、herdr 插件事件）。
 
 不内嵌 Lua、QuickJS 等脚本运行时；是否引入、引入哪种，留给以后的 ADR。
