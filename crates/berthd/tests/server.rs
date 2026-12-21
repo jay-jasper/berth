@@ -788,3 +788,31 @@ fn a_new_pane_opens_where_its_neighbour_is() {
     }
     assert!(open(&mut c, "nope").starts_with("/\n"));
 }
+
+/// Compose 框附的图片：窗口发的才收，按内容认；返回的路径能读回来。
+#[test]
+fn a_window_can_store_an_image() {
+    use term_proto::msg::{PutFileRequest, request::Req, response::Resp};
+    let d = start_in_process("putfile");
+    let put = |kind, data: &[u8]| {
+        let mut c = Client::connect(&d.paths, kind).unwrap();
+        let data = data.to_vec();
+        c.request(
+            Req::PutFile(PutFileRequest { data }),
+            Duration::from_secs(10),
+        )
+    };
+    let mut big = b"\xff\xd8\xff".to_vec();
+    big.resize(term_proto::image::MAX_IMAGE, 7);
+    match put(ClientKind::App, &big) {
+        Ok(Resp::PutFile(r)) => {
+            assert!(r.path.ends_with(".jpg"), "{}", r.path);
+            assert_eq!(std::fs::read(&r.path).unwrap(), big);
+        }
+        other => panic!("{other:?}"),
+    }
+    big.push(7);
+    assert!(put(ClientKind::App, &big).is_err());
+    assert!(put(ClientKind::App, b"#!/bin/sh\n").is_err());
+    assert!(put(ClientKind::Cli, b"GIF89a").is_err());
+}

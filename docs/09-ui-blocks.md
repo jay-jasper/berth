@@ -48,9 +48,13 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
 - 状态环：来自 `PaneStatus`；`blocked` 时标题栏显示原因（`kind` + `msg`）并可以一键聚焦；未读时边框显示提示环（[16](16-attention.md)）。
 - 搜索：在 term-core 里搜（含滚动历史，冷页按需解压）；高亮由渲染器画。
 - **Compose 框**（P2；参考 Warp 叠加在 CLI agent 上方的 Rich input 与 Rex 的 Compose，已确认）：在 agent pane 底部叠加一个原生多行输入框（nsh Input），支持 `@` 引用 worktree 内的文件、粘贴或拖入图片（保存到临时目录后插入路径）、发送历史；发送时走原子提交（`Submit::Enter`，[08](08-protocol-transport.md) 第 3.2 节）。用快捷键呼出与收起，终端本身的输入不受影响。Windows 上它在画布上方，按 [06](06-shell-nsh.md) 第 7 节用独立 popup 窗口实现以避开 airspace。
+  - **贴图、拖文件（2026-12-21）**：图片（按内容认 PNG、JPEG、GIF、WebP，单张最多 10 MiB）经 `PutFile` 存进 daemon 那台机器的
+    数据目录 `attached/`（0700 / 0600，名字由 daemon 起，一周后删掉），光标处放占位 `[图片 1]`，
+    发送时才换成路径（传完之前不能发；不重建输入框，所以不打断输入法）；框里列着、可以去掉。
+    不是图片的：本机窗口插入原路径，远端窗口提示用 `berth cp`。
   - **落地（S5d 计划 2）**：`Cmd+Shift+E`（别的平台 `Ctrl+Shift+E`）打开，贴着窗口底边。`Cmd+回车` 发送、回车换行；草稿与最近 50 条发过的按 pane 记在
     窗口内存里；`@` 补全 pane 当前目录底下的文件，插入 `@路径`。agent 正在干活时照发（Claude Code 会排队，Codex 插进当前这一轮）；前台是 shell、没检测到
-    agent、没开括号粘贴、agent 正等用户回答时不发，原因写在框里。粘贴、拖入图片还没有做。
+    agent、没开括号粘贴、agent 正等用户回答时不发，原因写在框里。
 - **给 pane 起名字（2026-12-20）**：`Cmd+Shift+L`（别的平台 `Ctrl+Shift+L`）弹出输入框，预填现在起的名字，空着提交就清掉（[16](16-attention.md) 第 5 节）。
 - **过滤、正则查找、书签（2026-12-21，[规格](superpowers/specs/2026-12-21-filter-bookmarks-design.md)）**：按行做，不靠命令边界，agent 的 pane 里也能用。
   列表是界面模型拼出来的一屏，看得见的那几行用 `HistoryFetch.only` 去要；书签记在内核的行标记上，跟着滚动与重排走，整份随帧发给窗口。

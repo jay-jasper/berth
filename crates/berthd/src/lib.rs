@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod approvals;
+pub mod attached;
 mod daemon;
 pub mod feed;
 mod gitwork;

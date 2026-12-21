@@ -23,7 +23,9 @@ pub enum Input {
     },
     Close,
     /// 框里的字或光标变了。`caret` 是 UTF-16 的位置（外壳报的就是它）。
+    /// `rev`：哪一个输入框报的（`View::rev`）；已经换掉的框晚到的不算。
     Typed {
+        rev: u64,
         text: String,
         caret: usize,
     },
@@ -41,6 +43,18 @@ pub enum Input {
         pane: String,
         result: Result<(), String>,
     },
+    /// 图片贴进来了，正在传。`files`：(外壳已经插在光标处的占位, 文件名)。`refused`：有不收的，为什么。
+    Attach {
+        files: Vec<(String, String)>,
+        refused: Option<String>,
+    },
+    /// 一张传完了：发送时用什么换掉占位、列在框里的说明；`Err` 是给用户看的原因。
+    Attached {
+        token: String,
+        result: Result<(String, String), String>,
+    },
+    /// 去掉第几个附件（`View::attached` 里的）。
+    Detach(usize),
     /// 文件名单到了（取不到时是空的）。
     Files {
         pane: String,
@@ -62,6 +76,23 @@ pub enum Output {
     Closed,
 }
 
+const STILL_RUNNING: &str = "图片还没传完，等一下再发";
+
+#[derive(Clone, Debug)]
+enum Upload {
+    Running,
+    /// 发送时换掉占位的文字。
+    Done(String),
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+struct Attachment {
+    token: String,
+    label: String,
+    upload: Upload,
+}
+
 #[derive(Debug, Default)]
 struct Draft {
     text: String,
@@ -70,10 +101,33 @@ struct Draft {
     sent: VecDeque<String>,
     /// 正停在倒数第几条历史上。
     browsing: Option<usize>,
-    /// 正在发的文字。
-    sending: Option<String>,
+    /// 正在发的：(框里的字, 占位换掉之后真正发的)。
+    sending: Option<(String, String)>,
+    attached: Vec<Attachment>,
     /// (一句话, 是不是错误)。
     status: (String, bool),
+}
+
+impl Draft {
+    /// 占位还在字里的才算数：用户自己删掉了的就是不要了。
+    fn attached(&self) -> impl Iterator<Item = &Attachment> {
+        self.attached
+            .iter()
+            .filter(|a| self.text.contains(&a.token))
+    }
+
+    /// 占位换成路径。还有没传完、没传成的：为什么不能发。
+    fn expanded(&self) -> Result<String, &'static str> {
+        let mut text = self.text.clone();
+        for a in self.attached() {
+            match &a.upload {
+                Upload::Done(with) => text = text.replace(&a.token, with),
+                Upload::Running => return Err(STILL_RUNNING),
+                Upload::Failed => return Err("有图片没附上：先去掉它"),
+            }
+        }
+        Ok(text)
+    }
 }
 
 /// 画弹层要的东西。
@@ -87,6 +141,8 @@ pub struct View {
     pub current: usize,
     /// 上下键现在归我们（有候选、或者在翻历史）。
     pub arrows: bool,
+    /// 附上的图片的说明。
+    pub attached: Vec<String>,
     /// (一句话, 是不是错误)。
     pub status: (String, bool),
 }
@@ -226,7 +282,8 @@ impl Compose {
                 }
             }
             Input::Close => self.close(&mut out),
-            Input::Typed { text, caret } => {
+            Input::Typed { rev, .. } if rev != self.rev => {}
+            Input::Typed { text, caret, .. } => {
                 let before = self.view();
                 let caret = utf16_to_byte(&text, caret);
                 let Some(d) = self.draft() else { return out };
@@ -234,10 +291,13 @@ impl Compose {
                 if !changed && d.caret == caret {
                     return out;
                 }
+                let seen = d.attached().count();
                 (d.text, d.caret) = (text, caret);
+                // 只是刚贴的占位到了：同一次里拒收了别的，那句话要留着。
+                let pasted = d.attached().count() > seen;
                 if changed {
                     d.browsing = None;
-                    if d.sending.is_none() {
+                    if d.sending.is_none() && !pasted {
                         d.status = Default::default();
                     }
                 }
@@ -277,16 +337,68 @@ impl Compose {
                 let Some(d) = self.draft().filter(|d| d.sending.is_none()) else {
                     return out;
                 };
-                let text = d.text.clone();
-                if text.trim().is_empty() {
+                if d.text.trim().is_empty() {
                     return out;
                 }
-                d.sending = Some(text.clone());
+                let text = match d.expanded() {
+                    Ok(text) => text,
+                    Err(why) => {
+                        d.status = (why.into(), true);
+                        out.push(Output::Redraw);
+                        return out;
+                    }
+                };
+                d.sending = Some((d.text.clone(), text.clone()));
                 d.status = ("正在发送…".into(), false);
                 out.push(Output::Send { pane, text });
                 out.push(Output::Redraw);
             }
             Input::Sent { pane, result } => self.sent(&pane, result, &mut out),
+            Input::Attach { files, refused } => {
+                let Some(d) = self.draft() else { return out };
+                d.attached
+                    .extend(files.into_iter().map(|(token, name)| Attachment {
+                        token,
+                        label: format!("{name}（正在传）"),
+                        upload: Upload::Running,
+                    }));
+                if let Some(why) = refused {
+                    d.status = (why, true);
+                }
+                out.push(Output::Redraw);
+            }
+            Input::Attached { token, result } => {
+                // 传的时候可能已经换到别的 pane：占位不重复，按它找。
+                let mut all = self.drafts.values_mut();
+                let has = |d: &&mut Draft| d.attached.iter().any(|a| a.token == token);
+                let Some(d) = all.find(has) else { return out };
+                if d.status.0 == STILL_RUNNING {
+                    d.status = Default::default();
+                }
+                let Some(a) = d.attached.iter_mut().find(|a| a.token == token) else {
+                    return out;
+                };
+                (a.label, a.upload) = match result {
+                    Ok((with, label)) => (label, Upload::Done(with)),
+                    Err(why) => (format!("没附上：{why}"), Upload::Failed),
+                };
+                out.push(Output::Redraw);
+            }
+            Input::Detach(n) => {
+                let Some(d) = self.draft() else { return out };
+                let Some(token) = d.attached().nth(n).map(|a| a.token.clone()) else {
+                    return out;
+                };
+                d.attached.retain(|a| a.token != token);
+                if let Some(at) = d.text.find(&token) {
+                    let rest = &d.text[at + token.len()..];
+                    let rest = rest.strip_prefix(' ').unwrap_or(rest);
+                    let text = format!("{}{rest}", &d.text[..at]);
+                    self.reset(text, at);
+                    self.complete(&mut out);
+                }
+                out.push(Output::Redraw);
+            }
             Input::Files { pane, paths } => {
                 if self.files.as_ref().is_some_and(|f| f.0 == pane) {
                     self.files = Some((pane, paths));
@@ -375,7 +487,9 @@ impl Compose {
         let Some(d) = self.drafts.get_mut(pane) else {
             return;
         };
-        let Some(text) = d.sending.take() else { return };
+        let Some((typed, text)) = d.sending.take() else {
+            return;
+        };
         match result {
             // 人已经走开了也记着：回来时看得到为什么没发。
             Err(why) => d.status = (why, true),
@@ -386,8 +500,9 @@ impl Compose {
                 d.sent.truncate(MAX_HISTORY);
                 d.browsing = None;
                 // 发送途中又改了字：改过的留着，框也不关。
-                if d.text == text {
+                if d.text == typed {
                     (d.text, d.caret) = (String::new(), 0);
+                    d.attached.clear();
                     if here {
                         return self.close(out);
                     }
@@ -410,6 +525,11 @@ impl Compose {
             picks: self.picks.clone(),
             current: self.current,
             arrows: !self.picks.is_empty() || (idle && has_history),
+            attached: d
+                .into_iter()
+                .flat_map(|d| d.attached())
+                .map(|a| format!("{} {}", a.token, a.label))
+                .collect(),
             status: d.map(|d| d.status.clone()).unwrap_or_default(),
         })
     }
@@ -427,6 +547,7 @@ mod tests {
 
     fn typed(c: &mut Compose, text: &str) -> Vec<Output> {
         c.handle(Input::Typed {
+            rev: c.rev,
             text: text.into(),
             caret: text.encode_utf16().count(),
         })
@@ -624,6 +745,7 @@ mod tests {
         assert_eq!(start(&c), "看 @src/model.rs ");
         // 在中间插，后面的字留着；有空格的加引号；光标在插进去的后面。
         c.handle(Input::Typed {
+            rev: c.rev,
             text: "see @my 好的".into(),
             caret: 7,
         });
@@ -649,5 +771,120 @@ mod tests {
         assert_eq!(matches(&paths, "Module_499").len(), MAX_PICKS);
         eprintln!("50k files: {:?}", at.elapsed());
         assert!(at.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// 外壳贴进一张图：先登记，占位随后作为打字报上来。
+    fn paste(c: &mut Compose, token: &str) {
+        c.handle(Input::Attach {
+            files: vec![(token.into(), "截图.png".into())],
+            refused: None,
+        });
+        let text = format!("{} {token} ", c.draft().unwrap().text);
+        typed(c, &text);
+    }
+
+    fn uploaded(c: &mut Compose, token: &str, result: Result<(&str, &str), &str>) {
+        let out = c.handle(Input::Attached {
+            token: token.into(),
+            result: result
+                .map(|(a, b)| (a.into(), b.into()))
+                .map_err(|e| e.into()),
+        });
+        assert_eq!(out, [Output::Redraw]);
+    }
+
+    #[test]
+    fn an_image_is_sent_as_its_path() {
+        let mut c = open("a");
+        typed(&mut c, "看");
+        paste(&mut c, "[图片 1]");
+        let rev = c.view().unwrap().rev;
+        assert_eq!(c.view().unwrap().attached, ["[图片 1] 截图.png（正在传）"]);
+        // 没传完不发，也不丢字。
+        let out = c.handle(Input::Send);
+        assert!(!out.iter().any(|o| matches!(o, Output::Send { .. })));
+        assert!(c.view().unwrap().status.1);
+        uploaded(
+            &mut c,
+            "[图片 1]",
+            Ok(("\"/d a/1.png\"", "截图.png（1.2 MB）")),
+        );
+        // 传完了：那句话收起，框不重建。
+        let v = c.view().unwrap();
+        assert_eq!((v.rev, v.attached.len()), (rev, 1));
+        assert!(v.attached[0].contains("1.2 MB"));
+        assert_eq!(v.status.0, "");
+        typed(&mut c, "看 [图片 1] 里的按钮");
+        let out = c.handle(Input::Send);
+        let want = Output::Send {
+            pane: "a".into(),
+            text: "看 \"/d a/1.png\" 里的按钮".into(),
+        };
+        assert!(out.contains(&want), "{out:?}");
+        assert!(sent(&mut c, "a", Ok(())).contains(&Output::Closed));
+        c.handle(Input::Open("a".into()));
+        assert_eq!(
+            (start(&c).as_str(), c.view().unwrap().attached.len()),
+            ("", 0)
+        );
+        // 历史里是真正发的那一句。
+        c.handle(Input::Up);
+        assert_eq!(start(&c), "看 \"/d a/1.png\" 里的按钮");
+    }
+
+    #[test]
+    fn a_failed_image_blocks_sending_until_it_is_removed() {
+        let mut c = open("a");
+        typed(&mut c, "看");
+        paste(&mut c, "[图片 1]");
+        paste(&mut c, "[图片 2]");
+        c.handle(Input::Open("b".into()));
+        uploaded(&mut c, "[图片 1]", Err("太大"));
+        uploaded(&mut c, "[图片 2]", Ok(("/2.png", "b.png")));
+        assert!(c.view().unwrap().attached.is_empty());
+        c.handle(Input::Open("a".into()));
+        assert!(c.view().unwrap().attached[0].contains("没附上：太大"));
+        c.handle(Input::Send);
+        assert!(c.view().unwrap().status.0.contains("先去掉"));
+        c.handle(Input::Detach(0));
+        let v = c.view().unwrap();
+        assert_eq!((v.text.as_str(), v.attached.len()), ("看  [图片 2] ", 1));
+        // 自己把占位删了，就是不要了。
+        assert!(typed(&mut c, "看").contains(&Output::Redraw));
+        assert!(c.view().unwrap().attached.is_empty());
+        assert!(
+            c.handle(Input::Send)
+                .iter()
+                .any(|o| matches!(o, Output::Send { .. }))
+        );
+    }
+
+    #[test]
+    fn a_refusal_outlives_the_placeholder_it_came_with() {
+        let mut c = open("a");
+        c.handle(Input::Attach {
+            files: vec![("[图片 1]".into(), "a.png".into())],
+            refused: Some("远端读不到".into()),
+        });
+        typed(&mut c, "[图片 1] ");
+        assert_eq!(c.view().unwrap().status, ("远端读不到".into(), true));
+        typed(&mut c, "[图片 1] 看");
+        assert_eq!(c.view().unwrap().status.0, "");
+    }
+
+    #[test]
+    fn a_replaced_box_cannot_overwrite_the_draft() {
+        let mut c = open("a");
+        typed(&mut c, "旧的");
+        let old = c.view().unwrap().rev;
+        c.remount();
+        typed(&mut c, "新的");
+        c.handle(Input::Typed {
+            rev: old,
+            text: "旧的 x".into(),
+            caret: 0,
+        });
+        c.remount();
+        assert_eq!(start(&c), "新的");
     }
 }

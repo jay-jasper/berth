@@ -238,7 +238,7 @@ pub fn input_of(s: &Submit, popup: Option<&Popup>) -> Option<Input> {
     }
 }
 
-fn error_text(e: &ClientError) -> String {
+pub fn error_text(e: &ClientError) -> String {
     match e {
         ClientError::Rejected { message, .. } => message.clone(),
         ClientError::Timeout => "daemon 没有回应".into(),

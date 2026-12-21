@@ -303,6 +303,24 @@ fn v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.PutFile",
+            Frame::Request(Request {
+                req_id: 7,
+                req: Some(request::Req::PutFile(PutFileRequest {
+                    data: b"GIF89a".to_vec(),
+                })),
+            }),
+        ),
+        (
+            "Response.PutFile",
+            Frame::Response(Response {
+                req_id: 7,
+                resp: Some(response::Resp::PutFile(PutFileReply {
+                    path: s("/data/attached/img-1.gif"),
+                })),
+            }),
+        ),
+        (
             "Response.Prompt",
             Frame::Response(Response {
                 req_id: 5,

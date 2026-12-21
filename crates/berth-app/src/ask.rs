@@ -1,7 +1,7 @@
 //! 画布要用户确认的几件事（S5a 规格 6.5–6.7），都用侧栏的表单弹层：多行粘贴、程序写剪贴板、打开不寻常的链接。
 
 use crate::sidebar;
-use berth_shell::form::{Button, CANCEL, CARET, Form, Item, Submit};
+use berth_shell::form::{Button, CANCEL, CARET, Form, Item, Submit, hidden};
 
 /// 一个窗口同时只有一件在等确认。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,7 +261,7 @@ pub const FIND_DOWN: &str = "find.down";
 pub const FIND_TYPE: &str = "find.type";
 
 /// Compose 框（S5d）。`name`：pane 叫什么。
-pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View) -> Form {
+pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View, local: bool) -> Form {
     let mac = cfg!(target_os = "macos");
     let mut items: Vec<Item> = Vec::new();
     for (i, path) in v.picks.iter().enumerate() {
@@ -275,7 +275,15 @@ pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View) ->
         key: format!("text-{}", v.rev),
         initial: v.text,
         caret: v.caret,
+        paths: local,
     });
+    for (i, label) in v.attached.iter().enumerate() {
+        items.push(Item::Pick {
+            label: format!("已附上 {}　× 去掉", sidebar::clean(label)),
+            action: format!("{COMPOSE_DETACH}{i}"),
+            current: false,
+        });
+    }
     let key = |stroke: &str, action: &str| (stroke.to_string(), action.to_string());
     let mut keys = vec![key("mod+enter", COMPOSE_SEND), key("escape", CANCEL)];
     if v.arrows {
@@ -286,8 +294,8 @@ pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View) ->
     }
     let (status, bad) = v.status;
     let hint = match mac {
-        true => "Cmd+回车 发送，回车换行；@ 引用文件；空着时按 ↑ 找回发过的",
-        false => "Ctrl+回车 发送，回车换行；@ 引用文件；空着时按 ↑ 找回发过的",
+        true => "Cmd+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的",
+        false => "Ctrl+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的",
     };
     Form {
         id: format!("compose-{pane}"),
@@ -319,16 +327,21 @@ pub fn compose_input(s: &Submit) -> Option<berth_ui_model::compose::Input> {
         COMPOSE_ACCEPT => Input::Accept,
         COMPOSE_CLOSE => Input::Close,
         CANCEL => Input::Escape,
-        COMPOSE_TYPE => Input::Typed {
-            text: s
-                .values
-                .iter()
-                .find(|v| v.0.starts_with("text-"))?
-                .1
-                .clone(),
-            caret: s.text(CARET).parse().unwrap_or(usize::MAX),
+        COMPOSE_TYPE => {
+            let area = s.values.iter();
+            let (rev, text) = area
+                .filter_map(|(k, v)| Some((k.strip_prefix("text-")?, v)))
+                .next()?;
+            Input::Typed {
+                rev: rev.parse().ok()?,
+                text: text.clone(),
+                caret: s.text(CARET).parse().unwrap_or(usize::MAX),
+            }
+        }
+        other => match other.strip_prefix(COMPOSE_DETACH) {
+            Some(n) => Input::Detach(n.parse().ok()?),
+            None => Input::Pick(other.strip_prefix(COMPOSE_PICK)?.parse().ok()?),
         },
-        other => Input::Pick(other.strip_prefix(COMPOSE_PICK)?.parse().ok()?),
     })
 }
 
@@ -339,14 +352,7 @@ const COMPOSE_ACCEPT: &str = "compose.accept";
 const COMPOSE_CLOSE: &str = "compose.close";
 const COMPOSE_TYPE: &str = "compose.type";
 const COMPOSE_PICK: &str = "compose.pick.";
-
-/// 看不见、或者会打乱显示顺序的字符：控制字符、零宽字符、双向文字的控制符。
-fn hidden(c: char) -> bool {
-    (c.is_control() && c != '\t')
-        || matches!(c, '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
-            | '\u{E0000}'..='\u{E007F}')
-}
+const COMPOSE_DETACH: &str = "compose.detach.";
 
 /// 前几行。看不见的字符显示成「·」。
 fn preview(text: &str) -> Vec<Item> {
@@ -416,7 +422,7 @@ mod tests {
         use berth_ui_model::compose::{Compose, Input};
         let mut c = Compose::new();
         c.handle(Input::Open("p1".into()));
-        let shown = |c: &Compose| compose_form("p1", "claude", c.view().unwrap());
+        let shown = |c: &Compose| compose_form("p1", "claude", c.view().unwrap(), true);
         let f = shown(&c);
         let has = |f: &Form, stroke: &str| f.keys.iter().any(|k| k.0 == stroke);
         assert!(has(&f, "mod+enter") && has(&f, "escape"));

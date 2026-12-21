@@ -663,7 +663,10 @@ pub struct Capture {
 pub struct Request {
     #[prost(uint64, tag = "1")]
     pub req_id: u64,
-    #[prost(oneof = "request::Req", tags = "10, 11, 12, 13, 14, 15, 16, 17, 18")]
+    #[prost(
+        oneof = "request::Req",
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
+    )]
     pub req: Option<request::Req>,
 }
 
@@ -696,6 +699,9 @@ pub mod request {
         /// 打开一个链接（`berth open`，S6d）。
         #[prost(message, tag = "18")]
         Open(super::OpenRequest),
+        /// 存下一张图片（Compose 框里贴的、拖的）；只收窗口发的。
+        #[prost(message, tag = "19")]
+        PutFile(super::PutFileRequest),
     }
 }
 
@@ -705,7 +711,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -733,6 +739,8 @@ pub mod response {
         Explain(super::ExplainReply),
         #[prost(message, tag = "19")]
         Open(super::OpenReply),
+        #[prost(message, tag = "20")]
+        PutFile(super::PutFileReply),
     }
 }
 
@@ -766,6 +774,20 @@ pub struct FilesReply {
     /// 太多，只给了一部分。
     #[prost(bool, tag = "2")]
     pub truncated: bool,
+}
+
+/// 图片的内容（见 `image::check`）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PutFileRequest {
+    #[prost(bytes = "vec", tag = "1")]
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PutFileReply {
+    /// daemon 那台机器上的绝对路径。
+    #[prost(string, tag = "1")]
+    pub path: String,
 }
 
 /// `berth open <url>`（S6d）：交给窗口按链接的规矩打开。

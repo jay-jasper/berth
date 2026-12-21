@@ -1486,6 +1486,8 @@ impl Daemon {
                 }
             }
             ToDaemon::GitMaintain => {
+                let data = self.paths.data_dir.clone();
+                std::thread::spawn(move || crate::attached::purge(&data, SystemTime::now()));
                 let alive: Vec<String> = self.panes.keys().cloned().collect();
                 self.git_job(crate::gitwork::GitJob::Maintain {
                     alive,
@@ -3138,6 +3140,12 @@ impl Daemon {
                 }
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
+            Some(request::Req::PutFile(f)) => {
+                if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
+                    return self.put_file(conn, req.req_id, f.data);
+                }
+                self.reject(req.req_id, Reason::Unsupported, "只有窗口能附图片")
+            }
             Some(request::Req::Open(o)) => self.on_open(o),
             Some(request::Req::Explain(e)) => match self.find(&e.pane) {
                 Ok(id) => response::Resp::Explain(self.explain(id)),
@@ -3411,6 +3419,24 @@ impl Daemon {
                         resp: Some(resp),
                     }),
                 );
+            });
+            let _ = tx.send(ToDaemon::Continue(cont));
+        });
+    }
+
+    fn put_file(&self, conn: u64, req_id: u64, data: Vec<u8>) {
+        let (tx, dir) = (self.tx.clone(), self.paths.data_dir.clone());
+        std::thread::spawn(move || {
+            let saved = crate::attached::put(&dir, &data);
+            let cont: Cont = Box::new(move |d: &mut Daemon| {
+                let resp = match saved {
+                    Ok(path) => response::Resp::PutFile(term_proto::msg::PutFileReply {
+                        path: path.to_string_lossy().into_owned(),
+                    }),
+                    Err(why) => d.reject(req_id, Reason::Invalid, why),
+                };
+                let resp = Some(resp);
+                d.send(conn, Frame::Response(Response { req_id, resp }));
             });
             let _ = tx.send(ToDaemon::Continue(cont));
         });

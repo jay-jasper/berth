@@ -243,6 +243,7 @@ Request 15 len
 Request 16 len
 Request 17 len
 Request 18 len
+Request 19 len
 Request.10 1 len
 Request.10 2 varint
 Request.11 1 len
@@ -336,6 +337,7 @@ Request.16 1 len
 Request.17 1 len
 Request.18 1 len
 Request.18 2 len
+Request.19 1 len
 Response 1 varint
 Response 10 len
 Response 11 len
@@ -347,6 +349,7 @@ Response 16 len
 Response 17 len
 Response 18 len
 Response 19 len
+Response 20 len
 Response.11 1 varint
 Response.11 2 varint
 Response.11 3 len
@@ -480,6 +483,7 @@ Response.18.8 1 len
 Response.18.8 2 len
 Response.18.8 3 varint
 Response.19 1 varint
+Response.20 1 len
 ScreenDelta 1 len
 ScreenDelta 10 len
 ScreenDelta 11 len

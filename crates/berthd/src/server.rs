@@ -82,6 +82,10 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     };
     let listener = options.create_tokio()?;
     let (tx, rx) = unbounded_channel();
+    {
+        let data = paths.data_dir.clone();
+        std::thread::spawn(move || crate::attached::purge(&data, std::time::SystemTime::now()));
+    }
     // git 工作线程（S3a）与它的定期维护。
     let git = crate::gitwork::spawn(paths.data_dir.clone(), tx.clone());
     {

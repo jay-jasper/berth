@@ -20,7 +20,7 @@ use nsh_base::{h_resizable, resizable_panel, v_resizable};
 use nsh_core::element::desktop::window;
 use nsh_core::prelude::*;
 
-use crate::form::{CANCEL, CARET, Form, Item as FormItem, Submit};
+use crate::form::{CANCEL, CARET, Dropped, Form, Item as FormItem, Submit};
 use crate::host::{CanvasHost, ShellHost};
 use crate::keys::{KeyRoute, ShortcutId, ShortcutStyle, ShortcutTable, route_key};
 use crate::layout::{Axis, Layout, LayoutTree};
@@ -430,6 +430,11 @@ pub enum SidebarAction {
     Skip(String),
     /// 表单弹层的按钮（或回车、Esc）。
     Form(Submit),
+    /// 图片贴进、拖进了多行输入框：(已经插在光标处的占位, 图片)。`refused`：有不收的，为什么。
+    Attach {
+        files: Vec<(String, Dropped)>,
+        refused: Option<String>,
+    },
 }
 
 /// 打开着的新建弹层：窗口 → 输入框当前的文字。
@@ -557,6 +562,81 @@ fn form_submit(handle: u32, action: &str) {
             values: form.values(&edited),
         }),
     );
+}
+
+/// 正在用输入法拼字的窗口，与这期间贴进来、等拼完再插的字。
+static COMPOSING: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
+
+/// 在光标处插入。拼字时平台不让插（而且不说）：先记着，拼完再插。
+fn insert(handle: u32, field: nsh_core::element::ElementRef, text: String) {
+    if let Some(held) = COMPOSING.lock().expect("composing lock").get_mut(&handle) {
+        return held.push_str(&text);
+    }
+    field.insert_text(text);
+}
+
+/// 贴进、拖进多行框 `field`（`key`）的文件：图片当场在光标处放一个占位，内容交给应用层去存，发送时再换成路径——
+/// 之后不用再动输入框，不打断输入法，也不抢焦点。别的文件直接写路径。
+fn attach(
+    handle: u32,
+    field: nsh_core::element::ElementRef,
+    key: &str,
+    paths: bool,
+    uris: &[String],
+    images: Vec<(String, Vec<u8>)>,
+) -> bool {
+    /// 占位的编号：整个程序里不重复。
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    /// 一次最多几个。
+    const MAX_FILES: usize = 20;
+    let path = |u: &String| nsh_core::access::file_url_path(u).map(Dropped::Path);
+    let mut all: Vec<Dropped> = uris.iter().filter_map(path).collect();
+    // 有的平台两样都给：是同一批文件。
+    if all.is_empty() {
+        let data = |(name, data)| Dropped::Data(name, data);
+        all = images.into_iter().map(data).collect();
+    }
+    if all.is_empty() {
+        return false;
+    }
+    let mut refused = (all.len() > MAX_FILES).then(|| format!("一次最多附 {MAX_FILES} 个"));
+    let (mut words, mut files) = (Vec::new(), Vec::new());
+    for f in all.into_iter().take(MAX_FILES) {
+        let word = match &f {
+            f if f.looks_like_image() => {
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(format!("[图片 {n}]"))
+            }
+            Dropped::Path(p) if paths => {
+                crate::form::path_text(p).ok_or("文件名里有特殊字符，没法写进提示里")
+            }
+            _ => Err("远端读不到本机的文件（图片除外）：先用 berth cp 拷过去"),
+        };
+        match word {
+            Ok(word) => {
+                if f.looks_like_image() {
+                    files.push((word.clone(), f));
+                }
+                words.push(word);
+            }
+            Err(why) => refused = refused.or(Some(why.into())),
+        }
+    }
+    // 先登记，占位随后作为打字报上去。
+    sidebar_action(handle, SidebarAction::Attach { files, refused });
+    if !words.is_empty() {
+        let glued = {
+            let texts = FORM_TEXTS.lock().expect("form lock");
+            let now = texts.get(&handle);
+            let text = now.and_then(|m| m.get(key)).map_or("", |t| t);
+            let caret = now.and_then(|m| m.get(CARET)?.parse().ok()).unwrap_or(0);
+            let before = text.encode_utf16().take(caret).last();
+            before.is_some_and(|c| !char::from_u32(c.into()).is_some_and(char::is_whitespace))
+        };
+        let space = if glued { " " } else { "" };
+        insert(handle, field, format!("{space}{} ", words.join(" ")));
+    }
+    true
 }
 
 /// `FORM_PICKS` 里的保留名：现在哪个多行框有焦点（空 = 没有）。
@@ -1106,6 +1186,20 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         true => panel.right(px(12.0)).bottom(px(12.0)),
         false => panel.top(px(40.0)).w(px(460.0)),
     };
+    // 有多行输入框的才收文件；拖到弹层的哪里都行。
+    let area_ref = nsh_core::element::element_ref();
+    let area = form.items.iter().find_map(|i| match i {
+        FormItem::Area { key, paths, .. } => Some((key.clone(), *paths)),
+        _ => None,
+    });
+    let panel = match area {
+        Some((key, paths)) => panel.on_file_drop(move |e: &nsh_core::element::FileDropEvent| {
+            let data = |f: &nsh_core::picker::PickedFile| (f.name.clone(), f.data.to_vec());
+            let images = e.files.iter().map(data).collect();
+            attach(handle, area_ref, &key, paths, &e.uris, images);
+        }),
+        None => panel,
+    };
     let mut col = panel.child(text(form.title.clone()));
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
@@ -1131,175 +1225,204 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         first
     };
     for item in form.items {
-        col =
-            match item {
-                FormItem::Text(s) => col.child(text(s)),
-                FormItem::Muted(s) => col.child(text(s).text_color(rgb(GRAY))),
-                FormItem::Danger(s) => col.child(text(s).text_color(rgb(0xe03131))),
-                FormItem::Input {
-                    key,
-                    label,
-                    initial,
-                } => {
-                    let stored = FORM_TEXTS
-                        .lock()
-                        .expect("form lock")
-                        .get(&handle)
-                        .and_then(|m| m.get(&key).cloned());
-                    let (k1, submit) = (key.clone(), submit.clone());
-                    let (submit_shift, change) = (submit_shift.clone(), change.clone());
-                    // 提交的事件不带修饰键：记着 Shift 是不是按着。
-                    let shift = std::rc::Rc::new(std::cell::Cell::new(false));
-                    let (down, up) = (shift.clone(), shift.clone());
-                    let keep = !change.is_empty();
-                    // Esc：macOS 上正在编辑的框只报 `key_press`，别处两种都可能报。只算一次。
-                    let gone = std::rc::Rc::new(std::cell::Cell::new(false));
-                    let cancel = move || {
-                        if !gone.replace(true) {
-                            form_submit(handle, CANCEL);
+        col = match item {
+            FormItem::Text(s) => col.child(text(s)),
+            FormItem::Muted(s) => col.child(text(s).text_color(rgb(GRAY))),
+            FormItem::Danger(s) => col.child(text(s).text_color(rgb(0xe03131))),
+            FormItem::Input {
+                key,
+                label,
+                initial,
+            } => {
+                let stored = FORM_TEXTS
+                    .lock()
+                    .expect("form lock")
+                    .get(&handle)
+                    .and_then(|m| m.get(&key).cloned());
+                let (k1, submit) = (key.clone(), submit.clone());
+                let (submit_shift, change) = (submit_shift.clone(), change.clone());
+                // 提交的事件不带修饰键：记着 Shift 是不是按着。
+                let shift = std::rc::Rc::new(std::cell::Cell::new(false));
+                let (down, up) = (shift.clone(), shift.clone());
+                let keep = !change.is_empty();
+                // Esc：macOS 上正在编辑的框只报 `key_press`，别处两种都可能报。只算一次。
+                let gone = std::rc::Rc::new(std::cell::Cell::new(false));
+                let cancel = move || {
+                    if !gone.replace(true) {
+                        form_submit(handle, CANCEL);
+                    }
+                };
+                let pressed = cancel.clone();
+                let field = nsh_core::element::input()
+                    .default_value(stored.unwrap_or(initial))
+                    // 分支名、要找的文字：别把引号、连字符换成花样的。
+                    .auto_correct(false)
+                    .auto_focus(std::mem::take(&mut first_input))
+                    .on_change(move |t: &str| {
+                        FORM_TEXTS
+                            .lock()
+                            .expect("form lock")
+                            .entry(handle)
+                            .or_default()
+                            .insert(k1.clone(), t.to_owned());
+                        if !change.is_empty() {
+                            form_submit(handle, &change);
                         }
-                    };
-                    let pressed = cancel.clone();
-                    let field = nsh_core::element::input()
-                        .default_value(stored.unwrap_or(initial))
-                        // 分支名、要找的文字：别把引号、连字符换成花样的。
-                        .auto_correct(false)
-                        .auto_focus(std::mem::take(&mut first_input))
-                        .on_change(move |t: &str| {
-                            FORM_TEXTS
-                                .lock()
-                                .expect("form lock")
-                                .entry(handle)
-                                .or_default()
-                                .insert(k1.clone(), t.to_owned());
-                            if !change.is_empty() {
-                                form_submit(handle, &change);
-                            }
-                        })
-                        // 回车之后焦点留在框里：查找要一直按下去。
-                        .submit_behavior(match keep {
-                            true => nsh_core::element::SubmitBehavior::Submit,
-                            false => nsh_core::element::SubmitBehavior::BlurAndSubmit,
-                        })
-                        .on_submit(move |_: &str| {
-                            let action = match shift_held(shift.get()) && !submit_shift.is_empty() {
-                                true => &submit_shift,
-                                false => &submit,
-                            };
-                            if !action.is_empty() {
-                                form_submit(handle, action);
-                            }
-                        })
-                        .on_key_press(move |key: &str| {
-                            if key == "Escape" {
-                                pressed();
-                            }
-                        })
-                        .on_key_up(move |e: &nsh_core::keyboard::KeyEvent| {
-                            up.set(e.modifiers.shift);
-                        })
-                        .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
-                            down.set(e.modifiers.shift);
-                            if e.key.as_ref() == "Escape" {
-                                cancel();
-                            }
-                        });
-                    col.child(text(label).text_color(rgb(GRAY))).child(field)
+                    })
+                    // 回车之后焦点留在框里：查找要一直按下去。
+                    .submit_behavior(match keep {
+                        true => nsh_core::element::SubmitBehavior::Submit,
+                        false => nsh_core::element::SubmitBehavior::BlurAndSubmit,
+                    })
+                    .on_submit(move |_: &str| {
+                        let action = match shift_held(shift.get()) && !submit_shift.is_empty() {
+                            true => &submit_shift,
+                            false => &submit,
+                        };
+                        if !action.is_empty() {
+                            form_submit(handle, action);
+                        }
+                    })
+                    .on_key_press(move |key: &str| {
+                        if key == "Escape" {
+                            pressed();
+                        }
+                    })
+                    .on_key_up(move |e: &nsh_core::keyboard::KeyEvent| {
+                        up.set(e.modifiers.shift);
+                    })
+                    .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+                        down.set(e.modifiers.shift);
+                        if e.key.as_ref() == "Escape" {
+                            cancel();
+                        }
+                    });
+                col.child(text(label).text_color(rgb(GRAY))).child(field)
+            }
+            FormItem::Area {
+                key,
+                initial,
+                caret,
+                paths,
+            } => {
+                // 每换一个新框都要焦点（翻了历史、插了路径、切了 pane）。
+                let seen = format!("{}/{key}", form.id);
+                let first = {
+                    let mut focused = FORM_FOCUSED.lock().expect("form lock");
+                    focused.insert(handle, seen.clone()) != Some(seen)
+                };
+                let note = move |key: String, value: String| {
+                    let mut texts = FORM_TEXTS.lock().expect("form lock");
+                    texts.entry(handle).or_default().insert(key, value);
+                };
+                let (on_text, on_caret) = (change.clone(), change.clone());
+                let at = u32::try_from(caret).unwrap_or(u32::MAX);
+                if first {
+                    note(CARET.into(), caret.to_string());
+                    note(key.clone(), initial.clone());
+                    COMPOSING.lock().expect("composing lock").remove(&handle);
                 }
-                FormItem::Area {
-                    key,
-                    initial,
-                    caret,
-                } => {
-                    // 每换一个新框都要焦点（翻了历史、插了路径、切了 pane）。
-                    let seen = format!("{}/{key}", form.id);
-                    let first = {
-                        let mut focused = FORM_FOCUSED.lock().expect("form lock");
-                        focused.insert(handle, seen.clone()) != Some(seen)
-                    };
-                    let note = move |key: String, value: String| {
-                        let mut texts = FORM_TEXTS.lock().expect("form lock");
-                        texts.entry(handle).or_default().insert(key, value);
-                    };
-                    let (on_text, on_caret) = (change.clone(), change.clone());
-                    let at = u32::try_from(caret).unwrap_or(u32::MAX);
-                    if first {
-                        note(CARET.into(), caret.to_string());
-                    }
-                    let stored = FORM_TEXTS
-                        .lock()
-                        .expect("form lock")
-                        .get(&handle)
-                        .and_then(|m| m.get(&key).cloned());
-                    let k = key.clone();
-                    let (gained, lost) = (key.clone(), key.clone());
-                    let field = nsh_core::element::input()
-                        .on_focus(move |_: &()| form_pick(handle, FOCUS, gained.clone()))
-                        // 换框时新的可能先得到焦点：只收回自己的。
-                        .on_blur(move |_: &()| {
-                            let now = FORM_PICKS.lock().expect("form lock").get(&handle).cloned();
-                            if now.is_some_and(|p| p.get(FOCUS) == Some(&lost)) {
-                                form_pick(handle, FOCUS, String::new());
-                            }
-                        })
-                        .key(key)
-                        .multiline(true)
-                        .submit_behavior(nsh_core::element::SubmitBehavior::Newline)
-                        .auto_correct(false)
-                        .default_value(stored.unwrap_or(initial))
-                        .selected_range((at, at))
-                        .auto_focus(first)
-                        .h(px(140.0))
-                        .on_change(move |t: &str| {
-                            note(k.clone(), t.to_owned());
-                            form_submit(handle, &on_text);
-                        })
-                        .on_selection_change(move |s: &nsh_core::element::Selection| {
-                            note(CARET.into(), s.end.to_string());
-                            form_submit(handle, &on_caret);
-                        });
-                    col.child(field)
+                let stored = FORM_TEXTS
+                    .lock()
+                    .expect("form lock")
+                    .get(&handle)
+                    .and_then(|m| m.get(&key).cloned());
+                let k = key.clone();
+                let (gained, lost, pasted) = (key.clone(), key.clone(), key.clone());
+                let field = nsh_core::element::input()
+                    .on_focus(move |_: &()| form_pick(handle, FOCUS, gained.clone()))
+                    // 换框时新的可能先得到焦点：只收回自己的。
+                    .on_blur(move |_: &()| {
+                        let now = FORM_PICKS.lock().expect("form lock").get(&handle).cloned();
+                        if now.is_some_and(|p| p.get(FOCUS) == Some(&lost)) {
+                            form_pick(handle, FOCUS, String::new());
+                        }
+                    })
+                    .key(key)
+                    .multiline(true)
+                    .submit_behavior(nsh_core::element::SubmitBehavior::Newline)
+                    .auto_correct(false)
+                    .default_value(stored.unwrap_or(initial))
+                    .selected_range((at, at))
+                    .auto_focus(first)
+                    .h(px(140.0))
+                    .element_ref(&area_ref)
+                    .on_composition_change(move |c: &nsh_core::element::Composition| {
+                        let mut all = COMPOSING.lock().expect("composing lock");
+                        if c.composing {
+                            all.entry(handle).or_default();
+                        } else if let Some(held) = all.remove(&handle).filter(|h| !h.is_empty()) {
+                            area_ref.insert_text(held);
+                        }
+                    })
+                    // 由我们插：平台自己插什么因剪贴板而异（只有文件时会插整个路径）。
+                    .paste_behavior(nsh_core::PasteBehavior::Report)
+                    .on_paste(move |e: &nsh_core::PasteEvent| {
+                        // 带着文字的（从表格、文档里复制的）只是贴文字，附带的图不要；
+                        // 网页里复制的图带的是它的地址，要图。
+                        let words = e.text.trim();
+                        let address = words.contains("://") && !words.contains(char::is_whitespace);
+                        let images = match words.is_empty() || address {
+                            true => e.files.iter(),
+                            false => [].iter(),
+                        };
+                        let images = images.map(|f| (f.name.clone(), f.data.clone())).collect();
+                        if !attach(handle, area_ref, &pasted, paths, &e.uris, images) {
+                            insert(handle, area_ref, e.text.clone());
+                        }
+                    })
+                    .on_change(move |t: &str| {
+                        note(k.clone(), t.to_owned());
+                        form_submit(handle, &on_text);
+                    })
+                    .on_selection_change(move |s: &nsh_core::element::Selection| {
+                        note(CARET.into(), s.end.to_string());
+                        form_submit(handle, &on_caret);
+                    });
+                col.child(field)
+            }
+            FormItem::Pick {
+                label,
+                action,
+                current,
+            } => {
+                let mut row = view().child(text(format!(" {label} ")));
+                if current {
+                    row = row.bg(rgb(0xcfd8e6));
                 }
-                FormItem::Pick {
-                    label,
-                    action,
-                    current,
-                } => {
-                    let mut row = view().child(text(format!(" {label} ")));
-                    if current {
-                        row = row.bg(rgb(0xcfd8e6));
-                    }
-                    col.child(row.on_press(move |_: &()| form_submit(handle, &action)))
-                }
-                FormItem::Toggle { key, label, on } => {
-                    let on = picks.get(&key).map_or(on, |v| v == "1");
-                    let mark = if on { "[x]" } else { "[ ]" };
-                    col.child(view().child(text(format!("{mark} {label}"))).on_press(
-                        move |_: &()| {
+                col.child(row.on_press(move |_: &()| form_submit(handle, &action)))
+            }
+            FormItem::Toggle { key, label, on } => {
+                let on = picks.get(&key).map_or(on, |v| v == "1");
+                let mark = if on { "[x]" } else { "[ ]" };
+                col.child(
+                    view()
+                        .child(text(format!("{mark} {label}")))
+                        .on_press(move |_: &()| {
                             form_pick(handle, &key, if on { "0" } else { "1" }.to_string());
-                        },
-                    ))
-                }
-                FormItem::Choice {
-                    key,
-                    options,
-                    selected,
-                } => {
-                    let current = picks.get(&key).cloned().unwrap_or(selected);
-                    let mut row = view().flex_row();
-                    for (value, label) in options {
-                        let key = key.clone();
-                        let mut b = view().child(text(format!(" {label} ")));
-                        if value == current {
-                            b = b.bg(rgb(0xcfd8e6));
-                        }
-                        row = row.child(b.on_press(move |_: &()| {
-                            form_pick(handle, &key, value.clone());
-                        }));
+                        }),
+                )
+            }
+            FormItem::Choice {
+                key,
+                options,
+                selected,
+            } => {
+                let current = picks.get(&key).cloned().unwrap_or(selected);
+                let mut row = view().flex_row();
+                for (value, label) in options {
+                    let key = key.clone();
+                    let mut b = view().child(text(format!(" {label} ")));
+                    if value == current {
+                        b = b.bg(rgb(0xcfd8e6));
                     }
-                    col.child(row)
+                    row = row.child(b.on_press(move |_: &()| {
+                        form_pick(handle, &key, value.clone());
+                    }));
                 }
-            };
+                col.child(row)
+            }
+        };
     }
     if let Some((status, is_error)) = form.status {
         col = col.child(text(status).text_color(rgb(if is_error { 0xe03131 } else { GRAY })));

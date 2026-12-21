@@ -3,6 +3,7 @@
 pub mod a11y;
 pub mod app;
 pub mod ask;
+pub mod attach;
 pub mod command;
 pub mod conn;
 pub mod fonts;

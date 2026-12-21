@@ -963,7 +963,10 @@ impl App {
                         c.remount();
                     }
                     let name = model.panes().iter().find(|p| p.id == pane)?.name.clone();
-                    Some((active, crate::ask::compose_form(&pane, &name, c.view()?)))
+                    Some((
+                        active,
+                        crate::ask::compose_form(&pane, &name, c.view()?, self.remote.is_none()),
+                    ))
                 });
             let (owner, form) = form.map_or((active, None), |(v, f)| (v, Some(f)));
             let id = form.as_ref().map_or(String::new(), |f| f.id.clone());
@@ -1495,6 +1498,7 @@ impl App {
                     self.focus_canvas(w);
                 }
             }
+            SidebarAction::Attach { files, refused } => self.attach(win, files, refused),
             SidebarAction::OpenItem(id) => {
                 self.apply(Event::OpenInboxItem { window: w, id });
                 self.focus_canvas(self.active(win));
@@ -1670,6 +1674,34 @@ impl App {
                 Output::Closed => self.focus_canvas(self.active(w)),
             }
         }
+    }
+
+    /// 图片贴进、拖进了 Compose 框：存到 daemon 那台机器上，发送时把占位换成那边的路径。
+    fn attach(
+        self: &Rc<App>,
+        win: WindowId,
+        files: Vec<(String, berth_shell::form::Dropped)>,
+        refused: Option<String>,
+    ) {
+        use berth_ui_model::compose::Input;
+        if !self.compose_shown(win) {
+            return;
+        }
+        let names = files.iter().map(|(t, f)| (t.clone(), f.name())).collect();
+        self.compose(
+            win,
+            Input::Attach {
+                files: names,
+                refused,
+            },
+        );
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            crate::attach::attach(&at, files, &|token, result| {
+                let done = Input::Attached { token, result };
+                post_ui(Box::new(move || with_app(|a| a.compose(win, done))));
+            })
+        });
     }
 
     /// `w` 这一栏的弹层是不是查找（见 `update_sidebar` 的先后）。

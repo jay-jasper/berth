@@ -22,6 +22,8 @@ pub enum Item {
         key: String,
         initial: String,
         caret: usize,
+        /// 不是图片的文件能不能直接插入路径（远端窗口不能：那边读不到）。
+        paths: bool,
     },
     /// 可以点的一行；`current`：现在选中的。
     Pick {
@@ -98,6 +100,60 @@ pub struct Form {
 /// `Item::Area` 的光标在哪（UTF-16）。
 pub const CARET: &str = "caret";
 
+/// 看不见、或者会打乱显示顺序的字符：控制字符、零宽字符、双向文字的控制符。
+pub fn hidden(c: char) -> bool {
+    (c.is_control() && c != '\t')
+        || matches!(c, '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}')
+}
+
+/// 路径写进提示里的样子：有空白、引号的加引号。带看不见的字符的不写：没有。
+pub fn path_text(path: &std::path::Path) -> Option<String> {
+    let p = path.to_str().filter(|p| !p.contains(hidden))?;
+    Some(match (p.contains(char::is_whitespace), p.contains('"')) {
+        (_, true) => format!("'{p}'"),
+        (true, _) => format!("\"{p}\""),
+        _ => p.to_string(),
+    })
+}
+
+/// 贴进、拖进多行输入框的一个文件。
+#[derive(Clone, PartialEq, Eq)]
+pub enum Dropped {
+    /// 本机的一个路径。
+    Path(std::path::PathBuf),
+    /// 只有内容（截图、从网页里拖出来的图）：名字、内容。
+    Data(String, Vec<u8>),
+}
+
+impl Dropped {
+    /// 看上去是不是图片：路径只看扩展名（不读盘），内容当图片送去再认。
+    pub fn looks_like_image(&self) -> bool {
+        let Dropped::Path(p) = self else { return true };
+        let ext = p.extension().unwrap_or_default().to_ascii_lowercase();
+        ["png", "jpg", "jpeg", "gif", "webp"]
+            .iter()
+            .any(|e| ext == *e)
+    }
+
+    pub fn name(&self) -> String {
+        match self {
+            Dropped::Data(name, _) => name.clone(),
+            Dropped::Path(p) => p.file_name().unwrap_or_default().to_string_lossy().into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Dropped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Dropped::Path(p) => f.debug_tuple("Path").field(p).finish(),
+            Dropped::Data(name, data) => write!(f, "Data({name:?}, {} bytes)", data.len()),
+        }
+    }
+}
+
 /// 取消（Esc、「取消」按钮）的动作名。
 pub const CANCEL: &str = "cancel";
 
@@ -138,6 +194,7 @@ impl Form {
                     key,
                     initial,
                     caret,
+                    ..
                 } => {
                     out.insert(key.clone(), initial.clone());
                     out.insert(CARET.into(), caret.to_string());
@@ -225,5 +282,16 @@ mod tests {
             .danger()
             .enabled(false);
         assert!(b.danger && !b.enabled);
+    }
+
+    #[test]
+    fn paths_are_written_so_an_agent_can_read_them() {
+        let text = |p: &str| path_text(std::path::Path::new(p));
+        assert_eq!(text("/a/b.txt").unwrap(), "/a/b.txt");
+        assert_eq!(text("/a b/c.txt").unwrap(), "\"/a b/c.txt\"");
+        assert_eq!(text("/a\"b c").unwrap(), "'/a\"b c'");
+        assert!(text("/a\nb").is_none() && text("/a\u{202e}b").is_none());
+        let image = |p: &str| Dropped::Path(p.into()).looks_like_image();
+        assert!(image("/x/a.PNG") && !image("/x/png") && !image("/x/a.txt"));
     }
 }

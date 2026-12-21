@@ -3,6 +3,7 @@
 
 pub mod frame;
 pub mod frame_msg;
+pub mod image;
 pub mod io;
 pub mod msg;
 pub mod samples;
