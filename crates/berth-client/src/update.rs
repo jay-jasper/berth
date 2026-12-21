@@ -72,6 +72,16 @@ pub fn daily(data_dir: &Path, now: u64) -> Option<String> {
     daily_with(data_dir, now, &latest)
 }
 
+/// 锁上，直到 `file` 关掉。别处正要起子进程时，锁会跟着文件描述符多留一瞬间：稍等一下。
+fn lock(file: &std::fs::File) -> bool {
+    (0..10).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        file.try_lock().is_ok()
+    })
+}
+
 fn daily_with(
     data_dir: &Path,
     now: u64,
@@ -79,30 +89,37 @@ fn daily_with(
 ) -> Option<String> {
     let mut options = std::fs::File::options();
     options.read(true).write(true).create(true).truncate(false);
-    let mut file = options.open(data_dir.join("update-check")).ok()?;
-    // 几个窗口程序一起开：只让一个去问，别的下次再看。
-    file.try_lock().ok()?;
-    let mut old = String::new();
-    (&file).take(200).read_to_string(&mut old).ok()?;
-    let mut write = |text: String| -> std::io::Result<()> {
-        file.set_len(0)?;
-        file.rewind()?;
-        file.write_all(text.as_bytes())
+    let file = options.open(data_dir.join("update-check")).ok()?;
+    // (查的时间, 那时最新的版本)
+    let read = || {
+        let mut text = String::new();
+        let _ = (&file).rewind();
+        let _ = (&file).take(200).read_to_string(&mut text);
+        let (at, version) = text.split_once(' ').unwrap_or(("", ""));
+        (at.parse().unwrap_or(0u64), version.trim().to_string())
     };
-    let (at, mut version) = old.split_once(' ').unwrap_or(("", ""));
-    let at: u64 = at.parse().unwrap_or(0);
-    let found;
+    let write = |version: &str| -> std::io::Result<()> {
+        file.set_len(0)?;
+        (&file).rewind()?;
+        (&file).write_all(format!("{now} {version}").as_bytes())
+    };
     // 时间在将来的（改过系统时间）不算数。
-    if at > now || now - at >= DAY {
-        // 先记下再查：记不下（盘满、没有权限）就不查，免得每小时都去问。
-        write(format!("{now} {version}")).ok()?;
-        if let Ok(v) = latest() {
-            found = v.unwrap_or_default();
-            version = &found;
-            let _ = write(format!("{now} {version}"));
+    let due = |at: u64| at > now || now - at >= DAY;
+    let (at, mut version) = read();
+    // 几个窗口程序一起开：只让一个去问，别的用记着的。拿到锁再看一眼：可能刚有人问过。
+    if due(at) && lock(&file) {
+        let (at, known) = read();
+        version = known;
+        if due(at) {
+            // 先记下再查：记不下（盘满、没有权限）就不查，免得每小时都去问。
+            write(&version).ok()?;
+            if let Ok(v) = latest() {
+                version = v.unwrap_or_default();
+                let _ = write(&version);
+            }
         }
     }
-    newer(version.trim())
+    newer(&version)
 }
 
 #[cfg(test)]

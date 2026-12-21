@@ -48,7 +48,8 @@ p=$(tmux split-window -d -c "$DIR_B" -P -F '#{pane_id}' 'cat')
 echo "CWD=$(tmux display-message -p -t "$p" '#{pane_current_path}')"; tmux kill-pane -t "$p"
 t2=$(tmux split-window -d -P -F '#{pane_id}' "trap '' TERM HUP; echo stubborn; while :; do sleep 1; done")
 until_screen "$t2" stubborn
-tmux respawn-pane -k -t "$t2" 'echo should-not-run; cat' & rp=$!
+# 它的错误信息会插进下面那一行中间：不要。
+tmux respawn-pane -k -t "$t2" 'echo should-not-run; cat' 2>/dev/null & rp=$!
 sleep 0.5
 tmux kill-pane -t "$t2"; echo "KILL2=$?"
 wait $rp; echo "RESPAWN_CLOSED=$?"

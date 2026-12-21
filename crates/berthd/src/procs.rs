@@ -503,6 +503,7 @@ pub struct Family {
 }
 
 /// 一次读出来的一个进程。
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct Raw {
     proc: Proc,
     mine: bool,
