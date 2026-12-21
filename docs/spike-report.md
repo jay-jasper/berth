@@ -297,7 +297,7 @@ S4a 计划 1–4 的自动化部分见各计划的台账与 CI。窗口这一侧
 81. pane 命名：跑 Claude Code 的 pane 在侧栏显示它设的标题；`Cmd+Shift+L` 改名、空着提交清掉；`berth pane rename` 同样生效，
     重启 Berth 后名字还在；配置 `[naming] summarize = true` 后，一轮结束几秒内侧栏换成总结的名字
 82. agent teams：Berth 的 pane 里跑 `berth claude-teams`，让 Claude 开两三个 teammate：每个 teammate 出现在侧栏、
-    排在 leader 后面、名字是 teammate 名、有 agent 状态；teammate 干完后 Claude 关掉它们；
+    名字是 teammate 名、有 agent 状态；teammate 干完后 Claude 关掉它们；
     看 `~/Library/Application Support/Berth/logs/tmux-shim.log` 里有没有 `FAILED` 的行（有就把那几行发我）
 
 ## S4a 结项（2026-12-14）

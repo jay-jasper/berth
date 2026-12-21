@@ -468,7 +468,11 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
                 cols: base.cols,
                 rows: base.rows,
                 env: env_with(o.values('e').map(str::to_string)),
-                near: near.clone(),
+                // `near` = 用那个 pane 的当前目录，会盖掉 `cwd`：给了 -c 就不能带。
+                near: match o.has('c') {
+                    true => String::new(),
+                    false => near,
+                },
                 ..Default::default()
             }))?)?;
             ctx.remember(&id)?;

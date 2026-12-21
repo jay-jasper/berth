@@ -82,7 +82,7 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 - **pane 的名字**：侧栏显示程序设的终端标题（Claude Code 会设成任务摘要）；`Cmd+Shift+L` 或 `berth pane rename <pane> <名字>`
   手动起名。配置 `[naming] summarize = true` 时，Claude Code 每轮结束后用它自己的命令行总结出名字（默认关：每轮多一次模型调用）。
 - **Claude Code agent teams**：在 Berth 的 pane 里用 `berth claude-teams [claude 的参数]` 代替 `claude`，每个 teammate
-  开成一个 Berth pane（排在 leader 后面，侧栏显示它的状态）。做法是给 Claude 一个假的 tmux，只认 agent teams 用到的命令；
+  开成一个 Berth pane（侧栏显示它的状态）。做法是给 Claude 一个假的 tmux，只认 agent teams 用到的命令；
   不认的命令记在 `logs/tmux-shim.log`。macOS / Linux。
 
 没有 LICENSE：许可证由项目负责人另行决定。

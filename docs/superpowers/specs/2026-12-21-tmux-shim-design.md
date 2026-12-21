@@ -17,7 +17,7 @@ cmux 的做法（已确认）：给 Claude 伪造 `TMUX` / `TMUX_PANE`，PATH �
 做：
 
 - `berth claude-teams [claude 的参数…]`：在当前 Berth pane 里以 teams 模式启动 Claude Code，teammate 各开一个 Berth pane，
-  排在 leader 后面（`NewPane.near`），名字用 Claude 给的 teammate 名。
+  名字用 Claude 给的 teammate 名。
 - 一个假 `tmux`：只实现 agent teams 用到的子集（第 3.3 节），其余命令报错并记日志。
 - teammate pane 照常走 `claude` 包装脚本，所以侧栏照常显示它们的 agent 状态、提醒照常发。
 
@@ -62,7 +62,7 @@ Berth 的 pane id 是 8 个 base32 字符（40 位），一一对应成十进制
 |---|---|
 | `-V` | 打印 `tmux 3.4` |
 | `display-message -p [-t 目标] 格式` | 展开格式变量（下表）后打印 |
-| `split-window` / `new-window` `[-h -v -d -b -f] [-t 目标] [-c 目录] [-l 大小] [-n 名字] [-e K=V]… [-P] [-F 格式] [命令…]` | `NewPane`：目录缺省取目标 pane 的目录；命令缺省开 shell，命令只有一个参数时用 `$SHELL -c '命令'`，几个参数时原样当 argv（同 tmux）；`near` = 目标；带 `-P` 打印格式（缺省同 tmux：`#{session_name}:#{window_index}.#{pane_index}`）；`-n` 给 pane 起名字 |
+| `split-window` / `new-window` `[-h -v -d -b -f] [-t 目标] [-c 目录] [-l 大小] [-n 名字] [-e K=V]… [-P] [-F 格式] [命令…]` | `NewPane`：目录缺省取目标 pane 的目录；命令缺省开 shell，命令只有一个参数时用 `$SHELL -c '命令'`，几个参数时原样当 argv（同 tmux）；没给 `-c` 时 `near` = 目标（用它的当前目录）。侧栏按创建时间排，不会挨着 leader；带 `-P` 打印格式（缺省同 tmux：`#{session_name}:#{window_index}.#{pane_index}`）；`-n` 给 pane 起名字 |
 | `send-keys [-t 目标] [-l] [-N 次数] 键…` | `-l` 原样发送；否则认 `Enter`、`C-m`、`Escape`、`Tab`、`BSpace`、`Space`、方向键、`Home`、`End`、`C-<字母>`、`C-Space`、`M-<键>`，其余原样 |
 | `capture-pane -p [-t 目标] [-S 起始] [-E 结束] [-J] [-e]` | 当前屏幕文本；`-S` / `-E` 要的历史行不给（实现时的简化，Claude 要读历史再接 scrollback）；`-e` 忽略（不带颜色） |
 | `kill-pane [-t 目标]` | 关闭 pane（`-a` 不支持） |
@@ -117,7 +117,7 @@ Berth 的 pane id 是 8 个 base32 字符（40 位），一一对应成十进制
 
 - 单元：编号换算往返、目标解析、格式展开、`send-keys` 键名翻译、命令行解析（每个命令一条）。
 - 集成（临时 daemon，假的 `claude` 脚本按 Claude 的顺序调 `tmux`）：`display-message` 拿到自己的编号；
-  `split-window -P -F '#{pane_id}' -c 目录 'echo hi; cat'` 开出 pane，`TMUX_PANE` 对得上、排在 leader 后面；
+  `split-window -P -F '#{pane_id}' -c 目录 'echo hi; cat'` 开出 pane，`TMUX_PANE` 对得上；leader 报过当前目录时 `-c` 仍然说了算；
   `send-keys`、`capture-pane` 读回；`select-pane -T` 改名；`list-panes` 计数；`kill-pane` 后计数减一；不支持的命令退出码 1 且日志里有。
 - `respawn-pane -k` 之后同一个编号跑的是新命令、名字还在；不带 `-k` 对还在运行的 pane 报错。
 - 不在 Berth pane 里运行 `berth claude-teams` 报错。

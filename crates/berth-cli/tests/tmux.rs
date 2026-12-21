@@ -35,6 +35,17 @@ tmux respawn-pane -t "$new" 'echo nope'; echo "RESPAWN_BUSY=$?"
 tmux respawn-pane -k -t "$new" 'echo respawned-ok; cat'; echo "RESPAWN=$?"
 until_screen "$new" respawned-ok; echo "AGAIN=$?"
 echo "TITLE=$(tmux display-message -p -t "$new" '#{pane_title}')"
+# leader 报了自己的当前目录：不带 -c 的跟着它，带 -c 的以 -c 为准。
+printf '\033]7;file://localhost%s\007' "$DIR_A" > /dev/tty
+i=0; got=
+while [ "$got" != "$DIR_A" ] && [ $i -lt 50 ]; do
+  p=$(tmux split-window -d -P -F '#{pane_id}' 'cat')
+  got=$(tmux display-message -p -t "$p" '#{pane_current_path}'); tmux kill-pane -t "$p"
+  i=$((i+1)); sleep 0.1
+done
+echo "NEAR=$got"
+p=$(tmux split-window -d -c "$DIR_B" -P -F '#{pane_id}' 'cat')
+echo "CWD=$(tmux display-message -p -t "$p" '#{pane_current_path}')"; tmux kill-pane -t "$p"
 t2=$(tmux split-window -d -P -F '#{pane_id}' "trap '' TERM HUP; echo stubborn; while :; do sleep 1; done")
 until_screen "$t2" stubborn
 tmux respawn-pane -k -t "$t2" 'echo should-not-run; cat' & rp=$!
@@ -68,11 +79,16 @@ fn agent_teams_turn_teammates_into_panes() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let out = dir.join("out");
+    let (dir_a, dir_b) = (dir.join("a"), dir.join("b"));
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
 
     let script = format!(
-        "PATH='{}':$PATH OUT='{}' exec '{}' claude-teams --some-flag",
+        "PATH='{}':$PATH OUT='{}' DIR_A='{}' DIR_B='{}' exec '{}' claude-teams --some-flag",
         bin.display(),
         out.display(),
+        dir_a.display(),
+        dir_b.display(),
         env!("CARGO_BIN_EXE_berth")
     );
     let mut args = vec!["pane", "new", "--"];
@@ -115,6 +131,8 @@ fn agent_teams_turn_teammates_into_panes() {
     assert_eq!(get("AGAIN"), "0", "{text}");
     // 换了进程，名字还在、编号不变。
     assert_eq!(get("TITLE"), "researcher", "{text}");
+    assert_eq!(get("NEAR"), dir_a.to_string_lossy(), "{text}");
+    assert_eq!(get("CWD"), dir_b.to_string_lossy(), "{text}");
     // 等着换进程时被关掉：不再换，换的请求报错。
     assert_eq!(get("KILL2"), "0", "{text}");
     assert_ne!(get("RESPAWN_CLOSED"), "0", "{text}");
