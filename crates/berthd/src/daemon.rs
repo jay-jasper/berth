@@ -35,6 +35,8 @@ const IMAGE_CHUNK: usize = 1024 * 1024;
 /// 一条连接上排着没写出去的大块数据（图片、历史、选区文本）最多这么多字节。一条选区文本最多 8 MiB。
 const MAX_QUEUED_BULK_BYTES: usize = 12 * IMAGE_CHUNK;
 const DEFAULT_GRACE: Duration = Duration::from_secs(2);
+/// `RespawnPane` 等旧进程退出的上限（宽限期过后已经强杀，正常用不了这么久）。
+const RESPAWN_PATIENCE: Duration = Duration::from_secs(30);
 /// Compose 框一次最多发多少字节。
 const MAX_PROMPT: usize = 256 * 1024;
 /// 文件名单最多多少个、多少字节。
@@ -2260,6 +2262,22 @@ impl Daemon {
         if let Some(rt) = self.panes.get_mut(&id) {
             rt.respawn = Some((conn, cmd_id, np));
         }
+        // 持有进程一直没有回音：别让请求方等下去。pane 仍按「正在关」处理。
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(RESPAWN_PATIENCE).await;
+            let _ = tx.send(ToDaemon::Continue(Box::new(move |d: &mut Daemon| {
+                let waiting = d
+                    .panes
+                    .get_mut(&id)
+                    .and_then(|rt| rt.respawn.take_if(|(c, n, _)| (*c, *n) == (conn, cmd_id)));
+                if waiting.is_some() {
+                    let msg = "the old process did not exit";
+                    let f = rejected(cmd_id, Reason::Internal, msg, d.state.epoch());
+                    d.send(conn, f);
+                }
+            })));
+        });
     }
 
     /// 旧进程已经不在了：用同一个 id 起新的，名字、worktree、创建时间沿用。
