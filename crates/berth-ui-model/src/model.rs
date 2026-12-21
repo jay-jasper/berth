@@ -597,6 +597,8 @@ struct Window {
     find: Option<(u64, Find)>,
     /// 按着还没松开、不该送给程序的键；下一个 Esc 是关查找（见 `hold_back`）。
     held: Option<i32>,
+    /// 刚点开列表里的一条：双击的第二下不算点在原文上。
+    clicked_open: bool,
     esc_closes: bool,
     /// 走到的书签在哪一行：(绝对行号, 属于哪个 `epoch`)。
     bookmark: Option<(u64, u64)>,
@@ -1060,7 +1062,8 @@ impl AppModel {
 
     /// 现在按下鼠标该给程序吗？不给的归窗口（选区）。
     pub fn program_wants_mouse(&self, w: WindowId) -> bool {
-        !self.scrolled(w) && self.mirror(w).is_some_and(|m| m.mouse() > 0)
+        let opened = self.windows.get(&w).is_some_and(|w| w.clicked_open);
+        !opened && !self.scrolled(w) && self.mirror(w).is_some_and(|m| m.mouse() > 0)
     }
 
     pub fn set_copy_on_select(&mut self, on: bool) {
@@ -1153,6 +1156,12 @@ impl AppModel {
     ) {
         if self.listing(w) {
             return self.list_pointer(w, what, y, fx);
+        }
+        if let (Pointer::Press { clicks, .. }, Some(win)) = (what, self.windows.get_mut(&w))
+            && std::mem::take(&mut win.clicked_open)
+            && clicks > 1
+        {
+            return;
         }
         let at = MouseInput {
             x: u32::from(cell),
@@ -1829,7 +1838,18 @@ impl AppModel {
         });
         if open.is_some() {
             self.list_leave(w, true, fx);
+            if let Some(win) = self.windows.get_mut(&w) {
+                win.clicked_open = true;
+            }
         }
+    }
+
+    /// 列表里现在这一条在画面的哪一格（读屏用；不画光标）。
+    pub fn list_cursor(&self, w: WindowId) -> Option<(u16, u16)> {
+        let (_, f) = self.windows.get(&w)?.find.as_ref()?;
+        let row = f.current().filter(|_| f.list.is_some())?.0.0;
+        let y = self.listed(w).iter().position(|(r, _)| *r == row)?;
+        Some((LIST_MARGIN, u16::try_from(y).ok()?))
     }
 
     /// 选着的几条；没选就是现在这一条。没取到的行先去要，到齐了再复制（`finish_list_copy`）。

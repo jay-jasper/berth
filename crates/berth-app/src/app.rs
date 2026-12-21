@@ -2708,6 +2708,8 @@ fn draw_app(
             Vec::new()
         };
         let pane = model.selected(w).map(str::to_owned);
+        // 列着匹配的行时没有光标：读屏读现在选中的那一条。
+        let cursor = cursor.or(model.list_cursor(w));
         drop(model);
         let follow = following.then_some((pane, history));
         accessible(w, c, &grid, cursor, &selected, follow);

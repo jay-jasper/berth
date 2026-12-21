@@ -2235,3 +2235,25 @@ fn switching_panes_or_losing_the_connection_ends_the_list() {
     r.handle(Event::Disconnected);
     assert!(!r.model.listing(W));
 }
+
+/// 双击列表里的一条：第二下不点在原文上，也不给要鼠标的程序。
+#[test]
+fn a_double_click_only_opens_the_line() {
+    let mut r = Rig::new(40, 6, 1 << 20);
+    r.write(&(noisy(0..31) + "\x1b[?1000h"));
+    r.open_list("error");
+    assert_eq!(r.model.list_cursor(W), Some((7, 3)));
+    r.pointer_at(PRESS, 3);
+    r.pointer_at(Pointer::Release, 3);
+    assert!(!r.model.listing(W) && r.model.list_cursor(W).is_none());
+    r.scroll(ScrollBy::Bottom);
+    assert!(!r.model.program_wants_mouse(W), "the second click");
+    let twice = Pointer::Press {
+        clicks: 2,
+        block: false,
+    };
+    r.pointer_at(twice, 3);
+    r.pointer_at(Pointer::Release, 3);
+    assert!(!r.model.has_selection(W));
+    assert!(r.model.program_wants_mouse(W), "then back to normal");
+}
