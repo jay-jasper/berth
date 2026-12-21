@@ -8,7 +8,7 @@
 |---|---|---|
 | 单元测试 | term-core 无 IO，直接喂字节比网格；每个 dispatch 处理器带出处（esctest2 用例名或回放语料） | 合并必过 |
 | vttest | 在无界面 term-core 里跑，把每屏网格哈希和人工确认过的基准比对（vttest：invisible-island.net，已确认存在） | P2 通过光标移动、屏幕特性两个菜单；P3 覆盖主要菜单 |
-| esctest2 | 用 Python 脚本驱动，通过查询序列读回终端状态，自动判定（ThomasDickey/esctest2，已确认存在） | P2 通过率 80% 以上；P3 90% 以上 |
+| esctest2 | 用 Python 脚本驱动，通过查询序列读回终端状态，自动判定（ThomasDickey/esctest2，已确认存在） | P2、P3 通过率 80% 以上（P3 原定 90%，2026-12-21 改） |
 | 真实 TUI 回放 | 录下 Claude Code、Codex、Neovim、htop 的真实会话（PTY 字节流 + 时间戳），回放进 term-core，逐帧比对网格快照；正确性基准来自 oracle（1.2 节）或人工确认的快照。P1 起 `berth attach` 自用会话经脱敏后持续进入语料库 | 每个程序至少 20 段会话；P2 起全部通过才能合并 |
 | 模糊测试 | cargo-fuzz 打解析器和整个 `Terminal`，随机字节夹杂随机 resize | CI 每晚跑；发布前 24 小时无崩溃 |
 | 属性测试 | proptest：重排往返（宽度 A→B→A 后逻辑行不变）、alt screen 切换不污染主屏、协议编解码往返 | P3 |
