@@ -24,6 +24,7 @@ Command 2 varint
 Command 20 len
 Command 21 len
 Command 22 len
+Command 23 len
 Command.10 1 len
 Command.10 2 len
 Command.10 3 varint
@@ -63,6 +64,13 @@ Command.21 1 len
 Command.22 1 len
 Command.22 2 len
 Command.22 3 len
+Command.23 1 len
+Command.23 2 len
+Command.23 3 len
+Command.23 4 len
+Command.23 5 varint
+Command.23.4 1 len
+Command.23.4 2 len
 CommandFetch 1 len
 CommandFetch 2 varint
 CommandFetch 3 varint

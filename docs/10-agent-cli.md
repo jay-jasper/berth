@@ -150,7 +150,7 @@ berth schema  [CMD]                                         # 机器可读 schem
 ## 5. 与 agent 的集成
 
 - agent 可以用 `berth pane new/prompt/wait/capture` 编排别的 agent：`pane prompt --wait` 把「提交 + 等本轮结束」做成一次调用（参考 herdr `agent.prompt` 的 wait，已确认），覆盖多数编排场景。更完整的 coordinator/worker 协议（Run / Task / Dispatch，`worker_done` 带 task 与 dispatch 双 ID，事件驱动唤醒，参考 Orca，已确认）放在 P4。
-- Claude Code agent teams（P3–P4，参考 cmux claude-teams，已确认）：`berth pane new --tmux-shim` 为该 pane 伪造 `TMUX` / `TMUX_PANE` 并把 PATH 上的 `tmux` 指向一个 shim，把 `split-window`、`send-keys`、`capture-pane` 等命令翻译成 `berth` 调用，于是 teammate 变成原生 pane。只实现 agent teams 用到的命令子集。
+- Claude Code agent teams（参考 cmux claude-teams，已确认；2026-12-21 做了，规格 `docs/superpowers/specs/2026-12-21-tmux-shim-design.md`）：`berth claude-teams [args]` 为 Claude 伪造 `TMUX` / `TMUX_PANE` 并把 PATH 上的 `tmux` 指向 `berth tmux`，把 `split-window`、`send-keys`、`capture-pane`、`respawn-pane` 等命令翻译成 daemon 命令，于是 teammate 变成原生 pane。只实现 agent teams 用到的命令子集；`respawn-pane` 对应新命令 `RespawnPane`（在原 pane 里换进程）。
 - `berth pane capture --redact` 走脱敏（[02](02-protocols.md) 第 7 节）；`--logical-lines` 把折行合并成逻辑行，适合喂给 agent。
 - 权限：CLI 只能操作自己用户的 daemon（OS 对端凭据校验，[03](03-daemon.md) 第 6 节）。在 pane 内运行的 `berth` 默认只能操作**同一 worktree** 的 pane，跨 worktree 需要 `--allow-cross-worktree`；「在哪个 pane 内」由 daemon 用对端 pid 与进程树判断，不看环境变量。这是防误伤的护栏，不是对抗同用户恶意进程的安全边界。
 - 状态上报走 `berth hook`（第 2.2 节），是比 OSC 7501 更可信的通道（[ADR-0011](decisions/ADR-0011-agent-signal-trust.md)）。

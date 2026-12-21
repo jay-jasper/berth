@@ -187,6 +187,24 @@ pub struct ClosePane {
     pub undo: bool,
 }
 
+/// 在原 pane 里换一个进程（tmux 的 `respawn-pane`）：id、名字、侧栏位置不变。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RespawnPane {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 空 = 默认 shell。
+    #[prost(string, repeated, tag = "2")]
+    pub argv: Vec<String>,
+    /// 空 = 沿用原来的目录。
+    #[prost(string, tag = "3")]
+    pub cwd: String,
+    #[prost(message, repeated, tag = "4")]
+    pub env: Vec<EnvVar>,
+    /// 进程还在时先结束它；不给就拒绝。
+    #[prost(bool, tag = "5")]
+    pub kill: bool,
+}
+
 /// 机器重启后：恢复哪些 pane、丢掉哪些；以后自动恢复哪些 agent（只认窗口发来的）。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct Restore {
@@ -235,7 +253,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -276,6 +294,8 @@ pub mod command_envelope {
         /// 恢复或丢掉进程已经不在的 pane（S6c）。
         #[prost(message, tag = "22")]
         Restore(super::Restore),
+        #[prost(message, tag = "23")]
+        RespawnPane(super::RespawnPane),
     }
 }
 

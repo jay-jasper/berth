@@ -180,6 +180,11 @@ mod tests {
         let port = pick_port(0).unwrap();
         let mut f = Forwards::default();
         f.live.insert(3000, (port, ssh.clone()));
+        // 先等它退出：还在跑时并行的测试可能正好监听了这个端口，会被当成转发建好了。
+        let until = Instant::now() + Duration::from_secs(5);
+        while ssh.running() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let err = wait_ready(port, &ssh, Duration::from_secs(5)).unwrap_err();
         assert!(err.contains("Address already in use"), "{err}");
         assert!(f.current().is_empty());

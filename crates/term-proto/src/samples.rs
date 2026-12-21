@@ -128,6 +128,19 @@ fn v1() -> Vec<(&'static str, Frame)> {
             })),
         ),
         (
+            "Command.RespawnPane",
+            command(command_envelope::Command::RespawnPane(RespawnPane {
+                pane: s("p1"),
+                argv: vec![s("claude")],
+                cwd: s("/w"),
+                env: vec![EnvVar {
+                    key: b"K".to_vec(),
+                    value: b"V".to_vec(),
+                }],
+                kill: true,
+            })),
+        ),
+        (
             "StatePatch.UpsertPane.restorable",
             Frame::StatePatch(StatePatch {
                 ops: vec![StateOp {

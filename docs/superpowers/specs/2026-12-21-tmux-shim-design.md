@@ -34,7 +34,7 @@ cmux 的做法（已确认）：给 Claude 伪造 `TMUX` / `TMUX_PANE`，PATH �
 
 `berth claude-teams [args…]`（只能在 Berth 的 pane 里运行，否则报错退出）：
 
-1. 设 `TMUX=<run_dir>/tmux-shim/<leader id>,<daemon pid>,0`（Claude 只看它是否非空；格式照 tmux 的 `socket,pid,session`）、
+1. 设 `TMUX=<run_dir>/tmux-shim/<leader id>,<pid>,0`（Claude 只看它是否非空；格式照 tmux 的 `socket,pid,session`，pid 用 `berth claude-teams` 自己的）、
    `TMUX_PANE=%<n>`（见 3.2）、`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`。
 2. 把 `<data_dir>/tmux-shim/` 放到 PATH 最前面。这个目录由 `berth claude-teams` 自己写（每次覆盖），里面只有一个 `tmux` 脚本：
    `exec <berth> tmux "$@"`。Windows 上不支持 `berth claude-teams`：agent teams 的 tmux 模式本身不支持 Windows。
@@ -49,7 +49,7 @@ Berth 的 pane id 是 8 个 base32 字符（40 位），一一对应成十进制
 不是这个格式的 id（不会出现，防御）换算失败时报错。
 
 - window 固定 `@1`，session 名固定 `berth`。
-- 新开的 teammate pane：daemon 建 pane 时，若请求的环境里有 `TMUX` 且以 `<run_dir>/tmux-shim` 开头，就补上它自己的 `TMUX_PANE`（`pane.rs` 设 `BERTH_PANE_ID` 的同一处）。
+- 新开的 teammate pane：daemon 建 pane 时，若请求的环境里有 `TMUX` 且含 `/tmux-shim/`，就补上它自己的 `TMUX_PANE`（`pane.rs` 设 `BERTH_PANE_ID` 的同一处）。
 - leader 的「window」里有哪些 pane：`TMUX` 第一段那个文件（`<run_dir>/tmux-shim/<leader id>`）每行一个 pane id，split / new-window 成功后追加一行；
   读的时候滤掉已经不存在的 pane。leader 自己算第一个。
 
@@ -62,10 +62,10 @@ Berth 的 pane id 是 8 个 base32 字符（40 位），一一对应成十进制
 |---|---|
 | `-V` | 打印 `tmux 3.4` |
 | `display-message -p [-t 目标] 格式` | 展开格式变量（下表）后打印 |
-| `split-window` / `new-window` `[-h -v -d -b -f] [-t 目标] [-c 目录] [-l 大小] [-n 名字] [-e K=V]… [-P] [-F 格式] [命令…]` | `NewPane`：目录缺省取目标 pane 的目录；命令缺省开 shell，有命令时用 `$SHELL -c '命令'`；`near` = 目标；带 `-P` 打印格式（缺省 `#{pane_id}`） |
-| `send-keys [-t 目标] [-l] 键…` | `-l` 原样发送；否则认 `Enter`、`C-m`、`Escape`、`Tab`、`BSpace`、`Space`、`C-<字母>`，其余原样 |
-| `capture-pane -p [-t 目标] [-S 起始] [-E 结束] [-J] [-e]` | 当前屏幕文本；`-S -N` 取最后 N 行；`-e` 忽略（不带颜色） |
-| `kill-pane [-t 目标]` | 关闭 pane |
+| `split-window` / `new-window` `[-h -v -d -b -f] [-t 目标] [-c 目录] [-l 大小] [-n 名字] [-e K=V]… [-P] [-F 格式] [命令…]` | `NewPane`：目录缺省取目标 pane 的目录；命令缺省开 shell，命令只有一个参数时用 `$SHELL -c '命令'`，几个参数时原样当 argv（同 tmux）；`near` = 目标；带 `-P` 打印格式（缺省同 tmux：`#{session_name}:#{window_index}.#{pane_index}`）；`-n` 给 pane 起名字 |
+| `send-keys [-t 目标] [-l] [-N 次数] 键…` | `-l` 原样发送；否则认 `Enter`、`C-m`、`Escape`、`Tab`、`BSpace`、`Space`、方向键、`Home`、`End`、`C-<字母>`、`C-Space`、`M-<键>`，其余原样 |
+| `capture-pane -p [-t 目标] [-S 起始] [-E 结束] [-J] [-e]` | 当前屏幕文本；`-S` / `-E` 要的历史行不给（实现时的简化，Claude 要读历史再接 scrollback）；`-e` 忽略（不带颜色） |
+| `kill-pane [-t 目标]` | 关闭 pane（`-a` 不支持） |
 | `select-pane [-t 目标] [-T 标题] [-P 样式]` | 有 `-T` 时给 pane 起名字（同 `berth pane rename`）；其余不做事 |
 | `list-panes [-t 目标] [-s / -a] [-F 格式]` | 列 leader 的「window」里的 pane，每个按格式打印一行 |
 | `list-windows [-F 格式]` | 一行，`@1` |
@@ -91,6 +91,9 @@ Berth 的 pane id 是 8 个 base32 字符（40 位），一一对应成十进制
 - 已经退出的：直接起。
 - 新进程沿用 pane 的名字、worktree 归属、在侧栏里的位置；屏幕、agent 状态、回合从头开始。目录缺省用原来的。
 - 回复在新进程起来（或起不来）之后发。
+- 等着旧进程退出时 pane 被关掉（`kill-pane`、窗口里关）：不再换，换的请求回「pane was closed」。
+- 正在起（上一次换还没起来）、正在关的 pane：拒绝。
+- 正看着它的窗口接着看：订阅留给新进程，下一帧发整屏。
 
 ### 3.5 日志
 

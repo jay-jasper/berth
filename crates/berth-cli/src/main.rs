@@ -14,6 +14,7 @@ mod remote;
 mod review;
 mod shim;
 mod skill;
+mod tmux;
 mod tty;
 mod worktree;
 

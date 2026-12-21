@@ -138,6 +138,18 @@ pub enum Cmd {
         #[arg(last = true)]
         args: Vec<std::ffi::OsString>,
     },
+    /// 以 agent teams 模式启动 Claude Code：每个 teammate 开成一个 Berth pane（只能在 Berth 的 pane 里运行）
+    ClaudeTeams {
+        /// 原样交给 claude 的参数
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
+    /// `berth claude-teams` 里假 tmux 的入口（不直接使用）
+    #[command(hide = true)]
+    Tmux {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// 列出 pane
     Ls {
         #[arg(long)]

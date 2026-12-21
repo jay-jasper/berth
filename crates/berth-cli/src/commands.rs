@@ -28,6 +28,7 @@ pub mod exit {
     pub const UNREACHABLE: i32 = 5;
 }
 
+#[derive(Debug)]
 pub struct Fail {
     pub code: i32,
     pub msg: String,
@@ -516,6 +517,8 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             }))?)?;
             Ok(())
         }
+        Cmd::ClaudeTeams { args } => crate::tmux::claude_teams(args, paths),
+        Cmd::Tmux { args } => crate::tmux::run(args, paths),
         Cmd::Attach { .. } => unreachable!("handled in main"),
     }
 }

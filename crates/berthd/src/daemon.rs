@@ -393,6 +393,8 @@ pub(crate) struct PaneRt {
     /// pane 命名的 agent 总结：上次拿哪轮的提问总结过、现在是不是正在总结。
     named_from: Option<String>,
     naming: bool,
+    /// `RespawnPane` 等着旧进程退出：退出后用同一个 id 起它（请求方的连接、命令号、新进程）。
+    respawn: Option<(u64, u64, NewPane)>,
 }
 
 /// 端口扫描的进度（S6d 规格 5.1）。
@@ -1038,6 +1040,7 @@ impl Daemon {
                     root_pid,
                     status_sent: None,
                     status_pending: false,
+                    respawn: None,
                 },
             );
             self.ports_watch();
@@ -1144,6 +1147,14 @@ impl Daemon {
     /// 关掉一个 pane：结束它的进程树（`grace` 之后强杀），确认没了再移除记录。
     /// 只有知道进程已经退出时才直接移除：连接断着不等于进程没了，那样会留下没有人看得见的进程。
     pub(crate) fn close_pane_now(&mut self, id: &str, grace: Duration) {
+        // 等着换进程的被关掉了：不换了。
+        if let Some((conn, cmd_id, _)) = self.panes.get_mut(id).and_then(|rt| rt.respawn.take()) {
+            let msg = "pane was closed";
+            self.send(
+                conn,
+                rejected(cmd_id, Reason::NotFound, msg, self.state.epoch()),
+            );
+        }
         let closed = self.closed.get(id).map(|c| &c.rec);
         let rec = self.state.pane(id).or(closed);
         let exited = rec.is_none_or(|r| r.exit_code.is_some());
@@ -1927,6 +1938,10 @@ impl Daemon {
             self.new_pane_near(conn, cmd_id, np);
             return Flow::Continue;
         }
+        if let Command::RespawnPane(r) = cmd {
+            self.respawn_pane(conn, cmd_id, r);
+            return Flow::Continue;
+        }
         if let Command::Restore(r) = cmd {
             // 「以后自动恢复」只认窗口发来的（CLI 不提供这个命令）。
             let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
@@ -2076,6 +2091,7 @@ impl Daemon {
             | Command::AnswerFeed(_)
             | Command::SetFocus(_)
             | Command::UndoClose(_)
+            | Command::RespawnPane(_)
             | Command::Restore(_) => unreachable!(),
         };
         let id = match self.find(pane) {
@@ -2129,6 +2145,7 @@ impl Daemon {
             | Command::AnswerFeed(_)
             | Command::SetFocus(_)
             | Command::UndoClose(_)
+            | Command::RespawnPane(_)
             | Command::Restore(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
@@ -2189,7 +2206,84 @@ impl Daemon {
     }
 
     /// 新建一个 pane；返回它的 id（起不来为 None，已经回复过请求方）。
-    pub(crate) fn new_pane(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) -> Option<String> {
+    pub(crate) fn new_pane(&mut self, conn: u64, cmd_id: u64, np: NewPane) -> Option<String> {
+        self.spawn_pane(conn, cmd_id, new_pane_id(), np, None)
+    }
+
+    /// `RespawnPane`：在原 pane 里换进程。还在跑的先结束，退出时（`respawn` 字段）再起。
+    fn respawn_pane(&mut self, conn: u64, cmd_id: u64, r: RespawnPane) {
+        let epoch = self.state.epoch();
+        let id = match self.find(&r.pane) {
+            Ok(id) if !self.closed.contains_key(&id) => id,
+            Ok(_) => {
+                let f = rejected(
+                    cmd_id,
+                    Reason::NotFound,
+                    format!("no pane {:?}", r.pane),
+                    epoch,
+                );
+                return self.send(conn, f);
+            }
+            Err((reason, msg)) => return self.send(conn, rejected(cmd_id, reason, msg, epoch)),
+        };
+        let Some(rec) = self.state.pane(&id).cloned() else {
+            let f = rejected(cmd_id, Reason::Busy, "pane is still starting", epoch);
+            return self.send(conn, f);
+        };
+        let running = rec.alive && rec.exit_code.is_none();
+        // 正在起（包括上一次换进程还没起来）、正在关、已经在等换：都不接。
+        let busy = match self.panes.get(&id) {
+            Some(rt) => rt.respawn.is_some() || rt.closing || rt.connecting,
+            None => running,
+        } || self.pending_recs.contains_key(&id);
+        if busy || (running && !r.kill) {
+            let f = rejected(cmd_id, Reason::Busy, "pane is still active", epoch);
+            return self.send(conn, f);
+        }
+        let np = NewPane {
+            argv: r.argv,
+            cwd: if r.cwd.is_empty() {
+                rec.cwd.clone()
+            } else {
+                r.cwd
+            },
+            cols: u32::from(rec.cols),
+            rows: u32::from(rec.rows),
+            env: r.env,
+            ..Default::default()
+        };
+        if !running {
+            return self.start_respawn(&id, conn, cmd_id, np);
+        }
+        // 先关（关的时候会撤掉挂着的换进程），再记下退出后要起的。
+        self.close_pane_now(&id, DEFAULT_GRACE);
+        if let Some(rt) = self.panes.get_mut(&id) {
+            rt.respawn = Some((conn, cmd_id, np));
+        }
+    }
+
+    /// 旧进程已经不在了：用同一个 id 起新的，名字、worktree、创建时间沿用。
+    fn start_respawn(&mut self, id: &str, conn: u64, cmd_id: u64, np: NewPane) {
+        let keep = self.state.pane(id).cloned();
+        if let Some(rt) = self.panes.get_mut(id) {
+            rt.io = None;
+        }
+        // shortcut: 存储里的「程序自己退出过」不撤，重启后这个 pane 不当作可恢复；要恢复 teammate 时再撤。
+        if let Some(e) = self.extras.get_mut(id) {
+            e.exited = false;
+        }
+        let _ = self.spawn_pane(conn, cmd_id, id.to_string(), np, keep);
+    }
+
+    /// 起一个 pane 的持有进程。`keep`：`RespawnPane` 时原来的记录（要等旧持有进程让出 socket）。
+    fn spawn_pane(
+        &mut self,
+        conn: u64,
+        cmd_id: u64,
+        id: String,
+        mut np: NewPane,
+        keep: Option<PaneRec>,
+    ) -> Option<String> {
         self.read_config();
         let holder_src = match &self.holder_src {
             Ok(p) => p.clone(),
@@ -2213,7 +2307,6 @@ impl Daemon {
                 }
             }
         }
-        let id = new_pane_id();
         let generation = self.generation();
         let argv_os: Vec<OsString> = if np.argv.is_empty() {
             berth_session::locate::default_shell()
@@ -2242,6 +2335,17 @@ impl Daemon {
             }
             None => argv_os.clone(),
         };
+        // 换进程：正看着它的窗口接着看，下一帧发整屏。
+        let mut screen = ScreenRt::default();
+        if keep.is_some()
+            && let Some(old) = self.panes.get_mut(&id)
+        {
+            screen.subs = std::mem::take(&mut old.screen.subs);
+            screen
+                .subs
+                .values_mut()
+                .for_each(Subscription::force_snapshot);
+        }
         // 占位：连接就绪前到达的事件先缓冲（读线程可能比 Spawned 消息先送达）。
         self.panes.insert(
             id.clone(),
@@ -2265,11 +2369,12 @@ impl Daemon {
                 busy: true,
                 attach: None,
                 lagging: false,
-                screen: ScreenRt::default(),
+                screen,
                 agent: crate::agent::AgentState::new(),
                 root_pid: None,
                 status_sent: None,
                 status_pending: false,
+                respawn: None,
             },
         );
         // 新开的 pane 就是一个命令开始了。
@@ -2304,6 +2409,13 @@ impl Daemon {
             resume: String::new(),
             ports: Vec::new(),
         };
+        let respawn = keep.is_some();
+        let mut rec = rec;
+        if let Some(old) = keep {
+            rec.name = old.name;
+            rec.worktree = old.worktree;
+            rec.created_unix_ms = old.created_unix_ms;
+        }
         // cwd 在一个还不认识的仓库里：把它加进来（S3c 规格 5.1），pane 的归属随后补上。
         if rec.worktree.is_empty() && std::path::Path::new(&cwd).is_absolute() {
             self.scan_repo(PathBuf::from(&cwd), None);
@@ -2314,6 +2426,13 @@ impl Daemon {
         let tx = self.tx.clone();
         let sink = self.sink(&id, generation);
         tokio::task::spawn_blocking(move || {
+            // 换进程：旧持有进程送完 Exited 才收起 socket，等它让出来（最多 2 秒）。
+            if respawn && let Ok(socket) = paths.holder_socket(&id) {
+                let until = Instant::now() + Duration::from_secs(2);
+                while !PaneIo::holder_gone(&socket) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
             let result = pane::spawn(
                 &paths,
                 &id,
@@ -2613,7 +2732,9 @@ impl Daemon {
                 let Some(rt) = self.panes.get_mut(id) else {
                     return;
                 };
-                if rt.closing {
+                if let Some((conn, cmd_id, np)) = rt.respawn.take() {
+                    self.start_respawn(id, conn, cmd_id, np);
+                } else if rt.closing {
                     self.remove(id);
                 } else {
                     rt.io = None;
@@ -2691,6 +2812,10 @@ impl Daemon {
                     tokio::time::sleep(wait).await;
                     let _ = tx.send(ToDaemon::Reconnect { id, generation });
                 });
+            }
+            Err(_) if rt.respawn.is_some() => {
+                let (conn, cmd_id, np) = rt.respawn.take().expect("checked");
+                self.start_respawn(id, conn, cmd_id, np);
             }
             Err(_) if rt.closing || closed => self.remove(id),
             Err(e) => {

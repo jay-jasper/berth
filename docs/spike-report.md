@@ -241,6 +241,7 @@ S4a 计划 1–4 的自动化部分见各计划的台账与 CI。窗口这一侧
     画出来的字形现在只有簇的第一个码点（已知缺口），看的是列位置。
 
 30. tmux 里左右分屏，右边的 pane 跑 `yes | head -500` 与 `less`：只有右半边滚动，左边不动、没有残影
+    （DA1 报了 28 / 21，tmux 可能因此开始用左右边距；也在 `berth attach` 里看一遍）。
 31. 在窗口里跑 `kitten icat 图.png`、`chafa -f kitty 图.png`、`timg -pk 图.png`：图在文字之间，提示符在图下面；一比一的图不糊
 32. `yazi` 里移动光标：预览图跟着换，旧图不残留；退出后屏幕上没有图
 33. 图在屏幕上时继续输出、滚动、改窗口大小、`clear`：图跟着它的行走，清屏后没了
@@ -295,7 +296,9 @@ S4a 计划 1–4 的自动化部分见各计划的台账与 CI。窗口这一侧
     后本机浏览器打开、侧栏注「→ 本机 :8000」；关掉远端窗口后本机没有残留的 ssh 进程
 81. pane 命名：跑 Claude Code 的 pane 在侧栏显示它设的标题；`Cmd+Shift+L` 改名、空着提交清掉；`berth pane rename` 同样生效，
     重启 Berth 后名字还在；配置 `[naming] summarize = true` 后，一轮结束几秒内侧栏换成总结的名字
-    （DA1 报了 28 / 21，tmux 可能因此开始用左右边距；也在 `berth attach` 里看一遍）。
+82. agent teams：Berth 的 pane 里跑 `berth claude-teams`，让 Claude 开两三个 teammate：每个 teammate 出现在侧栏、
+    排在 leader 后面、名字是 teammate 名、有 agent 状态；teammate 干完后 Claude 关掉它们；
+    看 `~/Library/Application Support/Berth/logs/tmux-shim.log` 里有没有 `FAILED` 的行（有就把那几行发我）
 
 ## S4a 结项（2026-12-14）
 

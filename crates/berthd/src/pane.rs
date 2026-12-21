@@ -137,6 +137,15 @@ pub fn build_env(requested: Vec<(OsString, OsString)>, pane_id: &str) -> Vec<(Os
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     env.push(("BERTH_PANE_ID".into(), pane_id.into()));
+    // `berth claude-teams` 的 teammate：tmux 会给每个 pane 设自己的 `TMUX_PANE`。
+    let shim = format!("/{}/", berth_client::ids::TMUX_SHIM);
+    let teams = env
+        .iter()
+        .any(|(k, v)| k == "TMUX" && v.to_string_lossy().contains(&shim));
+    if let Some(n) = berth_client::ids::tmux_pane(pane_id).filter(|_| teams) {
+        env.retain(|(k, _)| k != "TMUX_PANE");
+        env.push(("TMUX_PANE".into(), n.into()));
+    }
     env
 }
 

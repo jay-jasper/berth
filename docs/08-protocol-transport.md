@@ -74,6 +74,7 @@ pub enum Command {                                           // prost oneof；�
     // 布局（持久，ADR-0016）
     ApplyLayout { window: WindowId, template: LayoutTemplate },
     UndoClose { item: ClosedItemId },                        // 关闭后保留期内恢复（03 第 4.2 节）
+    RespawnPane { pane, argv, cwd, env, kill },              // 在原 pane 换进程（tmux 的 respawn-pane，2026-12-21）
 }
 pub enum CommandReply { Ack { cmd_id: u64, epoch: Epoch }, Rejected { cmd_id: u64, reason: Reason, epoch: Epoch } }
 // Reason 含 Unsupported：daemon 解出未知的 Command 变体（oneof 为 None）时返回
