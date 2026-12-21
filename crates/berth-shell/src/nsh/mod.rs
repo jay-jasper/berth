@@ -73,6 +73,22 @@ pub fn set_window_closed_handler(h: Box<dyn Fn(WindowHandle) + Send + Sync>) {
     *WINDOW_CLOSED_HANDLER.lock().expect("window handler lock") = Some(std::sync::Arc::from(h));
 }
 
+/// 用户拖完了一条分隔条：(窗口, 哪一层（从根往下第几个孩子）, 那一层各孩子的尺寸)。在 engine 线程上调用。
+pub type ResizeHandler = std::sync::Arc<dyn Fn(WindowHandle, Vec<usize>, Vec<f32>) + Send + Sync>;
+
+static RESIZE_HANDLER: Mutex<Option<ResizeHandler>> = Mutex::new(None);
+
+pub fn set_resize_handler(h: ResizeHandler) {
+    *RESIZE_HANDLER.lock().expect("resize handler lock") = Some(h);
+}
+
+fn resized(handle: u32, path: Vec<usize>, sizes: Vec<f32>) {
+    let h = RESIZE_HANDLER.lock().expect("resize handler lock").clone();
+    if let Some(h) = h {
+        h(WindowHandle(handle), path, sizes);
+    }
+}
+
 fn window_closed(handle: u32) {
     let removed = EXTRA_WINDOWS
         .lock()
@@ -282,6 +298,8 @@ pub struct SidebarRow {
     pub hint: String,
     pub unread: bool,
     pub selected: bool,
+    /// 显示在同一个窗口的另一栏里（分屏）。
+    pub beside: bool,
     /// 这个 pane 挂着的 Feed 请求（S2b）。
     pub cards: Vec<FeedCard>,
     /// 里面的程序正在监听的端口（S6d）：(端口, 悬停提示)。点了用浏览器打开。
@@ -371,6 +389,8 @@ struct Sidebar {
 pub enum SidebarAction {
     Select(String),
     Close(String),
+    /// 点了 pane 行的「并」：放到当前栏的右边（分屏）。
+    Beside(String),
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
     /// 点了 pane 下面的端口（S6d）：用浏览器打开 `http://localhost:<端口>/`。
@@ -732,6 +752,11 @@ impl NshShellHost {
         }
     }
 
+    /// 把键盘焦点给 `slot` 的画布；刚分出来、还没挂上的，挂上时给。
+    pub fn focus(&self, slot: SlotId) {
+        self.state.registry.borrow_mut().focus(slot);
+    }
+
     /// 让 `slot` 的画布画一帧。
     pub fn redraw(&self, slot: SlotId) {
         self.with_canvas(slot, |c| c.frame_sink().request_redraw());
@@ -831,7 +856,6 @@ impl ShellHost for NshShellHost {
 /// 外壳的全部可见状态（engine 线程上的快照）。
 #[derive(Clone, PartialEq)]
 struct View {
-    layouts: BTreeMap<u32, Layout>,
     extra: BTreeMap<u32, String>,
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
@@ -876,11 +900,18 @@ fn current_popups() -> BTreeMap<u32, String> {
 
 fn current_view() -> View {
     View {
-        layouts: LAYOUTS.lock().expect("layout lock").clone(),
         extra: EXTRA_WINDOWS.lock().expect("windows lock").clone(),
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
     }
+}
+
+/// 各窗口的布局。单独一个信号：侧栏刷新（agent 一有输出就会）不重建画布的容器，
+/// 也不打断正在拖的分隔条。
+type Layouts = BTreeMap<u32, Layout>;
+
+fn current_layouts() -> Layouts {
+    LAYOUTS.lock().expect("layout lock").clone()
 }
 
 /// 根组件：声明主窗口（nsh 的宿主窗口不会自己显示）与其他打开着的窗口（S1b 多窗口），
@@ -891,6 +922,7 @@ pub fn BerthRoot() -> impl IntoElement {
     // 先登记唤醒端，再读全局状态：之后的任何修改都会唤醒下面的任务。
     *WAKE.lock().expect("wake lock") = Some(tx);
     let state = signal(current_view());
+    let layouts = signal(current_layouts());
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
@@ -947,6 +979,10 @@ pub fn BerthRoot() -> impl IntoElement {
             .is_some()
         {
             let next = current_view();
+            let l = current_layouts();
+            if layouts.get() != l {
+                layouts.set(l);
+            }
             let list = window_list(&next);
             if windows.get() != list {
                 windows.set(list);
@@ -995,7 +1031,7 @@ pub fn BerthRoot() -> impl IntoElement {
         })
         .content(move || {
             vec![
-                dynamic(move || window_body(&state.get(), 0)),
+                window_body(state, layouts, 0),
                 dynamic(move || popup_for(&popups.get(), 0)),
                 dynamic(move || form_for(&forms.get(), 0)),
                 each(
@@ -1003,7 +1039,7 @@ pub fn BerthRoot() -> impl IntoElement {
                     |(handle, _): &(u32, String)| *handle,
                     move |w, _| {
                         let (handle, title) = w.get();
-                        extra_window(handle, title, state, popups, forms)
+                        extra_window(handle, title, (state, layouts), popups, forms)
                     },
                 ),
                 each(
@@ -1286,17 +1322,29 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     overlay().child(col.child(buttons)).into_element()
 }
 
-fn window_body(v: &View, handle: u32) -> AnyElement {
-    render(
-        handle,
-        v.layouts.get(&handle).cloned(),
-        if handle == 0 {
-            v.status.clone()
-        } else {
-            String::new()
-        },
-        v.sidebars.get(&handle).cloned(),
-    )
+fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> AnyElement {
+    let sidebar = dynamic(move || {
+        let v = state.get();
+        // 主窗口才写状态文字。
+        let status = match handle {
+            0 => v.status.clone(),
+            _ => String::new(),
+        };
+        match crate::nsh_view::sidebar_width(layouts.get().get(&handle)) {
+            Some(w) => sidebar_view(handle, w, status, v.sidebars.get(&handle).cloned()),
+            None => view().into_element(),
+        }
+    });
+    let body = dynamic(move || match layouts.get().get(&handle) {
+        Some(l) => tree(handle, &l.tree, Vec::new()),
+        None => text("starting…").into_element(),
+    });
+    view()
+        .flex_1()
+        .flex_row()
+        .child(sidebar)
+        .child(view().flex_1().child(body))
+        .into_element()
 }
 
 /// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。
@@ -1357,7 +1405,7 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
 fn extra_window(
     handle: u32,
     title: String,
-    state: Signal<View>,
+    (state, layouts): (Signal<View>, Signal<Layouts>),
     popups: Signal<BTreeMap<u32, String>>,
     forms: Signal<Forms>,
 ) -> AnyElement {
@@ -1373,7 +1421,7 @@ fn extra_window(
             // 新窗口放到最前面并取得焦点（否则可能开在当前窗口后面，被整个盖住）。
             nsh_core::element::desktop::current_window().focus();
             vec![
-                dynamic(move || window_body(&state.get(), handle)),
+                window_body(state, layouts, handle),
                 dynamic(move || popup_for(&popups.get(), handle)),
                 dynamic(move || form_for(&forms.get(), handle)),
             ]
@@ -1905,9 +1953,22 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
     let close = view()
         .child(text(" × "))
         .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Close(close_id.clone())));
-    let mut line = view().flex_row().child(main).child(review).child(close);
+    let mut line = view().flex_row().child(main);
+    // 已经在这个窗口里显示着的不用再「并」。
+    if !row.selected && !row.beside {
+        let id = row.id.clone();
+        line = line.child(
+            view()
+                .child(text(" 并 "))
+                .tooltip(text("放到当前栏的右边"))
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Beside(id.clone()))),
+        );
+    }
+    line = line.child(review).child(close);
     if row.selected {
         line = line.bg(rgb(0xcfd8e6));
+    } else if row.beside {
+        line = line.bg(rgb(0xe7ecf3));
     }
     list = list.child(line);
     if !row.ports.is_empty() {
@@ -1940,25 +2001,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
     list
 }
 
-fn render(
-    handle: u32,
-    layout: Option<Layout>,
-    status: String,
-    sidebar: Option<Sidebar>,
-) -> AnyElement {
-    let sidebar_pt = crate::nsh_view::sidebar_width(layout.as_ref());
-    let body = match layout {
-        Some(l) => tree(&l.tree),
-        None => text("starting…").into_element(),
-    };
-    let mut row = view().flex_1().flex_row();
-    if let Some(w) = sidebar_pt {
-        row = row.child(sidebar_view(handle, w, status, sidebar));
-    }
-    row.child(view().flex_1().child(body)).into_element()
-}
-
-fn tree(node: &LayoutTree) -> AnyElement {
+/// `path`：从根往下第几个孩子，拖完分隔条时说明是哪一层。
+fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>) -> AnyElement {
     match node {
         LayoutTree::Leaf(slot) => native(SURFACE_COMPONENT)
             .prop("slot", serde_json::json!(slot.0))
@@ -1974,13 +2018,21 @@ fn tree(node: &LayoutTree) -> AnyElement {
                 Axis::Horizontal => (h_resizable(), "w-px bg-neutral-500"),
                 Axis::Vertical => (v_resizable(), "h-px bg-neutral-500"),
             };
-            let mut group = group.handle_class(line).flex_1();
-            for (child, size) in children.iter().zip(sizes_pt) {
+            let at = path.clone();
+            let mut group = group
+                .handle_class(line)
+                .on_resize(move |sizes: &Vec<Points>| {
+                    resized(handle, at.clone(), sizes.iter().map(|p| p.0).collect());
+                })
+                .flex_1();
+            for (i, (child, size)) in children.iter().zip(sizes_pt).enumerate() {
+                let mut path = path.clone();
+                path.push(i);
                 let panel = match size {
                     Some(s) => resizable_panel().size(px(*s)),
                     None => resizable_panel(),
                 };
-                group = group.child(panel.child(tree(child)));
+                group = group.child(panel.child(tree(handle, child, path)));
             }
             group.into_element()
         }

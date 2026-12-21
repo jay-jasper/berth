@@ -223,6 +223,9 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                 hint: hint(&p.dir),
                 unread: model.is_unread(window, &p.id),
                 selected: selected == Some(p.id.as_str()),
+                beside: model
+                    .view_showing(window, &p.id)
+                    .is_some_and(|v| v != window),
                 cards: feed_cards(model, &p.id),
                 ports: p
                     .ports
@@ -342,6 +345,7 @@ mod tests {
     fn sidebar_rows_follow_model_order() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
             feed: Vec::new(),
@@ -449,6 +453,7 @@ mod tests {
     fn sidebar_label_is_short() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
             feed: Vec::new(),
@@ -489,6 +494,7 @@ mod tests {
     fn model(panes: Vec<PaneState>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
             feed: Vec::new(),
@@ -676,6 +682,7 @@ mod tests {
     fn with_items(items: Vec<term_proto::msg::AttentionItem>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
             feed: Vec::new(),

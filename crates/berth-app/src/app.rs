@@ -23,7 +23,7 @@ use berth_shell::keys::{
     Chord, KeyCode, KeyInput, Mods, MouseButton, MouseInput, MouseKind, ShortcutId, ShortcutStyle,
     ShortcutTable,
 };
-use berth_shell::layout::{Layout, LayoutTree};
+use berth_shell::layout::{Axis, Layout};
 use berth_shell::nsh::{
     NshShellHost, SidebarAction, close_review_window, open_new_pane_popover, open_review_window,
     post_ui, raise_review_window, set_review, set_review_handler, set_sidebar, set_sidebar_handler,
@@ -36,11 +36,14 @@ use berth_ui_model::model::{
 };
 use berth_ui_model::review::{Input as ReviewInput, Output as ReviewOutput, ReviewModel};
 use berth_ui_model::wtui::Input as WtInput;
+
+use crate::splits::{Side, Splits};
 use term_core::graphics::ImagePlacement;
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    ClosePane, CommandEnvelope, ImageData, ImageFetch, Snapshot, StopDaemon, command_envelope,
+    ClosePane, CommandEnvelope, ImageData, ImageFetch, SaveLayout, Snapshot, StopDaemon,
+    WindowLayout, command_envelope,
 };
 
 use crate::ask::Ask;
@@ -82,6 +85,21 @@ const JUMPS: [(KeyCode, ShortcutId, CommandKey); 2] = [
     (KeyCode::Down, ShortcutId(31), CommandKey::Next),
 ];
 const COPY_OUTPUT: ShortcutId = ShortcutId(32);
+/// 分屏（分屏规格 3.2）：向右、向下、收起这一栏。
+const SPLIT_RIGHT: ShortcutId = ShortcutId(46);
+const SPLIT_DOWN: ShortcutId = ShortcutId(47);
+const COLLAPSE: ShortcutId = ShortcutId(48);
+/// 焦点移到旁边的栏：Cmd+Option / Ctrl+Shift+Alt 加方向键。
+const SIDES: [(KeyCode, ShortcutId, Side); 4] = [
+    (KeyCode::Left, ShortcutId(50), Side::Left),
+    (KeyCode::Right, ShortcutId(51), Side::Right),
+    (KeyCode::Up, ShortcutId(52), Side::Up),
+    (KeyCode::Down, ShortcutId(53), Side::Down),
+];
+/// 沿分的方向不到这么长（点）的一栏不再分：每栏至少 100 点（nsh 的下限），加上分隔条。
+const MIN_SPLIT_PT: f64 = 202.0;
+/// 布局停下来多久没变才存。
+const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
 const COMPOSE: ShortcutId = ShortcutId(42);
@@ -119,10 +137,12 @@ const LINK_SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// 一次最多粘贴多少字节。
 const MAX_PASTE: usize = 8 * 1024 * 1024;
 
-fn slot(w: WindowId) -> SlotId {
+/// 每一栏一个画布槽位（分屏规格 3.1）。
+pub(crate) fn slot(w: WindowId) -> SlotId {
     SlotId(u32::try_from(w).unwrap_or(u32::MAX))
 }
 
+/// 系统窗口的外壳句柄。`w` 是系统窗口的编号，不是分出来的栏（见 `App::window`）。
 fn handle(w: WindowId) -> WindowHandle {
     WindowHandle(u32::try_from(w.saturating_sub(1)).unwrap_or(u32::MAX))
 }
@@ -149,6 +169,8 @@ struct CanvasState {
     grid_size: Option<(u16, u16)>,
     /// 单元格的像素大小（画过一帧才知道）。
     cell: (u32, u32),
+    /// 画布有多大（点）。
+    size_pt: Option<(f64, f64)>,
     /// 上一次发出去的鼠标移动：(列, 行, 按着的键)。没换格子的移动不重发。
     last_move: Option<(u32, u32, u32)>,
     /// 现在按着的那次鼠标按下归窗口自己（按下时按着 Shift）：它的拖动与松开也不发给程序。
@@ -190,6 +212,7 @@ impl CanvasState {
             last_skip: None,
             grid_size: None,
             cell: (0, 0),
+            size_pt: None,
             last_move: None,
             mouse_local: Vec::new(),
             clicks: Clicks::default(),
@@ -223,11 +246,18 @@ pub struct App {
     generation: Cell<u64>,
     /// daemon 状态的完整镜像（重连时作为 resume 的基础）。
     snapshot: RefCell<Option<Snapshot>>,
-    /// 每个打开的窗口的画布状态。
+    /// 哪几栏在哪个系统窗口里（分屏规格 3.1）。
+    splits: RefCell<Splits>,
+    /// 存着的布局用过了（只在第一次连上时用）。
+    restored: Cell<bool>,
+    /// 上次交给 daemon 存的（或正等着交的）布局，与它变过多少次（停下来才存）。
+    layout_kept: RefCell<Vec<WindowLayout>>,
+    layout_moves: Cell<u64>,
+    /// 每一栏的画布状态。
     canvases: RefCell<HashMap<WindowId, CanvasState>>,
     /// 收件箱面板打开着的窗口（S2b）。
     inbox_open: RefCell<std::collections::HashSet<WindowId>>,
-    /// 每个窗口的 worktree 弹层与请求（S3c）。
+    /// 每个系统窗口的 worktree 弹层与请求（S3c）。
     wtui: RefCell<HashMap<WindowId, berth_ui_model::wtui::WtUi>>,
     /// 冒烟：仓库出现在侧栏的树里了。
     smoke_tree_seen: Cell<bool>,
@@ -238,12 +268,12 @@ pub struct App {
     /// 最近获得焦点的窗口：快捷键作用在它上面。
     current: Cell<WindowId>,
     gpu: Rc<GpuContext>,
-    /// 等用户确认的事（粘贴、剪贴板、链接），每个窗口一件。
+    /// 等用户确认的事（粘贴、剪贴板、链接），每一栏一件。
     asks: RefCell<HashMap<WindowId, Ask>>,
-    /// 各窗口的 Compose 框（S5d）。
+    /// 各系统窗口的 Compose 框（S5d）：跟着当前栏的 pane 走。
     composes: RefCell<HashMap<WindowId, berth_ui_model::compose::Compose>>,
-    /// 各窗口现在的弹层的 id（空 = 没有）。
-    form_shown: RefCell<HashMap<WindowId, String>>,
+    /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
+    form_shown: RefCell<HashMap<WindowId, (WindowId, String)>>,
     /// 问过要不要恢复的 pane（S6c）：这次运行不再问。
     restore_asked: RefCell<std::collections::HashSet<String>>,
     /// 查找框里动过多少次（打字停下来才找）。
@@ -255,6 +285,9 @@ pub struct App {
     smoke_created: Cell<bool>,
     /// 冒烟：已经开始往 pane 里打印图片。
     smoke_image_started: Cell<bool>,
+    /// 冒烟分屏走到哪一步、那一步之前第一栏有多少列；是不是排了一次重画。
+    smoke_step: Cell<(u8, u16)>,
+    smoke_tick: Cell<bool>,
     /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
     shutting_down: Cell<bool>,
     /// 上次显示的连接错误（同样的错误不重复刷新状态行）。
@@ -509,6 +542,9 @@ impl App {
                 self.textures.borrow_mut().clear();
                 *self.snapshot.borrow_mut() = Some(snapshot.clone());
                 let empty = snapshot.panes.is_empty();
+                self.restore_layouts(&snapshot);
+                // 断线期间的改动没存上：连上后再存一次。
+                self.layout_kept.borrow_mut().clear();
                 self.apply(Event::Connected(snapshot));
                 // 断线期间的 ReviewChanged 收不到：重连后每个审查窗口重新拉取。
                 self.review_all(|| ReviewInput::Reconnected);
@@ -774,7 +810,8 @@ impl App {
                     let pane = target.clone();
                     self.apply(Event::Select { window, pane });
                     // 那个 pane 刚好没了：选不过去，就别在别的 pane 上打开框。
-                    if self.model.borrow().selected(window) != Some(target.as_str()) {
+                    let shown = self.model.borrow().view_showing(window, &target);
+                    if shown.is_none() {
                         continue;
                     }
                     let fill = berth_ui_model::compose::Input::Prefill {
@@ -816,7 +853,7 @@ impl App {
                         || self
                             .wtui
                             .borrow()
-                            .get(&window)
+                            .get(&self.window(window))
                             .is_some_and(|u| u.popup().is_some());
                     if !busy {
                         self.ask(window, Ask::Clipboard { text, primary });
@@ -842,6 +879,11 @@ impl App {
                     self.ask(window, Ask::Paste { pane, text });
                 }
                 Effect::Unnotice(id) => berth_shell::nsh::close_notice(id),
+                // 可能正在这一栏的画布的回调里：下一轮再拆它。
+                Effect::ViewGone(v) => {
+                    post_ui(Box::new(move || with_app(|a| a.close_view(v))));
+                }
+                Effect::FocusView(v) => self.focus_view(v),
                 Effect::RaiseWindow(w) => {
                     post_ui(Box::new(move || {
                         with_app(|a| a.shell.with_canvas(slot(w), |c| c.raise()))
@@ -856,59 +898,73 @@ impl App {
 
     fn update_sidebar(&self) {
         let model = self.model.borrow();
-        for w in self.canvases.borrow().keys() {
+        let splits = self.splits.borrow();
+        for win in splits.windows() {
+            let active = splits.active(win).unwrap_or(win);
             let wtui = self.wtui.borrow();
-            let ui = wtui.get(w);
-            let mut entries = sidebar::entries(&model, *w);
+            let ui = wtui.get(&win);
+            let mut entries = sidebar::entries(&model, active);
             sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
             set_sidebar(
-                handle(*w),
+                handle(win),
                 entries,
                 (
                     sidebar::inbox_title(&model),
                     self.inbox_open
                         .borrow()
-                        .contains(w)
+                        .contains(&win)
                         .then(|| sidebar::inbox_rows(&model)),
                 ),
-                sidebar::status_line(&model, *w),
+                sidebar::status_line(&model, active),
                 sidebar::footer(model.conn()),
                 ui.map(|u| u.notices().to_vec()).unwrap_or_default(),
             );
             // 机器重启后能恢复的 pane：只问一次（S6c），问在第一个窗口里。
-            self.ask_restore(&model, *w);
-            // worktree 的弹层（S3c）。
+            self.ask_restore(&model, active);
+            // 弹层一个窗口只画一个：先看当前栏的，再看别的栏还开着的。
+            let mut views = splits.views(win);
+            views.sort_by_key(|v| *v != active);
             let asks = self.asks.borrow();
-            let form = match asks.get(w) {
-                Some(ask) => Some(crate::ask::form(ask)),
-                None => ui
-                    .and_then(|u| crate::worktree::form_of(u, model.worktrees()))
-                    .or_else(|| {
-                        let (n, text, status) = model.find_view(*w)?;
-                        Some(crate::ask::find_form(n, text, status))
-                    }),
-            }
-            .or_else(|| {
-                let mut all = self.composes.borrow_mut();
-                let c = all.get_mut(w)?;
-                let pane = c.pane()?.to_string();
-                let id = format!("compose-{pane}");
-                // 别的弹层盖过它：输入框是新的，从草稿开始。
-                if self
-                    .form_shown
-                    .borrow()
-                    .get(w)
-                    .is_some_and(|old| *old != id)
-                {
-                    c.remount();
-                }
-                let name = model.panes().iter().find(|p| p.id == pane)?.name.clone();
-                Some(crate::ask::compose_form(&pane, &name, c.view()?))
-            });
+            let form = views
+                .iter()
+                .find_map(|v| Some((*v, crate::ask::form(asks.get(v)?))))
+                // worktree 的弹层（S3c）。
+                .or_else(|| {
+                    let form = crate::worktree::form_of(ui?, model.worktrees())?;
+                    Some((active, form))
+                })
+                .or_else(|| {
+                    views.iter().find_map(|v| {
+                        let (n, text, status) = model.find_view(*v)?;
+                        let mut form = crate::ask::find_form(n, text, status);
+                        // 几栏各开各的查找：换一栏就是换一个框。
+                        form.id = format!("{}-{v}", form.id);
+                        Some((*v, form))
+                    })
+                })
+                .or_else(|| {
+                    let mut all = self.composes.borrow_mut();
+                    let c = all.get_mut(&win)?;
+                    let pane = c.pane()?.to_string();
+                    let id = format!("compose-{pane}");
+                    // 别的弹层盖过它：输入框是新的，从草稿开始。
+                    if self
+                        .form_shown
+                        .borrow()
+                        .get(&win)
+                        .is_some_and(|(_, old)| *old != id)
+                    {
+                        c.remount();
+                    }
+                    let name = model.panes().iter().find(|p| p.id == pane)?.name.clone();
+                    Some((active, crate::ask::compose_form(&pane, &name, c.view()?)))
+                });
+            let (owner, form) = form.map_or((active, None), |(v, f)| (v, Some(f)));
             let id = form.as_ref().map_or(String::new(), |f| f.id.clone());
-            self.form_shown.borrow_mut().insert(*w, id);
-            berth_shell::nsh::set_form(handle(*w), form);
+            self.form_shown.borrow_mut().insert(win, (owner, id));
+            berth_shell::nsh::set_form(handle(win), form);
         }
+        self.keep_layout(&model, &splits);
         if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
             println!("berth: smoke worktree tree");
         }
@@ -959,7 +1015,7 @@ impl App {
             .map(|a| a.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join(" ");
-        open_new_pane_popover(handle(w), default);
+        open_new_pane_popover(handle(self.window(w)), default);
     }
 
     fn new_pane_with(self: &Rc<App>, w: WindowId, argv: Vec<String>) {
@@ -1264,14 +1320,20 @@ impl App {
         }
     }
 
-    fn on_sidebar(self: &Rc<App>, w: WindowId, action: SidebarAction) {
+    /// `win`：系统窗口。表单的动作归打开它的那一栏，其余的归当前栏。
+    fn on_sidebar(self: &Rc<App>, win: WindowId, action: SidebarAction) {
+        let w = match &action {
+            SidebarAction::Form(_) => self.form_view(win),
+            _ => self.active(win),
+        };
         match action {
             SidebarAction::Select(pane) => {
                 self.apply(Event::Select { window: w, pane });
-                // 键盘回到终端（点侧栏可能让画布失焦）。
-                self.focus_canvas(w);
+                // 键盘回到终端（点侧栏可能让画布失焦）。它可能在旁边一栏里，当前栏已经换了。
+                self.focus_canvas(self.active(win));
             }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
+            SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Review(pane) => self.open_review(pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
             SidebarAction::OpenPr(url) => self.open_link(w, url, false),
@@ -1295,8 +1357,8 @@ impl App {
             SidebarAction::ToggleInbox => {
                 {
                     let mut open = self.inbox_open.borrow_mut();
-                    if !open.remove(&w) {
-                        open.insert(w);
+                    if !open.remove(&win) {
+                        open.insert(win);
                     }
                 }
                 self.update_sidebar();
@@ -1328,16 +1390,16 @@ impl App {
                     answers,
                 });
             }
-            SidebarAction::AddRepo => self.wt_input(w, WtInput::OpenAddRepo),
-            SidebarAction::ForgetRepo(root) => self.wt_input(w, WtInput::ForgetRepo { root }),
-            SidebarAction::NewWorktree(repo) => self.wt_input(w, WtInput::OpenNew { repo }),
-            SidebarAction::WorktreeStatus(id) => self.wt_input(w, WtInput::OpenStatus { id }),
-            SidebarAction::WorktreeRemove(id) => self.wt_input(w, WtInput::OpenRemove { id }),
-            SidebarAction::WorktreeRetry(id) => self.wt_input(w, WtInput::Retry { id }),
+            SidebarAction::AddRepo => self.wt_input(win, WtInput::OpenAddRepo),
+            SidebarAction::ForgetRepo(root) => self.wt_input(win, WtInput::ForgetRepo { root }),
+            SidebarAction::NewWorktree(repo) => self.wt_input(win, WtInput::OpenNew { repo }),
+            SidebarAction::WorktreeStatus(id) => self.wt_input(win, WtInput::OpenStatus { id }),
+            SidebarAction::WorktreeRemove(id) => self.wt_input(win, WtInput::OpenRemove { id }),
+            SidebarAction::WorktreeRetry(id) => self.wt_input(win, WtInput::Retry { id }),
             SidebarAction::Approve { id, hashes } => {
-                self.wt_input(w, WtInput::Approve { id, hashes })
+                self.wt_input(win, WtInput::Approve { id, hashes })
             }
-            SidebarAction::Skip(id) => self.wt_input(w, WtInput::Skip { id }),
+            SidebarAction::Skip(id) => self.wt_input(win, WtInput::Skip { id }),
             SidebarAction::WorktreePane(id) => {
                 // 在这个 worktree 里开一个默认 shell（cwd 由 daemon 按 worktree 定）。
                 let argv = default_shell()
@@ -1409,19 +1471,19 @@ impl App {
                 }
             }
             SidebarAction::Form(submit) if self.find_shown(w) => self.find_input(w, &submit),
-            SidebarAction::Form(submit) if self.compose_shown(w) => {
+            SidebarAction::Form(submit) if self.compose_shown(win) => {
                 if let Some(input) = crate::ask::compose_input(&submit) {
-                    self.compose(w, input);
+                    self.compose(win, input);
                 }
             }
             SidebarAction::Form(submit) => {
                 let input = {
                     let wtui = self.wtui.borrow();
-                    crate::worktree::input_of(&submit, wtui.get(&w).and_then(|u| u.popup()))
+                    crate::worktree::input_of(&submit, wtui.get(&win).and_then(|u| u.popup()))
                 };
                 let closing = matches!(input, Some(WtInput::Close));
                 if let Some(input) = input {
-                    self.wt_input(w, input);
+                    self.wt_input(win, input);
                 }
                 if closing {
                     self.focus_canvas(w);
@@ -1429,7 +1491,7 @@ impl App {
             }
             SidebarAction::OpenItem(id) => {
                 self.apply(Event::OpenInboxItem { window: w, id });
-                self.focus_canvas(w);
+                self.focus_canvas(self.active(win));
             }
         }
     }
@@ -1538,10 +1600,12 @@ impl App {
         });
     }
 
-    /// 窗口 `w` 现在的弹层是不是 Compose 框。
+    /// 系统窗口 `w` 现在的弹层是不是 Compose 框。
     fn compose_shown(&self, w: WindowId) -> bool {
         let shown = self.form_shown.borrow();
-        shown.get(&w).is_some_and(|id| id.starts_with("compose-"))
+        shown
+            .get(&w)
+            .is_some_and(|(_, id)| id.starts_with("compose-"))
     }
 
     /// 打开着的 Compose 框跟着窗口选中的 pane 走；pane 没了就收起。
@@ -1554,7 +1618,7 @@ impl App {
             for (w, c) in all.iter_mut() {
                 c.tidy(&|pane| model.panes().iter().any(|p| p.id == pane));
                 let Some(pane) = c.pane() else { continue };
-                match model.selected(*w) {
+                match model.selected(self.active(*w)) {
                     Some(now) if now == pane => {}
                     Some(now) => todo.push((*w, Input::Open(now.to_string()))),
                     None => todo.push((*w, Input::Close)),
@@ -1567,8 +1631,10 @@ impl App {
         }
     }
 
+    /// `w`：系统窗口，或它里面的任何一栏。
     fn compose(self: &Rc<App>, w: WindowId, input: berth_ui_model::compose::Input) {
         use berth_ui_model::compose::{Input, Output};
+        let w = self.window(w);
         let outputs = self
             .composes
             .borrow_mut()
@@ -1595,17 +1661,17 @@ impl App {
                     });
                 }
                 Output::Redraw => self.update_sidebar(),
-                Output::Closed => self.focus_canvas(w),
+                Output::Closed => self.focus_canvas(self.active(w)),
             }
         }
     }
 
-    /// 窗口 `w` 现在的弹层是不是查找（见 `update_sidebar` 的先后）。
+    /// `w` 这一栏的弹层是不是查找（见 `update_sidebar` 的先后）。
     fn find_shown(&self, w: WindowId) -> bool {
         let busy = self
             .wtui
             .borrow()
-            .get(&w)
+            .get(&self.window(w))
             .is_some_and(|u| u.popup().is_some());
         !busy && self.model.borrow().find_view(w).is_some()
     }
@@ -1661,39 +1727,295 @@ impl App {
     /// 焦点通知，只能靠输入判断）。
     fn touch(self: &Rc<App>, w: WindowId) {
         if self.current.get() != w {
-            self.current.set(w);
+            self.activate(w);
             self.apply(Event::WindowFocused(w));
         }
     }
 
-    /// 为窗口 `w`（外壳里的 `h`）建画布、挂上、布局，并告诉模型。
-    fn open_canvas(self: &Rc<App>, w: WindowId, h: WindowHandle) {
+    /// 栏所在的系统窗口。已经是系统窗口的编号时原样返回（它的第一栏可能已经收起）。
+    fn window(&self, v: WindowId) -> WindowId {
+        self.splits.borrow().window_of(v).unwrap_or(v)
+    }
+
+    /// 系统窗口的当前栏。
+    fn active(&self, win: WindowId) -> WindowId {
+        self.splits.borrow().active(win).unwrap_or(win)
+    }
+
+    /// 系统窗口现在画着的弹层是哪一栏的。
+    fn form_view(&self, win: WindowId) -> WindowId {
+        match self.form_shown.borrow().get(&win) {
+            Some((v, id)) if !id.is_empty() && self.canvases.borrow().contains_key(v) => *v,
+            _ => self.active(win),
+        }
+    }
+
+    /// `v` 成了当前栏。
+    fn activate(&self, v: WindowId) {
+        self.current.set(v);
+        let changed = self.splits.borrow_mut().focus(v);
+        if changed {
+            // 压暗的换了一栏。
+            self.redraw_all();
+        }
+    }
+
+    /// 把焦点移到 `v` 这一栏；刚分出来、还没挂上的，挂上时得到焦点。
+    fn focus_view(&self, v: WindowId) {
+        self.activate(v);
+        post_ui(Box::new(move || with_app(|a| a.shell.focus(slot(v)))));
+    }
+
+    /// 布局变了，画布的容器会重建；重建时键盘焦点可能掉在外面（容器先拆、画布后挂）。
+    /// 过一会儿看一眼：还是当前栏、没有弹层、画布却没有焦点，就再给一次。
+    fn refocus_later(&self, v: WindowId) {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    let lost = a.canvases.borrow().get(&v).is_some_and(|c| !c.focused);
+                    let win = a.window(v);
+                    // 给焦点会当场回调进来：之前借的都要还掉。
+                    let covered = a
+                        .form_shown
+                        .borrow()
+                        .get(&win)
+                        .is_some_and(|(_, id)| !id.is_empty());
+                    if lost && !covered && a.current.get() == v {
+                        a.shell.focus(slot(v));
+                    }
+                });
+            }));
+        });
+    }
+
+    fn apply_layout(&self, win: WindowId) {
+        let tree = self.splits.borrow().layout(win);
+        if let Some(tree) = tree {
+            let sidebar_pt = Some(220.0);
+            self.shell
+                .apply_layout(handle(win), &Layout { sidebar_pt, tree });
+        }
+    }
+
+    /// 把 `from` 这一栏分成两栏，新的在后面。`show`：显示这个 pane；None = 开一个新 shell。
+    fn split(self: &Rc<App>, from: WindowId, axis: Axis, show: Option<String>) {
+        if self.model.borrow().conn() != ConnState::Connected {
+            return set_status("没连上 daemon，不能分屏");
+        }
+        // 还没画过的（刚分出来、按着快捷键不放）不知道多大：不分。
+        let (size, zoom) = match self.canvases.borrow().get(&from) {
+            Some(c) => (c.size_pt, c.zoom),
+            None => return,
+        };
+        let Some((width, height)) = size else { return };
+        let along = match axis {
+            Axis::Horizontal => width,
+            Axis::Vertical => height,
+        };
+        if along < MIN_SPLIT_PT {
+            let text = "这一栏太小，不能再分".to_string();
+            return self.apply(Event::Say { window: from, text });
+        }
+        let Some(new) = self.splits.borrow_mut().split(from, axis) else {
+            return;
+        };
+        let win = self.window(from);
+        if !self.mount_view(new, win) {
+            self.splits.borrow_mut().collapse(new);
+            return;
+        }
+        if let Some(c) = self.canvases.borrow_mut().get_mut(&new) {
+            c.zoom = zoom;
+        }
+        self.apply_layout(win);
+        self.apply(Event::Split {
+            window: new,
+            from,
+            show,
+            argv: default_shell()
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect(),
+            cwd: home().to_string_lossy().into_owned(),
+        });
+        self.focus_view(new);
+        self.redraw_all();
+    }
+
+    /// 收起一栏，pane 继续跑。窗口的最后一栏不收。
+    fn close_view(self: &Rc<App>, v: WindowId) {
+        let win = self.window(v);
+        let next = self.splits.borrow_mut().collapse(v);
+        let Some(next) = next else {
+            return self.apply(Event::ViewKept(v));
+        };
+        let focused = self.current.get() == v;
+        // 「重启后恢复哪些」这次运行只问一次：问它的那一栏收起时换到旁边接着问。
+        let asked = self.asks.borrow_mut().remove(&v);
+        if let Some(ask @ Ask::Restore { .. }) = asked {
+            self.asks.borrow_mut().entry(next).or_insert(ask);
+        }
+        self.drop_view(win, v);
+        self.apply_layout(win);
+        self.apply(Event::WindowClosed(v));
+        if focused {
+            self.focus_view(next);
+            self.refocus_later(next);
+        }
+        self.redraw_all();
+        self.update_sidebar();
+    }
+
+    /// 卸下一栏的画布，忘掉它的状态。
+    fn drop_view(&self, win: WindowId, v: WindowId) {
+        self.shell.unmount_canvas(handle(win), slot(v));
+        self.canvases.borrow_mut().remove(&v);
+        self.asks.borrow_mut().remove(&v);
+    }
+
+    /// 按存着的布局摆好各窗口（分屏规格 3.5）。只在第一次连上时、模型收到快照之前做。
+    fn restore_layouts(self: &Rc<App>, snapshot: &Snapshot) {
+        if self.restored.replace(true) {
+            return;
+        }
+        let known = |id: &str| snapshot.panes.iter().any(|p| p.id == id);
+        for (i, saved) in snapshot.layouts.iter().enumerate() {
+            let win = if i == 0 {
+                MAIN
+            } else {
+                // 先看有没有还在的 pane：没有就不开这个窗口。
+                let mut trial = Splits::default();
+                if trial.restore(MAIN, saved, &known).is_empty() {
+                    continue;
+                }
+                let h = self.shell.open_window(WindowSpec {
+                    title: window_title(),
+                    size_pt: (1000, 700),
+                });
+                self.open_canvas(window_of(h), h);
+                window_of(h)
+            };
+            let shown = self.splits.borrow_mut().restore(win, saved, &known);
+            for (v, pane) in shown {
+                // 画布建不成的那一栏收起来，别留个空洞。
+                if v != win && !self.mount_view(v, win) {
+                    self.splits.borrow_mut().collapse(v);
+                    continue;
+                }
+                self.apply(Event::Restored {
+                    window: v,
+                    host: win,
+                    pane,
+                });
+            }
+            self.apply_layout(win);
+            self.focus_view(self.active(win));
+        }
+    }
+
+    /// 布局、选中的 pane 变了：停下来 1 秒没再变就交给 daemon 存。
+    /// 退出时各窗口会陆续关掉，等不到这 1 秒，所以不会把布局存空。
+    fn keep_layout(&self, model: &AppModel, splits: &Splits) {
+        if !self.restored.get() || self.shutting_down.get() || model.conn() != ConnState::Connected
+        {
+            return;
+        }
+        let now = splits.save(&|v| model.selected(v).map(str::to_owned));
+        if *self.layout_kept.borrow() == now {
+            return;
+        }
+        *self.layout_kept.borrow_mut() = now.clone();
+        let n = self.layout_moves.get() + 1;
+        self.layout_moves.set(n);
+        std::thread::spawn(move || {
+            std::thread::sleep(LAYOUT_SETTLE);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    if a.layout_moves.get() == n && !a.shutting_down.get() {
+                        a.apply(Event::SaveLayout(SaveLayout { windows: now }));
+                    }
+                });
+            }));
+        });
+    }
+
+    /// 冒烟：第一栏每画一帧看一次——分一栏；它变窄了、新的一栏也画出来了，就收起；再变宽才算通过。
+    fn smoke_split(self: &Rc<App>, cols: u16) {
+        let (step, before) = self.smoke_step.get();
+        match step {
+            0 => {
+                self.smoke_step.set((1, cols));
+                post_ui(Box::new(|| {
+                    with_app(|a| a.split(MAIN, Axis::Horizontal, None));
+                }));
+            }
+            1 if cols < before && smoke::seen(smoke::SPLIT) => {
+                self.smoke_step.set((2, cols));
+                let views = self.splits.borrow().views(MAIN);
+                if let Some(v) = views.into_iter().find(|v| *v != MAIN) {
+                    post_ui(Box::new(move || with_app(|a| a.close_view(v))));
+                }
+            }
+            2 if cols > before => {
+                self.smoke_step.set((3, cols));
+                smoke::presented(smoke::COLLAPSED);
+            }
+            3 => return,
+            _ => {}
+        }
+        // 没有新内容就不会再画：过一会儿自己再要一帧（同时只排一次）。
+        if !self.smoke_tick.replace(true) {
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                post_ui(Box::new(|| {
+                    with_app(|a| {
+                        a.smoke_tick.set(false);
+                        a.shell.redraw(slot(MAIN));
+                    })
+                }));
+            });
+        }
+    }
+
+    /// 为一栏建画布、挂上（在系统窗口 `win` 里）。
+    fn mount_view(&self, w: WindowId, win: WindowId) -> bool {
         let mut canvas = match new_canvas(self.gpu.clone()) {
             Ok(c) => c,
-            Err(e) => return fail("canvas", &e),
+            Err(e) => {
+                fail("canvas", &e);
+                return false;
+            }
         };
         canvas.set_input_handler(Box::new(CanvasInput { w }));
-        // 每个窗口一个渲染器：两个窗口在不同缩放的显示器上时，共用一个会每帧重建字形。
+        // 每一栏一个渲染器：两个窗口在不同缩放的显示器上时，共用一个会每帧重建字形。
         let r = match new_renderer(&self.gpu) {
             Ok(r) => Rc::new(RefCell::new(r)),
-            Err(e) => return fail("fonts", &e),
+            Err(e) => {
+                fail("fonts", &*e);
+                return false;
+            }
         };
         let g = self.gpu.clone();
         canvas
             .frame_sink()
             .request_redraw_callback(Box::new(move |sink, _timing| draw(w, &g, &r, sink)));
         self.canvases.borrow_mut().insert(w, CanvasState::new());
+        self.shell.mount_canvas(handle(win), slot(w), canvas);
+        true
+    }
+
+    /// 为系统窗口 `w`（外壳里的 `h`）建第一栏、布局，并告诉模型。
+    fn open_canvas(self: &Rc<App>, w: WindowId, h: WindowHandle) {
+        debug_assert_eq!(h, handle(w));
+        if !self.mount_view(w, w) {
+            return;
+        }
+        self.splits.borrow_mut().open(w);
         self.wtui
             .borrow_mut()
             .insert(w, berth_ui_model::wtui::WtUi::new());
-        self.shell.mount_canvas(h, slot(w), canvas);
-        self.shell.apply_layout(
-            h,
-            &Layout {
-                sidebar_pt: Some(220.0),
-                tree: LayoutTree::Leaf(slot(w)),
-            },
-        );
+        self.apply_layout(w);
         self.current.set(w);
         // 画布尺寸要等第一次画帧才知道（0 表示还不知道，模型不会发 0 尺寸）。
         self.apply(Event::WindowOpened {
@@ -1715,17 +2037,19 @@ impl App {
 
     /// 用户关掉了窗口 `w`：卸下画布，告诉模型（它退订不再有人看的 pane）。
     fn window_closed(self: &Rc<App>, w: WindowId) {
-        self.shell.unmount_canvas(handle(w), slot(w));
-        self.canvases.borrow_mut().remove(&w);
-        self.asks.borrow_mut().remove(&w);
+        let views = self.splits.borrow_mut().close_window(w);
         self.inbox_open.borrow_mut().remove(&w);
         self.wtui.borrow_mut().remove(&w);
         self.composes.borrow_mut().remove(&w);
         self.form_shown.borrow_mut().remove(&w);
-        if self.current.get() == w {
-            self.current.set(MAIN);
+        for v in views {
+            self.drop_view(w, v);
+            if self.current.get() == v {
+                self.current.set(self.active(MAIN));
+            }
+            self.apply(Event::WindowClosed(v));
         }
-        self.apply(Event::WindowClosed(w));
+        self.update_sidebar();
     }
 
     /// 冒烟结束：关掉所有 pane，等它们从列表里消失（daemon 的停止不会结束 pane），
@@ -2006,7 +2330,7 @@ impl InputHandler for CanvasInput {
             }
             if focused {
                 a.refresh_settings();
-                a.current.set(w);
+                a.activate(w);
                 a.apply(Event::WindowFocused(w));
             } else {
                 // 画布失焦（切到别的应用、别的窗口、最小化、弹层拿走键盘）：不再算「正在看」。
@@ -2199,6 +2523,10 @@ fn draw_app(
         }
     }
     let grid_size = renderer.grid_size(size);
+    if let Some(c) = app.canvases.borrow_mut().get_mut(&w) {
+        let pt = |px: u32| f64::from(px) / scale.max(0.1);
+        c.size_pt = (size.0 > 0 && size.1 > 0).then(|| (pt(size.0), pt(size.1)));
+    }
     // 单元格的像素大小变了（第一帧、换了缩放）：告诉 daemon，程序问文字区多大时用。
     let cell = renderer.cell();
     let cell_px = (cell.width, cell.height);
@@ -2267,6 +2595,7 @@ fn draw_app(
     };
     // 光标的形状、整屏反显、程序改过的颜色跟着 pane；闪烁先画成常亮。
     let base = app.settings.borrow().theme.clone();
+    let dimmed = app.splits.borrow().is_dimmed(w);
     let (found, found_now) = app.model.borrow().found_cells(w);
     let (decor, theme) = match app.model.borrow().mirror(w).filter(|_| from_pane) {
         Some(m) => {
@@ -2282,11 +2611,18 @@ fn draw_app(
                     current: app.model.borrow().current_command(w),
                     found,
                     found_now,
+                    dimmed,
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )
         }
-        None => (Decor::default(), base),
+        None => (
+            Decor {
+                dimmed,
+                ..Decor::default()
+            },
+            base,
+        ),
     };
     renderer.set_theme(&theme);
     // 断线中照旧画手上的；重连了、快照还没来时不画（句柄可能已经不是那张图）。
@@ -2342,6 +2678,9 @@ fn draw_app(
     }
     if from_pane && app.smoke {
         smoke::presented(slot(w));
+        if w == MAIN {
+            app.smoke_split(grid_size.0);
+        }
         if placements.iter().any(|p| textures.drawable(p.handle)) {
             smoke::presented(smoke::IMAGE);
         }
@@ -2466,6 +2805,78 @@ fn fail(what: &str, e: &dyn std::fmt::Display) {
     set_status(&format!("{what}: {e}"));
 }
 
+/// 全部外壳快捷键，与没能登记上的（冲突、这个平台不许用）。
+fn shortcuts() -> (ShortcutTable, Vec<String>) {
+    let mut table = ShortcutTable::new(ShortcutStyle::current());
+    let mut problems = Vec::new();
+    for (c, shift, id) in [
+        ('t', false, NEW_PANE),
+        ('w', true, CLOSE_PANE),
+        ('n', false, NEW_WINDOW),
+        ('v', false, PASTE),
+        ('c', false, COPY),
+        ('f', false, FIND),
+    ]
+    .into_iter()
+    .chain(ZOOMS.map(|(c, id, _)| (c, false, id)))
+    {
+        if let Err(e) = table.insert(chord(c, shift), id) {
+            problems.push(format!("{c}: {e}"));
+        }
+    }
+    if ShortcutStyle::current() == ShortcutStyle::MacCmd {
+        // 「Cmd 加」多半是按着 Shift 按的。
+        if let Err(e) = table.insert(chord('=', true), ZOOMS[0].1) {
+            problems.push(format!("+: {e}"));
+        }
+        for (code, id, _) in SCROLLS {
+            let mods = chord('v', false).mods;
+            if let Err(e) = table.insert(Chord { code, mods }, id) {
+                problems.push(format!("{code:?}: {e}"));
+            }
+        }
+    }
+    // Ctrl+Shift+C 已经是复制选区、Ctrl+Shift+T 是新建：别的平台用 O、Z。
+    let (output, undo) = match ShortcutStyle::current() {
+        ShortcutStyle::MacCmd => (chord('c', true), chord('t', true)),
+        ShortcutStyle::CtrlShift => (chord('o', true), chord('z', true)),
+    };
+    // Ctrl+Shift+D 已经是向右分：别的平台向下分用 S。
+    let split_down = match ShortcutStyle::current() {
+        ShortcutStyle::MacCmd => chord('d', true),
+        ShortcutStyle::CtrlShift => chord('s', true),
+    };
+    let mods = output.mods;
+    for (chord, id) in JUMPS
+        .map(|(code, id, _)| (Chord { code, mods }, id))
+        .into_iter()
+        .chain([
+            (output, COPY_OUTPUT),
+            (undo, UNDO_CLOSE),
+            (chord('e', true), COMPOSE),
+            (chord('a', true), HAND_OFF),
+            (chord('r', true), REMOTE),
+            (chord('l', true), RENAME),
+            (chord('d', false), SPLIT_RIGHT),
+            (split_down, SPLIT_DOWN),
+            (chord('x', true), COLLAPSE),
+        ])
+        .chain(SIDES.map(|(code, id, _)| {
+            // Cmd+Option / Ctrl+Shift+Alt。
+            let mods = Mods {
+                alt: true,
+                ..chord('d', false).mods
+            };
+            (Chord { code, mods }, id)
+        }))
+    {
+        if let Err(e) = table.insert(chord, id) {
+            problems.push(format!("{chord:?}: {e}"));
+        }
+    }
+    (table, problems)
+}
+
 /// `berth_shell::nsh::run` 的 setup：在 UI 线程上建 GPU、画布、快捷键与侧栏，开始连接 daemon。
 pub fn setup(shell: &NshShellHost) {
     let gpu = match GpuContext::new(&GpuOptions::platform_default()) {
@@ -2498,11 +2909,17 @@ pub fn setup(shell: &NshShellHost) {
         link: RefCell::new(None),
         generation: Cell::new(0),
         snapshot: RefCell::new(None),
+        splits: RefCell::new(Splits::default()),
+        restored: Cell::new(false),
+        layout_kept: RefCell::new(Vec::new()),
+        layout_moves: Cell::new(0),
         canvases: RefCell::new(HashMap::new()),
         inbox_open: RefCell::new(std::collections::HashSet::new()),
         reviews: RefCell::new(HashMap::new()),
         smoke_review_seen: Cell::new(false),
         smoke_image_started: Cell::new(false),
+        smoke_step: Cell::new((0, 0)),
+        smoke_tick: Cell::new(false),
         asks: RefCell::new(HashMap::new()),
         composes: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
@@ -2523,55 +2940,9 @@ pub fn setup(shell: &NshShellHost) {
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
-    let mut table = ShortcutTable::new(ShortcutStyle::current());
-    for (c, shift, id) in [
-        ('t', false, NEW_PANE),
-        ('w', true, CLOSE_PANE),
-        ('n', false, NEW_WINDOW),
-        ('v', false, PASTE),
-        ('c', false, COPY),
-        ('f', false, FIND),
-    ]
-    .into_iter()
-    .chain(ZOOMS.map(|(c, id, _)| (c, false, id)))
-    {
-        if let Err(e) = table.insert(chord(c, shift), id) {
-            eprintln!("berth: shortcut {c}: {e}");
-        }
-    }
-    if ShortcutStyle::current() == ShortcutStyle::MacCmd {
-        // 「Cmd 加」多半是按着 Shift 按的。
-        if let Err(e) = table.insert(chord('=', true), ZOOMS[0].1) {
-            eprintln!("berth: shortcut +: {e}");
-        }
-        for (code, id, _) in SCROLLS {
-            let mods = chord('v', false).mods;
-            if let Err(e) = table.insert(Chord { code, mods }, id) {
-                eprintln!("berth: shortcut {code:?}: {e}");
-            }
-        }
-    }
-    // Ctrl+Shift+C 已经是复制选区、Ctrl+Shift+T 是新建：别的平台用 O、Z。
-    let (output, undo) = match ShortcutStyle::current() {
-        ShortcutStyle::MacCmd => (chord('c', true), chord('t', true)),
-        ShortcutStyle::CtrlShift => (chord('o', true), chord('z', true)),
-    };
-    let mods = output.mods;
-    for (chord, id) in JUMPS
-        .map(|(code, id, _)| (Chord { code, mods }, id))
-        .into_iter()
-        .chain([
-            (output, COPY_OUTPUT),
-            (undo, UNDO_CLOSE),
-            (chord('e', true), COMPOSE),
-            (chord('a', true), HAND_OFF),
-            (chord('r', true), REMOTE),
-            (chord('l', true), RENAME),
-        ])
-    {
-        if let Err(e) = table.insert(chord, id) {
-            eprintln!("berth: shortcut {chord:?}: {e}");
-        }
+    let (table, problems) = shortcuts();
+    for p in problems {
+        eprintln!("berth: shortcut {p}");
     }
     shell.register_shortcuts(&table);
     // 快捷键作用在最近获得焦点的窗口上。
@@ -2609,6 +2980,18 @@ pub fn setup(shell: &NshShellHost) {
                 if let Some((pane, current)) = picked {
                     a.ask(w, Ask::Rename { pane, current });
                 }
+            } else if id == SPLIT_RIGHT {
+                a.split(w, Axis::Horizontal, None);
+            } else if id == SPLIT_DOWN {
+                a.split(w, Axis::Vertical, None);
+            } else if id == COLLAPSE {
+                // 正在这个画布的按键回调里：下一轮再拆它。
+                post_ui(Box::new(move || with_app(|a| a.close_view(w))));
+            } else if let Some((_, _, side)) = SIDES.into_iter().find(|s| s.1 == id) {
+                let next = a.splits.borrow().neighbor(w, side);
+                if let Some(v) = next {
+                    a.focus_view(v);
+                }
             } else if id == HAND_OFF {
                 let key = CommandKey::HandOff;
                 a.apply(Event::Command { window: w, key });
@@ -2642,6 +3025,21 @@ pub fn setup(shell: &NshShellHost) {
     set_sidebar_handler(Box::new(|h, action| {
         post_ui(Box::new(move || {
             with_app(|a| a.on_sidebar(window_of(h), action));
+        }));
+    }));
+    // 拖完了分隔条：记下各栏的尺寸，再分、收起、重建时照着来。
+    berth_shell::nsh::set_resize_handler(std::sync::Arc::new(|h, path, sizes| {
+        post_ui(Box::new(move || {
+            with_app(|a| {
+                let win = window_of(h);
+                a.splits.borrow_mut().set_sizes(win, &path, &sizes);
+                a.apply_layout(win);
+                let v = a.active(win);
+                if a.current.get() == v {
+                    a.refocus_later(v);
+                }
+                a.update_sidebar();
+            });
         }));
     }));
     set_window_closed_handler(Box::new(|h| {
@@ -2733,6 +3131,12 @@ mod tests {
         ] {
             assert!(!local_address(no), "{no}");
         }
+    }
+
+    /// 登记不上的快捷键按了没有反应，只在启动时的错误输出里有一行：三个平台都要一个不差。
+    #[test]
+    fn every_shortcut_registers() {
+        assert_eq!(super::shortcuts().1, Vec::<String>::new());
     }
 
     #[test]

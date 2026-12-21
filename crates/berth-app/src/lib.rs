@@ -15,4 +15,5 @@ pub mod review;
 pub mod settings;
 pub mod sidebar;
 pub mod smoke;
+pub mod splits;
 pub mod worktree;

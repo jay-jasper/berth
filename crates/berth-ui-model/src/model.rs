@@ -13,9 +13,9 @@ use term_proto::msg::{
     CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, OpenUrl, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus,
-    RepoState, Restore, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, Snapshot, StatePatch,
-    StatusSource, Subscribe, TextData, TextFetch, ThemeColors, UndoClose, WorktreeState,
-    command_envelope, delta_op, pane_input, state_op,
+    RepoState, Restore, SaveLayout, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, Snapshot,
+    StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors, UndoClose,
+    WorktreeState, command_envelope, delta_op, pane_input, state_op,
 };
 
 use crate::find::Find;
@@ -191,6 +191,8 @@ pub struct PaneView {
     pub restorable: bool,
     /// 恢复时接着哪个 agent 的会话；空 = 只开 shell。
     pub resume: String,
+    /// 它顶替的旧 pane（恢复出来的才有）。
+    pub replaces: String,
     /// 里面的程序正在监听的端口（S6d）：(端口, 地址, 进程名)。
     pub ports: Vec<(u16, String, String)>,
     created: u64,
@@ -235,6 +237,7 @@ impl PaneView {
             cwd: p.cwd.clone(),
             restorable: p.restorable,
             resume: p.resume.clone(),
+            replaces: p.replaces.clone(),
             ports: p
                 .ports
                 .iter()
@@ -260,6 +263,30 @@ pub enum Event {
         rows: u16,
     },
     WindowClosed(WindowId),
+    /// 在 `from` 所在的系统窗口里多开一栏 `window`（分屏规格 3.1）。`show`：显示这个已有的 pane；
+    /// None：新建一个（在 `from` 那个 pane 的当前目录），出现之前这一栏空着。
+    Split {
+        window: WindowId,
+        from: WindowId,
+        show: Option<String>,
+        argv: Vec<String>,
+        cwd: String,
+    },
+    /// 按存着的布局摆出一栏（还没连上时）：属于系统窗口 `host`，显示 `pane`。
+    Restored {
+        window: WindowId,
+        host: WindowId,
+        pane: String,
+    },
+    /// 让收起的那一栏收不掉（已经是最后一栏）：留着，自己选一个 pane。
+    ViewKept(WindowId),
+    /// 在这一栏的画面上说一句话。
+    Say {
+        window: WindowId,
+        text: String,
+    },
+    /// 把所有窗口的布局交给 daemon 存着。
+    SaveLayout(SaveLayout),
     WindowFocused(WindowId),
     /// 主题换了（`set_theme` 之后）：重新订阅，daemon 才知道程序查询颜色时该答什么。
     ThemeChanged,
@@ -480,10 +507,20 @@ pub enum Effect {
     Unnotice(String),
     /// 把窗口提到前面（点了通知）。
     RaiseWindow(WindowId),
+    /// 这一栏没有东西可显示了，而同一个系统窗口里还有别的栏：收起它（之后发 `WindowClosed`）。
+    ViewGone(WindowId),
+    /// 要看的 pane 已经在这一栏里：焦点移过去。
+    FocusView(WindowId),
 }
 
 #[derive(Debug, Default)]
 struct Window {
+    /// 属于哪个系统窗口（分屏：几栏同属一个）。
+    host: WindowId,
+    /// 等着新建的（或恢复出来的）pane 出现：先空着，不自动选别的。
+    waiting: bool,
+    /// 已经让窗口程序收起（`ViewGone`），还没收完：不算旁边的栏。
+    leaving: bool,
     selected: Option<String>,
     /// 这个窗口看过的每个 pane 的 `out_seq`。
     seen: HashMap<String, u64>,
@@ -527,6 +564,8 @@ pub struct AppModel {
     panes: Vec<PaneView>,
     windows: BTreeMap<WindowId, Window>,
     focused: Option<WindowId>,
+    /// 上次有焦点的那一栏（应用切到后台后还记着）。
+    last_focused: Option<WindowId>,
     /// 已订阅的 pane 与它的镜像（按 pane，多个窗口共用；有窗口显示它才订阅）。
     mirrors: HashMap<String, ScreenMirror>,
     backoff: Duration,
@@ -676,6 +715,7 @@ impl AppModel {
             panes: Vec::new(),
             windows: BTreeMap::new(),
             focused: None,
+            last_focused: None,
             mirrors: HashMap::new(),
             backoff: BACKOFF_START,
             next_cmd: 1,
@@ -2049,30 +2089,53 @@ impl AppModel {
                 self.windows.insert(
                     window,
                     Window {
-                        selected: None,
+                        host: window,
                         seen,
                         cols,
                         rows,
-                        cell: (0, 0),
-                        top: None,
-                        behind: false,
-                        pressed: 0,
-                        selection: None,
-                        hover: None,
-                        link: None,
-                        toast: None,
-                        current: None,
-                        copied: None,
-                        find: None,
-                        sticky: None,
-                        sticky_again: false,
-                        sticky_at: None,
-                        last_find: String::new(),
+                        ..Window::default()
                     },
                 );
-                self.focused = Some(window);
+                (self.focused, self.last_focused) = (Some(window), Some(window));
                 self.ensure_selections(&mut fx);
                 fx.push(Effect::RedrawSidebar);
+            }
+            Event::Split {
+                window,
+                from,
+                show,
+                argv,
+                cwd,
+            } => {
+                let Some(near) = self.windows.get(&from) else {
+                    return fx;
+                };
+                // 点「并」的时候它刚好没了：别拿一个新 shell 充数。
+                let known = show.as_ref().is_none_or(|id| self.pane(id).is_some());
+                let view = Window {
+                    host: near.host,
+                    waiting: true,
+                    seen: near.seen.clone(),
+                    ..Window::default()
+                };
+                let (pane, size) = (near.selected.clone(), (near.cols, near.rows));
+                self.windows.insert(window, view);
+                match show {
+                    _ if !known => self.give_up_waiting(window, &mut fx),
+                    Some(id) => self.set_selection(window, Some(id), &mut fx),
+                    None => self.new_pane(window, pane, size, argv, cwd, String::new(), &mut fx),
+                }
+                fx.push(Effect::RedrawSidebar);
+            }
+            Event::Restored { window, host, pane } => {
+                let win = self.windows.entry(window).or_default();
+                (win.host, win.selected) = (host, Some(pane.clone()));
+                self.mirrors.entry(pane).or_default();
+            }
+            Event::ViewKept(window) => self.stay(window, &mut fx),
+            Event::Say { window, text } => self.toast_near(window, text, &mut fx),
+            Event::SaveLayout(l) => {
+                self.command(command_envelope::Command::SaveLayout(l), &mut fx);
             }
             Event::WindowClosed(window) => {
                 let shown = self.windows.get(&window).and_then(|w| w.selected.clone());
@@ -2102,7 +2165,7 @@ impl AppModel {
             }
             Event::WindowFocused(window) => {
                 if self.windows.contains_key(&window) {
-                    self.focused = Some(window);
+                    (self.focused, self.last_focused) = (Some(window), Some(window));
                     self.resize_if_owner(window, &mut fx);
                     self.mark_seen(window, false, true, &mut fx);
                     fx.push(Effect::RedrawSidebar);
@@ -2124,11 +2187,11 @@ impl AppModel {
                 let Some(item) = self.inbox.iter().find(|i| i.id == id).cloned() else {
                     return fx;
                 };
-                let window = self.focused.or_else(|| self.windows.keys().next().copied());
+                let window = self.front();
                 if let Some(w) = window
                     && self.pane(&item.pane).is_some()
                 {
-                    self.set_selection(w, Some(item.pane.clone()), &mut fx);
+                    let w = self.show(w, item.pane.clone(), &mut fx);
                     self.mark_seen(w, true, true, &mut fx);
                     fx.push(Effect::RaiseWindow(w));
                 }
@@ -2161,8 +2224,8 @@ impl AppModel {
                     return fx;
                 };
                 if self.windows.contains_key(&window) && self.pane(&item.pane).is_some() {
-                    self.set_selection(window, Some(item.pane.clone()), &mut fx);
-                    self.mark_seen(window, true, true, &mut fx);
+                    let w = self.show(window, item.pane.clone(), &mut fx);
+                    self.mark_seen(w, true, true, &mut fx);
                 }
                 if !item.read {
                     let cmd = command_envelope::Command::MarkRead(MarkRead {
@@ -2175,9 +2238,9 @@ impl AppModel {
             Event::FixChecks { window, worktree } => self.fix_checks(window, &worktree, &mut fx),
             Event::Select { window, pane } => {
                 if self.windows.contains_key(&window) && self.pane(&pane).is_some() {
-                    self.set_selection(window, Some(pane), &mut fx);
+                    let w = self.show(window, pane, &mut fx);
                     // 点选本身就是在看（点侧栏时画布会失焦）。
-                    self.mark_seen(window, true, true, &mut fx);
+                    self.mark_seen(w, true, true, &mut fx);
                 }
             }
             Event::Screen(frame) => self.on_screen(frame, &mut fx),
@@ -2203,8 +2266,7 @@ impl AppModel {
                     .keys()
                     .copied()
                     .find(|w| self.selected(*w) == Some(o.pane.as_str()))
-                    .or(self.focused)
-                    .or_else(|| self.windows.keys().next().copied());
+                    .or_else(|| self.front());
                 if let Some(window) = window {
                     fx.push(Effect::OpenLink { window, url: o.url });
                 }
@@ -2322,26 +2384,8 @@ impl AppModel {
                 let Some(win) = self.windows.get(&window) else {
                     return fx;
                 };
-                // 画布还没布局（尺寸 0）时用 80×24，之后选中时会按画布改尺寸。
-                let (cols, rows) = if win.cols == 0 || win.rows == 0 {
-                    (80, 24)
-                } else {
-                    (u32::from(win.cols), u32::from(win.rows))
-                };
-                let cmd = command_envelope::Command::NewPane(NewPane {
-                    title: String::new(),
-                    // 落在这个窗口正看着的 pane 的当前目录（daemon 知道的话）。
-                    near: win.selected.clone().unwrap_or_default(),
-                    worktree,
-                    argv,
-                    cwd,
-                    cols,
-                    rows,
-                    env: Vec::new(),
-                });
-                if let Some(cmd_id) = self.command(cmd, &mut fx) {
-                    self.pending_new.insert(cmd_id, window);
-                }
+                let (near, size) = (win.selected.clone(), (win.cols, win.rows));
+                self.new_pane(window, near, size, argv, cwd, worktree, &mut fx);
             }
             Event::Rename { pane, name } => {
                 let cmd = command_envelope::Command::SetTitle(SetTitle { pane, title: name });
@@ -2382,8 +2426,14 @@ impl AppModel {
             Event::CommandRejected { cmd_id, message } => {
                 let window = self.pending_new.remove(&cmd_id);
                 self.pending_close.remove(&cmd_id);
-                if let Some(window) = window.filter(|_| self.pending_undo.remove(&cmd_id)) {
-                    self.toast(window, message, &mut fx);
+                let Some(window) = window else { return fx };
+                if self.windows.get(&window).is_some_and(|w| w.waiting) {
+                    // 分出来的一栏没等到它的 pane：在旁边说明原因，收起。
+                    let beside = self.siblings(window).next().unwrap_or(window);
+                    self.toast(beside, message, &mut fx);
+                    self.give_up_waiting(window, &mut fx);
+                } else if self.pending_undo.remove(&cmd_id) {
+                    self.toast_near(window, message, &mut fx);
                 }
             }
             Event::CommandAck {
@@ -2396,7 +2446,7 @@ impl AppModel {
                     && undo_secs > 0
                 {
                     let text = format!("已关闭 {name}（{undo_secs} 秒内可恢复：{UNDO_KEYS}）");
-                    self.toast(window, text, &mut fx);
+                    self.toast_near(window, text, &mut fx);
                 }
                 if let Some(window) = self.pending_new.remove(&cmd_id) {
                     if self.pane(&pane).is_some() {
@@ -2408,6 +2458,116 @@ impl AppModel {
             }
         }
         fx
+    }
+
+    /// 新建 pane，出现后在 `window` 里选中。`near`：落在这个 pane 的当前目录（daemon 知道的话）。
+    #[allow(clippy::too_many_arguments)]
+    fn new_pane(
+        &mut self,
+        window: WindowId,
+        near: Option<String>,
+        (cols, rows): (u16, u16),
+        argv: Vec<String>,
+        cwd: String,
+        worktree: String,
+        fx: &mut Vec<Effect>,
+    ) {
+        // 画布还没布局（尺寸 0）时用 80×24，之后选中时会按画布改尺寸。
+        let (cols, rows) = match cols == 0 || rows == 0 {
+            true => (80, 24),
+            false => (u32::from(cols), u32::from(rows)),
+        };
+        let cmd = command_envelope::Command::NewPane(NewPane {
+            title: String::new(),
+            near: near.unwrap_or_default(),
+            worktree,
+            argv,
+            cwd,
+            cols,
+            rows,
+            env: Vec::new(),
+        });
+        match self.command(cmd, fx) {
+            Some(cmd_id) => {
+                self.pending_new.insert(cmd_id, window);
+            }
+            None => self.give_up_waiting(window, fx),
+        }
+    }
+
+    /// 等的 pane 不会来了：有别的栏就收起这一栏，否则照常自己选一个。
+    fn give_up_waiting(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        if !self.windows.get(&w).is_some_and(|x| x.waiting) {
+            return;
+        }
+        if self.siblings(w).next().is_some() {
+            self.leave(w, fx);
+        } else {
+            self.stay(w, fx);
+        }
+    }
+
+    fn leave(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        if let Some(win) = self.windows.get_mut(&w) {
+            (win.waiting, win.leaving) = (true, true);
+            fx.push(Effect::ViewGone(w));
+        }
+    }
+
+    /// 这一栏留着：没有东西看的话自己选一个。
+    fn stay(&mut self, w: WindowId, fx: &mut Vec<Effect>) {
+        if let Some(win) = self.windows.get_mut(&w) {
+            (win.waiting, win.leaving) = (false, false);
+            self.ensure_selections(fx);
+        }
+    }
+
+    /// 没有哪一栏有焦点时（应用在后台）替它做主的：上次有焦点的那一栏。
+    fn front(&self) -> Option<WindowId> {
+        self.focused
+            .or(self.last_focused.filter(|w| self.windows.contains_key(w)))
+            .or_else(|| self.windows.keys().next().copied())
+    }
+
+    /// 同一个系统窗口里的其他栏。
+    fn siblings(&self, w: WindowId) -> impl Iterator<Item = WindowId> + '_ {
+        let host = self.windows.get(&w).map(|x| x.host);
+        self.windows
+            .iter()
+            .filter(move |(id, x)| **id != w && Some(x.host) == host && !x.leaving)
+            .map(|(id, _)| *id)
+    }
+
+    /// 与 `w` 同一个系统窗口、正显示 `pane` 的那一栏（可以是 `w` 自己）。
+    pub fn view_showing(&self, w: WindowId, pane: &str) -> Option<WindowId> {
+        std::iter::once(w)
+            .chain(self.siblings(w))
+            .find(|v| self.selected(*v) == Some(pane))
+    }
+
+    /// 在 `w` 里显示 `pane`；它已经在旁边的一栏里时焦点移过去，不重复显示。返回显示它的那一栏。
+    fn show(&mut self, w: WindowId, pane: String, fx: &mut Vec<Effect>) -> WindowId {
+        match self.view_showing(w, &pane).filter(|v| *v != w) {
+            Some(v) => {
+                fx.push(Effect::FocusView(v));
+                v
+            }
+            None => {
+                self.set_selection(w, Some(pane), fx);
+                w
+            }
+        }
+    }
+
+    /// 说话的那一栏已经收起时，换到有焦点的那一栏。
+    fn toast_near(&mut self, w: WindowId, text: String, fx: &mut Vec<Effect>) {
+        let at = match self.windows.contains_key(&w) {
+            true => Some(w),
+            false => self.front(),
+        };
+        if let Some(at) = at {
+            self.toast(at, text, fx);
+        }
     }
 
     /// 连接着时发一个命令，返回它的 id。
@@ -2678,6 +2838,19 @@ impl AppModel {
             self.subscribe(id, fx);
         }
         self.prune_selections(fx);
+        // 断线前在等的：来了就选上；没来的不会再来了。
+        self.settle_awaiting(fx);
+        self.awaiting.clear();
+        self.pending_new.clear();
+        let waiting: Vec<WindowId> = self
+            .windows
+            .iter()
+            .filter(|(_, x)| x.waiting && !x.leaving)
+            .map(|(w, _)| *w)
+            .collect();
+        for w in waiting {
+            self.give_up_waiting(w, fx);
+        }
         self.ensure_selections(fx);
         let windows: Vec<WindowId> = self.windows.keys().copied().collect();
         for w in windows {
@@ -2765,19 +2938,7 @@ impl AppModel {
         }
         self.panes.sort_by_key(|p| p.created);
         self.prune_selections(fx);
-        // 新建确认先到、pane 后到：出现时选中。
-        let ready: Vec<(WindowId, String)> = self
-            .awaiting
-            .iter()
-            .filter(|(_, id)| self.pane(id).is_some())
-            .cloned()
-            .collect();
-        let panes = &self.panes;
-        self.awaiting
-            .retain(|(_, id)| !panes.iter().any(|p| &p.id == id));
-        for (w, id) in ready {
-            self.set_selection(w, Some(id), fx);
-        }
+        self.settle_awaiting(fx);
         self.ensure_selections(fx);
         self.after_status_change(fx);
         fx.push(Effect::RedrawSidebar);
@@ -2942,15 +3103,38 @@ impl AppModel {
         p.out_seq = p.out_seq.max(a.out_seq);
         let out_seq = p.out_seq;
         let agent = p.status.is_some() || self.cleared.remove(&a.pane);
+        // 旁边那一栏正显示着它：这个系统窗口里的都算看过。
+        let hosts: Vec<WindowId> = self
+            .windows
+            .values()
+            .filter(|w| w.selected.as_deref() == Some(a.pane.as_str()))
+            .map(|w| w.host)
+            .collect();
         for win in self.windows.values_mut() {
-            if agent || win.selected.as_deref() == Some(a.pane.as_str()) {
+            if agent || hosts.contains(&win.host) {
                 win.seen.insert(a.pane.clone(), out_seq);
             }
         }
         fx.push(Effect::RedrawSidebar);
     }
 
-    /// 选中的 pane 已经不在：清掉（之后由 `ensure_selections` 改选）。
+    fn settle_awaiting(&mut self, fx: &mut Vec<Effect>) {
+        // 新建确认先到、pane 后到：出现时选中。
+        let ready: Vec<(WindowId, String)> = self
+            .awaiting
+            .iter()
+            .filter(|(_, id)| self.pane(id).is_some())
+            .cloned()
+            .collect();
+        let panes = &self.panes;
+        self.awaiting
+            .retain(|(_, id)| !panes.iter().any(|p| &p.id == id));
+        for (w, id) in ready {
+            self.set_selection(w, Some(id), fx);
+        }
+    }
+
+    /// 选中的 pane 已经不在：清掉（之后由 `ensure_selections` 改选）；系统窗口里还有别的栏时收起这一栏。
     fn prune_selections(&mut self, fx: &mut Vec<Effect>) {
         let gone: Vec<WindowId> = self
             .windows
@@ -2962,8 +3146,24 @@ impl AppModel {
             })
             .map(|(id, _)| *id)
             .collect();
+        for w in &gone {
+            // 机器重启后恢复出来的顶替了它：接着看新的。
+            let old = self.windows[w].selected.clone();
+            let new = self
+                .panes
+                .iter()
+                .find(|p| !p.replaces.is_empty() && Some(&p.replaces) == old.as_ref())
+                .map(|p| p.id.clone());
+            self.set_selection(*w, new, fx);
+        }
         for w in gone {
-            self.set_selection(w, None, fx);
+            if self.windows[&w].selected.is_some() {
+                continue;
+            }
+            // 这个系统窗口剩下的最后一栏留着。
+            if self.siblings(w).next().is_some() {
+                self.leave(w, fx);
+            }
         }
     }
 
@@ -2975,7 +3175,7 @@ impl AppModel {
         let empty: Vec<WindowId> = self
             .windows
             .iter()
-            .filter(|(_, w)| w.selected.is_none())
+            .filter(|(_, w)| w.selected.is_none() && !w.waiting)
             .map(|(id, _)| *id)
             .collect();
         for w in empty {
@@ -2996,13 +3196,21 @@ impl AppModel {
         let Some(win) = self.windows.get_mut(&w) else {
             return;
         };
+        let host = win.host;
         if let (Some(id), Some(seq)) = (pane.as_ref(), out_seq) {
-            win.seen.insert(id.clone(), seq);
+            // 旁边的几栏也算看过（侧栏是一个窗口一份）。
+            for win in self.windows.values_mut().filter(|x| x.host == host) {
+                win.seen.insert(id.clone(), seq);
+            }
         }
+        let Some(win) = self.windows.get_mut(&w) else {
+            return;
+        };
         if win.selected == pane {
             return;
         }
         let old = std::mem::replace(&mut win.selected, pane.clone());
+        win.waiting &= pane.is_none();
         win.sticky = None;
         (win.top, win.behind, win.selection) = (None, false, None);
         (win.current, win.copied) = (None, None);

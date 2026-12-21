@@ -177,6 +177,7 @@ fn item(id: u64, read: bool) -> AttentionItem {
 #[test]
 fn attention_roundtrip() {
     let snap = Snapshot {
+        layouts: Vec::new(),
         repos: Vec::new(),
         worktrees: Vec::new(),
         instance: "i".into(),
@@ -249,6 +250,7 @@ fn feed_request() -> FeedRequest {
 #[test]
 fn feed_roundtrip() {
     let snap = Snapshot {
+        layouts: Vec::new(),
         instance: "i".into(),
         epoch: 3,
         feed: vec![feed_request()],

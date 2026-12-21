@@ -312,3 +312,25 @@ fn only_forwarded_presses_have_their_release_forwarded() {
     assert!(!p.release(KeyCode::Other(0)));
     assert!(p.release(KeyCode::Other(99)));
 }
+
+/// Ctrl+Shift+Alt 只能加方向键（分屏换栏）；加字母的留给 AltGr 打字。
+#[test]
+fn alt_is_only_for_arrows_outside_macos() {
+    let mut t = ShortcutTable::new(ShortcutStyle::CtrlShift);
+    let mods = Mods {
+        ctrl: true,
+        shift: true,
+        alt: true,
+        ..Mods::default()
+    };
+    let left = Chord {
+        code: KeyCode::Left,
+        mods,
+    };
+    let letter = Chord {
+        code: KeyCode::Char('d'),
+        mods,
+    };
+    assert!(t.insert(left, ShortcutId(1)).is_ok());
+    assert!(t.insert(letter, ShortcutId(2)).is_err());
+}

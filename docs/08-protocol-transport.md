@@ -190,6 +190,8 @@ pub enum StateOp {
 >   没找完窗口接着要。一批最多 2 万行或 1 MiB 文字，不占住 daemon。
 > - Compose 框（S5d 计划 2）：请求 `Prompt`（把文字当作粘贴交给 pane 里的 agent；检查与写入在一步里做完，不能发时 `Error` 带原因）与
 >   `Files`（pane 当前目录底下的文件，`git ls-files` 取，只读）。关 pane 的撤销（计划 1）：`ClosePane.undo`、`Ack.undo_secs`、`UndoClose`。
+> - 分屏（2026-12-21）：命令 `SaveLayout`（所有窗口的布局整份替换，只收窗口程序发的）、`Snapshot.layouts`（变了不发补丁）、
+>   `PaneState.replaces`（机器重启后恢复出来的 pane 换了 id，显示着旧的那一栏换成它）。
 > - 仍然没有：`wrapped` / `trailing_spacer`、滚动操作、样式字典、`FetchRows`。
 
 屏幕不进 `State`，不占 epoch。每个订阅（客户端 × pane）有独立的 `seq` 和独立的样式、超链接字典。

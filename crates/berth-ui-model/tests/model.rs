@@ -18,6 +18,7 @@ fn pane(id: &str, out_seq: u64, created: u64) -> PaneState {
 
 fn snap_in(instance: &str, panes: &[(&str, u64)]) -> Snapshot {
     Snapshot {
+        layouts: Vec::new(),
         repos: Vec::new(),
         worktrees: Vec::new(),
         feed: Vec::new(),

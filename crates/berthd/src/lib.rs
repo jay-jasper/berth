@@ -8,6 +8,7 @@ mod gitwork;
 pub mod holder_exe;
 pub mod images;
 pub mod inbox;
+mod layouts;
 pub mod lock;
 mod naming;
 pub mod pane;

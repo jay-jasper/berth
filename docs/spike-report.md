@@ -299,6 +299,9 @@ S4a 计划 1–4 的自动化部分见各计划的台账与 CI。窗口这一侧
 82. agent teams：Berth 的 pane 里跑 `berth claude-teams`，让 Claude 开两三个 teammate：每个 teammate 出现在侧栏、
     名字是 teammate 名、有 agent 状态；teammate 干完后 Claude 关掉它们；
     看 `~/Library/Application Support/Berth/logs/tmux-shim.log` 里有没有 `FAILED` 的行（有就把那几行发我）
+83. 分屏：`Cmd+D`、`Cmd+Shift+D` 嵌套分几栏；拖分隔条时 Claude Code 跟着重排、agent 正在输出也不会打断拖动；
+    `Cmd+Option+方向键` 换栏、没有焦点的栏变暗；`Cmd+Shift+X` 收起、`Cmd+Shift+W` 关 pane 时那一栏跟着收起；侧栏「并」；
+    各栏里用中文输入法；查找、Compose 框开着时换栏；两个缩放不同的显示器之间拖窗口；退出再打开布局还在；开两个窗口也一样
 
 ## S4a 结项（2026-12-14）
 
@@ -334,5 +337,5 @@ S4a（term-core 的协议面）的六个计划都做完了：测试设施（语�
 - **内核给了事件、还没人用的**：OSC 7（目录）、OSC 52（剪贴板写入）、OSC 133（命令标记）、超链接的点击。都等 S5 的
   信任策略与界面。
 - **窗口里翻看滚动历史、选区与复制**：S5。现在只有 `berth pane capture --lines N`。
-- **窗口这一侧的新代码没有人手点过**（鼠标、松开键、新属性的绘制、光标形状、终端图片、翻看、选区、粘贴、链接、配置与命令标记）：验收清单第 21–81 项。
+- **窗口这一侧的新代码没有人手点过**（鼠标、松开键、新属性的绘制、光标形状、终端图片、翻看、选区、粘贴、链接、配置与命令标记）：验收清单第 21–83 项。
 

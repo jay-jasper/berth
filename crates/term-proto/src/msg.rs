@@ -187,6 +187,38 @@ pub struct ClosePane {
     pub undo: bool,
 }
 
+/// 分栏树的一个节点：叶子（`pane` 非空）或一层分栏（`children` 非空）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct LayoutNode {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 上下排；false = 左右排。
+    #[prost(bool, tag = "2")]
+    pub vertical: bool,
+    #[prost(message, repeated, tag = "3")]
+    pub children: Vec<LayoutNode>,
+    /// 沿上一层方向的尺寸（点）；0 = 均分。
+    #[prost(uint32, tag = "4")]
+    pub size: u32,
+}
+
+/// 一个系统窗口的布局。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WindowLayout {
+    #[prost(message, optional, tag = "1")]
+    pub root: Option<LayoutNode>,
+    /// 当前栏的 pane。
+    #[prost(string, tag = "2")]
+    pub focused: String,
+}
+
+/// 所有窗口的布局，整份替换（分屏规格 3.5）。只收窗口程序发的。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SaveLayout {
+    #[prost(message, repeated, tag = "1")]
+    pub windows: Vec<WindowLayout>,
+}
+
 /// 在原 pane 里换一个进程（tmux 的 `respawn-pane`）：id、名字、侧栏位置不变。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct RespawnPane {
@@ -253,7 +285,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -296,6 +328,8 @@ pub mod command_envelope {
         Restore(super::Restore),
         #[prost(message, tag = "23")]
         RespawnPane(super::RespawnPane),
+        #[prost(message, tag = "24")]
+        SaveLayout(super::SaveLayout),
     }
 }
 
@@ -398,6 +432,9 @@ pub struct PaneState {
     /// agent 总结的名字（配置 `[naming] summarize`，默认关；不持久化）。空 = 没有。
     #[prost(string, tag = "20")]
     pub summary: String,
+    /// 机器重启后恢复出来的：它顶替的那个旧 pane 的 id。显示着旧的那一栏换成它（分屏规格 3.5）。
+    #[prost(string, tag = "21")]
+    pub replaces: String,
 }
 
 /// 一个正在监听的 TCP 端口（S6d）。
@@ -432,6 +469,9 @@ pub struct Snapshot {
     pub repos: Vec<RepoState>,
     #[prost(message, repeated, tag = "7")]
     pub worktrees: Vec<WorktreeState>,
+    /// 存着的窗口布局（分屏规格 3.5）：窗口程序启动后第一次连上时用。
+    #[prost(message, repeated, tag = "8")]
+    pub layouts: Vec<WindowLayout>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

@@ -39,6 +39,7 @@ fn base() -> Vec<PaneState> {
 
 fn snapshot(panes: Vec<PaneState>) -> Event {
     Event::Connected(Snapshot {
+        layouts: Vec::new(),
         repos: Vec::new(),
         worktrees: Vec::new(),
         feed: Vec::new(),

@@ -224,3 +224,41 @@ fn focused_canvas_regains_focus_after_swap() {
     assert!(focus > attach, "{log:?}");
     assert!(!log.iter().any(|l| l == "focus canvas 22"), "{log:?}");
 }
+
+/// 分屏：分的时候原来那栏的容器也重建；焦点归新的一栏，不管谁先挂上。
+#[test]
+fn a_new_column_takes_the_focus_whichever_mounts_first() {
+    for new_first in [true, false] {
+        let (mut reg, log) = setup();
+        let old = FakeCanvas {
+            id: 11,
+            log: log.clone(),
+            focused: true,
+        };
+        reg.mount(SlotId(1), Box::new(old));
+        reg.container_created(ContainerId(1), container("A", &log));
+        reg.container_slot(ContainerId(1), Some(SlotId(1)));
+        reg.mount(SlotId(2), canvas(22, &log));
+        reg.focus(SlotId(2));
+        assert!(!log.borrow().iter().any(|l| l.starts_with("focus")));
+        reg.container_created(ContainerId(2), container("B", &log));
+        reg.container_created(ContainerId(3), container("C", &log));
+        let mut mounts = [(ContainerId(2), SlotId(1)), (ContainerId(3), SlotId(2))];
+        if new_first {
+            mounts.reverse();
+        }
+        for (c, s) in mounts {
+            reg.container_slot(c, Some(s));
+        }
+        reg.container_dropped(ContainerId(1));
+        let log = log.borrow();
+        assert!(log.iter().any(|l| l == "focus canvas 22"), "{log:?}");
+        // 假画布不会因为别人得焦而失焦，所以新栏先挂上时旧的还自称有焦点；真的画布会失焦。
+        if !new_first {
+            assert!(!log.iter().any(|l| l == "focus canvas 11"), "{log:?}");
+        }
+        drop(log);
+        // 已经挂着的：当场给。
+        reg.focus(SlotId(1));
+    }
+}

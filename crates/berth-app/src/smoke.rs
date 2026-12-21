@@ -8,6 +8,10 @@ use berth_shell::types::SlotId;
 
 /// 不是真的 slot：画出过一张终端图片（Windows 上 daemon 不开图片，不等它）。
 pub const IMAGE: SlotId = SlotId(31);
+/// 分出来的一栏（它的 slot 号超出位图）画出来过。
+pub const SPLIT: SlotId = SlotId(30);
+/// 不是真的 slot：那一栏收起之后，第一栏变宽了。
+pub const COLLAPSED: SlotId = SlotId(29);
 
 static PRESENTED: AtomicU32 = AtomicU32::new(0);
 /// 冒烟的 pane 已经关掉、daemon 已经要求退出。
@@ -53,7 +57,8 @@ pub fn all_presented(bits: u32, slots: &[SlotId]) -> bool {
 
 /// 记录该 slot 至少成功上屏过一帧。
 pub fn presented(slot: SlotId) {
-    PRESENTED.fetch_or(1 << slot.0, Ordering::Relaxed);
+    let bit = if slot.0 < 32 { slot.0 } else { SPLIT.0 };
+    PRESENTED.fetch_or(1 << bit, Ordering::Relaxed);
 }
 
 pub fn seen(slot: SlotId) -> bool {

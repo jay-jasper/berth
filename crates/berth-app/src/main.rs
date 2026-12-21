@@ -10,8 +10,8 @@ fn main() -> ExitCode {
     env_logger::init();
     if std::env::args().any(|a| a == "--smoke") {
         smoke::isolate();
-        // 主窗口与冒烟开的第二个窗口（S1b 计划 4）。
-        let mut slots = vec![SlotId(1), SlotId(2)];
+        // 主窗口与冒烟开的第二个窗口（S1b 计划 4）；分出来的一栏、收起之后（分屏）。
+        let mut slots = vec![SlotId(1), SlotId(2), smoke::SPLIT, smoke::COLLAPSED];
         if cfg!(unix) {
             slots.push(smoke::IMAGE);
         }

@@ -52,6 +52,9 @@ pub enum BlockRef { Terminal(PaneId), Review(WorktreeId), Chat(ChatId), Preview(
     窗口内存里；`@` 补全 pane 当前目录底下的文件，插入 `@路径`。agent 正在干活时照发（Claude Code 会排队，Codex 插进当前这一轮）；前台是 shell、没检测到
     agent、没开括号粘贴、agent 正等用户回答时不发，原因写在框里。粘贴、拖入图片还没有做。
 - **给 pane 起名字（2026-12-20）**：`Cmd+Shift+L`（别的平台 `Ctrl+Shift+L`）弹出输入框，预填现在起的名字，空着提交就清掉（[16](16-attention.md) 第 5 节）。
+- **分屏（2026-12-21，[规格](superpowers/specs/2026-12-21-split-view-design.md)）**：每一栏是 `berth-ui-model` 里的一个「窗口」，哪几栏在哪个系统窗口由
+  `berth-app` 的 `splits` 管；同方向连续分的在同一层。快捷键见 README。没有焦点的栏压暗；侧栏里别的栏的 pane 用浅一档的底色。
+  布局整份存在 daemon（`SaveLayout`），窗口程序启动后第一次连上时恢复；系统窗口的位置与大小不存。还没有：拖动换位置、放大一栏、tab、diff 放进分栏。
 - **交给 agent（S6a）**：`Cmd+Shift+A`（别的平台 `Ctrl+Shift+A`）把当前这条命令（没跳过就是最近跑完的）的命令行、退出码、输出的最后 200 行（最多 16 KiB）
   放进同一 worktree（没有 worktree 时同一目录）里最近看过的那个 agent 的 Compose 框，加在草稿后面，并切到那个 pane；不自动发。交出去之前把像密钥、
   口令、私钥块的内容换成「«已隐去»」，状态行写明隐去了几处：这是减少意外，不是保证。

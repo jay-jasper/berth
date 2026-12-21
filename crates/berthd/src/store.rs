@@ -63,6 +63,7 @@ impl Store {
                  exited INTEGER NOT NULL DEFAULT 0,
                  title TEXT NOT NULL DEFAULT ''
              );
+             CREATE TABLE IF NOT EXISTS layouts (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS worktrees (
                  repo TEXT NOT NULL,
@@ -274,6 +275,23 @@ impl Store {
             ))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// 窗口布局（分屏规格 3.5）：整份一行，内容是编码好的 `SaveLayout`。
+    pub fn save_layouts(&self, data: &[u8]) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO layouts (id, data) VALUES (1, ?1)",
+            params![data],
+        )?;
+        Ok(())
+    }
+
+    pub fn layouts(&self) -> Result<Vec<u8>, StoreError> {
+        let row = self
+            .conn
+            .query_row("SELECT data FROM layouts WHERE id = 1", [], |r| r.get(0))
+            .optional()?;
+        Ok(row.unwrap_or_default())
     }
 
     // ---- 仓库与 worktree 的元数据（S3c）：新增的表，不动 schema_version（旧版本不读它们）。

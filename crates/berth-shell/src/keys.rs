@@ -198,7 +198,14 @@ impl ShortcutTable {
         let m = chord.mods;
         let styled = match self.style {
             ShortcutStyle::MacCmd => m.logo,
-            ShortcutStyle::CtrlShift => m.ctrl && m.shift && !m.logo && !m.alt,
+            // 加 Alt 的只放行方向键（分屏换栏）：Ctrl+Alt 加字母是 AltGr 打字。
+            ShortcutStyle::CtrlShift => {
+                let arrow = matches!(
+                    chord.code,
+                    KeyCode::Left | KeyCode::Right | KeyCode::Up | KeyCode::Down
+                );
+                m.ctrl && m.shift && !m.logo && (!m.alt || arrow)
+            }
         };
         if !styled {
             return Err(ShortcutError::ReservedForTerminal(chord));

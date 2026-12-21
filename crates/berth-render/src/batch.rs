@@ -29,6 +29,8 @@ pub struct Decor {
     pub found: Vec<[u16; 3]>,
     /// 查找的现在这一处：前景与背景对调。
     pub found_now: Vec<[u16; 3]>,
+    /// 分屏里没有焦点的一栏：整个画面压暗一点。
+    pub dimmed: bool,
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。

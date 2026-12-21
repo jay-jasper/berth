@@ -28,6 +28,8 @@ pub struct SlotRegistry<C: SlotContainer> {
     attached: HashMap<SlotId, ContainerId>,
     /// 解绑时有焦点的画布：再挂上时把焦点还给它（macOS / GTK 移除第一响应者时焦点会丢）。
     refocus: HashSet<SlotId>,
+    /// 还没挂上、挂上就要焦点的画布（刚分出来的一栏）。等着它时，被重建的别的画布不抢回焦点。
+    wanted: Option<SlotId>,
     counter: u64,
 }
 
@@ -44,6 +46,7 @@ impl<C: SlotContainer> SlotRegistry<C> {
             containers: HashMap::new(),
             attached: HashMap::new(),
             refocus: HashSet::new(),
+            wanted: None,
             counter: 0,
         }
     }
@@ -59,6 +62,7 @@ impl<C: SlotContainer> SlotRegistry<C> {
     pub fn unmount(&mut self, slot: SlotId) -> Option<Box<dyn CanvasHost>> {
         self.detach_current(slot);
         self.refocus.remove(&slot);
+        self.wanted.take_if(|w| *w == slot);
         self.canvases.remove(&slot)
     }
 
@@ -125,6 +129,17 @@ impl<C: SlotContainer> SlotRegistry<C> {
             .map(|(id, _)| *id)
     }
 
+    /// 把键盘焦点给 `slot`；还没挂上的，挂上时给。
+    pub fn focus(&mut self, slot: SlotId) {
+        self.refocus.clear();
+        self.wanted = None;
+        if !self.attached.contains_key(&slot) {
+            self.wanted = Some(slot);
+        } else if let Some(canvas) = self.canvases.get_mut(&slot) {
+            canvas.request_focus();
+        }
+    }
+
     fn detach_current(&mut self, slot: SlotId) {
         let Some(id) = self.attached.remove(&slot) else {
             return;
@@ -133,7 +148,7 @@ impl<C: SlotContainer> SlotRegistry<C> {
         else {
             return;
         };
-        if canvas.has_focus() {
+        if canvas.has_focus() && self.wanted.is_none() {
             self.refocus.insert(slot);
         }
         entry.container.detach(canvas.native_view());
@@ -156,7 +171,8 @@ impl<C: SlotContainer> SlotRegistry<C> {
         if let Some(entry) = self.containers.get_mut(&id) {
             entry.container.attach(view);
             self.attached.insert(slot, id);
-            if self.refocus.remove(&slot)
+            let wanted = self.wanted.take_if(|w| *w == slot).is_some();
+            if (self.refocus.remove(&slot) || wanted)
                 && let Some(canvas) = self.canvases.get_mut(&slot)
             {
                 canvas.request_focus();

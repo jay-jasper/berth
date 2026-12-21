@@ -278,6 +278,7 @@ fn resume_with_unknown_instance_gets_snapshot() {
     let mut a = Client::connect(&d.paths, ClientKind::Cli).unwrap();
     let id = new_pane(&mut a, sh(&sleep_cmd(30)));
     let stale = term_proto::msg::Snapshot {
+        layouts: Vec::new(),
         repos: Vec::new(),
         worktrees: Vec::new(),
         feed: Vec::new(),

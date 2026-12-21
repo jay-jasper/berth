@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use term_proto::msg::{
     AttentionItem, FeedRequest, NotifyEvent, PaneState, RemoveAttention, RemoveFeed, RemovePane,
     RemoveRepo, RemoveWorktree, RepoState, Resume, ReviewChanged, Snapshot, StateOp, StatePatch,
-    WorktreeState, state_op,
+    WindowLayout, WorktreeState, state_op,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +35,8 @@ pub struct PaneRec {
     pub restorable: bool,
     /// 恢复时接着哪个 agent 的会话（S6c）。
     pub resume: String,
+    /// 恢复出来的：它顶替的旧 pane（`PaneState.replaces`）。
+    pub replaces: String,
     /// 正在监听的端口（S6d；易失）。
     pub ports: Vec<term_proto::msg::ListenPort>,
     /// 用户起的名字（`SetTitle`；存在 `pane_extra.title` 里）。`title` 只放程序设的标题。
@@ -86,6 +88,7 @@ impl PaneRec {
             now_in: String::new(),
             restorable: false,
             resume: String::new(),
+            replaces: String::new(),
             ports: Vec::new(),
             name: String::new(),
             summary: String::new(),
@@ -112,6 +115,7 @@ impl PaneRec {
             now_in: self.now_in.clone(),
             restorable: self.restorable,
             resume: self.resume.clone(),
+            replaces: self.replaces.clone(),
             ports: self.ports.clone(),
             name: self.name.clone(),
             summary: self.summary.clone(),
@@ -164,6 +168,8 @@ pub struct State {
     /// 已知的仓库（按主 checkout 根）与 worktree（按 id）（S3c）。
     repos: BTreeMap<String, RepoState>,
     worktrees: BTreeMap<String, WorktreeState>,
+    /// 存着的窗口布局（分屏规格 3.5）：只进快照，变了不发补丁（窗口程序只在启动时用一次）。
+    pub(crate) layouts: Vec<WindowLayout>,
     ring: VecDeque<StatePatch>,
     ring_cap: usize,
 }
@@ -178,6 +184,7 @@ impl State {
             feed: BTreeMap::new(),
             repos: BTreeMap::new(),
             worktrees: BTreeMap::new(),
+            layouts: Vec::new(),
             ring: VecDeque::new(),
             ring_cap: ring_cap.max(1),
         }
@@ -377,6 +384,7 @@ impl State {
             feed: self.feed.values().cloned().collect(),
             repos: self.repos.values().cloned().collect(),
             worktrees: self.worktrees.values().cloned().collect(),
+            layouts: self.layouts.clone(),
         }
     }
 

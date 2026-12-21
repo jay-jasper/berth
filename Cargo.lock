@@ -374,6 +374,7 @@ dependencies = [
  "libc",
  "log",
  "miniz_oxide 0.8.9",
+ "prost",
  "rusqlite",
  "rustix",
  "serde",

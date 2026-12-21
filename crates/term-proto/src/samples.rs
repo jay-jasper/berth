@@ -46,6 +46,7 @@ fn pane_state() -> PaneState {
         // S6c 新增。
         restorable: false,
         resume: String::new(),
+        replaces: String::new(),
         // S6d 新增。
         ports: Vec::new(),
         // pane 命名新增。
@@ -126,6 +127,32 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 discard: vec![s("p2")],
                 auto: vec![s("claude")],
             })),
+        ),
+        (
+            "Command.SaveLayout",
+            command(command_envelope::Command::SaveLayout(SaveLayout {
+                windows: vec![sample_layout()],
+            })),
+        ),
+        (
+            "Snapshot.layouts",
+            Frame::Snapshot(Snapshot {
+                layouts: vec![sample_layout()],
+                ..Default::default()
+            }),
+        ),
+        (
+            "StatePatch.UpsertPane.replaces",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        id: s("p2"),
+                        replaces: s("p1"),
+                        ..Default::default()
+                    })),
+                }],
+                ..Default::default()
+            }),
         ),
         (
             "Command.RespawnPane",
@@ -403,6 +430,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot",
             Frame::Snapshot(Snapshot {
+                layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
                 feed: Vec::new(),
@@ -964,6 +992,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.worktrees",
             Frame::Snapshot(Snapshot {
+                layouts: vec![],
                 instance: s("i"),
                 epoch: 1,
                 panes: vec![PaneState {
@@ -1467,6 +1496,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.feed",
             Frame::Snapshot(Snapshot {
+                layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
                 instance: s("i"),
@@ -1509,6 +1539,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.attention",
             Frame::Snapshot(Snapshot {
+                layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
                 feed: Vec::new(),
@@ -1547,6 +1578,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.status",
             Frame::Snapshot(Snapshot {
+                layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
                 feed: Vec::new(),
@@ -1572,6 +1604,7 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.out_seq",
             Frame::Snapshot(Snapshot {
+                layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
                 feed: Vec::new(),
@@ -1692,4 +1725,20 @@ pub fn all() -> Vec<(&'static str, Frame)> {
 /// 冻结的 S1 样本：黄金字节文件由它生成，以后的版本必须能解码成同样的值。
 pub fn golden_v1() -> Vec<(&'static str, Frame)> {
     v1()
+}
+
+fn sample_layout() -> WindowLayout {
+    let leaf = |pane: &str, size| LayoutNode {
+        pane: pane.into(),
+        size,
+        ..Default::default()
+    };
+    WindowLayout {
+        root: Some(LayoutNode {
+            vertical: true,
+            children: vec![leaf("p1", 300), leaf("p2", 200)],
+            ..Default::default()
+        }),
+        focused: "p2".into(),
+    }
 }

@@ -373,6 +373,26 @@ fn reverse_video_and_cursor_shapes_reach_the_screen() {
     assert_eq!(f.pixel(3, 6), t.fg);
 }
 
+/// 分屏里没有焦点的一栏：文字往背景靠，背景不变。
+#[test]
+fn a_dimmed_frame_fades_towards_the_background() {
+    use berth_render::batch::Decor;
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(&gpu, 1024);
+    let t = Theme::default();
+    let dimmed = Decor {
+        dimmed: true,
+        ..Decor::default()
+    };
+    let f = draw_decor(&gpu, &mut r, b"A", dimmed, false);
+    assert_eq!(f.pixel(12, 6), t.bg);
+    let (got, fg, bg) = (f.pixel(3, 6)[0], t.fg[0], t.bg[0]);
+    assert!(
+        got < fg - 20 && got > bg + 60,
+        "{got} between {bg} and {fg}"
+    );
+}
+
 // ---- 终端图片（S4c 计划 3） ----
 
 const RED: [u8; 4] = [255, 0, 0, 255];

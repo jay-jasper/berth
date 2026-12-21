@@ -774,6 +774,31 @@ impl Daemon {
         self.update(id, |r| r.resume = String::new());
     }
 
+    /// 恢复出来的 `new` 起来了：旧的删掉，存着的布局换成新的 id。
+    fn replaced(&mut self, old: &str, new: &str) {
+        if self.state.pane(old).is_some_and(|r| !r.alive) {
+            self.rename_in_layouts(old, new);
+            self.remove(old);
+        }
+    }
+
+    fn keep_layouts(&mut self, l: SaveLayout) {
+        if let Err(e) = self.store.save_layouts(&prost::Message::encode_to_vec(&l)) {
+            log::error!("persist: {e}");
+        }
+        self.state.layouts = l.windows;
+    }
+
+    fn rename_in_layouts(&mut self, old: &str, new: &str) {
+        let mut l = SaveLayout {
+            windows: std::mem::take(&mut self.state.layouts),
+        };
+        match crate::layouts::rename(&mut l, old, new) {
+            true => self.keep_layouts(l),
+            false => self.state.layouts = l.windows,
+        }
+    }
+
     fn save_auto_resume(&self) {
         let text: String = self.auto_resume.iter().map(|a| format!("{a}\n")).collect();
         if let Err(e) = std::fs::write(self.paths.data_dir.join(AUTO_RESUME), text) {
@@ -834,6 +859,7 @@ impl Daemon {
                     ..Default::default()
                 };
                 let Some(id) = d.new_pane(0, 0, np) else {
+                    d.update(&old, |r| r.restorable = true);
                     return;
                 };
                 // 用户起的名字跟着恢复（库里的那份由下面的 copy_extra 带过去）。
@@ -861,7 +887,10 @@ impl Daemon {
                     }
                     d.update(&id, |r| r.resume = agent);
                 }
-                d.remove(&old);
+                // 旧的等新的起来了再删（`replaced`）：没起来的话还能再恢复一次，存着的布局也不会指空。
+                if let Some(r) = d.pending_recs.get_mut(&id) {
+                    r.replaces = old.clone();
+                }
                 // 没有 shell 集成（不报提示符）的：等一阵就送。
                 let tx = d.tx.clone();
                 tokio::spawn(async move {
@@ -996,6 +1025,14 @@ impl Daemon {
             log::error!("load: {e}");
             Default::default()
         });
+        self.state.layouts = self
+            .store
+            .layouts()
+            .map_err(|e| e.to_string())
+            .and_then(|d| <SaveLayout as prost::Message>::decode(&d[..]).map_err(|e| e.to_string()))
+            .inspect_err(|e| log::warn!("layouts: {e}"))
+            .unwrap_or_default()
+            .windows;
         self.auto_resume = std::fs::read_to_string(self.paths.data_dir.join(AUTO_RESUME))
             .unwrap_or_default()
             .lines()
@@ -1441,8 +1478,10 @@ impl Daemon {
             }
             ToDaemon::HolderStarted { id } => {
                 if let Some(rec) = self.pending_recs.get(&id).cloned() {
+                    let replaces = rec.replaces.clone();
                     let change = self.state.upsert(rec);
                     self.commit(change);
+                    self.replaced(&replaces, &id);
                 }
             }
             ToDaemon::Reconnected {
@@ -1940,6 +1979,21 @@ impl Daemon {
             self.new_pane_near(conn, cmd_id, np);
             return Flow::Continue;
         }
+        if let Command::SaveLayout(l) = cmd {
+            let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
+            let checked = match window {
+                true => crate::layouts::check(&l),
+                false => Err("只有窗口能存布局".into()),
+            };
+            match checked {
+                Ok(()) => {
+                    self.keep_layouts(l);
+                    self.ack(conn, cmd_id, String::new());
+                }
+                Err(msg) => self.send(conn, rejected(cmd_id, Reason::Invalid, msg, epoch)),
+            }
+            return Flow::Continue;
+        }
         if let Command::RespawnPane(r) = cmd {
             self.respawn_pane(conn, cmd_id, r);
             return Flow::Continue;
@@ -2094,6 +2148,7 @@ impl Daemon {
             | Command::SetFocus(_)
             | Command::UndoClose(_)
             | Command::RespawnPane(_)
+            | Command::SaveLayout(_)
             | Command::Restore(_) => unreachable!(),
         };
         let id = match self.find(pane) {
@@ -2148,6 +2203,7 @@ impl Daemon {
             | Command::SetFocus(_)
             | Command::UndoClose(_)
             | Command::RespawnPane(_)
+            | Command::SaveLayout(_)
             | Command::Restore(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
@@ -2425,6 +2481,7 @@ impl Daemon {
             now_in: String::new(),
             restorable: false,
             resume: String::new(),
+            replaces: String::new(),
             ports: Vec::new(),
         };
         let respawn = keep.is_some();
@@ -2509,6 +2566,16 @@ impl Daemon {
                     }
                 } else {
                     self.panes.remove(id);
+                    // 恢复没成：旧的还在，可以再试；给新的记的那份不要了。
+                    if let Some(old) = rec.map(|r| r.replaces).filter(|o| !o.is_empty()) {
+                        log::warn!("pane {old}: restoring failed: {e}");
+                        self.extras.remove(id);
+                        let gone = crate::state::Persist::Delete(id.to_string());
+                        if let Err(e) = self.store.apply(&gone) {
+                            log::error!("persist: {e}");
+                        }
+                        self.update(&old, |r| r.restorable = true);
+                    }
                 }
                 let f = rejected(cmd_id, Reason::SpawnFailed, e, self.state.epoch());
                 self.send(conn, f);

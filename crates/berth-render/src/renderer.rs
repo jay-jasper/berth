@@ -13,6 +13,7 @@ use term_core::{MAX_COLS, MAX_ROWS, RenderGrid};
 use crate::atlas::GlyphAtlas;
 use crate::batch::{
     Decor, GlyphLookup, Instance, PlacedGlyph, PreeditOverlay, Sections, build_instances_decor,
+    solid,
 };
 use crate::font::{
     CellMetrics, FontBackend, FontError, FontId, FontQuery, FontStyle, GlyphFormat, GlyphId,
@@ -22,6 +23,9 @@ use crate::images::{Draw, ImageTextures, Layers, build_images};
 use crate::palette::Theme;
 use crate::sink::FrameTarget;
 use crate::sprite::sprite;
+
+/// 没有焦点的一栏盖上多浓的背景色：约三成。
+const DIM_ALPHA: u8 = 77;
 
 #[derive(Clone, Debug)]
 pub struct RendererConfig {
@@ -541,7 +545,19 @@ impl Renderer {
                 }
             }
         }
-        let draws = self.draws(layers, text_end);
+        let mut draws = self.draws(layers, text_end);
+        if self.decor.dimmed {
+            // 最后画：文字与图片都盖住。盖的是背景色，深色、浅色主题都是往背景靠。
+            let [r, g, b, _] = self.cfg.theme.bg;
+            let (w, h) = (target.size_px.0 as f32, target.size_px.1 as f32);
+            draws.push(Draw {
+                image: None,
+                first: self.instances.len() as u32,
+                count: 1,
+            });
+            self.instances
+                .push(solid(0.0, 0.0, w, h, [r, g, b, DIM_ALPHA]));
+        }
         let srgb = target.format.is_srgb();
         let globals = Globals {
             viewport: [target.size_px.0 as f32, target.size_px.1 as f32],
