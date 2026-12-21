@@ -48,12 +48,15 @@ pub struct Config {
 }
 
 /// `[naming] command` 的缺省值。
-pub const DEFAULT_NAMING_COMMAND: [&str; 5] = [
+pub const DEFAULT_NAMING_COMMAND: [&str; 7] = [
     "claude",
     "-p",
     "--model",
     "haiku",
     "--no-session-persistence",
+    // 不给任何工具：只是起个名字，提问里写什么都不该让它去执行。
+    "--tools",
+    "",
 ];
 
 /// 一台远端机器（S6e 规格 5.2）。

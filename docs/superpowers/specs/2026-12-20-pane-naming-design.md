@@ -60,7 +60,7 @@
 ```toml
 [naming]
 summarize = false                      # 默认关；打开后每轮多一次模型调用，并把这轮的提问再发给模型一次
-command = ["claude", "-p", "--model", "haiku", "--no-session-persistence"]   # 缺省值；提问从 stdin 给
+command = ["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", ""]   # 缺省值；提问从 stdin 给
 ```
 
 - 材料：Claude Code 的 `UserPromptSubmit` hook 里用户这轮说的话（`prompt`，最多取 2000 个字）。不读对话记录文件：

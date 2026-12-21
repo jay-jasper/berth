@@ -244,7 +244,7 @@ undo_close_secs = 60    # 界面上关掉的 pane 留多少秒可以恢复（0�
 
 [naming]
 summarize = false       # Claude Code 一轮结束时让它给 pane 起名（每轮多一次模型调用，提问会再发给模型一次）
-command = ["claude", "-p", "--model", "haiku", "--no-session-persistence"]  # 总结用的命令，提问从 stdin 给
+command = ["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", ""]  # 总结用的命令，提问从 stdin 给
 ```
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
