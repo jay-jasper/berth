@@ -1,0 +1,2 @@
+// 图标：1 号是程序的默认图标（资源管理器、任务栏、Alt-Tab）。
+1 ICON "../../packaging/windows/berth.ico"

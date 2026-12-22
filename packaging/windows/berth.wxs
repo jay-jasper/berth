@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Berth 的 Windows 安装包（WiX v5）：scripts/package-windows.ps1 先把文件放进一个目录（-bindpath），再 `wix build`。
+     按机器装到 Program Files\Berth；开始菜单一个快捷方式；Berth 的目录加进系统 PATH（命令行里有 berth）。
+     UpgradeCode 不能改：升级靠它认出旧版本。 -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Berth" Manufacturer="Berth" Version="$(Version)" Language="1033"
+           UpgradeCode="3f20e243-2f5d-4013-9bd8-798b2acdcb8f" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Berth is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="BerthIcon" SourceFile="berth.ico" />
+    <Property Id="ARPPRODUCTICON" Value="BerthIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/jay-jasper/berth" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Berth" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="Files" Directory="INSTALLFOLDER">
+      <Component>
+        <File Id="App" Source="berth-app.exe" KeyPath="yes">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Berth"
+                    Icon="BerthIcon" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+        </File>
+      </Component>
+      <Component><File Id="Cli" Source="berth.exe" /></Component>
+      <Component><File Id="Daemon" Source="berthd.exe" /></Component>
+      <Component><File Id="Holder" Source="berth-pty.exe" /></Component>
+      <!-- 随包的 ConPTY：berth-pty 在自己旁边找它（两个都要在）。 -->
+      <Component><File Id="Conpty" Source="conpty.dll" /></Component>
+      <Component><File Id="OpenConsole" Source="OpenConsole.exe" /></Component>
+      <Component><File Id="Notices" Source="THIRD_PARTY_LICENSES.html" /></Component>
+      <Component Id="PathEntry" Guid="5d0b1a3e-7c4f-4f57-9a59-2f3e1c9b8a41">
+        <Environment Id="PathAdd" Name="PATH" Action="set" Part="last" Value="[INSTALLFOLDER]" System="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Berth" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="Berth">
+      <ComponentGroupRef Id="Files" />
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,81 @@
+# 出安装包（不发版、不签名）：Windows 的 MSI，Linux 的 deb 与 rpm；每个包装一遍、跑一下，再卸掉。
+# 手动触发：gh workflow run package --ref main。发版用 release.yml（要正式说发版才跑）。
+name: package
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo-about
+        run: cargo install --locked cargo-about --features cli
+      - name: Package
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Out target/dist -Arch x64
+      - name: Install, run, uninstall
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem target/dist -Filter *.msi | Select-Object -First 1).FullName
+          $p = Start-Process msiexec -ArgumentList "/i `"$msi`" /qn /l*v install.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log -Tail 50; throw "install failed: $($p.ExitCode)" }
+          $dir = "$env:ProgramFiles\Berth"
+          foreach ($f in "berth-app.exe", "berth.exe", "berthd.exe", "berth-pty.exe", "conpty.dll", "OpenConsole.exe", "THIRD_PARTY_LICENSES.html") {
+            if (-not (Test-Path "$dir\$f")) { throw "missing $f" }
+          }
+          & "$dir\berth.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "berth --version failed" }
+          $path = [Environment]::GetEnvironmentVariable("PATH", "Machine")
+          if ($path -notlike "*$dir*") { throw "PATH not updated: $path" }
+          $p = Start-Process msiexec -ArgumentList "/x `"$msi`" /qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed: $($p.ExitCode)" }
+          if (Test-Path "$dir\berth.exe") { throw "files left after uninstall" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-msi
+          path: target/dist/*.msi
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup toolchain install
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev pkg-config libfontconfig1-dev libfreetype-dev dpkg-dev rpm
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo-about
+        run: cargo install --locked cargo-about --features cli
+      - name: Package
+        run: scripts/package-linux.sh target/dist
+      - name: Install, run, uninstall
+        run: |
+          deb=$(ls target/dist/*.deb)
+          sudo apt-get install -y "./$deb"
+          berth --version
+          test -x /usr/lib/berth/berth-app && test -x /usr/lib/berth/berthd && test -x /usr/lib/berth/berth-pty
+          desktop-file-validate /usr/share/applications/berth.desktop || true
+          sudo apt-get remove -y berth
+          test ! -e /usr/bin/berth
+          rpm -qpl target/dist/*.rpm | grep -q /usr/lib/berth/berth-app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.runner }}
+          path: |
+            target/dist/*.deb
+            target/dist/*.rpm

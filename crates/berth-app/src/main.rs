@@ -1,3 +1,5 @@
+// Windows 的发布版是窗口程序：双击打开时不先弹一个控制台窗口（调试版留着，看得到日志）。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Berth 窗口（S1b）：连 daemon，侧栏 + 选中 pane 的画布。`--smoke`：画出一个 pane 后退出。
 
 use std::process::ExitCode;

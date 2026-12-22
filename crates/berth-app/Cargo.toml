@@ -35,6 +35,10 @@ berth-font-directwrite = { path = "../berth-font-directwrite" }
 berth-host-linux = { path = "../berth-host-linux" }
 berth-font-fontconfig = { path = "../berth-font-fontconfig" }
 
+[build-dependencies]
+# Windows：把图标编进 exe（别的平台上什么也不做）。
+embed-resource.workspace = true
+
 [dev-dependencies]
 berthd = { path = "../berthd" }
 tokio.workspace = true

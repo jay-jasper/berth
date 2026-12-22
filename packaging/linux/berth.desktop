@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Berth
+GenericName=Terminal
+Comment=Terminal and workbench for coding agents
+Comment[zh_CN]=终端与 agent 的工作台
+Exec=/usr/lib/berth/berth-app
+Icon=berth
+Terminal=false
+Categories=System;TerminalEmulator;Development;
+Keywords=terminal;shell;agent;claude;codex;
+StartupWMClass=berth-app
