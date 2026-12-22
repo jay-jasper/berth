@@ -1546,7 +1546,9 @@ mod tests {
         assert!(inside(&root, inner.to_str().unwrap()).is_ok());
         assert!(inside(&root, "relative/x").is_err());
         assert!(inside(&root, inner.join("a/b/c.txt").to_str().unwrap()).is_ok());
-        assert!(inside(&root, inner.join("../x").to_str().unwrap()).is_err());
+        // 带 `..` 的一律不认（用没规范化过的路径：Windows 上 `\\?\` 开头的路径里 `..` 不算上一层）。
+        let dotted = std::env::temp_dir().join("a").join("..").join("x");
+        assert!(inside(&root, dotted.to_str().unwrap()).is_err());
         assert!(inside(&root.join("sub-not-there"), "/etc/passwd").is_err());
         let long = "x".repeat(CARD_TEXT + 5);
         assert_eq!(clip(&long).chars().count(), CARD_TEXT + 1);
