@@ -1,7 +1,7 @@
 //! `berth attach`：在用户的终端里使用 daemon 管理的 pane（S1 规格 5.5、5.6）。
 
-#[cfg(unix)]
 use berth_i18n::tr;
+#[cfg(unix)]
 use std::io::Read;
 use std::io::Write;
 use std::sync::mpsc::{TryRecvError, channel};

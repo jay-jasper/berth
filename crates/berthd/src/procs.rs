@@ -57,7 +57,7 @@ pub fn linger_warning() -> Option<String> {
         .ok()?;
     let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && value == "no").then(|| {
-        tr!("这台机器的 systemd 没给你开 linger：退出全部登录后 Berth 与 pane 会被清掉。可以运行 `loginctl enable-linger`").to_string()
+        berth_i18n::tr!("这台机器的 systemd 没给你开 linger：退出全部登录后 Berth 与 pane 会被清掉。可以运行 `loginctl enable-linger`").to_string()
     })
 }
 
