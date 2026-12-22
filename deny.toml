@@ -17,3 +17,25 @@ deny = [
   { crate = "cosmic-text", reason = "ADR-0002 / ADR-0004：渲染自研" },
   { crate = "gpui", reason = "ADR-0002 / ADR-0004：不用 GPUI" },
 ]
+
+# 商业分发（源码可见、商用收费）：只收宽松许可证；GPL / LGPL / AGPL 一类进不来。
+# 新依赖带来新的许可证：先确认能随闭源二进制分发，再加进来。
+[licenses]
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# 我们自己的 crate（不发到 crates.io）：许可证由仓库根的 LICENSE 定。
+ignore = true

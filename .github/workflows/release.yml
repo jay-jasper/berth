@@ -58,7 +58,11 @@ jobs:
           pattern: linux-remote-*
           path: target/remote
           merge-multiple: true
+      - name: cargo-about
+        run: cargo install --locked cargo-about --features cli
       - name: Bundle
+        env:
+          BERTH_REQUIRE_NOTICES: "1"
         run: scripts/bundle-macos.sh --release --target aarch64-apple-darwin --remote-dir target/remote target/dist
       - name: Signing certificate
         id: cert

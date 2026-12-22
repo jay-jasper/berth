@@ -88,6 +88,16 @@ for svg in "$root"/packaging/icons/*.svg; do
   sips -s format png -z 512 512 "$svg" --out "$app/Contents/Resources/icons/$name.png" >/dev/null
 done
 
+# 第三方许可声明：发版必须有（BERTH_REQUIRE_NOTICES=1），本地自用的包没装 cargo-about 就跳过。
+if command -v cargo-about >/dev/null 2>&1; then
+  "$root/scripts/third-party.sh" "$app/Contents/Resources/THIRD_PARTY_LICENSES.html"
+elif [ -n "${BERTH_REQUIRE_NOTICES:-}" ]; then
+  echo "bundle-macos.sh: 发版要第三方许可声明，没有 cargo-about" >&2
+  exit 1
+else
+  echo "bundle-macos.sh: 没有 cargo-about，跳过第三方许可声明（发版不能跳）" >&2
+fi
+
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
