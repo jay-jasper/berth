@@ -46,7 +46,10 @@ fn scan(dir: &Path, found: &mut BTreeMap<String, String>) {
         if path.is_dir() {
             scan(&path, found);
         } else if path.extension().is_some_and(|e| e == "rs") {
-            let text = std::fs::read_to_string(&path).unwrap();
+            // rustc 把源码里的 \r\n 当成 \n（Windows 上检出的是 \r\n）。
+            let text = std::fs::read_to_string(&path)
+                .unwrap()
+                .replace("\r\n", "\n");
             for (i, _) in text.match_indices("tr!(") {
                 // `include_str!(` 这类不算：前面得是单词的边界。
                 let before = text[..i].chars().next_back();
