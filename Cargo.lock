@@ -170,6 +170,7 @@ dependencies = [
  "berth-host-linux",
  "berth-host-macos",
  "berth-host-windows",
+ "berth-i18n",
  "berth-render",
  "berth-session",
  "berth-shell",
@@ -190,6 +191,7 @@ name = "berth-cli"
 version = "0.1.0"
 dependencies = [
  "berth-client",
+ "berth-i18n",
  "berth-pty",
  "berth-session",
  "berthd",
@@ -207,6 +209,7 @@ dependencies = [
 name = "berth-client"
 version = "0.1.0"
 dependencies = [
+ "berth-i18n",
  "berth-pty",
  "interprocess",
  "rustix",
@@ -250,6 +253,7 @@ dependencies = [
 name = "berth-git"
 version = "0.1.0"
 dependencies = [
+ "berth-i18n",
  "libc",
  "serde",
  "serde_json",
@@ -289,6 +293,10 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "berth-i18n"
+version = "0.1.0"
 
 [[package]]
 name = "berth-pty"
@@ -341,6 +349,7 @@ dependencies = [
 name = "berth-shell"
 version = "0.1.0"
 dependencies = [
+ "berth-i18n",
  "berth-render",
  "dispatch2",
  "futures-channel",
@@ -363,6 +372,7 @@ dependencies = [
 name = "berth-ui-model"
 version = "0.1.0"
 dependencies = [
+ "berth-i18n",
  "term-core",
  "term-proto",
 ]
@@ -373,6 +383,7 @@ version = "0.1.0"
 dependencies = [
  "berth-client",
  "berth-git",
+ "berth-i18n",
  "berth-pty",
  "berth-session",
  "env_logger",
