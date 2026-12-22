@@ -2077,6 +2077,36 @@ impl Daemon {
             }
             return Flow::Continue;
         }
+        if let Command::OpenLayout(o) = cmd {
+            let window = o.window.unwrap_or_default();
+            let checked = crate::layouts::check(&SaveLayout {
+                windows: vec![window.clone()],
+            });
+            // 交给一个窗口：正看着东西的那个，没有就随便一个。
+            let focused = self.focus.keys().copied();
+            let apps = self
+                .conn_kinds
+                .iter()
+                .filter(|(_, k)| **k == ClientKind::App);
+            let target = focused
+                .chain(apps.map(|(c, _)| *c))
+                .find(|c| self.conn_kinds.get(c) == Some(&ClientKind::App));
+            match (checked, target) {
+                (Err(msg), _) => self.send(conn, rejected(cmd_id, Reason::Invalid, msg, epoch)),
+                (Ok(()), None) => {
+                    let why = "没有开着的 Berth 窗口";
+                    self.send(conn, rejected(cmd_id, Reason::NotFound, why, epoch));
+                }
+                (Ok(()), Some(app)) => {
+                    let op = term_proto::msg::state_op::Op::OpenWindow(window);
+                    let ops = vec![term_proto::msg::StateOp { op: Some(op) }];
+                    let patch = term_proto::msg::StatePatch { epoch, ops };
+                    self.send(app, Frame::StatePatch(patch));
+                    self.ack(conn, cmd_id, String::new());
+                }
+            }
+            return Flow::Continue;
+        }
         if let Command::RespawnPane(r) = cmd {
             self.respawn_pane(conn, cmd_id, r);
             return Flow::Continue;
@@ -2240,6 +2270,7 @@ impl Daemon {
             | Command::SetFocus(_)
             | Command::UndoClose(_)
             | Command::RespawnPane(_)
+            | Command::OpenLayout(_)
             | Command::SaveLayout(_)
             | Command::NotifyTest(_)
             | Command::Restore(_) => unreachable!(),
@@ -2318,6 +2349,7 @@ impl Daemon {
             | Command::SetFocus(_)
             | Command::UndoClose(_)
             | Command::RespawnPane(_)
+            | Command::OpenLayout(_)
             | Command::SaveLayout(_)
             | Command::NotifyTest(_)
             | Command::Restore(_) => unreachable!(),

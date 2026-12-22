@@ -564,6 +564,8 @@ pub enum Effect {
     Unnotice(String),
     /// 把窗口提到前面（点了通知）。
     RaiseWindow(WindowId),
+    /// 按这个布局开一个新窗口（`berth layout open`）。
+    OpenWindow(term_proto::msg::WindowLayout),
     /// 这一栏没有东西可显示了，而同一个系统窗口里还有别的栏：收起它（之后发 `WindowClosed`）。
     ViewGone(WindowId),
     /// 要看的 pane 已经在这一栏里：焦点移过去。
@@ -2864,9 +2866,17 @@ impl AppModel {
                 fx.push(Effect::RedrawSidebar);
             }
             Event::Restored { window, host, pane } => {
+                // 连着的时候（`berth layout open` 开的窗口）：照常选中，订阅它；启动时快照还没到，到了再一起订阅。
+                let live = self.conn == ConnState::Connected && self.pane(&pane).is_some();
                 let win = self.windows.entry(window).or_default();
-                (win.host, win.selected) = (host, Some(pane.clone()));
-                self.mirrors.entry(pane).or_default();
+                win.host = host;
+                match live {
+                    true => self.set_selection(window, Some(pane), &mut fx),
+                    false => {
+                        win.selected = Some(pane.clone());
+                        self.mirrors.entry(pane).or_default();
+                    }
+                }
             }
             Event::ViewKept(window) => self.stay(window, &mut fx),
             Event::Say { window, text } => self.toast_near(window, text, &mut fx),
@@ -3689,6 +3699,7 @@ impl AppModel {
                 }
                 Some(state_op::Op::RemoveFeed(r)) => self.feed.retain(|x| x.id != r.id),
                 Some(state_op::Op::Notify(n)) => self.on_notify(n, fx),
+                Some(state_op::Op::OpenWindow(w)) => fx.push(Effect::OpenWindow(w)),
                 // 审查窗口由应用层转给它的模型（S3b）。
                 Some(state_op::Op::ReviewChanged(_)) => {}
                 // 仓库与 worktree（S3c）：侧栏按它们分组。

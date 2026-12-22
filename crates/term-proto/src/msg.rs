@@ -220,6 +220,12 @@ pub struct SaveLayout {
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
+pub struct OpenLayout {
+    #[prost(message, optional, tag = "1")]
+    pub window: Option<WindowLayout>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
 pub struct SleepPane {
     #[prost(string, tag = "1")]
     pub pane: String,
@@ -297,7 +303,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -351,6 +357,9 @@ pub mod command_envelope {
         SleepPane(super::SleepPane),
         #[prost(message, tag = "28")]
         WakePane(super::WakePane),
+        /// 叫一个窗口按这个布局开一个新窗口（`berth layout open`；pane 已经开好）。
+        #[prost(message, tag = "29")]
+        OpenLayout(super::OpenLayout),
     }
 }
 
@@ -507,7 +516,10 @@ pub struct RemovePane {
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
-    #[prost(oneof = "state_op::Op", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12")]
+    #[prost(
+        oneof = "state_op::Op",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"
+    )]
     pub op: Option<state_op::Op>,
 }
 
@@ -546,6 +558,9 @@ pub mod state_op {
         UpsertWorktree(super::WorktreeState),
         #[prost(message, tag = "12")]
         RemoveWorktree(super::RemoveWorktree),
+        /// 按这个布局开一个新窗口（不进快照；只发给一个窗口程序）。
+        #[prost(message, tag = "13")]
+        OpenWindow(super::WindowLayout),
     }
 }
 

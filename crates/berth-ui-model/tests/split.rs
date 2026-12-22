@@ -301,3 +301,29 @@ fn a_saved_layout_is_back_after_the_first_connect() {
         .collect();
     assert_eq!(subscribed.len(), 2, "{subscribed:?}");
 }
+
+/// `berth layout open` 开的窗口：连着的时候摆好就订阅，不能是空白的。
+#[test]
+fn a_window_laid_out_while_connected_shows_its_panes() {
+    let mut m = AppModel::new();
+    m.handle(Event::Connected(snap(&["p1", "p2", "p3"])));
+    m.handle(Event::WindowOpened {
+        window: 5,
+        cols: 0,
+        rows: 0,
+    });
+    let mut subscribed = Vec::new();
+    for (window, pane) in [(5, "p2"), (300, "p3")] {
+        let fx = m.handle(Event::Restored {
+            window,
+            host: 5,
+            pane: pane.into(),
+        });
+        subscribed.extend(frames(&fx).into_iter().filter_map(|f| match f {
+            term_proto::frame_msg::Frame::Subscribe(s) if !s.unsubscribe => Some(s.pane.clone()),
+            _ => None,
+        }));
+    }
+    assert_eq!((m.selected(5), m.selected(300)), (Some("p2"), Some("p3")));
+    assert_eq!(subscribed, ["p2", "p3"]);
+}

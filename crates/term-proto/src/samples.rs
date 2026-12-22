@@ -137,6 +137,21 @@ fn v1() -> Vec<(&'static str, Frame)> {
             })),
         ),
         (
+            "Command.OpenLayout",
+            command(command_envelope::Command::OpenLayout(OpenLayout {
+                window: Some(sample_layout()),
+            })),
+        ),
+        (
+            "StatePatch.OpenWindow",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::OpenWindow(sample_layout())),
+                }],
+                ..Default::default()
+            }),
+        ),
+        (
             "Snapshot.layouts",
             Frame::Snapshot(Snapshot {
                 layouts: vec![sample_layout()],

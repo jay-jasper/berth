@@ -19,6 +19,7 @@
 berth daemon  start|stop|status|logs            # 管理本机 daemon
 berth daemon  proxy --stdio                     # 远端用：转发帧到本机 daemon，没有就拉起（08 第 4.1 节）
 berth run     [NAME [ARG=VALUE…]] [--list] [--dir D] [--yes] [--json]  # 快捷命令（[[commands]]），在新 pane 里跑，输出 pane id；已实现（2026-12-21）
+berth layout  save|open NAME [--dir D] | ls | rm NAME  # 布局模板：存当前窗口的分栏与各栏的程序，换个目录照样开（2026-12-22）
 berth update                                    # 查 GitHub 上最新发布的版本，不下载；已实现（2026-12-21）
 berth doctor                                    # 诊断（回收方式、ConPTY 来源、wgpu 后端、IM 模块、远端 linger…）
 berth ls      [--worktree W] [--status S]       # 列出 worktree / pane，含状态

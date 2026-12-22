@@ -14,7 +14,7 @@ use term_proto::msg::{
     pane_input,
 };
 
-use crate::cli::{Cmd, DaemonCmd, InboxCmd, PaneCmd, RemoteCmd, SkillCmd};
+use crate::cli::{Cmd, DaemonCmd, InboxCmd, LayoutCmd, PaneCmd, RemoteCmd, SkillCmd};
 use crate::tty;
 use berth_client::launch;
 
@@ -456,6 +456,12 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             },
             paths,
         ),
+        Cmd::Layout { action } => match action {
+            LayoutCmd::Save { name, dir } => crate::layout::save(paths, &name, dir),
+            LayoutCmd::Open { name, dir } => crate::layout::open(paths, &name, dir),
+            LayoutCmd::Ls => crate::layout::ls(paths),
+            LayoutCmd::Rm { name } => crate::layout::rm(paths, &name),
+        },
         Cmd::Update => {
             use berth_client::update::{CURRENT, PAGE, check};
             match check().map_err(|msg| Fail { code: 1, msg })? {

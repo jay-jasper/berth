@@ -198,6 +198,7 @@ dependencies = [
  "serde_json",
  "term-core",
  "term-proto",
+ "toml 0.8.23",
  "windows-sys 0.61.2",
 ]
 

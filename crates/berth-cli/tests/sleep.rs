@@ -142,7 +142,12 @@ fn an_idle_agent_sleeps_and_comes_back_in_the_same_pane() {
     let x = wait(&p, &id, "asleep", |x| x.asleep);
     assert!(!x.alive && x.resume == "claude", "{x:?}");
     let first = log(&work)[0].clone();
-    assert!(!running(first.split('|').nth(1).unwrap()));
+    let pid = first.split('|').nth(1).unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running(&pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!running(&pid));
     // 最后一屏还在。
     assert!(ok(berth(&p, &["pane", "capture", &id])).contains("LAST SCREEN"));
     assert!(refused(&p, &["pane", "sleep", &id]).contains("已经休眠"));

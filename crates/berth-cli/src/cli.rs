@@ -101,6 +101,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: AgentCmd,
     },
+    /// 布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
+    Layout {
+        #[command(subcommand)]
+        action: LayoutCmd,
+    },
     /// 跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
     Run {
         #[arg(value_name = "NAME [ARG=VALUE]")]
@@ -301,6 +306,26 @@ pub enum InboxCmd {
     Read { pane: String },
     /// 标为未读（回退一轮）
     Unread { pane: String },
+}
+
+#[derive(Subcommand)]
+pub enum LayoutCmd {
+    /// 存下现在的窗口（在 pane 里运行时是它所在的窗口）；目录在 --dir（缺省当前目录）底下的存成相对的
+    Save {
+        name: String,
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    /// 按模板开一个新窗口，每一栏新开一个 pane；相对的目录以 --dir（缺省当前目录）为准
+    Open {
+        name: String,
+        #[arg(long)]
+        dir: Option<String>,
+    },
+    Ls,
+    Rm {
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]

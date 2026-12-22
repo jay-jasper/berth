@@ -9,6 +9,7 @@ mod diff;
 mod feed;
 mod hook;
 mod inbox;
+mod layout;
 mod open;
 mod remote;
 mod review;

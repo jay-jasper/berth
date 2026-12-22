@@ -122,6 +122,8 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
     { name = "name", default = "" },
   ]
   ```
+- **布局模板**：`berth layout save 名字` 把当前窗口的分栏和每一栏跑什么（agent 只记名字，shell 不记）存成 `~/…/layouts/名字.toml`，
+  `berth layout open 名字 --dir 别的worktree` 照样开一个新窗口、每栏新开 pane。模板能手改。
 - **图标**：默认夕阳；还有 harbor、mint、ocean、grape、paper、ink、sakura 七套，`config.toml` 写 `[app]` `icon = "harbor"`，重开 Berth 后程序坞里就换了
   （只换程序坞里正在运行的那个；访达、启动台里还是默认的——改安装好的 App 会弄坏签名）。
 - **新版本**：`berth update` 查 GitHub 上最新发布的版本，只告诉你有没有、去哪下。想让窗口每天查一次：`config.toml` 写

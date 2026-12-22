@@ -919,6 +919,21 @@ impl App {
                         }));
                     });
                 }
+                Effect::OpenWindow(layout) => {
+                    // 可能正在模型的回调里：下一轮再开。
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            let ids: Vec<String> = a
+                                .model
+                                .borrow()
+                                .panes()
+                                .iter()
+                                .map(|p| p.id.clone())
+                                .collect();
+                            a.open_laid_out(&layout, &|id| ids.iter().any(|p| p == id));
+                        })
+                    }));
+                }
                 Effect::RaiseWindow(w) => {
                     post_ui(Box::new(move || {
                         with_app(|a| a.shell.with_canvas(slot(w), |c| c.raise()))
@@ -2099,37 +2114,44 @@ impl App {
         }
         let known = |id: &str| snapshot.panes.iter().any(|p| p.id == id);
         for (i, saved) in snapshot.layouts.iter().enumerate() {
-            let win = if i == 0 {
-                MAIN
-            } else {
-                // 先看有没有还在的 pane：没有就不开这个窗口。
-                let mut trial = Splits::default();
-                if trial.restore(MAIN, saved, &known).is_empty() {
-                    continue;
-                }
-                let h = self.shell.open_window(WindowSpec {
-                    title: window_title(),
-                    size_pt: (1000, 700),
-                });
-                self.open_canvas(window_of(h), h);
-                window_of(h)
-            };
-            let shown = self.splits.borrow_mut().restore(win, saved, &known);
-            for (v, pane) in shown {
-                // 画布建不成的那一栏收起来，别留个空洞。
-                if v != win && !self.mount_view(v, win) {
-                    self.splits.borrow_mut().collapse(v);
-                    continue;
-                }
-                self.apply(Event::Restored {
-                    window: v,
-                    host: win,
-                    pane,
-                });
+            match i {
+                0 => self.lay_out(MAIN, saved, &known),
+                _ => self.open_laid_out(saved, &known),
             }
-            self.apply_layout(win);
-            self.focus_view(self.active(win));
         }
+    }
+
+    /// 按 `saved` 开一个新窗口；一个还在的 pane 都没有就不开。
+    fn open_laid_out(self: &Rc<App>, saved: &WindowLayout, known: &dyn Fn(&str) -> bool) {
+        let mut trial = Splits::default();
+        if trial.restore(MAIN, saved, known).is_empty() {
+            return;
+        }
+        let h = self.shell.open_window(WindowSpec {
+            title: window_title(),
+            size_pt: (1000, 700),
+        });
+        self.open_canvas(window_of(h), h);
+        self.lay_out(window_of(h), saved, known);
+    }
+
+    /// 把系统窗口 `win`（刚开、一栏）按 `saved` 摆好。
+    fn lay_out(self: &Rc<App>, win: WindowId, saved: &WindowLayout, known: &dyn Fn(&str) -> bool) {
+        let shown = self.splits.borrow_mut().restore(win, saved, known);
+        for (v, pane) in shown {
+            // 画布建不成的那一栏收起来，别留个空洞。
+            if v != win && !self.mount_view(v, win) {
+                self.splits.borrow_mut().collapse(v);
+                continue;
+            }
+            self.apply(Event::Restored {
+                window: v,
+                host: win,
+                pane,
+            });
+        }
+        self.apply_layout(win);
+        self.focus_view(self.active(win));
     }
 
     /// 布局、选中的 pane 变了：停下来 1 秒没再变就交给 daemon 存。
