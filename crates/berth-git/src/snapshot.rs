@@ -1,5 +1,6 @@
 //! 工作区快照与捕获集（规格 5.2、5.3）。
 
+use berth_i18n::tr;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -163,7 +164,7 @@ impl Lock {
                         return Err(GitError::Failed {
                             cmd: "snapshot lock".into(),
                             code: None,
-                            stderr: "另一个快照一直没结束".into(),
+                            stderr: tr!("另一个快照一直没结束").into(),
                         });
                     }
                     std::thread::sleep(Duration::from_millis(15));

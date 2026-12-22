@@ -13,6 +13,7 @@ name = "berth"
 path = "src/main.rs"
 
 [dependencies]
+berth-i18n = { path = "../berth-i18n" }
 berth-client = { path = "../berth-client" }
 term-proto = { path = "../term-proto" }
 term-core = { path = "../term-core" }

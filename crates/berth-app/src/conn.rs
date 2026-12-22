@@ -4,6 +4,7 @@
 use berth_client::client::{Client, ClientWriter};
 use berth_client::launch::ensure_daemon;
 use berth_client::paths::Paths;
+use berth_i18n::tr;
 use berth_ui_model::model::{Event, ScreenFrameIn};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{ClientKind, ImageData, Snapshot, command_reply};
@@ -100,7 +101,7 @@ pub fn spawn_connect_command(
             deliver(
                 generation,
                 ConnMsg::Failed {
-                    text: "远端的传输命令是空的".into(),
+                    text: tr!("远端的传输命令是空的").into(),
                     retry: false,
                 },
             );
@@ -132,7 +133,7 @@ impl DaemonAt {
             DaemonAt::Remote(argv) => {
                 let Some((program, args)) = argv.split_first() else {
                     return Err(berth_client::client::ClientError::Transport(
-                        "配置里没有这个远端".into(),
+                        tr!("配置里没有这个远端").into(),
                     ));
                 };
                 let mut cmd = std::process::Command::new(program);
@@ -164,7 +165,7 @@ pub fn worth_retrying(e: &berth_client::client::ClientError) -> bool {
             ]
             .iter()
             .any(|p| said.contains(p))
-                && !said.contains("启动文件")
+                && !said.contains(tr!("启动文件"))
         }
         _ => true,
     }
@@ -184,7 +185,9 @@ fn run(
             let e = match e {
                 // 传输命令找不到：多半是从程序坞打开的窗口程序 PATH 很短。
                 ClientError::Connect(io) if io.kind() == std::io::ErrorKind::NotFound => {
-                    ClientError::Transport("找不到传输命令：配置里的 command 写成完整路径".into())
+                    ClientError::Transport(
+                        tr!("找不到传输命令：配置里的 command 写成完整路径").into(),
+                    )
                 }
                 e => e,
             };

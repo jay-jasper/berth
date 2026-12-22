@@ -1,5 +1,6 @@
 //! Compose 框附上的图片：存在 `data_dir/attached/`（0700，文件 0600），名字由我们起，一周后删掉。
 
+use berth_i18n::tr;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -34,7 +35,7 @@ pub fn put(data_dir: &Path, data: &[u8]) -> Result<PathBuf, String> {
         }
         written.map(|()| path)
     };
-    save().map_err(|e| format!("存不下这张图片：{e}"))
+    save().map_err(|e| tr!("存不下这张图片：{e}", e = e))
 }
 
 /// 删掉一周前的。只碰自己起的名字、只删普通文件（不跟着符号链接走）。

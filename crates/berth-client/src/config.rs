@@ -2,6 +2,7 @@
 //!
 //! 一项写错了只丢那一项，别的照用；每个问题给一句说明，不带文件里的内容。
 
+use berth_i18n::tr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +56,8 @@ pub struct Config {
     pub browser_path: String,
     /// Chat pane 起哪个 ACP agent（命令与参数）。
     pub chat_agent: Vec<String>,
+    /// 界面语言：`auto`（跟系统）、`zh`、`en`。
+    pub language: String,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
@@ -204,7 +207,7 @@ pub fn proxy_command(version: &str) -> String {
 
 /// `[[remote]]` 的一项。
 fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
-    let t = v.as_table().ok_or("要写成 [[remote]]")?;
+    let t = v.as_table().ok_or(tr!("要写成 [[remote]]"))?;
     let name = t
         .get("name")
         .and_then(|n| n.as_str())
@@ -215,7 +218,7 @@ fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
                 && n.chars().count() <= 40
                 && !n.chars().any(char::is_control)
         })
-        .ok_or("要有 name（不超过 40 个字，不以 - 开头）")?
+        .ok_or(tr!("要有 name（不超过 40 个字，不以 - 开头）"))?
         .to_string();
     let via = match (t.get("ssh"), t.get("command")) {
         (Some(s), None) => {
@@ -225,7 +228,7 @@ fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
                 || target.starts_with('-')
                 || target.chars().any(|c| c.is_whitespace() || c.is_control())
             {
-                return Err("ssh 要写成 user@host 或主机别名");
+                return Err(tr!("ssh 要写成 user@host 或主机别名"));
             }
             RemoteVia::Ssh(target.to_string())
         }
@@ -235,10 +238,10 @@ fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
                 .and_then(|a| a.iter().map(|x| Some(x.as_str()?.to_string())).collect());
             match argv {
                 Some(a) if !a.is_empty() && !a[0].is_empty() => RemoteVia::Command(a),
-                _ => return Err("command 要写成一串字符串"),
+                _ => return Err(tr!("command 要写成一串字符串")),
             }
         }
-        _ => return Err("ssh 与 command 要写其中一个"),
+        _ => return Err(tr!("ssh 与 command 要写其中一个")),
     };
     Ok(Remote { name, via })
 }
@@ -273,6 +276,7 @@ impl Default for Config {
             update_check: false,
             browser_path: String::new(),
             chat_agent: vec!["gemini".into(), "--acp".into()],
+            language: "auto".into(),
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
@@ -310,6 +314,14 @@ pub fn load(path: &Path) -> (Option<Config>, Vec<String>) {
     }
 }
 
+/// 界面语言照配置定（`[app] language`）；配置读不出来就跟系统。CLI、窗口启动时调一次。
+pub fn init_language() {
+    let setting = default_path()
+        .and_then(|p| load(&p).0)
+        .map_or_else(|| "auto".to_string(), |c| c.language);
+    berth_i18n::configure(&setting);
+}
+
 impl Config {
     /// 用户写了配置、但读不出来时用的：他可能禁了程序写剪贴板，别因为别处的一个错字就放行。
     pub fn cautious() -> Config {
@@ -330,19 +342,19 @@ pub fn read(path: &Path) -> Result<Option<String>, String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
-    let failed = |e: std::io::Error| format!("读不了配置文件：{}", e.kind());
+    let failed = |e: std::io::Error| tr!("读不了配置文件：{kind}", kind = e.kind());
     let file = match options.open(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         // Windows 上打开目录直接就是错误。
-        Err(_) if path.is_dir() => return Err("配置文件不是普通文件".into()),
+        Err(_) if path.is_dir() => return Err(tr!("配置文件不是普通文件").into()),
         other => other.map_err(failed)?,
     };
     let meta = file.metadata().map_err(failed)?;
     if !meta.is_file() {
-        return Err("配置文件不是普通文件".into());
+        return Err(tr!("配置文件不是普通文件").into());
     }
     if meta.len() > MAX_BYTES {
-        return Err("配置文件超过 1 MiB".into());
+        return Err(tr!("配置文件超过 1 MiB").into());
     }
     let mut bytes = Vec::new();
     file.take(MAX_BYTES)
@@ -350,7 +362,7 @@ pub fn read(path: &Path) -> Result<Option<String>, String> {
         .map_err(failed)?;
     String::from_utf8(bytes)
         .map(Some)
-        .map_err(|_| "配置文件不是 UTF-8".into())
+        .map_err(|_| tr!("配置文件不是 UTF-8").into())
 }
 
 /// 语法错误时设置是 None（见 `load`）。
@@ -363,8 +375,11 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
             let line = e
                 .span()
                 .map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1);
-            let at = line.map_or(String::new(), |n| format!("第 {n} 行"));
-            return (None, vec![format!("配置文件{at}有语法错误，这次没有采用")]);
+            let at = line.map_or(String::new(), |n| tr!("第 {n} 行", n = n));
+            return (
+                None,
+                vec![tr!("配置文件{at}有语法错误，这次没有采用", at = at)],
+            );
         }
     };
     let mut warnings = Vec::new();
@@ -378,21 +393,21 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
         if section == "remote" {
             let items = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
             if value.as_array().is_none() {
-                warnings.push("remote 要写成 [[remote]]".into());
+                warnings.push(tr!("remote 要写成 [[remote]]").into());
             }
             for (i, item) in items.iter().enumerate() {
                 match remote(item) {
                     Ok(r) if c.remotes.iter().any(|x| x.name == r.name) => {
-                        warnings.push(format!("remote 第 {} 项：名字和前面的重了", i + 1));
+                        warnings.push(tr!("remote 第 {v} 项：名字和前面的重了", v = i + 1));
                     }
                     Ok(r) => c.remotes.push(r),
-                    Err(why) => warnings.push(format!("remote 第 {} 项：{why}", i + 1)),
+                    Err(why) => warnings.push(tr!("remote 第 {v} 项：{why}", v = i + 1, why = why)),
                 }
             }
             continue;
         }
         let Some(items) = value.as_table() else {
-            warnings.push(format!("不认识 {}", shown(section)));
+            warnings.push(tr!("不认识 {v}", v = shown(section)));
             continue;
         };
         for (key, v) in items {
@@ -400,8 +415,8 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
             if let Err(why) = set(&mut c, &name, v) {
                 let name = shown(&name);
                 warnings.push(match why {
-                    "" => format!("不认识 {name}"),
-                    why => format!("{name}：{why}"),
+                    "" => tr!("不认识 {name}", name = name),
+                    why => tr!("{name}：{why}", name = name, why = why),
                 });
             }
         }
@@ -427,14 +442,14 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 toml::Value::Array(a) => a.iter().map(|s| Some(s.as_str()?.into())).collect(),
                 _ => None,
             };
-            c.font_family = names.ok_or("要字体名，或者一串字体名")?;
+            c.font_family = names.ok_or(tr!("要字体名，或者一串字体名"))?;
         }
         "font.size" => {
             let size = v.as_float().or_else(|| Some(v.as_integer()? as f64));
             c.font_size = size
                 .map(|s| s as f32)
                 .filter(|s| FONT_SIZES.contains(s))
-                .ok_or("要 6 到 72 之间的数")?;
+                .ok_or(tr!("要 6 到 72 之间的数"))?;
         }
         "colors.foreground" => c.foreground = Some(color()?),
         "colors.background" => c.background = Some(color()?),
@@ -443,17 +458,17 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
         "colors.palette" => {
             let list = v.as_array().filter(|a| a.len() <= 16);
             let colors: Option<Vec<u32>> = list.and_then(|a| a.iter().map(self::color).collect());
-            c.palette = colors.ok_or("要最多 16 个 \"#rrggbb\"")?;
+            c.palette = colors.ok_or(tr!("要最多 16 个 \"#rrggbb\""))?;
         }
         "terminal.scrollback_mib" => {
             let mib = v
                 .as_integer()
                 .filter(|n| (0..=MAX_SCROLLBACK_MIB).contains(n));
-            c.scrollback_mib = mib.ok_or("要 0 到 1024 之间的整数")? as usize;
+            c.scrollback_mib = mib.ok_or(tr!("要 0 到 1024 之间的整数"))? as usize;
         }
         "terminal.image_files" => c.image_files = v.as_bool().ok_or(SWITCH)?,
         "terminal.word_chars" => {
-            c.word_chars = v.as_str().ok_or("要一串字符")?.to_string();
+            c.word_chars = v.as_str().ok_or(tr!("要一串字符"))?.to_string();
         }
         "clipboard.program_write" => {
             c.program_write = match v.as_str() {
@@ -463,7 +478,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 _ => {
                     // 写了这一项就是想管它：认不出来时宁可问。
                     c.program_write = ProgramWrite::Ask;
-                    return Err("要 \"allow\"、\"ask\" 或 \"deny\"，先按 ask");
+                    return Err(tr!("要 \"allow\"、\"ask\" 或 \"deny\"，先按 ask"));
                 }
             };
         }
@@ -473,7 +488,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .as_integer()
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|n| *n <= 3600)
-                .ok_or("要 0 到 3600 的整数")?;
+                .ok_or(tr!("要 0 到 3600 的整数"))?;
         }
         "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
         "agent.sleep_after_hours" => {
@@ -481,49 +496,58 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .as_integer()
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|n| *n <= 720)
-                .ok_or("要 0 到 720 的整数（0 = 不自动休眠）")?;
+                .ok_or(tr!("要 0 到 720 的整数（0 = 不自动休眠）"))?;
         }
         "app.icon" => {
             let name = v.as_str().filter(|n| APP_ICONS.contains(n));
             c.app_icon = name
-                .ok_or("只能是 dusk、harbor、mint、ocean、grape、paper、ink、sakura")?
+                .ok_or(tr!(
+                    "只能是 dusk、harbor、mint、ocean、grape、paper、ink、sakura"
+                ))?
                 .into();
         }
         "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
+        "app.language" => {
+            c.language = v
+                .as_str()
+                .filter(|l| ["auto", "zh", "en"].contains(l))
+                .ok_or(tr!("只能是 auto、zh、en"))?
+                .into();
+        }
         "chat.agent" => {
             c.chat_agent = strings(v)
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
-                .ok_or("要写成一串字符串，第一个是程序")?;
+                .ok_or(tr!("要写成一串字符串，第一个是程序"))?;
         }
         "browser.path" => {
             c.browser_path = v
                 .as_str()
                 .filter(|p| p.is_empty() || std::path::Path::new(p).is_absolute())
-                .ok_or("要写浏览器可执行文件的绝对路径")?
+                .ok_or(tr!("要写浏览器可执行文件的绝对路径"))?
                 .into();
         }
         "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
         "naming.command" => {
             c.naming_command = strings(v)
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
-                .ok_or("要写成一串字符串，第一个是程序")?;
+                .ok_or(tr!("要写成一串字符串，第一个是程序"))?;
         }
         "notify.command" => {
             c.notify_command = strings(v)
                 .filter(|a| a.first().is_none_or(|p| !p.is_empty()))
-                .ok_or("要写成一串字符串，第一个是程序；空的 [] = 不用")?;
+                .ok_or(tr!("要写成一串字符串，第一个是程序；空的 [] = 不用"))?;
         }
         "notify.events" => {
             c.notify_events = strings(v)
                 .filter(|l| l.iter().all(|e| NOTIFY_EVENTS.contains(&e.as_str())))
-                .ok_or("只能写 \"blocked\"、\"error\"、\"done\"、\"message\"")?;
+                .ok_or(tr!("只能写 \"blocked\"、\"error\"、\"done\"、\"message\""))?;
         }
         "notify.delay_secs" => {
             c.notify_delay_secs = v
                 .as_integer()
                 .and_then(|n| u32::try_from(n).ok())
                 .filter(|n| *n <= 3600)
-                .ok_or("要 0 到 3600 的整数")?;
+                .ok_or(tr!("要 0 到 3600 的整数"))?;
         }
         _ => return Err(""),
     }
@@ -587,6 +611,7 @@ mod tests {
             command = ["my-agent", "-q"]
             [app]
             icon = "harbor"
+            language = "en"
             [agent]
             sleep_after_hours = 8
             [update]
@@ -629,6 +654,7 @@ mod tests {
                 update_check: true,
                 browser_path: chrome.replace("\\\\", "\\"),
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
+                language: "en".into(),
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],

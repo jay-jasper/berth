@@ -1,5 +1,6 @@
 //! daemon actor：独占全部状态，串行处理连接与 pane 的消息（单写者，ADR-0008）。
 
+use berth_i18n::tr;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -1166,7 +1167,7 @@ impl Daemon {
 
     /// 恢复一个关掉的 pane；`which` 空 = 最近关的。返回它的 id。
     fn undo_close(&mut self, which: &str) -> Result<String, (Reason, String)> {
-        let none = || (Reason::NotFound, "没有可以恢复的 pane".to_string());
+        let none = || (Reason::NotFound, tr!("没有可以恢复的 pane").to_string());
         let mut ids: Vec<(u64, String)> = self
             .closed
             .iter()
@@ -1178,7 +1179,10 @@ impl Daemon {
         ids.sort();
         if !which.is_empty() && ids.len() > 1 {
             let all: Vec<String> = ids.into_iter().map(|i| i.1).collect();
-            return Err((Reason::Invalid, format!("不止一个：{}", all.join("、"))));
+            return Err((
+                Reason::Invalid,
+                tr!("不止一个：{v}", v = all.join(tr!("、"))),
+            ));
         }
         let (_, id) = ids.pop().ok_or_else(none)?;
         let mut rec = self.closed.remove(&id).ok_or_else(none)?.rec;
@@ -1532,7 +1536,7 @@ impl Daemon {
         let from = crate::procs::owner_pane(pid, &roots, crate::procs::parent_pid)?.clone();
         let now = Instant::now();
         if from == target {
-            return Some("不能在发出请求的 pane 里回答它".into());
+            return Some(tr!("不能在发出请求的 pane 里回答它").into());
         }
         // 浏览器操作：发请求的那个 pane（`--pane` 指的是别的 pane 时）也不能自己批准。
         if self
@@ -1540,10 +1544,10 @@ impl Daemon {
             .get(&id)
             .is_some_and(|w| w.from.as_deref() == Some(from.as_str()))
         {
-            return Some("不能在发出请求的 pane 里批准它".into());
+            return Some(tr!("不能在发出请求的 pane 里批准它").into());
         }
         if self.panes.get(&from).is_some_and(|rt| rt.agent.hooked(now)) {
-            return Some("不能在正运行 agent 的 pane 里回答 Feed 请求".into());
+            return Some(tr!("不能在正运行 agent 的 pane 里回答 Feed 请求").into());
         }
         None
     }
@@ -1595,7 +1599,7 @@ impl Daemon {
         let parsed = crate::feed::Parsed {
             event: crate::browser::FEED_EVENT.into(),
             kind: FeedKind::Permission,
-            tool: "浏览器".into(),
+            tool: tr!("浏览器").into(),
             tool_name: crate::browser::FEED_EVENT.into(),
             summary,
             questions: Vec::new(),
@@ -1978,7 +1982,7 @@ impl Daemon {
     pub(crate) fn git_job(&self, job: crate::gitwork::GitJob) {
         // 线程没了（不该发生）：等这个任务的人马上得到答复，不干等（审查 I3）。
         if let Err(e) = self.git.send(job) {
-            crate::gitwork::answer_failure(&e.0.reply_to(), &self.tx, "git 线程不在了");
+            crate::gitwork::answer_failure(&e.0.reply_to(), &self.tx, tr!("git 线程不在了"));
         }
     }
 
@@ -2322,7 +2326,7 @@ impl Daemon {
             let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
             let checked = match window {
                 true => crate::layouts::check(&l),
-                false => Err("只有窗口能存布局".into()),
+                false => Err(tr!("只有窗口能存布局").into()),
             };
             match checked {
                 Ok(()) => {
@@ -2350,7 +2354,7 @@ impl Daemon {
             match (checked, target) {
                 (Err(msg), _) => self.send(conn, rejected(cmd_id, Reason::Invalid, msg, epoch)),
                 (Ok(()), None) => {
-                    let why = "没有开着的 Berth 窗口";
+                    let why = tr!("没有开着的 Berth 窗口");
                     self.send(conn, rejected(cmd_id, Reason::NotFound, why, epoch));
                 }
                 (Ok(()), Some(app)) => {
@@ -2469,7 +2473,7 @@ impl Daemon {
                     rejected(
                         cmd_id,
                         Reason::NotFound,
-                        format!("Feed 请求 {} 已经回答过或已撤回", a.id),
+                        tr!("Feed 请求 {id} 已经回答过或已撤回", id = a.id),
                         epoch,
                     ),
                 ),
@@ -2607,7 +2611,7 @@ impl Daemon {
                     .filter(|t| t.term.history_range().epoch == c.epoch)
                     .and_then(|t| t.term.toggle_bookmark(c.row));
                 if done.is_none() {
-                    let f = rejected(cmd_id, Reason::Invalid, "这一行打不了书签", epoch);
+                    let f = rejected(cmd_id, Reason::Invalid, tr!("这一行打不了书签"), epoch);
                     self.send(conn, f);
                     return Flow::Continue;
                 }
@@ -2648,6 +2652,8 @@ impl Daemon {
                 self.config = config;
             }
         }
+        // 给客户端的话（拒绝的原因等）用哪种语言。
+        berth_i18n::configure(&self.config.language);
         // 环境变量优先于文件。
         self.image_files = match std::env::var_os(crate::images::FILES_ENV) {
             Some(v) => v == "1",
@@ -2702,7 +2708,7 @@ impl Daemon {
             let f = rejected(
                 cmd_id,
                 Reason::Invalid,
-                "Chat pane 不能换进程（开一个新的 Chat）",
+                tr!("Chat pane 不能换进程（开一个新的 Chat）"),
                 epoch,
             );
             return self.send(conn, f);
@@ -2778,7 +2784,7 @@ impl Daemon {
         // 换了进程：旧进程的检查点不能拿来接新进程的输出。
         crate::checkpoint::remove(&self.paths.data_dir, id);
         // 做着活的进程没了：交给它的活不会有回执（P4 K）。
-        self.tasks_fail_pane(id, "pane 换了进程");
+        self.tasks_fail_pane(id, tr!("pane 换了进程"));
         // 回合从头数：不然新进程的第一轮会被当成说过的。
         self.inbox.forget_turns(id);
         // 正在让它休眠时换了进程：不接着停了。
@@ -3428,11 +3434,11 @@ impl Daemon {
         };
         let alive = self.state.pane(&id).is_some_and(|r| r.alive);
         let Some(rt) = self.panes.get_mut(&id) else {
-            return self.attach_reply(conn, Reason::Invalid, "pane 已退出");
+            return self.attach_reply(conn, Reason::Invalid, tr!("pane 已退出"));
         };
         rt.wake |= rt.sleeping;
         if !alive || rt.io.is_none() || rt.term.is_none() {
-            return self.attach_reply(conn, Reason::Invalid, "pane 已退出");
+            return self.attach_reply(conn, Reason::Invalid, tr!("pane 已退出"));
         }
         if let Some(old) = rt.attach
             && old != conn
@@ -3441,7 +3447,7 @@ impl Daemon {
                 return self.attach_reply(
                     conn,
                     Reason::Busy,
-                    "pane 正被另一个终端 attach（用 --force 接管）",
+                    tr!("pane 正被另一个终端 attach（用 --force 接管）"),
                 );
             }
             rt.attach = None;
@@ -3580,7 +3586,7 @@ impl Daemon {
                 if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
                     return self.put_file(conn, req.req_id, f.data);
                 }
-                self.reject(req.req_id, Reason::Unsupported, "只有窗口能附图片")
+                self.reject(req.req_id, Reason::Unsupported, tr!("只有窗口能附图片"))
             }
             Some(request::Req::Open(o)) => self.on_open(o),
             Some(request::Req::Explain(e)) => match self.find(&e.pane) {
@@ -3596,7 +3602,7 @@ impl Daemon {
             },
             Some(request::Req::Blame(b)) => match self.git_target(&b.pane, &b.dir) {
                 Ok((Some(pane), dir)) => return self.blame(conn, req.req_id, pane, dir, b),
-                Ok((None, _)) => self.reject(req.req_id, Reason::Invalid, "要指定 --pane"),
+                Ok((None, _)) => self.reject(req.req_id, Reason::Invalid, tr!("要指定 --pane")),
                 Err((reason, message)) => self.reject(req.req_id, reason, message),
             },
             Some(request::Req::Turns(t)) => match self.git_target(&t.pane, &t.dir) {
@@ -3613,7 +3619,7 @@ impl Daemon {
                 Ok((None, _)) => response::Resp::Error(Rejected {
                     cmd_id: req.req_id,
                     reason: Reason::Invalid as i32,
-                    message: "要指定 --pane".into(),
+                    message: tr!("要指定 --pane").into(),
                     epoch: self.state.epoch(),
                 }),
                 Err((reason, message)) => response::Resp::Error(Rejected {
@@ -3693,18 +3699,18 @@ impl Daemon {
         let op = match r.op {
             Some(Op::Send(s)) => {
                 let Some(pane) = pane else {
-                    return Some(self.reject(req_id, Reason::Invalid, "要指定 --pane"));
+                    return Some(self.reject(req_id, Reason::Invalid, tr!("要指定 --pane")));
                 };
                 return self.start_send(conn, req_id, pane, dir, explicit_dir, s.no_submit);
             }
             Some(Op::CancelSend(_)) => {
                 let Some(pane) = pane else {
-                    return Some(self.reject(req_id, Reason::Invalid, "要指定 --pane"));
+                    return Some(self.reject(req_id, Reason::Invalid, tr!("要指定 --pane")));
                 };
                 let message = if self.pending_sends.remove(&pane).is_some() {
-                    "已取消"
+                    tr!("已取消")
                 } else {
-                    "没有排队中的发送"
+                    tr!("没有排队中的发送")
                 };
                 self.git_job(GitJob::Review {
                     conn: Some(conn),
@@ -3786,7 +3792,7 @@ impl Daemon {
                     out.why = rule.why().into();
                     out.decided_ms_ago = ms(ago);
                 }
-                None => out.why = "还没有收到过任何信号".into(),
+                None => out.why = tr!("还没有收到过任何信号").into(),
             }
             out.heard = ["hook", "osc7501", "osc9"]
                 .into_iter()
@@ -3819,10 +3825,10 @@ impl Daemon {
     /// Compose 框（S5d）：检查与写入在这一步里做完，中间状态不会变。agent 正在干活时也发：它自己会排队或插进这一轮。
     fn on_prompt(&mut self, req_id: u64, p: &term_proto::msg::PromptRequest) -> response::Resp {
         if p.text.len() > MAX_PROMPT {
-            return self.reject(req_id, Reason::Invalid, "文字太长（最多 256 KiB）");
+            return self.reject(req_id, Reason::Invalid, tr!("文字太长（最多 256 KiB）"));
         }
         if p.text.trim().is_empty() {
-            return self.reject(req_id, Reason::Invalid, "没有内容");
+            return self.reject(req_id, Reason::Invalid, tr!("没有内容"));
         }
         let id = match self.find(&p.pane) {
             Ok(id) => id,
@@ -3842,7 +3848,7 @@ impl Daemon {
             return response::Resp::Prompt(term_proto::msg::PromptReply {});
         }
         if !self.write_paste(&id, &p.text, !p.no_submit) {
-            return self.reject(req_id, Reason::Busy, "pane 还没有接上");
+            return self.reject(req_id, Reason::Busy, tr!("pane 还没有接上"));
         }
         response::Resp::Prompt(term_proto::msg::PromptReply {})
     }
@@ -3851,7 +3857,7 @@ impl Daemon {
     fn list_files(&mut self, conn: u64, req_id: u64, dir: PathBuf) {
         // 断了的网络盘上 git 会卡到时限：别攒出一堆。
         if self.listing >= MAX_LISTING {
-            let resp = self.reject(req_id, Reason::Busy, "还有几份文件名单没取完");
+            let resp = self.reject(req_id, Reason::Busy, tr!("还有几份文件名单没取完"));
             let resp = Some(resp);
             return self.send(conn, Frame::Response(Response { req_id, resp }));
         }
@@ -3923,7 +3929,7 @@ impl Daemon {
                 let rel = match path.is_absolute() {
                     true => path
                         .strip_prefix(root)
-                        .map_err(|_| "文件不在这个 worktree 里")?,
+                        .map_err(|_| tr!("文件不在这个 worktree 里"))?,
                     false => path.as_path(),
                 };
                 let plain = |c: std::path::Component| matches!(c, std::path::Component::Normal(_));
@@ -3931,7 +3937,7 @@ impl Daemon {
                     .to_str()
                     .filter(|r| !r.is_empty() && !r.contains(char::is_control))
                     .filter(|_| rel.components().all(plain))
-                    .ok_or("要给 worktree 里的一个文件")?;
+                    .ok_or(tr!("要给 worktree 里的一个文件"))?;
                 let upto = (b.turn > 0).then_some(b.turn);
                 let head = Some(b.head.as_str()).filter(|h| !h.is_empty());
                 let origins = s.blame(&pane, rel, upto, head).map_err(|e| e.to_string())?;
@@ -3977,27 +3983,28 @@ impl Daemon {
         let alive = self.state.pane(pane).is_some_and(|r| r.alive);
         let rt = self.panes.get(pane).filter(|_| alive);
         let Some(rt) = rt else {
-            return Err("pane 已经不在了".into());
+            return Err(tr!("pane 已经不在了").into());
         };
         if rt.sleeping {
-            return Err("pane 正在休眠".into());
+            return Err(tr!("pane 正在休眠").into());
         }
         let state = self.agent_state(pane);
         // agent 的会话已经结束（SessionEnd 之后还没开始新的）：pane 里多半回到了 shell（审查 C1）。
         if state == AgentState::None || self.sessions_ended.contains(pane) {
-            return Err("这个 pane 里没有检测到 agent".into());
+            return Err(tr!("这个 pane 里没有检测到 agent").into());
         }
         // 前台是 shell（agent 崩了没发 SessionEnd、或已经退出）：粘进去会被当成命令执行。
         let name = rt.root_pid.and_then(crate::procs::foreground_name);
         if let Some(name) = name.as_deref().filter(|n| is_shell(n)) {
-            return Err(format!(
-                "pane 的前台是 shell（{name}），不是 agent：不发送，免得被当成命令执行"
+            return Err(tr!(
+                "pane 的前台是 shell（{name}），不是 agent：不发送，免得被当成命令执行",
+                name = name
             ));
         }
         // 连到别处的程序：前台一直是它，里面是 agent 还是 shell 只能看对面说的。报完状态之后又出来了提示符，就是 shell。
         if rt.prompted && name.as_deref().is_some_and(is_gateway) {
             return Err(
-                "那边又出来了提示符，agent 可能已经退出：不发送，免得被当成命令执行".into(),
+                tr!("那边又出来了提示符，agent 可能已经退出：不发送，免得被当成命令执行").into(),
             );
         }
         let bracketed = rt
@@ -4005,12 +4012,12 @@ impl Daemon {
             .as_ref()
             .is_some_and(|t| term_core::TermEngine::modes(&t.term).bracketed_paste);
         if !bracketed {
-            return Err("这个程序没有开启括号粘贴，没法安全地粘贴多行文字".into());
+            return Err(tr!("这个程序没有开启括号粘贴，没法安全地粘贴多行文字").into());
         }
         // 程序自己说在等的也算，不管仲裁听的是谁：按错回车就是替用户答了。
         let asking = rt.term.as_ref().is_some_and(|t| t.term.status_blocked());
         if state == AgentState::Blocked || asking || self.feeds.waiting(pane) {
-            return Err("agent 正在等你回答，先处理它".into());
+            return Err(tr!("agent 正在等你回答，先处理它").into());
         }
         Ok(state)
     }
@@ -4076,7 +4083,7 @@ impl Daemon {
         });
         response::Resp::Review(ReviewReply {
             pending_send: true,
-            message: "已排队，等 agent 空闲后发送".into(),
+            message: tr!("已排队，等 agent 空闲后发送").into(),
             ..Default::default()
         })
     }
@@ -4231,7 +4238,10 @@ impl Daemon {
                 no_submit,
             } => {
                 let Some(batch) = outcome.batch else {
-                    reply(self, self.reject(req_id, Reason::Busy, "没有要发送的批注"));
+                    reply(
+                        self,
+                        self.reject(req_id, Reason::Busy, tr!("没有要发送的批注")),
+                    );
                     return;
                 };
                 // 组装期间状态可能变了：再检查一次。
@@ -4249,7 +4259,10 @@ impl Daemon {
                     Ok(_) => {}
                 }
                 if !self.write_paste(&target, &batch.text, !no_submit) {
-                    reply(self, self.reject(req_id, Reason::Busy, "pane 已经不在了"));
+                    reply(
+                        self,
+                        self.reject(req_id, Reason::Busy, tr!("pane 已经不在了")),
+                    );
                     return;
                 }
                 self.git_job(GitJob::Review {
@@ -4264,7 +4277,7 @@ impl Daemon {
                     },
                     agent_working: false,
                     intent: ReviewIntent::Reply {
-                        message: Some("已发送".into()),
+                        message: Some(tr!("已发送").into()),
                     },
                 });
             }
@@ -4280,7 +4293,7 @@ impl Daemon {
     ) -> Result<(Option<String>, PathBuf), (Reason, String)> {
         if pane.is_empty() {
             if dir.is_empty() {
-                return Err((Reason::Invalid, "要指定 --pane".into()));
+                return Err((Reason::Invalid, tr!("要指定 --pane").into()));
             }
             return Ok((None, PathBuf::from(dir)));
         }

@@ -1,6 +1,7 @@
 //! `berth inbox`：列出收件箱（S2b 计划 1）。
 
 use berth_client::paths::Paths;
+use berth_i18n::tr;
 use term_proto::msg::{AttentionItem, AttentionKind, AttentionOrigin};
 
 use crate::commands::{Fail, connect};
@@ -39,17 +40,17 @@ fn selected(items: &[AttentionItem], unread: bool) -> Vec<&AttentionItem> {
 
 fn kind_text(i: &AttentionItem) -> &'static str {
     match AttentionKind::try_from(i.kind).unwrap_or(AttentionKind::Unspecified) {
-        AttentionKind::FeedRequest | AttentionKind::Blocked => "等待",
-        AttentionKind::TurnDone => "完成",
-        AttentionKind::Error => "出错",
-        AttentionKind::Notification | AttentionKind::Unspecified => "通知",
+        AttentionKind::FeedRequest | AttentionKind::Blocked => tr!("等待"),
+        AttentionKind::TurnDone => tr!("完成"),
+        AttentionKind::Error => tr!("出错"),
+        AttentionKind::Notification | AttentionKind::Unspecified => tr!("通知"),
     }
 }
 
 /// 标题：来自终端输出的加「终端输出：」（规格 5.7）。
 pub fn display_title(i: &AttentionItem) -> String {
     if i.origin == AttentionOrigin::TerminalOutput as i32 {
-        format!("终端输出：{}", i.title)
+        tr!("终端输出：{title}", title = i.title)
     } else {
         i.title.clone()
     }

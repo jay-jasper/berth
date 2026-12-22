@@ -176,6 +176,7 @@ fn missing_real_command_is_127_and_no_recursion() {
     let o = c
         .args(["shim", "claude", "--", "x"])
         .env_clear()
+        .env("BERTH_LANG", "zh")
         .env("PATH", &f.shims)
         .env("BERTH_SHIM_DIR", &f.shims)
         .output()

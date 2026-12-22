@@ -1,5 +1,6 @@
 //! 贴进、拖进 Compose 框的图片（规格 B）：交给 daemon 存下，agent 在哪台机器上就存在哪台。
 
+use berth_i18n::tr;
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
@@ -29,11 +30,11 @@ pub fn attach(at: &DaemonAt, files: Vec<(String, Dropped)>, done: &dyn Fn(String
         };
         match c.request(request::Req::PutFile(PutFileRequest { data }), TIMEOUT) {
             Ok(response::Resp::PutFile(r)) => Ok(r.path),
-            Ok(_) => Err("意外的响应".into()),
+            Ok(_) => Err(tr!("意外的响应").into()),
             Err(ClientError::Rejected {
                 reason: Reason::Unsupported,
                 ..
-            }) => Err("那边的 berthd 版本旧，不收图片：升级并重启它".into()),
+            }) => Err(tr!("那边的 berthd 版本旧，不收图片：升级并重启它").into()),
             Err(e) => {
                 client = None;
                 Err(error_text(&e))
@@ -57,11 +58,11 @@ fn one(
             Some(data) => data,
             // 太大、或只有名字像图片：本机的 agent 自己去读原来那个。
             None if local => return Ok((path_text(&path).ok_or(ODD_NAME)?, name)),
-            None => return Err("读不出图片，或者超过 10 MB：用 berth cp 拷过去".into()),
+            None => return Err(tr!("读不出图片，或者超过 10 MB：用 berth cp 拷过去").into()),
         },
     };
     image::check(&data)?;
-    let label = format!("{name}（{}）", size(data.len()));
+    let label = tr!("{name}（{v}）", name = name, v = size(data.len()));
     let path = put(data)?;
     Ok((path_text(Path::new(&path)).ok_or(ODD_NAME)?, label))
 }

@@ -1,5 +1,6 @@
 //! `berth worktree` 与 `berth repo`（S3c 规格 5.9）。
 
+use berth_i18n::tr;
 use std::time::{Duration, Instant};
 
 use berth_client::paths::Paths;
@@ -28,7 +29,7 @@ fn call(paths: &Paths, op: Op) -> Result<WorktreeReply, Fail> {
         TIMEOUT,
     )? {
         response::Resp::Worktree(r) => Ok(r),
-        _ => Err(Fail::new("意外的响应")),
+        _ => Err(Fail::new(tr!("意外的响应"))),
     }
 }
 
@@ -44,7 +45,7 @@ pub fn repo_dir(repo: Option<String>) -> Result<String, Fail> {
         Some(r) => absolute(&r),
         None => std::env::current_dir()
             .map(|d| d.display().to_string())
-            .map_err(|e| Fail::new(format!("当前目录：{e}"))),
+            .map_err(|e| Fail::new(tr!("当前目录：{e}", e = e))),
     }
 }
 
@@ -96,7 +97,7 @@ pub fn find(paths: &Paths, w: &str) -> Result<WorktreeState, Fail> {
             .cloned()
             .ok_or_else(|| Fail {
                 code: exit::NOT_FOUND,
-                msg: format!("这个目录不在已知的 worktree 里：{w}"),
+                msg: tr!("这个目录不在已知的 worktree 里：{w}", w = w),
             });
     }
     let by_branch: Vec<&WorktreeState> = all.iter().filter(|x| x.branch == k).collect();
@@ -104,20 +105,21 @@ pub fn find(paths: &Paths, w: &str) -> Result<WorktreeState, Fail> {
         [x] => Ok((*x).clone()),
         [] => Err(Fail {
             code: exit::NOT_FOUND,
-            msg: format!("没有这个 worktree：{w}"),
+            msg: tr!("没有这个 worktree：{w}", w = w),
         }),
-        _ => Err(Fail::usage(format!(
-            "有多个仓库的 worktree 叫 {w}：用路径或 id"
+        _ => Err(Fail::usage(tr!(
+            "有多个仓库的 worktree 叫 {w}：用路径或 id",
+            w = w
         ))),
     }
 }
 
 fn status_text(s: &str) -> &'static str {
     match s {
-        "in-progress" => "进行中",
-        "in-review" => "待审查",
-        "completed" => "已完成",
-        _ => "待办",
+        "in-progress" => tr!("进行中"),
+        "in-review" => tr!("待审查"),
+        "completed" => tr!("已完成"),
+        _ => tr!("待办"),
     }
 }
 
@@ -138,14 +140,14 @@ fn to_json(w: &WorktreeState) -> serde_json::Value {
 /// 一行给人看的：`分支  状态  路径  [说明]`。
 fn line(w: &WorktreeState) -> String {
     let branch = if w.branch.is_empty() {
-        "(分离头指针)"
+        tr!("(分离头指针)")
     } else {
         &w.branch
     };
     let mut s = format!(
         "{}{}  {}  {}",
         branch,
-        if w.main { " [主]" } else { "" },
+        if w.main { tr!(" [主]") } else { "" },
         status_text(&w.status),
         w.path
     );
@@ -153,7 +155,9 @@ fn line(w: &WorktreeState) -> String {
         s.push_str(&format!("  — {}", w.comment));
     }
     match &w.progress {
-        Some(p) if !p.error.is_empty() => s.push_str(&format!("  ✗ {}：{}", p.step, p.error)),
+        Some(p) if !p.error.is_empty() => {
+            s.push_str(&tr!("  ✗ {step}：{error}", step = p.step, error = p.error))
+        }
         Some(p) => s.push_str(&format!("  … {}", p.step)),
         None => {}
     }
@@ -167,16 +171,16 @@ fn line(w: &WorktreeState) -> String {
 pub fn confirm(prompt: &str) -> Result<bool, Fail> {
     use std::io::{IsTerminal, Write};
     if !std::io::stdin().is_terminal() {
-        return Err(Fail::usage(
-            "不是在终端里运行：看过上面的命令后加 --yes 来批准",
-        ));
+        return Err(Fail::usage(tr!(
+            "不是在终端里运行：看过上面的命令后加 --yes 来批准"
+        )));
     }
     print!("{prompt}");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
     std::io::stdin()
         .read_line(&mut line)
-        .map_err(|e| Fail::new(format!("读不到回答：{e}")))?;
+        .map_err(|e| Fail::new(tr!("读不到回答：{e}", e = e)))?;
     Ok(matches!(line.trim(), "y" | "Y" | "yes"))
 }
 
@@ -190,30 +194,39 @@ fn print_check(r: &WorktreeReply) {
             }
         }
     };
-    list("未提交的改动 / 未跟踪的文件（要 --force）：", &r.dirty);
-    list("改过或新加的本地文件（要 --discard-local）：", &r.local);
-    list("会被关闭的 pane：", &r.panes);
+    list(tr!("未提交的改动 / 未跟踪的文件（要 --force）："), &r.dirty);
+    list(
+        tr!("改过或新加的本地文件（要 --discard-local）："),
+        &r.local,
+    );
+    list(tr!("会被关闭的 pane："), &r.panes);
     if !r.commands.is_empty() {
         println!(
-            "删除前运行的 archive 命令{}：",
-            if r.unapproved > 0 {
-                format!("（{} 条还没批准）", r.unapproved)
-            } else {
-                String::new()
-            }
+            "{}",
+            tr!(
+                "删除前运行的 archive 命令{v}：",
+                v = if r.unapproved > 0 {
+                    tr!("（{unapproved} 条还没批准）", unapproved = r.unapproved)
+                } else {
+                    String::new()
+                }
+            )
         );
         print_commands(r);
     }
     println!(
-        "分支{}",
-        if r.merged {
-            "已经合进默认分支（--delete-branch 可以连同删除）"
-        } else {
-            "还没合进默认分支（连同删除要 --force-delete-branch）"
-        }
+        "{}",
+        tr!(
+            "分支{v}",
+            v = if r.merged {
+                tr!("已经合进默认分支（--delete-branch 可以连同删除）")
+            } else {
+                tr!("还没合进默认分支（连同删除要 --force-delete-branch）")
+            }
+        )
     );
     if r.dirty.is_empty() && r.local.is_empty() && r.unapproved == 0 {
-        println!("可以直接删除。");
+        println!("{}", tr!("可以直接删除。"));
     }
 }
 
@@ -247,18 +260,22 @@ fn wait_ready(paths: &Paths, id: &str, repo: &str) -> Result<WorktreeState, Fail
         let Some(w) = all.into_iter().find(|w| w.id == id) else {
             return Err(Fail {
                 code: exit::NOT_FOUND,
-                msg: "worktree 不见了".into(),
+                msg: tr!("worktree 不见了").into(),
             });
         };
         match &w.progress {
             None => return Ok(w),
             Some(p) if !p.error.is_empty() => {
-                return Err(Fail::new(format!("{}：{}", p.step, p.error)));
+                return Err(Fail::new(tr!(
+                    "{step}：{error}",
+                    step = p.step,
+                    error = p.error
+                )));
             }
             Some(_) if !w.pending.is_empty() => {
-                let mut msg = String::from(
-                    "worktree 已建好，但仓库的命令要先批准（berth worktree approve，然后 berth worktree retry）：",
-                );
+                let mut msg = String::from(tr!(
+                    "worktree 已建好，但仓库的命令要先批准（berth worktree approve，然后 berth worktree retry）："
+                ));
                 for c in &w.pending {
                     msg.push_str(&format!("\n  [{}] {}", c.kind, visible(&c.text)));
                 }
@@ -270,7 +287,7 @@ fn wait_ready(paths: &Paths, id: &str, repo: &str) -> Result<WorktreeState, Fail
             Some(_) => {}
         }
         if Instant::now() >= deadline {
-            return Err(Fail::new("等了 10 分钟还没建完"));
+            return Err(Fail::new(tr!("等了 10 分钟还没建完")));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -295,7 +312,7 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
                     no_setup,
                 }),
             )?;
-            let w = r.worktree.ok_or_else(|| Fail::new("意外的响应"))?;
+            let w = r.worktree.ok_or_else(|| Fail::new(tr!("意外的响应")))?;
             println!("{}", w.path);
             if wait {
                 wait_ready(paths, &w.id, &w.repo)?;
@@ -303,7 +320,7 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
         }
         WorktreeCmd::Retry { worktree, wait } => {
             let r = call(paths, Op::Retry(WorktreeRetry { id: key(&worktree) }))?;
-            let w = r.worktree.ok_or_else(|| Fail::new("意外的响应"))?;
+            let w = r.worktree.ok_or_else(|| Fail::new(tr!("意外的响应")))?;
             if wait {
                 wait_ready(paths, &w.id, &w.repo)?;
             }
@@ -331,7 +348,7 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             comment,
         } => {
             if status.is_none() && comment.is_none() {
-                return Err(Fail::usage("要给 --status 或 --comment"));
+                return Err(Fail::usage(tr!("要给 --status 或 --comment")));
             }
             let r = call(
                 paths,
@@ -415,11 +432,11 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             if list || shown.commands.is_empty() {
                 return Ok(());
             }
-            if !yes && !confirm("批准以上命令，让 Berth 以后可以运行它们？[y/N] ")?
+            if !yes && !confirm(tr!("批准以上命令，让 Berth 以后可以运行它们？[y/N] "))?
             {
                 return Err(Fail {
                     code: exit::ERROR,
-                    msg: "没有批准".into(),
+                    msg: tr!("没有批准").into(),
                 });
             }
             let r = call(

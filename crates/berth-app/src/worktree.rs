@@ -4,6 +4,7 @@
 //! 批准仓库命令，而窗口进程没有控制终端。
 
 use crate::conn::DaemonAt;
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::client::ClientError;
@@ -28,7 +29,7 @@ fn dir_name(root: &str) -> &str {
 }
 
 fn cancel() -> Button {
-    Button::new("取消", CANCEL)
+    Button::new(tr!("取消"), CANCEL)
 }
 
 fn list(items: &mut Vec<Item>, title: &str, lines: &[String], danger: bool) {
@@ -45,61 +46,65 @@ fn list(items: &mut Vec<Item>, title: &str, lines: &[String], danger: bool) {
 
 fn remove_form(branch: &str, info: Option<&RemoveInfo>, busy: bool) -> (Vec<Item>, Vec<Button>) {
     let Some(info) = info else {
-        return (vec![Item::Muted("检查中…".into())], vec![cancel()]);
+        return (vec![Item::Muted(tr!("检查中…").into())], vec![cancel()]);
     };
     // 删除已经发出去了：这时关掉弹层并不会取消它。
     let close = if busy {
-        Button::new("关闭（删除继续进行）", CANCEL)
+        Button::new(tr!("关闭（删除继续进行）"), CANCEL)
     } else {
         cancel()
     };
     let mut items = Vec::new();
-    list(&mut items, "会被关闭的 pane：", &info.panes, false);
+    list(&mut items, tr!("会被关闭的 pane："), &info.panes, false);
     list(
         &mut items,
-        "未提交的改动 / 未跟踪的文件（删除会丢掉）：",
+        tr!("未提交的改动 / 未跟踪的文件（删除会丢掉）："),
         &info.dirty,
         true,
     );
     list(
         &mut items,
-        "改过或新加的本地文件（被 git 忽略的，删除会丢掉）：",
+        tr!("改过或新加的本地文件（被 git 忽略的，删除会丢掉）："),
         &info.local,
         true,
     );
     if !info.commands.is_empty() {
         let title = if info.unapproved > 0 {
-            format!(
-                "删除前要运行的 archive 命令（{} 条还没批准，强制删除会跳过它们）：",
-                info.unapproved
+            tr!(
+                "删除前要运行的 archive 命令（{unapproved} 条还没批准，强制删除会跳过它们）：",
+                unapproved = info.unapproved
             )
         } else {
-            "删除前会运行这些 archive 命令：".to_string()
+            tr!("删除前会运行这些 archive 命令：").to_string()
         };
         let lines: Vec<String> = info.commands.iter().map(|(_, t)| t.clone()).collect();
         list(&mut items, &title, &lines, info.unapproved > 0);
     }
     items.push(Item::Muted(if info.merged {
-        format!("分支 {branch} 已经合进默认分支。")
+        tr!("分支 {branch} 已经合进默认分支。", branch = branch)
     } else {
-        format!("分支 {branch} 还没合进默认分支：删除 worktree 后分支会保留。")
+        tr!(
+            "分支 {branch} 还没合进默认分支：删除 worktree 后分支会保留。",
+            branch = branch
+        )
     }));
     let mut buttons = Vec::new();
     if info.needs_force() {
         buttons.push(
-            Button::new("强制删除", "remove:force")
+            Button::new(tr!("强制删除"), "remove:force")
                 .danger()
                 .enabled(!busy),
         );
     } else if info.needs_discard() {
         buttons.push(
-            Button::new("放弃本地文件并删除", "remove:discard")
+            Button::new(tr!("放弃本地文件并删除"), "remove:discard")
                 .danger()
                 .enabled(!busy),
         );
     } else {
-        buttons.push(Button::new("删除（保留分支）", "remove").enabled(!busy));
-        buttons.push(Button::new("删除并删分支", "remove:branch").enabled(!busy && info.merged));
+        buttons.push(Button::new(tr!("删除（保留分支）"), "remove").enabled(!busy));
+        buttons
+            .push(Button::new(tr!("删除并删分支"), "remove:branch").enabled(!busy && info.merged));
     }
     buttons.push(close);
     (items, buttons)
@@ -111,36 +116,36 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
     let (id, title, items, buttons, submit) = match ui.popup()? {
         Popup::AddRepo => (
             "add-repo".to_string(),
-            "添加仓库".to_string(),
+            tr!("添加仓库").to_string(),
             vec![Item::Input {
                 key: "path".into(),
-                label: "仓库的路径（里面任意目录都行）".into(),
+                label: tr!("仓库的路径（里面任意目录都行）").into(),
                 initial: String::new(),
             }],
-            vec![Button::new("添加", "submit").enabled(!busy), cancel()],
+            vec![Button::new(tr!("添加"), "submit").enabled(!busy), cancel()],
             "submit",
         ),
         Popup::NewWorktree { repo } => (
             format!("new:{repo}"),
-            format!("新建 worktree — {}", dir_name(repo)),
+            tr!("新建 worktree — {v}", v = dir_name(repo)),
             vec![
                 Item::Input {
                     key: "branch".into(),
-                    label: "分支名（新分支）".into(),
+                    label: tr!("分支名（新分支）").into(),
                     initial: String::new(),
                 },
                 Item::Input {
                     key: "base".into(),
-                    label: "起点（留空 = 默认分支）".into(),
+                    label: tr!("起点（留空 = 默认分支）").into(),
                     initial: String::new(),
                 },
                 Item::Toggle {
                     key: "setup".into(),
-                    label: "运行 berth.toml 的 setup".into(),
+                    label: tr!("运行 berth.toml 的 setup").into(),
                     on: true,
                 },
             ],
-            vec![Button::new("新建", "submit").enabled(!busy), cancel()],
+            vec![Button::new(tr!("新建"), "submit").enabled(!busy), cancel()],
             "submit",
         ),
         Popup::Status {
@@ -155,7 +160,7 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
                 .unwrap_or_default();
             (
                 format!("status:{id}"),
-                format!("工作区状态 — {name}"),
+                tr!("工作区状态 — {name}", name = name),
                 vec![
                     Item::Choice {
                         key: "status".into(),
@@ -167,11 +172,11 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
                     },
                     Item::Input {
                         key: "comment".into(),
-                        label: "备注（最多 200 字）".into(),
+                        label: tr!("备注（最多 200 字）").into(),
                         initial: comment.clone(),
                     },
                 ],
-                vec![Button::new("保存", "submit").enabled(!busy), cancel()],
+                vec![Button::new(tr!("保存"), "submit").enabled(!busy), cancel()],
                 "submit",
             )
         }
@@ -179,7 +184,7 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
             let (items, buttons) = remove_form(branch, info.as_ref(), busy);
             (
                 format!("remove:{id}"),
-                format!("删除 worktree — {branch}"),
+                tr!("删除 worktree — {branch}", branch = branch),
                 items,
                 buttons,
                 "",
@@ -189,7 +194,7 @@ pub fn form_of(ui: &WtUi, worktrees: &[WorktreeState]) -> Option<Form> {
     let status = if !ui.error().is_empty() {
         Some((ui.error().to_string(), true))
     } else if busy {
-        Some(("处理中…".to_string(), false))
+        Some((tr!("处理中…").to_string(), false))
     } else {
         None
     };
@@ -241,8 +246,8 @@ pub fn input_of(s: &Submit, popup: Option<&Popup>) -> Option<Input> {
 pub fn error_text(e: &ClientError) -> String {
     match e {
         ClientError::Rejected { message, .. } => message.clone(),
-        ClientError::Timeout => "daemon 没有回应".into(),
-        other => format!("连不上 daemon：{other}"),
+        ClientError::Timeout => tr!("daemon 没有回应").into(),
+        other => tr!("连不上 daemon：{other}", other = other),
     }
 }
 
@@ -250,7 +255,7 @@ fn request_once(at: &DaemonAt, req: WorktreeRequest) -> Result<WorktreeReply, St
     let mut c = at.client(ClientKind::App).map_err(|e| error_text(&e))?;
     match c.request(request::Req::Worktree(req), TIMEOUT) {
         Ok(response::Resp::Worktree(r)) => Ok(r),
-        Ok(_) => Err("意外的响应".into()),
+        Ok(_) => Err(tr!("意外的响应").into()),
         Err(e) => Err(error_text(&e)),
     }
 }
@@ -268,7 +273,7 @@ pub fn send_prompt(at: &DaemonAt, pane: String, text: String) -> Result<(), Stri
     });
     match c.request(req, PROMPT_TIMEOUT) {
         Ok(response::Resp::Prompt(_)) => Ok(()),
-        Ok(_) => Err("意外的响应".into()),
+        Ok(_) => Err(tr!("意外的响应").into()),
         Err(e) => Err(error_text(&e)),
     }
 }
@@ -303,7 +308,7 @@ pub fn commands(
     let mut c = at.client(ClientKind::App).map_err(|e| error_text(&e))?;
     match c.request(req, COMMAND_TIMEOUT) {
         Ok(response::Resp::Commands(r)) => Ok(r),
-        Ok(_) => Err("意外的响应".into()),
+        Ok(_) => Err(tr!("意外的响应").into()),
         Err(e) => Err(error_text(&e)),
     }
 }

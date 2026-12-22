@@ -1,5 +1,6 @@
 //! `berth run`：参数化快捷命令（规格 E）。
 
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::paths::Paths;
@@ -30,7 +31,7 @@ fn call(paths: &Paths, dir: &str, run: Option<RunCommand>) -> Result<CommandsRep
     });
     match connect(paths)?.request(req, Duration::from_secs(30))? {
         response::Resp::Commands(r) => Ok(r),
-        _ => Err(Fail::new("意外的响应")),
+        _ => Err(Fail::new(tr!("意外的响应"))),
     }
 }
 
@@ -48,7 +49,7 @@ fn arg_text(a: &CommandArg) -> String {
 fn print(c: &SavedCommand) {
     let args: Vec<String> = c.args.iter().map(arg_text).collect();
     let from = match c.source.as_str() {
-        "repo" => "  （仓库）",
+        "repo" => tr!("  （仓库）"),
         _ => "",
     };
     println!("{}  {}{from}", c.name, args.join(" "));
@@ -87,7 +88,10 @@ pub fn run(a: Args, paths: &Paths) -> Result<(), Fail> {
         r.commands.iter().for_each(print);
         r.warnings.iter().for_each(|w| eprintln!("berth: {w}"));
         if r.commands.is_empty() {
-            println!("还没有命令：在仓库的 berth.toml 或自己的 config.toml 里写 [[commands]]");
+            println!(
+                "{}",
+                tr!("还没有命令：在仓库的 berth.toml 或自己的 config.toml 里写 [[commands]]")
+            );
         }
         return Ok(());
     };
@@ -96,7 +100,7 @@ pub fn run(a: Args, paths: &Paths) -> Result<(), Fail> {
         .map(|w| {
             let (name, value) = w
                 .split_once('=')
-                .ok_or_else(|| Fail::usage(format!("参数写成 名字=值：{w}")))?;
+                .ok_or_else(|| Fail::usage(tr!("参数写成 名字=值：{w}", w = w)))?;
             let (name, value) = (name.into(), value.into());
             Ok(CommandValue { name, value })
         })
@@ -108,12 +112,15 @@ pub fn run(a: Args, paths: &Paths) -> Result<(), Fail> {
     };
     let mut r = call(paths, &dir, Some(want.clone()))?;
     if let Some(ask) = r.pending {
-        eprintln!("这条命令来自仓库的 berth.toml，第一次运行（或改过之后）要你同意：\n");
+        eprintln!(
+            "{}",
+            tr!("这条命令来自仓库的 berth.toml，第一次运行（或改过之后）要你同意：\n")
+        );
         eprintln!("    {}\n", visible(&ask.text).replace('\n', "\n    "));
-        if !a.yes && !confirm("批准，并让 Berth 以后可以直接运行它？[y/N] ")? {
+        if !a.yes && !confirm(tr!("批准，并让 Berth 以后可以直接运行它？[y/N] "))? {
             return Err(Fail {
                 code: exit::ERROR,
-                msg: "没有批准".into(),
+                msg: tr!("没有批准").into(),
             });
         }
         want.approve = ask.hash;
@@ -121,7 +128,7 @@ pub fn run(a: Args, paths: &Paths) -> Result<(), Fail> {
         if r.pending.is_some() {
             return Err(Fail {
                 code: exit::CONFLICT,
-                msg: "命令刚刚又变了：再运行一次，看过新的再批准".into(),
+                msg: tr!("命令刚刚又变了：再运行一次，看过新的再批准").into(),
             });
         }
     }

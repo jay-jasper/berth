@@ -1,6 +1,7 @@
 //! 应用状态：连接、pane 列表镜像、窗口的选中与未读（S1b 规格 5.4；计划 2 Global Constraints）。
 //! `handle` 吃一个事件、吐要做的事；不碰 IO，窗口层（计划 3）负责把效果落地。
 
+use berth_i18n::tr;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
@@ -697,7 +698,7 @@ pub struct AppModel {
 fn command_label(text: &str) -> String {
     let line = text.lines().next().unwrap_or("").trim();
     if line.is_empty() {
-        return "这条命令".into();
+        return tr!("这条命令").into();
     }
     let mut out: String = line.chars().take(MAX_LABEL).collect();
     if out.len() < text.trim().len() {
@@ -1048,7 +1049,10 @@ impl AppModel {
             ProgramClipboard::Allow => {
                 self.toast(
                     window,
-                    format!(" 程序写入了剪贴板（{} 字节） ", c.text.len()),
+                    tr!(
+                        " 程序写入了剪贴板（{text_len} 字节） ",
+                        text_len = c.text.len()
+                    ),
                     fx,
                 );
                 fx.push(Effect::SetClipboard {
@@ -1345,7 +1349,7 @@ impl AppModel {
             }
             // 空的：请求在路上时行号作废了。
             if t.text.is_empty() {
-                return self.toast(window, "那条命令已经不在了".into(), fx);
+                return self.toast(window, tr!("那条命令已经不在了").into(), fx);
             }
             return self.deliver_hand_off(window, *h, Some(&t.text), fx);
         }
@@ -1358,10 +1362,18 @@ impl AppModel {
                 t.text.pop();
             }
             if t.text.is_empty() {
-                return self.toast(window, format!("{label} 没有输出"), fx);
+                return self.toast(window, tr!("{label} 没有输出", label = label), fx);
             }
             let lines = t.text.split('\n').count();
-            self.toast(window, format!("已复制 {label} 的输出（{lines} 行）"), fx);
+            self.toast(
+                window,
+                tr!(
+                    "已复制 {label} 的输出（{lines} 行）",
+                    label = label,
+                    lines = lines
+                ),
+                fx,
+            );
         }
         // 空的：请求在路上时历史变了（`epoch` 对不上）。不拿它盖掉剪贴板里的东西。
         if asked.pane == t.pane && !t.text.is_empty() {
@@ -1476,12 +1488,12 @@ impl AppModel {
             let first = self.current_row(w).is_some() || self.scrolled(w);
             match key {
                 CommandKey::Next if first => self.scroll(w, ScrollBy::Bottom, fx),
-                CommandKey::Next => self.toast(w, "下面没有命令了".into(), fx),
-                CommandKey::Previous if first => self.toast(w, "上面没有命令了".into(), fx),
+                CommandKey::Next => self.toast(w, tr!("下面没有命令了").into(), fx),
+                CommandKey::Previous if first => self.toast(w, tr!("上面没有命令了").into(), fx),
                 CommandKey::CopyOutput | CommandKey::HandOff if self.current_row(w).is_some() => {
-                    self.toast(w, "那条命令已经不在了".into(), fx);
+                    self.toast(w, tr!("那条命令已经不在了").into(), fx);
                 }
-                _ => self.toast(w, "现在的画面没有命令标记".into(), fx),
+                _ => self.toast(w, tr!("现在的画面没有命令标记").into(), fx),
             }
             return;
         };
@@ -1503,7 +1515,7 @@ impl AppModel {
             end: (o.end_row, col(o.end_col)),
             block: false,
         }) else {
-            return self.toast(w, format!("不知道 {label} 的输出是哪一段"), fx);
+            return self.toast(w, tr!("不知道 {label} 的输出是哪一段", label = label), fx);
         };
         let Some(win) = self.windows.get_mut(&w) else {
             return;
@@ -1512,7 +1524,7 @@ impl AppModel {
         let selected = win.selection.as_ref().and_then(Selection::span);
         if selected == Some(span) && win.copied.take() == Some((mark.id, span)) {
             if c.text.is_empty() {
-                return self.toast(w, "shell 没有说这条命令是什么".into(), fx);
+                return self.toast(w, tr!("shell 没有说这条命令是什么").into(), fx);
             }
             fx.push(Effect::SetClipboard {
                 window: w,
@@ -1520,10 +1532,10 @@ impl AppModel {
                 primary: false,
                 truncated: false,
             });
-            return self.toast(w, format!("已复制命令 {label}"), fx);
+            return self.toast(w, tr!("已复制命令 {label}", label = label), fx);
         }
         if span.start == span.end {
-            return self.toast(w, format!("{label} 没有输出"), fx);
+            return self.toast(w, tr!("{label} 没有输出", label = label), fx);
         }
         win.selection = Some(Selection::of(span, c.epoch));
         win.copied = Some((mark.id, span));
@@ -1572,7 +1584,7 @@ impl AppModel {
         let still = f.found_scope(c.mark.map(|m| m.id), new, c.row);
         fx.push(Effect::RedrawSidebar);
         if !still {
-            self.toast(w, "那条命令已经不在了，改为全部查找".into(), fx);
+            self.toast(w, tr!("那条命令已经不在了，改为全部查找").into(), fx);
         }
         self.run_find(w, None, fx);
         self.ask_scope(w, fx);
@@ -1678,7 +1690,7 @@ impl AppModel {
         }
         let shown = win.visible(grid).0;
         if self.listed(w).is_empty() {
-            put_label(&mut out, shown, 0, false, "没有匹配的行");
+            put_label(&mut out, shown, 0, false, tr!("没有匹配的行"));
         }
         if let Some((_, text)) = &win.toast {
             put_label(&mut out, shown, 0, true, text);
@@ -1888,7 +1900,14 @@ impl AppModel {
         let mut rows = f.rows();
         rows.retain(|row| (a.min(b)..=a.max(b)).contains(row));
         if rows.len() > MAX_COPY_ROWS {
-            return self.toast(w, format!("一次最多复制 {MAX_COPY_ROWS} 行"), fx);
+            return self.toast(
+                w,
+                tr!(
+                    "一次最多复制 {MAX_COPY_ROWS} 行",
+                    MAX_COPY_ROWS = MAX_COPY_ROWS
+                ),
+                fx,
+            );
         }
         if let Some(list) = &mut f.list {
             list.copying = rows;
@@ -1934,7 +1953,7 @@ impl AppModel {
             primary: false,
             truncated: false,
         });
-        self.toast(w, format!("已复制 {n} 行"), fx);
+        self.toast(w, tr!("已复制 {n} 行", n = n), fx);
     }
 
     /// 打在哪一行：查找的现在这处、走到的书签、跳到的那条命令、选区的第一行、光标那行；翻看着就是画面中间。
@@ -1992,7 +2011,7 @@ impl AppModel {
                 true => "Cmd+B",
                 false => "Ctrl+Shift+B",
             };
-            return self.toast(w, format!("还没有书签（{keys} 给一行打上）"), fx);
+            return self.toast(w, tr!("还没有书签（{keys} 给一行打上）", keys = keys), fx);
         };
         let Some((range, rows)) = self
             .mirror(w)
@@ -2034,8 +2053,15 @@ impl AppModel {
         let at = at.filter(|b| Some(b.1) == epoch);
         match at.and_then(|b| all.binary_search(&b.0).ok()) {
             // 和查找一样，从最新的数起。
-            Some(i) => format!("第 {} 个书签，共 {} 个", all.len() - i, all.len()),
-            None => format!("{} 个书签：空着按「上一处」「下一处」走", all.len()),
+            Some(i) => tr!(
+                "第 {i} 个书签，共 {all_len} 个",
+                i = all.len() - i,
+                all_len = all.len()
+            ),
+            None => tr!(
+                "{all_len} 个书签：空着按「上一处」「下一处」走",
+                all_len = all.len()
+            ),
         }
     }
 
@@ -2147,7 +2173,7 @@ impl AppModel {
                 .filter(|t| !t.is_empty())
             {
                 Some(t) => format!("$ {}", command_label(t)),
-                None => "$ （命令）".into(),
+                None => tr!("$ （命令）").into(),
             };
             let text = match failed {
                 Some(code) => format!("✕ {code}  {text}"),
@@ -2198,7 +2224,7 @@ impl AppModel {
         };
         agents.sort_by_key(rank);
         let Some(target) = agents.first().map(|p| p.id.clone()) else {
-            self.toast(w, " 这个 worktree 里没有 agent ".into(), fx);
+            self.toast(w, tr!(" 这个 worktree 里没有 agent ").into(), fx);
             return;
         };
         let names: Vec<String> = pr
@@ -2206,12 +2232,16 @@ impl AppModel {
             .iter()
             .map(|n| crate::handoff::redact(n).0)
             .collect();
-        let text = format!(
-            "PR #{n} 上这些 check 失败了：{}。\n用 `gh pr checks {n}` 看是哪一步、日志说了什么，找出原因并修好。",
-            names.join("、"),
+        let text = tr!(
+            "PR #{n} 上这些 check 失败了：{names}。\n用 `gh pr checks {n}` 看是哪一步、日志说了什么，找出原因并修好。",
+            names = names.join(tr!("、")),
             n = pr.number
         );
-        let note = format!("PR #{} 的 {} 个失败 check", pr.number, pr.failed);
+        let note = tr!(
+            "PR #{number} 的 {failed} 个失败 check",
+            number = pr.number,
+            failed = pr.failed
+        );
         fx.push(Effect::HandOff {
             window: w,
             target,
@@ -2251,7 +2281,7 @@ impl AppModel {
     fn hand_off(&mut self, w: WindowId, pane: String, c: CommandInfo, fx: &mut Vec<Effect>) {
         let targets = self.hand_off_targets(&pane);
         let Some(target) = targets.first().cloned() else {
-            return self.toast(w, "这个 worktree 里没有 agent".into(), fx);
+            return self.toast(w, tr!("这个 worktree 里没有 agent").into(), fx);
         };
         let mark = c.mark.unwrap_or_default();
         let dir = self
@@ -2318,16 +2348,19 @@ impl AppModel {
         let (text, hidden) = crate::handoff::message(&ran);
         let mut note = Vec::new();
         if hidden > 0 {
-            note.push(format!("隐去了 {hidden} 处像密钥的内容"));
+            note.push(tr!("隐去了 {hidden} 处像密钥的内容", hidden = hidden));
         }
         if h.others > 0 {
-            note.push(format!("同一个 worktree 里还有 {} 个 agent", h.others));
+            note.push(tr!(
+                "同一个 worktree 里还有 {others} 个 agent",
+                others = h.others
+            ));
         }
         fx.push(Effect::HandOff {
             window: w,
             target: h.target,
             text,
-            note: note.join("；"),
+            note: note.join(tr!("；")),
         });
     }
 
@@ -2404,7 +2437,7 @@ impl AppModel {
             text: f.text().into(),
             status: match f.text().is_empty() {
                 true => self.bookmark_status(w),
-                false if f.list.is_some() => format!("{} · 只看匹配的行", f.status()),
+                false if f.list.is_some() => tr!("{status} · 只看匹配的行", status = f.status()),
                 false => f.status(),
             },
             regex: f.is_regex(),
@@ -3233,7 +3266,12 @@ impl AppModel {
                 if let Some((window, name)) = self.pending_close.remove(&cmd_id)
                     && undo_secs > 0
                 {
-                    let text = format!("已关闭 {name}（{undo_secs} 秒内可恢复：{UNDO_KEYS}）");
+                    let text = tr!(
+                        "已关闭 {name}（{undo_secs} 秒内可恢复：{UNDO_KEYS}）",
+                        name = name,
+                        undo_secs = undo_secs,
+                        UNDO_KEYS = UNDO_KEYS
+                    );
                     self.toast_near(window, text, &mut fx);
                 }
                 if let Some(window) = self.pending_new.remove(&cmd_id) {
@@ -3778,7 +3816,7 @@ impl AppModel {
                     i.title.clone()
                 };
                 if i.origin == AttentionOrigin::TerminalOutput as i32 {
-                    title = format!("终端输出：{title}");
+                    title = tr!("终端输出：{title}", title = title);
                 }
                 Some(term_proto::msg::NotifyEvent {
                     item_id: i.id,

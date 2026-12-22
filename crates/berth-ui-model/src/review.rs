@@ -1,6 +1,7 @@
 //! 审查窗口的模型（S3b 规格 5.6）：每个窗口一个。输入事件进、请求与重画出；`page()` 给出要画的纯数据。
 //! 不碰 IO：请求由应用层发出，响应经 `Input::Reply` 送回来。
 
+use berth_i18n::tr;
 use std::collections::HashSet;
 
 use term_proto::msg::{
@@ -227,9 +228,11 @@ fn first_line(a: &ReviewAnnotation) -> Option<u32> {
 
 fn place_of(a: &ReviewAnnotation) -> String {
     match a.scope.as_ref().and_then(|s| s.kind.as_ref()) {
-        Some(review_scope::Kind::Line(n)) => format!("第 {n} 行"),
-        Some(review_scope::Kind::Lines(r)) => format!("第 {}–{} 行", r.start, r.end),
-        _ => "整个文件".into(),
+        Some(review_scope::Kind::Line(n)) => tr!("第 {n} 行", n = n),
+        Some(review_scope::Kind::Lines(r)) => {
+            tr!("第 {start}–{end} 行", start = r.start, end = r.end)
+        }
+        _ => tr!("整个文件").into(),
     }
 }
 
@@ -246,10 +249,10 @@ fn status_letter(status: i32) -> char {
 
 fn reason_text(reason: &str) -> &'static str {
     match reason {
-        "secret" => "密钥类",
-        "too_large" => "超过大小上限",
-        "nested_repo" => "嵌套仓库",
-        _ => "未收录",
+        "secret" => tr!("密钥类"),
+        "too_large" => tr!("超过大小上限"),
+        "nested_repo" => tr!("嵌套仓库"),
+        _ => tr!("未收录"),
     }
 }
 
@@ -468,7 +471,7 @@ impl ReviewModel {
                             self.shown_diff = req_id;
                             self.apply_diff(d);
                         }
-                        Ok(_) => self.notice = "意外的响应".into(),
+                        Ok(_) => self.notice = tr!("意外的响应").into(),
                         Err(e) => {
                             self.notice = e;
                             self.diff = None;
@@ -484,7 +487,7 @@ impl ReviewModel {
                                 self.fetch_diff(&mut out);
                             }
                         }
-                        Ok(_) => self.notice = "意外的响应".into(),
+                        Ok(_) => self.notice = tr!("意外的响应").into(),
                         Err(e) => self.notice = e,
                     }
                 } else {
@@ -667,7 +670,7 @@ impl ReviewModel {
         match at.filter(|_| here).and_then(|i| lines.get(i)) {
             Some(-1) => "?".into(),
             Some(0) | None => String::new(),
-            Some(n) if u64::try_from(*n) == Ok(latest) => "本轮".into(),
+            Some(n) if u64::try_from(*n) == Ok(latest) => tr!("本轮").into(),
             Some(n) => format!("#{n}"),
         }
     }
@@ -684,11 +687,11 @@ impl ReviewModel {
     fn header(&self) -> Header {
         let turn = self.shown_turn();
         let base = match self.base {
-            BaseChoice::Latest if turn > 0 => format!("本轮 第 {turn} 轮"),
-            BaseChoice::Latest => "本轮".into(),
-            BaseChoice::Turn(n) => format!("第 {n} 轮"),
-            BaseChoice::Uncommitted => "未提交".into(),
-            BaseChoice::Branch => format!("相对 {}", self.branch()),
+            BaseChoice::Latest if turn > 0 => tr!("本轮 第 {turn} 轮", turn = turn),
+            BaseChoice::Latest => tr!("本轮").into(),
+            BaseChoice::Turn(n) => tr!("第 {n} 轮", n = n),
+            BaseChoice::Uncommitted => tr!("未提交").into(),
+            BaseChoice::Branch => tr!("相对 {branch}", branch = self.branch()),
         };
         let open = self
             .annotations
@@ -713,28 +716,31 @@ impl ReviewModel {
                 notes.push(format!("{} → {}", d.base_label, d.head_label));
             }
             if d.low_precision {
-                notes.push("精度低：这一轮的起止是推断的".into());
+                notes.push(tr!("精度低：这一轮的起止是推断的").into());
             }
             if d.overlaps {
-                notes.push("与另一个 pane 的回合重叠，可能混进了别人的改动".into());
+                notes.push(tr!("与另一个 pane 的回合重叠，可能混进了别人的改动").into());
             }
             if d.interrupted {
-                notes.push("这一轮被打断了".into());
+                notes.push(tr!("这一轮被打断了").into());
             }
             if d.stale {
-                notes.push("基准已失效".into());
+                notes.push(tr!("基准已失效").into());
             }
             if d.truncated {
-                notes.push("diff 太大，已截断".into());
+                notes.push(tr!("diff 太大，已截断").into());
             }
             if !d.uncaptured.is_empty() {
-                notes.push(format!("未捕获 {} 个文件", d.uncaptured.len()));
+                notes.push(tr!(
+                    "未捕获 {uncaptured_len} 个文件",
+                    uncaptured_len = d.uncaptured.len()
+                ));
             }
         }
         if !self.notice.is_empty() {
             notes.push(self.notice.clone());
         } else if self.diff.is_none() {
-            notes.push("加载中…".into());
+            notes.push(tr!("加载中…").into());
         }
         Header {
             base,
@@ -794,9 +800,9 @@ impl ReviewModel {
             place: place_of(a),
             text: a.text.clone(),
             state: match state {
-                AnnotationState::Draft => "草稿",
-                AnnotationState::Sent => "已发送",
-                AnnotationState::Resolved => "已解决",
+                AnnotationState::Draft => tr!("草稿"),
+                AnnotationState::Sent => tr!("已发送"),
+                AnnotationState::Resolved => tr!("已解决"),
             }
             .into(),
             resolved: state == AnnotationState::Resolved,
@@ -846,9 +852,9 @@ impl ReviewModel {
             .and_then(|d| d.files.iter().find(|f| f.path == path))
             .is_some_and(|f| f.binary);
         match self.view(&path) {
-            _ if binary => body.push(BodyRow::Note("二进制文件".into())),
+            _ if binary => body.push(BodyRow::Note(tr!("二进制文件").into())),
             None => body.push(BodyRow::Note(
-                "这个文件的 diff 没有拿到（可能被截断），用 `berth diff` 查看".into(),
+                tr!("这个文件的 diff 没有拿到（可能被截断），用 `berth diff` 查看").into(),
             )),
             Some(v) => {
                 for (hi, h) in v.hunks.iter().enumerate() {
@@ -900,9 +906,9 @@ impl ReviewModel {
                     }
                 }
                 if v.hidden > 0 {
-                    body.push(BodyRow::Note(format!(
-                        "还有 {} 行没显示，用 `berth diff` 查看",
-                        v.hidden
+                    body.push(BodyRow::Note(tr!(
+                        "还有 {hidden} 行没显示，用 `berth diff` 查看",
+                        hidden = v.hidden
                     )));
                 }
             }

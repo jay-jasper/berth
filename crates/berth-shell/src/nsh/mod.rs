@@ -7,6 +7,7 @@
 //! 每个 `term.surface` 原生组件只是一个容器；画布归注册表所有，按 `slot` 属性挂进容器，所以布局重建时
 //! 画布不随 nsh 元素销毁。
 
+use berth_i18n::tr;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -609,18 +610,21 @@ fn attach(
     if all.is_empty() {
         return false;
     }
-    let mut refused = (all.len() > MAX_FILES).then(|| format!("一次最多附 {MAX_FILES} 个"));
+    let mut refused =
+        (all.len() > MAX_FILES).then(|| tr!("一次最多附 {MAX_FILES} 个", MAX_FILES = MAX_FILES));
     let (mut words, mut files) = (Vec::new(), Vec::new());
     for f in all.into_iter().take(MAX_FILES) {
         let word = match &f {
             f if f.looks_like_image() => {
                 let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                Ok(format!("[图片 {n}]"))
+                Ok(tr!("[图片 {n}]", n = n))
             }
             Dropped::Path(p) if paths => {
-                crate::form::path_text(p).ok_or("文件名里有特殊字符，没法写进提示里")
+                crate::form::path_text(p).ok_or(tr!("文件名里有特殊字符，没法写进提示里"))
             }
-            _ => Err("远端读不到本机的文件（图片除外）：先用 berth cp 拷过去"),
+            _ => Err(tr!(
+                "远端读不到本机的文件（图片除外）：先用 berth cp 拷过去"
+            )),
         };
         match word {
             Ok(word) => {
@@ -1510,12 +1514,12 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
         .flex_row()
         .child(
             view()
-                .child(text(" 新建 "))
+                .child(text(tr!(" 新建 ")))
                 .on_press(move |_: &()| submit_current(handle)),
         )
         .child(
             view()
-                .child(text(" 取消 "))
+                .child(text(tr!(" 取消 ")))
                 .on_press(move |_: &()| close_popup(handle)),
         );
     overlay()
@@ -1527,7 +1531,7 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
                 .w(px(380.0))
                 .flex_col()
                 .bg(rgb(0xffffff))
-                .child(text("新建 pane：命令"))
+                .child(text(tr!("新建 pane：命令")))
                 .child(field)
                 .child(buttons),
         )
@@ -1642,45 +1646,55 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
 
 fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
     let Some(h) = header else {
-        return text("加载中…").into_element();
+        return text(tr!("加载中…")).into_element();
     };
-    let mut row = view().flex_row().child(text(format!("基准：{}  ", h.base)));
+    let mut row = view()
+        .flex_row()
+        .child(text(tr!("基准：{base}  ", base = h.base)));
     if h.can_prev {
-        row = row.child(review_button(handle, "‹ 上一轮", ReviewAction::PrevTurn));
+        row = row.child(review_button(
+            handle,
+            tr!("‹ 上一轮"),
+            ReviewAction::PrevTurn,
+        ));
     }
     if h.can_next {
-        row = row.child(review_button(handle, "下一轮 ›", ReviewAction::NextTurn));
+        row = row.child(review_button(
+            handle,
+            tr!("下一轮 ›"),
+            ReviewAction::NextTurn,
+        ));
     }
     row = row
         .child(review_button(
             handle,
-            "本轮",
+            tr!("本轮"),
             ReviewAction::SetBase(ReviewBase::Latest),
         ))
         .child(review_button(
             handle,
-            "未提交",
+            tr!("未提交"),
             ReviewAction::SetBase(ReviewBase::Uncommitted),
         ))
         .child(review_button(
             handle,
-            &format!("相对 {}", h.branch),
+            &tr!("相对 {branch}", branch = h.branch),
             ReviewAction::SetBase(ReviewBase::Branch),
         ))
-        .child(review_button(handle, "刷新", ReviewAction::Refresh));
+        .child(review_button(handle, tr!("刷新"), ReviewAction::Refresh));
     row = match h.send {
         SendButton::Send(k) => row.child(review_button(
             handle,
-            &format!("发送给 agent ({k})"),
+            &tr!("发送给 agent ({k})", k = k),
             ReviewAction::Send,
         )),
         SendButton::Pending => row
-            .child(text(" 等 agent 空闲后发送… "))
-            .child(review_button(handle, "取消", ReviewAction::CancelSend)),
+            .child(text(tr!(" 等 agent 空闲后发送… ")))
+            .child(review_button(handle, tr!("取消"), ReviewAction::CancelSend)),
         SendButton::Nothing => row,
     };
     if h.can_undo {
-        row = row.child(review_button(handle, "撤销回滚", ReviewAction::Undo));
+        row = row.child(review_button(handle, tr!("撤销回滚"), ReviewAction::Undo));
     }
     let mut col = view().flex_col().bg(rgb(0xeeeeee)).child(row);
     for n in h.notes {
@@ -1692,7 +1706,7 @@ fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
 fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
     let mut col = view().flex_col();
     if files.is_empty() {
-        col = col.child(text("（没有改动）").text_color(rgb(GRAY)));
+        col = col.child(text(tr!("（没有改动）")).text_color(rgb(GRAY)));
     }
     for f in files {
         if f.uncaptured {
@@ -1736,7 +1750,7 @@ fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
                 review_action(handle, ReviewAction::Cancel);
             }
         });
-    let save = view().child(text(" [保存] ")).on_press(move |_: &()| {
+    let save = view().child(text(tr!(" [保存] "))).on_press(move |_: &()| {
         let t = input_text(handle, &k4).unwrap_or_else(|| initial.clone());
         set_input_text(handle, &k4, None);
         review_action(handle, ReviewAction::Save(t));
@@ -1746,7 +1760,7 @@ fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
         .bg(rgb(0xfff9db))
         .child(view().flex_1().child(field))
         .child(save)
-        .child(view().child(text(" [取消] ")).on_press(move |_: &()| {
+        .child(view().child(text(tr!(" [取消] "))).on_press(move |_: &()| {
             set_input_text(handle, &k5, None);
             review_action(handle, ReviewAction::Cancel);
         }))
@@ -1767,7 +1781,7 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                     .child(view().flex_1().child(text(p.clone())))
                     .child(review_button(
                         handle,
-                        "批注整个文件",
+                        tr!("批注整个文件"),
                         ReviewAction::AnnotateFile(p),
                     ))
                     .into_element()
@@ -1782,11 +1796,11 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                     .bg(rgb(0xddf4ff))
                     .child(view().flex_1().child(text(header).font_family("monospace")));
                 r = if reverted {
-                    r.child(text(" 已回滚 ").text_color(rgb(GRAY)))
+                    r.child(text(tr!(" 已回滚 ")).text_color(rgb(GRAY)))
                 } else {
                     r.child(review_button(
                         handle,
-                        "回滚",
+                        tr!("回滚"),
                         ReviewAction::Revert {
                             path: path.clone(),
                             hunk: index,
@@ -1835,9 +1849,9 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                 resolved,
             } => {
                 let toggle = if resolved {
-                    review_button(handle, "重新打开", ReviewAction::Resolve(id, false))
+                    review_button(handle, tr!("重新打开"), ReviewAction::Resolve(id, false))
                 } else {
-                    review_button(handle, "已解决", ReviewAction::Resolve(id, true))
+                    review_button(handle, tr!("已解决"), ReviewAction::Resolve(id, true))
                 };
                 view()
                     .flex_col()
@@ -1849,15 +1863,15 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                             .flex_row()
                             .child(review_button(
                                 handle,
-                                "编辑",
+                                tr!("编辑"),
                                 ReviewAction::EditAnnotation(id),
                             ))
-                            .child(review_button(handle, "删除", ReviewAction::Remove(id)))
+                            .child(review_button(handle, tr!("删除"), ReviewAction::Remove(id)))
                             .child(toggle),
                     )
                     .into_element()
             }
-            BodyRow::Others => text("其他批注（行已不在当前 diff 里）").into_element(),
+            BodyRow::Others => text(tr!("其他批注（行已不在当前 diff 里）")).into_element(),
             BodyRow::Snippet(s) => text(s)
                 .font_family("monospace")
                 .text_color(rgb(GRAY))
@@ -1885,7 +1899,7 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
         let mut list = scroll().flex_1();
         if let Some(items) = sb.inbox {
             if items.is_empty() {
-                list = list.child(text("  （空）").text_color(rgb(0x868e96)));
+                list = list.child(text(tr!("  （空）")).text_color(rgb(0x868e96)));
             }
             for item in items {
                 let id = item.id;
@@ -1918,7 +1932,7 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                         .child(view().child(text(" + worktree ")).on_press(move |_: &()| {
                             sidebar_action(handle, SidebarAction::NewWorktree(new_root.clone()))
                         }))
-                        .child(view().child(text(" 移除 ")).on_press(move |_: &()| {
+                        .child(view().child(text(tr!(" 移除 "))).on_press(move |_: &()| {
                             sidebar_action(handle, SidebarAction::ForgetRepo(forget_root.clone()))
                         }));
                     if !warnings.is_empty() {
@@ -1932,17 +1946,19 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                 }
                 SidebarEntry::Worktree(w) => worktree_lines(handle, list, w),
                 SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent),
-                SidebarEntry::Others => list.child(view().bg(rgb(0xdee2e6)).child(text("▾ 其他"))),
+                SidebarEntry::Others => {
+                    list.child(view().bg(rgb(0xdee2e6)).child(text(tr!("▾ 其他"))))
+                }
             };
         }
         list = list.child(
             view()
-                .child(text("+ 新建"))
+                .child(text(tr!("+ 新建")))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
         );
         list = list.child(
             view()
-                .child(text("添加仓库…"))
+                .child(text(tr!("添加仓库…")))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::AddRepo)),
         );
         col = col.child(list);
@@ -1983,13 +1999,13 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         ))
         .child(side_button(
             handle,
-            "状态",
+            tr!("状态"),
             SidebarAction::WorktreeStatus(w.id.clone()),
         ));
     if !w.main {
         head = head.child(side_button(
             handle,
-            "删除",
+            tr!("删除"),
             SidebarAction::WorktreeRemove(w.id.clone()),
         ));
     }
@@ -2008,7 +2024,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         if failed {
             row = row.child(side_button(
                 handle,
-                "交给 agent",
+                tr!("交给 agent"),
                 SidebarAction::FixChecks(w.id.clone()),
             ));
         }
@@ -2021,7 +2037,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         if w.can_retry {
             row = row.child(side_button(
                 handle,
-                "重试",
+                tr!("重试"),
                 SidebarAction::WorktreeRetry(w.id.clone()),
             ));
         }
@@ -2034,7 +2050,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         let mut card = view()
             .flex_col()
             .bg(rgb(0xfff4e6))
-            .child(text("仓库要运行这些命令").text_color(rgb(0xe8590c)));
+            .child(text(tr!("仓库要运行这些命令")).text_color(rgb(0xe8590c)));
         let hashes: Vec<String> = w.pending.iter().map(|(_, h)| h.clone()).collect();
         for (c, _) in w.pending {
             card = card.child(text(c).font_family("monospace"));
@@ -2044,7 +2060,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
                 .flex_row()
                 .child(side_button(
                     handle,
-                    "[批准并运行]",
+                    tr!("[批准并运行]"),
                     SidebarAction::Approve {
                         id: w.id.clone(),
                         hashes,
@@ -2052,7 +2068,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
                 ))
                 .child(side_button(
                     handle,
-                    "[不运行]",
+                    tr!("[不运行]"),
                     SidebarAction::Skip(w.id.clone()),
                 )),
         );
@@ -2084,7 +2100,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
     let main = main
         .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Select(select_id.clone())));
     let review = view()
-        .child(text(" 审 "))
+        .child(text(tr!(" 审 ")))
         .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Review(review_id.clone())));
     let close = view()
         .child(text(" × "))
@@ -2095,8 +2111,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         let id = row.id.clone();
         line = line.child(
             view()
-                .child(text(" 并 "))
-                .tooltip(text("放到当前栏的右边"))
+                .child(text(tr!(" 并 ")))
+                .tooltip(text(tr!("放到当前栏的右边")))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Beside(id.clone()))),
         );
     }
@@ -2104,8 +2120,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         let id = row.id.clone();
         line = line.child(
             view()
-                .child(text(" 休 "))
-                .tooltip(text("休眠：停掉进程省内存，点它时接回会话"))
+                .child(text(tr!(" 休 ")))
+                .tooltip(text(tr!("休眠：停掉进程省内存，点它时接回会话")))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Rest(id.clone()))),
         );
     }
@@ -2125,13 +2141,16 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         list = list.child(
             view()
                 .flex_row()
-                .child(text(format!("{pad}   网页 {shown} ")).text_color(rgb(0x868e96)))
+                .child(
+                    text(tr!("{pad}   网页 {shown} ", pad = pad, shown = shown))
+                        .text_color(rgb(0x868e96)),
+                )
                 .child(
                     view()
-                        .child(text(" 拾取 ").text_color(rgb(0x1971c2)))
-                        .tooltip(text(
-                            "在浏览器里点一个元素，把它的 HTML、样式与截图交给这个 agent",
-                        ))
+                        .child(text(tr!(" 拾取 ")).text_color(rgb(0x1971c2)))
+                        .tooltip(text(tr!(
+                            "在浏览器里点一个元素，把它的 HTML、样式与截图交给这个 agent"
+                        )))
                         .on_press(move |_: &()| {
                             sidebar_action(handle, SidebarAction::PickElement(id.clone()))
                         }),

@@ -3,6 +3,7 @@
 
 use crate::cmd::run;
 use crate::{GitError, Shadow};
+use berth_i18n::tr;
 
 /// 一行的来历。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +51,7 @@ impl Shadow {
                 return Err(GitError::Failed {
                     cmd: "blame".into(),
                     code: None,
-                    stderr: "这一版已经不在了".into(),
+                    stderr: tr!("这一版已经不在了").into(),
                 });
             }
         }
@@ -188,7 +189,7 @@ fn not_a_file() -> GitError {
     GitError::Failed {
         cmd: "blame".into(),
         code: None,
-        stderr: "不是一个文件".into(),
+        stderr: tr!("不是一个文件").into(),
     }
 }
 
@@ -196,7 +197,7 @@ fn too_big() -> GitError {
     GitError::Failed {
         cmd: "blame".into(),
         code: None,
-        stderr: format!("文件超过 {BLAME_LINES} 行，不标"),
+        stderr: tr!("文件超过 {BLAME_LINES} 行，不标", BLAME_LINES = BLAME_LINES),
     }
 }
 

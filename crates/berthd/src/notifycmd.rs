@@ -1,6 +1,7 @@
 //! 通知接外部命令（规格 2026-12-21）：该提醒人的时候跑用户配置的命令，内容以 JSON 从 stdin 给。
 //! 收件箱新增一条就排一次；等一会儿，期间看过了、撤掉了就不跑。
 
+use berth_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 use std::process::Command;
 use std::time::Duration;
@@ -53,9 +54,9 @@ fn run(command: &[String], text: &str, timeout: Duration) -> Result<(), Failed> 
     };
     let (program, args) = command
         .split_first()
-        .ok_or_else(|| failed("没有配置 [notify] command".into()))?;
+        .ok_or_else(|| failed(tr!("没有配置 [notify] command").into()))?;
     let exe = crate::prs::locate(program)
-        .ok_or_else(|| failed(format!("找不到 {program}，写全路径试试")))?;
+        .ok_or_else(|| failed(tr!("找不到 {program}，写全路径试试", program = program)))?;
     let mut cmd = Command::new(exe);
     cmd.args(args)
         // 不是哪个 pane 里的程序。
@@ -66,10 +67,11 @@ fn run(command: &[String], text: &str, timeout: Duration) -> Result<(), Failed> 
     let input = format!("{text}\n").into_bytes();
     let (status, _, err) =
         crate::prs::run_captured(cmd, Some(input), timeout).map_err(|e| match e {
-            crate::prs::RunError::Start(e) => failed(format!("起不来：{e}")),
-            crate::prs::RunError::TimedOut => {
-                failed(format!("{} 秒没跑完，已结束", timeout.as_secs()))
-            }
+            crate::prs::RunError::Start(e) => failed(tr!("起不来：{e}", e = e)),
+            crate::prs::RunError::TimedOut => failed(tr!(
+                "{as_secs} 秒没跑完，已结束",
+                as_secs = timeout.as_secs()
+            )),
         })?;
     if status.success() {
         return Ok(());
@@ -219,8 +221,8 @@ impl Daemon {
         self.read_config();
         let item = AttentionItem {
             pane: pane.to_string(),
-            title: "Berth 测试通知".into(),
-            body: "收到这条说明 [notify] command 能用".into(),
+            title: tr!("Berth 测试通知").into(),
+            body: tr!("收到这条说明 [notify] command 能用").into(),
             origin: AttentionOrigin::Cli as i32,
             created_unix_ms: crate::daemon::now_unix_ms(),
             ..Default::default()
@@ -231,7 +233,7 @@ impl Daemon {
         std::thread::spawn(move || {
             let result = run(&command, &text, TIMEOUT).map_err(|e| match e.stderr.is_empty() {
                 true => e.why,
-                false => format!("{}：{}", e.why, e.stderr),
+                false => tr!("{why}：{stderr}", why = e.why, stderr = e.stderr),
             });
             let _ = tx.send(ToDaemon::Continue(Box::new(move |d: &mut Daemon| {
                 d.reply_test(conn, cmd_id, result);

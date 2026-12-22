@@ -2,6 +2,7 @@
 //! 模板是 `data_dir/layouts/<名字>.toml`，人能改。只存「是什么程序」：agent 存成 `claude`、`codex`，不存会话号；
 //! shell 不写（用默认 shell）。目录在 `--dir` 底下时存成相对路径，同一个模板换个 worktree 也能用。
 
+use berth_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -28,14 +29,16 @@ fn file(paths: &Paths, name: &str) -> Result<PathBuf, Fail> {
             .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
     match ok {
         true => Ok(dir(paths).join(format!("{name}.toml"))),
-        false => Err(Fail::usage("名字只能用字母、数字、- 和 _，最多 40 个字")),
+        false => Err(Fail::usage(tr!(
+            "名字只能用字母、数字、- 和 _，最多 40 个字"
+        ))),
     }
 }
 
 fn base(dir: Option<String>) -> Result<PathBuf, Fail> {
     let d = match dir {
         Some(d) => PathBuf::from(d),
-        None => std::env::current_dir().map_err(|e| Fail::new(format!("当前目录：{e}")))?,
+        None => std::env::current_dir().map_err(|e| Fail::new(tr!("当前目录：{e}", e = e)))?,
     };
     std::path::absolute(&d).map_err(|e| Fail::usage(format!("{}: {e}", d.display())))
 }
@@ -116,15 +119,19 @@ enum Node {
 
 fn parse(t: &toml::Table, base: &Path, depth: usize, count: &mut usize) -> Result<Node, String> {
     if depth > MAX_DEPTH {
-        return Err(format!("最多嵌套 {MAX_DEPTH} 层"));
+        return Err(tr!("最多嵌套 {MAX_DEPTH} 层", MAX_DEPTH = MAX_DEPTH));
     }
     // 写错了的键（`cmd = …`）不能悄悄当成默认 shell。
     let known = ["split", "size", "panes", "command", "dir"];
     if let Some(k) = t.keys().find(|k| !known.contains(&k.as_str())) {
-        return Err(format!("不认识 {k}（只有 {}）", known.join("、")));
+        return Err(tr!(
+            "不认识 {k}（只有 {v}）",
+            k = k,
+            v = known.join(tr!("、"))
+        ));
     }
     if t.contains_key("panes") && (t.contains_key("command") || t.contains_key("dir")) {
-        return Err("一项要么是一栏（command、dir），要么是一层（split、panes）".into());
+        return Err(tr!("一项要么是一栏（command、dir），要么是一层（split、panes）").into());
     }
     let size = match t.get("size") {
         None => 0,
@@ -132,20 +139,20 @@ fn parse(t: &toml::Table, base: &Path, depth: usize, count: &mut usize) -> Resul
             .as_integer()
             .and_then(|n| u32::try_from(n).ok())
             .filter(|n| *n > 0)
-            .ok_or("size 要是正整数")?,
+            .ok_or(tr!("size 要是正整数"))?,
     };
     if let Some(kids) = t.get("panes") {
         let down = match t.get("split").and_then(|s| s.as_str()) {
             Some("right") | None => false,
             Some("down") => true,
-            Some(_) => return Err("split 只能是 \"right\" 或 \"down\"".into()),
+            Some(_) => return Err(tr!("split 只能是 \"right\" 或 \"down\"").into()),
         };
         let kids = kids.as_array().filter(|k| !k.is_empty());
-        let kids = kids.ok_or("panes 要写成一串 [[panes]]")?;
+        let kids = kids.ok_or(tr!("panes 要写成一串 [[panes]]"))?;
         let kids = kids
             .iter()
             .map(|k| {
-                let k = k.as_table().ok_or("panes 的每一项要是一个表")?;
+                let k = k.as_table().ok_or(tr!("panes 的每一项要是一个表"))?;
                 parse(k, base, depth + 1, count)
             })
             .collect::<Result<_, String>>()?;
@@ -153,7 +160,7 @@ fn parse(t: &toml::Table, base: &Path, depth: usize, count: &mut usize) -> Resul
     }
     *count += 1;
     if *count > MAX_PANES {
-        return Err(format!("最多 {MAX_PANES} 栏"));
+        return Err(tr!("最多 {MAX_PANES} 栏", MAX_PANES = MAX_PANES));
     }
     let argv = match t.get("command") {
         None => Vec::new(),
@@ -162,7 +169,7 @@ fn parse(t: &toml::Table, base: &Path, depth: usize, count: &mut usize) -> Resul
                 .as_array()
                 .and_then(|a| a.iter().map(|x| Some(x.as_str()?.to_string())).collect());
             list.filter(|a| a.first().is_some_and(|p| !p.is_empty()))
-                .ok_or("command 要写成一串字符串，第一个是程序")?
+                .ok_or(tr!("command 要写成一串字符串，第一个是程序"))?
         }
     };
     let dir = t.get("dir").and_then(|d| d.as_str()).unwrap_or(".");
@@ -179,7 +186,7 @@ fn parse(t: &toml::Table, base: &Path, depth: usize, count: &mut usize) -> Resul
 /// 每一栏的目录都在：开之前先看，免得开了一半停下。
 fn check_dirs(n: &Node) -> Result<(), String> {
     match n {
-        Node::Pane { dir, .. } if !dir.is_dir() => Err(format!("目录不在：{}", dir.display())),
+        Node::Pane { dir, .. } if !dir.is_dir() => Err(tr!("目录不在：{dir}", dir = dir.display())),
         Node::Pane { .. } => Ok(()),
         Node::Split { kids, .. } => kids.iter().try_for_each(check_dirs),
     }
@@ -257,9 +264,9 @@ pub fn save(paths: &Paths, name: &str, at: Option<String>) -> Result<(), Fail> {
         })
         .or(windows.first());
     let root = window.and_then(|w| w.root.as_ref());
-    let root = root.ok_or_else(|| Fail::new("还没有存过的窗口布局：先在 Berth 窗口里摆好"))?;
+    let root = root.ok_or_else(|| Fail::new(tr!("还没有存过的窗口布局：先在 Berth 窗口里摆好")))?;
     let tree = save_node(root, &snap.panes, &base)
-        .ok_or_else(|| Fail::new("这个窗口里的 pane 都已经不在了"))?;
+        .ok_or_else(|| Fail::new(tr!("这个窗口里的 pane 都已经不在了")))?;
     let mut text = format!("# berth layout open {name}\n");
     text.push_str(&toml::to_string(&tree).map_err(|e| Fail::new(e.to_string()))?);
     std::fs::create_dir_all(dir(paths)).map_err(|e| Fail::new(e.to_string()))?;
@@ -272,12 +279,12 @@ pub fn open(paths: &Paths, name: &str, at: Option<String>) -> Result<(), Fail> {
     let path = file(paths, name)?;
     let base = base(at)?;
     let text = std::fs::read_to_string(&path)
-        .map_err(|e| Fail::new(format!("{}：{e}", path.display())))?;
-    let table: toml::Table = text
-        .parse()
-        .map_err(|e: toml::de::Error| Fail::new(format!("{}：{e}", path.display())))?;
+        .map_err(|e| Fail::new(tr!("{path}：{e}", path = path.display(), e = e)))?;
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+        Fail::new(tr!("{path}：{e}", path = path.display(), e = e))
+    })?;
     let tree = parse(&table, &base, 1, &mut 0)
-        .map_err(|why| Fail::new(format!("{}：{why}", path.display())))?;
+        .map_err(|why| Fail::new(tr!("{path}：{why}", path = path.display(), why = why)))?;
     check_dirs(&tree).map_err(Fail::new)?;
     let mut c = connect(paths)?;
     let mut ids = Vec::new();
@@ -303,7 +310,7 @@ pub fn open(paths: &Paths, name: &str, at: Option<String>) -> Result<(), Fail> {
     // 没有窗口能摆（或者 daemon 太旧）：开了也没处看，关掉。
     if let Err(f) = shown.map_err(Fail::from).and_then(reply) {
         close_all(&mut c, &ids);
-        return Err(Fail::new(format!("{}，没有开", f.msg)));
+        return Err(Fail::new(tr!("{msg}，没有开", msg = f.msg)));
     }
     for id in ids {
         println!("{id}");

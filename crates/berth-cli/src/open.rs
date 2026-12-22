@@ -1,6 +1,7 @@
 //! `berth open <url>…`（S6d）：pane 里的程序要开浏览器（`BROWSER`）时，交给 Berth 的窗口按链接的规矩打开。
 //! 没有窗口连着（或 daemon 没在跑）时用系统的打开方式，只开 `http(s)`。
 
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::client::Client;
@@ -11,7 +12,7 @@ use crate::commands::Fail;
 
 pub fn run(urls: Vec<String>, paths: &Paths) -> Result<(), Fail> {
     if urls.is_empty() {
-        return Err(Fail::usage("要给一个地址"));
+        return Err(Fail::usage(tr!("要给一个地址")));
     }
     let pane = std::env::var("BERTH_PANE_ID").unwrap_or_default();
     // 不为了开一个链接去起 daemon。
@@ -29,8 +30,8 @@ pub fn run(urls: Vec<String>, paths: &Paths) -> Result<(), Fail> {
         match c.request(req, Duration::from_secs(5)) {
             Ok(response::Resp::Open(r)) if r.delivered => {}
             Ok(response::Resp::Open(_)) => open_here(&url)?,
-            Ok(_) => return Err(Fail::new("意外的响应")),
-            Err(e) => return Err(Fail::new(format!("没有交给 Berth：{e}"))),
+            Ok(_) => return Err(Fail::new(tr!("意外的响应"))),
+            Err(e) => return Err(Fail::new(tr!("没有交给 Berth：{e}", e = e))),
         }
     }
     Ok(())
@@ -39,8 +40,9 @@ pub fn run(urls: Vec<String>, paths: &Paths) -> Result<(), Fail> {
 /// 没有窗口：只开看得懂的 `http(s)` 地址，交给系统。
 fn open_here(url: &str) -> Result<(), Fail> {
     if !plain_web(url) {
-        return Err(Fail::new(format!(
-            "没有 Berth 窗口，只直接打开 http(s) 地址：{url}"
+        return Err(Fail::new(tr!(
+            "没有 Berth 窗口，只直接打开 http(s) 地址：{url}",
+            url = url
         )));
     }
     let mut cmd = if cfg!(target_os = "macos") {
@@ -57,7 +59,7 @@ fn open_here(url: &str) -> Result<(), Fail> {
     cmd.env_remove("BROWSER")
         .arg(url)
         .status()
-        .map_err(|e| Fail::new(format!("打不开 {url}：{e}")))?;
+        .map_err(|e| Fail::new(tr!("打不开 {url}：{e}", url = url, e = e)))?;
     Ok(())
 }
 

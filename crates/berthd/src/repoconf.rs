@@ -1,6 +1,7 @@
 //! 仓库的 `berth.toml`（S3c 规格 5.5）：worktree 的准备 / 收尾命令、默认 pane、共享目录，与捕获配置。
 //! 只读主 checkout 里的那一份。解析失败当作空并给出原因；未知的键忽略并提示。
 
+use berth_i18n::tr;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -62,13 +63,13 @@ fn strings(v: &toml::Value, key: &str, warnings: &mut Vec<String>) -> Vec<String
             .filter_map(|x| match x.as_str() {
                 Some(s) => Some(s.to_string()),
                 None => {
-                    warnings.push(format!("berth.toml：{key} 里只能是字符串"));
+                    warnings.push(tr!("berth.toml：{key} 里只能是字符串", key = key));
                     None
                 }
             })
             .collect(),
         None => {
-            warnings.push(format!("berth.toml：{key} 应该是字符串数组"));
+            warnings.push(tr!("berth.toml：{key} 应该是字符串数组", key = key));
             Vec::new()
         }
     }
@@ -82,8 +83,10 @@ pub fn parse(text: &str) -> RepoConf {
         Err(e) => {
             let msg = e.to_string();
             let first = msg.lines().next().unwrap_or("").trim().to_string();
-            c.warnings
-                .push(format!("berth.toml 解析失败（整份忽略）：{first}"));
+            c.warnings.push(tr!(
+                "berth.toml 解析失败（整份忽略）：{first}",
+                first = first
+            ));
             return c;
         }
     };
@@ -93,21 +96,23 @@ pub fn parse(text: &str) -> RepoConf {
                 Some(w) => worktree_section(w, &mut c),
                 None => c
                     .warnings
-                    .push("berth.toml：[worktree] 应该是一个表".into()),
+                    .push(tr!("berth.toml：[worktree] 应该是一个表").into()),
             },
             "capture" => match v.as_table() {
                 Some(t) => capture_section(t, &mut c),
-                None => c.warnings.push("berth.toml：[capture] 应该是一个表".into()),
+                None => c
+                    .warnings
+                    .push(tr!("berth.toml：[capture] 应该是一个表").into()),
             },
             "commands" => {
                 let (list, problems) = berth_client::commands::parse(v);
                 c.commands = list;
-                let named = problems.into_iter().map(|w| format!("berth.toml：{w}"));
+                let named = problems.into_iter().map(|w| tr!("berth.toml：{w}", w = w));
                 c.warnings.extend(named);
             }
             other => c
                 .warnings
-                .push(format!("berth.toml：不认识的 [{other}]（忽略）")),
+                .push(tr!("berth.toml：不认识的 [{other}]（忽略）", other = other)),
         }
     }
     c
@@ -125,7 +130,8 @@ fn worktree_section(w: &toml::Table, c: &mut RepoConf) {
                 Some("immediately") => c.agent_start_immediately = true,
                 Some("wait-for-setup") => c.agent_start_immediately = false,
                 _ => c.warnings.push(
-                    "berth.toml：agent_start 只能是 \"wait-for-setup\" 或 \"immediately\"".into(),
+                    tr!("berth.toml：agent_start 只能是 \"wait-for-setup\" 或 \"immediately\"")
+                        .into(),
                 ),
             },
             "default_tabs" => match v.as_array() {
@@ -139,18 +145,20 @@ fn worktree_section(w: &toml::Table, c: &mut RepoConf) {
                                 command: command.into(),
                             }),
                             _ => c.warnings.push(
-                                "berth.toml：default_tabs 的每一项要有 title 与 command".into(),
+                                tr!("berth.toml：default_tabs 的每一项要有 title 与 command")
+                                    .into(),
                             ),
                         }
                     }
                 }
                 None => c
                     .warnings
-                    .push("berth.toml：default_tabs 应该是 [[worktree.default_tabs]]".into()),
+                    .push(tr!("berth.toml：default_tabs 应该是 [[worktree.default_tabs]]").into()),
             },
-            other => c
-                .warnings
-                .push(format!("berth.toml：不认识的 worktree.{other}（忽略）")),
+            other => c.warnings.push(tr!(
+                "berth.toml：不认识的 worktree.{other}（忽略）",
+                other = other
+            )),
         }
     }
 }
@@ -164,19 +172,21 @@ fn capture_section(t: &toml::Table, c: &mut RepoConf) {
             }
             "max_file_bytes" => match v.as_integer().and_then(|n| u64::try_from(n).ok()) {
                 Some(n) if n > MAX_FILE_LIMIT => {
-                    c.warnings.push(format!(
-                        "berth.toml：max_file_bytes 最大 {MAX_FILE_LIMIT}，已按上限处理"
+                    c.warnings.push(tr!(
+                        "berth.toml：max_file_bytes 最大 {MAX_FILE_LIMIT}，已按上限处理",
+                        MAX_FILE_LIMIT = MAX_FILE_LIMIT
                     ));
                     c.capture.max_file = MAX_FILE_LIMIT;
                 }
                 Some(n) => c.capture.max_file = n,
                 None => c
                     .warnings
-                    .push("berth.toml：max_file_bytes 应该是非负整数".into()),
+                    .push(tr!("berth.toml：max_file_bytes 应该是非负整数").into()),
             },
-            other => c
-                .warnings
-                .push(format!("berth.toml：不认识的 capture.{other}（忽略）")),
+            other => c.warnings.push(tr!(
+                "berth.toml：不认识的 capture.{other}（忽略）",
+                other = other
+            )),
         }
     }
 }
@@ -187,7 +197,7 @@ pub fn load(main: &Path) -> RepoConf {
         Ok(text) => parse(&text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => RepoConf::default(),
         Err(e) => RepoConf {
-            warnings: vec![format!("berth.toml 读不了：{e}")],
+            warnings: vec![tr!("berth.toml 读不了：{e}", e = e)],
             ..RepoConf::default()
         },
     }

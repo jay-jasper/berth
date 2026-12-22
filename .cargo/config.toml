@@ -1,0 +1,3 @@
+# cargo 跑的程序（测试、cargo run）用中文：测试里的断言写的是中文原文。英文的测试自己设 BERTH_LANG=en。
+[env]
+BERTH_LANG = "zh"

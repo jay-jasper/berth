@@ -3,6 +3,7 @@
 //! 线程：`AppModel`、画布、外壳都在 UI 线程。连接线程（`conn::spawn_connect`）把消息经
 //! `post_ui` 送回来，按连接代次过滤后交给模型；模型吐出的效果在这里落地。
 
+use berth_i18n::tr;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -139,7 +140,7 @@ fn open_remote(name: &str) {
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
         }
-        Err(e) => set_status(&format!("开不了远端窗口：{e}")),
+        Err(e) => set_status(&tr!("开不了远端窗口：{e}", e = e)),
     }
 }
 
@@ -447,7 +448,10 @@ impl App {
                     .as_ref()
                     .map(|r| sidebar::clean(&r.name))
                     .unwrap_or_default();
-                set_status(&format!("配置文件里没有叫 {name} 的远端（改了配置会再试）"));
+                set_status(&tr!(
+                    "配置文件里没有叫 {name} 的远端（改了配置会再试）",
+                    name = name
+                ));
                 self.apply(Event::ConnectStopped);
             }
         }
@@ -475,8 +479,9 @@ impl App {
     /// 点了远端 pane 的端口：转到本机（已转发的直接用），再在本机打开。
     fn open_remote_port(&self, w: WindowId, port: u16) {
         let Some((name, target)) = self.ssh_target() else {
-            set_status(&format!(
-                "端口 {port} 在远端上；用 command 配的远端不能转发到本机"
+            set_status(&tr!(
+                "端口 {port} 在远端上；用 command 配的远端不能转发到本机",
+                port = port
             ));
             return;
         };
@@ -485,7 +490,12 @@ impl App {
         match started {
             Ok((local, None)) => open_port(w, FORWARDED, local),
             Ok((local, Some(ssh))) => {
-                set_status(&format!("正在把 {name} 的端口 {port} 转到本机 :{local}…"));
+                set_status(&tr!(
+                    "正在把 {name} 的端口 {port} 转到本机 :{local}…",
+                    name = name,
+                    port = port,
+                    local = local
+                ));
                 std::thread::spawn(move || {
                     let ready =
                         crate::forward::wait_ready(local, &ssh, std::time::Duration::from_secs(10));
@@ -494,7 +504,12 @@ impl App {
                     }));
                 });
             }
-            Err(e) => set_status(&format!("转发 {name} 的端口 {port}：{e}")),
+            Err(e) => set_status(&tr!(
+                "转发 {name} 的端口 {port}：{e}",
+                name = name,
+                port = port,
+                e = e
+            )),
         }
     }
 
@@ -508,12 +523,20 @@ impl App {
     ) {
         match ready {
             Ok(()) => {
-                set_status(&format!("远端端口 {port} 已转到本机 :{local}"));
+                set_status(&tr!(
+                    "远端端口 {port} 已转到本机 :{local}",
+                    port = port,
+                    local = local
+                ));
                 open_port(w, FORWARDED, local);
             }
             Err(e) => {
                 self.forwards.borrow_mut().drop_port(port, ssh);
-                set_status(&format!("转发端口 {port} 没建成：{}", short(&e)));
+                set_status(&tr!(
+                    "转发端口 {port} 没建成：{v}",
+                    port = port,
+                    v = short(&e)
+                ));
             }
         }
         self.update_sidebar();
@@ -558,7 +581,7 @@ impl App {
                         .filter(|p| !p.is_empty())
                         .chain(text)
                         .collect();
-                    set_status(&all.join("；"));
+                    set_status(&all.join(tr!("；")));
                 }
                 *self.link.borrow_mut() = Some(Link::new(writer));
                 *self.images.borrow_mut() = ImageLoader::default();
@@ -616,13 +639,13 @@ impl App {
                 }
                 // 侧栏状态行写明原因（例如找不到 berthd），同样的错误不重复刷新（审查 I3）。
                 if *self.last_error.borrow() != e {
-                    set_status(&format!("连不上 daemon：{}", short(&e)));
+                    set_status(&tr!("连不上 daemon：{v}", v = short(&e)));
                     *self.last_error.borrow_mut() = e.clone();
                 }
                 if !retry {
                     // 再试也一样（认证失败、远端没装 Berth、版本不对）：说清楚，停下；改了配置会再试。
                     let to = self.remote.as_ref().map_or(String::new(), |r| {
-                        format!("连不上 {}：", sidebar::clean(&r.name))
+                        tr!("连不上 {v}：", v = sidebar::clean(&r.name))
                     });
                     set_status(&format!(
                         "{to}{}{}",
@@ -852,7 +875,7 @@ impl App {
                     truncated,
                 } => {
                     if truncated {
-                        set_status("选区太大，只复制了开头 8 MiB");
+                        set_status(tr!("选区太大，只复制了开头 8 MiB"));
                     }
                     post_ui(Box::new(move || {
                         with_app(|a| {
@@ -1058,7 +1081,7 @@ impl App {
     /// 用户补一句要它做什么再发。
     fn pick_element(self: &Rc<App>, w: WindowId, pane: String) {
         use term_proto::msg::{BrowserRequest, browser_request::Op, request, response};
-        set_status("到浏览器里点一个元素（5 分钟内）");
+        set_status(tr!("到浏览器里点一个元素（5 分钟内）"));
         let at = self.daemon_at();
         std::thread::spawn(move || {
             let req = request::Req::Browser(BrowserRequest {
@@ -1081,18 +1104,21 @@ impl App {
                     Ok(response::Resp::Browser(r)) if !r.picked.is_empty() => {
                         let mut text = r.picked;
                         if !r.picked_image.is_empty() {
-                            text.push_str(&format!("截图：{}\n", r.picked_image));
+                            text.push_str(&tr!(
+                                "截图：{picked_image}\n",
+                                picked_image = r.picked_image
+                            ));
                         }
                         set_status("");
                         let fill = berth_ui_model::compose::Input::Prefill {
                             pane,
                             text,
-                            note: "拾取到的网页元素：写一句要 agent 做什么再发".into(),
+                            note: tr!("拾取到的网页元素：写一句要 agent 做什么再发").into(),
                         };
                         a.compose(w, fill);
                     }
                     Ok(response::Resp::Error(e)) => set_status(&e.message),
-                    Ok(_) => set_status("意外的响应"),
+                    Ok(_) => set_status(tr!("意外的响应")),
                     Err(e) => set_status(&e),
                 });
             }));
@@ -1141,7 +1167,7 @@ impl App {
                         return;
                     }
                     if text.len() > MAX_PASTE {
-                        return set_status("剪贴板里的内容超过 8 MiB，没有粘贴");
+                        return set_status(tr!("剪贴板里的内容超过 8 MiB，没有粘贴"));
                     }
                     with_app(|a| {
                         a.apply(Event::Paste {
@@ -1183,12 +1209,16 @@ impl App {
                 self.restore_asked.borrow_mut().insert(p.id.clone());
                 let dir = sidebar::clean(if p.dir.is_empty() { &p.cwd } else { &p.dir });
                 let label = match p.resume.as_str() {
-                    "" => format!("{} · {dir} · 在原来的目录打开", p.name),
+                    "" => tr!(
+                        "{name} · {dir} · 在原来的目录打开",
+                        name = p.name,
+                        dir = dir
+                    ),
                     agent => {
                         if !agents.iter().any(|a| a == agent) {
                             agents.push(agent.to_string());
                         }
-                        format!("{agent} · {dir} · 接着上次的会话")
+                        tr!("{agent} · {dir} · 接着上次的会话", agent = agent, dir = dir)
                     }
                 };
                 (p.id.clone(), label)
@@ -1334,16 +1364,17 @@ impl App {
         use berth_ui_model::links::{Verdict, judge};
         // 远端窗口里的本机文件：说的是远端的路径。
         if self.remote.is_some() && matches!(judge(&uri), Verdict::Reveal(_)) {
-            set_status("这是远端机器上的文件，本机打不开");
+            set_status(tr!("这是远端机器上的文件，本机打不开"));
             return;
         }
         if let Some(r) = &self.remote
             && local_address(&uri)
         {
             let name = sidebar::clean(&r.name);
-            set_status(&format!(
-                "这是 {name} 上的地址，本机打不开：{}",
-                berth_ui_model::links::shown(&uri)
+            set_status(&tr!(
+                "这是 {name} 上的地址，本机打不开：{v}",
+                name = name,
+                v = berth_ui_model::links::shown(&uri)
             ));
             return;
         }
@@ -1352,7 +1383,7 @@ impl App {
                 w,
                 Ask::Link {
                     uri,
-                    why: "窗口太窄，地址没有显示全。",
+                    why: tr!("窗口太窄，地址没有显示全。"),
                     reveal: None,
                 },
             ),
@@ -1374,11 +1405,11 @@ impl App {
                 w,
                 Ask::Link {
                     uri,
-                    why: "这是本机上的一个文件。",
+                    why: tr!("这是本机上的一个文件。"),
                     reveal: Some(path),
                 },
             ),
-            Verdict::Refuse(why) => set_status(&format!("没有打开链接：{why}")),
+            Verdict::Refuse(why) => set_status(&tr!("没有打开链接：{why}", why = why)),
         }
     }
 
@@ -2063,7 +2094,7 @@ impl App {
     /// 把 `from` 这一栏分成两栏，新的在后面。`show`：显示这个 pane；None = 开一个新 shell。
     fn split(self: &Rc<App>, from: WindowId, axis: Axis, show: Option<String>) {
         if self.model.borrow().conn() != ConnState::Connected {
-            return set_status("没连上 daemon，不能分屏");
+            return set_status(tr!("没连上 daemon，不能分屏"));
         }
         // 还没画过的（刚分出来、按着快捷键不放）不知道多大：不分。
         let (size, zoom) = match self.canvases.borrow().get(&from) {
@@ -2084,7 +2115,7 @@ impl App {
             Axis::Vertical => height,
         };
         if along < MIN_SPLIT_PT {
-            let text = "这一栏太小，不能再分".to_string();
+            let text = tr!("这一栏太小，不能再分").to_string();
             return self.apply(Event::Say { window: from, text });
         }
         let Some(new) = self.splits.borrow_mut().split(from, axis) else {
@@ -2748,8 +2779,8 @@ fn dim(grid: &mut RenderGrid) {
 
 fn new_pane_hint() -> &'static str {
     match ShortcutStyle::current() {
-        ShortcutStyle::MacCmd => "没有 pane。按 Cmd+T 新建",
-        ShortcutStyle::CtrlShift => "没有 pane。按 Ctrl+Shift+T 新建",
+        ShortcutStyle::MacCmd => tr!("没有 pane。按 Cmd+T 新建"),
+        ShortcutStyle::CtrlShift => tr!("没有 pane。按 Ctrl+Shift+T 新建"),
     }
 }
 
@@ -2763,19 +2794,19 @@ fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool
         }
         // 断线中：旧画面调暗，底行写明在重连（审查 I2）。
         if model.conn() != ConnState::Connected {
-            with_notice(&mut g, "daemon 已断开，正在重连…");
+            with_notice(&mut g, tr!("daemon 已断开，正在重连…"));
         }
         return (g, !stale);
     }
     let grid = match model.conn() {
-        ConnState::Disconnected => message_grid(cols, rows, &["daemon 已断开，正在重连…"]),
-        ConnState::Connecting => message_grid(cols, rows, &["正在连接 daemon…"]),
+        ConnState::Disconnected => message_grid(cols, rows, &[tr!("daemon 已断开，正在重连…")]),
+        ConnState::Connecting => message_grid(cols, rows, &[tr!("正在连接 daemon…")]),
         ConnState::Stopped => message_grid(
             cols,
             rows,
             &[
-                "连不上，已停止重试",
-                "原因写在侧栏的状态行；改了配置文件会再试",
+                tr!("连不上，已停止重试"),
+                tr!("原因写在侧栏的状态行；改了配置文件会再试"),
             ],
         ),
         ConnState::Connected if model.panes().is_empty() => {
@@ -3460,11 +3491,15 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
         return String::new();
     };
     if lower.contains("not found") {
-        format!("。装同版本：在 Mac 上跑 berth remote install {name}")
+        tr!(
+            "。装同版本：在 Mac 上跑 berth remote install {name}",
+            name = name
+        )
     } else if lower.contains("refused") {
         // proxy 连的是远端已经在跑的 daemon：只装新的不够，旧 daemon 也要停掉。
-        format!(
-            "。两边主版本要相同：在 Mac 上跑 berth remote install {name}，再在远端停掉旧的 daemon（berth daemon stop）"
+        tr!(
+            "。两边主版本要相同：在 Mac 上跑 berth remote install {name}，再在远端停掉旧的 daemon（berth daemon stop）",
+            name = name
         )
     } else {
         String::new()

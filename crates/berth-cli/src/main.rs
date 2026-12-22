@@ -34,6 +34,7 @@ fn main() -> ExitCode {
         let code = shim::run(&agent, args);
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    berth_client::config::init_language();
     let paths = Paths::from_env();
     if let cli::Cmd::Hook {
         event,

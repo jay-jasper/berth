@@ -1,6 +1,7 @@
 //! pane 里 agent 的状态仲裁（S2 规格 5.3、5.4；ADR-0011）。纯逻辑：输入信号与当前时刻，
 //! 输出新的 `PaneStatus` 与下一个定时点。
 
+use berth_i18n::tr;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -105,16 +106,18 @@ impl Rule {
     pub fn why(self) -> &'static str {
         match self {
             Rule::Hook => {
-                "agent 的 hook 说的；hook 静默满 2 分钟之前它说了算，OSC 7501 只用来更新消息与进度"
+                tr!(
+                    "agent 的 hook 说的；hook 静默满 2 分钟之前它说了算，OSC 7501 只用来更新消息与进度"
+                )
             }
-            Rule::Answered => "用户在 Feed 卡片上答了，agent 接着往下走",
-            Rule::Osc7501 => "程序用 OSC 7501 报的；最近没有说得更准的 hook",
+            Rule::Answered => tr!("用户在 Feed 卡片上答了，agent 接着往下走"),
+            Rule::Osc7501 => tr!("程序用 OSC 7501 报的；最近没有说得更准的 hook"),
             Rule::EscFallback => {
-                "OSC 7501 说不再在跑，3 秒内 hook 没有跟上（多半是按 Esc 中断了），按 OSC 7501"
+                tr!("OSC 7501 说不再在跑，3 秒内 hook 没有跟上（多半是按 Esc 中断了），按 OSC 7501")
             }
-            Rule::HookSilent => "hook 静默超过 2 分钟，改用 OSC 7501",
-            Rule::Osc9 => "从没收到过 hook 与 OSC 7501，收到一条 OSC 9 通知，当作一轮做完",
-            Rule::Exited => "pane 里的程序退出了",
+            Rule::HookSilent => tr!("hook 静默超过 2 分钟，改用 OSC 7501"),
+            Rule::Osc9 => tr!("从没收到过 hook 与 OSC 7501，收到一条 OSC 9 通知，当作一轮做完"),
+            Rule::Exited => tr!("pane 里的程序退出了"),
         }
     }
 }
@@ -133,7 +136,7 @@ pub struct Evidence {
 
 fn describe(record: Option<&StatusRecord>) -> String {
     let Some(r) = record else {
-        return "没有记录（撤回了，或提示符出来时丢掉了）".into();
+        return tr!("没有记录（撤回了，或提示符出来时丢掉了）").into();
     };
     let view = osc_view(record);
     let mut out = format!("state={}", format!("{:?}", view.state).to_lowercase());
@@ -575,7 +578,7 @@ impl AgentState {
                 self.decide(&working, StatusSource::Hook, (Rule::Answered, now), wall_ms)
             }
             Signal::Osc9(_) => {
-                self.heard[2] = Some(("通知".into(), now));
+                self.heard[2] = Some((tr!("通知").into(), now));
                 // 只在什么都没收到过时兜底（没装 hook 的 Codex 的完成通知）。
                 if self.seen_osc || self.hooked(now) {
                     return false;

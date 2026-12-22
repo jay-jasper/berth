@@ -1,5 +1,6 @@
 //! 存着的窗口布局（分屏规格 3.5）：检查大小、换 id。内容不解释，窗口程序自己看。
 
+use berth_i18n::tr;
 use term_proto::msg::{LayoutNode, SaveLayout};
 
 const MAX_WINDOWS: usize = 32;
@@ -9,11 +10,11 @@ const MAX_DEPTH: usize = 16;
 /// 太大、太深、不成样子的不收。
 pub fn check(l: &SaveLayout) -> Result<(), String> {
     if l.windows.len() > MAX_WINDOWS {
-        return Err(format!("最多 {MAX_WINDOWS} 个窗口"));
+        return Err(tr!("最多 {MAX_WINDOWS} 个窗口", MAX_WINDOWS = MAX_WINDOWS));
     }
     let mut leaves = 0;
     for w in &l.windows {
-        let root = w.root.as_ref().ok_or("窗口没有布局")?;
+        let root = w.root.as_ref().ok_or(tr!("窗口没有布局"))?;
         node(root, 1, &mut leaves)?;
     }
     Ok(())
@@ -21,15 +22,15 @@ pub fn check(l: &SaveLayout) -> Result<(), String> {
 
 fn node(n: &LayoutNode, depth: usize, leaves: &mut usize) -> Result<(), String> {
     if depth > MAX_DEPTH {
-        return Err(format!("最多嵌套 {MAX_DEPTH} 层"));
+        return Err(tr!("最多嵌套 {MAX_DEPTH} 层", MAX_DEPTH = MAX_DEPTH));
     }
     if n.pane.is_empty() == n.children.is_empty() {
-        return Err("节点要么是一个 pane，要么是一层分栏".into());
+        return Err(tr!("节点要么是一个 pane，要么是一层分栏").into());
     }
     // 每一层都算：只有一个孩子的空壳套起来也有上限。
     *leaves += 1;
     if *leaves > 2 * MAX_LEAVES {
-        return Err(format!("最多 {MAX_LEAVES} 栏"));
+        return Err(tr!("最多 {MAX_LEAVES} 栏", MAX_LEAVES = MAX_LEAVES));
     }
     n.children
         .iter()

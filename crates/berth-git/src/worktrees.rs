@@ -1,6 +1,7 @@
 //! 用户仓库的 worktree（S3c 规格 5.1、5.3、5.4）：列出、新建、删除、分支、未提交的文件。
 //! 这些是用户要求的操作，直接作用于用户的仓库（不经影子仓库）。
 
+use berth_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use crate::cmd::{Git, GitError, line, plain, run, run_bounded};
@@ -103,7 +104,7 @@ pub fn check_branch_name(git: &Git, repo: &Path, branch: &str) -> Result<(), Git
         return Err(GitError::Failed {
             cmd: "check-ref-format".into(),
             code: None,
-            stderr: format!("分支名不合法：{branch}"),
+            stderr: tr!("分支名不合法：{branch}", branch = branch),
         });
     }
     let mut c = in_repo(git, repo);
@@ -111,7 +112,7 @@ pub fn check_branch_name(git: &Git, repo: &Path, branch: &str) -> Result<(), Git
     run(c).map(drop).map_err(|_| GitError::Failed {
         cmd: "check-ref-format".into(),
         code: None,
-        stderr: format!("分支名不合法：{branch}"),
+        stderr: tr!("分支名不合法：{branch}", branch = branch),
     })
 }
 
@@ -143,7 +144,7 @@ pub fn add_worktree(
         return Err(GitError::Failed {
             cmd: "worktree add".into(),
             code: None,
-            stderr: format!("起点不合法：{base}"),
+            stderr: tr!("起点不合法：{base}", base = base),
         });
     }
     let mut c = in_repo(git, repo);

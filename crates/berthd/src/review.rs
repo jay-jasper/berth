@@ -1,5 +1,6 @@
 //! 审查（S3b 规格 5.2、5.4）：批注与回滚记录的存储（按工作区一个 JSON 文件），以及回传给 agent 的文本。
 
+use berth_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -181,7 +182,10 @@ impl Store {
         now_ms: u64,
     ) -> Result<&Annotation, String> {
         if self.annotations.len() >= MAX_ANNOTATIONS {
-            return Err(format!("批注太多了（最多 {MAX_ANNOTATIONS} 条）"));
+            return Err(tr!(
+                "批注太多了（最多 {MAX_ANNOTATIONS} 条）",
+                MAX_ANNOTATIONS = MAX_ANNOTATIONS
+            ));
         }
         let id = self.take_id();
         self.annotations.push(Annotation {
@@ -203,7 +207,7 @@ impl Store {
         self.annotations
             .iter_mut()
             .find(|a| a.id == id)
-            .ok_or_else(|| format!("没有批注 #{id}"))
+            .ok_or_else(|| tr!("没有批注 #{id}", id = id))
     }
 
     /// 改正文：已发送 / 已解决的回到草稿。
@@ -218,7 +222,7 @@ impl Store {
         let before = self.annotations.len();
         self.annotations.retain(|a| a.id != id);
         if before == self.annotations.len() {
-            return Err(format!("没有批注 #{id}"));
+            return Err(tr!("没有批注 #{id}", id = id));
         }
         Ok(())
     }
@@ -319,7 +323,7 @@ pub fn compose(store: &Store) -> Option<Batch> {
     if anns.is_empty() && reverts.is_empty() {
         return None;
     }
-    let mut blocks: Vec<String> = vec!["以下是对本轮改动的审查意见，请逐条处理：".to_string()];
+    let mut blocks: Vec<String> = vec![tr!("以下是对本轮改动的审查意见，请逐条处理：").to_string()];
     for a in &anns {
         let mut b = format!("File: {}\n", a.path);
         match a.scope {
@@ -341,9 +345,9 @@ pub fn compose(store: &Store) -> Option<Batch> {
     for r in &reverts {
         let where_ = span(&r.path, r.new_start, r.new_lines);
         blocks.push(if r.undone {
-            format!("用户撤销了对 {where_} 的回滚")
+            tr!("用户撤销了对 {where_} 的回滚", where_ = where_)
         } else {
-            format!("用户回滚了 {where_}")
+            tr!("用户回滚了 {where_}", where_ = where_)
         });
     }
     Some(Batch {

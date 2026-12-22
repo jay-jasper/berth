@@ -2,6 +2,7 @@
 //!
 //! 参数的值不拼进命令：`{{名字}}` 换成 `"${1}"` 这样的位置参数，值另外交给 shell。里面写什么都只是一个参数。
 
+use berth_i18n::tr;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arg {
     pub name: String,
@@ -30,19 +31,22 @@ const MAX_VALUE: usize = 32 * 1024;
 /// 解析 `commands` 这一项；写错的那一条略去并说明。
 pub fn parse(v: &toml::Value) -> (Vec<Command>, Vec<String>) {
     let Some(items) = v.as_array() else {
-        return (Vec::new(), vec!["commands 要写成 [[commands]]".into()]);
+        return (Vec::new(), vec![tr!("commands 要写成 [[commands]]").into()]);
     };
     let (mut out, mut warnings): (Vec<Command>, _) = (Vec::new(), Vec::new());
     if items.len() > MAX_COMMANDS {
-        warnings.push(format!("commands 最多 {MAX_COMMANDS} 条，后面的没有采用"));
+        warnings.push(tr!(
+            "commands 最多 {MAX_COMMANDS} 条，后面的没有采用",
+            MAX_COMMANDS = MAX_COMMANDS
+        ));
     }
     for (i, item) in items.iter().take(MAX_COMMANDS).enumerate() {
         match one(item) {
             Ok(c) if out.iter().any(|x| x.name == c.name) => {
-                warnings.push(format!("commands 第 {} 条：名字和前面的重了", i + 1));
+                warnings.push(tr!("commands 第 {v} 条：名字和前面的重了", v = i + 1));
             }
             Ok(c) => out.push(c),
-            Err(why) => warnings.push(format!("commands 第 {} 条：{why}", i + 1)),
+            Err(why) => warnings.push(tr!("commands 第 {v} 条：{why}", v = i + 1, why = why)),
         }
     }
     (out, warnings)
@@ -65,25 +69,25 @@ fn text(v: Option<&toml::Value>) -> Option<String> {
 fn one(v: &toml::Value) -> Result<Command, String> {
     let name = text(v.get("name"))
         .filter(|n| n.chars().count() <= 60 && !n.contains(hidden))
-        .ok_or("要有 name（不超过 60 个字，没有看不见的字符）")?;
+        .ok_or(tr!("要有 name（不超过 60 个字，没有看不见的字符）"))?;
     // `berth run a=b` 的 `a=b` 是参数，`-x` 是选项。
     if name.contains('=') || name.starts_with('-') {
-        return Err("name 里不能有 =，也不能以 - 开头".into());
+        return Err(tr!("name 里不能有 =，也不能以 - 开头").into());
     }
-    let run = text(v.get("run")).ok_or("要有 run（要跑的命令）")?;
+    let run = text(v.get("run")).ok_or(tr!("要有 run（要跑的命令）"))?;
     // 批准之前给用户看的就是它：不能有看不见的、会改写屏幕的字符。
     if run.contains(|c| hidden(c) && c != '\n' && c != '\t') {
-        return Err("run 里有看不见的字符".into());
+        return Err(tr!("run 里有看不见的字符").into());
     }
     let mut args = Vec::new();
     if let Some(list) = v.get("args") {
-        for a in list.as_array().ok_or("args 要写成一串 { name = … }")? {
+        for a in list.as_array().ok_or(tr!("args 要写成一串 { name = … }"))? {
             args.push(arg(a)?);
         }
     }
     let script = script(&run, &mut args)?;
     if args.len() > MAX_ARGS {
-        return Err(format!("最多 {MAX_ARGS} 个参数"));
+        return Err(tr!("最多 {MAX_ARGS} 个参数", MAX_ARGS = MAX_ARGS));
     }
     Ok(Command {
         name,
@@ -96,7 +100,7 @@ fn one(v: &toml::Value) -> Result<Command, String> {
 fn arg(v: &toml::Value) -> Result<Arg, String> {
     let name = text(v.get("name"))
         .filter(|n| is_name(n))
-        .ok_or("参数的 name 只能用字母、数字、_ 和 -")?;
+        .ok_or(tr!("参数的 name 只能用字母、数字、_ 和 -"))?;
     let options: Option<Vec<String>> = match v.get("options") {
         None => Some(Vec::new()),
         Some(o) => o.as_array().and_then(|a| {
@@ -104,23 +108,26 @@ fn arg(v: &toml::Value) -> Result<Arg, String> {
             list.collect()
         }),
     };
-    let options = options.ok_or(format!("{name} 的 options 要写成一串字符串"))?;
+    let options = options.ok_or(tr!("{name} 的 options 要写成一串字符串", name = name))?;
     let default = match v.get("default") {
         None => None,
         Some(d) => Some(
             d.as_str()
-                .ok_or(format!("{name} 的 default 要是字符串"))?
+                .ok_or(tr!("{name} 的 default 要是字符串", name = name))?
                 .to_string(),
         ),
     };
     if options.iter().chain(&default).any(|v| v.contains(hidden)) {
-        return Err(format!("{name} 的 options、default 里有看不见的字符"));
+        return Err(tr!(
+            "{name} 的 options、default 里有看不见的字符",
+            name = name
+        ));
     }
     if let Some(d) = &default
         && !options.is_empty()
         && !options.contains(d)
     {
-        return Err(format!("{name} 的 default 不在 options 里"));
+        return Err(tr!("{name} 的 default 不在 options 里", name = name));
     }
     Ok(Arg {
         name,
@@ -152,11 +159,13 @@ fn script(run: &str, args: &mut Vec<Arg>) -> Result<String, String> {
         {
             let name = inner[..end].trim();
             if quote.is_some() {
-                return Err(format!("{{{{{name}}}}} 不要写在引号里（会自己加）"));
+                // 模板里的 {{{name}}}：外面两层花括号原样留着，里面换成名字。
+                return Err(tr!("{{{name}}} 不要写在引号里（会自己加）", name = name));
             }
             if unsure {
-                return Err(format!(
-                    "{{{{{name}}}}} 不能写在 heredoc、双引号里的 $(…) 后面：把它挪到前面，或者先存进变量"
+                return Err(tr!(
+                    "{{{name}}} 不能写在 heredoc、双引号里的 $(…) 后面：把它挪到前面，或者先存进变量",
+                    name = name
                 ));
             }
             let at = args.iter().position(|a| a.name == name);
@@ -208,22 +217,30 @@ impl Command {
         {
             let known: Vec<&str> = self.args.iter().map(|a| a.name.as_str()).collect();
             return Err(match known.is_empty() {
-                true => format!("「{}」没有参数", self.name),
-                false => format!("没有参数 {k}（有：{}）", known.join("、")),
+                true => tr!("「{name}」没有参数", name = self.name),
+                false => tr!("没有参数 {k}（有：{v}）", k = k, v = known.join(tr!("、"))),
             });
         }
         let value = |a: &Arg| -> Result<String, String> {
             let given = given.iter().rev().find(|(k, _)| *k == a.name);
             let v = given.map(|(_, v)| v.clone()).or_else(|| a.default.clone());
             let v = v.ok_or_else(|| match a.options.is_empty() {
-                true => format!("要给 {}=…", a.name),
-                false => format!("要给 {}=…（{}）", a.name, a.options.join("、")),
+                true => tr!("要给 {name}=…", name = a.name),
+                false => tr!(
+                    "要给 {name}=…（{v}）",
+                    name = a.name,
+                    v = a.options.join(tr!("、"))
+                ),
             })?;
             if !a.options.is_empty() && !a.options.contains(&v) {
-                return Err(format!("{} 只能是 {}", a.name, a.options.join("、")));
+                return Err(tr!(
+                    "{name} 只能是 {v}",
+                    name = a.name,
+                    v = a.options.join(tr!("、"))
+                ));
             }
             if v.contains('\0') || v.len() > MAX_VALUE {
-                return Err(format!("{} 的值用不了", a.name));
+                return Err(tr!("{name} 的值用不了", name = a.name));
             }
             Ok(v)
         };
@@ -255,7 +272,7 @@ impl Command {
             out.push_str(&format!("\n{{{{{}}}}}", a.name));
             if !a.options.is_empty() {
                 let options: Vec<String> = a.options.iter().map(|o| format!("{o:?}")).collect();
-                out.push_str(&format!("：{}", options.join(" | ")));
+                out.push_str(&tr!("：{v}", v = options.join(" | ")));
             }
             if let Some(d) = &a.default {
                 out.push_str(&format!("（缺省 {d:?}）"));

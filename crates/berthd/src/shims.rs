@@ -1,6 +1,7 @@
 //! agent 的包装脚本、hook 配置与 shell 集成（S2 规格 4.1 做法 A'、5.2）：daemon 在数据目录生成，
 //! 新建 pane 时改写环境与 zsh / bash 的启动参数。不写用户的任何文件。
 
+use berth_i18n::tr;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -98,18 +99,20 @@ pub fn open_script_name() -> &'static str {
 }
 
 fn open_script(berth: &Path) -> String {
-    format!(
-        "#!/bin/sh\n# Berth：程序要开浏览器时交给 Berth（S6d）。\nexec {} open \"$@\"\n",
-        quoted(berth)
+    tr!(
+        "#!/bin/sh\n# Berth：程序要开浏览器时交给 Berth（S6d）。\nexec {v} open \"$@\"\n",
+        v = quoted(berth)
     )
 }
 
 fn shim_script(agent: &str, berth: &Path, shim_dir: &Path) -> String {
     if cfg!(windows) {
-        format!(
-            "@echo off\r\nrem {SHIM_MARKER}\r\nrem Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\r\nset \"BERTH_SHIM_DIR={}\"\r\n{} shim {agent} -- %*\r\nexit /b %errorlevel%\r\n",
-            shim_dir.display(),
-            quoted(berth)
+        tr!(
+            "@echo off\r\nrem {SHIM_MARKER}\r\nrem Berth：在 Berth 的 pane 里给 {agent} 加上 hook（S2a）。逻辑在 `berth shim` 里。\r\nset \"BERTH_SHIM_DIR={shim_dir}\"\r\n{v} shim {agent} -- %*\r\nexit /b %errorlevel%\r\n",
+            SHIM_MARKER = SHIM_MARKER,
+            agent = agent,
+            shim_dir = shim_dir.display(),
+            v = quoted(berth)
         )
     } else {
         let b = quoted(berth);

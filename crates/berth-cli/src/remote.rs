@@ -1,6 +1,7 @@
 //! `berth remote install`（远端自动安装规格）：把同版本的 Linux 远端包经 SSH 装到远端的
 //! `~/.local/share/berth/bin/<版本>/`。连远端时优先用这份（`config::proxy_command`）。
 
+use berth_i18n::tr;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -34,23 +35,25 @@ echo "BERTH-INSTALLED $root/$v""#;
 
 /// 配置里叫 `name` 的远端的 ssh 目标。没有这个远端时 Ok(None)；`command` 配的远端报错（`what`：要做的事）。
 pub fn ssh_target(name: &str, what: &str) -> Result<Option<String>, Fail> {
-    let path = config::default_path().ok_or_else(|| Fail::new("找不到配置文件的位置"))?;
+    let path = config::default_path().ok_or_else(|| Fail::new(tr!("找不到配置文件的位置")))?;
     let (cfg, _) = config::load(&path);
-    let cfg = cfg.ok_or_else(|| Fail::new(format!("读不了配置 {}", path.display())))?;
+    let cfg = cfg.ok_or_else(|| Fail::new(tr!("读不了配置 {path}", path = path.display())))?;
     let Some(remote) = cfg.remotes.into_iter().find(|r| r.name == name) else {
         return Ok(None);
     };
     match remote.via {
         RemoteVia::Ssh(target) => Ok(Some(target)),
-        RemoteVia::Command(_) => Err(Fail::new(format!(
-            "{name} 用的是 command，不知道怎么经它{what}：只支持 ssh 配的远端"
+        RemoteVia::Command(_) => Err(Fail::new(tr!(
+            "{name} 用的是 command，不知道怎么经它{what}：只支持 ssh 配的远端",
+            name = name,
+            what = what
         ))),
     }
 }
 
 fn require_ssh(name: &str, what: &str) -> Result<String, Fail> {
     ssh_target(name, what)?
-        .ok_or_else(|| Fail::new(format!("配置里没有叫 {name} 的远端（[[remote]]）")))
+        .ok_or_else(|| Fail::new(tr!("配置里没有叫 {name} 的远端（[[remote]]）", name = name)))
 }
 
 /// 跑一条 ssh（argv 来自 `config`），stdin、stdout、stderr 由调用方设。
@@ -62,39 +65,51 @@ pub fn ssh(argv: &[String]) -> Command {
 
 /// `berth forward <name> <远端端口>[:<本机端口>]`：前台跑 `ssh -N -L`，Ctrl-C 结束。
 pub fn forward(name: &str, spec: &str) -> Result<(), Fail> {
-    let target = require_ssh(name, "转发端口")?;
+    let target = require_ssh(name, tr!("转发端口"))?;
     let port = |s: &str| {
         s.parse::<u16>()
             .ok()
             .filter(|p| *p != 0)
-            .ok_or_else(|| Fail::new(format!("端口要写成 1–65535 的数：{s}")))
+            .ok_or_else(|| Fail::new(tr!("端口要写成 1–65535 的数：{s}", s = s)))
     };
     let (remote, local) = match spec.split_once(':') {
         Some((r, l)) => (port(r)?, port(l)?),
         None => (port(spec)?, port(spec)?),
     };
-    eprintln!("把 {name} 上的 localhost:{remote} 转到本机 127.0.0.1:{local}（Ctrl-C 结束）");
+    eprintln!(
+        "{}",
+        tr!(
+            "把 {name} 上的 localhost:{remote} 转到本机 127.0.0.1:{local}（Ctrl-C 结束）",
+            name = name,
+            remote = remote,
+            local = local
+        )
+    );
     let status = ssh(&config::forward_argv(&target, remote, local, None))
         .status()
-        .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+        .map_err(|e| Fail::new(tr!("跑不了 ssh：{e}", e = e)))?;
     if status.success() {
         Ok(())
     } else {
-        Err(Fail::new(format!("转发结束了（ssh {status}）")))
+        Err(Fail::new(tr!(
+            "转发结束了（ssh {status}）",
+            status = status
+        )))
     }
 }
 
 pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
-    let target = &require_ssh(name, "传文件")?;
+    let target = &require_ssh(name, tr!("传文件"))?;
 
     let out = ssh(&config::ssh_argv(target, "uname -sm"))
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+        .map_err(|e| Fail::new(tr!("跑不了 ssh：{e}", e = e)))?;
     if !out.status.success() {
-        return Err(Fail::new(format!(
-            "连不上 {name}：{}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        return Err(Fail::new(tr!(
+            "连不上 {name}：{trim}",
+            name = name,
+            trim = String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
     let arch = arch_of(&String::from_utf8_lossy(&out.stdout))?;
@@ -103,8 +118,13 @@ pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
         Some(p) => p,
         None => bundled(arch)?,
     };
-    let file = std::fs::read(&tarball)
-        .map_err(|e| Fail::new(format!("读不了 {}：{e}", tarball.display())))?;
+    let file = std::fs::read(&tarball).map_err(|e| {
+        Fail::new(tr!(
+            "读不了 {tarball}：{e}",
+            tarball = tarball.display(),
+            e = e
+        ))
+    })?;
 
     let script = INSTALL
         .replace("LOCAL_BIN", REMOTE_BIN_DIR)
@@ -117,7 +137,7 @@ pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .spawn()
-    .map_err(|e| Fail::new(format!("跑不了 ssh：{e}")))?;
+    .map_err(|e| Fail::new(tr!("跑不了 ssh：{e}", e = e)))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     // 另起线程写：远端先报错退出时不卡在写上。
     let writer = std::thread::spawn(move || {
@@ -125,12 +145,13 @@ pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
     });
     let out = child
         .wait_with_output()
-        .map_err(|e| Fail::new(format!("ssh：{e}")))?;
+        .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?;
     let _ = writer.join();
     if !out.status.success() {
-        return Err(Fail::new(format!(
-            "装到 {name} 失败：{}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        return Err(Fail::new(tr!(
+            "装到 {name} 失败：{trim}",
+            name = name,
+            trim = String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
     // 远端 shell 的启动文件可能先往输出里写了别的：只认脚本最后打的那行。
@@ -140,7 +161,7 @@ pub fn install(name: &str, from: Option<PathBuf>) -> Result<(), Fail> {
         .rev()
         .find_map(|l| l.strip_prefix("BERTH-INSTALLED "))
         .unwrap_or("");
-    println!("已装到 {name}:{at}");
+    println!("{}", tr!("已装到 {name}:{at}", name = name, at = at));
     Ok(())
 }
 
@@ -155,9 +176,9 @@ fn arch_of(uname: &str) -> Result<&'static str, Fail> {
     match last.split_whitespace().collect::<Vec<_>>()[..] {
         ["Linux", "x86_64"] => Ok("x86_64"),
         ["Linux", "aarch64" | "arm64"] => Ok("aarch64"),
-        _ => Err(Fail::new(format!(
-            "只支持 Linux（x86_64、aarch64）远端，这台是 {}",
-            uname.trim()
+        _ => Err(Fail::new(tr!(
+            "只支持 Linux（x86_64、aarch64）远端，这台是 {trim}",
+            trim = uname.trim()
         ))),
     }
 }
@@ -168,14 +189,15 @@ fn bundled(arch: &str) -> Result<PathBuf, Fail> {
     // 解开符号链接：README 让用户把 app 里的 berth 链到 ~/.local/bin。
     let exe = std::env::current_exe()
         .and_then(|e| e.canonicalize())
-        .map_err(|e| Fail::new(format!("找不到自己：{e}")))?;
+        .map_err(|e| Fail::new(tr!("找不到自己：{e}", e = e)))?;
     let dir = exe.parent().unwrap_or(Path::new("."));
     let path = dir.join("../Resources/remote").join(&name);
     if path.is_file() {
         return Ok(path);
     }
-    Err(Fail::new(format!(
-        "这个 Berth 没带 {name}（开发构建）：用 --from 指定远端包"
+    Err(Fail::new(tr!(
+        "这个 Berth 没带 {name}（开发构建）：用 --from 指定远端包",
+        name = name
     )))
 }
 

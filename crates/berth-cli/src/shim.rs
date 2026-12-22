@@ -1,6 +1,7 @@
 //! `berth shim <agent> -- <args>`：Berth 的 pane 里 `claude` / `codex` 的包装脚本调用它（S2 规格 5.2）。
 //! 找到真正的命令、决定是否注入 hook、合并用户的 `--settings`，然后执行它。
 
+use berth_i18n::tr;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -273,7 +274,13 @@ pub fn run(agent: &str, args: Vec<OsString>) -> i32 {
     let env = Env::from_process();
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Some(real) = find_real(agent, &path, env.shim_dir.as_deref()) else {
-        eprintln!("berth: 找不到 {agent}（PATH 里除了 Berth 的包装脚本没有它）");
+        eprintln!(
+            "{}",
+            tr!(
+                "berth: 找不到 {agent}（PATH 里除了 Berth 的包装脚本没有它）",
+                agent = agent
+            )
+        );
         return 127;
     };
     let mut cmd = std::process::Command::new(&real);
@@ -286,7 +293,7 @@ pub fn run(agent: &str, args: Vec<OsString>) -> i32 {
                 && let Ok(bytes) = serde_json::to_vec_pretty(&value)
                 && std::fs::write(&file, bytes).is_err()
             {
-                eprintln!("berth: 写不了 {}", file.display());
+                eprintln!("{}", tr!("berth: 写不了 {file}", file = file.display()));
             }
             cmd.args(&args).env("BERTH_AGENT_HOOKED", "1");
         }

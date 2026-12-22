@@ -1,6 +1,7 @@
 //! 鼠标底下的链接（S5a 规格 6.7）：程序给的（OSC 8），或者屏幕上写着的 `http(s)://`。
 //! 地址是 pane 里的程序给的，不可信：打开之前先过 `judge`。
 
+use berth_i18n::tr;
 use std::ops::Range;
 
 use term_core::{CellWidth, RenderCell};
@@ -188,10 +189,10 @@ pub enum Verdict {
 
 pub fn judge(uri: &str) -> Verdict {
     if uri.len() > MAX_URI || uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Verdict::Refuse("地址里有空白或控制字符");
+        return Verdict::Refuse(tr!("地址里有空白或控制字符"));
     }
     let Some((scheme, rest)) = uri.split_once(':') else {
-        return Verdict::Refuse("不是一个完整的地址");
+        return Verdict::Refuse(tr!("不是一个完整的地址"));
     };
     // 协议名至少两个字母：一个字母的是 Windows 的盘符，交给系统打开就成了运行那个文件。
     let named = scheme.len() > 1
@@ -200,54 +201,54 @@ pub fn judge(uri: &str) -> Verdict {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
     if !named {
-        return Verdict::Refuse("不认识的地址");
+        return Verdict::Refuse(tr!("不认识的地址"));
     }
     match scheme.to_ascii_lowercase().as_str() {
         "http" | "https" => {
             let Some(rest) = rest.strip_prefix("//") else {
-                return Verdict::Refuse("不是一个完整的地址");
+                return Verdict::Refuse(tr!("不是一个完整的地址"));
             };
             // 反斜杠：有的解析器当作斜杠，有的不当，主机名因此会不一样。
             if rest.contains('\\') {
-                return Verdict::Refuse("地址里有反斜杠");
+                return Verdict::Refuse(tr!("地址里有反斜杠"));
             }
             let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
             if authority.is_empty() {
-                Verdict::Refuse("没有主机名")
+                Verdict::Refuse(tr!("没有主机名"))
             } else if authority.contains('@') {
-                Verdict::Confirm("地址里带着用户名，真正的主机名在 @ 后面")
+                Verdict::Confirm(tr!("地址里带着用户名，真正的主机名在 @ 后面"))
             } else if plain_host(authority) {
                 Verdict::Open
             } else {
-                Verdict::Confirm("主机名不寻常，可能是仿冒的网站")
+                Verdict::Confirm(tr!("主机名不寻常，可能是仿冒的网站"))
             }
         }
         "file" => {
             let path = rest.strip_prefix("//").unwrap_or(rest);
             let Some(slash) = path.find('/') else {
-                return Verdict::Refuse("不是一个完整的地址");
+                return Verdict::Refuse(tr!("不是一个完整的地址"));
             };
             let (host, path) = path.split_at(slash);
             // 再一个斜杠开头的是网络共享：连一下就把登录凭据交出去了。
             if path.starts_with("//") {
-                return Verdict::Refuse("文件在别的机器上");
+                return Verdict::Refuse(tr!("文件在别的机器上"));
             }
             if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
-                return Verdict::Refuse("文件在别的机器上");
+                return Verdict::Refuse(tr!("文件在别的机器上"));
             }
             match decode(path) {
                 Some(path) if !path.contains('\\') && !path.starts_with("//") => {
                     Verdict::Reveal(path)
                 }
-                _ => Verdict::Refuse("文件路径不对"),
+                _ => Verdict::Refuse(tr!("文件路径不对")),
             }
         }
         // 会直接运行程序、连到别的机器（把登录凭据交出去）、或者出过这类漏洞的：确认也不给。
         "shell" | "smb" | "cifs" | "nfs" | "afp" | "search" | "search-ms" | "ms-search"
         | "ms-msdt" | "ms-officecmd" | "javascript" | "vbscript" | "data" | "jar" => {
-            Verdict::Refuse("不打开这种地址")
+            Verdict::Refuse(tr!("不打开这种地址"))
         }
-        _ => Verdict::Confirm("这个地址会交给别的程序打开"),
+        _ => Verdict::Confirm(tr!("这个地址会交给别的程序打开")),
     }
 }
 

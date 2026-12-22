@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+berth-i18n = { path = "../berth-i18n" }
 berth-render = { path = "../berth-render" }
 thiserror.workspace = true
 log.workspace = true

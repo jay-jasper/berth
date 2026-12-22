@@ -1,5 +1,6 @@
 //! Compose 框（S5d 计划 2）：给 agent 写长提示。草稿与发过的按 pane 记着，只在内存里；文字由 daemon 检查过才写进 pane。
 
+use berth_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 
 /// 每个 pane 记多少条发过的。
@@ -123,7 +124,7 @@ impl Draft {
             match &a.upload {
                 Upload::Done(with) => text = text.replace(&a.token, with),
                 Upload::Running => return Err(STILL_RUNNING),
-                Upload::Failed => return Err("有图片没附上：先去掉它"),
+                Upload::Failed => return Err(tr!("有图片没附上：先去掉它")),
             }
         }
         Ok(text)
@@ -349,7 +350,7 @@ impl Compose {
                     }
                 };
                 d.sending = Some((d.text.clone(), text.clone()));
-                d.status = ("正在发送…".into(), false);
+                d.status = (tr!("正在发送…").into(), false);
                 out.push(Output::Send { pane, text });
                 out.push(Output::Redraw);
             }
@@ -359,7 +360,7 @@ impl Compose {
                 d.attached
                     .extend(files.into_iter().map(|(token, name)| Attachment {
                         token,
-                        label: format!("{name}（正在传）"),
+                        label: tr!("{name}（正在传）", name = name),
                         upload: Upload::Running,
                     }));
                 if let Some(why) = refused {
@@ -380,7 +381,7 @@ impl Compose {
                 };
                 (a.label, a.upload) = match result {
                     Ok((with, label)) => (label, Upload::Done(with)),
-                    Err(why) => (format!("没附上：{why}"), Upload::Failed),
+                    Err(why) => (tr!("没附上：{why}", why = why), Upload::Failed),
                 };
                 out.push(Output::Redraw);
             }

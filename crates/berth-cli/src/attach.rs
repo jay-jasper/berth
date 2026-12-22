@@ -1,6 +1,7 @@
 //! `berth attach`：在用户的终端里使用 daemon 管理的 pane（S1 规格 5.5、5.6）。
 
 #[cfg(unix)]
+use berth_i18n::tr;
 use std::io::Read;
 use std::io::Write;
 use std::sync::mpsc::{TryRecvError, channel};
@@ -146,7 +147,7 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
     let client = connect(paths)?;
     let (cols, rows) = tty::size().unwrap_or((80, 24));
     let mut session = client.attach(pane, cols, rows, force)?;
-    let raw = RawMode::enter().map_err(|e| Fail::new(format!("终端：{e}")))?;
+    let raw = RawMode::enter().map_err(|e| Fail::new(tr!("终端：{e}", e = e)))?;
     let writer = session.writer();
 
     // 输入线程：转发按键；识别「1 秒内连按两次脱离键」。挂起的是那次按键的原样字节。
@@ -273,11 +274,11 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
     drop(stdout);
     drop(raw);
     let (msg, code) = match end {
-        End::Detached => (format!("已脱离 {pane}"), 0),
-        End::PaneExited => (format!("pane {pane} 已退出"), 0),
-        End::TakenOver => ("被另一个 attach 接管".to_string(), 0),
-        End::DaemonGone => ("daemon 连接已断开，pane 仍在运行".to_string(), 1),
-        End::Signal => (format!("收到终止信号，已脱离 {pane}"), 1),
+        End::Detached => (tr!("已脱离 {pane}", pane = pane), 0),
+        End::PaneExited => (tr!("pane {pane} 已退出", pane = pane), 0),
+        End::TakenOver => (tr!("被另一个 attach 接管").to_string(), 0),
+        End::DaemonGone => (tr!("daemon 连接已断开，pane 仍在运行").to_string(), 1),
+        End::Signal => (tr!("收到终止信号，已脱离 {pane}", pane = pane), 1),
     };
     eprintln!("\n[{msg}]");
     Ok(code)

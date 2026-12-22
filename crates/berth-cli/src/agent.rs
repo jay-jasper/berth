@@ -1,5 +1,6 @@
 //! `berth agent explain`（S5d 计划 3）：状态环为什么是现在这样。
 
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::paths::Paths;
@@ -13,13 +14,13 @@ use crate::commands::{Fail, connect};
 pub fn run(action: AgentCmd, paths: &Paths) -> Result<(), Fail> {
     let AgentCmd::Explain { pane, json } = action;
     let Some(pane) = crate::diff::pane_or_env(pane) else {
-        return Err(Fail::usage(
-            "要写明是哪个 pane（或在 Berth 的 pane 里运行）",
-        ));
+        return Err(Fail::usage(tr!(
+            "要写明是哪个 pane（或在 Berth 的 pane 里运行）"
+        )));
     };
     let req = request::Req::Explain(ExplainRequest { pane });
     let response::Resp::Explain(e) = connect(paths)?.request(req, Duration::from_secs(10))? else {
-        return Err(Fail::new("意外的响应"));
+        return Err(Fail::new(tr!("意外的响应")));
     };
     if json {
         println!("{}", to_json(&e));
@@ -75,19 +76,23 @@ fn to_json(e: &ExplainReply) -> serde_json::Value {
 
 fn secs(ms: u64) -> String {
     match ms / 1000 {
-        s if s < 120 => format!("{s} 秒"),
-        s if s < 7200 => format!("{} 分钟", s / 60),
-        s => format!("{} 小时", s / 3600),
+        s if s < 120 => tr!("{s} 秒", s = s),
+        s if s < 7200 => tr!("{v} 分钟", v = s / 60),
+        s => tr!("{v} 小时", v = s / 3600),
     }
 }
 
 fn to_text(e: &ExplainReply) -> String {
-    let kind = kind(e).map_or(String::new(), |k| format!("（{k}）"));
-    let mut out = format!("状态：{}{kind}", state(e));
+    let kind = kind(e).map_or(String::new(), |k| tr!("（{k}）", k = k));
+    let mut out = tr!("状态：{v}{kind}", v = state(e), kind = kind);
     if !e.rule.is_empty() {
-        out += &format!("，来自 {}，{}前定的", source(e), secs(e.decided_ms_ago));
+        out += &tr!(
+            "，来自 {v}，{v2}前定的",
+            v = source(e),
+            v2 = secs(e.decided_ms_ago)
+        );
     }
-    out += &format!("\n为什么：{}\n最后的信号：\n", e.why);
+    out += &tr!("\n为什么：{why}\n最后的信号：\n", why = e.why);
     for name in ["hook", "osc7501", "osc9"] {
         match e.heard.iter().find(|h| h.source == name) {
             Some(h) => out += &format!("  {name:<8} {}（{}前）\n", h.what, secs(h.ms_ago)),
@@ -95,21 +100,29 @@ fn to_text(e: &ExplainReply) -> String {
         }
     }
     if e.waiting > 0 {
-        out += &format!("等用户回答的工具调用：{}\n", e.waiting);
+        out += &tr!("等用户回答的工具调用：{waiting}\n", waiting = e.waiting);
     }
     if let Some(ms) = e.recheck_ms {
-        out += &format!("{}后会再看一次\n", secs(ms));
+        out += &tr!("{v}后会再看一次\n", v = secs(ms));
     }
     let front = if e.foreground.is_empty() {
-        "不知道"
+        tr!("不知道")
     } else {
         &e.foreground
     };
-    let paste = if e.bracketed_paste { "开" } else { "关" };
-    out += &format!("前台进程：{front}；括号粘贴：{paste}\n");
+    let paste = if e.bracketed_paste {
+        tr!("开")
+    } else {
+        tr!("关")
+    };
+    out += &tr!(
+        "前台进程：{front}；括号粘贴：{paste}\n",
+        front = front,
+        paste = paste
+    );
     match e.refusal.as_str() {
-        "" => out += "能不能往里发文字：能\n",
-        why => out += &format!("能不能往里发文字：不能，{why}\n"),
+        "" => out += tr!("能不能往里发文字：能\n"),
+        why => out += &tr!("能不能往里发文字：不能，{why}\n", why = why),
     }
     out
 }

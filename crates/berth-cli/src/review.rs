@@ -1,5 +1,6 @@
 //! `berth review`：批注、回传、按块回滚（S3b 规格 5.7）。
 
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::paths::Paths;
@@ -30,7 +31,7 @@ fn pane_or_env(pane: Option<String>) -> Option<String> {
 fn here() -> Result<String, Fail> {
     std::env::current_dir()
         .map(|d| d.display().to_string())
-        .map_err(|e| Fail::new(format!("当前目录：{e}")))
+        .map_err(|e| Fail::new(tr!("当前目录：{e}", e = e)))
 }
 
 fn absolute(dir: &str) -> Result<String, Fail> {
@@ -57,7 +58,7 @@ fn base_of(b: &BaseArgs, has_pane: bool) -> Result<DiffRequest, Fail> {
         (None, false, Some(r)) => diff_request::Base::Reference(r.clone()),
         (None, false, None) if has_pane => diff_request::Base::LatestTurn(true),
         (None, false, None) => diff_request::Base::Uncommitted(true),
-        _ => return Err(Fail::usage("--turn、--uncommitted、--base 只能给一个")),
+        _ => return Err(Fail::usage(tr!("--turn、--uncommitted、--base 只能给一个"))),
     };
     Ok(DiffRequest {
         base: Some(base),
@@ -75,9 +76,9 @@ fn state_name(state: i32) -> &'static str {
 
 fn state_text(state: i32) -> &'static str {
     match AnnotationState::try_from(state).unwrap_or(AnnotationState::Draft) {
-        AnnotationState::Draft => "草稿",
-        AnnotationState::Sent => "已发送",
-        AnnotationState::Resolved => "已解决",
+        AnnotationState::Draft => tr!("草稿"),
+        AnnotationState::Sent => tr!("已发送"),
+        AnnotationState::Resolved => tr!("已解决"),
     }
 }
 
@@ -138,13 +139,13 @@ fn call(paths: &Paths, pane: String, dir: String, op: Op) -> Result<ReviewReply,
         TIMEOUT,
     )? {
         response::Resp::Review(r) => Ok(r),
-        _ => Err(Fail::new("意外的响应")),
+        _ => Err(Fail::new(tr!("意外的响应"))),
     }
 }
 
 /// `--lines 3-7`
 fn parse_range(s: &str) -> Result<(u32, u32), Fail> {
-    let bad = || Fail::usage(format!("--lines 要写成 起-止：{s}"));
+    let bad = || Fail::usage(tr!("--lines 要写成 起-止：{s}", s = s));
     let (a, b) = s.split_once('-').ok_or_else(bad)?;
     let (a, b): (u32, u32) = (
         a.trim().parse().map_err(|_| bad())?,
@@ -178,7 +179,9 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
                 }
                 (None, None, true) => review_scope::Kind::File(true),
                 _ => {
-                    return Err(Fail::usage("--line、--lines、--whole-file 要且只能给一个"));
+                    return Err(Fail::usage(tr!(
+                        "--line、--lines、--whole-file 要且只能给一个"
+                    )));
                 }
             };
             let (pane, dir) = target(pane, dir)?;
@@ -214,7 +217,9 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
         } => {
             let (pane, dir) = target(pane, dir)?;
             if pane.is_empty() {
-                return Err(Fail::usage("要指定 --pane（或者在 Berth 的 pane 里运行）"));
+                return Err(Fail::usage(tr!(
+                    "要指定 --pane（或者在 Berth 的 pane 里运行）"
+                )));
             }
             let path = absolute(&file)?;
             let req = request::Req::Blame(term_proto::msg::BlameRequest {
@@ -226,7 +231,7 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
             });
             let lines = match connect(paths)?.request(req, TIMEOUT)? {
                 response::Resp::Blame(r) => r.lines,
-                _ => return Err(Fail::new("意外的响应")),
+                _ => return Err(Fail::new(tr!("意外的响应"))),
             };
             if json {
                 println!("{}", serde_json::json!({ "lines": lines }));
@@ -264,7 +269,7 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
                     );
                 }
                 if r.pending_send {
-                    println!("（有一批在排队，等 agent 空闲后发送）");
+                    println!("{}", tr!("（有一批在排队，等 agent 空闲后发送）"));
                 }
             }
         }
@@ -306,7 +311,9 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
             pane,
         } => {
             let Some(pane) = pane_or_env(pane) else {
-                return Err(Fail::usage("要指定 --pane（或在 Berth 的 pane 里运行）"));
+                return Err(Fail::usage(tr!(
+                    "要指定 --pane（或在 Berth 的 pane 里运行）"
+                )));
             };
             let op = if cancel {
                 Op::CancelSend(ReviewCancelSend {})
@@ -326,7 +333,7 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
             base,
         } => {
             if hunk == 0 {
-                return Err(Fail::usage("--hunk 从 1 开始"));
+                return Err(Fail::usage(tr!("--hunk 从 1 开始")));
             }
             let (pane, dir) = target(pane, dir)?;
             let req = base_of(

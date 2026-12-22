@@ -1,5 +1,6 @@
 //! `berth task`：编排协议（P4 K）。开一件活、交给一个 pane、交回执、等、列出。
 
+use berth_i18n::tr;
 use std::time::{Duration, Instant};
 
 use berth_client::paths::Paths;
@@ -17,7 +18,7 @@ fn ask(paths: &Paths, op: Op) -> Result<term_proto::msg::TaskReply, Fail> {
     let req = request::Req::Task(TaskRequest { op: Some(op) });
     match connect(paths)?.request(req, TIMEOUT)? {
         response::Resp::Task(r) => Ok(r),
-        _ => Err(Fail::new("意外的响应")),
+        _ => Err(Fail::new(tr!("意外的响应"))),
     }
 }
 
@@ -71,9 +72,9 @@ fn line(t: &TaskInfo) -> String {
         .map(|d| {
             let mut s = format!("{}@{} {}", d.id, d.pane, state_word(state(d)));
             if let Some(r) = d.result.lines().next().filter(|r| !r.is_empty()) {
-                s.push_str(&format!("：{r}"));
+                s.push_str(&tr!("：{r}", r = r));
             } else if !d.note.is_empty() {
-                s.push_str(&format!("（{}）", d.note));
+                s.push_str(&tr!("（{note}）", note = d.note));
             }
             s
         })
@@ -103,7 +104,7 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                     .map_err(|e| Fail::new(format!("{}: {e}", f.display())))?,
                 (None, None) => String::new(),
                 (Some(_), Some(_)) => {
-                    return Err(Fail::usage("--result 与 --result-file 只能给一个"));
+                    return Err(Fail::usage(tr!("--result 与 --result-file 只能给一个")));
                 }
             };
             ask(paths, Op::Done(TaskDone { dispatch, result }))?;
@@ -132,7 +133,7 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
             json: as_json,
         } => {
             if tasks.is_empty() {
-                return Err(Fail::usage("要给 task 编号"));
+                return Err(Fail::usage(tr!("要给 task 编号")));
             }
             let deadline = timeout.map(|s| Instant::now() + Duration::from_secs(s));
             // shortcut: 每 300 毫秒问一次；daemon 那边没有挂起的等待请求。要等的人多了再改成推送。
@@ -148,13 +149,13 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                     .iter()
                     .find(|id| !r.tasks.iter().any(|t| t.id == **id))
                 {
-                    return Err(Fail::new(format!("没有 task {missing}")));
+                    return Err(Fail::new(tr!("没有 task {missing}", missing = missing)));
                 }
                 // 还没派出去的活不会自己有结果：别一直等。
                 if let Some(t) = r.tasks.iter().find(|t| t.dispatches.is_empty()) {
-                    return Err(Fail::usage(format!(
-                        "task {} 还没派出去（先 berth task send）",
-                        t.id
+                    return Err(Fail::usage(tr!(
+                        "task {id} 还没派出去（先 berth task send）",
+                        id = t.id
                     )));
                 }
                 let done: Vec<&TaskInfo> = r.tasks.iter().filter(|t| finished(t)).collect();
@@ -177,7 +178,7 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                     // 和 `pane wait` 的超时同一个退出码（docs/10 第 4 节）。
                     return Err(Fail {
                         code: 6,
-                        msg: "等到时限了，还没做完".into(),
+                        msg: tr!("等到时限了，还没做完").into(),
                     });
                 }
                 std::thread::sleep(Duration::from_millis(300));

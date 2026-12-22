@@ -10,5 +10,6 @@ description = "Berth 窗口的界面状态模型与屏幕镜像（S1b）：不�
 workspace = true
 
 [dependencies]
+berth-i18n = { path = "../berth-i18n" }
 term-core = { path = "../term-core" }
 term-proto = { path = "../term-proto" }

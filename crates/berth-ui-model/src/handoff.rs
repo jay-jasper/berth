@@ -1,5 +1,6 @@
 //! 把一条命令交给 agent（S6a）：拼成给 agent 看的一段话，去掉像密钥的东西。纯函数。
 
+use berth_i18n::tr;
 /// 最多带多少行、多少字节的输出（失败的原因多半在最后）。
 pub const MAX_LINES: u64 = 200;
 pub const MAX_BYTES: usize = 16 * 1024;
@@ -248,32 +249,49 @@ pub struct Ran<'a> {
 /// 给 agent 看的一段话，与隐去了几处。
 pub fn message(r: &Ran) -> (String, usize) {
     let command = match r.command.trim() {
-        "" => "一条命令".to_string(),
+        "" => tr!("一条命令").to_string(),
         c => format!("`{c}`"),
     };
     let dir = match r.dir {
         "" => String::new(),
-        d => format!("在 {d} "),
+        d => tr!("在 {d} ", d = d),
     };
     let how = match (r.running, r.exit) {
-        (true, _) => "，还在跑".to_string(),
-        (false, Some(code)) => format!("，退出码 {code}"),
+        (true, _) => tr!("，还在跑").to_string(),
+        (false, Some(code)) => tr!("，退出码 {code}", code = code),
         (false, None) => String::new(),
     };
     let text = match r.output.map(|o| o.trim_end_matches('\n')) {
-        None => format!("我{dir}跑了 {command}{how}，没有记下它的输出。\n"),
-        Some("") => format!("我{dir}跑了 {command}{how}，没有输出。\n"),
+        None => tr!(
+            "我{dir}跑了 {command}{how}，没有记下它的输出。\n",
+            dir = dir,
+            command = command,
+            how = how
+        ),
+        Some("") => tr!(
+            "我{dir}跑了 {command}{how}，没有输出。\n",
+            dir = dir,
+            command = command,
+            how = how
+        ),
         Some(out) => {
             let lines = out.split('\n').count();
             let skipped = match r.skipped {
                 0 => String::new(),
-                n => format!("（前面还有 {n} 行没带上）"),
+                n => tr!("（前面还有 {n} 行没带上）", n = n),
             };
             // 输出里有 ``` 时围栏要更长。
             let longest = out.split(|c| c != '`').map(str::len).max().unwrap_or(0);
             let fence = "`".repeat(longest.max(2) + 1);
-            format!(
-                "我{dir}跑了 {command}{how}。输出的最后 {lines} 行{skipped}：\n{fence}\n{out}\n{fence}\n"
+            tr!(
+                "我{dir}跑了 {command}{how}。输出的最后 {lines} 行{skipped}：\n{fence}\n{out}\n{fence}\n",
+                dir = dir,
+                command = command,
+                how = how,
+                lines = lines,
+                skipped = skipped,
+                fence = fence,
+                out = out
             )
         }
     };

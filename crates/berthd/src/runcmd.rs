@@ -1,6 +1,7 @@
 //! 参数化快捷命令（规格 E）：列出当前仓库 `berth.toml` 里的与用户 `config.toml` 里的，在新的 pane 里跑一条。
 //! 仓库的命令来自提交者：第一次运行、以及改过之后，要用户看过全文批准（和 worktree 命令同一份批准记录）。
 
+use berth_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use berth_client::commands::Command;
@@ -62,7 +63,7 @@ impl Daemon {
         let dir = match target {
             Ok((_, dir)) if dir.is_absolute() => dir,
             Ok(_) => {
-                let e = (Reason::Invalid, "要给绝对路径".into());
+                let e = (Reason::Invalid, tr!("要给绝对路径").into());
                 return self.commands_reply(conn, req_id, Err(e));
             }
             Err(e) => return self.commands_reply(conn, req_id, Err(e)),
@@ -74,13 +75,13 @@ impl Daemon {
             let found = with_git(engine, |g| scan(g, &dir));
             let in_repo = || dir.ancestors().any(|d| d.join(".git").exists());
             let problem = match &found {
-                Err((_, why)) if in_repo() => format!("仓库的命令读不了：{why}"),
+                Err((_, why)) if in_repo() => tr!("仓库的命令读不了：{why}", why = why),
                 _ => String::new(),
             };
             Box::new(move |d: &mut Daemon| {
                 let reply = match here {
                     true => d.commands(conn, &r, dir, found.ok(), problem),
-                    false => Err((Reason::NotFound, "这个目录不在了".into())),
+                    false => Err((Reason::NotFound, tr!("这个目录不在了").into())),
                 };
                 d.commands_reply(conn, req_id, reply);
             })
@@ -106,7 +107,7 @@ impl Daemon {
             let mine = self.config_warnings.iter();
             let mut warnings: Vec<String> = mine
                 .filter(|w| w.starts_with("commands "))
-                .map(|w| format!("config.toml：{w}"))
+                .map(|w| tr!("config.toml：{w}", w = w))
                 .collect();
             warnings.extend(repo.iter().flat_map(|s| s.conf.warnings.clone()));
             warnings.extend(Some(problem).filter(|p| !p.is_empty()));
@@ -126,9 +127,9 @@ impl Daemon {
             (Some(c), ..) => (c, None),
             (None, Some(c), Some(s)) => (c, Some(s)),
             _ => {
-                let mut why = format!("没有命令「{}」", run.name);
+                let mut why = tr!("没有命令「{name}」", name = run.name);
                 if !problem.is_empty() {
-                    why += &format!("（{problem}）");
+                    why += &tr!("（{problem}）", problem = problem);
                 }
                 return Err((Reason::NotFound, why));
             }
@@ -157,7 +158,7 @@ impl Daemon {
                 self.may_approve(conn)?;
                 self.approvals()
                     .approve(&s.id, &[ask])
-                    .map_err(|e| (Reason::Internal, format!("批准记录写不了：{e}")))?;
+                    .map_err(|e| (Reason::Internal, tr!("批准记录写不了：{e}", e = e)))?;
             }
             // 仓库的命令在 worktree 的根目录跑。
             if let Some((id, path)) = worktree_of(s, &dir) {
@@ -170,7 +171,7 @@ impl Daemon {
         np.argv = argv(&c, values)?;
         let pane = self
             .new_pane(0, 0, np)
-            .ok_or((Reason::SpawnFailed, "pane 起不来".into()))?;
+            .ok_or((Reason::SpawnFailed, tr!("pane 起不来").into()))?;
         Ok(CommandsReply {
             pane,
             ..Default::default()
@@ -204,7 +205,7 @@ fn argv(c: &Command, _values: Vec<String>) -> Result<Vec<String>, Fail> {
         true => Ok(vec!["cmd".into(), "/C".into(), c.run.clone()]),
         false => Err((
             Reason::Unsupported,
-            "带参数的命令在 Windows 上还不支持".into(),
+            tr!("带参数的命令在 Windows 上还不支持").into(),
         )),
     }
 }

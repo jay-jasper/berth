@@ -1,6 +1,7 @@
 //! Claude agent teams 的 tmux shim（规格 2026-12-21）：`berth claude-teams` 启动 Claude，
 //! PATH 上的假 `tmux` 调 `berth tmux …`，把 teammate 用到的那部分 tmux 命令翻成 Berth 的 pane 操作。
 
+use berth_i18n::tr;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,35 +20,35 @@ pub fn claude_teams(args: Vec<OsString>, paths: &Paths) -> Result<(), Fail> {
     let leader = std::env::var("BERTH_PANE_ID")
         .ok()
         .filter(|id| tmux_pane(id).is_some())
-        .ok_or_else(|| Fail::new("berth claude-teams 只能在 Berth 的 pane 里运行"))?;
+        .ok_or_else(|| Fail::new(tr!("berth claude-teams 只能在 Berth 的 pane 里运行")))?;
     if cfg!(windows) {
-        return Err(Fail::new(
-            "Windows 上不支持：Claude 的 tmux 模式本身不支持 Windows",
-        ));
+        return Err(Fail::new(tr!(
+            "Windows 上不支持：Claude 的 tmux 模式本身不支持 Windows"
+        )));
     }
-    let io = |what: &str, e: std::io::Error| Fail::new(format!("{what}：{e}"));
+    let io = |what: &str, e: std::io::Error| Fail::new(tr!("{what}：{e}", what = what, e = e));
     // 假 tmux：每次覆盖，berth 换了位置也跟得上。
     let bin = paths.data_dir.join(TMUX_SHIM);
-    std::fs::create_dir_all(&bin).map_err(|e| io("建 tmux shim 目录", e))?;
+    std::fs::create_dir_all(&bin).map_err(|e| io(tr!("建 tmux shim 目录"), e))?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
-        .map_err(|e| io("找 berth 自己", e))?;
-    let script = format!(
-        "#!/bin/sh\n# berth 的 tmux shim（berth claude-teams）\nexec {} tmux \"$@\"\n",
-        sh_quote(&exe.to_string_lossy())
+        .map_err(|e| io(tr!("找 berth 自己"), e))?;
+    let script = tr!(
+        "#!/bin/sh\n# berth 的 tmux shim（berth claude-teams）\nexec {v} tmux \"$@\"\n",
+        v = sh_quote(&exe.to_string_lossy())
     );
-    write_executable(&bin.join("tmux"), &script).map_err(|e| io("写 tmux shim", e))?;
+    write_executable(&bin.join("tmux"), &script).map_err(|e| io(tr!("写 tmux shim"), e))?;
     // 这个 leader 的「window」：开出来的 pane 一行一个。
     let state_dir = paths.run_dir.join(TMUX_SHIM);
-    std::fs::create_dir_all(&state_dir).map_err(|e| io("建状态目录", e))?;
+    std::fs::create_dir_all(&state_dir).map_err(|e| io(tr!("建状态目录"), e))?;
     let state = state_dir.join(&leader);
-    std::fs::write(&state, "").map_err(|e| io("写状态文件", e))?;
+    std::fs::write(&state, "").map_err(|e| io(tr!("写状态文件"), e))?;
 
     let mut path = vec![bin];
     path.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
-    let path = std::env::join_paths(path).map_err(|e| Fail::new(format!("PATH：{e}")))?;
+    let path = std::env::join_paths(path).map_err(|e| Fail::new(tr!("PATH：{e}", e = e)))?;
     let mut cmd = std::process::Command::new("claude");
     cmd.args(args)
         .env("PATH", path)
@@ -61,7 +62,7 @@ pub fn claude_teams(args: Vec<OsString>, paths: &Paths) -> Result<(), Fail> {
     {
         use std::os::unix::process::CommandExt;
         let e = cmd.exec();
-        Err(Fail::new(format!("启动 claude：{e}")))
+        Err(Fail::new(tr!("启动 claude：{e}", e = e)))
     }
     #[cfg(not(unix))]
     {
@@ -165,7 +166,7 @@ impl Opts {
                         i += 1;
                         args.get(i)
                             .cloned()
-                            .ok_or_else(|| Fail::usage(format!("-{c} 需要一个值")))?
+                            .ok_or_else(|| Fail::usage(tr!("-{c} 需要一个值", c = c)))?
                     };
                     flags.push((c, Some(value)));
                     break;
@@ -224,7 +225,7 @@ impl Ctx {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .filter(|_| marked)
-            .ok_or_else(|| Fail::new("不在 berth claude-teams 里：TMUX 不是 Berth 设的"))?;
+            .ok_or_else(|| Fail::new(tr!("不在 berth claude-teams 里：TMUX 不是 Berth 设的")))?;
         let me = std::env::var("TMUX_PANE")
             .ok()
             .and_then(|t| from_tmux_pane(&t))
@@ -254,9 +255,9 @@ impl Ctx {
             .create(true)
             .append(true)
             .open(&self.state)
-            .map_err(|e| Fail::new(format!("状态文件：{e}")))?;
+            .map_err(|e| Fail::new(tr!("状态文件：{e}", e = e)))?;
         f.write_all(format!("{id}\n").as_bytes())
-            .map_err(|e| Fail::new(format!("状态文件：{e}")))
+            .map_err(|e| Fail::new(tr!("状态文件：{e}", e = e)))
     }
 
     /// `-t` 的目标：`%n`、`会话:@1.%n`、`会话:窗口.序号`、只写会话或窗口（= leader）、不写（= 自己）。
@@ -439,7 +440,7 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
         return Ok(());
     }
     let Some((name, args)) = global.rest.split_first() else {
-        return Err(Fail::new("berth 的 tmux shim 不支持没有命令的调用"));
+        return Err(Fail::new(tr!("berth 的 tmux shim 不支持没有命令的调用")));
     };
     let ctx = Ctx::from_env()?;
     match name.as_str() {
@@ -528,7 +529,7 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
         "kill-pane" | "killp" => {
             let o = Opts::parse(args, "t")?;
             if o.has('a') {
-                return Err(Fail::new("berth 的 tmux shim 不支持 kill-pane -a"));
+                return Err(Fail::new(tr!("berth 的 tmux shim 不支持 kill-pane -a")));
             }
             let mut c = connect(paths)?;
             let id = ctx.target(o.value('t'), &c.snapshot().panes.clone())?;
@@ -609,7 +610,10 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
         "set-option" | "set" | "set-window-option" | "setw" | "select-layout" | "selectl"
         | "resize-pane" | "resizep" | "set-hook" | "rename-window" | "renamew"
         | "select-window" | "selectw" | "refresh-client" | "refresh" => Ok(()),
-        other => Err(Fail::new(format!("berth 的 tmux shim 不支持 {other}"))),
+        other => Err(Fail::new(tr!(
+            "berth 的 tmux shim 不支持 {other}",
+            other = other
+        ))),
     }
 }
 

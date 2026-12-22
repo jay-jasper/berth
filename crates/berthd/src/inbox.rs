@@ -1,6 +1,7 @@
 //! 收件箱（S2 规格 5.5、5.7）：最近 500 条注意力事件的环形表、去重、不可信文本的清洗与限速，
 //! 以及由 agent 状态变化生成条目。纯逻辑；daemon 把 `Change` 写进状态补丁。
 
+use berth_i18n::tr;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -178,7 +179,7 @@ pub fn notice_for(item: &AttentionItem) -> Option<NotifyEvent> {
         item.title.clone()
     };
     if item.origin == AttentionOrigin::TerminalOutput as i32 {
-        title = format!("终端输出：{title}");
+        title = tr!("终端输出：{title}", title = title);
     }
     Some(NotifyEvent {
         item_id: item.id,
@@ -205,14 +206,14 @@ fn state_of(s: &PaneStatus) -> AgentState {
 /// 状态文案（与窗口侧栏一致）。
 fn state_text(state: AgentState, kind: i32) -> &'static str {
     match (state, AgentBlockedKind::try_from(kind).ok()) {
-        (AgentState::Blocked, Some(AgentBlockedKind::Permission)) => "等批准",
-        (AgentState::Blocked, Some(AgentBlockedKind::Question)) => "等回答",
-        (AgentState::Blocked, Some(AgentBlockedKind::Auth)) => "等登录",
-        (AgentState::Blocked, _) => "等待",
-        (AgentState::Done, _) => "完成",
-        (AgentState::Error, _) => "出错",
-        (AgentState::Working, _) => "在跑",
-        (AgentState::None | AgentState::Idle, _) => "空闲",
+        (AgentState::Blocked, Some(AgentBlockedKind::Permission)) => tr!("等批准"),
+        (AgentState::Blocked, Some(AgentBlockedKind::Question)) => tr!("等回答"),
+        (AgentState::Blocked, Some(AgentBlockedKind::Auth)) => tr!("等登录"),
+        (AgentState::Blocked, _) => tr!("等待"),
+        (AgentState::Done, _) => tr!("完成"),
+        (AgentState::Error, _) => tr!("出错"),
+        (AgentState::Working, _) => tr!("在跑"),
+        (AgentState::None | AgentState::Idle, _) => tr!("空闲"),
     }
 }
 
@@ -241,7 +242,7 @@ pub fn from_status(pane: &str, name: &str, before: &PaneStatus, after: &PaneStat
         item: kind.map(|kind| NewItem {
             pane: pane.to_string(),
             kind,
-            title: format!("{who}：{}", state_text(a, after.kind)),
+            title: tr!("{who}：{v}", who = who, v = state_text(a, after.kind)),
             body: after.msg.clone(),
             origin,
             turn: after.turn,

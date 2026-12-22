@@ -2,6 +2,7 @@
 //! 请求走一条短连接（与 `berth` 命令行一样），不动窗口与 daemon 之间的长连接。
 
 use crate::conn::DaemonAt;
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::client::ClientError;
@@ -17,9 +18,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub fn title(pane: &str, name: &str) -> String {
     let short: String = pane.chars().take(6).collect();
     if name.is_empty() {
-        format!("审查 — {short}")
+        tr!("审查 — {short}", short = short)
     } else {
-        format!("审查 — {short} {name}")
+        tr!("审查 — {short} {name}", short = short, name = name)
     }
 }
 
@@ -152,8 +153,8 @@ pub fn to_input(a: rp::ReviewAction) -> rm::Input {
 fn error_text(e: &ClientError) -> String {
     match e {
         ClientError::Rejected { message, .. } => message.clone(),
-        ClientError::Timeout => "daemon 没有回应".into(),
-        other => format!("连不上 daemon：{other}"),
+        ClientError::Timeout => tr!("daemon 没有回应").into(),
+        other => tr!("连不上 daemon：{other}", other = other),
     }
 }
 

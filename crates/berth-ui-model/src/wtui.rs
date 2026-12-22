@@ -1,6 +1,7 @@
 //! worktree 的弹层与请求（S3c 规格 5.8）：每个窗口一个。输入事件进、请求与重画出；不碰 IO。
 //! 同一时刻最多一个弹层（添加仓库、新建 worktree、工作区状态、删除确认）。
 
+use berth_i18n::tr;
 use std::collections::HashMap;
 
 use term_proto::msg::{
@@ -261,7 +262,7 @@ impl WtUi {
                 }
                 let path = path.trim().to_string();
                 if path.is_empty() {
-                    self.error = "要填仓库的路径".into();
+                    self.error = tr!("要填仓库的路径").into();
                 } else {
                     self.submit(Op::RepoAdd(RepoAdd { path }), &mut out);
                 }
@@ -279,7 +280,7 @@ impl WtUi {
                 }
                 let branch = branch.trim().to_string();
                 if branch.is_empty() {
-                    self.error = "要填分支名".into();
+                    self.error = tr!("要填分支名").into();
                 } else {
                     self.submit(
                         Op::New(WorktreeNew {

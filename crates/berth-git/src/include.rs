@@ -3,6 +3,7 @@
 //! 约定（与 Claude Code 等工具一致）：`.worktreeinclude` 放在主 checkout 根目录、gitignore 语法；
 //! 一个文件只有**同时**匹配它**并且**被 git 忽略才复制；已跟踪的永不复制；不覆盖已存在的文件。
 
+use berth_i18n::tr;
 use std::path::{Component, Path, PathBuf};
 
 use crate::cmd::{Git, GitError, plain, run, run_stdin};
@@ -202,7 +203,7 @@ pub fn copy_included(
 /// 只接受已存在、被 git 忽略的目录；目标已存在时不动它。
 pub fn link_shared(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(), String> {
     let (src, to) = ends(git, main, dst, dir)?;
-    link_dir(&src, &to).map_err(|e| format!("{dir}：{e}"))
+    link_dir(&src, &to).map_err(|e| tr!("{dir}：{e}", dir = dir, e = e))
 }
 
 /// `shared_dirs`、`clone_dirs` 的一项（仓库里的人写的）：主 checkout 里的源目录、新 worktree 里的目标。
@@ -212,7 +213,7 @@ fn ends(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(PathBuf, PathB
     let p = Path::new(dir);
     let plain_rel = !dir.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)));
     if !plain_rel {
-        return Err(format!("{dir}：只接受仓库里的相对路径"));
+        return Err(tr!("{dir}：只接受仓库里的相对路径", dir = dir));
     }
     // 每一级都看：不跟着符号链接走。
     let real_dirs = |root: &Path, upto: usize| {
@@ -224,23 +225,24 @@ fn ends(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(PathBuf, PathB
     };
     let depth = p.components().count();
     if !real_dirs(main, depth) {
-        return Err(format!(
-            "{dir}：主 checkout 里没有这个目录（或者路径上有符号链接）"
+        return Err(tr!(
+            "{dir}：主 checkout 里没有这个目录（或者路径上有符号链接）",
+            dir = dir
         ));
     }
     let mut c = git.command();
     c.current_dir(plain(main))
         .args(["check-ignore", "-q", "--no-index", dir]);
     if run(c).is_err() {
-        return Err(format!("{dir}：没有被 git 忽略，不处理"));
+        return Err(tr!("{dir}：没有被 git 忽略，不处理", dir = dir));
     }
     // worktree 中途被删掉了：别把目录又建回来。
     if !std::fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
-        return Err(format!("{dir}：新 worktree 已经不在了"));
+        return Err(tr!("{dir}：新 worktree 已经不在了", dir = dir));
     }
     let to = dst.join(dir);
     if std::fs::symlink_metadata(&to).is_ok() {
-        return Err(format!("{dir}：新 worktree 里已经有了"));
+        return Err(tr!("{dir}：新 worktree 里已经有了", dir = dir));
     }
     // 目标那一侧已有的各级也不能是符号链接；缺的建出来。
     let parts: Vec<_> = p.components().collect();
@@ -248,8 +250,8 @@ fn ends(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(PathBuf, PathB
         let at = dst.join(parts[..n].iter().collect::<PathBuf>());
         match std::fs::symlink_metadata(&at) {
             Ok(m) if m.is_dir() => {}
-            Ok(_) => return Err(format!("{dir}：新 worktree 里的路径上有符号链接")),
-            Err(_) => std::fs::create_dir(&at).map_err(|e| format!("{dir}：{e}"))?,
+            Ok(_) => return Err(tr!("{dir}：新 worktree 里的路径上有符号链接", dir = dir)),
+            Err(_) => std::fs::create_dir(&at).map_err(|e| tr!("{dir}：{e}", dir = dir, e = e))?,
         }
     }
     Ok((main.join(dir), to))
@@ -260,10 +262,16 @@ fn ends(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(PathBuf, PathB
 /// 比重新安装还慢。
 pub fn clone_dir(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(), String> {
     let (src, to) = ends(git, main, dst, dir)?;
-    let skipped = |why: &str| format!("{dir} 没有克隆（{why}），在 setup 里写安装命令");
+    let skipped = |why: &str| {
+        tr!(
+            "{dir} 没有克隆（{why}），在 setup 里写安装命令",
+            dir = dir,
+            why = why
+        )
+    };
     match cow::clone_tree(&src, &to) {
         Ok(()) => Ok(()),
-        Err(cow::Error::Unsupported) => Err(skipped("这个文件系统不支持写时复制")),
+        Err(cow::Error::Unsupported) => Err(skipped(tr!("这个文件系统不支持写时复制"))),
         Err(cow::Error::Io(e)) => Err(skipped(&e.to_string())),
     }
 }
@@ -389,5 +397,5 @@ fn link_dir(src: &Path, to: &Path) -> std::io::Result<()> {
 
 #[cfg(not(any(unix, windows)))]
 fn link_dir(_src: &Path, _to: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::other("这个平台不支持链接"))
+    Err(std::io::Error::other(tr!("这个平台不支持链接")))
 }

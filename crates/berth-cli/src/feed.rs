@@ -1,6 +1,7 @@
 //! `berth feed ls|answer`：列出与回答 agent 的权限、计划、提问请求（S2b 计划 2）。
 
 use berth_client::paths::Paths;
+use berth_i18n::tr;
 use term_proto::msg::command_envelope::Command;
 use term_proto::msg::{AnswerFeed, FeedAnswer, FeedDecision, FeedKind, FeedRequest};
 
@@ -17,9 +18,9 @@ fn kind_name(r: &FeedRequest) -> &'static str {
 
 fn kind_text(r: &FeedRequest) -> &'static str {
     match FeedKind::try_from(r.kind).unwrap_or(FeedKind::Unspecified) {
-        FeedKind::Permission | FeedKind::Unspecified => "权限",
-        FeedKind::Plan => "计划",
-        FeedKind::Question => "提问",
+        FeedKind::Permission | FeedKind::Unspecified => tr!("权限"),
+        FeedKind::Plan => tr!("计划"),
+        FeedKind::Question => tr!("提问"),
     }
 }
 
@@ -44,7 +45,7 @@ fn request_json(r: &FeedRequest) -> serde_json::Value {
 fn parse_answer(s: &str) -> Result<FeedAnswer, Fail> {
     let (q, labels) = s
         .rsplit_once('=')
-        .ok_or_else(|| Fail::usage(format!("--answer 要写成 '问题=选项'：{s}")))?;
+        .ok_or_else(|| Fail::usage(tr!("--answer 要写成 '问题=选项'：{s}", s = s)))?;
     Ok(FeedAnswer {
         question: q.to_string(),
         labels: labels.split(',').map(|l| l.trim().to_string()).collect(),
@@ -78,8 +79,9 @@ pub fn run(action: FeedCmd, paths: &Paths) -> Result<(), Fail> {
                 "always" => FeedDecision::AllowAlways,
                 "deny" | "reject" => FeedDecision::Deny,
                 other => {
-                    return Err(Fail::usage(format!(
-                        "不认识的回答：{other}（allow、always、deny）"
+                    return Err(Fail::usage(tr!(
+                        "不认识的回答：{other}（allow、always、deny）",
+                        other = other
                     )));
                 }
             };

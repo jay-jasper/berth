@@ -7,6 +7,7 @@
 // Windows 上拉不起浏览器（见上），CDP 那一半用不到。
 #![cfg_attr(not(unix), allow(dead_code))]
 
+use berth_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -67,7 +68,7 @@ struct Cdp {
 impl Cdp {
     fn call(&self, session: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
         if !self.alive.load(Ordering::SeqCst) {
-            return Err("浏览器已经关了".into());
+            return Err(tr!("浏览器已经关了").into());
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let mut msg = json!({ "id": id, "method": method, "params": params });
@@ -83,14 +84,14 @@ impl Cdp {
             let mut w = lock(&self.writer);
             if let Err(e) = w.write_all(&bytes).and_then(|()| w.flush()) {
                 lock(&self.waiting).remove(&id);
-                return Err(format!("浏览器连不上了：{e}"));
+                return Err(tr!("浏览器连不上了：{e}", e = e));
             }
         }
         match rx.recv_timeout(CALL_TIMEOUT) {
             Ok(r) => r.map_err(|e| format!("{method}: {e}")),
             Err(_) => {
                 lock(&self.waiting).remove(&id);
-                Err(format!("{method}: 浏览器没有回应"))
+                Err(tr!("{method}: 浏览器没有回应", method = method))
             }
         }
     }
@@ -115,7 +116,7 @@ impl Cdp {
         }
         self.alive.store(false, Ordering::SeqCst);
         for (_, tx) in lock(&self.waiting).drain() {
-            let _ = tx.send(Err("浏览器关了".into()));
+            let _ = tx.send(Err(tr!("浏览器关了").into()));
         }
         // 等着拾取的：发送端丢了，那边立刻知道。
         lock(&self.picks).clear();
@@ -256,7 +257,7 @@ impl Browser {
     /// 浏览器在跑就用它，不在就拉起来。
     fn cdp(&self) -> OpResult<Arc<Cdp>> {
         if self.closed.load(Ordering::SeqCst) {
-            return Err("daemon 正在停下".into());
+            return Err(tr!("daemon 正在停下").into());
         }
         let mut slot = lock(&self.cdp);
         if let Some(c) = slot.as_ref().filter(|c| c.alive.load(Ordering::SeqCst)) {
@@ -274,7 +275,7 @@ impl Browser {
         // 拉起来的时候 daemon 开始停了：这个也关掉。
         if self.closed.load(Ordering::SeqCst) {
             c.kill();
-            return Err("daemon 正在停下".into());
+            return Err(tr!("daemon 正在停下").into());
         }
         *slot = Some(c.clone());
         Ok(c)
@@ -298,7 +299,7 @@ impl Browser {
         let target = cdp.call(None, "Target.createTarget", json!({ "url": "about:blank" }))?;
         let target = target["targetId"]
             .as_str()
-            .ok_or("没有开出标签页")?
+            .ok_or(tr!("没有开出标签页"))?
             .to_string();
         let attached = cdp.call(
             None,
@@ -307,7 +308,7 @@ impl Browser {
         )?;
         let session = attached["sessionId"]
             .as_str()
-            .ok_or("连不上标签页")?
+            .ok_or(tr!("连不上标签页"))?
             .to_string();
         for m in ["Page.enable", "Runtime.enable", "DOM.enable"] {
             cdp.call(Some(&session), m, json!({}))?;
@@ -386,18 +387,18 @@ impl Browser {
         let (cdp, tab) = self.tab(pane)?;
         let s = Some(tab.session.as_str());
         let mut reply = term_proto::msg::BrowserReply::default();
-        match req.op.as_ref().ok_or("空的请求")? {
+        match req.op.as_ref().ok_or(tr!("空的请求"))? {
             Op::Open(url) => {
                 let url = url.trim();
                 let ok = ["http://", "https://", "file://", "about:"]
                     .iter()
                     .any(|p| url.starts_with(p));
                 if !ok {
-                    return Err("只能打开 http、https、file 与 about: 地址".into());
+                    return Err(tr!("只能打开 http、https、file 与 about: 地址").into());
                 }
                 let r = cdp.call(s, "Page.navigate", json!({ "url": url }))?;
                 if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
-                    return Err(format!("打不开 {url}：{e}").into());
+                    return Err(tr!("打不开 {url}：{e}", url = url, e = e).into());
                 }
                 wait_loaded(&cdp, s);
             }
@@ -419,7 +420,7 @@ impl Browser {
                         .as_str()
                         .or(e["text"].as_str())
                         .unwrap_or("exception");
-                    return Err(format!("脚本出错：{text}").into());
+                    return Err(tr!("脚本出错：{text}", text = text).into());
                 }
                 reply.text = match &r["result"]["value"] {
                     Value::String(v) => v.clone(),
@@ -448,8 +449,8 @@ impl Browser {
                     json!({ "targetId": tab.target }),
                 );
                 let r = cdp.call(s, "Page.captureScreenshot", json!({ "format": "png" }))?;
-                let png =
-                    decode_base64(r["data"].as_str().unwrap_or("")).ok_or("截图的数据读不出来")?;
+                let png = decode_base64(r["data"].as_str().unwrap_or(""))
+                    .ok_or(tr!("截图的数据读不出来"))?;
                 reply.text = self.save_png(pane, path, &png)?;
             }
             Op::Pick(_) => {
@@ -484,7 +485,7 @@ impl Browser {
                 dir.join(format!("{pane}-{ms}.png"))
             }
             p if Path::new(p).is_absolute() => PathBuf::from(p),
-            _ => return Err("截图的路径要是绝对路径".into()),
+            _ => return Err(tr!("截图的路径要是绝对路径").into()),
         };
         let mut open = std::fs::OpenOptions::new();
         open.write(true).create(true).truncate(true);
@@ -507,7 +508,7 @@ fn node_of(r: &str) -> OpResult<i64> {
     r.trim()
         .strip_prefix('e')
         .and_then(|n| n.parse().ok())
-        .ok_or_else(|| OpError::Failed(format!("看不懂的 ref：{r}（快照里形如 e12）")))
+        .ok_or_else(|| OpError::Failed(tr!("看不懂的 ref：{r}（快照里形如 e12）", r = r)))
 }
 
 /// 等页面加载完（最多 15 秒；超时也不算错：有的页面一直在加载）。
@@ -564,7 +565,7 @@ pub(crate) fn render_ax(nodes: &[Value]) -> String {
     let mut stack: Vec<(&Value, usize)> = nodes.first().map(|n| (n, 0)).into_iter().collect();
     while let Some((node, depth)) = stack.pop() {
         if out.len() >= SNAPSHOT_LINES {
-            out.push("…（太长，截断了）".to_string());
+            out.push(tr!("…（太长，截断了）").to_string());
             break;
         }
         let role = node["role"]["value"].as_str().unwrap_or("");
@@ -636,12 +637,12 @@ fn center(cdp: &Cdp, s: Option<&str>, node: i64) -> OpResult<(f64, f64)> {
     let m = cdp.call(s, "DOM.getBoxModel", json!({ "backendNodeId": node }))?;
     let q: Vec<f64> = m["model"]["content"]
         .as_array()
-        .ok_or("这个元素没有位置（看不见）")?
+        .ok_or(tr!("这个元素没有位置（看不见）"))?
         .iter()
         .filter_map(Value::as_f64)
         .collect();
     if q.len() < 8 {
-        return Err("这个元素没有位置（看不见）".into());
+        return Err(tr!("这个元素没有位置（看不见）").into());
     }
     let x = (q[0] + q[2] + q[4] + q[6]) / 4.0;
     let y = (q[1] + q[3] + q[5] + q[7]) / 4.0;
@@ -666,7 +667,7 @@ fn fill(cdp: &Cdp, s: Option<&str>, node: i64, text: &str, approved: bool) -> Op
     let obj = cdp.call(s, "DOM.resolveNode", json!({ "backendNodeId": node }))?;
     let id = obj["object"]["objectId"]
         .as_str()
-        .ok_or("找不到这个元素")?
+        .ok_or(tr!("找不到这个元素"))?
         .to_string();
     let call = |f: &str| {
         cdp.call(
@@ -680,7 +681,7 @@ fn fill(cdp: &Cdp, s: Option<&str>, node: i64, text: &str, approved: bool) -> Op
     )?;
     // 字落在哪里看的是焦点，不是 ref 指的元素（它可能接不了焦点，焦点还留在密码框里）：打字之前看焦点。
     if !approved && secret_focused(cdp, s)? {
-        return Err(OpError::NeedsApproval("往网页的密码框里填字".into()));
+        return Err(OpError::NeedsApproval(tr!("往网页的密码框里填字").into()));
     }
     cdp.call(s, "Input.insertText", json!({ "text": text }))?;
     Ok(())
@@ -701,18 +702,23 @@ fn secret_focused(cdp: &Cdp, s: Option<&str>) -> OpResult<bool> {
 fn eval_summary(js: &str) -> String {
     let n = js.chars().count();
     if n <= 1500 {
-        return format!("在网页里运行 JavaScript：\n{js}");
+        return tr!("在网页里运行 JavaScript：\n{js}", js = js);
     }
     let head: String = js.chars().take(1000).collect();
     let tail: String = js.chars().skip(n - 400).collect();
-    format!("在网页里运行 JavaScript（共 {n} 字，中间省掉的也会运行）：\n{head}\n…\n{tail}")
+    tr!(
+        "在网页里运行 JavaScript（共 {n} 字，中间省掉的也会运行）：\n{head}\n…\n{tail}",
+        n = n,
+        head = head,
+        tail = tail
+    )
 }
 
 fn press(cdp: &Cdp, s: Option<&str>, key: &str, approved: bool) -> OpResult<()> {
     // 打出字来的键（一个字、空格）：焦点在密码框里也要批准，不然一个字一个字地按就绕过了。
     let types = key == "Space" || key.chars().count() == 1;
     if types && !approved && secret_focused(cdp, s)? {
-        return Err(OpError::NeedsApproval("往网页的密码框里按键".into()));
+        return Err(OpError::NeedsApproval(tr!("往网页的密码框里按键").into()));
     }
     let (key, code, vk, text) = match key {
         "Enter" => ("Enter", "Enter", 13, "\r"),
@@ -733,7 +739,7 @@ fn press(cdp: &Cdp, s: Option<&str>, key: &str, approved: bool) -> OpResult<()> 
             cdp.call(s, "Input.insertText", json!({ "text": k }))?;
             return Ok(());
         }
-        k => return Err(format!("不认识的键：{k}").into()),
+        k => return Err(tr!("不认识的键：{k}", k = k).into()),
     };
     let mut down =
         json!({ "type": "keyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk });
@@ -762,7 +768,7 @@ fn pick(cdp: &Arc<Cdp>, tab: &Tab) -> OpResult<(String, Vec<u8>)> {
     {
         let mut picks = lock(&cdp.picks);
         if picks.contains_key(&tab.session) {
-            return Err("这个标签页已经在等拾取了".into());
+            return Err(tr!("这个标签页已经在等拾取了").into());
         }
         picks.insert(tab.session.clone(), tx);
     }
@@ -786,8 +792,8 @@ fn pick(cdp: &Arc<Cdp>, tab: &Tab) -> OpResult<(String, Vec<u8>)> {
         json!({ "mode": "none", "highlightConfig": {} }),
     );
     let node = node.map_err(|e| match e {
-        mpsc::RecvTimeoutError::Timeout => "5 分钟里没有点任何元素",
-        mpsc::RecvTimeoutError::Disconnected => "标签页或浏览器关了",
+        mpsc::RecvTimeoutError::Timeout => tr!("5 分钟里没有点任何元素"),
+        mpsc::RecvTimeoutError::Disconnected => tr!("标签页或浏览器关了"),
     })?;
     let html = cdp.call(s, "DOM.getOuterHTML", json!({ "backendNodeId": node }))?;
     let html = html["outerHTML"].as_str().unwrap_or("").to_string();
@@ -846,16 +852,20 @@ pub(crate) fn assemble(url: &str, html: &str, css: &[(String, String)]) -> Strin
     let cut = html.chars().count() > PICKED_HTML;
     let mut html: String = html.chars().take(PICKED_HTML).collect();
     if cut {
-        html.push_str("\n…（截断了）");
+        html.push_str(tr!("\n…（截断了）"));
     }
     let styles: Vec<String> = css
         .iter()
         .filter(|(n, v)| interesting(n, v))
         .map(|(n, v)| format!("{n}: {v}"))
         .collect();
-    let mut out = format!("网页元素（{url}）：\n```html\n{html}\n```\n");
+    let mut out = tr!(
+        "网页元素（{url}）：\n```html\n{html}\n```\n",
+        url = url,
+        html = html
+    );
     if !styles.is_empty() {
-        out.push_str(&format!("样式：\n{}\n", styles.join("\n")));
+        out.push_str(&tr!("样式：\n{v}\n", v = styles.join("\n")));
     }
     out
 }
@@ -949,7 +959,7 @@ fn find_browser(configured: &str) -> OpResult<PathBuf> {
             let p = PathBuf::from(p);
             return match p.is_file() {
                 true => Ok(p),
-                false => Err(format!("配置的浏览器不存在：{}", p.display()).into()),
+                false => Err(tr!("配置的浏览器不存在：{p}", p = p.display()).into()),
             };
         }
     }
@@ -991,14 +1001,14 @@ fn find_browser(configured: &str) -> OpResult<PathBuf> {
         .find(|p| p.is_file())
         .ok_or_else(|| {
             OpError::Failed(
-                "找不到 Chromium 系浏览器（Chrome、Edge、Chromium、Brave）：装一个，或者在 config.toml 的 [browser] 写 path".into(),
+                tr!("找不到 Chromium 系浏览器（Chrome、Edge、Chromium、Brave）：装一个，或者在 config.toml 的 [browser] 写 path").into(),
             )
         })
 }
 
 #[cfg(not(unix))]
 fn launch(_exe: &Path, _data_dir: &Path) -> OpResult<Arc<Cdp>> {
-    Err("这个平台上还不支持 berth browser（Windows 要另一种管道，还没做）".into())
+    Err(tr!("这个平台上还不支持 berth browser（Windows 要另一种管道，还没做）").into())
 }
 
 /// 上一个 daemon 没来得及关的浏览器（daemon 被强行结束时，浏览器不跟着退）：profile 里的 `SingletonLock`
@@ -1147,7 +1157,7 @@ fn launch(exe: &Path, data_dir: &Path) -> OpResult<Arc<Cdp>> {
         Ok(c) => c,
         Err(e) => {
             close(&[cmd_w, resp_r]);
-            return Err(format!("拉不起浏览器 {}：{e}", exe.display()).into());
+            return Err(tr!("拉不起浏览器 {exe}：{e}", exe = exe.display(), e = e).into());
         }
     };
     // SAFETY: 这两个描述符归我们，交给 File 管。
@@ -1210,7 +1220,7 @@ impl crate::daemon::Daemon {
                     return Some(self.reject(
                         req_id,
                         Reason::Invalid,
-                        "要指定 --pane（或者在 Berth 的 pane 里运行）",
+                        tr!("要指定 --pane（或者在 Berth 的 pane 里运行）"),
                     ));
                 }
             },
@@ -1220,7 +1230,7 @@ impl crate::daemon::Daemon {
             },
         };
         if b.op.is_none() {
-            return Some(self.reject(req_id, Reason::Invalid, "空的请求"));
+            return Some(self.reject(req_id, Reason::Invalid, tr!("空的请求")));
         }
         let from = self.caller_pane(conn);
         self.browser_run(conn, req_id, pane, b, false, from)
@@ -1237,7 +1247,7 @@ impl crate::daemon::Daemon {
     ) -> Option<term_proto::msg::response::Resp> {
         use term_proto::msg::Reason;
         if self.browser_ops >= MAX_OPS {
-            return Some(self.reject(req_id, Reason::Busy, "浏览器还有几个操作没做完"));
+            return Some(self.reject(req_id, Reason::Busy, tr!("浏览器还有几个操作没做完")));
         }
         self.browser_ops += 1;
         self.browser.set_path(&self.config.browser_path);
@@ -1247,7 +1257,7 @@ impl crate::daemon::Daemon {
             // 操作里 panic 了也要回一句、把计数还回去（不然 CLI 白等、名额越来越少）。
             let run = std::panic::AssertUnwindSafe(|| browser.run(&pane, &req, approved));
             let result = std::panic::catch_unwind(run)
-                .unwrap_or_else(|_| Err(OpError::Failed("浏览器操作出了内部错误".into())));
+                .unwrap_or_else(|_| Err(OpError::Failed(tr!("浏览器操作出了内部错误").into())));
             let done: crate::daemon::Cont = Box::new(move |d: &mut crate::daemon::Daemon| {
                 d.browser_ops -= 1;
                 d.browser_done(conn, req_id, pane, req, result, from);
@@ -1323,7 +1333,11 @@ impl crate::daemon::Daemon {
         }
         let resp = match allowed {
             true => self.browser_run(w.conn, w.req_id, w.pane, w.req, true, w.from),
-            false => Some(self.reject(w.req_id, term_proto::msg::Reason::Invalid, "用户没有批准")),
+            false => Some(self.reject(
+                w.req_id,
+                term_proto::msg::Reason::Invalid,
+                tr!("用户没有批准"),
+            )),
         };
         if let Some(resp) = resp {
             self.send(

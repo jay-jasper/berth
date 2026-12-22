@@ -2,6 +2,7 @@
 //! 数据是 tar 流；远端路径从 stdin 的头几行传过去，不经过命令行（不用转义，也就没有注入）。
 //! 两边都先解开到目标旁边的临时目录，再逐个改名到位：中途断了不留半个文件。
 
+use berth_i18n::tr;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -54,10 +55,10 @@ fn classify(arg: &str) -> Result<Arg, Fail> {
     if let Some((name, path)) = arg.split_once(':')
         && !name.is_empty()
         && !name.contains(['/', '\\'])
-        && let Some(target) = ssh_target(name, "复制文件")?
+        && let Some(target) = ssh_target(name, tr!("复制文件"))?
     {
         if path.contains(['\n', '\r']) {
-            return Err(Fail::new("路径里不能有换行"));
+            return Err(Fail::new(tr!("路径里不能有换行")));
         }
         let path = if path.is_empty() { "~" } else { path };
         return Ok(Arg::Remote {
@@ -71,10 +72,10 @@ fn classify(arg: &str) -> Result<Arg, Fail> {
 
 pub fn run(args: &[String]) -> Result<(), Fail> {
     let [sources @ .., dest] = args else {
-        return Err(Fail::new("用法：berth cp <源>… <目标>"));
+        return Err(Fail::new(tr!("用法：berth cp <源>… <目标>")));
     };
     if sources.is_empty() {
-        return Err(Fail::new("用法：berth cp <源>… <目标>"));
+        return Err(Fail::new(tr!("用法：berth cp <源>… <目标>")));
     }
     let sources = sources
         .iter()
@@ -86,7 +87,7 @@ pub fn run(args: &[String]) -> Result<(), Fail> {
                 .into_iter()
                 .map(|s| match s {
                     Arg::Local(p) => Ok(p),
-                    Arg::Remote { .. } => Err(Fail::new("两边都是远端：一边要是本机路径")),
+                    Arg::Remote { .. } => Err(Fail::new(tr!("两边都是远端：一边要是本机路径"))),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             upload(&target, &local, &path)
@@ -102,15 +103,15 @@ pub fn run(args: &[String]) -> Result<(), Fail> {
                         path,
                     } => {
                         if target.as_ref().is_some_and(|(n, _)| n != &name) {
-                            return Err(Fail::new("源要在同一台远端上"));
+                            return Err(Fail::new(tr!("源要在同一台远端上")));
                         }
                         target = Some((name, t));
                         paths.push(path);
                     }
                     Arg::Local(_) => {
-                        return Err(Fail::new(
-                            "要有一边是远端（<远端名>:<路径>，远端名在配置的 [[remote]] 里）",
-                        ));
+                        return Err(Fail::new(tr!(
+                            "要有一边是远端（<远端名>:<路径>，远端名在配置的 [[remote]] 里）"
+                        )));
                     }
                 }
             }
@@ -121,7 +122,7 @@ pub fn run(args: &[String]) -> Result<(), Fail> {
 }
 
 fn spawn_error(what: &str) -> impl FnOnce(io::Error) -> Fail + '_ {
-    move |e| Fail::new(format!("跑不了 {what}：{e}"))
+    move |e| Fail::new(tr!("跑不了 {what}：{e}", what = what, e = e))
 }
 
 fn script(s: &str) -> String {
@@ -141,24 +142,28 @@ fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
     tar.arg("-czf").arg(&packed);
     let mut names = std::collections::HashSet::new();
     for s in sources {
-        std::fs::symlink_metadata(s).map_err(|e| Fail::new(format!("{}：{e}", s.display())))?;
-        let abs = std::path::absolute(s).map_err(|e| Fail::new(format!("{}：{e}", s.display())))?;
+        std::fs::symlink_metadata(s)
+            .map_err(|e| Fail::new(tr!("{s}：{e}", s = s.display(), e = e)))?;
+        let abs = std::path::absolute(s)
+            .map_err(|e| Fail::new(tr!("{s}：{e}", s = s.display(), e = e)))?;
         let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) else {
-            return Err(Fail::new(format!("不能复制 {}", s.display())));
+            return Err(Fail::new(tr!("不能复制 {s}", s = s.display())));
         };
         if !names.insert(name.to_os_string()) {
-            return Err(Fail::new(format!(
-                "有两个源都叫 {}：放到一起会互相覆盖",
-                name.to_string_lossy()
+            return Err(Fail::new(tr!(
+                "有两个源都叫 {to_string_lossy}：放到一起会互相覆盖",
+                to_string_lossy = name.to_string_lossy()
             )));
         }
         tar.arg("-C").arg(parent).arg(Path::new(".").join(name));
     }
     if !tar.status().map_err(spawn_error("tar"))?.success() {
-        return Err(Fail::new("本机打包失败（见上面 tar 的输出），远端没动"));
+        return Err(Fail::new(tr!(
+            "本机打包失败（见上面 tar 的输出），远端没动"
+        )));
     }
     let mut packed = std::fs::File::open(&packed)
-        .map_err(|e| Fail::new(format!("{}：{e}", packed.display())))?;
+        .map_err(|e| Fail::new(tr!("{packed}：{e}", packed = packed.display(), e = e)))?;
     let n = sources.len().to_string();
     let mut child = ssh(&config::ssh_argv(
         target,
@@ -176,12 +181,12 @@ fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
     });
     let out = child
         .wait_with_output()
-        .map_err(|e| Fail::new(format!("ssh：{e}")))?;
+        .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?;
     let _ = writer.join();
     if !out.status.success() {
-        return Err(Fail::new(format!(
-            "复制失败：{}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        return Err(Fail::new(tr!(
+            "复制失败：{trim}",
+            trim = String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
     Ok(())
@@ -198,7 +203,8 @@ impl Staging {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
         let path = dir.join(format!(".berth-cp-{}-{nanos:x}", std::process::id()));
-        std::fs::create_dir(&path).map_err(|e| Fail::new(format!("{}：{e}", path.display())))?;
+        std::fs::create_dir(&path)
+            .map_err(|e| Fail::new(tr!("{path}：{e}", path = path.display(), e = e)))?;
         Ok(Staging(path))
     }
 }
@@ -210,33 +216,35 @@ impl Drop for Staging {
 }
 
 fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
-    let dest =
-        std::path::absolute(dest).map_err(|e| Fail::new(format!("{}：{e}", dest.display())))?;
+    let dest = std::path::absolute(dest)
+        .map_err(|e| Fail::new(tr!("{dest}：{e}", dest = dest.display(), e = e)))?;
     let (dir, rename) = if dest.is_dir() {
         (dest.clone(), None)
     } else {
         match (dest.parent(), dest.file_name()) {
             (Some(p), Some(n)) if p.is_dir() => (p.to_path_buf(), Some(n.to_os_string())),
-            _ => return Err(Fail::new(format!("没有目录 {}", dest.display()))),
+            _ => return Err(Fail::new(tr!("没有目录 {dest}", dest = dest.display()))),
         }
     };
     if rename.is_some() && paths.len() > 1 {
-        return Err(Fail::new(format!(
-            "复制多个时目标要是已有的目录：{}",
-            dest.display()
+        return Err(Fail::new(tr!(
+            "复制多个时目标要是已有的目录：{dest}",
+            dest = dest.display()
         )));
     }
     let mut names = std::collections::HashSet::new();
     for p in paths {
         let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or("");
         if name.is_empty() || name == "." || name == ".." {
-            return Err(Fail::new(format!(
-                "不能复制远端的 {p}：写出要复制的文件或目录名"
+            return Err(Fail::new(tr!(
+                "不能复制远端的 {p}：写出要复制的文件或目录名",
+                p = p
             )));
         }
         if !names.insert(name) {
-            return Err(Fail::new(format!(
-                "有两个源都叫 {name}：放到一起会互相覆盖"
+            return Err(Fail::new(tr!(
+                "有两个源都叫 {name}：放到一起会互相覆盖",
+                name = name
             )));
         }
     }
@@ -244,7 +252,7 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
     let (new, old) = (staging.0.join("new"), staging.0.join("old"));
     std::fs::create_dir(&new)
         .and_then(|()| std::fs::create_dir(&old))
-        .map_err(|e| Fail::new(format!("{}：{e}", staging.0.display())))?;
+        .map_err(|e| Fail::new(tr!("{v}：{e}", v = staging.0.display(), e = e)))?;
 
     let mut child = ssh(&config::ssh_argv(
         target,
@@ -278,21 +286,23 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
         .stdin(child.stdout.take().expect("piped stdout"))
         .status()
         .map_err(spawn_error("tar"))?;
-    let status = child.wait().map_err(|e| Fail::new(format!("ssh：{e}")))?;
+    let status = child
+        .wait()
+        .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?;
     let _ = writer.join();
     let said = said.join().unwrap_or_default();
     if !status.success() {
-        return Err(Fail::new(format!(
-            "复制失败：{}",
-            String::from_utf8_lossy(&said).trim()
+        return Err(Fail::new(tr!(
+            "复制失败：{trim}",
+            trim = String::from_utf8_lossy(&said).trim()
         )));
     }
     if !unpacked.success() {
-        return Err(Fail::new("本机解包失败（见上面 tar 的输出）"));
+        return Err(Fail::new(tr!("本机解包失败（见上面 tar 的输出）")));
     }
     let entries = std::fs::read_dir(&new)
         .and_then(|d| d.collect::<Result<Vec<_>, _>>())
-        .map_err(|e| Fail::new(format!("{}：{e}", new.display())))?;
+        .map_err(|e| Fail::new(tr!("{new}：{e}", new = new.display(), e = e)))?;
     let target_of =
         |e: &std::fs::DirEntry| dir.join(rename.clone().unwrap_or_else(|| e.file_name()));
     // 先全部查一遍再动：文件与目录不互相替换（和 cp 一样），免得把整个目录换成一个文件。
@@ -302,11 +312,19 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
             continue;
         };
         if have.is_dir() != got.is_dir() {
-            return Err(Fail::new(format!(
-                "{} 已经是{}，不能用{}替换",
-                to.display(),
-                if have.is_dir() { "目录" } else { "文件" },
-                if got.is_dir() { "目录" } else { "文件" }
+            return Err(Fail::new(tr!(
+                "{to} 已经是{v}，不能用{v2}替换",
+                to = to.display(),
+                v = if have.is_dir() {
+                    tr!("目录")
+                } else {
+                    tr!("文件")
+                },
+                v2 = if got.is_dir() {
+                    tr!("目录")
+                } else {
+                    tr!("文件")
+                }
             )));
         }
     }
@@ -315,14 +333,19 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
         let aside = old.join(i.to_string());
         let had = std::fs::symlink_metadata(&to).is_ok();
         if had {
-            std::fs::rename(&to, &aside)
-                .map_err(|err| Fail::new(format!("挪不开 {}：{err}", to.display())))?;
+            std::fs::rename(&to, &aside).map_err(|err| {
+                Fail::new(tr!("挪不开 {to}：{err}", to = to.display(), err = err))
+            })?;
         }
         if let Err(err) = std::fs::rename(e.path(), &to) {
             if had {
                 let _ = std::fs::rename(&aside, &to);
             }
-            return Err(Fail::new(format!("放不进 {}：{err}", to.display())));
+            return Err(Fail::new(tr!(
+                "放不进 {to}：{err}",
+                to = to.display(),
+                err = err
+            )));
         }
     }
     Ok(())

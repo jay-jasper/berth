@@ -1,5 +1,6 @@
 //! 拉起 berthd 并让它与调用方完全脱离（S1 规格 5.2）。
 
+use berth_i18n::tr;
 use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -69,9 +70,9 @@ fn berthd_exe() -> Result<PathBuf, String> {
     if path.is_file() {
         Ok(path)
     } else {
-        Err(format!(
-            "找不到 {}（应与 berth 在同一目录，或设 BERTHD_EXE）",
-            path.display()
+        Err(tr!(
+            "找不到 {path}（应与 berth 在同一目录，或设 BERTHD_EXE）",
+            path = path.display()
         ))
     }
 }
@@ -248,7 +249,7 @@ pub fn ensure_daemon(paths: &Paths) -> Result<Client, String> {
     match Client::connect(paths, ClientKind::Cli) {
         Ok(c) => return Ok(c),
         Err(e) if std::env::var_os("BERTH_NO_AUTOSTART").is_some() => {
-            return Err(format!("连不上 berthd（{e}）"));
+            return Err(tr!("连不上 berthd（{e}）", e = e));
         }
         Err(_) => {}
     }
@@ -258,10 +259,11 @@ pub fn ensure_daemon(paths: &Paths) -> Result<Client, String> {
         match Client::connect(paths, ClientKind::Cli) {
             Ok(c) => return Ok(c),
             Err(e) if Instant::now() >= deadline => {
-                return Err(format!(
-                    "berthd 没有在 {} 秒内就绪（{e}）；日志：{}",
-                    READY_TIMEOUT.as_secs(),
-                    log_file(paths).display()
+                return Err(tr!(
+                    "berthd 没有在 {as_secs} 秒内就绪（{e}）；日志：{v}",
+                    as_secs = READY_TIMEOUT.as_secs(),
+                    e = e,
+                    v = log_file(paths).display()
                 ));
             }
             Err(_) => std::thread::sleep(Duration::from_millis(50)),

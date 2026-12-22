@@ -1,5 +1,6 @@
 //! 两个 tree 之间的 diff（规格 5.5）：文件列表、增删行数、统一 diff 文本。
 
+use berth_i18n::tr;
 use std::collections::HashMap;
 
 use crate::cmd::{GitError, line, run};
@@ -170,7 +171,7 @@ impl Shadow {
             return Err(GitError::Failed {
                 cmd: "merge-base".into(),
                 code: None,
-                stderr: format!("不是合法的分支或提交：{reference}"),
+                stderr: tr!("不是合法的分支或提交：{reference}", reference = reference),
             });
         }
         let mut c = self.user();

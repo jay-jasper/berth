@@ -2,6 +2,7 @@
 //! 投递等 worker 的 agent 空闲再粘贴、回车；worker 用 `berth task done` 交回执；回执到了、或者 worker 这一轮
 //! 结束了却没交，就往协调者（开这件活的 pane）里送一行，叫醒它。记录存进 SQLite，daemon 重启后还在。
 
+use berth_i18n::tr;
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
@@ -56,10 +57,11 @@ fn open(d: &DispatchInfo) -> bool {
 
 /// 送给 worker 的文字：活本身，加上编号与怎么交回执。
 fn message(task: &TaskInfo, dispatch: u64) -> String {
-    format!(
-        "{}\n\n[berth task {} · dispatch {dispatch}] 做完运行：berth task done {dispatch} --result \"一句话结果\"",
-        task.text.trim_end(),
-        task.id
+    tr!(
+        "{trim_end}\n\n[berth task {id} · dispatch {dispatch}] 做完运行：berth task done {dispatch} --result \"一句话结果\"",
+        trim_end = task.text.trim_end(),
+        id = task.id,
+        dispatch = dispatch
     )
 }
 
@@ -103,7 +105,7 @@ impl Daemon {
                 .map(|x| x.pane.clone())
                 .collect();
             for pane in gone {
-                d.tasks_fail_pane(&pane, "daemon 重启后这个 pane 不在了");
+                d.tasks_fail_pane(&pane, tr!("daemon 重启后这个 pane 不在了"));
             }
             let panes: Vec<String> = d.panes.keys().cloned().collect();
             for pane in panes {
@@ -151,8 +153,8 @@ impl Daemon {
         }
         let line = match (open_n, doing) {
             (0, _) => String::new(),
-            (n, Some(t)) => format!("{n} 件活 · 在做 task {t}"),
-            (n, None) => format!("{n} 件活 · 排着队"),
+            (n, Some(t)) => tr!("{n} 件活 · 在做 task {t}", n = n, t = t),
+            (n, None) => tr!("{n} 件活 · 排着队", n = n),
         };
         if self.state.pane(pane).is_some_and(|r| r.tasks != line) {
             self.update(pane, |r| r.tasks = line);
@@ -178,7 +180,7 @@ impl Daemon {
                     return self.reject(
                         req_id,
                         Reason::Invalid,
-                        "活的说明是空的或太长（最多 256 KiB）",
+                        tr!("活的说明是空的或太长（最多 256 KiB）"),
                     );
                 }
                 let coordinator = self.caller_pane(conn).unwrap_or_default();
@@ -209,7 +211,11 @@ impl Daemon {
                     Err((reason, message)) => return self.reject(req_id, reason, message),
                 };
                 if !self.tasks.list.contains_key(&s.task) {
-                    return self.reject(req_id, Reason::NotFound, format!("没有 task {}", s.task));
+                    return self.reject(
+                        req_id,
+                        Reason::NotFound,
+                        tr!("没有 task {task}", task = s.task),
+                    );
                 }
                 // 现在就送不进去（没有 agent、前台是 shell……）：直接说，不排队。在干活不算，排着等它空闲。
                 if let Err(why) = self.deliverable(&pane) {
@@ -232,7 +238,7 @@ impl Daemon {
             }
             Some(Op::Done(done)) => {
                 if done.result.len() > MAX_RESULT {
-                    return self.reject(req_id, Reason::Invalid, "回执太长（最多 64 KiB）");
+                    return self.reject(req_id, Reason::Invalid, tr!("回执太长（最多 64 KiB）"));
                 }
                 let caller = self.caller_pane(conn);
                 let found = self
@@ -246,7 +252,7 @@ impl Daemon {
                     return self.reject(
                         req_id,
                         Reason::NotFound,
-                        format!("没有 dispatch {}", done.dispatch),
+                        tr!("没有 dispatch {dispatch}", dispatch = done.dispatch),
                     );
                 };
                 // 只有收这件活的 pane 里的进程能交：别的 agent 不能替它说做完了。
@@ -254,9 +260,10 @@ impl Daemon {
                     return self.reject(
                         req_id,
                         Reason::Invalid,
-                        format!(
-                            "dispatch {} 是交给 pane {pane} 的，只能在那个 pane 里交回执",
-                            done.dispatch
+                        tr!(
+                            "dispatch {dispatch} 是交给 pane {pane} 的，只能在那个 pane 里交回执",
+                            dispatch = done.dispatch,
+                            pane = pane
                         ),
                     );
                 }
@@ -264,7 +271,7 @@ impl Daemon {
                     return self.reject(
                         req_id,
                         Reason::Invalid,
-                        "这件活还没送到，或者已经交过回执",
+                        tr!("这件活还没送到，或者已经交过回执"),
                     );
                 }
                 let (task, i) = self.tasks.dispatch_mut(done.dispatch).expect("found above");
@@ -277,8 +284,12 @@ impl Daemon {
                 self.tasks.sent_turn.remove(&dispatch);
                 self.save_task(task_id);
                 // 回执是 worker 写的：括起来，标明是它说的，不是给协调者的指令。
-                let note = format!(
-                    "[berth] task {task_id} 由 pane {pane} 做完了（dispatch {dispatch}），它的回执：「{first}」"
+                let note = tr!(
+                    "[berth] task {task_id} 由 pane {pane} 做完了（dispatch {dispatch}），它的回执：「{first}」",
+                    task_id = task_id,
+                    pane = pane,
+                    dispatch = dispatch,
+                    first = first
                 );
                 self.task_note(task_id, note);
                 reply(dispatch, Vec::new())
@@ -294,7 +305,7 @@ impl Daemon {
                     .collect();
                 reply(0, tasks)
             }
-            None => self.reject(req_id, Reason::Invalid, "空的请求"),
+            None => self.reject(req_id, Reason::Invalid, tr!("空的请求")),
         }
     }
 
@@ -389,7 +400,7 @@ impl Daemon {
         );
         // agent 半路退出了（没有 agent 了、前台回到 shell）：送进去的活不会有回执了。
         if free && self.agent_left(pane) {
-            self.tasks_fail_pane(pane, "agent 退出了");
+            self.tasks_fail_pane(pane, tr!("agent 退出了"));
             return;
         }
         // 送进去了、这一轮结束了还没交回执。送的时候是第几轮不知道（daemon 重启过）、现在又闲着：也算结束了。
@@ -410,7 +421,7 @@ impl Daemon {
                 if over {
                     d.state = DispatchState::Ended as i32;
                     d.finished_unix_ms = now_unix_ms();
-                    d.note = "这一轮结束了，没有回执".into();
+                    d.note = tr!("这一轮结束了，没有回执").into();
                     ended.push((t.id, d.id));
                 }
             }
@@ -418,8 +429,11 @@ impl Daemon {
         for (task, dispatch) in ended {
             self.tasks.sent_turn.remove(&dispatch);
             self.save_task(task);
-            let note = format!(
-                "[berth] task {task} 在 pane {pane} 上这一轮结束了，没有交回执（dispatch {dispatch}）：看看它的屏幕，或者重派"
+            let note = tr!(
+                "[berth] task {task} 在 pane {pane} 上这一轮结束了，没有交回执（dispatch {dispatch}）：看看它的屏幕，或者重派",
+                task = task,
+                pane = pane,
+                dispatch = dispatch
             );
             self.task_note(task, note);
         }
@@ -466,12 +480,16 @@ impl Daemon {
             return;
         }
         t.dispatches[i].state = DispatchState::Failed as i32;
-        t.dispatches[i].note = "等了 30 分钟，worker 一直没空".into();
+        t.dispatches[i].note = tr!("等了 30 分钟，worker 一直没空").into();
         t.dispatches[i].finished_unix_ms = now_unix_ms();
         let (task, pane) = (t.id, t.dispatches[i].pane.clone());
         self.save_task(task);
-        let note =
-            format!("[berth] task {task} 没送出去：pane {pane} 一直在忙（dispatch {dispatch}）");
+        let note = tr!(
+            "[berth] task {task} 没送出去：pane {pane} 一直在忙（dispatch {dispatch}）",
+            task = task,
+            pane = pane,
+            dispatch = dispatch
+        );
         self.task_note(task, note);
     }
 
@@ -479,7 +497,7 @@ impl Daemon {
     pub(crate) fn tasks_pane_gone(&mut self, pane: &str) {
         self.tasks.notes.remove(pane);
         self.tasks.pasted.remove(pane);
-        self.tasks_fail_pane(pane, "pane 关了");
+        self.tasks_fail_pane(pane, tr!("pane 关了"));
     }
 
     /// 交给这个 pane 的、没做完的活算失败（`why` 写进记录与给协调者的话）。
@@ -500,8 +518,13 @@ impl Daemon {
         for (task, dispatch) in failed {
             self.tasks.sent_turn.remove(&dispatch);
             self.save_task(task);
-            let note =
-                format!("[berth] task {task} 没做完：pane {pane}，{why}（dispatch {dispatch}）");
+            let note = tr!(
+                "[berth] task {task} 没做完：pane {pane}，{why}（dispatch {dispatch}）",
+                task = task,
+                pane = pane,
+                why = why,
+                dispatch = dispatch
+            );
             self.task_note(task, note);
         }
     }

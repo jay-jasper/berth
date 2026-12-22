@@ -1,5 +1,6 @@
 //! 侧栏的内容：从 `AppModel` 算出每一行（S1b 计划 3 Global Constraints）。
 
+use berth_i18n::tr;
 use berth_shell::nsh::{
     FeedCard, FeedChoice, InboxRow, Ring, SidebarEntry, SidebarRow, WorktreeLine,
 };
@@ -34,14 +35,14 @@ fn ring(st: &AgentView) -> (Ring, &'static str) {
 
 fn state_text(st: &AgentView) -> &'static str {
     match (st.state, st.kind) {
-        (AgentState::None | AgentState::Idle, _) => "空闲",
-        (AgentState::Working, _) => "在跑",
-        (AgentState::Blocked, Some(AgentBlockedKind::Permission)) => "等批准",
-        (AgentState::Blocked, Some(AgentBlockedKind::Question)) => "等回答",
-        (AgentState::Blocked, Some(AgentBlockedKind::Auth)) => "等登录",
-        (AgentState::Blocked, _) => "等待",
-        (AgentState::Done, _) => "完成",
-        (AgentState::Error, _) => "出错",
+        (AgentState::None | AgentState::Idle, _) => tr!("空闲"),
+        (AgentState::Working, _) => tr!("在跑"),
+        (AgentState::Blocked, Some(AgentBlockedKind::Permission)) => tr!("等批准"),
+        (AgentState::Blocked, Some(AgentBlockedKind::Question)) => tr!("等回答"),
+        (AgentState::Blocked, Some(AgentBlockedKind::Auth)) => tr!("等登录"),
+        (AgentState::Blocked, _) => tr!("等待"),
+        (AgentState::Done, _) => tr!("完成"),
+        (AgentState::Error, _) => tr!("出错"),
     }
 }
 
@@ -50,7 +51,7 @@ fn source_text(s: StatusSource) -> &'static str {
         StatusSource::Hook => "hook",
         StatusSource::Osc7501 => "OSC 7501",
         StatusSource::Osc9 => "OSC 9",
-        StatusSource::Unknown => "未知",
+        StatusSource::Unknown => tr!("未知"),
     }
 }
 
@@ -92,10 +93,10 @@ pub fn feed_cards(model: &AppModel, pane: &str) -> Vec<FeedCard> {
             };
             let (what, buttons) = match kind {
                 FeedKind::Plan => (
-                    "计划待批准",
+                    tr!("计划待批准"),
                     vec![
-                        ("批准".to_string(), FeedChoice::Allow),
-                        ("驳回".to_string(), FeedChoice::Deny),
+                        (tr!("批准").to_string(), FeedChoice::Allow),
+                        (tr!("驳回").to_string(), FeedChoice::Deny),
                     ],
                 ),
                 FeedKind::Question => {
@@ -106,25 +107,25 @@ pub fn feed_cards(model: &AppModel, pane: &str) -> Vec<FeedCard> {
                             .iter()
                             .map(|o| (o.label.clone(), FeedChoice::Answer(o.label.clone())))
                             .collect();
-                        b.push(("拒绝".to_string(), FeedChoice::Deny));
-                        ("提问", b)
+                        b.push((tr!("拒绝").to_string(), FeedChoice::Deny));
+                        (tr!("提问"), b)
                     } else {
-                        summary.push_str("（多个问题或多选，请在 pane 里回答）");
-                        ("提问", Vec::new())
+                        summary.push_str(tr!("（多个问题或多选，请在 pane 里回答）"));
+                        (tr!("提问"), Vec::new())
                     }
                 }
                 FeedKind::Permission | FeedKind::Unspecified => {
-                    let mut b = vec![("允许".to_string(), FeedChoice::Allow)];
+                    let mut b = vec![(tr!("允许").to_string(), FeedChoice::Allow)];
                     if r.can_always {
-                        b.push(("总是允许".to_string(), FeedChoice::AllowAlways));
+                        b.push((tr!("总是允许").to_string(), FeedChoice::AllowAlways));
                     }
-                    b.push(("拒绝".to_string(), FeedChoice::Deny));
-                    ("等批准", b)
+                    b.push((tr!("拒绝").to_string(), FeedChoice::Deny));
+                    (tr!("等批准"), b)
                 }
             };
             FeedCard {
                 id: r.id,
-                title: format!("{agent}：{what}"),
+                title: tr!("{agent}：{what}", agent = agent, what = what),
                 summary,
                 buttons,
             }
@@ -138,8 +139,8 @@ const INBOX_MAX: usize = 50;
 /// 收件箱入口：「收件箱 (未读数)」，没有未读时「收件箱」。
 pub fn inbox_title(model: &AppModel) -> String {
     match model.inbox_unread() {
-        0 => "收件箱".to_string(),
-        n => format!("收件箱 ({n})"),
+        0 => tr!("收件箱").to_string(),
+        n => tr!("收件箱 ({n})", n = n),
     }
 }
 
@@ -152,7 +153,7 @@ pub fn inbox_rows(model: &AppModel) -> Vec<InboxRow> {
         .map(|i| InboxRow {
             id: i.id,
             title: if i.origin == term_proto::msg::AttentionOrigin::TerminalOutput as i32 {
-                format!("终端输出：{}", i.title)
+                tr!("终端输出：{title}", title = i.title)
             } else {
                 i.title.clone()
             },
@@ -168,10 +169,11 @@ pub fn status_line(model: &AppModel, window: WindowId) -> Option<String> {
     let p = model.panes().iter().find(|p| p.id == id)?;
     let st = p.status.as_ref()?;
     let who = if st.app.is_empty() { &p.name } else { &st.app };
-    Some(format!(
-        "{who}：{}（来源：{}）",
-        state_text(st),
-        source_text(st.source)
+    Some(tr!(
+        "{who}：{v}（来源：{v2}）",
+        who = who,
+        v = state_text(st),
+        v2 = source_text(st.source)
     ))
 }
 
@@ -210,7 +212,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                 id: p.id.clone(),
                 label: label(p),
                 status: if p.asleep {
-                    "☾ 休眠".into()
+                    tr!("☾ 休眠").into()
                 } else if p.alive {
                     glyph.to_string()
                 } else {
@@ -268,7 +270,7 @@ pub fn mark_forwarded(
         if let SidebarEntry::Pane { row, .. } = e {
             for (port, label) in &mut row.ports {
                 if let Some(local) = forwarded.get(port) {
-                    label.push_str(&format!(" → 本机 :{local}"));
+                    label.push_str(&tr!(" → 本机 :{local}", local = local));
                 }
             }
         }
@@ -333,17 +335,17 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
 /// `covered`：放大了一栏时，被盖住的还有几栏。`update`：有这个新版本。
 pub fn footer(conn: ConnState, covered: usize, update: Option<&str>) -> String {
     let text = match conn {
-        ConnState::Connected => "已连接",
-        ConnState::Disconnected => "已断开，正在重连…",
-        ConnState::Connecting => "正在连接…",
-        ConnState::Stopped => "连不上，已停止重试（原因见上；改了配置会再试）",
+        ConnState::Connected => tr!("已连接"),
+        ConnState::Disconnected => tr!("已断开，正在重连…"),
+        ConnState::Connecting => tr!("正在连接…"),
+        ConnState::Stopped => tr!("连不上，已停止重试（原因见上；改了配置会再试）"),
     };
     let mut text = text.to_string();
     if covered > 0 {
-        text += &format!(" · 已放大，还有 {covered} 栏");
+        text += &tr!(" · 已放大，还有 {covered} 栏", covered = covered);
     }
     if let Some(v) = update {
-        text += &format!("\n有新版本 {v}（berth update）");
+        text += &tr!("\n有新版本 {v}（berth update）", v = v);
     }
     text
 }

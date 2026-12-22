@@ -1,6 +1,7 @@
 //! git 工作线程（S3a 规格 5.6）：拥有回合引擎，所有 git 操作在这一个线程上排队执行（天然串行），
 //! 结果作为消息回到 daemon 的状态线程。
 
+use berth_i18n::tr;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -146,7 +147,7 @@ pub(crate) fn answer_failure(reply: &ReplyTo, tx: &UnboundedSender<ToDaemon>, wh
 fn guarded(reply: &ReplyTo, tx: &UnboundedSender<ToDaemon>, f: impl FnOnce()) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err() {
         log::error!("git job panicked");
-        answer_failure(reply, tx, "git 任务出错了");
+        answer_failure(reply, tx, tr!("git 任务出错了"));
     }
 }
 

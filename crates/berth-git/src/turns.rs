@@ -1,6 +1,7 @@
 //! 回合记录（规格 5.4）：每张快照是影子仓库里的一个 commit，用
 //! `refs/berth/turns/<pane>/<n>/base` 与 `…/head` 钉住；元数据是 commit message 里的一行 JSON。
 
+use berth_i18n::tr;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -195,7 +196,7 @@ impl Shadow {
         let base = self.read_ref(&base_ref).ok_or_else(|| {
             failed(
                 "end turn",
-                format!("回合 {}/{} 没有基准", meta.pane, meta.n),
+                tr!("回合 {pane}/{n} 没有基准", pane = meta.pane, n = meta.n),
             )
         })?;
         let (_, base_uncaptured) = self.snapshot_of(&base)?;

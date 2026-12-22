@@ -1,5 +1,6 @@
 //! `berthd [--foreground]`：Berth 的 daemon。脱离调用方的拉起方式由 `berth` 命令负责（S1 计划 4）。
 
+use berth_i18n::tr;
 use std::process::ExitCode;
 
 use berthd::paths::Paths;
@@ -32,7 +33,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(DaemonError::AlreadyRunning) => {
-            eprintln!("berthd 已在运行");
+            eprintln!("{}", tr!("berthd 已在运行"));
             ExitCode::from(3)
         }
         Err(e @ DaemonError::Crashed(_)) => {

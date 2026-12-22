@@ -1,5 +1,6 @@
 //! 找 git、统一的调用环境与错误。
 
+use berth_i18n::tr;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -71,12 +72,16 @@ impl Git {
             .output()
             .map_err(|e| GitError::Unavailable(format!("{}: {e}", exe.display())))?;
         let text = String::from_utf8_lossy(&out.stdout);
-        let version = parse_version(&text)
-            .ok_or_else(|| GitError::Unavailable(format!("看不懂的版本：{}", text.trim())))?;
+        let version = parse_version(&text).ok_or_else(|| {
+            GitError::Unavailable(tr!("看不懂的版本：{trim}", trim = text.trim()))
+        })?;
         if version < MIN_VERSION {
-            return Err(GitError::Unavailable(format!(
-                "git {}.{} 太旧，需要 {}.{} 以上",
-                version.0, version.1, MIN_VERSION.0, MIN_VERSION.1
+            return Err(GitError::Unavailable(tr!(
+                "git {v}.{v2} 太旧，需要 {v3}.{v4} 以上",
+                v = version.0,
+                v2 = version.1,
+                v3 = MIN_VERSION.0,
+                v4 = MIN_VERSION.1
             )));
         }
         Ok(Git {
@@ -166,7 +171,7 @@ pub(crate) fn run_bounded(
         let _ = child.kill();
         // 卡在内核里的杀不掉：不等它。
         std::thread::spawn(move || child.wait());
-        return Err(failed(&c, None, "太久没有结果"));
+        return Err(failed(&c, None, tr!("太久没有结果")));
     };
     let bytes = read?;
     if bytes.len() >= max {

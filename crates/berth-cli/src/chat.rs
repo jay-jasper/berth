@@ -1,5 +1,6 @@
 //! `berth chat`：Chat pane（ACP 卡片流，P4 M）。daemon 起 agent、存卡片；这里发请求、打印。
 
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::paths::Paths;
@@ -17,7 +18,7 @@ fn ask(paths: &Paths, op: Op) -> Result<ChatReply, Fail> {
     let req = request::Req::Chat(ChatRequest { op: Some(op) });
     match connect(paths)?.request(req, TIMEOUT)? {
         response::Resp::Chat(r) => Ok(r),
-        _ => Err(Fail::new("意外的响应")),
+        _ => Err(Fail::new(tr!("意外的响应"))),
     }
 }
 

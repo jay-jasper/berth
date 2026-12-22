@@ -1,6 +1,7 @@
 //! `berth skill install`：给 agent 放一份教它用 `berth` 的 SKILL.md（S2 规格目标 4；docs/15 第 4 节）。
 //! 用户主动执行这个命令，视为同意写 `~/.claude/skills`（Codex 已配置时还有 `~/.codex/skills`）。
 
+use berth_i18n::tr;
 use std::path::PathBuf;
 
 use crate::commands::Fail;
@@ -37,14 +38,15 @@ fn home() -> Option<PathBuf> {
 
 /// 安装到 `agent`（None：claude，以及已配置的 codex）。返回写入的文件。
 pub fn install(agent: Option<&str>) -> Result<Vec<PathBuf>, Fail> {
-    let home = home().ok_or_else(|| Fail::new("找不到用户主目录（HOME）"))?;
+    let home = home().ok_or_else(|| Fail::new(tr!("找不到用户主目录（HOME）")))?;
     let mut dirs = Vec::new();
     match agent {
         Some("claude") => dirs.push(home.join(".claude")),
         Some("codex") => dirs.push(home.join(".codex")),
         Some(other) => {
-            return Err(Fail::usage(format!(
-                "不认识的 agent：{other}（claude 或 codex）"
+            return Err(Fail::usage(tr!(
+                "不认识的 agent：{other}（claude 或 codex）",
+                other = other
             )));
         }
         None => {

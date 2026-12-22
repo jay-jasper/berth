@@ -1,5 +1,6 @@
 //! 回合引擎上的审查操作（S3b 规格 5.2–5.5）：批注、组装回传、按块回滚与撤销。在 git 线程上执行。
 
+use berth_i18n::tr;
 use std::path::Path;
 
 use berth_git::{PatchKind, Shadow, parse_file_patch, single_hunk_patch};
@@ -136,7 +137,10 @@ fn check_rel(path: &str) -> Result<(), TurnsError> {
     if ok {
         Ok(())
     } else {
-        Err(TurnsError::NotFound(format!("路径不在工作区里：{path}")))
+        Err(TurnsError::NotFound(tr!(
+            "路径不在工作区里：{path}",
+            path = path
+        )))
     }
 }
 
@@ -151,7 +155,7 @@ fn read_inside(root: &Path, path: &str) -> Option<String> {
 }
 
 fn io_err(e: std::io::Error) -> TurnsError {
-    TurnsError::Git(format!("保存审查记录失败：{e}"))
+    TurnsError::Git(tr!("保存审查记录失败：{e}", e = e))
 }
 
 impl Engine {
@@ -189,12 +193,12 @@ impl Engine {
                     .user_head_tree()?
                     .unwrap_or_else(|| berth_git::EMPTY_TREE.to_string());
                 let live = s.snapshot("live")?;
-                Ok((head, live.commit, false, "未提交".into()))
+                Ok((head, live.commit, false, tr!("未提交").into()))
             }
             Base::Ref(name) => {
                 let tree = s.merge_base_tree(name)?;
                 let live = s.snapshot("live")?;
-                Ok((tree, live.commit, false, format!("相对 {name}")))
+                Ok((tree, live.commit, false, tr!("相对 {name}", name = name)))
             }
             Base::Turn(_) | Base::LatestTurn | Base::SinceTurn(_) => {
                 let pane = pane.ok_or(TurnsError::NeedPane)?;
@@ -205,7 +209,7 @@ impl Engine {
                     _ => mine().next_back(),
                 }
                 .ok_or(TurnsError::NoSuchTurn)?;
-                let label = format!("第 {} 轮", turn.meta.n);
+                let label = tr!("第 {n} 轮", n = turn.meta.n);
                 match turn
                     .head
                     .clone()
@@ -273,28 +277,28 @@ impl Engine {
                     .annotate(&pane_id, &path, scope, &text, &snippet, &label, now_ms)
                     .map_err(TurnsError::Conflict)?;
                 store.save().map_err(io_err)?;
-                message = "已添加批注".into();
+                message = tr!("已添加批注").into();
             }
             ReviewOp::Edit { id, text } => {
                 let store = self.store_for(&s);
                 store.edit(id, &text).map_err(TurnsError::NotFound)?;
                 store.save().map_err(io_err)?;
-                message = "已修改".into();
+                message = tr!("已修改").into();
             }
             ReviewOp::Remove { id } => {
                 let store = self.store_for(&s);
                 store.remove(id).map_err(TurnsError::NotFound)?;
                 store.save().map_err(io_err)?;
-                message = "已删除".into();
+                message = tr!("已删除").into();
             }
             ReviewOp::Resolve { id, resolved } => {
                 let store = self.store_for(&s);
                 store.resolve(id, resolved).map_err(TurnsError::NotFound)?;
                 store.save().map_err(io_err)?;
                 message = if resolved {
-                    "已解决"
+                    tr!("已解决")
                 } else {
-                    "已重新打开"
+                    tr!("已重新打开")
                 }
                 .into();
             }
@@ -307,7 +311,7 @@ impl Engine {
                 let store = self.store_for(&s);
                 mark_sent(store, &b, at_ms);
                 store.save().map_err(io_err)?;
-                message = "已发送".into();
+                message = tr!("已发送").into();
             }
             ReviewOp::Revert {
                 base,
@@ -319,20 +323,24 @@ impl Engine {
                 check_rel(&path)?;
                 if agent_working {
                     return Err(TurnsError::Conflict(
-                        "agent 还在跑，等这一轮结束再回滚".into(),
+                        tr!("agent 还在跑，等这一轮结束再回滚").into(),
                     ));
                 }
                 let (from, to, _, _) = self.endpoints(&s, pane, &base)?;
-                let fp = parse_file_patch(&s.file_diff(&from, &to, &path)?.patch)
-                    .ok_or_else(|| TurnsError::NotFound(format!("{path} 在这个基准下没有改动")))?;
+                let fp =
+                    parse_file_patch(&s.file_diff(&from, &to, &path)?.patch).ok_or_else(|| {
+                        TurnsError::NotFound(tr!("{path} 在这个基准下没有改动", path = path))
+                    })?;
                 if fp.kind == PatchKind::Other {
-                    return Err(TurnsError::Conflict("这类改动不能按块回滚".into()));
+                    return Err(TurnsError::Conflict(tr!("这类改动不能按块回滚").into()));
                 }
                 let index = if hunk_index > 0 {
                     let i = hunk_index as usize - 1;
                     if i >= fp.hunks.len() {
-                        return Err(TurnsError::NotFound(format!(
-                            "{path} 没有第 {hunk_index} 块"
+                        return Err(TurnsError::NotFound(tr!(
+                            "{path} 没有第 {hunk_index} 块",
+                            path = path,
+                            hunk_index = hunk_index
                         )));
                     }
                     i
@@ -348,7 +356,9 @@ impl Engine {
                                     hunk.new_lines,
                                 )
                         })
-                        .ok_or_else(|| TurnsError::Conflict("这一块已经变了，刷新后再试".into()))?
+                        .ok_or_else(|| {
+                            TurnsError::Conflict(tr!("这一块已经变了，刷新后再试").into())
+                        })?
                 };
                 let chosen = &fp.hunks[index];
                 let hunk = HunkRef {
@@ -360,23 +370,24 @@ impl Engine {
                 let patch = single_hunk_patch(&fp, index).expect("index is valid");
                 if s.apply_to_worktree(&patch, true, true).is_err() {
                     return Err(TurnsError::Conflict(
-                        "这一块和工作区里的内容对不上了".into(),
+                        tr!("这一块和工作区里的内容对不上了").into(),
                     ));
                 }
                 if check_only {
                     changed = false;
-                    message = "可以干净地回滚".into();
+                    message = tr!("可以干净地回滚").into();
                 } else {
                     let undo = s.snapshot("undo")?;
                     // 快照收不下这个文件（太大、密钥类、嵌套仓库）就没法撤销：不回滚（审查 C3）。
                     let exists = std::fs::symlink_metadata(root.join(&path)).is_ok();
                     if exists && s.read_file(&undo.commit, &path)?.is_none() {
                         return Err(TurnsError::Conflict(
-                            "这个文件没有被快照收录（太大、密钥类或嵌套仓库），不能回滚".into(),
+                            tr!("这个文件没有被快照收录（太大、密钥类或嵌套仓库），不能回滚")
+                                .into(),
                         ));
                     }
                     s.apply_to_worktree(&patch, true, false).map_err(|_| {
-                        TurnsError::Conflict("这一块和工作区里的内容对不上了".into())
+                        TurnsError::Conflict(tr!("这一块和工作区里的内容对不上了").into())
                     })?;
                     // 应用成功之后才换掉撤销用的快照。
                     s.pin_undo(&undo.commit)?;
@@ -396,19 +407,19 @@ impl Engine {
                         undo_commit: undo.commit.clone(),
                     });
                     store.save().map_err(io_err)?;
-                    message = "已回滚".into();
+                    message = tr!("已回滚").into();
                 }
             }
             ReviewOp::Undo => {
                 if agent_working {
                     return Err(TurnsError::Conflict(
-                        "agent 还在跑，等这一轮结束再撤销".into(),
+                        tr!("agent 还在跑，等这一轮结束再撤销").into(),
                     ));
                 }
                 let store = self.store_for(&s);
                 let rec = store
                     .latest_revert_mut()
-                    .ok_or_else(|| TurnsError::NotFound("没有可以撤销的回滚".into()))?
+                    .ok_or_else(|| TurnsError::NotFound(tr!("没有可以撤销的回滚").into()))?
                     .clone();
                 // 用这条记录自己的快照；旧记录没有就用这个工作区钉住的那一张（审查 C2）。
                 let undo = if rec.undo_commit.is_empty() {
@@ -417,11 +428,11 @@ impl Engine {
                     Some(rec.undo_commit.clone())
                 };
                 let Some(undo) = undo.filter(|c| s.is_complete(c).unwrap_or(false)) else {
-                    return Err(TurnsError::NotFound("撤销用的快照不在了".into()));
+                    return Err(TurnsError::NotFound(tr!("撤销用的快照不在了").into()));
                 };
                 if s.worktree_hash(&rec.path)? != rec.after_hash {
                     return Err(TurnsError::Conflict(
-                        "回滚之后这个文件又改过了，不能撤销".into(),
+                        tr!("回滚之后这个文件又改过了，不能撤销").into(),
                     ));
                 }
                 s.restore_file(&undo, &rec.path)?;
@@ -436,7 +447,7 @@ impl Engine {
                     store.reverts.retain(|r| r.id != rec.id);
                 }
                 store.save().map_err(io_err)?;
-                message = "已撤销".into();
+                message = tr!("已撤销").into();
             }
         }
         let default_branch = if listing {

@@ -1,5 +1,6 @@
 //! 阻塞客户端（测试与 CLI 用）：握手、命令、查询，并把收到的补丁应用到本地快照。
 
+use berth_i18n::tr;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -339,7 +340,7 @@ impl Client {
                 }
                 // 帧对不上：远端在 berth 开始之前往标准输出写了东西（shell 的启动文件打印了什么）。重试也没用。
                 (ClientError::Frame(_) | ClientError::Unexpected(_), _) => ClientError::Transport(
-                    "远端在 berth 开始之前往输出里写了别的东西（多半是 shell 的启动文件），连接用不了".into(),
+                    tr!("远端在 berth 开始之前往输出里写了别的东西（多半是 shell 的启动文件），连接用不了").into(),
                 ),
                 (e, _) => e,
             }

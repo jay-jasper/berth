@@ -5,6 +5,7 @@
 //! agent 是 daemon 的子进程：daemon 重启后 Chat pane 没有了（记录不存）。
 //! 阻塞的调用（initialize、session/new、session/prompt）在各自的线程上等；agent 发来的通知与请求交回 daemon 线程处理。
 
+use berth_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -88,11 +89,11 @@ impl Conn {
         let n = line.len();
         if self.pending.fetch_add(n, Ordering::SeqCst) + n > MAX_PENDING {
             self.kill();
-            return Err("agent 不读输入了，结束了它".into());
+            return Err(tr!("agent 不读输入了，结束了它").into());
         }
         self.out
             .send(line)
-            .map_err(|_| "agent 收不到了".to_string())
+            .map_err(|_| tr!("agent 收不到了").to_string())
     }
 
     fn call(
@@ -113,8 +114,8 @@ impl Conn {
         let got = match timeout {
             Some(t) => rx
                 .recv_timeout(t)
-                .map_err(|_| format!("{method}: agent 没有回应")),
-            None => rx.recv().map_err(|_| "agent 退出了".to_string()),
+                .map_err(|_| tr!("{method}: agent 没有回应", method = method)),
+            None => rx.recv().map_err(|_| tr!("agent 退出了").to_string()),
         };
         lock(&self.waiting).remove(&id);
         got?.map_err(|e| format!("{method}: {e}"))
@@ -295,13 +296,13 @@ impl Chat {
                 self.put_body(text);
             }
             ChatCardKind::Plan => {
-                self.put("\x1b[36m", "计划");
+                self.put("\x1b[36m", tr!("计划"));
                 self.put_body(text);
             }
             ChatCardKind::Permission => {
                 self.put("\x1b[1;31m", &format!("? {title}"));
                 self.put_body(text);
-                self.put("\x1b[2m", "\n  y 允许 · a 总是允许 · n 拒绝");
+                self.put("\x1b[2m", tr!("\n  y 允许 · a 总是允许 · n 拒绝"));
             }
             ChatCardKind::Note => self.put("\x1b[2m", &format!("— {title} {text}")),
             ChatCardKind::Unknown => {}
@@ -316,7 +317,7 @@ impl Chat {
         let lines: Vec<&str> = text.lines().collect();
         let mut body: Vec<String> = lines.iter().take(20).map(|l| format!("  {l}")).collect();
         if lines.len() > 20 {
-            body.push(format!("  …（还有 {} 行）", lines.len() - 20));
+            body.push(tr!("  …（还有 {v} 行）", v = lines.len() - 20));
         }
         self.put("", &format!("\n{}", body.join("\n")));
     }
@@ -327,15 +328,15 @@ impl Chat {
             return;
         }
         let hint = if !self.ended.is_empty() {
-            "agent 已经退出了"
+            tr!("agent 已经退出了")
         } else if self.perm.is_some() {
-            "等你批准：y 允许 · a 总是允许 · n 拒绝"
+            tr!("等你批准：y 允许 · a 总是允许 · n 拒绝")
         } else if self.busy {
-            "agent 在做… Ctrl-C 取消这一轮（再说的话排着）"
+            tr!("agent 在做… Ctrl-C 取消这一轮（再说的话排着）")
         } else if self.session.is_empty() {
-            "正在连 agent…"
+            tr!("正在连 agent…")
         } else {
-            "Enter 发送 · Ctrl-C 取消这一轮"
+            tr!("Enter 发送 · Ctrl-C 取消这一轮")
         };
         // 输入框只放得下最后那一截（按显示宽度算：汉字两格）。
         let room = usize::from(self.cols).saturating_sub(3).max(1);
@@ -432,14 +433,14 @@ fn content_text(v: &Value) -> String {
     match v["type"].as_str().unwrap_or("") {
         "text" => v["text"].as_str().unwrap_or("").to_string(),
         "content" => content_text(&v["content"]),
-        "diff" => format!("改了 {}", v["path"].as_str().unwrap_or("")),
-        "terminal" => format!("终端 {}", v["terminalId"].as_str().unwrap_or("")),
+        "diff" => tr!("改了 {v}", v = v["path"].as_str().unwrap_or("")),
+        "terminal" => tr!("终端 {v}", v = v["terminalId"].as_str().unwrap_or("")),
         "resource_link" | "resource" => v["uri"]
             .as_str()
             .or(v["resource"]["uri"].as_str())
             .unwrap_or("")
             .to_string(),
-        "image" => "（图片）".into(),
+        "image" => tr!("（图片）").into(),
         _ => String::new(),
     }
 }
@@ -461,12 +462,12 @@ fn contents_text(v: &Value) -> String {
 fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let p = Path::new(path);
     if !p.is_absolute() {
-        return Err(format!("路径要是绝对的：{path}"));
+        return Err(tr!("路径要是绝对的：{path}", path = path));
     }
     if p.components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err(format!("路径里不能有 ..：{path}"));
+        return Err(tr!("路径里不能有 ..：{path}", path = path));
     }
     let mut existing = p;
     let mut rest = Vec::new();
@@ -474,17 +475,18 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
         match existing.canonicalize() {
             Ok(r) => break r,
             Err(_) => {
-                rest.push(existing.file_name().ok_or("没有文件名")?);
-                existing = existing.parent().ok_or("没有上一层")?;
+                rest.push(existing.file_name().ok_or(tr!("没有文件名"))?);
+                existing = existing.parent().ok_or(tr!("没有上一层"))?;
             }
         }
     };
     let real = rest.iter().rev().fold(real, |p, n| p.join(n));
     match real.starts_with(root) {
         true => Ok(real),
-        false => Err(format!(
-            "{path} 不在这个 Chat 的目录（{}）里",
-            root.display()
+        false => Err(tr!(
+            "{path} 不在这个 Chat 的目录（{root}）里",
+            path = path,
+            root = root.display()
         )),
     }
 }
@@ -506,14 +508,14 @@ impl Daemon {
                     Err(e) => return self.reject(req_id, Reason::NotFound, e),
                 };
                 if s.text.trim().is_empty() || s.text.len() > crate::daemon::MAX_PROMPT {
-                    return self.reject(req_id, Reason::Invalid, "空的或太长（最多 256 KiB）");
+                    return self.reject(req_id, Reason::Invalid, tr!("空的或太长（最多 256 KiB）"));
                 }
                 match self.chat_say(&pane, &s.text) {
                     true => reply(ChatReply {
                         pane,
                         ..Default::default()
                     }),
-                    false => self.reject(req_id, Reason::Busy, "agent 已经退出了"),
+                    false => self.reject(req_id, Reason::Busy, tr!("agent 已经退出了")),
                 }
             }
             Some(Op::Read(r)) => {
@@ -559,7 +561,7 @@ impl Daemon {
             }
             None => {
                 let _ = conn;
-                self.reject(req_id, Reason::Invalid, "空的请求")
+                self.reject(req_id, Reason::Invalid, tr!("空的请求"))
             }
         }
     }
@@ -568,7 +570,7 @@ impl Daemon {
         let id = self.find(pane).map_err(|(_, m)| m)?;
         match self.chats.contains_key(&id) {
             true => Ok(id),
-            false => Err(format!("{pane} 不是 Chat pane")),
+            false => Err(tr!("{pane} 不是 Chat pane", pane = pane)),
         }
     }
 
@@ -579,13 +581,13 @@ impl Daemon {
             false => n.argv,
         };
         let Some((prog, args)) = argv.split_first() else {
-            return Err("没有给 agent 的命令（config.toml 的 [chat] agent）".into());
+            return Err(tr!("没有给 agent 的命令（config.toml 的 [chat] agent）").into());
         };
         let cwd = Path::new(&n.cwd)
             .canonicalize()
             .ok()
             .filter(|p| p.is_dir())
-            .ok_or_else(|| format!("目录不存在：{}", n.cwd))?;
+            .ok_or_else(|| tr!("目录不存在：{cwd}", cwd = n.cwd))?;
         let mut cmd = std::process::Command::new(prog);
         cmd.args(args)
             .current_dir(&cwd)
@@ -598,10 +600,12 @@ impl Daemon {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let mut child = cmd.spawn().map_err(|e| format!("起不来 {prog}：{e}"))?;
-        let stdin = child.stdin.take().ok_or("没有 stdin")?;
-        let stdout = child.stdout.take().ok_or("没有 stdout")?;
-        let stderr = child.stderr.take().ok_or("没有 stderr")?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| tr!("起不来 {prog}：{e}", prog = prog, e = e))?;
+        let stdin = child.stdin.take().ok_or(tr!("没有 stdin"))?;
+        let stdout = child.stdout.take().ok_or(tr!("没有 stdout"))?;
+        let stderr = child.stderr.take().ok_or(tr!("没有 stderr"))?;
         let pid = child.id();
         let conn = Conn::new(child, stdin);
         let id = berth_client::ids::new_pane_id();
@@ -681,7 +685,7 @@ impl Daemon {
                     }
                 }
                 for (_, w) in lock(&c.waiting).drain() {
-                    let _ = w.send(Err("agent 退出了".into()));
+                    let _ = w.send(Err(tr!("agent 退出了").into()));
                 }
                 let code = c.reap();
                 let f: Cont = Box::new(move |d: &mut Daemon| d.acp_exited(&pane, generation, code));
@@ -754,7 +758,7 @@ impl Daemon {
         }
         if let Some(chat) = self.chats.get_mut(&id) {
             chat.layout(80, 24, true);
-            chat.put("\x1b[2m", &format!("Chat · {}（ACP）", cwd.display()));
+            chat.put("\x1b[2m", &tr!("Chat · {cwd}（ACP）", cwd = cwd.display()));
         }
         self.chat_flush(&id);
         // 握手。
@@ -779,7 +783,7 @@ impl Daemon {
                     r["sessionId"]
                         .as_str()
                         .map(str::to_string)
-                        .ok_or_else(|| "session/new 没有给 sessionId".into())
+                        .ok_or_else(|| tr!("session/new 没有给 sessionId").into())
                 });
             let f: Cont = Box::new(move |d: &mut Daemon| d.acp_ready(&pane, generation, session));
             let _ = tx.send(ToDaemon::Continue(f));
@@ -849,7 +853,12 @@ impl Daemon {
                     let line = std::mem::take(&mut chat.input);
                     chat.draw_input();
                     if line.len() > crate::daemon::MAX_PROMPT {
-                        chat.card(ChatCardKind::Note, "", "太长了（最多 256 KiB），没有发", "");
+                        chat.card(
+                            ChatCardKind::Note,
+                            "",
+                            tr!("太长了（最多 256 KiB），没有发"),
+                            "",
+                        );
                     } else if !line.trim().is_empty() {
                         self.chat_say(pane, &line);
                     }
@@ -927,7 +936,7 @@ impl Daemon {
             }
             Err(e) => {
                 chat.ended = e.clone();
-                chat.card(ChatCardKind::Note, "连不上 agent", &e, "failed");
+                chat.card(ChatCardKind::Note, tr!("连不上 agent"), &e, "failed");
                 chat.conn.kill();
             }
         }
@@ -992,12 +1001,12 @@ impl Daemon {
         let stop = match &r {
             Ok(v) => v["stopReason"].as_str().unwrap_or("end_turn").to_string(),
             Err(e) => {
-                chat.card(ChatCardKind::Note, "这一轮出错了", e, "failed");
+                chat.card(ChatCardKind::Note, tr!("这一轮出错了"), e, "failed");
                 "error".into()
             }
         };
         if stop == "cancelled" {
-            chat.card(ChatCardKind::Note, "", "已取消", "");
+            chat.card(ChatCardKind::Note, "", tr!("已取消"), "");
         }
         chat.draw_input();
         self.acp_signal(pane, "PromptEnd", json!({ "stopReason": stop }));
@@ -1014,7 +1023,12 @@ impl Daemon {
         if !chat.queue.is_empty() {
             let n = chat.queue.len();
             chat.queue.clear();
-            chat.card(ChatCardKind::Note, "", &format!("排着的 {n} 句没有发"), "");
+            chat.card(
+                ChatCardKind::Note,
+                "",
+                &tr!("排着的 {n} 句没有发", n = n),
+                "",
+            );
         }
         if !chat.session.is_empty() {
             chat.conn
@@ -1062,7 +1076,10 @@ impl Daemon {
                         let shown = title.clone().unwrap_or_else(|| chat.cards[i].title.clone());
                         let word = status.clone().unwrap_or_default();
                         chat.block();
-                        chat.put("\x1b[2m", &format!("  ↳ {shown}：{word}"));
+                        chat.put(
+                            "\x1b[2m",
+                            &tr!("  ↳ {shown}：{word}", shown = shown, word = word),
+                        );
                         if let Some(t) = &text {
                             chat.put_body(t);
                         }
@@ -1081,7 +1098,7 @@ impl Daemon {
                     None => {
                         let i = chat.card(
                             ChatCardKind::Tool,
-                            title.as_deref().unwrap_or("工具"),
+                            title.as_deref().unwrap_or(tr!("工具")),
                             &text.unwrap_or_default(),
                             status.as_deref().unwrap_or("pending"),
                         );
@@ -1107,12 +1124,12 @@ impl Daemon {
                 match chat.plan {
                     Some(i) => {
                         chat.block();
-                        chat.put("\x1b[36m", "计划");
+                        chat.put("\x1b[36m", tr!("计划"));
                         chat.put_body(&text);
                         chat.touch(i, |c| c.text = text);
                     }
                     None => {
-                        let i = chat.card(ChatCardKind::Plan, "计划", &text, "");
+                        let i = chat.card(ChatCardKind::Plan, tr!("计划"), &text, "");
                         chat.plan = Some(i);
                     }
                 }
@@ -1135,7 +1152,7 @@ impl Daemon {
                 let path = inside(&cwd, params["path"].as_str().unwrap_or(""))?;
                 let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
                 if meta.len() > MAX_READ {
-                    return Err("文件太大".into());
+                    return Err(tr!("文件太大").into());
                 }
                 let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
                 let start = params["line"].as_u64().unwrap_or(1).max(1) as usize - 1;
@@ -1156,7 +1173,7 @@ impl Daemon {
                 if let Ok(m) = std::fs::symlink_metadata(&path)
                     && !m.is_file()
                 {
-                    return Err("不是普通文件".into());
+                    return Err(tr!("不是普通文件").into());
                 }
                 // 新目录：建出来（上面查过，最近一层存在的在 Chat 的目录里）。
                 if let Some(dir) = path.parent() {
@@ -1176,7 +1193,7 @@ impl Daemon {
                     params["terminalId"].as_str().unwrap_or(""),
                 ) =>
             {
-                Err("没有这个终端".into())
+                Err(tr!("没有这个终端").into())
             }
             "terminal/wait_for_exit" => {
                 let term = params["terminalId"].as_str().unwrap_or("").to_string();
@@ -1189,7 +1206,7 @@ impl Daemon {
                                 t.waiters.push(id);
                                 return;
                             }
-                            None => Err(format!("没有终端 {term}")),
+                            None => Err(tr!("没有终端 {term}", term = term)),
                         }
                     }
                 }
@@ -1212,12 +1229,12 @@ impl Daemon {
                         io.kill(crate::daemon::DEFAULT_GRACE);
                     }
                     for w in t.waiters {
-                        conn.respond(&w, Err("终端已经放掉了".into()));
+                        conn.respond(&w, Err(tr!("终端已经放掉了").into()));
                     }
                 }
                 Ok(Value::Null)
             }
-            other => Err(format!("不支持 {other}")),
+            other => Err(tr!("不支持 {other}", other = other)),
         };
         conn.respond(&id, result);
     }
@@ -1241,7 +1258,7 @@ impl Daemon {
             .map(str::to_string)
             .or(tool["title"].as_str().map(str::to_string))
             .or(known)
-            .unwrap_or_else(|| "agent 要做一件事".into());
+            .unwrap_or_else(|| tr!("agent 要做一件事").into());
         // 标题进卡片、Feed 摘要、状态：去掉控制字符，压成一行。
         let title: String = title
             .chars()
@@ -1362,9 +1379,9 @@ impl Daemon {
             c.feed = 0;
         });
         let said = match word {
-            "allowed" => "已允许",
-            "rejected" => "已拒绝",
-            _ => "已取消",
+            "allowed" => tr!("已允许"),
+            "rejected" => tr!("已拒绝"),
+            _ => tr!("已取消"),
         };
         chat.put("\x1b[2m", &format!("\n  → {said}"));
         chat.draw_input();
@@ -1373,7 +1390,7 @@ impl Daemon {
     }
 
     fn acp_terminal(&mut self, pane: &str, cwd: &Path, params: &Value) -> Result<Value, String> {
-        let command = params["command"].as_str().ok_or("没有 command")?;
+        let command = params["command"].as_str().ok_or(tr!("没有 command"))?;
         let mut argv = vec![command.to_string()];
         argv.extend(
             params["args"]
@@ -1401,10 +1418,10 @@ impl Daemon {
             argv,
             cwd: dir.display().to_string(),
             env,
-            title: "agent 的终端".into(),
+            title: tr!("agent 的终端").into(),
             ..Default::default()
         };
-        let id = self.new_pane(0, 0, np).ok_or("开不出终端")?;
+        let id = self.new_pane(0, 0, np).ok_or(tr!("开不出终端"))?;
         let limit = params["outputByteLimit"].as_u64().unwrap_or(1 << 20) as usize;
         if let Some(chat) = self.chats.get_mut(pane) {
             chat.terms.insert(
@@ -1435,7 +1452,7 @@ impl Daemon {
             .get(pane)
             .and_then(|c| c.terms.get(term))
             .map(|t| (t.pane.clone(), t.limit))
-            .ok_or_else(|| format!("没有终端 {term}"))?;
+            .ok_or_else(|| tr!("没有终端 {term}", term = term))?;
         let text = self
             .panes
             .get(&limit.0)
@@ -1477,12 +1494,12 @@ impl Daemon {
         };
         let tail = lock(&chat.conn.stderr).trim().to_string();
         let why = match tail.is_empty() {
-            true => format!("agent 退出了（{code}）"),
-            false => format!("agent 退出了（{code}）：\n{tail}"),
+            true => tr!("agent 退出了（{code}）", code = code),
+            false => tr!("agent 退出了（{code}）：\n{tail}", code = code, tail = tail),
         };
         chat.ended = why.clone();
         chat.busy = false;
-        chat.card(ChatCardKind::Note, "agent 退出了", &why, "failed");
+        chat.card(ChatCardKind::Note, tr!("agent 退出了"), &why, "failed");
         let perm = chat.perm.take();
         if let Some(p) = perm
             && let Some(f) = self.feeds.take(p.feed)
@@ -1517,8 +1534,8 @@ impl Daemon {
     pub(crate) fn chat_ready(&self, pane: &str) -> Option<Result<(), String>> {
         let chat = self.chats.get(pane)?;
         Some(match (chat.ended.is_empty(), chat.perm.is_some()) {
-            (false, _) => Err("agent 已经退出了".into()),
-            (true, true) => Err("agent 正在等你批准，先处理它".into()),
+            (false, _) => Err(tr!("agent 已经退出了").into()),
+            (true, true) => Err(tr!("agent 正在等你批准，先处理它").into()),
             (true, false) => Ok(()),
         })
     }

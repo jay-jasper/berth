@@ -1,6 +1,7 @@
 //! 侧栏的树（S3c 规格 5.8）：仓库 → worktree → pane，不属于任何 worktree 的 pane 归「其他」。
 //! 纯函数：把 daemon 给的仓库、worktree 与 pane 排成一列节点，外壳照着画。
 
+use berth_i18n::tr;
 use term_proto::msg::{RepoState, WorktreeState};
 
 use crate::model::PaneView;
@@ -40,9 +41,9 @@ pub struct WorktreeRow {
 pub fn pr_label(p: &term_proto::msg::PrState) -> String {
     let mut s = format!("PR #{}", p.number);
     match p.state.as_str() {
-        "MERGED" => return s + " 已合并",
-        "CLOSED" => return s + " 已关闭",
-        _ if p.draft => s.push_str(" 草稿"),
+        "MERGED" => return s + tr!(" 已合并"),
+        "CLOSED" => return s + tr!(" 已关闭"),
+        _ if p.draft => s.push_str(tr!(" 草稿")),
         _ => {}
     }
     for (n, mark) in [(p.passed, "✓"), (p.failed, "✗"), (p.pending, "…")] {
@@ -73,10 +74,10 @@ pub enum Node {
 
 pub fn status_text(status: &str) -> &'static str {
     match status {
-        "in-progress" => "进行中",
-        "in-review" => "待审查",
-        "completed" => "已完成",
-        _ => "待办",
+        "in-progress" => tr!("进行中"),
+        "in-review" => tr!("待审查"),
+        "completed" => tr!("已完成"),
+        _ => tr!("待办"),
     }
 }
 
@@ -91,13 +92,16 @@ fn dir_name(root: &str) -> String {
 
 fn row(w: &WorktreeState) -> WorktreeRow {
     let branch = if w.branch.is_empty() {
-        format!("（分离）{}", w.head.chars().take(7).collect::<String>())
+        tr!(
+            "（分离）{v}",
+            v = w.head.chars().take(7).collect::<String>()
+        )
     } else {
         w.branch.clone()
     };
     let mut title = String::new();
     if w.main {
-        title.push_str("主 ");
+        title.push_str(tr!("主 "));
     }
     title.push_str(&format!("{branch} · {}", status_text(&w.status)));
     if !w.comment.is_empty() {
@@ -107,7 +111,10 @@ fn row(w: &WorktreeState) -> WorktreeRow {
         if p.error.is_empty() {
             (format!("… {}", p.step), false)
         } else {
-            (format!("✗ {}：{}", p.step, p.error), true)
+            (
+                tr!("✗ {step}：{error}", step = p.step, error = p.error),
+                true,
+            )
         }
     });
     WorktreeRow {

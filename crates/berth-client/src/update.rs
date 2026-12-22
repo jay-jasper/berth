@@ -1,6 +1,7 @@
 //! 查 GitHub 上最新发布的版本（规格 C）：用系统的 `curl`，不下载、不安装。只有用户跑 `berth update`，
 //! 或在配置里打开了 `[update] check` 时才联网。
 
+use berth_i18n::tr;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -31,14 +32,15 @@ fn parse(out: &str) -> Result<Option<String>, String> {
     match status.trim() {
         "200" => {}
         "404" => return Ok(None),
-        "403" | "429" => return Err("GitHub 说查得太频繁了，过一小时再试".into()),
-        other => return Err(format!("GitHub 答了 {other}")),
+        "403" | "429" => return Err(tr!("GitHub 说查得太频繁了，过一小时再试").into()),
+        other => return Err(tr!("GitHub 答了 {other}", other = other)),
     }
-    let json: serde_json::Value = serde_json::from_str(body).map_err(|_| "看不懂 GitHub 的应答")?;
+    let json: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| tr!("看不懂 GitHub 的应答"))?;
     let tag = json["tag_name"].as_str().unwrap_or("");
     match numbers(tag) {
         Some(_) => Ok(Some(tag.to_string())),
-        None => Err("看不懂最新版本的版本号".into()),
+        None => Err(tr!("看不懂最新版本的版本号").into()),
     }
 }
 
@@ -53,10 +55,10 @@ fn latest() -> Result<Option<String>, String> {
         // 不闪出一个控制台窗口。
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.output().map_err(|e| format!("跑不了 curl：{e}"))?;
+    let out = cmd.output().map_err(|e| tr!("跑不了 curl：{e}", e = e))?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("连不上 GitHub：{}", why.trim()));
+        return Err(tr!("连不上 GitHub：{trim}", trim = why.trim()));
     }
     parse(&String::from_utf8_lossy(&out.stdout))
 }

@@ -1,6 +1,7 @@
 //! 画布要用户确认的几件事（S5a 规格 6.5–6.7），都用侧栏的表单弹层：多行粘贴、程序写剪贴板、打开不寻常的链接。
 
 use crate::sidebar;
+use berth_i18n::tr;
 use berth_shell::form::{Button, CANCEL, CARET, Form, Item, Submit, hidden};
 
 /// 一个窗口同时只有一件在等确认。
@@ -82,14 +83,17 @@ pub fn form(ask: &Ask) -> Form {
     if let Ask::Rename { current, .. } = ask {
         return Form {
             id: "rename".into(),
-            title: "给 pane 起名字".into(),
+            title: tr!("给 pane 起名字").into(),
             items: vec![Item::Input {
                 key: "name".into(),
-                label: "侧栏里显示它；空着就用 agent 或程序给的名字".into(),
+                label: tr!("侧栏里显示它；空着就用 agent 或程序给的名字").into(),
                 initial: current.clone(),
             }],
             status: None,
-            buttons: vec![Button::new("取消", CANCEL), Button::new("改名", RENAME)],
+            buttons: vec![
+                Button::new(tr!("取消"), CANCEL),
+                Button::new(tr!("改名"), RENAME),
+            ],
             submit: RENAME.into(),
             submit_shift: String::new(),
             change: String::new(),
@@ -100,15 +104,15 @@ pub fn form(ask: &Ask) -> Form {
     if let Ask::Remote { names } = ask {
         let items = match names.is_empty() {
             true => vec![
-                Item::Muted("配置文件里还没有远端。加一段：".into()),
+                Item::Muted(tr!("配置文件里还没有远端。加一段：").into()),
                 Item::Text("[[remote]]\nname = \"dev\"\nssh = \"me@devbox\"".into()),
                 Item::Muted(
-                    "远端要装好同一版本的 Berth，ssh 要能免密码登录（密钥或 agent）。".into(),
+                    tr!("远端要装好同一版本的 Berth，ssh 要能免密码登录（密钥或 agent）。").into(),
                 ),
             ],
-            false => vec![Item::Muted("在新窗口里连这台机器上的 Berth：".into())],
+            false => vec![Item::Muted(tr!("在新窗口里连这台机器上的 Berth：").into())],
         };
-        let mut buttons = vec![Button::new("取消", CANCEL)];
+        let mut buttons = vec![Button::new(tr!("取消"), CANCEL)];
         buttons.extend(
             names
                 .iter()
@@ -117,7 +121,7 @@ pub fn form(ask: &Ask) -> Form {
         );
         return Form {
             id: "remote".into(),
-            title: "连接远端".into(),
+            title: tr!("连接远端").into(),
             items,
             status: None,
             buttons,
@@ -130,7 +134,7 @@ pub fn form(ask: &Ask) -> Form {
     }
     if let Ask::Restore { panes, agents } = ask {
         let mut items = vec![Item::Muted(
-            "Berth 上次关闭后，这些 pane 的进程已经不在了：".into(),
+            tr!("Berth 上次关闭后，这些 pane 的进程已经不在了：").into(),
         )];
         for (id, label) in panes {
             items.push(Item::Toggle {
@@ -142,18 +146,18 @@ pub fn form(ask: &Ask) -> Form {
         for agent in agents {
             items.push(Item::Toggle {
                 key: format!("auto:{agent}"),
-                label: format!("以后自动恢复 {agent} 的会话"),
+                label: tr!("以后自动恢复 {agent} 的会话", agent = agent),
                 on: false,
             });
         }
         return Form {
             id: "restore".into(),
-            title: "恢复上次的 pane？".into(),
+            title: tr!("恢复上次的 pane？").into(),
             items,
             status: None,
             buttons: vec![
-                Button::new("都不要", RESTORE_NONE).danger(),
-                Button::new("恢复", YES),
+                Button::new(tr!("都不要"), RESTORE_NONE).danger(),
+                Button::new(tr!("恢复"), YES),
             ],
             submit: String::new(),
             submit_shift: String::new(),
@@ -165,16 +169,16 @@ pub fn form(ask: &Ask) -> Form {
     let (title, items, yes, danger) = match ask {
         Ask::Paste { text, .. } => {
             let mut items = vec![Item::Danger(
-                "这个程序不支持括号粘贴：每一行都会像按了回车一样立刻执行。".into(),
+                tr!("这个程序不支持括号粘贴：每一行都会像按了回车一样立刻执行。").into(),
             )];
             items.extend(preview(text));
-            let title = format!("粘贴 {} 行？", text.lines().count());
-            (title, items, "粘贴", true)
+            let title = tr!("粘贴 {count} 行？", count = text.lines().count());
+            (title, items, tr!("粘贴"), true)
         }
         Ask::Clipboard { text, .. } => {
-            let mut items = vec![Item::Muted("会盖掉剪贴板里现在的内容：".into())];
+            let mut items = vec![Item::Muted(tr!("会盖掉剪贴板里现在的内容：").into())];
             items.extend(preview(text));
-            ("让程序写剪贴板？".into(), items, "允许", false)
+            (tr!("让程序写剪贴板？").into(), items, tr!("允许"), false)
         }
         Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } | Ask::Commands(_) => {
             unreachable!("built above")
@@ -185,8 +189,13 @@ pub fn form(ask: &Ask) -> Form {
                 Item::Text(berth_ui_model::links::shown(uri)),
             ];
             match reveal {
-                Some(_) => ("在文件管理器里显示？".into(), items, "显示", false),
-                None => ("打开这个地址？".into(), items, "打开", true),
+                Some(_) => (
+                    tr!("在文件管理器里显示？").into(),
+                    items,
+                    tr!("显示"),
+                    false,
+                ),
+                None => (tr!("打开这个地址？").into(), items, tr!("打开"), true),
             }
         }
     };
@@ -197,7 +206,7 @@ pub fn form(ask: &Ask) -> Form {
         title,
         items,
         status: None,
-        buttons: vec![Button::new("取消", CANCEL), yes],
+        buttons: vec![Button::new(tr!("取消"), CANCEL), yes],
         submit: String::new(),
         submit_shift: String::new(),
         change: String::new(),
@@ -216,28 +225,31 @@ pub fn find_form(v: berth_ui_model::model::FindView) -> Form {
     let mut items = vec![
         Item::Input {
             key: "text".into(),
-            label: "回车往上找，Shift+回车往下；有大写字母时区分大小写".into(),
+            label: tr!("回车往上找，Shift+回车往下；有大写字母时区分大小写").into(),
             initial: v.text,
         },
-        toggle("正则".into(), v.regex, FIND_REGEX),
-        toggle("只看匹配的行".into(), v.list, FIND_LIST),
+        toggle(tr!("正则").into(), v.regex, FIND_REGEX),
+        toggle(tr!("只看匹配的行").into(), v.list, FIND_LIST),
     ];
     if let Some((command, on)) = v.scope {
-        let label = format!("只在 {} 里", sidebar::clean(&command));
+        let label = tr!("只在 {v} 里", v = sidebar::clean(&command));
         items.push(toggle(label, on, FIND_SCOPE));
     }
     let mut buttons = vec![
-        Button::new("上一处", FIND_UP),
-        Button::new("下一处", FIND_DOWN),
+        Button::new(tr!("上一处"), FIND_UP),
+        Button::new(tr!("下一处"), FIND_DOWN),
     ];
     if v.list {
-        buttons.push(Button::new("看原文", FIND_SHOW));
+        buttons.push(Button::new(tr!("看原文"), FIND_SHOW));
     }
     // 列着的时候先回到原来的位置，再按一次才关。
-    buttons.push(Button::new(if v.list { "返回" } else { "关闭" }, CANCEL));
+    buttons.push(Button::new(
+        if v.list { tr!("返回") } else { tr!("关闭") },
+        CANCEL,
+    ));
     Form {
         id: format!("find-{}", v.id),
-        title: "查找".into(),
+        title: tr!("查找").into(),
         items,
         // 空着也留一行：弹层的高度不跳。
         status: Some((
@@ -284,7 +296,7 @@ pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View, lo
     });
     for (i, label) in v.attached.iter().enumerate() {
         items.push(Item::Pick {
-            label: format!("已附上 {}　× 去掉", sidebar::clean(label)),
+            label: tr!("已附上 {v}　× 去掉", v = sidebar::clean(label)),
             action: format!("{COMPOSE_DETACH}{i}"),
             current: false,
         });
@@ -299,20 +311,22 @@ pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View, lo
     }
     let (status, bad) = v.status;
     let hint = match mac {
-        true => "Cmd+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的",
-        false => "Ctrl+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的",
+        true => tr!("Cmd+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的"),
+        false => {
+            tr!("Ctrl+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的")
+        }
     };
     Form {
         id: format!("compose-{pane}"),
-        title: format!("写给 {name}"),
+        title: tr!("写给 {name}", name = name),
         items,
         status: Some(match status.is_empty() {
             true => (hint.into(), false),
             false => (status, bad),
         }),
         buttons: vec![
-            Button::new("发送", COMPOSE_SEND),
-            Button::new("收起", COMPOSE_CLOSE),
+            Button::new(tr!("发送"), COMPOSE_SEND),
+            Button::new(tr!("收起"), COMPOSE_CLOSE),
         ],
         submit: String::new(),
         submit_shift: String::new(),
@@ -371,12 +385,12 @@ fn preview(text: &str) -> Vec<Item> {
             .collect();
         let more = line.chars().count().saturating_sub(WIDTH);
         if more > 0 {
-            shown.push_str(&format!("…（后面还有 {more} 个字）"));
+            shown.push_str(&tr!("…（后面还有 {more} 个字）", more = more));
         }
         items.push(Item::Text(shown));
     }
     if count > LINES {
-        items.push(Item::Muted(format!("……还有 {} 行", count - LINES)));
+        items.push(Item::Muted(tr!("……还有 {lines} 行", lines = count - LINES)));
     }
     items
 }

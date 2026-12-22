@@ -2,6 +2,7 @@
 //! 同步阻塞；回合的编号与开闭状态每次都从影子仓库的 ref 读出，所以 daemon 重启不丢。
 //! daemon 把它放在专用的 git 线程上，所有操作排队执行。
 
+use berth_i18n::tr;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -38,10 +39,10 @@ pub enum TurnsError {
 impl std::fmt::Display for TurnsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TurnsError::Unavailable(why) => write!(f, "git 不可用：{why}"),
-            TurnsError::NotARepo => write!(f, "不在 git 仓库里"),
-            TurnsError::NoSuchTurn => write!(f, "没有这一轮的记录"),
-            TurnsError::NeedPane => write!(f, "要指定 --pane"),
+            TurnsError::Unavailable(why) => write!(f, "{}", tr!("git 不可用：{why}", why = why)),
+            TurnsError::NotARepo => write!(f, "{}", tr!("不在 git 仓库里")),
+            TurnsError::NoSuchTurn => write!(f, "{}", tr!("没有这一轮的记录")),
+            TurnsError::NeedPane => write!(f, "{}", tr!("要指定 --pane")),
             TurnsError::Git(msg) | TurnsError::Conflict(msg) | TurnsError::NotFound(msg) => {
                 write!(f, "{msg}")
             }
@@ -433,14 +434,14 @@ impl Engine {
                     }
                     .ok_or(TurnsError::NoSuchTurn)?;
                     reply.turn = turn.meta.n;
-                    reply.base_label = format!("第 {} 轮开始", turn.meta.n);
+                    reply.base_label = tr!("第 {n} 轮开始", n = turn.meta.n);
                     let closed = turn
                         .head
                         .clone()
                         .filter(|_| !matches!(base, Base::SinceTurn(_)));
                     match closed {
                         Some(head) => {
-                            reply.head_label = format!("第 {} 轮结束", turn.meta.n);
+                            reply.head_label = tr!("第 {n} 轮结束", n = turn.meta.n);
                             reply.low_precision = turn.meta.low_precision;
                             reply.interrupted = turn.meta.interrupted;
                             reply.overlaps = overlapping(&all, turn);
@@ -453,7 +454,7 @@ impl Engine {
                         }
                         None => {
                             let live = s.snapshot("live")?;
-                            reply.head_label = "当前工作区".into();
+                            reply.head_label = tr!("当前工作区").into();
                             reply.low_precision = turn.meta.low_precision;
                             reply.overlaps = overlapping(&all, turn);
                             (
@@ -471,14 +472,14 @@ impl Engine {
                         .unwrap_or_else(|| EMPTY_TREE.to_string());
                     let live = s.snapshot("live")?;
                     reply.base_label = "HEAD".into();
-                    reply.head_label = "当前工作区".into();
+                    reply.head_label = tr!("当前工作区").into();
                     (head_tree, live.commit, live.uncaptured, Vec::new())
                 }
                 Base::Ref(name) => {
                     let tree = s.merge_base_tree(name)?;
                     let live = s.snapshot("live")?;
                     reply.base_label = name.clone();
-                    reply.head_label = "当前工作区".into();
+                    reply.head_label = tr!("当前工作区").into();
                     (tree, live.commit, live.uncaptured, Vec::new())
                 }
             };

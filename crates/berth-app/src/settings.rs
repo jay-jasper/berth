@@ -1,5 +1,6 @@
 //! 窗口用的设置：配置文件（`berth_client::config`）加上平台的默认字体、内置主题。
 
+use berth_i18n::tr;
 use std::path::PathBuf;
 
 use berth_client::config::{Config, DEFAULT_FONT_SIZE, FONT_SIZES, ProgramWrite, parse, read};
@@ -51,6 +52,8 @@ impl Settings {
             self.config = config;
         }
         let config = self.config();
+        // 界面语言跟着设置走（改了设置，下一次画的时候就是新的）。
+        berth_i18n::configure(&config.language);
         self.theme = theme(&config);
         self.families = config.font_family.clone();
         self.families.extend(default_families());
@@ -59,8 +62,12 @@ impl Settings {
         }
         self.problem = match &warnings[..] {
             [] => String::new(),
-            [one] => format!("配置：{one}"),
-            [first, ..] => format!("配置：{first}（共 {} 处）", warnings.len()),
+            [one] => tr!("配置：{one}", one = one),
+            [first, ..] => tr!(
+                "配置：{first}（共 {warnings_len} 处）",
+                first = first,
+                warnings_len = warnings.len()
+            ),
         };
     }
 

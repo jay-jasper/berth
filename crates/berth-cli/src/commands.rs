@@ -1,5 +1,6 @@
 //! 子命令的实现。
 
+use berth_i18n::tr;
 use std::ffi::OsString;
 use std::io::Read;
 use std::time::Duration;
@@ -121,10 +122,10 @@ fn proxy(paths: &Paths) -> Result<(), Fail> {
     drop(connect(paths)?);
     let socket = paths
         .daemon_socket()
-        .map_err(|e| Fail::new(format!("socket：{e}")))?;
+        .map_err(|e| Fail::new(tr!("socket：{e}", e = e)))?;
     let stream = std::sync::Arc::new(
         berth_client::client::connect_stream(&socket)
-            .map_err(|e| Fail::new(format!("连不上 berthd：{e}")))?,
+            .map_err(|e| Fail::new(tr!("连不上 berthd：{e}", e = e)))?,
     );
     // 退出码：一边正常读到结尾是 0；读写出错（daemon 没了、管道坏了）是 1。
     let up = stream.clone();
@@ -170,16 +171,16 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
         DaemonCmd::Proxy { .. } => proxy(paths),
         DaemonCmd::Start => {
             if Client::connect(paths, ClientKind::Cli).is_ok() {
-                println!("berthd 已在运行");
+                println!("{}", tr!("berthd 已在运行"));
                 return Ok(());
             }
             connect(paths)?;
-            println!("berthd 已启动");
+            println!("{}", tr!("berthd 已启动"));
             Ok(())
         }
         DaemonCmd::Stop => {
             let Ok(mut c) = Client::connect(paths, ClientKind::Cli) else {
-                println!("berthd 未在运行");
+                println!("{}", tr!("berthd 未在运行"));
                 return Ok(());
             };
             reply(c.command(Command::StopDaemon(term_proto::msg::StopDaemon {}))?)?;
@@ -189,11 +190,11 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             while !lock_is_free(paths) {
                 if std::time::Instant::now() >= deadline {
-                    return Err(Fail::new("berthd 没有在 5 秒内退出"));
+                    return Err(Fail::new(tr!("berthd 没有在 5 秒内退出")));
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            println!("berthd 已停止（pane 里的进程继续运行）");
+            println!("{}", tr!("berthd 已停止（pane 里的进程继续运行）"));
             Ok(())
         }
         DaemonCmd::Status { json } => {
@@ -221,7 +222,7 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
                     })
                 );
             } else if let Some(c) = &client {
-                println!("berthd 正在运行");
+                println!("{}", tr!("berthd 正在运行"));
                 if let Some(pid) = pid {
                     println!("  pid      {pid}");
                 }
@@ -233,16 +234,16 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
                     let note = if (cfg!(target_os = "linux") && launch == "setsid")
                         || launch == "windows-job"
                     {
-                        "（随登录会话 / 终端关闭而结束）"
+                        tr!("（随登录会话 / 终端关闭而结束）")
                     } else {
                         ""
                     };
                     println!("  launch   {launch}{note}");
                 }
             } else {
-                println!("berthd 未在运行");
+                println!("{}", tr!("berthd 未在运行"));
                 if let Some(reason) = launch.strip_prefix("failed: ") {
-                    println!("  上次启动失败：{reason}");
+                    println!("{}", tr!("  上次启动失败：{reason}", reason = reason));
                 }
             }
             if running {
@@ -250,7 +251,7 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
             } else {
                 Err(Fail {
                     code: exit::ERROR,
-                    msg: "berthd 未在运行".into(),
+                    msg: tr!("berthd 未在运行").into(),
                 })
             }
         }
@@ -286,7 +287,7 @@ fn parse_duration(s: &str) -> Result<Duration, Fail> {
 fn parse_hex(s: &str) -> Result<Vec<u8>, Fail> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     if !s.len().is_multiple_of(2) {
-        return Err(Fail::usage("十六进制长度应为偶数"));
+        return Err(Fail::usage(tr!("十六进制长度应为偶数")));
     }
     (0..s.len())
         .step_by(2)
@@ -473,8 +474,16 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         Cmd::Update => {
             use berth_client::update::{CURRENT, PAGE, check};
             match check().map_err(|msg| Fail { code: 1, msg })? {
-                Some(new) => println!("有新版本 {new}（现在是 {CURRENT}）\n下载：{PAGE}"),
-                None => println!("没有比 {CURRENT} 更新的版本"),
+                Some(new) => println!(
+                    "{}",
+                    tr!(
+                        "有新版本 {new}（现在是 {CURRENT}）\n下载：{PAGE}",
+                        new = new,
+                        CURRENT = CURRENT,
+                        PAGE = PAGE
+                    )
+                ),
+                None => println!("{}", tr!("没有比 {CURRENT} 更新的版本", CURRENT = CURRENT)),
             }
             Ok(())
         }
@@ -558,7 +567,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             let mut c = connect(paths)?;
             if test {
                 reply(c.command(Command::NotifyTest(NotifyTest { pane }))?)?;
-                println!("命令跑完了，退出码 0");
+                println!("{}", tr!("命令跑完了，退出码 0"));
                 return Ok(());
             }
             reply(c.command(Command::Notify(Notify {
@@ -589,7 +598,9 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
             };
             let cwd = match cwd {
                 Some(d) => d,
-                None => std::env::current_dir().map_err(|e| Fail::new(format!("当前目录：{e}")))?,
+                None => {
+                    std::env::current_dir().map_err(|e| Fail::new(tr!("当前目录：{e}", e = e)))?
+                }
             };
             let env = std::env::vars_os()
                 .map(|(k, v)| EnvVar {
@@ -630,7 +641,7 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
         PaneCmd::Rename { pane, name } => {
             let name = name.trim();
             if name.chars().count() > 80 || name.chars().any(char::is_control) {
-                return Err(Fail::new("名字最多 80 个字，不能有控制字符"));
+                return Err(Fail::new(tr!("名字最多 80 个字，不能有控制字符")));
             }
             reply(c.command(Command::SetTitle(SetTitle {
                 pane,
@@ -660,10 +671,10 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 let mut buf = Vec::new();
                 std::io::stdin()
                     .read_to_end(&mut buf)
-                    .map_err(|e| Fail::new(format!("标准输入：{e}")))?;
+                    .map_err(|e| Fail::new(tr!("标准输入：{e}", e = e)))?;
                 buf
             } else {
-                return Err(Fail::usage("需要 --text、--stdin 或 --raw 之一"));
+                return Err(Fail::usage(tr!("需要 --text、--stdin 或 --raw 之一")));
             };
             if enter {
                 bytes.push(b'\r');

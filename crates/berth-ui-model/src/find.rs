@@ -2,6 +2,7 @@
 //!
 //! 已经进了历史的行不会变，那里的命中留着；屏幕上的每来一帧就重找。
 
+use berth_i18n::tr;
 use std::collections::BTreeSet;
 
 use term_core::find::{Hit, MAX_NEEDLE};
@@ -482,31 +483,36 @@ impl Find {
             return String::new();
         }
         if !self.searchable() {
-            return "要找的文字太长".into();
+            return tr!("要找的文字太长").into();
         }
         if !self.error.is_empty() {
-            return format!("正则写错了：{}", self.error);
+            return tr!("正则写错了：{error}", error = self.error);
         }
         let n = self.hits.len();
         if self.scoped && self.wants_scope().is_some() {
-            return "正在找那条命令".into();
+            return tr!("正在找那条命令").into();
         }
         let more = if self.full {
-            "以上（只列了最近的）"
+            tr!("以上（只列了最近的）")
         } else if !self.done() {
-            "，还在找"
+            tr!("，还在找")
         } else {
             ""
         };
         match self.current() {
-            _ if n == 0 && more.is_empty() => "没有找到".into(),
-            _ if n == 0 => "正在找".into(),
+            _ if n == 0 && more.is_empty() => tr!("没有找到").into(),
+            _ if n == 0 => tr!("正在找").into(),
             // 从最新的数起：往上找着的时候编号不变。
             Some(hit) => {
                 let nth = self.hits.range(hit..).count();
-                format!("第 {nth} 处，共 {n} 处{more}")
+                tr!(
+                    "第 {nth} 处，共 {n} 处{more}",
+                    nth = nth,
+                    n = n,
+                    more = more
+                )
             }
-            None => format!("共 {n} 处{more}"),
+            None => tr!("共 {n} 处{more}", n = n, more = more),
         }
     }
 }

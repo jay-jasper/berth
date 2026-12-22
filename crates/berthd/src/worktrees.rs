@@ -9,6 +9,7 @@
 //! 批准记录，把核对过的**命令原文**存进 `WtRt::run`；之后 `wt_setup` / `wt_tabs` 只执行那份清单里的
 //! 文字，并在执行前再核对一次。`archive` 同理（`wt_remove_checked`）。没有别的地方会执行仓库的命令。
 
+use berth_i18n::tr;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -56,9 +57,9 @@ fn not_found(msg: impl Into<String>) -> Fail {
 
 fn git_fail(e: GitError) -> Fail {
     match e {
-        GitError::NotARepo => not_found("不在 git 仓库里"),
+        GitError::NotARepo => not_found(tr!("不在 git 仓库里")),
         GitError::Failed { stderr, .. } if stderr.contains("not a git repository") => {
-            not_found("不在 git 仓库里")
+            not_found(tr!("不在 git 仓库里"))
         }
         GitError::Failed { stderr, .. } if !stderr.is_empty() => (Reason::Internal, stderr),
         other => (Reason::Internal, other.to_string()),
@@ -91,7 +92,7 @@ pub struct Scan {
 /// 扫描 `dir` 所在的仓库（git 线程上调用）。
 pub fn scan(git: &Git, dir: &Path) -> Result<Scan, Fail> {
     if !dir.is_absolute() {
-        return Err((Reason::Invalid, "要给绝对路径".into()));
+        return Err((Reason::Invalid, tr!("要给绝对路径").into()));
     }
     let list = berth_git::list_worktrees(git, dir).map_err(git_fail)?;
     let mut wts = Vec::new();
@@ -118,7 +119,7 @@ pub fn scan(git: &Git, dir: &Path) -> Result<Scan, Fail> {
             main: w.main,
         });
     }
-    let root = root.ok_or_else(|| not_found("找不到主 checkout（裸仓库？）"))?;
+    let root = root.ok_or_else(|| not_found(tr!("找不到主 checkout（裸仓库？）")))?;
     let conf = repoconf::load(Path::new(&root));
     Ok(Scan {
         root,
@@ -174,16 +175,18 @@ pub(crate) fn to_state(
     let stage = meta.map_or("", |m| m.stage.as_str());
     let progress = match rt.and_then(|r| r.progress.clone()) {
         _ if rt.is_some_and(|r| r.missing) => Some(WorktreeProgress {
-            step: "目录不在了".into(),
-            error: "这个 worktree 的目录找不到了（被移走或删掉了？）：把它恢复，或删除这条记录"
-                .into(),
+            step: tr!("目录不在了").into(),
+            error: tr!(
+                "这个 worktree 的目录找不到了（被移走或删掉了？）：把它恢复，或删除这条记录"
+            )
+            .into(),
             ..Default::default()
         }),
         Some(p) => Some(p),
         // 新建没做完、又没有运行时状态：daemon 重启过。
         None if !stage.is_empty() && rt.is_none() => Some(WorktreeProgress {
-            step: "新建".into(),
-            error: "新建被打断了（daemon 重启过）：可以重试或删除".into(),
+            step: tr!("新建").into(),
+            error: tr!("新建被打断了（daemon 重启过）：可以重试或删除").into(),
             ..Default::default()
         }),
         None => None,
@@ -231,7 +234,7 @@ pub fn resolve<'a>(
     wts: impl Iterator<Item = &'a WorktreeState> + Clone,
 ) -> Result<&'a WorktreeState, Fail> {
     if key.is_empty() {
-        return Err((Reason::Invalid, "要指定 worktree".into()));
+        return Err((Reason::Invalid, tr!("要指定 worktree").into()));
     }
     if let Some(w) = wts.clone().find(|w| w.id == key) {
         return Ok(w);
@@ -239,17 +242,20 @@ pub fn resolve<'a>(
     // 绝对路径：它落在哪个 worktree 里（在子目录里说 `.` 也算）。
     if Path::new(key).is_absolute() {
         return owner_of(Path::new(key), wts)
-            .ok_or_else(|| not_found(format!("这个目录不在已知的 worktree 里：{key}")));
+            .ok_or_else(|| not_found(tr!("这个目录不在已知的 worktree 里：{key}", key = key)));
     }
     let by_branch: Vec<&WorktreeState> = wts
         .filter(|w| w.branch == key && repo.is_none_or(|r| w.repo == r))
         .collect();
     match by_branch.as_slice() {
         [w] => Ok(w),
-        [] => Err(not_found(format!("没有这个 worktree：{key}"))),
+        [] => Err(not_found(tr!("没有这个 worktree：{key}", key = key))),
         _ => Err((
             Reason::Invalid,
-            format!("有多个仓库的 worktree 叫 {key}：用路径或 id，或加 --repo"),
+            tr!(
+                "有多个仓库的 worktree 叫 {key}：用路径或 id，或加 --repo",
+                key = key
+            ),
         )),
     }
 }
@@ -299,7 +305,7 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
     }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return (false, format!("起不来：{e}")),
+        Err(e) => return (false, tr!("起不来：{e}", e = e)),
     };
     let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
     let readers: Vec<_> = [
@@ -358,7 +364,7 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
     }
     match status {
         Some(s) => (s.success(), out),
-        None => (false, format!("{out}\n（超时，已终止）")),
+        None => (false, tr!("{out}\n（超时，已终止）", out = out)),
     }
 }
 
@@ -423,7 +429,7 @@ pub(crate) fn with_git<T>(
 }
 
 fn no_git(why: String) -> Fail {
-    (Reason::Unsupported, format!("git 不可用：{why}"))
+    (Reason::Unsupported, tr!("git 不可用：{why}", why = why))
 }
 
 type AfterScan = Box<dyn FnOnce(&mut Daemon, Result<String, Fail>) + Send>;
@@ -732,7 +738,7 @@ impl Daemon {
     fn own_worktree_only(&self, conn: u64, w: &WorktreeState, what: &str) -> Result<(), Fail> {
         match self.caller(conn) {
             Caller::Pane(pane) if self.state.pane(&pane).is_none_or(|p| p.worktree != w.id) => {
-                Err(conflict(format!("在 pane 里{what}")))
+                Err(conflict(tr!("在 pane 里{what}", what = what)))
             }
             _ => Ok(()),
         }
@@ -757,7 +763,11 @@ impl Daemon {
         f: impl FnOnce(&mut Daemon, String) + Send + 'static,
     ) {
         if !Path::new(&dir).is_absolute() {
-            return self.wt_reply(conn, req_id, Err((Reason::Invalid, "要给绝对路径".into())));
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err((Reason::Invalid, tr!("要给绝对路径").into())),
+            );
         }
         self.scan_repo(
             PathBuf::from(dir),
@@ -805,14 +815,14 @@ impl Daemon {
                     return self.wt_reply(
                         conn,
                         req_id,
-                        Err((Reason::Invalid, "要给绝对路径".into())),
+                        Err((Reason::Invalid, tr!("要给绝对路径").into())),
                     );
                 }
                 self.scan_repo(
                     PathBuf::from(a.path),
                     Some(Box::new(move |d, r| {
                         let r = r.map(|root| WorktreeReply {
-                            message: format!("已添加 {root}"),
+                            message: tr!("已添加 {root}", root = root),
                             worktrees: d
                                 .state
                                 .worktrees()
@@ -830,11 +840,11 @@ impl Daemon {
                     Some(root) => {
                         self.forget_repo(&root);
                         Ok(WorktreeReply {
-                            message: format!("已移除 {root}（仓库与 worktree 都没动）"),
+                            message: tr!("已移除 {root}（仓库与 worktree 都没动）", root = root),
                             ..Default::default()
                         })
                     }
-                    None => Err(not_found(format!("不认识这个仓库：{}", f.root))),
+                    None => Err(not_found(tr!("不认识这个仓库：{root}", root = f.root))),
                 };
                 self.wt_reply(conn, req_id, r);
             }
@@ -871,7 +881,11 @@ impl Daemon {
             return self.list_after(conn, req_id, roots, None);
         }
         if !Path::new(&l.repo).is_absolute() {
-            return self.wt_reply(conn, req_id, Err((Reason::Invalid, "要给绝对路径".into())));
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err((Reason::Invalid, tr!("要给绝对路径").into())),
+            );
         }
         self.scan_repo(
             PathBuf::from(l.repo),
@@ -910,27 +924,35 @@ impl Daemon {
 
     fn wt_new(&mut self, conn: u64, req_id: u64, n: WorktreeNew) {
         if !Path::new(&n.repo).is_absolute() {
-            return self.wt_reply(conn, req_id, Err((Reason::Invalid, "要给绝对路径".into())));
+            return self.wt_reply(
+                conn,
+                req_id,
+                Err((Reason::Invalid, tr!("要给绝对路径").into())),
+            );
         }
         if n.base.starts_with('-') {
             return self.wt_reply(
                 conn,
                 req_id,
-                Err((Reason::Invalid, format!("起点不合法：{}", n.base))),
+                Err((Reason::Invalid, tr!("起点不合法：{base}", base = n.base))),
             );
         }
         let dir = PathBuf::from(&n.repo);
         self.git_call(move |engine| {
             let result = with_git(engine, |g| {
                 let main = berth_git::main_root(g, &dir).map_err(git_fail)?;
-                berth_git::check_branch_name(g, &main, &n.branch)
-                    .map_err(|_| (Reason::Invalid, format!("分支名不合法：{}", n.branch)))?;
+                berth_git::check_branch_name(g, &main, &n.branch).map_err(|_| {
+                    (
+                        Reason::Invalid,
+                        tr!("分支名不合法：{branch}", branch = n.branch),
+                    )
+                })?;
                 if berth_git::branch_exists(g, &main, &n.branch).map_err(git_fail)? {
-                    return Err(conflict(format!("分支已经存在：{}", n.branch)));
+                    return Err(conflict(tr!("分支已经存在：{branch}", branch = n.branch)));
                 }
                 let path = berth_git::default_worktree_path(&main, &n.branch);
                 if std::fs::symlink_metadata(&path).is_ok() {
-                    return Err(conflict(format!("路径已经存在：{}", path.display())));
+                    return Err(conflict(tr!("路径已经存在：{path}", path = path.display())));
                 }
                 let base = if n.base.is_empty() {
                     berth_git::default_branch(g, &main)
@@ -938,8 +960,12 @@ impl Daemon {
                     n.base.clone()
                 };
                 if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| (Reason::Internal, format!("{}：{e}", parent.display())))?;
+                    std::fs::create_dir_all(parent).map_err(|e| {
+                        (
+                            Reason::Internal,
+                            tr!("{parent}：{e}", parent = parent.display(), e = e),
+                        )
+                    })?;
                 }
                 berth_git::add_worktree(g, &main, &path, &n.branch, &base).map_err(git_fail)?;
                 let s = scan(g, &main)?;
@@ -963,7 +989,10 @@ impl Daemon {
                     return d.wt_reply(
                         conn,
                         req_id,
-                        Err((Reason::Internal, "新建之后没有找到这个 worktree".into())),
+                        Err((
+                            Reason::Internal,
+                            tr!("新建之后没有找到这个 worktree").into(),
+                        )),
                     );
                 };
                 let meta = WorktreeMeta {
@@ -985,7 +1014,7 @@ impl Daemon {
                 d.wt.rt.insert(
                     id.clone(),
                     WtRt {
-                        progress: step("复制本地文件"),
+                        progress: step(tr!("复制本地文件")),
                         ..Default::default()
                     },
                 );
@@ -994,7 +1023,7 @@ impl Daemon {
                     conn,
                     req_id,
                     Ok(WorktreeReply {
-                        message: "已新建".into(),
+                        message: tr!("已新建").into(),
                         worktree: d.state.worktree(&id).cloned().map(Box::new),
                         ..Default::default()
                     }),
@@ -1027,7 +1056,7 @@ impl Daemon {
             return;
         };
         self.wt.rt.entry(id.to_string()).or_default().busy = true;
-        self.wt_stage(id, "copy", step("复制本地文件"));
+        self.wt_stage(id, "copy", step(tr!("复制本地文件")));
         let (shared, cloned) = self
             .wt
             .confs
@@ -1060,16 +1089,19 @@ impl Daemon {
                         .zip(hashes),
                 );
                 if let Err(e) = save_copied(&manifest, &known) {
-                    notes.push(format!(
-                        "复制清单没存下来（删除时会和主 checkout 现在的文件比）：{e}"
+                    notes.push(tr!(
+                        "复制清单没存下来（删除时会和主 checkout 现在的文件比）：{e}",
+                        e = e
                     ));
                 }
                 if plan.truncated {
-                    notes.push(".worktreeinclude 匹配的文件超出预算，只复制了一部分".to_string());
+                    notes.push(
+                        tr!(".worktreeinclude 匹配的文件超出预算，只复制了一部分").to_string(),
+                    );
                 }
                 for dir in &shared {
                     if let Err(why) = berth_git::link_shared(&g, &main, &dst, dir) {
-                        notes.push(format!("共享目录没有链接：{why}"));
+                        notes.push(tr!("共享目录没有链接：{why}", why = why));
                     }
                 }
                 Ok(notes)
@@ -1082,7 +1114,7 @@ impl Daemon {
                         rt.notes = notes;
                         d.wt_approve_step(&id);
                     }
-                    Err((_, why)) => d.wt_fail(&id, "复制本地文件", why),
+                    Err((_, why)) => d.wt_fail(&id, tr!("复制本地文件"), why),
                 }
             })
         });
@@ -1127,7 +1159,7 @@ impl Daemon {
             PathBuf::from(&w.repo),
             Some(Box::new(move |d, r| match r {
                 Ok(_) => d.wt_approve_checked(&id),
-                Err((_, why)) => d.wt_fail(&id, "读 berth.toml", why),
+                Err((_, why)) => d.wt_fail(&id, tr!("读 berth.toml"), why),
             })),
         );
     }
@@ -1155,7 +1187,7 @@ impl Daemon {
             } else {
                 "approve"
             };
-            return self.wt_stage(id, stage, step("等你批准仓库命令"));
+            return self.wt_stage(id, stage, step(tr!("等你批准仓库命令")));
         }
         rt.run = Some(cmds);
         self.wt_setup(id);
@@ -1244,8 +1276,8 @@ impl Daemon {
             }
             return;
         }
-        self.wt_stage(id, "setup", step("运行 setup"));
-        match self.wt_pane(&w, shell_argv(&setup), "准备") {
+        self.wt_stage(id, "setup", step(tr!("运行 setup")));
+        match self.wt_pane(&w, shell_argv(&setup), tr!("准备")) {
             Some(pane) => {
                 // 记下是哪个 pane 在跑：daemon 重启后还能认出它（不会再起一个，它跑完后接着往下走）。
                 let stage = format!("setup:{pane}");
@@ -1260,7 +1292,7 @@ impl Daemon {
                     self.wt_tabs(id);
                 }
             }
-            None => self.wt_fail(id, "运行 setup", "「准备」pane 起不来".into()),
+            None => self.wt_fail(id, tr!("运行 setup"), tr!("「准备」pane 起不来").into()),
         }
     }
 
@@ -1275,8 +1307,8 @@ impl Daemon {
         let Some(run) = self.approved_run(&w) else {
             self.wt_fail(
                 id,
-                "打开默认 pane",
-                "仓库命令的批准变了：重试以重新核对".into(),
+                tr!("打开默认 pane"),
+                tr!("仓库命令的批准变了：重试以重新核对").into(),
             );
             return false;
         };
@@ -1311,37 +1343,40 @@ impl Daemon {
         };
         if code == 0 {
             // setup 做完了：记下来（之后重试不再重跑它），再开默认 pane——清单不在了就先回去核对。
-            self.wt_stage(&id, "tabs", step("打开默认 pane"));
+            self.wt_stage(&id, "tabs", step(tr!("打开默认 pane")));
             self.wt_setup(&id);
         } else {
             self.wt_fail(
                 &id,
-                "运行 setup",
-                format!("setup 失败（退出码 {code}），输出在「准备」pane 里"),
+                tr!("运行 setup"),
+                tr!(
+                    "setup 失败（退出码 {code}），输出在「准备」pane 里",
+                    code = code
+                ),
             );
         }
     }
 
     /// 从停下的那一步继续。仓库命令总是回到审批那一步重新读文件、重新核对，不直接执行。
     fn wt_retry(&mut self, conn: u64, w: &WorktreeState) -> Result<WorktreeReply, Fail> {
-        self.own_worktree_only(conn, w, "只能重试自己所在的 worktree")?;
+        self.own_worktree_only(conn, w, tr!("只能重试自己所在的 worktree"))?;
         let running =
             self.wt.rt.get(&w.id).is_some_and(|r| r.busy) || self.setup_pane_of(w).is_some();
         if running {
-            return Err(conflict("这一步还在进行中"));
+            return Err(conflict(tr!("这一步还在进行中")));
         }
         let stage = self.stage_of(w);
         self.wt.rt.entry(w.id.clone()).or_default();
         match stage.as_str() {
             "copy" => self.wt_copy(&w.id),
             "approve" | "setup" | "tabs" => {
-                self.wt_stage(&w.id, &stage, step("核对仓库命令"));
+                self.wt_stage(&w.id, &stage, step(tr!("核对仓库命令")));
                 self.wt_approve_step(&w.id);
             }
-            _ => return Err(conflict("这个 worktree 没有要继续的步骤")),
+            _ => return Err(conflict(tr!("这个 worktree 没有要继续的步骤"))),
         }
         Ok(WorktreeReply {
-            message: "已继续".into(),
+            message: tr!("已继续").into(),
             worktree: self.state.worktree(&w.id).cloned().map(Box::new),
             ..Default::default()
         })
@@ -1349,19 +1384,19 @@ impl Daemon {
 
     /// 不运行这次新建剩下的仓库命令（setup、默认 pane），结束新建（窗口审批卡片上的「不运行」）。
     fn wt_skip(&mut self, conn: u64, w: &WorktreeState) -> Result<WorktreeReply, Fail> {
-        self.own_worktree_only(conn, w, "只能操作自己所在的 worktree")?;
+        self.own_worktree_only(conn, w, tr!("只能操作自己所在的 worktree"))?;
         if self.setup_pane_of(w).is_some() {
-            return Err(conflict("setup 还在跑：等它结束，或关掉「准备」pane"));
+            return Err(conflict(tr!("setup 还在跑：等它结束，或关掉「准备」pane")));
         }
         if !matches!(self.stage_of(w).as_str(), "approve" | "setup" | "tabs") {
-            return Err(conflict("这个 worktree 没有等着运行的仓库命令"));
+            return Err(conflict(tr!("这个 worktree 没有等着运行的仓库命令")));
         }
         let rt = self.wt.rt.entry(w.id.clone()).or_default();
         rt.pending.clear();
         rt.run = None;
         self.wt_stage(&w.id, "", None);
         Ok(WorktreeReply {
-            message: "没有运行仓库命令".into(),
+            message: tr!("没有运行仓库命令").into(),
             worktree: self.state.worktree(&w.id).cloned().map(Box::new),
             ..Default::default()
         })
@@ -1375,12 +1410,14 @@ impl Daemon {
             return Ok(());
         }
         match self.caller(conn) {
-            Caller::Pane(_) => Err(conflict(
-                "在 Berth 的 pane 里不能批准仓库命令（agent 也在 pane 里）：在 Berth 窗口里批准，或到别的终端里运行",
-            )),
-            Caller::Detached if std::env::var_os(APPROVE_WITHOUT_TTY).is_none() => Err(conflict(
-                "批准仓库命令要在你自己的终端里运行，或在 Berth 窗口里点（脚本 / CI：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）",
-            )),
+            Caller::Pane(_) => Err(conflict(tr!(
+                "在 Berth 的 pane 里不能批准仓库命令（agent 也在 pane 里）：在 Berth 窗口里批准，或到别的终端里运行"
+            ))),
+            Caller::Detached if std::env::var_os(APPROVE_WITHOUT_TTY).is_none() => {
+                Err(conflict(tr!(
+                    "批准仓库命令要在你自己的终端里运行，或在 Berth 窗口里点（脚本 / CI：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）"
+                )))
+            }
             _ => Ok(()),
         }
     }
@@ -1395,9 +1432,9 @@ impl Daemon {
             let pending = d.approvals().pending(&repo_id, &all);
             if a.list {
                 let message = if pending.is_empty() {
-                    "没有等批准的命令".into()
+                    tr!("没有等批准的命令").into()
                 } else {
-                    format!("{} 条命令等批准", pending.len())
+                    tr!("{pending_len} 条命令等批准", pending_len = pending.len())
                 };
                 return d.wt_reply(
                     conn,
@@ -1417,10 +1454,10 @@ impl Daemon {
                     .approvals()
                     .revoke(&repo_id)
                     .map(|()| WorktreeReply {
-                        message: "已撤销这个仓库的全部批准".into(),
+                        message: tr!("已撤销这个仓库的全部批准").into(),
                         ..Default::default()
                     })
-                    .map_err(|e| (Reason::Internal, format!("批准记录写不了：{e}")));
+                    .map_err(|e| (Reason::Internal, tr!("批准记录写不了：{e}", e = e)));
                 return d.wt_reply(conn, req_id, r);
             }
             // 只批准请求里点名的那几条（用户看过的），而且它们现在仍然等批准：
@@ -1431,7 +1468,7 @@ impl Daemon {
                     req_id,
                     Err((
                         Reason::Invalid,
-                        "要给出批准哪几条命令（先列出来看一遍）".into(),
+                        tr!("要给出批准哪几条命令（先列出来看一遍）").into(),
                     )),
                 );
             }
@@ -1445,13 +1482,14 @@ impl Daemon {
                 return d.wt_reply(
                     conn,
                     req_id,
-                    Err((Reason::Internal, format!("批准记录写不了：{e}"))),
+                    Err((Reason::Internal, tr!("批准记录写不了：{e}", e = e))),
                 );
             }
-            let mut message = format!("已批准 {} 条命令", chosen.len());
+            let mut message = tr!("已批准 {chosen_len} 条命令", chosen_len = chosen.len());
             if changed > 0 {
-                message.push_str(&format!(
-                    "；另有 {changed} 条已经变了或不再等批准，没有批准（重新列出来看）"
+                message.push_str(&tr!(
+                    "；另有 {changed} 条已经变了或不再等批准，没有批准（重新列出来看）",
+                    changed = changed
                 ));
             }
             d.wt_reply(
@@ -1485,16 +1523,19 @@ impl Daemon {
         {
             return Err((
                 Reason::Invalid,
-                format!("状态只能是 {}", STATUSES.join(" / ")),
+                tr!("状态只能是 {v}", v = STATUSES.join(" / ")),
             ));
         }
         if s.comment
             .as_ref()
             .is_some_and(|c| c.chars().count() > MAX_COMMENT)
         {
-            return Err((Reason::Invalid, format!("备注最多 {MAX_COMMENT} 个字符")));
+            return Err((
+                Reason::Invalid,
+                tr!("备注最多 {MAX_COMMENT} 个字符", MAX_COMMENT = MAX_COMMENT),
+            ));
         }
-        self.own_worktree_only(conn, &w, "只能设置自己所在的 worktree")?;
+        self.own_worktree_only(conn, &w, tr!("只能设置自己所在的 worktree"))?;
         self.wt_meta_update(&w, |m| {
             if let Some(st) = s.status {
                 m.status = st;
@@ -1505,7 +1546,7 @@ impl Daemon {
         });
         self.wt_touch(&w.id);
         Ok(WorktreeReply {
-            message: "已更新".into(),
+            message: tr!("已更新").into(),
             worktree: self.state.worktree(&w.id).cloned().map(Box::new),
             ..Default::default()
         })
@@ -1522,10 +1563,10 @@ impl Daemon {
             return self.wt_reply(
                 conn,
                 req_id,
-                Err((Reason::Invalid, "主 checkout 不能删除".into())),
+                Err((Reason::Invalid, tr!("主 checkout 不能删除").into())),
             );
         }
-        if let Err(e) = self.own_worktree_only(conn, &w, "不能删除别的 worktree") {
+        if let Err(e) = self.own_worktree_only(conn, &w, tr!("不能删除别的 worktree")) {
             return self.wt_reply(conn, req_id, Err(e));
         }
         // 重新读一次 berth.toml：要跑的 archive 得是现在文件里的。
@@ -1545,7 +1586,7 @@ impl Daemon {
             return self.wt_reply(
                 conn,
                 req_id,
-                Err((Reason::Invalid, "主 checkout 不能删除".into())),
+                Err((Reason::Invalid, tr!("主 checkout 不能删除").into())),
             );
         }
         let repo = w.repo.clone();
@@ -1606,9 +1647,9 @@ impl Daemon {
             return self.wt_reply(
                 conn,
                 req_id,
-                Err(conflict(
-                    "archive 命令还没批准：先 `berth worktree approve`，或用 --force 跳过它",
-                )),
+                Err(conflict(tr!(
+                    "archive 命令还没批准：先 `berth worktree approve`，或用 --force 跳过它"
+                ))),
             );
         }
         // 窗口里确认过的强制删除：没批准的 archive 比用户看到的多了，就不按那次确认跳过它们。
@@ -1617,9 +1658,9 @@ impl Daemon {
             return self.wt_reply(
                 conn,
                 req_id,
-                Err(conflict(
-                    "确认之后 archive 命令变了（有新的没批准的命令）：重新看一遍再删",
-                )),
+                Err(conflict(tr!(
+                    "确认之后 archive 命令变了（有新的没批准的命令）：重新看一遍再删"
+                ))),
             );
         }
         // 只执行刚核对过批准记录的那几条原文；没批准（且 --force）就不跑。
@@ -1629,7 +1670,7 @@ impl Daemon {
             Vec::new()
         };
         if !self.wt.removing.insert(w.id.clone()) {
-            return self.wt_reply(conn, req_id, Err(conflict("这个 worktree 正在删除")));
+            return self.wt_reply(conn, req_id, Err(conflict(tr!("这个 worktree 正在删除"))));
         }
         let wt = w.clone();
         let manifest = copied_path(&self.paths.data_dir, &w.id);
@@ -1660,20 +1701,14 @@ impl Daemon {
                             .filter(|f| !rm.seen_local.contains(f)),
                     );
                     if !unseen.is_empty() {
-                        return Err(conflict(format!(
-                            "确认之后又有新的改动，没有删除（重新看一遍再删）：\n  {}",
-                            unseen.join("\n  ")
-                        )));
+                        return Err(conflict(tr!("确认之后又有新的改动，没有删除（重新看一遍再删）：\n  {v}", v = unseen.join("\n  "))));
                     }
                 }
                 // 先做只读的检查：会被拒绝的删除，不该先让 archive 的副作用发生（审查 I6）。
                 if !rm.force {
                     let dirty = berth_git::dirty_files(&g, &path, 20).map_err(git_fail)?;
                     if !dirty.is_empty() {
-                        return Err(conflict(format!(
-                            "有未提交的改动或未跟踪的文件，没有删除（--force 照删）：\n  {}",
-                            dirty.join("\n  ")
-                        )));
+                        return Err(conflict(tr!("有未提交的改动或未跟踪的文件，没有删除（--force 照删）：\n  {v}", v = dirty.join("\n  "))));
                     }
                 }
                 // 被 git 忽略的本地文件（.env 之类）git 不会拦：在这个 worktree 里改过的、新加的
@@ -1684,19 +1719,14 @@ impl Daemon {
                         berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20, &clone_dirs)
                             .map_err(git_fail)?;
                     if !local.is_empty() {
-                        return Err(conflict(format!(
-                            "这些本地文件（被 git 忽略）在这个 worktree 里改过或是新加的，删除会丢掉它们（--discard-local 放弃它们）：\n  {}",
-                            local.join("\n  ")
-                        )));
+                        return Err(conflict(tr!("这些本地文件（被 git 忽略）在这个 worktree 里改过或是新加的，删除会丢掉它们（--discard-local 放弃它们）：\n  {v}", v = local.join("\n  "))));
                     }
                 }
                 let mut output = String::new();
                 if !cmds.is_empty() {
                     let (ok, out) = run_shell(&cmds, &path, ARCHIVE_TIMEOUT);
                     if !ok && !rm.force {
-                        return Err(conflict(format!(
-                            "archive 失败，没有删除（--force 跳过）：\n{out}"
-                        )));
+                        return Err(conflict(tr!("archive 失败，没有删除（--force 跳过）：\n{out}", out = out)));
                     }
                     output = out;
                 }
@@ -1764,9 +1794,9 @@ impl Daemon {
                 conn,
                 req_id,
                 &w.id,
-                Err(conflict(
-                    "这个 worktree 的 pane 还没退出，没有删除（再试一次，或用 --force）",
-                )),
+                Err(conflict(tr!(
+                    "这个 worktree 的 pane 还没退出，没有删除（再试一次，或用 --force）"
+                ))),
             );
         }
         let manifest = copied_path(&self.paths.data_dir, &w.id);
@@ -1781,14 +1811,14 @@ impl Daemon {
                 let (mut note, mut warning) = (String::new(), String::new());
                 if !w.branch.is_empty() && (rm.delete_branch || rm.force_delete_branch) {
                     match berth_git::delete_branch(g, &main, &w.branch, rm.force_delete_branch) {
-                        Ok(()) => note = format!("，分支 {} 也删了", w.branch),
+                        Ok(()) => note = tr!("，分支 {branch} 也删了", branch = w.branch),
                         Err(e) => {
-                            warning = format!(
-                                "worktree 删了，但分支 {} 没删：{}",
-                                w.branch,
-                                git_fail(e).1
+                            warning = tr!(
+                                "worktree 删了，但分支 {branch} 没删：{v}",
+                                branch = w.branch,
+                                v = git_fail(e).1
                             );
-                            note = format!("；分支 {} 没删", w.branch);
+                            note = tr!("；分支 {branch} 没删", branch = w.branch);
                         }
                     }
                 }
@@ -1810,7 +1840,7 @@ impl Daemon {
                         req_id,
                         &w.id,
                         Ok(WorktreeReply {
-                            message: format!("已删除 {}{note}", w.path),
+                            message: tr!("已删除 {path}{note}", path = w.path, note = note),
                             output,
                             warning,
                             ..Default::default()

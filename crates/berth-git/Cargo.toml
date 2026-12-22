@@ -10,6 +10,7 @@ description = "影子仓库、工作区快照、diff 与回合记录（S3a）：
 workspace = true
 
 [dependencies]
+berth-i18n = { path = "../berth-i18n" }
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

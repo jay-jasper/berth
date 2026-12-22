@@ -1,5 +1,6 @@
 //! `berth browser`：外部浏览器（P4 L）。daemon 拉起浏览器、管标签页；这里只发请求、打印结果。
 
+use berth_i18n::tr;
 use std::time::Duration;
 
 use berth_client::paths::Paths;
@@ -58,7 +59,7 @@ pub fn run(
     });
     let r = match connect(paths)?.request(req, TIMEOUT)? {
         response::Resp::Browser(r) => r,
-        _ => return Err(Fail::new("意外的响应")),
+        _ => return Err(Fail::new(tr!("意外的响应"))),
     };
     if json {
         println!(

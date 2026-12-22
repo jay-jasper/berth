@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 term-proto = { path = "../term-proto" }
+berth-i18n = { path = "../berth-i18n" }
 berth-pty = { path = "../berth-pty" }
 interprocess.workspace = true
 thiserror.workspace = true

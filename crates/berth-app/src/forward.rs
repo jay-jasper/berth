@@ -1,6 +1,7 @@
 //! 窗口里点远端 pane 的端口：经 `ssh -L` 转到本机再打开（远端复制与转发规格 3.4）。
 //! ssh 的远端命令是 `cat >/dev/null`、stdin 由这个进程拿着：窗口进程没了 stdin 就关，ssh 跟着退出，不留孤儿。
 
+use berth_i18n::tr;
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -78,7 +79,7 @@ impl Forwards {
         if let Some(local) = self.current().get(&remote) {
             return Ok((*local, None));
         }
-        let local = pick_port(remote).ok_or("本机找不到空闲端口")?;
+        let local = pick_port(remote).ok_or(tr!("本机找不到空闲端口"))?;
         let argv =
             berth_client::config::forward_argv(target, remote, local, Some("cat >/dev/null"));
         let child = Command::new(&argv[0])
@@ -87,7 +88,7 @@ impl Forwards {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("跑不了 ssh：{e}"))?;
+            .map_err(|e| tr!("跑不了 ssh：{e}", e = e))?;
         let ssh = Tunnel::new(child);
         self.live.insert(remote, (local, ssh.clone()));
         Ok((local, Some(ssh)))
@@ -143,7 +144,7 @@ pub fn wait_ready(local: u16, ssh: &Ssh, timeout: Duration) -> Result<(), String
             std::thread::sleep(Duration::from_millis(100));
             let said = ssh.said();
             return Err(if said.is_empty() {
-                "转发没建成（ssh 没说原因）".into()
+                tr!("转发没建成（ssh 没说原因）").into()
             } else {
                 said
             });

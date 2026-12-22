@@ -1,5 +1,6 @@
 //! 快捷命令的弹层（规格 E）：选一条、填参数、（仓库的）看过全文批准，然后在新的 pane 里跑。纯逻辑与表单。
 
+use berth_i18n::tr;
 use berth_shell::form::{Button, CANCEL, Form, Item, Submit, hidden};
 use term_proto::msg::{CommandValue, CommandsReply, RepoCommand, RunCommand, SavedCommand};
 
@@ -71,7 +72,7 @@ impl Palette {
                 pending: Some(ask), ..
             }) => {
                 if self.sent.as_ref().is_some_and(|r| !r.approve.is_empty()) {
-                    self.problem = "命令刚刚变了，这是新的".into();
+                    self.problem = tr!("命令刚刚变了，这是新的").into();
                 }
                 self.pending = Some(ask);
             }
@@ -162,19 +163,19 @@ impl Palette {
         };
         let (id, title, items, yes) = if let Some(ask) = &self.pending {
             let mut items = vec![Item::Danger(
-                "这条命令来自仓库的 berth.toml，第一次运行（或改过之后）要你同意：".into(),
+                tr!("这条命令来自仓库的 berth.toml，第一次运行（或改过之后）要你同意：").into(),
             )];
             items.extend(lines(&ask.text));
             let long = self.too_long();
             if long {
-                let how = "……太长，没有显示全：在终端里用 berth run 看过全文再批准";
+                let how = tr!("……太长，没有显示全：在终端里用 berth run 看过全文再批准");
                 items.push(Item::Danger(how.into()));
             }
-            let yes = (!long).then_some(("批准并运行", APPROVE));
+            let yes = (!long).then_some((tr!("批准并运行"), APPROVE));
             // 哈希进 id：换成新的一份时是一张新的表单。
             (
                 format!("command-ok-{}", ask.hash),
-                "运行仓库的命令？".into(),
+                tr!("运行仓库的命令？").into(),
                 items,
                 yes,
             )
@@ -200,18 +201,18 @@ impl Palette {
                 }
             }
             let id = format!("command-{}", self.picked.unwrap_or_default());
-            (id, clean(&c.name), items, Some(("运行", RUN)))
+            (id, clean(&c.name), items, Some((tr!("运行"), RUN)))
         } else {
             let mut items = Vec::new();
             match &self.list {
-                None => items.push(Item::Muted("正在取…".into())),
+                None => items.push(Item::Muted(tr!("正在取…").into())),
                 Some(l) if l.is_empty() => {
                     items.push(Item::Muted(
-                        "还没有命令。在 config.toml 或仓库的 berth.toml 里写：".into(),
+                        tr!("还没有命令。在 config.toml 或仓库的 berth.toml 里写：").into(),
                     ));
                     for l in [
                         "[[commands]]",
-                        "name = \"跑测试\"",
+                        tr!("name = \"跑测试\""),
                         "run = \"cargo test {{name}}\"",
                     ] {
                         items.push(Item::Text(l.into()));
@@ -220,30 +221,38 @@ impl Palette {
                 Some(l) => {
                     for (i, c) in l.iter().take(MAX_SHOWN).enumerate() {
                         let from = if c.source == "repo" {
-                            "（仓库）"
+                            tr!("（仓库）")
                         } else {
                             ""
                         };
                         let run = c.run.lines().next().unwrap_or_default();
                         let run: String = clean(run).chars().take(50).collect();
                         items.push(Item::Pick {
-                            label: format!("{}{from}　{run}", clean(&c.name)),
+                            label: tr!(
+                                "{v}{from}　{run}",
+                                v = clean(&c.name),
+                                from = from,
+                                run = run
+                            ),
                             action: format!("{PICK}{i}"),
                             current: false,
                         });
                     }
                     if l.len() > MAX_SHOWN {
                         let more = l.len() - MAX_SHOWN;
-                        items.push(Item::Muted(format!("……还有 {more} 条：用 berth run")));
+                        items.push(Item::Muted(tr!(
+                            "……还有 {more} 条：用 berth run",
+                            more = more
+                        )));
                     }
                 }
             }
             items.extend(self.warnings.iter().take(3).map(|w| Item::Muted(clean(w))));
-            ("command-list".into(), "运行命令".into(), items, None)
+            ("command-list".into(), tr!("运行命令").into(), items, None)
         };
-        let mut buttons = vec![Button::new("取消", CANCEL)];
+        let mut buttons = vec![Button::new(tr!("取消"), CANCEL)];
         if self.picked.is_some() {
-            buttons.push(Button::new("返回", BACK));
+            buttons.push(Button::new(tr!("返回"), BACK));
         }
         let mut submit = String::new();
         if let Some((label, action)) = yes {

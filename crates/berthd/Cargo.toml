@@ -13,6 +13,7 @@ name = "berthd"
 path = "src/main.rs"
 
 [dependencies]
+berth-i18n = { path = "../berth-i18n" }
 sha2.workspace = true
 miniz_oxide.workspace = true
 toml.workspace = true
