@@ -67,8 +67,8 @@ pub fn save(
         // 不 fsync：断电时最多是读不出来，退回只重放缓冲。
         f.flush()
     })();
-    match written {
-        Ok(()) => std::fs::rename(&tmp, path),
+    match written.and_then(|()| std::fs::rename(&tmp, path)) {
+        Ok(()) => Ok(()),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
             Err(e)

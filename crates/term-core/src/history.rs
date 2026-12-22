@@ -296,7 +296,7 @@ impl Chunk {
         self.pens.truncate(end.pens as usize);
     }
 
-    /// 第 `i` 行存着的各格，一格一格地给（不分配：重排时一行一行读整个历史）。
+    /// 第 `i` 行存着的各格，一格一格地给（不展开整行；长度表是推出来的行分配一张小表）。
     fn cells(&self, i: usize) -> impl Iterator<Item = FullCell> + '_ {
         let (from, to) = (self.before(i), self.rows[i]);
         let mut text = &self.text[from.text as usize..to.text as usize];
