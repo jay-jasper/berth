@@ -159,12 +159,15 @@ fn script(run: &str, args: &mut Vec<Arg>) -> Result<String, String> {
         {
             let name = inner[..end].trim();
             if quote.is_some() {
-                // 模板里的 {{{name}}}：外面两层花括号原样留着，里面换成名字。
-                return Err(tr!("{{{name}}} 不要写在引号里（会自己加）", name = name));
+                // 和 format! 一样：{{ }} 是花括号本身，显示成 {{名字}}。
+                return Err(tr!(
+                    "{{{{{name}}}}} 不要写在引号里（会自己加）",
+                    name = name
+                ));
             }
             if unsure {
                 return Err(tr!(
-                    "{{{name}}} 不能写在 heredoc、双引号里的 $(…) 后面：把它挪到前面，或者先存进变量",
+                    "{{{{{name}}}}} 不能写在 heredoc、双引号里的 $(…) 后面：把它挪到前面，或者先存进变量",
                     name = name
                 ));
             }

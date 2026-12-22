@@ -28,8 +28,11 @@ pub enum Ask {
     Rename { pane: String, current: String },
     /// 快捷命令。
     Commands(Box<crate::palette::Palette>),
-    /// 设置窗口：打开时的配置，与上一次保存的问题（没有就是 None）。
-    Settings(Box<berth_client::config::Config>, Option<String>),
+    /// 设置窗口：打开时的配置；上一次保存的问题与那次填的（没有就是 None）。
+    Settings(
+        Box<berth_client::config::Config>,
+        Option<(String, berth_shell::form::Submit)>,
+    ),
 }
 
 pub const RENAME: &str = "rename";
@@ -83,7 +86,12 @@ pub fn form(ask: &Ask) -> Form {
         return p.form();
     }
     if let Ask::Settings(config, status) = ask {
-        return crate::settings_form::form(config, status.clone());
+        return match status {
+            Some((why, typed)) => {
+                crate::settings_form::form(config, Some(why.clone()), Some(typed))
+            }
+            None => crate::settings_form::form(config, None, None),
+        };
     }
     if let Ask::Rename { current, .. } = ask {
         return Form {

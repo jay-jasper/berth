@@ -1462,8 +1462,15 @@ impl App {
                 let Some(path) = path else {
                     return;
                 };
-                let written = crate::settings_form::edits(submit)
-                    .and_then(|e| berth_client::config::write_settings(&path, &e));
+                let opened = match self.asks.borrow().get(&w) {
+                    Some(Ask::Settings(c, _)) => (**c).clone(),
+                    _ => return,
+                };
+                let written =
+                    crate::settings_form::edits(&opened, submit).and_then(|e| match e.is_empty() {
+                        true => Ok(()),
+                        false => berth_client::config::write_settings(&path, &e),
+                    });
                 match written {
                     Ok(()) => {
                         self.answer(w, false);
@@ -1473,8 +1480,8 @@ impl App {
                         set_status(tr!("设置已保存"));
                     }
                     Err(why) => {
-                        let config = self.settings.borrow().config();
-                        self.ask(w, Ask::Settings(Box::new(config), Some(why)));
+                        let status = Some((why, submit.clone()));
+                        self.ask(w, Ask::Settings(Box::new(opened), status));
                     }
                 }
             }
@@ -2824,11 +2831,17 @@ fn dim(grid: &mut RenderGrid) {
     }
 }
 
-fn new_pane_hint() -> &'static str {
+fn new_pane_hint(app: &App) -> String {
+    // `[keys]` 改了新建的键：照写的说。
+    let keys = app.settings.borrow().config().keys;
+    if let Some((_, key)) = keys.iter().find(|(a, _)| a == "new_pane") {
+        return tr!("没有 pane。按 {key} 新建", key = key);
+    }
     match ShortcutStyle::current() {
         ShortcutStyle::MacCmd => tr!("没有 pane。按 Cmd+T 新建"),
         ShortcutStyle::CtrlShift => tr!("没有 pane。按 Ctrl+Shift+T 新建"),
     }
+    .to_string()
 }
 
 /// 这一帧要画的网格，以及它是否来自 pane 的镜像（冒烟用）。
@@ -2857,7 +2870,8 @@ fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool
             ],
         ),
         ConnState::Connected if model.panes().is_empty() => {
-            let mut lines = vec![new_pane_hint()];
+            let hint = new_pane_hint(app);
+            let mut lines = vec![hint.as_str()];
             lines.extend(model.toast_text(w));
             message_grid(cols, rows, &lines)
         }
@@ -3237,6 +3251,11 @@ fn parse_chord(text: &str) -> Result<Chord, String> {
     for (i, part) in parts.iter().enumerate() {
         let last = i + 1 == parts.len();
         match part.as_str() {
+            // 和 Mac 共用的配置：别的平台上 cmd 就是那个平台的主修饰（Ctrl+Shift）。
+            "cmd" | "command" if !last && ShortcutStyle::current() == ShortcutStyle::CtrlShift => {
+                mods.ctrl = true;
+                mods.shift = true;
+            }
             "cmd" | "command" | "super" | "win" | "logo" if !last => mods.logo = true,
             "ctrl" | "control" if !last => mods.ctrl = true,
             "shift" if !last => mods.shift = true,
@@ -3280,14 +3299,16 @@ fn parse_chord(text: &str) -> Result<Chord, String> {
         .ok_or_else(|| tr!("没有写键").to_string())
 }
 
-/// 登记一个默认快捷键；`[keys]` 改过这个动作的：不登记默认的（改过的最后再登记）。
+/// 登记一个默认快捷键；`[keys]` 改过这个动作的：先放进 `skipped`（改过的登记不上时再拿回来）。
 fn insert(
     table: &mut ShortcutTable,
     over: &HashMap<ShortcutId, Chord>,
+    skipped: &mut Vec<(Chord, ShortcutId)>,
     chord: Chord,
     id: ShortcutId,
 ) -> Result<(), berth_shell::keys::ShortcutError> {
     if over.contains_key(&id) {
+        skipped.push((chord, id));
         return Ok(());
     }
     table.insert(chord, id)
@@ -3298,6 +3319,7 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     let mut table = ShortcutTable::new(ShortcutStyle::current());
     let mut problems = Vec::new();
     let mut over: HashMap<ShortcutId, Chord> = HashMap::new();
+    let mut skipped = Vec::new();
     for (action, text) in keys {
         let Some(id) = NAMED.iter().find(|(n, _)| n == action).map(|(_, id)| *id) else {
             continue;
@@ -3320,18 +3342,24 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     .into_iter()
     .chain(ZOOMS.map(|(c, id, _)| (c, false, id)))
     {
-        if let Err(e) = insert(&mut table, &over, chord(c, shift), id) {
+        if let Err(e) = insert(&mut table, &over, &mut skipped, chord(c, shift), id) {
             problems.push(format!("{c}: {e}"));
         }
     }
     if ShortcutStyle::current() == ShortcutStyle::MacCmd {
         // 「Cmd 加」多半是按着 Shift 按的。
-        if let Err(e) = insert(&mut table, &over, chord('=', true), ZOOMS[0].1) {
+        if let Err(e) = insert(
+            &mut table,
+            &over,
+            &mut skipped,
+            chord('=', true),
+            ZOOMS[0].1,
+        ) {
             problems.push(format!("+: {e}"));
         }
         for (code, id, _) in SCROLLS {
             let mods = chord('v', false).mods;
-            if let Err(e) = insert(&mut table, &over, Chord { code, mods }, id) {
+            if let Err(e) = insert(&mut table, &over, &mut skipped, Chord { code, mods }, id) {
                 problems.push(format!("{code:?}: {e}"));
             }
         }
@@ -3389,14 +3417,23 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
             (Chord { code, mods }, id)
         }))
     {
-        if let Err(e) = insert(&mut table, &over, chord, id) {
+        if let Err(e) = insert(&mut table, &over, &mut skipped, chord, id) {
             problems.push(format!("{chord:?}: {e}"));
         }
     }
-    for (id, c) in over {
-        if let Err(e) = table.insert(c, id) {
-            let name = NAMED.iter().find(|(_, x)| *x == id).map_or("?", |(n, _)| n);
+    // 按固定的顺序登记改过的：两个动作写了同一个组合键时，每次都是前面那个赢。
+    for (name, id) in NAMED {
+        let Some(c) = over.get(&id) else {
+            continue;
+        };
+        if let Err(e) = table.insert(*c, id) {
             problems.push(format!("keys.{name}: {e}"));
+            // 登记不上：用回默认的，别让这个动作一个键也没有。
+            for (c, _) in skipped.iter().filter(|(_, x)| *x == id) {
+                if let Err(e) = table.insert(*c, id) {
+                    problems.push(format!("{name}: {e}"));
+                }
+            }
         }
     }
     table.once(MAXIMIZE);
@@ -3759,9 +3796,19 @@ mod tests {
         assert!(super::parse_chord("mod+").is_err());
         let (_, problems) = super::shortcuts(&[("copy".into(), "mod+wat".into())]);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        // 撞了别的快捷键（mod+f 是查找）。
-        let (_, problems) = super::shortcuts(&[("compose".into(), "mod+f".into())]);
+        // 撞了别的快捷键（mod+f 是查找）：说出来，compose 用回默认的。
+        let (table, problems) = super::shortcuts(&[("compose".into(), "mod+f".into())]);
         assert_eq!(problems.len(), 1, "{problems:?}");
+        let compose = super::parse_chord("mod+shift+e").unwrap();
+        assert_eq!(table.lookup(&press(compose)), Some(super::COMPOSE));
+        // 两个写了同一个：前面那个（new_pane）赢，后面的用回默认。
+        let (table, problems) = super::shortcuts(&[
+            ("rename".into(), "mod+shift+y".into()),
+            ("new_pane".into(), "mod+shift+y".into()),
+        ]);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        let y = super::parse_chord("mod+shift+y").unwrap();
+        assert_eq!(table.lookup(&press(y)), Some(super::NEW_PANE));
     }
 
     /// 登记不上的快捷键按了没有反应，只在启动时的错误输出里有一行：三个平台都要一个不差。

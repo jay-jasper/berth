@@ -76,7 +76,9 @@ pub fn detect() -> Lang {
             return l;
         }
     }
-    system().unwrap_or(Lang::En)
+    // 每次重读配置都会走到这里：系统语言只查一次（macOS 要起一个 `defaults` 进程）。
+    static SYSTEM: std::sync::OnceLock<Lang> = std::sync::OnceLock::new();
+    *SYSTEM.get_or_init(|| system().unwrap_or(Lang::En))
 }
 
 /// macOS：系统偏好的第一种语言（从程序坞打开的程序没有 LANG）。
@@ -194,13 +196,40 @@ pub fn cli_table() -> Vec<(String, String)> {
     parse(EN_CLI)
 }
 
-/// 带参数的：模板里的 `{名字}` 换成值（先翻译模板）。
+/// 带参数的：模板里的 `{名字}` 换成值（先翻译模板）；`{{`、`}}` 是 `{`、`}` 本身，和 `format!` 一样。
+/// 从左到右只过一遍：换进去的值里有 `{名字}` 也不再换（值可能来自 agent，比如要用户批准的代码）。
 pub fn tf(zh: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
-    let mut s = t(zh).to_string();
-    for (name, value) in args {
-        s = s.replace(&format!("{{{name}}}"), &value.to_string());
+    let template = t(zh);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(i) = rest.find(['{', '}']) {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        if rest.starts_with("{{") || rest.starts_with("}}") {
+            out.push_str(&rest[..1]);
+            rest = &rest[2..];
+            continue;
+        }
+        let named = rest
+            .strip_prefix('{')
+            .and_then(|r| r.split_once('}'))
+            .and_then(|(name, after)| {
+                let (_, v) = args.iter().find(|(n, _)| *n == name)?;
+                Some((v.to_string(), after))
+            });
+        match named {
+            Some((value, after)) => {
+                out.push_str(&value);
+                rest = after;
+            }
+            None => {
+                out.push_str(&rest[..1]);
+                rest = &rest[1..];
+            }
+        }
     }
-    s
+    out.push_str(rest);
+    out
 }
 
 /// `tr!("中文")` → `&'static str`；`tr!("没有 {id}", id = x)` → `String`。
@@ -232,5 +261,11 @@ mod tests {
         assert_eq!(configure("klingon"), None);
         set(Lang::Zh);
         assert_eq!(tr!("没有 {id}", id = 3), "没有 3");
+        // 值里的 {名字} 不再换；{{ }} 是括号本身。
+        assert_eq!(
+            tr!("{head}…{tail}", head = "x{tail}", tail = "y"),
+            "x{tail}…y"
+        );
+        assert_eq!(tr!("{{{name}}} 与 {", name = "a"), "{a} 与 {");
     }
 }

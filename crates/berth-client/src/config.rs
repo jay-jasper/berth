@@ -371,8 +371,12 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
                 toml_edit::value(a)
             }
         };
-        if !doc.contains_table(table) {
-            doc.insert(table, toml_edit::Item::Table(toml_edit::Table::new()));
+        // 没有这一节时下标赋值会新建；`font = { … }` 这种内联表也照样改。写成了别的值的：不动它。
+        if doc.get(table).is_some_and(|t| !t.is_table_like()) {
+            return Err(berth_i18n::tr!(
+                "{table} 要写成一节 [{table}]",
+                table = table
+            ));
         }
         doc[table][key] = item;
     }
@@ -388,9 +392,17 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let tmp = path.with_extension("toml.tmp");
+    // 配置是指向 dotfiles 的链接时写到链接指着的文件，链接留着；权限照旧。
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
     std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    if let Ok(meta) = std::fs::metadata(&path) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
 }
 
 /// 界面语言照配置定（`[app] language`）；配置读不出来就跟系统。CLI、窗口启动时调一次。
@@ -714,6 +726,13 @@ mod tests {
         assert_eq!(c.chat_agent, ["gemini", "--acp"]);
         assert_eq!(c.remotes.len(), 1);
         // 不合规的不写，说出原因。
+        // 内联表：只改那一个键，别的留着。
+        std::fs::write(&path, "font = { family = [\"X\"], size = 12 }\napp = 3\n").unwrap();
+        write_settings(&path, &[("font", "size", Setting::Float(15.0))]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"X\"") && text.contains("15"), "{text}");
+        assert!(write_settings(&path, &[("app", "language", Setting::Str("en".into()))]).is_err());
+        std::fs::write(&path, "[app]\nlanguage = \"en\"\n").unwrap();
         let bad = write_settings(&path, &[("app", "language", Setting::Str("fr".into()))]);
         assert!(bad.is_err());
         assert_eq!(load(&path).0.unwrap().language, "en");

@@ -39,8 +39,8 @@ fn choice(key: &str, options: &[(&str, &str)], selected: &str) -> Item {
     }
 }
 
-/// 表单（`status`：上一次保存的问题）。
-pub fn form(c: &Config, status: Option<String>) -> Form {
+/// 表单（`status`：上一次保存的问题；`typed`：那次填的，照原样摆回去）。
+pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form {
     let icon = if c.app_icon.is_empty() {
         "dusk"
     } else {
@@ -118,6 +118,38 @@ pub fn form(c: &Config, status: Option<String>) -> Form {
             c.update_check,
         ),
     ];
+    let items = match typed {
+        None => items,
+        Some(t) => items
+            .into_iter()
+            .map(|item| match item {
+                Item::Input {
+                    key,
+                    label,
+                    initial,
+                } => Item::Input {
+                    initial: t.values.get(&key).cloned().unwrap_or(initial),
+                    key,
+                    label,
+                },
+                Item::Toggle { key, label, on } => Item::Toggle {
+                    on: t.values.get(&key).map_or(on, |v| v == "1"),
+                    key,
+                    label,
+                },
+                Item::Choice {
+                    key,
+                    options,
+                    selected,
+                } => Item::Choice {
+                    selected: t.values.get(&key).cloned().unwrap_or(selected),
+                    key,
+                    options,
+                },
+                other => other,
+            })
+            .collect(),
+    };
     Form {
         id: "settings".into(),
         title: tr!("设置").into(),
@@ -136,8 +168,41 @@ pub fn form(c: &Config, status: Option<String>) -> Form {
     }
 }
 
-/// 表单交上来的值 → 要写的几项。看不懂的数字：说出来，不写。
-pub fn edits(s: &Submit) -> Result<Vec<(&'static str, &'static str, Setting)>, String> {
+/// 表单刚打开时各项的值（没动过的项就是这些）。
+fn initial(c: &Config) -> Submit {
+    let mut values = std::collections::BTreeMap::new();
+    for item in form(c, None, None).items {
+        match item {
+            Item::Input { key, initial, .. } => {
+                values.insert(key, initial);
+            }
+            Item::Toggle { key, on, .. } => {
+                values.insert(key, if on { "1" } else { "0" }.to_string());
+            }
+            Item::Choice { key, selected, .. } => {
+                values.insert(key, selected);
+            }
+            _ => {}
+        }
+    }
+    Submit {
+        action: SAVE.into(),
+        values,
+    }
+}
+
+/// 要写进配置的：只有和打开时不一样的项。没动过的不写——默认值以后变了照样跟着变，
+/// 写法特别的（比如参数里带空格的 `[chat] agent`）也不会被表单的简单写法改掉。
+pub fn edits(c: &Config, s: &Submit) -> Result<Vec<(&'static str, &'static str, Setting)>, String> {
+    let before = all(&initial(c)).unwrap_or_default();
+    Ok(all(s)?
+        .into_iter()
+        .filter(|e| !before.contains(e))
+        .collect())
+}
+
+/// 表单交上来的值 → 每一项。看不懂的数字：说出来，不写。
+fn all(s: &Submit) -> Result<Vec<(&'static str, &'static str, Setting)>, String> {
     let int = |key: &str, what: &str| -> Result<i64, String> {
         s.text(key)
             .trim()
@@ -210,45 +275,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_form_round_trips_into_edits() {
-        let c = Config::default();
-        let f = form(&c, None);
-        let mut values = std::collections::BTreeMap::new();
-        for item in &f.items {
-            match item {
-                Item::Input { key, initial, .. } => {
-                    values.insert(key.clone(), initial.clone());
-                }
-                Item::Toggle { key, on, .. } => {
-                    values.insert(key.clone(), if *on { "1" } else { "0" }.to_string());
-                }
-                Item::Choice { key, selected, .. } => {
-                    values.insert(key.clone(), selected.clone());
-                }
-                _ => {}
-            }
-        }
-        let s = Submit {
-            action: SAVE.into(),
-            values,
+    fn only_changed_items_are_written() {
+        let c = Config {
+            chat_agent: vec!["sh".into(), "-c".into(), "run x".into()],
+            ..Config::default()
         };
-        let e = edits(&s).unwrap();
-        // 写回去、再读出来，和原来一样。
-        let dir = std::env::temp_dir().join(format!("berth-sf-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("config.toml");
-        berth_client::config::write_settings(&path, &e).unwrap();
-        let (back, warnings) = berth_client::config::load(&path);
-        assert!(warnings.is_empty(), "{warnings:?}");
-        let back = back.unwrap();
-        assert_eq!(back.font_size, c.font_size);
-        assert_eq!(back.scrollback_mib, c.scrollback_mib);
-        assert_eq!(back.chat_agent, c.chat_agent);
-        assert_eq!(back.language, c.language);
-        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = initial(&c);
+        assert_eq!(edits(&c, &s).unwrap(), Vec::new());
+        s.values.insert("font_size".into(), "15".into());
+        s.values.insert("copy_on_select".into(), "1".into());
+        let e = edits(&c, &s).unwrap();
+        assert_eq!(
+            e,
+            vec![
+                ("font", "size", Setting::Float(15.0)),
+                ("clipboard", "copy_on_select", Setting::Bool(true)),
+            ]
+        );
         // 数字写错：说出来。
-        let mut bad = s.clone();
-        bad.values.insert("font_size".into(), "big".into());
-        assert!(edits(&bad).is_err());
+        s.values.insert("font_size".into(), "big".into());
+        assert!(edits(&c, &s).is_err());
+        // 出错后照填的摆回去。
+        let f = form(&c, Some("x".into()), Some(&s));
+        assert!(f.items.iter().any(
+            |i| matches!(i, Item::Input { key, initial, .. } if key == "font_size" && initial == "big")
+        ));
     }
 }
