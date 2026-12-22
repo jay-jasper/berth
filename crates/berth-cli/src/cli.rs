@@ -101,6 +101,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: AgentCmd,
     },
+    /// 编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
+    Task {
+        #[command(subcommand)]
+        action: TaskCmd,
+    },
     /// 布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
     Layout {
         #[command(subcommand)]
@@ -306,6 +311,54 @@ pub enum InboxCmd {
     Read { pane: String },
     /// 标为未读（回退一轮）
     Unread { pane: String },
+}
+
+#[derive(Subcommand)]
+pub enum TaskCmd {
+    /// 开一件活，打印 task 编号。在 pane 里运行时，这个 pane 是协调者：回执到了往它里面送一行
+    New {
+        #[arg(long)]
+        text: String,
+        /// 归到哪一次编排（缺省是协调者 pane 的编号）
+        #[arg(long)]
+        run: Option<String>,
+        /// 回执到了不往协调者里送
+        #[arg(long)]
+        quiet: bool,
+    },
+    /// 把活交给一个 pane（等它的 agent 空闲再送），打印 dispatch 编号
+    Send {
+        task: u64,
+        #[arg(long)]
+        to: String,
+    },
+    /// 交回执（只能在收这件活的 pane 里运行）
+    Done {
+        dispatch: u64,
+        #[arg(long)]
+        result: Option<String>,
+        #[arg(long)]
+        result_file: Option<PathBuf>,
+    },
+    /// 等这几件活有结果（交了回执、这一轮结束了没交、或者失败了）
+    Wait {
+        tasks: Vec<u64>,
+        /// 有一件就返回
+        #[arg(long)]
+        any: bool,
+        /// 最多等几秒
+        #[arg(long)]
+        timeout: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 列出
+    Ls {
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]

@@ -54,6 +54,8 @@ fn pane_state() -> PaneState {
         summary: String::new(),
         // 休眠新增。
         asleep: false,
+        // 编排新增。
+        tasks: String::new(),
     }
 }
 
@@ -264,6 +266,19 @@ fn v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "StatePatch.UpsertPane.tasks",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        id: s("w1"),
+                        tasks: s("1 件活 · 在做 task 3"),
+                        ..Default::default()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
+        (
             "Request.Open",
             Frame::Request(Request {
                 req_id: 8,
@@ -351,6 +366,44 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 req_id: 9,
                 resp: Some(response::Resp::Blame(BlameReply {
                     lines: vec![0, 3, -1],
+                })),
+            }),
+        ),
+        (
+            "Request.Task",
+            Frame::Request(Request {
+                req_id: 10,
+                req: Some(request::Req::Task(TaskRequest {
+                    op: Some(task_request::Op::Send(TaskSend {
+                        task: 3,
+                        pane: s("w1"),
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Response.Task",
+            Frame::Response(Response {
+                req_id: 10,
+                resp: Some(response::Resp::Task(TaskReply {
+                    id: 0,
+                    tasks: vec![TaskInfo {
+                        id: 3,
+                        run: s("p1"),
+                        text: s("fix the build"),
+                        coordinator: s("p1"),
+                        created_unix_ms: 1_700_000_000_000,
+                        quiet: false,
+                        dispatches: vec![DispatchInfo {
+                            id: 7,
+                            pane: s("w1"),
+                            state: DispatchState::Done as i32,
+                            result: s("done: 2 files"),
+                            created_unix_ms: 1_700_000_000_500,
+                            finished_unix_ms: 1_700_000_060_000,
+                            note: String::new(),
+                        }],
+                    }],
                 })),
             }),
         ),

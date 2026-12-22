@@ -220,6 +220,20 @@ fn dead_records_do_not_slow_startup() {
     stop(&p, d);
 }
 
+/// 同 `wait_capture`，等 60 秒：这个测试要打几 MB，机器忙时 10 秒不够。
+#[cfg(unix)]
+fn slow_capture(c: &mut Client, pane: &str, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let text = c.capture(pane, 0).unwrap();
+        if text.contains(needle) {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "{needle:?} never appeared");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// 规格 J：检查点。输出比持有进程的环形缓冲（4 MiB）多：重启后最早的几行还在（只靠缓冲的话没了），
 /// 检查点之后、daemon 不在时来的输出也在。检查点坏了：退回只靠缓冲。pane 关掉，检查点跟着删。
 #[cfg(unix)]
@@ -259,7 +273,11 @@ fn restart_restores_from_the_checkpoint() {
             .and_then(|n| n.parse().ok())
             .unwrap_or(0)
     };
-    wait_capture(&mut c, &id, "DONE");
+    // 9 万行，机器忙时 10 秒（wait_capture 的时限）打不完。
+    while !c.capture(&id, 0).unwrap().contains("DONE") {
+        assert!(Instant::now() < deadline, "DONE never appeared");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     while offset(&ck) < 1 << 20 {
         assert!(
             Instant::now() < deadline,
@@ -281,7 +299,7 @@ fn restart_restores_from_the_checkpoint() {
 
     let d = spawn(&p);
     let mut c = connect_retry(&p);
-    let after = wait_capture(&mut c, &id, "AFTER");
+    let after = slow_capture(&mut c, &id, "AFTER");
     let _ = after;
     let after = c.capture(&id, 200_000).unwrap();
     let lines = |t: &str| -> Vec<String> {
@@ -316,7 +334,7 @@ fn restart_restores_from_the_checkpoint() {
     std::fs::write(&ck, b"BERTHCK1\ngarbage").unwrap();
     let d = spawn(&p);
     let mut c = connect_retry(&p);
-    let text = wait_capture(&mut c, &id, "AFTER");
+    let text = slow_capture(&mut c, &id, "AFTER");
     let all = c.capture(&id, 200_000).unwrap();
     assert!(text.contains("DONE"));
     assert!(

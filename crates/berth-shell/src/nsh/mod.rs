@@ -306,6 +306,8 @@ pub struct SidebarRow {
     pub cards: Vec<FeedCard>,
     /// 里面的程序正在监听的端口（S6d）：(端口, 悬停提示)。点了用浏览器打开。
     pub ports: Vec<(u16, String)>,
+    /// 交给它的、还没做完的活（编排）；空 = 没有。
+    pub tasks: String,
 }
 
 /// Feed 卡片上的一个按钮（S2b）。
@@ -2110,6 +2112,9 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         line = line.bg(rgb(0xe7ecf3));
     }
     list = list.child(line);
+    if !row.tasks.is_empty() {
+        list = list.child(text(format!("{pad}   {}", row.tasks)).text_color(rgb(0x5c7cfa)));
+    }
     if !row.ports.is_empty() {
         let mut ports = view().flex_row().child(text(format!("{pad}   ")));
         for (port, hint) in row.ports {

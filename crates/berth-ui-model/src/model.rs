@@ -230,6 +230,8 @@ pub struct PaneView {
     pub asleep: bool,
     /// 里面的程序正在监听的端口（S6d）：(端口, 地址, 进程名)。
     pub ports: Vec<(u16, String, String)>,
+    /// 交给它的、还没做完的活（daemon 写好的一句）。
+    pub tasks: String,
     created: u64,
 }
 
@@ -274,6 +276,7 @@ impl PaneView {
             resume: p.resume.clone(),
             replaces: p.replaces.clone(),
             asleep: p.asleep,
+            tasks: p.tasks.clone(),
             ports: p
                 .ports
                 .iter()

@@ -190,6 +190,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         hook_waits: HashMap::new(),
         next_wait: 1,
         pending_sends: HashMap::new(),
+        tasks: Default::default(),
         sessions_ended: Default::default(),
         next_send_seq: 1,
         wt: Default::default(),

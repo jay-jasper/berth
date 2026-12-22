@@ -81,6 +81,7 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS layouts (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS worktrees (
                  repo TEXT NOT NULL,
                  path TEXT NOT NULL,
@@ -322,6 +323,30 @@ impl Store {
     }
 
     // ---- 仓库与 worktree 的元数据（S3c）：新增的表，不动 schema_version（旧版本不读它们）。
+
+    /// 编排的活（P4 K）：每件一行，`TaskInfo` 编码后整个存。
+    pub fn save_task(&self, id: u64, data: &[u8]) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO tasks (id, data) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET data = excluded.data",
+            params![id as i64, data],
+        )?;
+        Ok(())
+    }
+
+    pub fn tasks(&self) -> Result<Vec<(u64, Vec<u8>)>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, data FROM tasks ORDER BY id")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn delete_task(&self, id: u64) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM tasks WHERE id = ?1", params![id as i64])?;
+        Ok(())
+    }
 
     pub fn repos(&self) -> Result<Vec<String>, StoreError> {
         let mut stmt = self.conn.prepare("SELECT root FROM repos ORDER BY root")?;

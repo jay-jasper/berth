@@ -468,6 +468,9 @@ pub struct PaneState {
     /// 休眠着（进程停了，画面留着）：`WakePane` 接回会话。
     #[prost(bool, tag = "22")]
     pub asleep: bool,
+    /// 交给它的、还没做完的活（P4 K），daemon 写好的一句：「2 件活 · 在做 task 5」。空 = 没有。
+    #[prost(string, tag = "23")]
+    pub tasks: String,
 }
 
 /// 一个正在监听的 TCP 端口（S6d）。
@@ -700,7 +703,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22"
     )]
     pub req: Option<request::Req>,
 }
@@ -743,6 +746,9 @@ pub mod request {
         /// 一个文件的每一行是哪一轮改的。
         #[prost(message, tag = "21")]
         Blame(super::BlameRequest),
+        /// 编排：派活、回执、列出（P4 K）。
+        #[prost(message, tag = "22")]
+        Task(super::TaskRequest),
     }
 }
 
@@ -752,7 +758,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -786,6 +792,8 @@ pub mod response {
         Commands(super::CommandsReply),
         #[prost(message, tag = "22")]
         Blame(super::BlameReply),
+        #[prost(message, tag = "23")]
+        Task(super::TaskReply),
     }
 }
 
@@ -838,6 +846,131 @@ pub struct BlameRequest {
     /// 标哪一版：`DiffReply.head`；空 = 现在的工作区。
     #[prost(string, tag = "5")]
     pub head: String,
+}
+
+/// 编排（P4 K）：Task 是一件活，Dispatch 是把它交给一个 worker pane 的一次投递（重派就是新的一次）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskRequest {
+    #[prost(oneof = "task_request::Op", tags = "1, 2, 3, 4")]
+    pub op: Option<task_request::Op>,
+}
+
+pub mod task_request {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Op {
+        #[prost(message, tag = "1")]
+        New(super::TaskNew),
+        #[prost(message, tag = "2")]
+        Send(super::TaskSend),
+        #[prost(message, tag = "3")]
+        Done(super::TaskDone),
+        #[prost(message, tag = "4")]
+        List(super::TaskList),
+    }
+}
+
+/// 开一件活。在 pane 里运行时，那个 pane 就是协调者（回执到了叫醒它）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskNew {
+    #[prost(string, tag = "1")]
+    pub text: String,
+    /// 归到哪一次编排；空 = 协调者 pane 的编号（不在 pane 里时是 "default"）。
+    #[prost(string, tag = "2")]
+    pub run: String,
+    /// 回执到了不往协调者里送一行。
+    #[prost(bool, tag = "3")]
+    pub quiet: bool,
+}
+
+/// 把一件活交给一个 pane（等它的 agent 空闲再送）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskSend {
+    #[prost(uint64, tag = "1")]
+    pub task: u64,
+    #[prost(string, tag = "2")]
+    pub pane: String,
+}
+
+/// worker 交回执：只有收这件活的那个 pane 里的进程能交。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskDone {
+    #[prost(uint64, tag = "1")]
+    pub dispatch: u64,
+    #[prost(string, tag = "2")]
+    pub result: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskList {
+    /// 空 = 全部。
+    #[prost(string, tag = "1")]
+    pub run: String,
+    /// 空 = 全部。
+    #[prost(uint64, repeated, tag = "2")]
+    pub tasks: Vec<u64>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskReply {
+    /// 新开的 task 或新的 dispatch 的编号（`New`、`Send`）。
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(message, repeated, tag = "2")]
+    pub tasks: Vec<TaskInfo>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TaskInfo {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub run: String,
+    #[prost(string, tag = "3")]
+    pub text: String,
+    /// 协调者 pane；空 = 不是在 pane 里开的。
+    #[prost(string, tag = "4")]
+    pub coordinator: String,
+    #[prost(uint64, tag = "5")]
+    pub created_unix_ms: u64,
+    #[prost(bool, tag = "6")]
+    pub quiet: bool,
+    #[prost(message, repeated, tag = "7")]
+    pub dispatches: Vec<DispatchInfo>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct DispatchInfo {
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    #[prost(string, tag = "2")]
+    pub pane: String,
+    #[prost(enumeration = "DispatchState", tag = "3")]
+    pub state: i32,
+    #[prost(string, tag = "4")]
+    pub result: String,
+    #[prost(uint64, tag = "5")]
+    pub created_unix_ms: u64,
+    #[prost(uint64, tag = "6")]
+    pub finished_unix_ms: u64,
+    /// 为什么是现在这个状态（失败的原因等）。
+    #[prost(string, tag = "7")]
+    pub note: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum DispatchState {
+    Unknown = 0,
+    /// 等 worker 的 agent 空闲。
+    Queued = 1,
+    /// 送进去了，在做。
+    Sent = 2,
+    /// 交了回执。
+    Done = 3,
+    /// 这一轮结束了，没交回执。
+    Ended = 4,
+    /// 送不进去（pane 没了、没有 agent、等太久）。
+    Failed = 5,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

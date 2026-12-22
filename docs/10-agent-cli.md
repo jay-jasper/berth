@@ -74,6 +74,8 @@ berth layout  export [--window W] | apply FILE|NAME          # 声明式布局�
 berth run     NAME [ARG=VALUE...]                           # 执行 berth.toml 里的参数化命令（ADR-0016）
 
 berth events  [--follow] [--filter pane.state,worktree.*] [--since-seq N]   # 事件流（NDJSON，带 seq）
+berth task    new --text T [--run R] [--quiet] | send TASK --to PANE | done DISPATCH [--result T | --result-file F]
+              | wait TASK... [--any] [--timeout S] [--json] | ls [--run R] [--json]   # 编排（P4 K，2026-12-22）
 berth chat    send CHAT --text T                            # P4（ACP）
 berth schema  [CMD]                                         # 机器可读 schema（JSON Schema + 示例）
 ```
@@ -154,7 +156,18 @@ berth schema  [CMD]                                         # 机器可读 schem
 
 ## 5. 与 agent 的集成
 
-- agent 可以用 `berth pane new/prompt/wait/capture` 编排别的 agent：`pane prompt --wait` 把「提交 + 等本轮结束」做成一次调用（参考 herdr `agent.prompt` 的 wait，已确认），覆盖多数编排场景。更完整的 coordinator/worker 协议（Run / Task / Dispatch，`worker_done` 带 task 与 dispatch 双 ID，事件驱动唤醒，参考 Orca，已确认）放在 P4。
+- agent 可以用 `berth pane new/prompt/wait/capture` 编排别的 agent：`pane prompt --wait` 把「提交 + 等本轮结束」做成一次调用（参考 herdr `agent.prompt` 的 wait，已确认），覆盖多数编排场景。更完整的 coordinator/worker 协议（参考 Orca，已确认）2026-12-22 做了（`berth task`，规格
+  `docs/superpowers/specs/2026-12-22-p4-orchestration-browser-acp-design.md` 的 K）：
+  - Task 是一件活，Dispatch 是把它交给一个 worker pane 的一次投递（重派就是新的一次）；Run 是一次编排，缺省是协调者 pane 的编号。
+  - 在 pane 里 `task new` 的，那个 pane 就是协调者。`task send` 等 worker 的 agent 空闲再粘贴、回车（送不进去的 pane 直接拒绝），
+    消息末尾带上 task 与 dispatch 两个编号和交回执的命令；排 30 分钟还没送出去算失败。
+  - `task done` 只有收这件活的 pane 里的进程能交（daemon 按对端 pid 与进程树认，和 hook 一样）。
+  - 回执到了、worker 这一轮结束了没交（agent 的轮数涨了、不在干活）、agent 半路退出、pane 换了进程或关了、排了 30 分钟没送出去：
+    往协调者里送一行（等它空闲；`--quiet` 不送；回执用「」括起来，标明是 worker 说的）。
+  - 往一个 pane 里粘过一段之后，等它的 agent 接手（开始干活或轮数变了，最多 10 秒）再粘下一段，和 `berth review send` 互相让。
+  - `task wait` 等到有结果为止（现在是每 300 毫秒问一次）；还没派出去的活直接报错，到时限退出码 6；`--json` 给数组。
+  - 记录存在 SQLite（最多 1000 件，先丢做完了的），daemon 重启后还在；要送给协调者的话只在内存里，重启就没了。
+    侧栏每个 pane 下面写着它手上几件活、在做哪件。
 - Claude Code agent teams（参考 cmux claude-teams，已确认；2026-12-21 做了，规格 `docs/superpowers/specs/2026-12-21-tmux-shim-design.md`）：`berth claude-teams [args]` 为 Claude 伪造 `TMUX` / `TMUX_PANE` 并把 PATH 上的 `tmux` 指向 `berth tmux`，把 `split-window`、`send-keys`、`capture-pane`、`respawn-pane` 等命令翻译成 daemon 命令，于是 teammate 变成原生 pane。只实现 agent teams 用到的命令子集；`respawn-pane` 对应新命令 `RespawnPane`（在原 pane 里换进程）。
 - `berth pane capture --redact` 走脱敏（[02](02-protocols.md) 第 7 节）；`--logical-lines` 把折行合并成逻辑行，适合喂给 agent。
 - 权限：CLI 只能操作自己用户的 daemon（OS 对端凭据校验，[03](03-daemon.md) 第 6 节）。在 pane 内运行的 `berth` 默认只能操作**同一 worktree** 的 pane，跨 worktree 需要 `--allow-cross-worktree`；「在哪个 pane 内」由 daemon 用对端 pid 与进程树判断，不看环境变量。这是防误伤的护栏，不是对抗同用户恶意进程的安全边界。

@@ -40,7 +40,7 @@ pub(crate) const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 /// `RespawnPane` 等旧进程退出的上限（宽限期过后已经强杀，正常用不了这么久）。
 const RESPAWN_PATIENCE: Duration = Duration::from_secs(30);
 /// Compose 框一次最多发多少字节。
-const MAX_PROMPT: usize = 256 * 1024;
+pub(crate) const MAX_PROMPT: usize = 256 * 1024;
 /// 文件名单最多多少个、多少字节。
 const MAX_FILES: usize = 50_000;
 const MAX_FILES_BYTES: usize = 4 << 20;
@@ -515,6 +515,8 @@ pub(crate) struct Daemon {
     pub(crate) next_wait: u64,
     /// 排队等 agent 空闲的发送（S3b）：pane → 排队信息。只在内存里。
     pub(crate) pending_sends: HashMap<String, PendingSend>,
+    /// 编排的活（P4 K）。
+    pub(crate) tasks: crate::tasks::Tasks,
     /// agent 会话已经结束的 pane（S3b 审查 C1）。
     pub(crate) sessions_ended: std::collections::HashSet<String>,
     pub(crate) next_send_seq: u64,
@@ -1145,6 +1147,7 @@ impl Daemon {
 
     /// 启动时恢复已有的 pane（在开始服务之前调用）。
     pub(crate) fn restore(&mut self, records: Vec<crate::state::DurablePane>) {
+        self.load_tasks();
         let tx = self.tx.clone();
         let mut next = self.next_generation;
         let mut sink = |id: &str| -> crate::recover::Sink {
@@ -1434,6 +1437,7 @@ impl Daemon {
 
     fn remove(&mut self, id: &str) {
         self.panes.remove(id);
+        self.tasks_pane_gone(id);
         crate::checkpoint::remove(&self.paths.data_dir, id);
         if self.closed.remove(id).is_some()
             && let Err(e) = self
@@ -1762,7 +1766,7 @@ impl Daemon {
         self.conns.insert(conn, out);
     }
 
-    fn find(&self, pane: &str) -> Result<String, (Reason, String)> {
+    pub(crate) fn find(&self, pane: &str) -> Result<String, (Reason, String)> {
         self.state.find(pane).map_err(|e| match e {
             FindError::NotFound => (Reason::NotFound, format!("no pane {pane:?}")),
             FindError::Ambiguous(ids) => (
@@ -2054,6 +2058,7 @@ impl Daemon {
             // 关掉的 pane 不打扰人（S5d）。
             if important && !self.closed.contains_key(id) {
                 self.maybe_deliver(id);
+                self.tasks_deliver(id);
                 self.maybe_summarize(id);
                 let name = self.command_name(id);
                 let ev = crate::inbox::from_status(id, &name, &before, &after);
@@ -2130,6 +2135,7 @@ impl Daemon {
         if changed {
             self.publish_status(id, true);
             self.maybe_deliver(id);
+            self.tasks_deliver(id);
             self.maybe_summarize(id);
         } else if let Some(due) = pending_due {
             if now >= due {
@@ -2626,6 +2632,8 @@ impl Daemon {
         let keep = self.state.pane(id).cloned();
         // 换了进程：旧进程的检查点不能拿来接新进程的输出。
         crate::checkpoint::remove(&self.paths.data_dir, id);
+        // 做着活的进程没了：交给它的活不会有回执（P4 K）。
+        self.tasks_fail_pane(id, "pane 换了进程");
         // 回合从头数：不然新进程的第一轮会被当成说过的。
         self.inbox.forget_turns(id);
         // 正在让它休眠时换了进程：不接着停了。
@@ -2783,6 +2791,7 @@ impl Daemon {
             replaces: String::new(),
             ports: Vec::new(),
             asleep: false,
+            tasks: String::new(),
         };
         let respawn = keep.is_some();
         let mut rec = rec;
@@ -3411,6 +3420,7 @@ impl Daemon {
                 }
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
+            Some(request::Req::Task(t)) => self.on_task(conn, req.req_id, t),
             Some(request::Req::Commands(c)) => return self.on_commands(conn, req.req_id, c),
             Some(request::Req::PutFile(f)) => {
                 if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
@@ -3483,7 +3493,12 @@ impl Daemon {
         );
     }
 
-    fn reject(&self, req_id: u64, reason: Reason, message: impl Into<String>) -> response::Resp {
+    pub(crate) fn reject(
+        &self,
+        req_id: u64,
+        reason: Reason,
+        message: impl Into<String>,
+    ) -> response::Resp {
         response::Resp::Error(Rejected {
             cmd_id: req_id,
             reason: reason as i32,
@@ -3775,6 +3790,18 @@ impl Daemon {
     }
 
     /// 能不能现在把多行文字安全地交给这个 pane（规格 5.4）：Err 是给用户看的原因。
+    /// pane 里的 agent 不在了：会话结束了、没检测到 agent，或者前台回到了 shell。
+    pub(crate) fn agent_left(&self, pane: &str) -> bool {
+        let Some(rt) = self.panes.get(pane) else {
+            return true;
+        };
+        let shell = rt
+            .root_pid
+            .and_then(crate::procs::foreground_name)
+            .is_some_and(|n| is_shell(&n));
+        self.agent_state(pane) == AgentState::None || self.sessions_ended.contains(pane) || shell
+    }
+
     pub(crate) fn deliverable(&self, pane: &str) -> Result<AgentState, String> {
         let alive = self.state.pane(pane).is_some_and(|r| r.alive);
         let rt = self.panes.get(pane).filter(|_| alive);
@@ -3934,7 +3961,8 @@ impl Daemon {
     fn maybe_deliver(&mut self, pane: &str) {
         use crate::gitwork::{GitJob, ReviewIntent};
         use crate::turns::ReviewOp;
-        if !self.pending_sends.contains_key(pane) {
+        // 编排刚往里粘过一段、agent 还没接手：等它接手（P4 K）。
+        if !self.pending_sends.contains_key(pane) || self.tasks_pasting(pane) {
             return;
         }
         if !matches!(
@@ -3963,7 +3991,7 @@ impl Daemon {
     }
 
     /// 以括号粘贴写进 pane，再另起一次写入发回车。
-    fn write_paste(&self, pane: &str, text: &str, submit: bool) -> bool {
+    pub(crate) fn write_paste(&self, pane: &str, text: &str, submit: bool) -> bool {
         let Some(rt) = self.panes.get(pane) else {
             return false;
         };

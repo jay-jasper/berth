@@ -45,6 +45,8 @@ pub struct PaneRec {
     pub summary: String,
     /// 休眠着：进程停了，唤醒时接回会话（规格 F；易失——daemon 重启后当作可恢复的）。
     pub asleep: bool,
+    /// 交给它的、还没做完的活（P4 K；不持久化：daemon 启动时从记录里算）。
+    pub tasks: String,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -95,6 +97,7 @@ impl PaneRec {
             name: String::new(),
             summary: String::new(),
             asleep: false,
+            tasks: String::new(),
         }
     }
 
@@ -123,6 +126,7 @@ impl PaneRec {
             name: self.name.clone(),
             summary: self.summary.clone(),
             asleep: self.asleep,
+            tasks: self.tasks.clone(),
         }
     }
 }

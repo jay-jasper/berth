@@ -25,6 +25,7 @@ fn rec(id: &str) -> PaneRec {
         name: String::new(),
         summary: String::new(),
         asleep: false,
+        tasks: String::new(),
     }
 }
 

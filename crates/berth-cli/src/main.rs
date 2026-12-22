@@ -16,6 +16,7 @@ mod review;
 mod run;
 mod shim;
 mod skill;
+mod task;
 mod tmux;
 mod tty;
 mod worktree;

@@ -235,6 +235,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                         .as_ref()
                         .is_some_and(|s| matches!(s.state, AgentState::Idle | AgentState::Done)),
                 cards: feed_cards(model, &p.id),
+                tasks: clean(&p.tasks),
                 ports: p
                     .ports
                     .iter()

@@ -29,6 +29,7 @@ pub mod shims;
 mod sleep;
 pub mod state;
 pub mod store;
+pub(crate) mod tasks;
 pub mod turns;
 mod worktrees;
 

@@ -122,6 +122,8 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
     { name = "name", default = "" },
   ]
   ```
+- **编排**：`berth task new --text …` 开一件活，`berth task send 编号 --to pane` 交给别的 agent（等它空闲再送），
+  它做完用 `berth task done` 交回执，派活的 agent 会被叫醒（或者 `berth task wait`）。侧栏写着每个 pane 手上的活。
 - **布局模板**：`berth layout save 名字` 把当前窗口的分栏和每一栏跑什么（agent 只记名字，shell 不记）存成 `~/…/layouts/名字.toml`，
   `berth layout open 名字 --dir 别的worktree` 照样开一个新窗口、每栏新开 pane。模板能手改。
 - **图标**：默认夕阳；还有 harbor、mint、ocean、grape、paper、ink、sakura 七套，`config.toml` 写 `[app]` `icon = "harbor"`，重开 Berth 后程序坞里就换了
