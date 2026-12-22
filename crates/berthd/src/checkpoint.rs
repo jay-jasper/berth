@@ -26,8 +26,14 @@ fn file(data_dir: &Path, pane: &str) -> PathBuf {
     dir(data_dir).join(pane)
 }
 
-/// 先写到旁边再改名：写到一半没了的不会被当成好的。
-pub fn save(data_dir: &Path, pane: &str, ck: &Checkpoint) -> std::io::Result<()> {
+/// 先写到旁边再改名：写到一半没了的不会被当成好的。`ck.bytes` 之后再由 `rest` 接着写（边生成边写，
+/// 不在内存里拼出几 MB 的一整块）。
+pub fn save(
+    data_dir: &Path,
+    pane: &str,
+    ck: &Checkpoint,
+    rest: &mut dyn FnMut(&mut dyn Write) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     let mut open = std::fs::OpenOptions::new();
@@ -40,13 +46,11 @@ pub fn save(data_dir: &Path, pane: &str, ck: &Checkpoint) -> std::io::Result<()>
     }
     builder.create(dir(data_dir))?;
     let path = file(data_dir, pane);
-    // 临时文件各用各的：同一个 pane 可能有两次在写（定时的还没写完，daemon 停下时又存一次）。
+    // 临时文件各用各的（写不完、进程没了时留下的不会被下一次接着写）。
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = dir(data_dir).join(format!("{pane}.{n}.tmp"));
     let marks: Vec<String> = ck.bookmarks.iter().map(u64::to_string).collect();
-    let mut f = open.open(&tmp)?;
-    f.write_all(MAGIC)?;
     let head = format!(
         "{} {} {} {}\n",
         ck.offset,
@@ -54,15 +58,31 @@ pub fn save(data_dir: &Path, pane: &str, ck: &Checkpoint) -> std::io::Result<()>
         ck.rows,
         marks.join(",")
     );
-    f.write_all(head.as_bytes())?;
-    f.write_all(&ck.bytes)?;
-    // 不 fsync：断电时最多是读不出来，退回只重放缓冲。
-    drop(f);
-    std::fs::rename(tmp, path)
+    let written = (|| {
+        let mut f = std::io::BufWriter::with_capacity(64 * 1024, open.open(&tmp)?);
+        f.write_all(MAGIC)?;
+        f.write_all(head.as_bytes())?;
+        f.write_all(&ck.bytes)?;
+        rest(&mut f)?;
+        // 不 fsync：断电时最多是读不出来，退回只重放缓冲。
+        f.flush()
+    })();
+    match written {
+        Ok(()) => std::fs::rename(&tmp, path),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
-pub fn save_logged(data_dir: &Path, pane: &str, ck: &Checkpoint) {
-    if let Err(e) = save(data_dir, pane, ck) {
+pub fn save_logged(
+    data_dir: &Path,
+    pane: &str,
+    ck: &Checkpoint,
+    rest: &mut dyn FnMut(&mut dyn Write) -> std::io::Result<()>,
+) {
+    if let Err(e) = save(data_dir, pane, ck, rest) {
         log::warn!("pane {pane}: checkpoint: {e}");
     }
 }
@@ -127,7 +147,7 @@ mod tests {
             bookmarks: vec![3, 9],
             bytes: b"\x1b[1mhi\n\x00".to_vec(),
         };
-        save(&data, "p1", &ck).unwrap();
+        save(&data, "p1", &ck, &mut |_| Ok(())).unwrap();
         assert_eq!(load(&data, "p1"), Some(ck));
         #[cfg(unix)]
         {

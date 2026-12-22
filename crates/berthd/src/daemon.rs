@@ -983,9 +983,7 @@ impl Daemon {
         match now {
             true => {
                 for id in ids {
-                    if let Some(ck) = self.checkpoint_of(&id, true) {
-                        crate::checkpoint::save_logged(&self.paths.data_dir, &id, &ck);
-                    }
+                    self.checkpoint(&id, true);
                 }
             }
             false => self.checkpoint_chain(ids),
@@ -996,50 +994,55 @@ impl Daemon {
         let Some(id) = ids.pop() else {
             return;
         };
-        if let Some(ck) = self.checkpoint_of(&id, false) {
-            let data = self.paths.data_dir.clone();
-            std::thread::spawn(move || crate::checkpoint::save_logged(&data, &id, &ck));
-        }
+        self.checkpoint(&id, false);
         if !ids.is_empty() {
             let rest = Box::new(move |d: &mut Daemon| d.checkpoint_chain(ids));
             let _ = self.tx.send(ToDaemon::Continue(rest));
         }
     }
 
-    /// 这个 pane 现在的检查点；不用存（见 `checkpoint_all`）、没连着、正在关：None。
-    fn checkpoint_of(&mut self, id: &str, any: bool) -> Option<crate::checkpoint::Checkpoint> {
-        let rt = self.panes.get_mut(id)?;
-        let term = rt
-            .term
-            .as_ref()
-            .filter(|_| rt.io.is_some() && !rt.closing)?;
+    /// 存这个 pane 的检查点；不用存（见 `checkpoint_all`）、没连着、正在关：不存。
+    /// 就在 daemon 线程上边生成边写（每次几十 KB，写进页缓存）：不在内存里拼出几 MB 的一整块。
+    fn checkpoint(&mut self, id: &str, any: bool) {
+        let data = self.paths.data_dir.clone();
+        let title = self
+            .state
+            .pane(id)
+            .map(|p| p.title.clone())
+            .unwrap_or_default();
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        let Some(term) = rt.term.as_ref().filter(|_| rt.io.is_some() && !rt.closing) else {
+            return;
+        };
         let new = rt.next_offset.saturating_sub(rt.ck_offset);
         if new == 0 || !any && new < CHECKPOINT_BYTES {
-            return None;
+            return;
         }
         rt.ck_offset = rt.next_offset;
         // 标题、目录不在终端里（daemon 记着）：写成程序会发的那种序列放在最前面，恢复时照常处理。
         // （不能放在后面：检查点的末尾可能是一段没走完的序列。）
         let mut bytes = Vec::new();
-        let title = self.state.pane(id).map(|p| p.title.as_str()).unwrap_or("");
         let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
         if !title.is_empty() {
-            bytes.extend_from_slice(format!("\x1b]2;{}\x1b\\", clean(title)).as_bytes());
+            bytes.extend_from_slice(format!("\x1b]2;{}\x1b\\", clean(&title)).as_bytes());
         }
         if rt.cwd.starts_with('/') {
             let path = term_core::attach::percent_encode(&rt.cwd);
             bytes.extend_from_slice(format!("\x1b]7;file://localhost{path}\x1b\\").as_bytes());
         }
-        let (screen, bookmarks) = term_core::attach::checkpoint(&term.term);
-        bytes.extend(screen);
         let (cols, rows) = term_core::TermEngine::size(&term.term);
-        Some(crate::checkpoint::Checkpoint {
+        let ck = crate::checkpoint::Checkpoint {
             offset: rt.next_offset,
             cols,
             rows,
-            bookmarks,
+            bookmarks: term_core::attach::checkpoint_bookmarks(&term.term),
             bytes,
-        })
+        };
+        crate::checkpoint::save_logged(&data, id, &ck, &mut |w| {
+            term_core::attach::checkpoint_write(&term.term, w)
+        });
     }
 
     /// 恢复出来的 pane：把接回会话的那一行送进去（只送一次）。

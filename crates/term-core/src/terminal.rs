@@ -381,7 +381,7 @@ impl Terminal {
             }
             if at == last && at < range.end {
                 if let Some((text, lens, ..)) = stored(at) {
-                    find_in_row(at, text, lens, needle, &mut hits);
+                    find_in_row(at, text, &lens, needle, &mut hits);
                     bytes += needle.spent(text.len());
                 }
                 continue;
@@ -393,7 +393,7 @@ impl Terminal {
                     self.snapshot_row(y as u16, &mut cells);
                     line.push_cells(row, &cells, grid.row_meta(y as u16));
                 } else if let Some((text, lens, used, meta)) = stored(row) {
-                    line.push_stored(row, text, lens, used, meta);
+                    line.push_stored(row, text, &lens, used, meta);
                 }
             }
             line.find(needle, &mut hits);

@@ -248,7 +248,8 @@ fn restart_restores_from_the_checkpoint() {
     let id = new_pane(&mut c, sh(&script));
     let deadline = Instant::now() + Duration::from_secs(60);
     let ck = p.data_dir.join("checkpoints").join(&id);
-    // 等到存下的检查点离最后不到 1 MiB（输出一共 5 MB 多）：再往后的在持有进程的缓冲里。
+    // 等到有一份检查点（离上一份 1 MiB 才存）：输出一共 4.4 MB 多，比 4 MiB 的缓冲多，
+    // 检查点之后的都还在缓冲里。
     let offset = |path: &std::path::Path| -> u64 {
         let saved = std::fs::read(path).unwrap_or_default();
         let head = saved.split(|b| *b == b'\n').nth(1).unwrap_or_default();
@@ -259,7 +260,7 @@ fn restart_restores_from_the_checkpoint() {
             .unwrap_or(0)
     };
     wait_capture(&mut c, &id, "DONE");
-    while offset(&ck) < 4_500_000 {
+    while offset(&ck) < 1 << 20 {
         assert!(
             Instant::now() < deadline,
             "no recent checkpoint: {}",

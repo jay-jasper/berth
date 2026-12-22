@@ -10,11 +10,12 @@ use term_proto::frame_msg::Frame;
 use term_proto::msg::*;
 
 /// 监听 `port` 4 秒再关掉；`stay`：之后进程还在（pane 不结束），否则跟着退出。
+/// 监听 12 秒：端口每 10 秒扫一次，机器忙时程序起得慢，窗口太短会正好错过（CI 的 Windows 上出过）。
 fn listener(port: u16, stay: bool) -> Option<Vec<String>> {
     if cfg!(windows) {
         let script = format!(
             "$l=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,{port});\
-             $l.Start();'listening';Start-Sleep 4;$l.Stop();{}",
+             $l.Start();'listening';Start-Sleep 12;$l.Stop();{}",
             if stay { "Start-Sleep 60" } else { "" }
         );
         return Some(vec![
@@ -33,7 +34,7 @@ fn listener(port: u16, stay: bool) -> Option<Vec<String>> {
         .filter(|s| s.success())?;
     Some(sh(&format!(
         "python3 -c \"import socket,time;s=socket.socket();s.bind(('127.0.0.1',{port}));\
-         s.listen();print('listening',flush=True);time.sleep(4);s.close();time.sleep({})\"",
+         s.listen();print('listening',flush=True);time.sleep(12);s.close();time.sleep({})\"",
         if stay { 60 } else { 0 }
     )))
 }
@@ -124,11 +125,11 @@ fn a_pane_that_exits_lists_no_ports() {
     let id = new_pane(&mut c, argv);
     c.wait(Duration::from_secs(30), |s| has(s, &id, port))
         .unwrap_or_else(|e| panic!("port {port} never listed: {e:?}"));
-    c.wait(Duration::from_secs(15), |s| {
+    c.wait(Duration::from_secs(30), |s| {
         s.panes.iter().any(|p| p.id == id && !p.alive)
     })
     .unwrap();
-    // 退出时就清掉，不等下一次扫（之后可能再也不扫了）：退出（约 4 秒）后、第 10 秒那次扫之前就该没了。
+    // 退出时就清掉，不等下一次扫（之后可能再也不扫了）：退出（约 12 秒）后、第 20 秒那次扫之前就该没了。
     c.wait(Duration::from_secs(2), |s| {
         s.panes.iter().any(|p| p.id == id && p.ports.is_empty())
     })

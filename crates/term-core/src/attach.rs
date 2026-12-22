@@ -150,9 +150,39 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
 /// 恢复时交给 `Terminal::restore_bookmarks`。
 /// 回不来的：终端图片、命令的输出范围精确到列。
 pub fn checkpoint(t: &Terminal) -> (Vec<u8>, Vec<u64>) {
-    let mut marks = Vec::new();
-    let bytes = build(t, Some(&mut marks));
-    (bytes, marks)
+    let mut bytes = Vec::new();
+    checkpoint_write(t, &mut bytes).expect("writing to a Vec");
+    (bytes, checkpoint_bookmarks(t))
+}
+
+/// 同 `checkpoint` 的字节，边生成边写（每次最多几十 KB）：历史满的时候整份有好几 MB，不在内存里拼成一大块。
+pub fn checkpoint_write(t: &Terminal, w: &mut dyn std::io::Write) -> std::io::Result<()> {
+    let mut failed = Ok(());
+    let mut flush = |bytes: &[u8]| {
+        if failed.is_ok() {
+            failed = w.write_all(bytes);
+        }
+    };
+    let rest = build(t, Some(&mut flush));
+    failed?;
+    w.write_all(&rest)
+}
+
+/// `checkpoint` 的第二个值：有书签的行，从最后一行往上数。只看行的标记，不展开内容。
+pub fn checkpoint_bookmarks(t: &Terminal) -> Vec<u64> {
+    let s = &t.screen;
+    let range = s.history.range();
+    let rows = u64::from(t.size().1);
+    let total = (range.end - range.first) + rows;
+    let grid = s.main_grid();
+    let screen = (0..t.size().1)
+        .filter(|y| grid.row_meta(*y).marks.bookmarked())
+        .map(|y| range.end + u64::from(y));
+    s.history
+        .bookmarks()
+        .chain(screen)
+        .map(|abs| total - 1 - (abs - range.first))
+        .collect()
 }
 
 /// 一格一格写一行（不定位）：同属性连续格合并成一次 SGR，宽字符尾格跳过；行尾复位画笔，免得换行时
@@ -188,7 +218,7 @@ fn stream_row(out: &mut String, cells: &[crate::grid::FullCell], links: &LinkTab
 }
 
 /// 把滚动历史与主屏一行接一行写出来：最后 `rows` 行留在屏幕上，前面的滚进历史。
-fn stream(out: &mut String, t: &Terminal, bookmarks: &mut Vec<u64>) {
+fn stream(out: &mut String, t: &Terminal, flush: &mut dyn FnMut(&[u8])) {
     use crate::engine::MarkKind;
     let s = &t.screen;
     let (cols, rows) = t.size();
@@ -244,9 +274,6 @@ fn stream(out: &mut String, t: &Terminal, bookmarks: &mut Vec<u64>) {
             let text = made.map_or("", |c| c.text.as_str());
             let _ = write!(out, "\x1b]133;C;cmdline_url={}\x1b\\", percent_encode(text));
         }
-        if meta.marks.bookmarked() {
-            bookmarks.push((total - 1 - i) as u64);
-        }
         let last = i + 1 == total;
         if meta.wrapped && !last {
             // 写满（放不下宽字符时少一格）就停：下一行的第一个字自己折过去。
@@ -279,6 +306,10 @@ fn stream(out: &mut String, t: &Terminal, bookmarks: &mut Vec<u64>) {
                 out.push_str("\r\n");
             }
         }
+        if out.len() >= 64 * 1024 {
+            flush(out.as_bytes());
+            out.clear();
+        }
     }
 }
 
@@ -298,13 +329,17 @@ pub fn percent_encode(text: &str) -> String {
     out
 }
 
-/// `bookmarks`：Some = 写检查点（历史与主屏一行接一行写），None = attach（按位置重画屏幕）。
-fn build(t: &Terminal, bookmarks: Option<&mut Vec<u64>>) -> Vec<u8> {
-    let bookmarks_wanted = bookmarks.is_some();
+/// 检查点写到一定量就交出去。
+type Flush<'a> = dyn FnMut(&[u8]) + 'a;
+
+/// `flush`：Some = 写检查点（历史与主屏一行接一行写，攒到一定量就交给它），None = attach（按位置重画屏幕）。
+/// 返回还没交出去的部分。
+fn build(t: &Terminal, flush: Option<&mut Flush<'_>>) -> Vec<u8> {
+    let bookmarks_wanted = flush.is_some();
     let s = &t.screen;
     let (_, rows) = t.size();
     let (kitty_main, kitty_alt) = s.kitty_tops();
-    let mut out = String::from(match bookmarks {
+    let mut out = String::from(match flush {
         Some(_) => "\x1b[0m",
         None => "\x1b[0m\x1b[?69l\x1b[r\x1b[H\x1b[2J",
     });
@@ -317,8 +352,8 @@ fn build(t: &Terminal, bookmarks: Option<&mut Vec<u64>>) -> Vec<u8> {
     });
     // 重画期间关掉自动换行：外层终端对某个字的宽度有不同看法时（不认 2027、Unicode 版本不同），
     // 多出来的只会压在行尾，不会折到下一行、把屏幕顶上去。画完再打开，下面按 pane 的状态设。
-    match bookmarks {
-        Some(marks) => stream(&mut out, t, marks),
+    match flush {
+        Some(flush) => stream(&mut out, t, flush),
         None => {
             out.push_str("\x1b[?7l");
             paint(&mut out, s.main_grid(), &s.links);

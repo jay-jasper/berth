@@ -49,13 +49,18 @@ measure() {
       sleep 0.1
     done
   done
-  sleep 2
+  # MEM_SETTLE：多等一会儿再量（比如 35 秒，量上检查点生成之后的样子）。
+  sleep "${MEM_SETTLE:-2}"
   daemon=$("$bin/berth" daemon status --json | sed -n 's/.*"pid":\([0-9]*\).*/\1/p')
   holders=$(pgrep -f "$work/data/holders" | tr '\n' ' ')
   d=$(rss_kib "$daemon")
   h=$(rss_kib "$holders")
   printf '%-6s berthd %6.1f MiB   berth-pty x%d %6.1f MiB\n' "$name" "$(echo "$d/1024" | bc -l)" \
     "$(echo "$holders" | wc -w | tr -d ' ')" "$(echo "$h/1024" | bc -l)"
+  # macOS：另给 berthd 的 phys_footprint（含被压缩的页；闲置久了 RSS 会被压低，不准）。
+  if command -v footprint >/dev/null 2>&1; then
+    footprint -p "$daemon" 2>/dev/null | sed -n 's/.*Footprint: *\(.*\)/       berthd footprint \1/p' | head -1
+  fi
   for id in $ids; do
     "$bin/berth" pane close "$id" >/dev/null
   done
@@ -64,6 +69,13 @@ measure() {
 }
 
 echo "$panes 个 pane × $lines 行，宽 120（RSS）"
+# MEM_ONLY=plain|color|cjk|empty：只量一种。
+case "${MEM_ONLY:-}" in
+  plain) measure plain "$gen_plain"; exit ;;
+  color) measure color "$gen_color"; exit ;;
+  cjk) measure cjk "$gen_cjk"; exit ;;
+  empty) measure empty "$gen_empty"; exit ;;
+esac
 measure empty "$gen_empty"
 measure plain "$gen_plain"
 measure color "$gen_color"

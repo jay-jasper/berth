@@ -105,7 +105,22 @@ struct Entry {
     pens: u32,
     /// 存了多少格（行尾的空白不算）。
     used: u16,
+    /// 长度表没存：每格正好一个字（`char_width` 是 2 的后面跟一格后半格），从文字推得出来（`derive_lens`）。
+    derived: bool,
     meta: RowMeta,
+}
+
+/// 每格正好一个字时的长度表：每个字一格，宽的（`char_width` 为 2）后面跟一格后半格（0）。
+/// 中文的行这样省下长度表（每格一个字节，占一行的三分之一上下）。
+fn derive_lens(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        out.push(c.len_utf8() as u8);
+        if crate::width::char_width(c) == 2 {
+            out.push(0);
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, Default)]
@@ -219,6 +234,7 @@ impl Chunk {
             runs: self.runs.len() as u32,
             pens: self.pens.len() as u32,
             used: to.used,
+            derived: to.derived,
             meta: to.meta,
         });
         self.note_bookmark();
@@ -228,8 +244,12 @@ impl Chunk {
     fn finish_row(&mut self, text: usize, lens: usize, used: usize, meta: RowMeta) {
         // 每格正好一个字节：长度表是多余的。（宽字符的头至少两个字节，不会凑巧相等又混着别的长度：
         // 那样的行一定有 0 或大于 1 的长度。）
+        let mut derived = false;
         if self.text.len() - text == used && self.lens[lens..].iter().all(|n| *n == 1) {
             self.lens.truncate(lens);
+        } else if self.lens.len() > lens && derive_lens(&self.text[text..]) == self.lens[lens..] {
+            self.lens.truncate(lens);
+            derived = true;
         }
         let row_len = used;
         self.rows.push(Entry {
@@ -238,6 +258,7 @@ impl Chunk {
             runs: self.runs.len() as u32,
             pens: self.pens.len() as u32,
             used: row_len as u16,
+            derived,
             meta,
         });
         self.note_bookmark();
@@ -252,6 +273,15 @@ impl Chunk {
 
     fn before(&self, i: usize) -> Entry {
         i.checked_sub(1).map_or(Entry::default(), |i| self.rows[i])
+    }
+
+    /// 第 `i` 行各格的字节数（空 = 每格一个字节）。
+    fn lens(&self, i: usize) -> std::borrow::Cow<'_, [u8]> {
+        let (from, to) = (self.before(i), self.rows[i]);
+        match to.derived {
+            true => derive_lens(&self.text[from.text as usize..to.text as usize]).into(),
+            false => self.lens[from.lens as usize..to.lens as usize].into(),
+        }
     }
 
     /// 去掉最后一行，连同它带来的画笔（前面的行不会用到后来才有的）：留着的话，画笔里的超链接一直算有人用。
@@ -270,7 +300,7 @@ impl Chunk {
     fn cells(&self, i: usize) -> impl Iterator<Item = FullCell> + '_ {
         let (from, to) = (self.before(i), self.rows[i]);
         let mut text = &self.text[from.text as usize..to.text as usize];
-        let lens = &self.lens[from.lens as usize..to.lens as usize];
+        let lens = self.lens(i);
         let mut runs = self.runs[from.runs as usize..to.runs as usize]
             .iter()
             .peekable();
@@ -301,7 +331,7 @@ impl Chunk {
     fn expand(&self, i: usize, cols: u16) -> (Vec<FullCell>, RowMeta) {
         let (from, to) = (self.before(i), self.rows[i]);
         let mut text = &self.text[from.text as usize..to.text as usize];
-        let lens = &self.lens[from.lens as usize..to.lens as usize];
+        let lens = self.lens(i);
         let mut runs = self.runs[from.runs as usize..to.runs as usize]
             .iter()
             .peekable();
@@ -559,7 +589,7 @@ impl History {
             }
         }
         let text = &chunk.text[start.text as usize..end.text as usize];
-        let lens = &chunk.lens[start.lens as usize..end.lens as usize];
+        let lens = chunk.lens(i);
         let (from, to) = (usize::from(from), usize::from(to));
         let (a, z) = match lens.is_empty() {
             // 每格一个字节。
@@ -681,7 +711,7 @@ impl History {
     }
 
     /// 第 `index` 行存着的文字与各格的字节数（空 = 每格一个字节），不展开内容。行尾的空白没有存。
-    pub fn text(&self, index: usize) -> Option<(&str, &[u8], u16, RowMeta)> {
+    pub fn text(&self, index: usize) -> Option<(&str, std::borrow::Cow<'_, [u8]>, u16, RowMeta)> {
         let at = self.chunks.front()?.first + index;
         let i = self.chunks.partition_point(|c| c.first <= at) - 1;
         let chunk = &self.chunks[i];
@@ -689,7 +719,7 @@ impl History {
         let from = chunk.before(at - chunk.first);
         Some((
             &chunk.text[from.text as usize..to.text as usize],
-            &chunk.lens[from.lens as usize..to.lens as usize],
+            chunk.lens(at - chunk.first),
             to.used,
             to.meta,
         ))
@@ -743,6 +773,40 @@ mod tests {
             g.put(x as u16, 0, c, Pen::DEFAULT, false);
         }
         g
+    }
+
+    #[test]
+    fn rows_of_whole_characters_do_not_store_their_lengths() {
+        use crate::engine::TermEngine;
+        let mut t = crate::Terminal::with_scrollback(20, 2, 1 << 20);
+        let lines = ["中文 ab 字", "e\u{301}x 中", "plain", "end"];
+        for l in lines {
+            t.feed(format!("{l}\r\n").as_bytes(), &mut Vec::new());
+        }
+        let h = &t.screen.history;
+        let chunk = h.chunks.back().unwrap();
+        let derived: Vec<bool> = chunk.rows.iter().map(|r| r.derived).collect();
+        // 中文的行推得出来；带组合字符的（一格两个码点）推不出来，照旧存；ASCII 的本来就不存。
+        assert_eq!(derived, [true, false, false]);
+        assert_eq!(
+            chunk.lens.len(),
+            5,
+            "only the combining row keeps its table"
+        );
+        for (i, l) in lines[..3].iter().enumerate() {
+            let (text, lens, ..) = h.text(i).unwrap();
+            assert_eq!(text, *l);
+            let row = t.history_row(i).unwrap();
+            let shown: String = row.cells.iter().map(|c| c.text()).collect();
+            assert_eq!(shown.trim_end(), *l);
+            assert_eq!(
+                lens.iter().filter(|n| **n == 0).count(),
+                row.cells
+                    .iter()
+                    .filter(|c| c.width() == crate::CellWidth::WideTail)
+                    .count()
+            );
+        }
     }
 
     #[test]
