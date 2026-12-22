@@ -31,7 +31,7 @@ fn a_layout_is_saved_and_opened_elsewhere() {
         args.extend(cmd);
         ok(berth(p, &args)).trim().to_string()
     };
-    let a = new(&root, &["/bin/zsh", "-f"]);
+    let a = new(&root, &["/bin/sh", "-i"]);
     let b = new(&root.join("web"), &["/bin/sh", "-c", "sleep 60; echo"]);
     // 窗口存了一个左右两栏的布局。
     let mut app = Client::connect(p, ClientKind::App).unwrap();
@@ -66,7 +66,7 @@ fn a_layout_is_saved_and_opened_elsewhere() {
         "{text}"
     );
     assert!(
-        text.contains("\"sleep 60; echo\"") && !text.contains("zsh"),
+        text.contains("\"sleep 60; echo\"") && text.matches("command").count() == 1,
         "{text}"
     );
     assert_eq!(ok(berth(p, &["layout", "ls"])).trim(), "two");
