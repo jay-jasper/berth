@@ -140,7 +140,7 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   保存时只改动到的那几行，`config.toml` 里自己写的注释和别的项原样留着；值不合规就不写、说出原因。
   配色、快捷命令、远端还是在文件里写（设置里有「打开配置文件」）。
 - **界面语言**：中文、英文，默认跟系统；设置里选，或 `config.toml` 写 `[app]` `language = "en"`，或环境变量 `BERTH_LANG=en`。命令行的 `--help` 也跟着换。
-- **改快捷键**：`config.toml` 写 `[keys]`，如 `new_pane = "mod+shift+n"`（`mod` 是 macOS 的 Cmd、别的平台的 Ctrl+Shift；
+- **改快捷键**：`config.toml` 写 `[keys]`，如 `new_pane = "mod+shift+u"`（`mod` 是 macOS 的 Cmd、别的平台的 Ctrl+Shift；
   也可写 cmd、ctrl、shift、alt 加一个键，或 enter、tab、f1–f12、方向键）。能改的：new_pane、close_pane、new_window、copy、paste、
   find、copy_output、undo_close、compose、hand_off、remote、rename、split_right、split_down、collapse、bookmark、commands、
   maximize、settings。改了的原来那个组合键就空出来；和别的撞了、写错了，状态行会说。重开窗口生效。

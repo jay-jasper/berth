@@ -3784,8 +3784,8 @@ mod tests {
             repeat: false,
             release: false,
         };
-        let new = super::parse_chord("mod+shift+n").unwrap();
-        let (table, problems) = super::shortcuts(&[("new_pane".into(), "mod+shift+n".into())]);
+        let new = super::parse_chord("mod+shift+u").unwrap();
+        let (table, problems) = super::shortcuts(&[("new_pane".into(), "mod+shift+u".into())]);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(table.lookup(&press(new)), Some(super::NEW_PANE));
         // 原来的 mod+t 让出来了。
