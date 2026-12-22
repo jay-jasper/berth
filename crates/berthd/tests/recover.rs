@@ -219,3 +219,110 @@ fn dead_records_do_not_slow_startup() {
     drop(c);
     stop(&p, d);
 }
+
+/// 规格 J：检查点。输出比持有进程的环形缓冲（4 MiB）多：重启后最早的几行还在（只靠缓冲的话没了），
+/// 检查点之后、daemon 不在时来的输出也在。检查点坏了：退回只靠缓冲。pane 关掉，检查点跟着删。
+#[cfg(unix)]
+#[test]
+fn restart_restores_from_the_checkpoint() {
+    let p = paths("ckpt");
+    let spawn = |p: &Paths| {
+        Proc::new(env!("CARGO_BIN_EXE_berthd"))
+            .arg("--foreground")
+            .env("BERTH_RUN_DIR", &p.run_dir)
+            .env("BERTH_DATA_DIR", &p.data_dir)
+            .env("BERTH_CONFIG", p.data_dir.join("config.toml"))
+            .env("BERTH_PTY_EXE", holder_src())
+            .env("BERTH_CHECKPOINT_MS", "200")
+            .spawn()
+            .unwrap()
+    };
+    let go = p.data_dir.join("go");
+    let script = format!(
+        "printf '\\033]2;ck-title\\007'; seq 1 90000 | awk '{{printf \"\\033[3%dmrow %d 中文\\033[0m %s\\n\", $1%7, $1, \"................................\"}}'; \
+         echo DONE; while [ ! -e {go} ]; do sleep 0.1; done; echo AFTER; exec sleep 600",
+        go = go.display()
+    );
+    let d = spawn(&p);
+    let mut c = connect_retry(&p);
+    let id = new_pane(&mut c, sh(&script));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let ck = p.data_dir.join("checkpoints").join(&id);
+    // 等到存下的检查点离最后不到 1 MiB（输出一共 5 MB 多）：再往后的在持有进程的缓冲里。
+    let offset = |path: &std::path::Path| -> u64 {
+        let saved = std::fs::read(path).unwrap_or_default();
+        let head = saved.split(|b| *b == b'\n').nth(1).unwrap_or_default();
+        let head = String::from_utf8_lossy(head);
+        head.split(' ')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0)
+    };
+    wait_capture(&mut c, &id, "DONE");
+    while offset(&ck) < 4_500_000 {
+        assert!(
+            Instant::now() < deadline,
+            "no recent checkpoint: {}",
+            offset(&ck)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(ck.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let before = c.capture(&id, 200_000).unwrap();
+    assert!(before.contains("row 1 中文"), "first rows in history");
+    drop(c);
+    kill(d);
+    std::fs::write(&go, "").unwrap();
+
+    let d = spawn(&p);
+    let mut c = connect_retry(&p);
+    let after = wait_capture(&mut c, &id, "AFTER");
+    let _ = after;
+    let after = c.capture(&id, 200_000).unwrap();
+    let lines = |t: &str| -> Vec<String> {
+        t.lines()
+            .map(|l| l.trim_end().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+    let (b, a) = (lines(&before), lines(&after));
+    assert_eq!(
+        &a[..b.len()],
+        &b[..],
+        "history and screen are the same as before"
+    );
+    assert_eq!(a[b.len()..], ["AFTER".to_string()]);
+    let title = |c: &mut Client| {
+        c.snapshot()
+            .panes
+            .iter()
+            .find(|x| x.id == id)
+            .map(|x| x.title.clone())
+    };
+    assert_eq!(
+        title(&mut c).as_deref(),
+        Some("ck-title"),
+        "title sent before the last 4 MiB"
+    );
+    drop(c);
+    kill(d);
+
+    // 坏掉的检查点：退回只靠持有进程的缓冲（最早的行没了，最近的还在）。
+    std::fs::write(&ck, b"BERTHCK1\ngarbage").unwrap();
+    let d = spawn(&p);
+    let mut c = connect_retry(&p);
+    let text = wait_capture(&mut c, &id, "AFTER");
+    let all = c.capture(&id, 200_000).unwrap();
+    assert!(text.contains("DONE"));
+    assert!(
+        !all.contains("row 1 中文"),
+        "the 4 MiB buffer alone lost the first rows"
+    );
+    drop(c);
+    stop(&p, d);
+    assert!(!ck.exists(), "closing the pane removes its checkpoint");
+}

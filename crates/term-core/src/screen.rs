@@ -1037,6 +1037,14 @@ impl Screen {
         if self.alt { &self.other } else { &self.grid }
     }
 
+    pub fn main_grid_mut(&mut self) -> &mut Grid {
+        if self.alt {
+            &mut self.other
+        } else {
+            &mut self.grid
+        }
+    }
+
     /// 主屏、备用屏 Kitty 标志栈的栈顶。
     pub fn kitty_tops(&self) -> (u32, u32) {
         (

@@ -141,10 +141,173 @@ fn paint(out: &mut String, grid: &Grid, links: &LinkTable) {
 /// 尺寸再生成），否则每行都会折行、底部滚动。末尾附上解析器里还没走完的字节，后续的实时字节
 /// 在目标终端里接成完整的序列。
 pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
+    build(t, None)
+}
+
+/// 检查点（daemon 重启后的精确恢复）：喂给一个同样大小的新终端，滚动历史、主屏、备用屏、模式、光标都回来。
+/// 和 attach 不同，历史与主屏是一行接一行写出来的（不是按位置画）：折行、shell 集成的标记跟着行回来。
+/// 第二个值：有书签的行，从最后一行往上数（0 = 屏幕最后一行）：新终端的历史上限小、丢了最旧的几行也对得上。
+/// 恢复时交给 `Terminal::restore_bookmarks`。
+/// 回不来的：终端图片、命令的输出范围精确到列。
+pub fn checkpoint(t: &Terminal) -> (Vec<u8>, Vec<u64>) {
+    let mut marks = Vec::new();
+    let bytes = build(t, Some(&mut marks));
+    (bytes, marks)
+}
+
+/// 一格一格写一行（不定位）：同属性连续格合并成一次 SGR，宽字符尾格跳过；行尾复位画笔，免得换行时
+/// 新滚出来的一行带上背景色。
+fn stream_row(out: &mut String, cells: &[crate::grid::FullCell], links: &LinkTable) {
+    let mut cur = Pen::DEFAULT;
+    for cell in cells {
+        if cell.width == CellWidth::WideTail {
+            continue;
+        }
+        if cell.pen != cur {
+            out.push_str(&sgr(cell.pen));
+            if cell.pen.link != cur.link {
+                hyperlink(out, links, cell.pen.link);
+            }
+            let protected = cell.pen.attrs.has(Attrs::PROTECTED);
+            if protected != cur.attrs.has(Attrs::PROTECTED) {
+                protect(out, protected);
+            }
+            cur = cell.pen;
+        }
+        out.push_str(cell.text.as_str());
+    }
+    if cur != Pen::DEFAULT {
+        out.push_str("\x1b[0m");
+        if cur.attrs.has(Attrs::PROTECTED) {
+            protect(out, false);
+        }
+        if cur.link != 0 {
+            hyperlink(out, links, 0);
+        }
+    }
+}
+
+/// 把滚动历史与主屏一行接一行写出来：最后 `rows` 行留在屏幕上，前面的滚进历史。
+fn stream(out: &mut String, t: &Terminal, bookmarks: &mut Vec<u64>) {
+    use crate::engine::MarkKind;
+    let s = &t.screen;
+    let (cols, rows) = t.size();
+    let history = s.history.len();
+    let grid = s.main_grid();
+    let row = |i: usize| -> Option<(Vec<crate::grid::FullCell>, crate::history::RowMeta)> {
+        match i.checked_sub(history) {
+            // 存着的那些格就够（行尾的空白没存）：不为每一行展开一整行。
+            None => s.history.stored_row(i, cols),
+            Some(y) => {
+                let y = u16::try_from(y).ok()?;
+                Some((grid.row(y).iter().collect(), grid.row_meta(y)))
+            }
+        }
+    };
+    // 换行靠自动折行（折行的标记才会回来），画面写在主屏上。
+    out.push_str("\x1b[?7h");
+    let total = history + usize::from(rows);
+    // 最近一条命令：OSC 133 C 要带上它的命令行，D 要带上它的退出码。
+    let mut command = 0;
+    let used = |cells: &[crate::grid::FullCell]| {
+        cells
+            .iter()
+            .rposition(|c| *c != crate::grid::FullCell::BLANK)
+            .map_or(0, |n| n + 1)
+    };
+    let mut next = row(0);
+    for i in 0..total {
+        // 折行的那一行要看下一行怎么开头。
+        let this = std::mem::replace(&mut next, if i + 1 < total { row(i + 1) } else { None });
+        let Some((cells, meta)) = this else {
+            continue;
+        };
+        // 结束标记属于上一条命令：同一行上它在新提示符之前。
+        if meta.marks.contains(MarkKind::CommandEnd) {
+            match t.command(command).and_then(|c| c.exit) {
+                Some(code) => {
+                    let _ = write!(out, "\x1b]133;D;{code}\x1b\\");
+                }
+                None => out.push_str("\x1b]133;D\x1b\\"),
+            }
+        }
+        if meta.command != 0 {
+            command = meta.command;
+        }
+        let made = t.command(command);
+        for (kind, code) in [(MarkKind::PromptStart, 'A'), (MarkKind::CommandStart, 'B')] {
+            if meta.marks.contains(kind) {
+                let _ = write!(out, "\x1b]133;{code}\x1b\\");
+            }
+        }
+        if meta.marks.contains(MarkKind::OutputStart) {
+            let text = made.map_or("", |c| c.text.as_str());
+            let _ = write!(out, "\x1b]133;C;cmdline_url={}\x1b\\", percent_encode(text));
+        }
+        if meta.marks.bookmarked() {
+            bookmarks.push((total - 1 - i) as u64);
+        }
+        let last = i + 1 == total;
+        if meta.wrapped && !last {
+            // 写满（放不下宽字符时少一格）就停：下一行的第一个字自己折过去。
+            let cols = usize::from(cols);
+            let mut full = match usize::from(meta.full) {
+                0 => cols,
+                n => n.min(cols),
+            };
+            let (next_wide, next_empty) = match &next {
+                Some((c, m)) => (
+                    c.first().is_some_and(|c| c.width == CellWidth::WideHead),
+                    !m.wrapped && used(c) == 0,
+                ),
+                None => (false, true),
+            };
+            // 空出来的那格只有下一行以宽字符开头时才会自己空出来；不然（后来被改过）当成一格空白写满。
+            if full < cols && !next_wide {
+                full = cols;
+            }
+            let mut cells = cells;
+            cells.resize(full.max(cells.len()), crate::grid::FullCell::BLANK);
+            stream_row(out, &cells[..full], &s.links);
+            // 下一行什么都不写的话折不过去（后面的 `\r\n` 只走一行）：写一格空白把它折过去。
+            if next_empty {
+                out.push(' ');
+            }
+        } else {
+            stream_row(out, &cells[..used(&cells)], &s.links);
+            if !last {
+                out.push_str("\r\n");
+            }
+        }
+    }
+}
+
+/// 百分号编码：命令行写进 `cmdline_url=`（`commands::command_line` 解得回来），目录写进 OSC 7。
+pub fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(char::from(b));
+            }
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+/// `bookmarks`：Some = 写检查点（历史与主屏一行接一行写），None = attach（按位置重画屏幕）。
+fn build(t: &Terminal, bookmarks: Option<&mut Vec<u64>>) -> Vec<u8> {
+    let bookmarks_wanted = bookmarks.is_some();
     let s = &t.screen;
     let (_, rows) = t.size();
     let (kitty_main, kitty_alt) = s.kitty_tops();
-    let mut out = String::from("\x1b[0m\x1b[?69l\x1b[r\x1b[H\x1b[2J");
+    let mut out = String::from(match bookmarks {
+        Some(_) => "\x1b[0m",
+        None => "\x1b[0m\x1b[?69l\x1b[r\x1b[H\x1b[2J",
+    });
     // 重画之前先把「一个簇占几格」对齐成 pane 里的算法（开或关都明说：外层终端的默认值不一定是关）。
     // 不然 pane 里占一格的 ZWJ 序列在外层会按码点摊开，画到下一格、下一行去。
     out.push_str(if s.graphemes {
@@ -154,8 +317,13 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     });
     // 重画期间关掉自动换行：外层终端对某个字的宽度有不同看法时（不认 2027、Unicode 版本不同），
     // 多出来的只会压在行尾，不会折到下一行、把屏幕顶上去。画完再打开，下面按 pane 的状态设。
-    out.push_str("\x1b[?7l");
-    paint(&mut out, s.main_grid(), &s.links);
+    match bookmarks {
+        Some(marks) => stream(&mut out, t, marks),
+        None => {
+            out.push_str("\x1b[?7l");
+            paint(&mut out, s.main_grid(), &s.links);
+        }
+    }
     if kitty_main != 0 {
         let _ = write!(out, "\x1b[>{kitty_main}u");
     }
@@ -316,6 +484,10 @@ pub fn attach_sequence(t: &Terminal) -> Vec<u8> {
     // 开着的超链接：接着写的字属于它。
     if s.pen().link != 0 {
         hyperlink(&mut out, &s.links, s.pen().link);
+    }
+    // 程序报的状态（OSC 7501）：只有检查点要。
+    if bookmarks_wanted {
+        s.status.replay(&mut out);
     }
     // 字符集放在最后：上面重画用的都是 Unicode 字符本身，但 ASCII 的字在画线字符集下会变样。
     charsets(&mut out, s.charsets());

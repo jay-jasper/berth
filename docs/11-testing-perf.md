@@ -16,7 +16,7 @@
 | 契约测试 | `ShellHost` 与 `CanvasHost` 三平台各一份：终端有焦点时外壳快捷键命中/未命中/IME 组合中三种情形（[06](06-shell-nsh.md)） | P0 起 |
 | ConPTY 回放 | Windows 上把同一回放语料再经 ConPTY 跑一遍，比对与 Unix PTY 的网格差异（resize 重绘、win32-input-mode、Kitty 键盘协议穿透） | P2 起 |
 | 进程回收测试 | 起一棵含 `setsid`、daemonize、嵌套 shell 的进程树，关闭 pane 后断言无残留（三平台各一套实现） | P1 起 |
-| daemon 存活测试 | 杀掉 daemon（含 `SIGKILL` 与模拟 panic=abort）后，`berth-pty` 下的进程继续运行；新 daemon 重新连上并恢复屏幕（P2「空屏 + 重绘」，P3 检查点重放）；断言输入类消息从不进入持久化路径 | P1 起 |
+| daemon 存活测试 | 杀掉 daemon（含 `SIGKILL` 与模拟 panic=abort）后，`berth-pty` 下的进程继续运行；新 daemon 重新连上并恢复屏幕（检查点 + 之后的字节重放；检查点用不了时只重放缓冲）；断言输入类消息从不进入持久化路径 | P1 起 |
 | 协议兼容测试 | schema 快照测试（导出全部 prost 消息的标签表，与仓库基准比对，只允许新增）；黄金字节样本（旧版本编码的样本新版必须能解）；编解码往返的属性测试 | P1 起 |
 | Git 测试 | 临时仓库里跑 baseline 捕获、增量捕获（含文件监听丢事件时 stat 扫描兜底）、diff、hunk 回滚、worktree 生命周期；含 `git gc --prune=now` 后 baseline 仍可用（影子仓库 + ref） | P1 起 |
 | agent 适配器测试 | 每个 agent 的 hook 事件样本 → 状态 / 回合边界 / Feed 请求的映射；Feed 超时后交还 agent 的输出格式；hook 在 daemon 不可达时静默成功；屏幕规则用回放语料逐条验证（每条规则至少一段录制），`agent explain` 的输出稳定 | P1 起（屏幕规则 P2） |

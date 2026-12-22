@@ -3,7 +3,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use berth_pty::client::HolderInfo;
-use berth_pty::protocol::RESUME_OLDEST;
 
 use crate::pane::{PaneEvent, PaneIo};
 use crate::state::{DurablePane, PaneRec};
@@ -53,6 +52,7 @@ pub fn recover(
     paths: &Paths,
     records: Vec<DurablePane>,
     sink: &mut dyn FnMut(&str) -> Sink,
+    resume: &dyn Fn(&str) -> u64,
 ) -> Vec<RecoveredPane> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -80,9 +80,11 @@ pub fn recover(
         .map(|(d, adopted)| {
             let id = d.id.clone();
             let (generation, events) = sink(&id);
+            // 有检查点：只要它之后的字节；没有：持有进程缓冲里的全部。
+            let from = resume(&id);
             let socket = paths.holder_socket(&id).map_err(|e| e.to_string());
             let handle = std::thread::spawn(move || {
-                socket.and_then(|s| PaneIo::connect(&s, RESUME_OLDEST, RECONNECT_TIMEOUT, events))
+                socket.and_then(|s| PaneIo::connect(&s, from, RECONNECT_TIMEOUT, events))
             });
             (d, adopted, generation, handle)
         })

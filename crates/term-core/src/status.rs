@@ -78,6 +78,22 @@ fn valid_value(v: &str) -> bool {
     })
 }
 
+/// 标准 base64（带填充）。
+fn encode_text(s: &str) -> String {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in s.as_bytes().chunks(3) {
+        let n = chunk.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - chunk.len()));
+        for i in 0..4 {
+            match i <= chunk.len() {
+                true => out.push(char::from(ABC[(n >> (18 - 6 * i) & 63) as usize])),
+                false => out.push('='),
+            }
+        }
+    }
+    out
+}
+
 /// 标准 base64（填充可选）解码成 UTF-8；含控制字符（C0、DEL、C1）或解不开时为 None。
 fn decode_text(s: &str) -> Option<String> {
     let mut bits = 0u32;
@@ -198,6 +214,48 @@ pub struct StatusTable {
 impl StatusTable {
     pub fn new() -> StatusTable {
         StatusTable::default()
+    }
+
+    /// 重新报一遍现有的记录（检查点用），旧的在前。
+    pub(crate) fn replay(&self, out: &mut String) {
+        use std::fmt::Write;
+        let mut list: Vec<&StatusRecord> = self.records.iter().collect();
+        list.sort_by_key(|r| r.updated);
+        for r in list {
+            let state = match r.state {
+                ProgramState::Idle => "idle",
+                ProgramState::Working => "working",
+                ProgramState::Done => "done",
+                ProgramState::Blocked => "blocked",
+                ProgramState::Error => "error",
+            };
+            out.push_str("\x1b]7501;");
+            if !r.id.is_empty() {
+                let _ = write!(out, "id={}:", r.id);
+            }
+            let _ = write!(out, "state={state}");
+            if let Some(kind) = r.kind {
+                let kind = match kind {
+                    BlockedKind::Permission => "permission",
+                    BlockedKind::Question => "question",
+                    BlockedKind::Auth => "auth",
+                };
+                let _ = write!(out, ":kind={kind}");
+            }
+            if let Some(p) = r.progress {
+                let _ = write!(out, ":progress={p}");
+            }
+            if let Some(app) = &r.app {
+                let _ = write!(out, ":app={app}");
+            }
+            if let Some(title) = &r.title {
+                let _ = write!(out, ":title={}", encode_text(title));
+            }
+            if let Some(msg) = &r.msg {
+                let _ = write!(out, ":msg={}", encode_text(msg));
+            }
+            out.push_str("\x1b\\");
+        }
     }
 
     pub fn len(&self) -> usize {

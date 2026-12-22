@@ -28,6 +28,8 @@ use crate::store::Store;
 use berth_client::ids::new_pane_id;
 use berth_client::paths::Paths;
 
+/// 离上一份检查点多少字节的输出才再存一份（规格 J；持有进程的缓冲是 4 MiB）。
+const CHECKPOINT_BYTES: u64 = 1 << 20;
 /// 最多存这么多个早到的 hook（见 `Daemon::early_hooks`）；超过的按「不在任何 pane 里」处理。
 const MAX_EARLY_HOOKS: usize = 64;
 /// 一条 `ImageData` 最多带这么多字节。
@@ -397,6 +399,8 @@ pub(crate) struct PaneRt {
     naming: bool,
     /// `RespawnPane` 等着旧进程退出：退出后用同一个 id 起它（请求方的连接、命令号、新进程）。
     respawn: Option<(u64, u64, NewPane)>,
+    /// 上次存的检查点到持有进程输出的第几个字节。
+    pub(crate) ck_offset: u64,
     /// 正在让它休眠：进程退出后 pane 留着。
     pub(crate) sleeping: bool,
     /// 还没停好就要它醒：停好了马上唤醒。
@@ -714,6 +718,8 @@ impl Daemon {
                 break;
             }
         }
+        // 正常停下：最后存一次，下一个 daemon 从这里接着。
+        self.checkpoint_all(true);
         let attached: Vec<u64> = self.panes.values().filter_map(|rt| rt.attach).collect();
         for conn in attached {
             self.send(
@@ -942,6 +948,100 @@ impl Daemon {
         });
     }
 
+    /// daemon 重启：把检查点当成一块输出喂进去（标题、目录、命令标记照常处理），再接着要它之后的字节。
+    /// `size`：持有进程现在的尺寸。
+    fn feed_checkpoint(&mut self, id: &str, ck: crate::checkpoint::Checkpoint, size: (u16, u16)) {
+        // 检查点是我们自己写的、当初的输出早就应答过：不管里面有什么，都不往 PTY 里回话。
+        let gate = self
+            .panes
+            .get_mut(id)
+            .and_then(|rt| rt.term.as_mut())
+            .map(|t| std::mem::replace(&mut t.gate, berth_session::gate::ReplyGate::new(u64::MAX)));
+        self.on_output(id, 0, ck.bytes);
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        rt.next_offset = ck.offset;
+        rt.ck_offset = ck.offset;
+        if let Some(term) = rt.term.as_mut() {
+            if let Some(gate) = gate {
+                term.gate = gate;
+            }
+            term.term.restore_bookmarks(&ck.bookmarks);
+            if term_core::TermEngine::size(&term.term) != size {
+                term.term.resize(size.0.max(1), size.1.max(1));
+            }
+        }
+    }
+
+    /// 存检查点（规格 J）。`now`：daemon 要停了，有新输出的都在这里写完。
+    /// 平时只存离上一份已经有 `CHECKPOINT_BYTES` 的：少于这些，持有进程的缓冲（4 MiB）还盖得住，旧的那份
+    /// 加上缓冲里之后的字节就是现在的样子，不必每次重写几 MB。一个 pane 一条消息、做完再排下一个：
+    /// 历史满的 pane 生成一次要几十到上百毫秒，中间让别的消息（输入）插进来。
+    pub(crate) fn checkpoint_all(&mut self, now: bool) {
+        let ids: Vec<String> = self.panes.keys().cloned().collect();
+        match now {
+            true => {
+                for id in ids {
+                    if let Some(ck) = self.checkpoint_of(&id, true) {
+                        crate::checkpoint::save_logged(&self.paths.data_dir, &id, &ck);
+                    }
+                }
+            }
+            false => self.checkpoint_chain(ids),
+        }
+    }
+
+    fn checkpoint_chain(&mut self, mut ids: Vec<String>) {
+        let Some(id) = ids.pop() else {
+            return;
+        };
+        if let Some(ck) = self.checkpoint_of(&id, false) {
+            let data = self.paths.data_dir.clone();
+            std::thread::spawn(move || crate::checkpoint::save_logged(&data, &id, &ck));
+        }
+        if !ids.is_empty() {
+            let rest = Box::new(move |d: &mut Daemon| d.checkpoint_chain(ids));
+            let _ = self.tx.send(ToDaemon::Continue(rest));
+        }
+    }
+
+    /// 这个 pane 现在的检查点；不用存（见 `checkpoint_all`）、没连着、正在关：None。
+    fn checkpoint_of(&mut self, id: &str, any: bool) -> Option<crate::checkpoint::Checkpoint> {
+        let rt = self.panes.get_mut(id)?;
+        let term = rt
+            .term
+            .as_ref()
+            .filter(|_| rt.io.is_some() && !rt.closing)?;
+        let new = rt.next_offset.saturating_sub(rt.ck_offset);
+        if new == 0 || !any && new < CHECKPOINT_BYTES {
+            return None;
+        }
+        rt.ck_offset = rt.next_offset;
+        // 标题、目录不在终端里（daemon 记着）：写成程序会发的那种序列放在最前面，恢复时照常处理。
+        // （不能放在后面：检查点的末尾可能是一段没走完的序列。）
+        let mut bytes = Vec::new();
+        let title = self.state.pane(id).map(|p| p.title.as_str()).unwrap_or("");
+        let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+        if !title.is_empty() {
+            bytes.extend_from_slice(format!("\x1b]2;{}\x1b\\", clean(title)).as_bytes());
+        }
+        if rt.cwd.starts_with('/') {
+            let path = term_core::attach::percent_encode(&rt.cwd);
+            bytes.extend_from_slice(format!("\x1b]7;file://localhost{path}\x1b\\").as_bytes());
+        }
+        let (screen, bookmarks) = term_core::attach::checkpoint(&term.term);
+        bytes.extend(screen);
+        let (cols, rows) = term_core::TermEngine::size(&term.term);
+        Some(crate::checkpoint::Checkpoint {
+            offset: rt.next_offset,
+            cols,
+            rows,
+            bookmarks,
+            bytes,
+        })
+    }
+
     /// 恢复出来的 pane：把接回会话的那一行送进去（只送一次）。
     fn type_now(&mut self, id: &str) {
         let Some(rt) = self.panes.get_mut(id) else {
@@ -1060,7 +1160,21 @@ impl Daemon {
                 }),
             )
         };
-        let recovered = crate::recover::recover(&self.paths, records, &mut sink);
+        // 检查点（规格 J）：有的话只要它之后的字节。
+        let mut checkpoints: HashMap<String, crate::checkpoint::Checkpoint> = records
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r.id.clone(),
+                    crate::checkpoint::load(&self.paths.data_dir, &r.id)?,
+                ))
+            })
+            .collect();
+        let resume = |id: &str| checkpoints.get(id).map_or(RESUME_OLDEST, |c| c.offset);
+        let recovered = crate::recover::recover(&self.paths, records, &mut sink, &resume);
+        let ids: std::collections::HashSet<String> =
+            recovered.iter().map(|r| r.rec.id.clone()).collect();
+        crate::checkpoint::retain(&self.paths.data_dir, |id| ids.contains(id));
         self.extras = self.store.extras().unwrap_or_else(|e| {
             log::error!("load: {e}");
             Default::default()
@@ -1081,12 +1195,24 @@ impl Daemon {
         self.next_generation = next;
         for r in recovered {
             let id = r.rec.id.clone();
+            let mut resume = None;
             let (io, term, root_pid) = match r.live {
-                Some((info, io)) => (
-                    Some(io),
-                    Some(PaneTerm::new_resumed(&info, self.scrollback())),
-                    Some(info.root_pid),
-                ),
+                Some((info, io)) => {
+                    let ck = checkpoints.remove(&id);
+                    let term = ck
+                        .as_ref()
+                        .and_then(|c| PaneTerm::from_checkpoint(&info, self.scrollback(), c));
+                    if term.is_some() {
+                        resume = ck.map(|c| (c, (info.cols, info.rows)));
+                    } else if ck.is_some() {
+                        log::info!(
+                            "pane {id}: checkpoint is older than the holder's buffer; replaying the buffer"
+                        );
+                    }
+                    let term =
+                        term.unwrap_or_else(|| PaneTerm::new_resumed(&info, self.scrollback()));
+                    (Some(io), Some(term), Some(info.root_pid))
+                }
                 None => (None, None, None),
             };
             if r.adopted {
@@ -1127,6 +1253,7 @@ impl Daemon {
                     status_sent: None,
                     status_pending: false,
                     respawn: None,
+                    ck_offset: 0,
                     sleeping,
                     wake: false,
                     woken: false,
@@ -1147,6 +1274,9 @@ impl Daemon {
                 }
                 let change = self.state.upsert(rec);
                 self.commit(change);
+                if let Some((ck, size)) = resume {
+                    self.feed_checkpoint(&id, ck, size);
+                }
                 // 没连上的：可能只是一时没有回音。
                 if !alive {
                     self.reconnect(&id);
@@ -1163,6 +1293,9 @@ impl Daemon {
                 rec.name = e.title.clone();
             }
             self.keep_closed(rec, left);
+            if let Some((ck, size)) = resume {
+                self.feed_checkpoint(&id, ck, size);
+            }
             if left.is_zero() {
                 self.close_pane_now(&id, DEFAULT_GRACE);
             } else if !connected {
@@ -1298,6 +1431,7 @@ impl Daemon {
 
     fn remove(&mut self, id: &str) {
         self.panes.remove(id);
+        crate::checkpoint::remove(&self.paths.data_dir, id);
         if self.closed.remove(id).is_some()
             && let Err(e) = self
                 .store
@@ -2487,6 +2621,8 @@ impl Daemon {
     /// 旧进程已经不在了：用同一个 id 起新的，名字、worktree、创建时间沿用。
     pub(crate) fn start_respawn(&mut self, id: &str, conn: u64, cmd_id: u64, np: NewPane) {
         let keep = self.state.pane(id).cloned();
+        // 换了进程：旧进程的检查点不能拿来接新进程的输出。
+        crate::checkpoint::remove(&self.paths.data_dir, id);
         // 回合从头数：不然新进程的第一轮会被当成说过的。
         self.inbox.forget_turns(id);
         // 正在让它休眠时换了进程：不接着停了。
@@ -2603,6 +2739,7 @@ impl Daemon {
                 status_sent: None,
                 status_pending: false,
                 respawn: None,
+                ck_offset: 0,
                 sleeping: false,
                 wake: false,
                 woken: false,
@@ -2774,6 +2911,163 @@ impl Daemon {
         }
     }
 
+    /// 一块输出：喂给终端，处理它带出来的事件（标题、目录、命令标记、通知……）。
+    fn on_output(&mut self, id: &str, offset: u64, bytes: Vec<u8>) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        let Some(term) = rt.term.as_mut() else {
+            return;
+        };
+        rt.next_offset = rt.next_offset.max(offset + bytes.len() as u64);
+        let (replies, events) = term.feed(offset, &bytes);
+        match rt.attach {
+            // attach 期间查询由用户的终端应答（它收到同样的字节），daemon 不再应答。
+            Some(conn) => {
+                if let Some(out) = self.conns.get(&conn) {
+                    if rt.lagging {
+                        // 追上了一半：发一份当前画面（已含这块输出）代替积压的字节。
+                        if out.capacity() >= CONN_QUEUE / 2 {
+                            let screen = term_core::attach::attach_sequence(&term.term);
+                            if out
+                                .try_send(Frame::AttachOutput(AttachOutput { bytes: screen }))
+                                .is_ok()
+                            {
+                                rt.lagging = false;
+                            }
+                        }
+                    } else if let Err(TrySendError::Full(_)) =
+                        out.try_send(Frame::AttachOutput(AttachOutput { bytes }))
+                    {
+                        log::info!("pane {id}: attach client is behind; pausing output");
+                        rt.lagging = true;
+                    }
+                }
+            }
+            None => {
+                if let Some(io) = &rt.io {
+                    io.write(replies);
+                }
+            }
+        }
+        let mut status_changed = false;
+        let mut osc9 = Vec::new();
+        let mut notes = Vec::new();
+        let mut clips = Vec::new();
+        let mut cwd = None;
+        let mut prompted = None;
+        // 命令开始了 / 结束了（S6d：扫端口；`git push` 之类结束后问 PR）。
+        let (mut started, mut busy, mut ended) = (false, None, false);
+        let mut title = None;
+        for e in events {
+            match e {
+                TermEvent::Title(t) => title = Some(t),
+                TermEvent::Status => (status_changed, prompted) = (true, Some(false)),
+                TermEvent::Osc9(s) => osc9.push(s),
+                TermEvent::Notify { title, body } => notes.push((title, body)),
+                TermEvent::Bell => {}
+                TermEvent::Clipboard { selection, data } => {
+                    clips.push((selection, data));
+                }
+                TermEvent::Cwd { host, path } => cwd = Some((host, path)),
+                // 命令标记（OSC 133）：记在内核的命令表里，随屏幕帧走。
+                TermEvent::Mark {
+                    kind: term_core::MarkKind::PromptStart,
+                    ..
+                } => (prompted, busy) = (Some(true), Some(false)),
+                TermEvent::Mark {
+                    kind: term_core::MarkKind::OutputStart,
+                    ..
+                } => (started, busy) = (true, Some(true)),
+                TermEvent::Mark {
+                    kind: term_core::MarkKind::CommandEnd,
+                    ..
+                } => (busy, ended) = (Some(false), true),
+                _ => {}
+            }
+        }
+        if let Some(t) = title {
+            self.update(id, |r| r.title = t);
+        }
+        if let (Some(p), Some(rt)) = (prompted, self.panes.get_mut(id)) {
+            rt.prompted = p;
+        }
+        if ended {
+            let text = self
+                .panes
+                .get(id)
+                .and_then(|rt| rt.term.as_ref())
+                .and_then(|t| t.term.find_command(term_core::commands::Which::Last))
+                .map(|f| f.text)
+                .unwrap_or_default();
+            if crate::prs::touches_pr(&text) {
+                let wt = self
+                    .state
+                    .pane(id)
+                    .map(|p| p.worktree.clone())
+                    .unwrap_or_default();
+                self.pr_soon(&wt);
+            }
+        }
+        if let (Some(now), Some(rt)) = (busy, self.panes.get_mut(id)) {
+            let was = std::mem::replace(&mut rt.busy, now);
+            if started {
+                self.ports_command_started();
+            } else if was && !now {
+                // 命令结束了：它开的端口多半关了。
+                self.scan_ports();
+            }
+        }
+        if prompted == Some(true) {
+            // Codex 退出时什么都不报：shell 的提示符又出来了，就是它退出了（终审 I3）。
+            let codex_left = self
+                .panes
+                .get_mut(id)
+                .is_some_and(|rt| std::mem::take(&mut rt.codex_live));
+            if codex_left {
+                self.forget_session(id);
+            }
+            self.type_now(id);
+        }
+        if status_changed {
+            // 程序自己撤回了记录（歇着的报 idle，不撤回）：会话结束了，再报才算又有了。
+            // 提示符出来时丢掉的不算：Claude Code 自己也发那个标记。
+            let term = self.panes.get(id).and_then(|rt| rt.term.as_ref());
+            match term.map(|t| (t.term.status().is_some(), t.term.status_withdrawn())) {
+                Some((true, _)) => {
+                    self.sessions_ended.remove(id);
+                }
+                Some((false, true)) => {
+                    self.sessions_ended.insert(id.to_string());
+                    self.forget_session(id);
+                }
+                _ => {}
+            }
+            self.agent_signal(id, AgentInput::Osc7501);
+        }
+        for s in osc9 {
+            self.terminal_notification(id, String::new(), s.clone());
+            self.agent_signal(id, AgentInput::Osc9(s));
+        }
+        if let Some((host, path)) = cwd
+            && local_host(&host)
+            && path.len() <= MAX_CWD
+            // Windows 上这是别的机器上的共享：光是看一眼在不在就会连过去。
+            && !path.starts_with("//")
+            && let Some(rt) = self.panes.get_mut(id)
+        {
+            rt.cwd = path;
+            self.publish_cwd(id, Instant::now());
+        }
+        for (selection, data) in clips {
+            self.on_clipboard(id, selection, data);
+        }
+        for (title, body) in notes {
+            self.terminal_notification(id, title, body);
+        }
+        self.after_output(id);
+    }
+
     pub(crate) fn on_pane(&mut self, id: &str, generation: u64, ev: PaneEvent) {
         let Some(rt) = self.panes.get_mut(id) else {
             return;
@@ -2781,165 +3075,18 @@ impl Daemon {
         if rt.generation != generation {
             return;
         }
-        let Some(term) = rt.term.as_mut() else {
+        if rt.term.is_none() {
             rt.pending.push(ev);
             return;
-        };
+        }
         match ev {
             PaneEvent::Output {
                 offset,
                 bytes,
-                credit: _credit,
+                credit,
             } => {
-                rt.next_offset = rt.next_offset.max(offset + bytes.len() as u64);
-                let (replies, events) = term.feed(offset, &bytes);
-                match rt.attach {
-                    // attach 期间查询由用户的终端应答（它收到同样的字节），daemon 不再应答。
-                    Some(conn) => {
-                        if let Some(out) = self.conns.get(&conn) {
-                            if rt.lagging {
-                                // 追上了一半：发一份当前画面（已含这块输出）代替积压的字节。
-                                if out.capacity() >= CONN_QUEUE / 2 {
-                                    let screen = term_core::attach::attach_sequence(&term.term);
-                                    if out
-                                        .try_send(Frame::AttachOutput(AttachOutput {
-                                            bytes: screen,
-                                        }))
-                                        .is_ok()
-                                    {
-                                        rt.lagging = false;
-                                    }
-                                }
-                            } else if let Err(TrySendError::Full(_)) =
-                                out.try_send(Frame::AttachOutput(AttachOutput { bytes }))
-                            {
-                                log::info!("pane {id}: attach client is behind; pausing output");
-                                rt.lagging = true;
-                            }
-                        }
-                    }
-                    None => {
-                        if let Some(io) = &rt.io {
-                            io.write(replies);
-                        }
-                    }
-                }
-                let mut status_changed = false;
-                let mut osc9 = Vec::new();
-                let mut notes = Vec::new();
-                let mut clips = Vec::new();
-                let mut cwd = None;
-                let mut prompted = None;
-                // 命令开始了 / 结束了（S6d：扫端口；`git push` 之类结束后问 PR）。
-                let (mut started, mut busy, mut ended) = (false, None, false);
-                let mut title = None;
-                for e in events {
-                    match e {
-                        TermEvent::Title(t) => title = Some(t),
-                        TermEvent::Status => (status_changed, prompted) = (true, Some(false)),
-                        TermEvent::Osc9(s) => osc9.push(s),
-                        TermEvent::Notify { title, body } => notes.push((title, body)),
-                        TermEvent::Bell => {}
-                        TermEvent::Clipboard { selection, data } => {
-                            clips.push((selection, data));
-                        }
-                        TermEvent::Cwd { host, path } => cwd = Some((host, path)),
-                        // 命令标记（OSC 133）：记在内核的命令表里，随屏幕帧走。
-                        TermEvent::Mark {
-                            kind: term_core::MarkKind::PromptStart,
-                            ..
-                        } => (prompted, busy) = (Some(true), Some(false)),
-                        TermEvent::Mark {
-                            kind: term_core::MarkKind::OutputStart,
-                            ..
-                        } => (started, busy) = (true, Some(true)),
-                        TermEvent::Mark {
-                            kind: term_core::MarkKind::CommandEnd,
-                            ..
-                        } => (busy, ended) = (Some(false), true),
-                        _ => {}
-                    }
-                }
-                if let Some(t) = title {
-                    self.update(id, |r| r.title = t);
-                }
-                if let (Some(p), Some(rt)) = (prompted, self.panes.get_mut(id)) {
-                    rt.prompted = p;
-                }
-                if ended {
-                    let text = self
-                        .panes
-                        .get(id)
-                        .and_then(|rt| rt.term.as_ref())
-                        .and_then(|t| t.term.find_command(term_core::commands::Which::Last))
-                        .map(|f| f.text)
-                        .unwrap_or_default();
-                    if crate::prs::touches_pr(&text) {
-                        let wt = self
-                            .state
-                            .pane(id)
-                            .map(|p| p.worktree.clone())
-                            .unwrap_or_default();
-                        self.pr_soon(&wt);
-                    }
-                }
-                if let (Some(now), Some(rt)) = (busy, self.panes.get_mut(id)) {
-                    let was = std::mem::replace(&mut rt.busy, now);
-                    if started {
-                        self.ports_command_started();
-                    } else if was && !now {
-                        // 命令结束了：它开的端口多半关了。
-                        self.scan_ports();
-                    }
-                }
-                if prompted == Some(true) {
-                    // Codex 退出时什么都不报：shell 的提示符又出来了，就是它退出了（终审 I3）。
-                    let codex_left = self
-                        .panes
-                        .get_mut(id)
-                        .is_some_and(|rt| std::mem::take(&mut rt.codex_live));
-                    if codex_left {
-                        self.forget_session(id);
-                    }
-                    self.type_now(id);
-                }
-                if status_changed {
-                    // 程序自己撤回了记录（歇着的报 idle，不撤回）：会话结束了，再报才算又有了。
-                    // 提示符出来时丢掉的不算：Claude Code 自己也发那个标记。
-                    let term = self.panes.get(id).and_then(|rt| rt.term.as_ref());
-                    match term.map(|t| (t.term.status().is_some(), t.term.status_withdrawn())) {
-                        Some((true, _)) => {
-                            self.sessions_ended.remove(id);
-                        }
-                        Some((false, true)) => {
-                            self.sessions_ended.insert(id.to_string());
-                            self.forget_session(id);
-                        }
-                        _ => {}
-                    }
-                    self.agent_signal(id, AgentInput::Osc7501);
-                }
-                for s in osc9 {
-                    self.terminal_notification(id, String::new(), s.clone());
-                    self.agent_signal(id, AgentInput::Osc9(s));
-                }
-                if let Some((host, path)) = cwd
-                    && local_host(&host)
-                    && path.len() <= MAX_CWD
-                    // Windows 上这是别的机器上的共享：光是看一眼在不在就会连过去。
-                    && !path.starts_with("//")
-                    && let Some(rt) = self.panes.get_mut(id)
-                {
-                    rt.cwd = path;
-                    self.publish_cwd(id, Instant::now());
-                }
-                for (selection, data) in clips {
-                    self.on_clipboard(id, selection, data);
-                }
-                for (title, body) in notes {
-                    self.terminal_notification(id, title, body);
-                }
-                self.after_output(id);
+                self.on_output(id, offset, bytes);
+                drop(credit);
             }
             PaneEvent::Exited(code) => {
                 // 程序自己退出的，不是「机器重启弄没的」：以后不当作可恢复（终审 I2）。

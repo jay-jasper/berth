@@ -316,7 +316,7 @@ impl Drop for PaneIo {
 /// daemon 里的终端：解析输出（用于 capture、标题与查询应答），重放历史时不重复应答。
 pub struct PaneTerm {
     pub term: Terminal,
-    gate: ReplyGate,
+    pub(crate) gate: ReplyGate,
     /// 图片的字节：和终端内核里的宿主是同一份。没打开图片时是 None。
     pub images: Option<crate::images::PaneImages>,
     /// 一个单元格的像素大小；(0, 0) = 不知道。
@@ -337,6 +337,26 @@ impl PaneTerm {
     /// `scrollback`：滚动历史最多多少字节。
     pub fn new_fresh(info: &HolderInfo, scrollback: usize) -> PaneTerm {
         PaneTerm::with_gate(info, 0, scrollback)
+    }
+
+    /// daemon 重启：从检查点接着来。检查点之后的字节已经不在持有进程的缓冲里了（中间有缺口）：没有，
+    /// 调用方照旧从缓冲里最早的字节重放。
+    pub fn from_checkpoint(
+        info: &HolderInfo,
+        scrollback: usize,
+        ck: &crate::checkpoint::Checkpoint,
+    ) -> Option<PaneTerm> {
+        // 比缓冲里最早的还早（中间被挤掉了）；比持有进程到现在的输出还多（不是这个进程的：同一个 pane 换过进程）。
+        if ck.offset < info.output_start || ck.offset > info.history_end {
+            return None;
+        }
+        // 检查点按存的时候的尺寸喂（daemon 喂完再改成现在的）。
+        Some(PaneTerm {
+            term: Terminal::with_scrollback(ck.cols, ck.rows, scrollback),
+            gate: ReplyGate::new(info.history_end),
+            images: None,
+            cell: (0, 0),
+        })
     }
 
     /// 重连已有的 pane（daemon 重启）：历史里的查询当初已经应答过，重放时不再应答。
@@ -393,6 +413,37 @@ impl PaneTerm {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_checkpoint_is_used_only_when_the_buffer_continues_it() {
+        let info = HolderInfo {
+            version: 1,
+            root_pid: 1,
+            cols: 80,
+            rows: 24,
+            output_start: 1000,
+            history_end: 5000,
+            exited: None,
+        };
+        let ck = |offset| crate::checkpoint::Checkpoint {
+            offset,
+            cols: 100,
+            rows: 30,
+            bookmarks: Vec::new(),
+            bytes: Vec::new(),
+        };
+        let size = |t: PaneTerm| term_core::TermEngine::size(&t.term);
+        assert_eq!(
+            PaneTerm::from_checkpoint(&info, 0, &ck(1000)).map(size),
+            Some((100, 30))
+        );
+        assert!(PaneTerm::from_checkpoint(&info, 0, &ck(5000)).is_some());
+        // 中间被挤掉了。
+        assert!(PaneTerm::from_checkpoint(&info, 0, &ck(999)).is_none());
+        // 不是这个进程的（同一个 pane 换过进程）。
+        assert!(PaneTerm::from_checkpoint(&info, 0, &ck(5001)).is_none());
+    }
+
     use super::*;
 
     /// 停顿过一次、之后消化得慢（每秒约 200 KiB）而输出源源不断：积压不再涨，慢慢降回上限。

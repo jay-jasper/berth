@@ -163,9 +163,12 @@ mod tests {
         let got = pick_port(taken).unwrap();
         assert_ne!(got, taken);
         drop(held);
-        // 空着的就用同号。
-        let free = pick_port(0).unwrap();
-        assert_eq!(pick_port(free), Some(free));
+        // 空着的就用同号。（问到的空端口放掉之后可能被并行的测试拿走：试几次。）
+        let same = (0..5).any(|_| {
+            let free = pick_port(0).unwrap();
+            pick_port(free) == Some(free)
+        });
+        assert!(same);
     }
 
     #[cfg(unix)]

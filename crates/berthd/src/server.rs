@@ -115,6 +115,26 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
             }
         });
     }
+    // 检查点（规格 J）：有新输出的 pane 每 30 秒存一次。
+    {
+        let tx = tx.clone();
+        let every = std::env::var("BERTH_CHECKPOINT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .map_or(
+                std::time::Duration::from_secs(30),
+                std::time::Duration::from_millis,
+            );
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                let save = Box::new(|d: &mut Daemon| d.checkpoint_all(false));
+                if tx.send(crate::daemon::ToDaemon::Continue(save)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     // agent 包装脚本与 shell 集成：每次启动按当前的 berth CLI 位置重新生成（内容相同不重写）。
     let integration = match crate::shims::locate_cli() {
         Some(cli) => match crate::shims::install(&paths.data_dir, &cli) {

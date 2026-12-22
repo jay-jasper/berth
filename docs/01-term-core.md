@@ -43,8 +43,8 @@ pub trait TermEngine: Send {
     fn encode_paste(&self, text: &str) -> Vec<u8>; // 按 bracketed paste 模式
     fn mode(&self, m: ModeId) -> ModeState;
     fn scrollback_stats(&self) -> ScrollbackStats;
-    /// P3：序列化成检查点，daemon 重启后配合 berth-pty 的字节缓冲重放恢复（ADR-0009）。
-    fn checkpoint(&self) -> Checkpoint;
+    // 检查点不在 trait 里：`attach::checkpoint(&Terminal)` 写成一段字节（喂给同样大小的新终端就回来）与书签，
+    // daemon 重启后先喂它、再接着重放 berth-pty 缓冲里之后的字节（ADR-0009，docs/03 第 4 节）。
 }
 ```
 

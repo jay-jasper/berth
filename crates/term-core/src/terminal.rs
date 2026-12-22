@@ -167,6 +167,27 @@ impl Terminal {
         s.history.bookmarks().chain(here).collect()
     }
 
+    /// 检查点恢复（`attach::checkpoint` 给的）：按「从最后一行往上数第几行」打上书签，备用屏里也行。
+    /// 已经不在历史里的跳过。
+    pub fn restore_bookmarks(&mut self, from_end: &[u64]) {
+        let s = &mut self.screen;
+        let history = s.history.len() as u64;
+        let total = history + u64::from(s.grid.rows());
+        for k in from_end {
+            let Some(i) = total.checked_sub(k + 1) else {
+                continue;
+            };
+            match i.checked_sub(history) {
+                None => s.history.set_bookmark(i as usize, true),
+                Some(y) => s
+                    .main_grid_mut()
+                    .row_meta_mut(y as u16)
+                    .marks
+                    .set_bookmark(true),
+            }
+        }
+    }
+
     /// 给一行打上书签；已经有的去掉。折行的记在那段逻辑行的头一行上（改宽度时跟着它走）。
     /// 返回现在有没有；行不在了、在备用屏里、已经有 `MAX_BOOKMARKS` 个时不做，返回 None。
     pub fn toggle_bookmark(&mut self, row: u64) -> Option<bool> {
