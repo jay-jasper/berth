@@ -25,7 +25,13 @@ fn rel_path(raw: &[u8]) -> PathBuf {
 }
 
 /// `dir` 里匹配 `list`（gitignore 语法的文件）且被 git 忽略、未被跟踪的文件（相对 `dir`，已排序）。
-fn candidates(git: &Git, list: &Path, dir: &Path) -> Result<Vec<PathBuf>, GitError> {
+/// `except`：`clone_dirs`，整个克隆过去的目录不归 `.worktreeinclude` 管（里面碰巧匹配的文件既不复制、也不当成本地改动）。
+fn candidates(
+    git: &Git,
+    list: &Path,
+    dir: &Path,
+    except: &[String],
+) -> Result<Vec<PathBuf>, GitError> {
     if !list.is_file() {
         return Ok(Vec::new());
     }
@@ -53,13 +59,14 @@ fn candidates(git: &Git, list: &Path, dir: &Path) -> Result<Vec<PathBuf>, GitErr
         .filter(|p| !p.is_empty())
         .collect();
     names.sort();
-    Ok(names.into_iter().map(rel_path).collect())
+    let outside = |p: &PathBuf| !except.iter().any(|d| p.starts_with(d));
+    Ok(names.into_iter().map(rel_path).filter(outside).collect())
 }
 
 /// 匹配 `.worktreeinclude` 且被 git 忽略、未被跟踪的文件；没有 `.worktreeinclude` 时为空。
-pub fn include_plan(git: &Git, main: &Path) -> Result<IncludePlan, GitError> {
+pub fn include_plan(git: &Git, main: &Path, except: &[String]) -> Result<IncludePlan, GitError> {
     let mut plan = IncludePlan::default();
-    for rel in candidates(git, &main.join(".worktreeinclude"), main)? {
+    for rel in candidates(git, &main.join(".worktreeinclude"), main, except)? {
         let size = std::fs::symlink_metadata(main.join(&rel)).map_or(0, |m| m.len());
         if plan.files.len() >= INCLUDE_MAX_ENTRIES || plan.bytes + size > INCLUDE_MAX_BYTES {
             plan.truncated = true;
@@ -110,8 +117,9 @@ pub fn changed_local_files(
     wt: &Path,
     copied: Option<&std::collections::BTreeMap<String, String>>,
     limit: usize,
+    except: &[String],
 ) -> Result<Vec<String>, GitError> {
-    let mut rels = candidates(git, &main.join(".worktreeinclude"), wt)?;
+    let mut rels = candidates(git, &main.join(".worktreeinclude"), wt, except)?;
     rels.truncate(INCLUDE_MAX_ENTRIES);
     let mut out = Vec::new();
     match copied {
@@ -190,38 +198,171 @@ pub fn copy_included(
     Ok(copied)
 }
 
-/// 相对路径、不出主 checkout（不能是绝对路径或含 `..`）。
-fn safe_rel(dir: &str) -> bool {
-    let p = Path::new(dir);
-    !dir.is_empty()
-        && p.components()
-            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-}
-
 /// 把主 checkout 里的目录 `dir` 链接到新 worktree 的同一位置（规格 5.3 第 5 步）。
 /// 只接受已存在、被 git 忽略的目录；目标已存在时不动它。
 pub fn link_shared(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(), String> {
-    if !safe_rel(dir) {
+    let (src, to) = ends(git, main, dst, dir)?;
+    link_dir(&src, &to).map_err(|e| format!("{dir}：{e}"))
+}
+
+/// `shared_dirs`、`clone_dirs` 的一项（仓库里的人写的）：主 checkout 里的源目录、新 worktree 里的目标。
+/// 两头都不许经过符号链接（提交进去的 `x -> ../..` 能把读、写都带出仓库），源要被 git 忽略
+///（没被忽略的会变成新 worktree 里能提交上去的未跟踪文件），目标还不存在、它所在的 worktree 还在。
+fn ends(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(PathBuf, PathBuf), String> {
+    let p = Path::new(dir);
+    let plain_rel = !dir.is_empty() && p.components().all(|c| matches!(c, Component::Normal(_)));
+    if !plain_rel {
         return Err(format!("{dir}：只接受仓库里的相对路径"));
     }
-    let src = main.join(dir);
-    if !src.is_dir() {
-        return Err(format!("{dir}：主 checkout 里没有这个目录"));
+    // 每一级都看：不跟着符号链接走。
+    let real_dirs = |root: &Path, upto: usize| {
+        let parts: Vec<_> = p.components().collect();
+        (1..=upto.min(parts.len())).all(|n| {
+            let at = root.join(parts[..n].iter().collect::<PathBuf>());
+            std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir())
+        })
+    };
+    let depth = p.components().count();
+    if !real_dirs(main, depth) {
+        return Err(format!(
+            "{dir}：主 checkout 里没有这个目录（或者路径上有符号链接）"
+        ));
     }
     let mut c = git.command();
     c.current_dir(plain(main))
         .args(["check-ignore", "-q", "--no-index", dir]);
     if run(c).is_err() {
-        return Err(format!("{dir}：没有被 git 忽略，不共享"));
+        return Err(format!("{dir}：没有被 git 忽略，不处理"));
+    }
+    // worktree 中途被删掉了：别把目录又建回来。
+    if !std::fs::symlink_metadata(dst).is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{dir}：新 worktree 已经不在了"));
     }
     let to = dst.join(dir);
     if std::fs::symlink_metadata(&to).is_ok() {
         return Err(format!("{dir}：新 worktree 里已经有了"));
     }
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{dir}：{e}"))?;
+    // 目标那一侧已有的各级也不能是符号链接；缺的建出来。
+    let parts: Vec<_> = p.components().collect();
+    for n in 1..depth {
+        let at = dst.join(parts[..n].iter().collect::<PathBuf>());
+        match std::fs::symlink_metadata(&at) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err(format!("{dir}：新 worktree 里的路径上有符号链接")),
+            Err(_) => std::fs::create_dir(&at).map_err(|e| format!("{dir}：{e}"))?,
+        }
     }
-    link_dir(&src, &to).map_err(|e| format!("{dir}：{e}"))
+    Ok((main.join(dir), to))
+}
+
+/// 把主 checkout 里的 `dir`（`clone_dirs`）写时复制到新 worktree：不占空间、几乎不花时间。
+/// 文件系统不支持就跳过（Err 是给用户看的原因），绝不退化成普通复制——几 GB 的 `node_modules` 实打实复制一遍，
+/// 比重新安装还慢。
+pub fn clone_dir(git: &Git, main: &Path, dst: &Path, dir: &str) -> Result<(), String> {
+    let (src, to) = ends(git, main, dst, dir)?;
+    let skipped = |why: &str| format!("{dir} 没有克隆（{why}），在 setup 里写安装命令");
+    match cow::clone_tree(&src, &to) {
+        Ok(()) => Ok(()),
+        Err(cow::Error::Unsupported) => Err(skipped("这个文件系统不支持写时复制")),
+        Err(cow::Error::Io(e)) => Err(skipped(&e.to_string())),
+    }
+}
+
+mod cow {
+    use std::path::Path;
+
+    pub enum Error {
+        /// 不支持写时复制（跨卷、ext4、Windows）：什么都没留下。
+        Unsupported,
+        Io(std::io::Error),
+    }
+
+    impl From<std::io::Error> for Error {
+        fn from(e: std::io::Error) -> Error {
+            Error::Io(e)
+        }
+    }
+
+    /// macOS：`clonefile` 一次克隆整个目录。
+    #[cfg(target_os = "macos")]
+    pub fn clone_tree(src: &Path, to: &Path) -> Result<(), Error> {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(std::io::Error::other);
+        let (from, dest) = (c(src)?, c(to)?);
+        // SAFETY: 两个都是以 NUL 结尾的路径；`CLONE_NOFOLLOW` = 1：符号链接克隆它自己。
+        if unsafe { libc::clonefile(from.as_ptr(), dest.as_ptr(), 1) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EXDEV | libc::ENOTSUP) => Err(Error::Unsupported),
+            _ => Err(Error::Io(e)),
+        }
+    }
+
+    /// Linux：逐个文件 `FICLONE`（btrfs、XFS、bcachefs）。第一个文件就不行（ext4）时什么都不留。
+    #[cfg(target_os = "linux")]
+    pub fn clone_tree(src: &Path, to: &Path) -> Result<(), Error> {
+        // 先克隆到旁边，全做完再改名：中途 daemon 没了，不会留下半个目录让下次以为克隆过了。
+        let mut staging = to.as_os_str().to_owned();
+        staging.push(".berth-cloning");
+        let staging = std::path::PathBuf::from(staging);
+        // 上次没做完留下的（名字是我们起的）。
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir(&staging)?;
+        let mut tried = false;
+        let done =
+            walk(src, &staging, &mut tried).and_then(|()| Ok(std::fs::rename(&staging, to)?));
+        if done.is_err() {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        done
+    }
+
+    #[cfg(target_os = "linux")]
+    fn walk(src: &Path, to: &Path, tried: &mut bool) -> Result<(), Error> {
+        use std::os::fd::AsRawFd;
+        /// `_IOW(0x94, 9, int)`
+        const FICLONE: libc::c_ulong = 0x4004_9409;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let (from, dest) = (entry.path(), to.join(entry.file_name()));
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                std::fs::create_dir(&dest)?;
+                walk(&from, &dest, tried)?;
+            } else if kind.is_symlink() {
+                std::os::unix::fs::symlink(std::fs::read_link(&from)?, &dest)?;
+            } else if kind.is_file() {
+                let input = std::fs::File::open(&from)?;
+                let output = std::fs::File::create(&dest)?;
+                // SAFETY: 两个都是打开着的文件描述符。
+                let rc =
+                    unsafe { libc::ioctl(output.as_raw_fd(), FICLONE as _, input.as_raw_fd()) };
+                if rc != 0 {
+                    let e = std::io::Error::last_os_error();
+                    let unsupported = matches!(
+                        e.raw_os_error(),
+                        Some(libc::EOPNOTSUPP | libc::EXDEV | libc::EINVAL | libc::ENOTTY)
+                    );
+                    return Err(match unsupported && !*tried {
+                        true => Error::Unsupported,
+                        false => Error::Io(e),
+                    });
+                }
+                *tried = true;
+                output.set_permissions(input.metadata()?.permissions())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// shortcut: Windows 的 ReFS 块克隆没有做，一律跳过；有人用 Dev Drive 时再做。
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub fn clone_tree(_src: &Path, _to: &Path) -> Result<(), Error> {
+        Err(Error::Unsupported)
+    }
 }
 
 #[cfg(unix)]
@@ -249,17 +390,4 @@ fn link_dir(src: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(not(any(unix, windows)))]
 fn link_dir(_src: &Path, _to: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("这个平台不支持链接"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::safe_rel;
-
-    #[test]
-    fn shared_dirs_must_stay_inside() {
-        assert!(safe_rel(".cache/hf"));
-        for bad in ["", "/abs", "../up", "a/../../b"] {
-            assert!(!safe_rel(bad), "{bad:?}");
-        }
-    }
 }

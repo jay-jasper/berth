@@ -22,7 +22,7 @@ pub struct RepoConf {
     /// `agent_start = "immediately"`：默认 pane 不等准备命令结束。
     pub agent_start_immediately: bool,
     pub tabs: Vec<Tab>,
-    /// 认得但不执行（需要 CoW，P3）。
+    /// 新建 worktree 时写时复制过去的目录；文件系统不支持就跳过。
     pub clone_dirs: Vec<String>,
     pub capture: berth_git::Capture,
     /// 快捷命令（规格 E）。
@@ -120,13 +120,7 @@ fn worktree_section(w: &toml::Table, c: &mut RepoConf) {
             "setup" => c.setup = strings(v, &key, &mut c.warnings),
             "archive" => c.archive = strings(v, &key, &mut c.warnings),
             "shared_dirs" => c.shared_dirs = strings(v, &key, &mut c.warnings),
-            "clone_dirs" => {
-                c.clone_dirs = strings(v, &key, &mut c.warnings);
-                if !c.clone_dirs.is_empty() {
-                    c.warnings
-                        .push("berth.toml：clone_dirs 需要 CoW 拷贝，暂不执行".into());
-                }
-            }
+            "clone_dirs" => c.clone_dirs = strings(v, &key, &mut c.warnings),
             "agent_start" => match v.as_str() {
                 Some("immediately") => c.agent_start_immediately = true,
                 Some("wait-for-setup") => c.agent_start_immediately = false,
@@ -258,9 +252,8 @@ max_file_bytes = 2097152
         );
         assert_eq!(c.capture.extra_secret_patterns, ["*.p12"]);
         assert_eq!(c.capture.max_file, 2 * 1024 * 1024);
-        // clone_dirs 认得但提示不执行
-        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
-        assert!(c.warnings[0].contains("clone_dirs"));
+        assert_eq!(c.clone_dirs, ["node_modules"]);
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
         let cmds = c.commands_for_new();
         let kinds: Vec<&str> = cmds.iter().map(|c| c.kind.as_str()).collect();
         assert_eq!(kinds, ["setup", "setup", "tab:dev"]);

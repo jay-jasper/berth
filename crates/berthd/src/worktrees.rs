@@ -1028,18 +1028,26 @@ impl Daemon {
         };
         self.wt.rt.entry(id.to_string()).or_default().busy = true;
         self.wt_stage(id, "copy", step("复制本地文件"));
-        let shared = self
+        let (shared, cloned) = self
             .wt
             .confs
             .get(&w.repo)
-            .map(|c| c.shared_dirs.clone())
+            .map(|c| (c.shared_dirs.clone(), c.clone_dirs.clone()))
             .unwrap_or_default();
         let id = id.to_string();
         let manifest = copied_path(&self.paths.data_dir, &id);
         self.off_thread(move |git| {
             let (main, dst) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
             let result = git.and_then(|g| {
-                let plan = berth_git::include_plan(&g, &main).map_err(git_fail)?;
+                // 先克隆整个目录：`.worktreeinclude` 里 `*.pem` 这类不带斜杠的模式会匹配到它里面的文件，
+                // 先复制了那几个文件，目录就已经在了、克隆不了。
+                let mut notes = Vec::new();
+                for dir in &cloned {
+                    if let Err(why) = berth_git::clone_dir(&g, &main, &dst, dir) {
+                        notes.push(why);
+                    }
+                }
+                let plan = berth_git::include_plan(&g, &main, &cloned).map_err(git_fail)?;
                 let copied = berth_git::copy_included(&main, &dst, &plan, &mut |_| {})
                     .map_err(|e| (Reason::Internal, e.to_string()))?;
                 // 记下复制过来时的内容：删除前据此判断哪些是在这个 worktree 里改过的。
@@ -1051,7 +1059,6 @@ impl Daemon {
                         .map(|p| p.to_string_lossy().into_owned())
                         .zip(hashes),
                 );
-                let mut notes = Vec::new();
                 if let Err(e) = save_copied(&manifest, &known) {
                     notes.push(format!(
                         "复制清单没存下来（删除时会和主 checkout 现在的文件比）：{e}"
@@ -1095,6 +1102,12 @@ impl Daemon {
             .into_iter()
             .filter(|c| !(no_setup && c.kind == "setup"))
             .collect()
+    }
+
+    /// 这个仓库的 `clone_dirs`（按最近一次读到的 `berth.toml`）。
+    fn clone_dirs(&self, repo: &str) -> Vec<String> {
+        let conf = self.wt.confs.get(repo);
+        conf.map(|c| c.clone_dirs.clone()).unwrap_or_default()
     }
 
     fn repo_id(&self, root: &str) -> String {
@@ -1548,6 +1561,7 @@ impl Daemon {
                 .map(|p| p.id.clone())
                 .collect();
             let manifest = copied_path(&d.paths.data_dir, &w.id);
+            let clone_dirs = d.clone_dirs(&w.repo);
             d.off_thread(move |git| {
                 let (main, path) = (PathBuf::from(&w.repo), PathBuf::from(&w.path));
                 let result = git.and_then(|g| {
@@ -1566,9 +1580,15 @@ impl Daemon {
                     if path.is_dir() {
                         reply.dirty = berth_git::dirty_files(&g, &path, 20).map_err(git_fail)?;
                         let copied = load_copied(&manifest);
-                        reply.local =
-                            berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20)
-                                .map_err(git_fail)?;
+                        reply.local = berth_git::changed_local_files(
+                            &g,
+                            &main,
+                            &path,
+                            copied.as_ref(),
+                            20,
+                            &clone_dirs,
+                        )
+                        .map_err(git_fail)?;
                     }
                     Ok(reply)
                 });
@@ -1613,6 +1633,7 @@ impl Daemon {
         }
         let wt = w.clone();
         let manifest = copied_path(&self.paths.data_dir, &w.id);
+        let clone_dirs = self.clone_dirs(&w.repo);
         self.off_thread(move |git| {
             let (main, path) = (PathBuf::from(&wt.repo), PathBuf::from(&wt.path));
             let result = git.and_then(|g| {
@@ -1633,7 +1654,7 @@ impl Daemon {
                     }
                     let copied = load_copied(&manifest);
                     unseen.extend(
-                        berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20)
+                        berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20, &clone_dirs)
                             .map_err(git_fail)?
                             .into_iter()
                             .filter(|f| !rm.seen_local.contains(f)),
@@ -1660,7 +1681,7 @@ impl Daemon {
                 if !rm.force && !rm.discard_local {
                     let copied = load_copied(&manifest);
                     let local =
-                        berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20)
+                        berth_git::changed_local_files(&g, &main, &path, copied.as_ref(), 20, &clone_dirs)
                             .map_err(git_fail)?;
                     if !local.is_empty() {
                         return Err(conflict(format!(
