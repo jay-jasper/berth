@@ -115,14 +115,16 @@ fn system() -> Option<Lang> {
     None
 }
 
-/// 英文对照表：`"中文原文" = "English"`，一行一条。
+/// 英文对照表：`"中文原文" = "English"`，一行一条。`EN_CLI` 是命令行帮助（clap 的说明，来自 cli.rs 的文档注释）。
 const EN: &str = include_str!("../en.toml");
+const EN_CLI: &str = include_str!("../en-cli.toml");
 
 fn table() -> &'static HashMap<String, &'static str> {
     static TABLE: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
     TABLE.get_or_init(|| {
         parse(EN)
             .into_iter()
+            .chain(parse(EN_CLI))
             .map(|(k, v)| (k, &*Box::leak(v.into_boxed_str())))
             .collect()
     })
@@ -175,6 +177,21 @@ pub fn t(zh: &'static str) -> &'static str {
         Lang::Zh => zh,
         Lang::En => table().get(zh).copied().unwrap_or(zh),
     }
+}
+
+/// 运行时才有的文字（命令行帮助）：当前语言是英文、对照表里有就给英文，否则原样。
+pub fn lookup(zh: &str) -> String {
+    match lang() {
+        Lang::Zh => zh.to_string(),
+        Lang::En => table()
+            .get(zh)
+            .map_or_else(|| zh.to_string(), |s| s.to_string()),
+    }
+}
+
+/// 命令行帮助的对照表（给 berth-cli 的完整性测试）。
+pub fn cli_table() -> Vec<(String, String)> {
+    parse(EN_CLI)
 }
 
 /// 带参数的：模板里的 `{名字}` 换成值（先翻译模板）。

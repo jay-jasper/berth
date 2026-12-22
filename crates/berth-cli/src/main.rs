@@ -9,6 +9,7 @@ mod commands;
 mod cp;
 mod diff;
 mod feed;
+mod help;
 mod hook;
 mod inbox;
 mod layout;
@@ -26,15 +27,19 @@ mod worktree;
 use std::process::ExitCode;
 
 use berth_client::paths::Paths;
-use clap::Parser;
 
 fn main() -> ExitCode {
-    let cli = cli::Cli::parse();
+    // 帮助与报错用哪种语言：先定下来，再让 clap 解析（它要用翻译过的说明）。
+    berth_client::config::init_language();
+    let matches = help::translate(<cli::Cli as clap::CommandFactory>::command()).get_matches();
+    let cli = match <cli::Cli as clap::FromArgMatches>::from_arg_matches(&matches) {
+        Ok(c) => c,
+        Err(e) => e.exit(),
+    };
     if let cli::Cmd::Shim { agent, args } = cli.cmd {
         let code = shim::run(&agent, args);
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
-    berth_client::config::init_language();
     let paths = Paths::from_env();
     if let cli::Cmd::Hook {
         event,
