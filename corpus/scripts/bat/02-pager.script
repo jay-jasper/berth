@@ -1,0 +1,10 @@
+#! app: bat
+#! size: 80x20
+#! cmd: bat --paging=always --color=always --style=numbers,grid --theme=ansi long.txt
+until-quiet 600
+send \x20
+until-quiet 300
+send G
+until-quiet 300
+send q
+until-quiet 300

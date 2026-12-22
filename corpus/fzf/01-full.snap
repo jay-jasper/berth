@@ -1,0 +1,251 @@
+# checkpoint 0 t=23ms 80x24 cursor=0,0 alt
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+
+# checkpoint 1 t=744ms 80x24 cursor=2,23 alt modes=paste
+|▌ src/module_022/handler_cc.rs|
+|▌ src/module_021/handler_cb.rs|
+|▌ src/module_020/handler_ca.rs|
+|▌ src/module_019/handler_bj.rs|
+|▌ src/module_018/handler_bi.rs|
+|▌ src/module_017/handler_bh.rs|
+|▌ src/module_016/handler_bg.rs|
+|▌ src/module_015/handler_bf.rs|
+|▌ src/module_014/handler_be.rs|
+|▌ src/module_013/handler_bd.rs|
+|▌ src/module_012/handler_bc.rs|
+|▌ src/module_011/handler_bb.rs|
+|▌ src/module_010/handler_ba.rs|
+|▌ src/module_009/handler_j.rs|
+|▌ src/module_008/handler_i.rs|
+|▌ src/module_007/handler_h.rs|
+|▌ src/module_006/handler_g.rs|
+|▌ src/module_005/handler_f.rs|
+|▌ src/module_004/handler_e.rs|
+|▌ src/module_003/handler_d.rs|
+|▌ src/module_002/handler_c.rs|
+|▌ src/module_001/handler_b.rs                                                  │|
+|  400/400 ─────────────────────────────────────────────────────────────────────|
+|>|
+@ 0: 0-0 fg=236
+@ 1: 0-0 fg=236
+@ 2: 0-0 fg=236
+@ 3: 0-0 fg=236
+@ 4: 0-0 fg=236
+@ 5: 0-0 fg=236
+@ 6: 0-0 fg=236
+@ 7: 0-0 fg=236
+@ 8: 0-0 fg=236
+@ 9: 0-0 fg=236
+@ 10: 0-0 fg=236
+@ 11: 0-0 fg=236
+@ 12: 0-0 fg=236
+@ 13: 0-0 fg=236
+@ 14: 0-0 fg=236
+@ 15: 0-0 fg=236
+@ 16: 0-0 fg=236
+@ 17: 0-0 fg=236
+@ 18: 0-0 fg=236
+@ 19: 0-0 fg=236
+@ 20: 0-0 fg=236
+@ 21: 0-0 fg=161 bg=236 bold; 1-1 bg=236; 2-28 fg=254 bg=236 bold; 79-79 fg=59
+@ 22: 2-8 fg=144; 9-78 fg=59
+@ 23: 0-0 fg=110 bold; 1-1 fg=110
+
+# checkpoint 2 t=1050ms 80x24 cursor=6,23 alt modes=paste
+|▌ src/module_271/handler_chb.rs|
+|▌ src/module_270/handler_cha.rs|
+|▌ src/module_179/handler_bhj.rs|
+|▌ src/module_178/handler_bhi.rs|
+|▌ src/module_177/handler_bhh.rs|
+|▌ src/module_176/handler_bhg.rs|
+|▌ src/module_175/handler_bhf.rs|
+|▌ src/module_174/handler_bhe.rs|
+|▌ src/module_173/handler_bhd.rs|
+|▌ src/module_172/handler_bhc.rs|
+|▌ src/module_171/handler_bhb.rs|
+|▌ src/module_170/handler_bha.rs|
+|▌ src/module_079/handler_hj.rs|
+|▌ src/module_078/handler_hi.rs|
+|▌ src/module_077/handler_hh.rs|
+|▌ src/module_076/handler_hg.rs|
+|▌ src/module_075/handler_hf.rs                                                 │|
+|▌ src/module_074/handler_he.rs                                                 │|
+|▌ src/module_073/handler_hd.rs                                                 │|
+|▌ src/module_072/handler_hc.rs                                                 │|
+|▌ src/module_071/handler_hb.rs                                                 │|
+|▌ src/module_070/handler_ha.rs                                                 │|
+|  76/400 ──────────────────────────────────────────────────────────────────────|
+|> mod7|
+@ 0: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 1: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 2: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 3: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 4: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 5: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 6: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 7: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 8: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 9: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 10: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 11: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 12: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 13: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 14: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 15: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 16: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 17: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 18: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 19: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 20: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 21: 0-0 fg=161 bg=236 bold; 1-1 bg=236; 2-5 fg=254 bg=236 bold; 6-8 fg=151 bg=236 bold; 9-13 fg=254 bg=236 bold; 14-14 fg=151 bg=236 bold; 15-29 fg=254 bg=236 bold; 79-79 fg=59
+@ 22: 2-7 fg=144; 8-78 fg=59
+@ 23: 0-0 fg=110 bold; 1-1 fg=110; 2-5 bold
+
+# checkpoint 3 t=1358ms 80x24 cursor=6,23 alt modes=paste
+|▌ src/module_271/handler_chb.rs|
+|▌ src/module_270/handler_cha.rs|
+|▌ src/module_179/handler_bhj.rs|
+|▌ src/module_178/handler_bhi.rs|
+|▌ src/module_177/handler_bhh.rs|
+|▌ src/module_176/handler_bhg.rs|
+|▌ src/module_175/handler_bhf.rs|
+|▌ src/module_174/handler_bhe.rs|
+|▌ src/module_173/handler_bhd.rs|
+|▌ src/module_172/handler_bhc.rs|
+|▌ src/module_171/handler_bhb.rs|
+|▌ src/module_170/handler_bha.rs|
+|▌ src/module_079/handler_hj.rs|
+|▌ src/module_078/handler_hi.rs|
+|▌ src/module_077/handler_hh.rs|
+|▌ src/module_076/handler_hg.rs|
+|▌ src/module_075/handler_hf.rs                                                 │|
+|▌ src/module_074/handler_he.rs                                                 │|
+|▌ src/module_073/handler_hd.rs                                                 │|
+|▌ src/module_072/handler_hc.rs                                                 │|
+|▌ src/module_071/handler_hb.rs                                                 │|
+|▌ src/module_070/handler_ha.rs                                                 │|
+|  76/400 ──────────────────────────────────────────────────────────────────────|
+|> mod7|
+@ 0: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 1: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 2: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 3: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 4: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 5: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 6: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 7: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 8: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 9: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 10: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 11: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 12: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 13: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 14: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 15: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108
+@ 16: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 17: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 18: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 19: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 20: 0-0 fg=236; 6-8 fg=108; 14-14 fg=108; 79-79 fg=59
+@ 21: 0-0 fg=161 bg=236 bold; 1-1 bg=236; 2-5 fg=254 bg=236 bold; 6-8 fg=151 bg=236 bold; 9-13 fg=254 bg=236 bold; 14-14 fg=151 bg=236 bold; 15-29 fg=254 bg=236 bold; 79-79 fg=59
+@ 22: 2-7 fg=144; 8-78 fg=59
+@ 23: 0-0 fg=110 bold; 1-1 fg=110; 2-5 bold
+
+# checkpoint 4 t=1662ms 80x24 cursor=12,23 alt modes=paste
+|▌ src/module_312/handler_dbc.rs|
+|▌ src/module_212/handler_cbc.rs|
+|▌ src/module_192/handler_bjc.rs|
+|▌ src/module_182/handler_bic.rs|
+|▌ src/module_172/handler_bhc.rs|
+|▌ src/module_162/handler_bgc.rs|
+|▌ src/module_152/handler_bfc.rs|
+|▌ src/module_142/handler_bec.rs|
+|▌ src/module_132/handler_bdc.rs|
+|▌ src/module_112/handler_bbc.rs|
+|▌ src/module_102/handler_bac.rs|
+|▌ src/module_129/handler_bcj.rs|
+|▌ src/module_128/handler_bci.rs|
+|▌ src/module_127/handler_bch.rs|
+|▌ src/module_126/handler_bcg.rs|
+|▌ src/module_125/handler_bcf.rs|
+|▌ src/module_124/handler_bce.rs|
+|▌ src/module_123/handler_bcd.rs|
+|▌ src/module_122/handler_bcc.rs|
+|▌ src/module_121/handler_bcb.rs|
+|▌ src/module_120/handler_bca.rs|
+|▌ src/module_012/handler_bc.rs|
+|  22/400 ──────────────────────────────────────────────────────────────────────|
+|> handler_bc|
+@ 0: 0-0 fg=236; 17-24 fg=108; 26-27 fg=108
+@ 1: 0-0 fg=236; 17-24 fg=108; 26-27 fg=108
+@ 2: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 3: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 4: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 5: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 6: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 7: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 8: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 9: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 10: 0-0 fg=236; 17-25 fg=108; 27-27 fg=108
+@ 11: 0-0 fg=236; 17-26 fg=108
+@ 12: 0-0 fg=236; 17-26 fg=108
+@ 13: 0-0 fg=236; 17-26 fg=108
+@ 14: 0-0 fg=236; 17-26 fg=108
+@ 15: 0-0 fg=236; 17-26 fg=108
+@ 16: 0-0 fg=236; 17-26 fg=108
+@ 17: 0-0 fg=236; 17-26 fg=108
+@ 18: 0-0 fg=236; 17-26 fg=108
+@ 19: 0-0 fg=236; 17-26 fg=108
+@ 20: 0-0 fg=236; 17-26 fg=108
+@ 21: 0-0 fg=161 bg=236 bold; 1-1 bg=236; 2-16 fg=254 bg=236 bold; 17-26 fg=151 bg=236 bold; 27-29 fg=254 bg=236 bold
+@ 22: 2-7 fg=144; 8-78 fg=59
+@ 23: 0-0 fg=110 bold; 1-1 fg=110; 2-11 bold
+
+# checkpoint 5 t=1665ms 80x24 cursor=0,1
+|src/module_012/handler_bc.rs|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

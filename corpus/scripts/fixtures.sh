@@ -102,3 +102,21 @@ n=$((n + 1))
 sed -i.bak 's/quick brown/slow red/' long.txt && rm -f long.txt.bak
 git add long.txt && commit "tweak long text"
 printf 'uncommitted change\n' >> tabs.txt
+
+# 别的 TUI 程序（tmux、fzf）用的：放在 tui/ 下，不进上面那个仓库的状态（git status 的录制不变）。
+mkdir -p tui
+printf 'tui/\n' >> .git/info/exclude
+# tmux：不读用户配置；状态栏右边默认是主机名与时间，清掉；shell 用固定提示符的 sh。
+cat > tui/tmux.conf <<'CONF'
+set -g status-right ""
+set -g default-command "env PS1='$ ' /bin/sh"
+set -g history-limit 2000
+CONF
+i=1
+: > tui/items.txt
+while [ $i -le 400 ]; do
+    printf 'src/module_%03d/handler_%s.rs\n' "$i" "$(printf '%s' "$i" | tr 0-9 a-j)" >> tui/items.txt
+    i=$((i + 1))
+done
+printf 'fzf --no-mouse < tui/items.txt\n' > tui/fzf-full.sh
+printf 'echo before; fzf --no-mouse --height 40%% --border --prompt "pick> " < tui/items.txt; echo after\n' > tui/fzf-inline.sh

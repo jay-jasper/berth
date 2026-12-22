@@ -29,7 +29,7 @@
 
 | 类型 | 入口 | 现状 |
 |---|---|---|
-| 真实 TUI 回放 | `cargo test -p berth-rec --test corpus`；语料与重录办法见 [`corpus/README.md`](../corpus/README.md) | 63 段、约 920 个检查点：nvim 20、vim 20、less 5、git 5、原始转义 13（都是合成内容）。查询应答补全之后（S4a 计划 3）重录过一次——程序拿到应答后会走新的路径。Claude Code、Codex、htop 的会话会显示本机信息，录成 `*.berthrec.local` 留在本地，不入库 |
+| 真实 TUI 回放 | `cargo test -p berth-rec --test corpus`；语料与重录办法见 [`corpus/README.md`](../corpus/README.md) | 70 段、约 970 个检查点：nvim 20、vim 20、less 5、git 5、tmux 2、fzf 2、bat 2、nano 1、原始转义 13（都是合成内容）。查询应答补全之后（S4a 计划 3）重录过一次——程序拿到应答后会走新的路径。Claude Code、Codex、htop 的会话会显示本机信息，录成 `*.berthrec.local` 留在本地，不入库 |
 | 差分对照 | `cd tools/oracle && cargo run -- compare ../../corpus`；结论在 [`corpus/verdicts.toml`](../corpus/verdicts.toml) | CI 的 `conformance` 任务里跑；有没看过的差异、或结论已经过时，都失败 |
 | esctest2 | [`tools/esctest/run.sh`](../tools/esctest/README.md)；棘轮 `tools/esctest/baseline.txt` | 640 个用例，通过 518（80.9%，S4a 计划 6 结束时）。期望按 xterm 413 及以后的行为。没过的 80 个都在有意不做的几类里，另有 42 个 xterm 自己也不过；明细见 `tools/esctest/README.md` |
 | Unicode 表 | `sh tools/gen-unicode/fetch.sh target/ucd && cargo run -p gen-unicode -- --check target/ucd`；`cargo test -p term-core --test grapheme` | 表可复现（CI 的 `conformance` 任务核对）；UCD 的 GraphemeBreakTest 全过；模式 2027 有固定种子的随机用例检查网格的不变量（宽字符头尾配对、光标在屏幕里） |

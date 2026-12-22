@@ -1,0 +1,10 @@
+#! app: fzf
+#! size: 80x24
+#! cmd: sh tui/fzf-inline.sh
+until-quiet 600
+send 12
+until-quiet 300
+send \e[A
+until-quiet 300
+send \r
+until-quiet 400

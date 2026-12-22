@@ -1,0 +1,49 @@
+# checkpoint 0 t=44ms 100x30 cursor=0,29
+|     │ Size: 636 B|
+|─────┼──────────────────────────────────────────────────────────────────────────────────────────────|
+|   1 │ //! A tiny module used as editor input.|
+|   2 │ use std::collections::HashMap;|
+|   3 │|
+|   4 │ /// Counts words in a line.|
+|   5 │ pub fn count_words(line: &str) -> HashMap<&str, usize> {|
+|   6 │     let mut map = HashMap::new();|
+|   7 │     for word in line.split_whitespace() {|
+|   8 │         *map.entry(word).or_insert(0) += 1;|
+|   9 │     }|
+|  10 │     map|
+|  11 │ }|
+|  12 │|
+|  13 │ fn print_all(map: &HashMap<&str, usize>) {|
+|  14 │     for (word, n) in map {|
+|  15 │         println!("{word}: {n}");|
+|  16 │     }|
+|  17 │ }|
+|  18 │|
+|  19 │ fn main() {|
+|  20 │     let text = "the quick brown fox jumps over the lazy dog the end";|
+|  21 │     let map = count_words(text);|
+|  22 │     print_all(&map);|
+|  23 │     let total: usize = map.values().sum();|
+|  24 │     println!("total = {total}");|
+|  25 │ }|
+|  26 │ // feature work|
+|─────┴──────────────────────────────────────────────────────────────────────────────────────────────|
+||
+@ 0: 13-17 bold
+@ 2: 7-45 fg=2
+@ 3: 7-9 fg=5
+@ 5: 7-33 fg=2
+@ 6: 7-9 fg=5; 11-12 fg=5; 14-24 fg=4; 26-29 fg=6; 32-35 fg=5; 49-52 fg=5; 55-59 fg=5
+@ 7: 11-13 fg=5; 15-17 fg=5; 23-23 fg=5
+@ 8: 11-13 fg=5; 20-21 fg=5; 28-43 fg=6
+@ 9: 15-15 fg=5; 20-24 fg=6; 32-40 fg=6; 42-42 fg=3; 45-46 fg=5; 48-48 fg=3
+@ 14: 7-8 fg=5; 10-18 fg=4; 20-22 fg=6; 25-25 fg=5; 34-37 fg=5; 40-44 fg=5
+@ 15: 11-13 fg=5; 25-26 fg=5
+@ 16: 24-24 fg=2; 25-30 fg=3; 31-32 fg=2; 33-35 fg=3; 36-36 fg=2
+@ 20: 7-8 fg=5; 10-13 fg=4
+@ 21: 11-13 fg=5; 20-20 fg=5; 22-74 fg=2
+@ 22: 11-13 fg=5; 19-19 fg=5; 21-31 fg=6
+@ 23: 11-19 fg=6; 21-21 fg=5
+@ 24: 11-13 fg=5; 22-26 fg=5; 28-28 fg=5; 34-39 fg=6; 43-45 fg=6
+@ 25: 20-28 fg=2; 29-35 fg=3; 36-36 fg=2
+@ 27: 7-21 fg=2

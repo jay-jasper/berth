@@ -1,0 +1,16 @@
+#! app: tmux
+#! size: 80x24
+#! cmd: tmux -L berth-corpus -f tui/tmux.conf new-session
+until-quiet 600
+send seq -f 'row %g of the scrollback' 1 300\r
+until-quiet 400
+send \x02[
+until-quiet 300
+send \e[5~
+until-quiet 300
+send ?row 150\r
+until-quiet 300
+send q
+until-quiet 300
+send exit\r
+until-quiet 400

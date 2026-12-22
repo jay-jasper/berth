@@ -40,3 +40,9 @@ file = "raw/13-margins"
 diffs = ["1:85bbab91", "2:ffbf170d", "3:e1fab933", "4:1a1ed08b"]
 who = "oracle"
 why = "alacritty 不支持左右边距（?69、DECSLRM）、列操作（DECIC）、矩形操作（DECFRA / DECCRA / DECERA / DECRARA）与反向折行（?45）：滚动与插入删除都作用在整行上，矩形没画出来，退格停在行首。term-core 跟 xterm（esctest2 的 DECSLRM、DECIC、DECFRA、DECCRA、DECERA、DECRARA、BS 各组用例通过）。底稿（检查点 0）两边一致"
+
+[[verdict]]
+file = "tmux/01-split"
+diffs = ["5:c419a5bf"]
+who = "oracle"
+why = "tmux 先用 DECRQM 问过终端支持左右边距（?69），右边那栏滚动时就设上左右边距只滚那一栏。alacritty 不支持左右边距（见 raw/13-margins），整行一起滚，左边那栏的内容被顶上去。term-core 跟 xterm（tmux 在 xterm 里也走这条路）。tmux 之后整屏重画（下一次分屏、缩放），后面的检查点两边又一致"

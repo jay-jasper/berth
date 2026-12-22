@@ -1,0 +1,14 @@
+#! app: nano
+#! size: 80x24
+#! cmd: nano --ignorercfiles sample.rs
+until-quiet 600
+send \e[B\e[B\e[B
+until-quiet 200
+send // edited 中文\r
+until-quiet 300
+send \x17count\r
+until-quiet 300
+send \x18
+until-quiet 300
+send n
+until-quiet 400

@@ -1,0 +1,4 @@
+#! app: bat
+#! size: 100x30
+#! cmd: bat --paging=never --color=always --style=full --theme=ansi sample.rs
+until-quiet 600

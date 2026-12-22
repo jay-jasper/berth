@@ -1,0 +1,244 @@
+# checkpoint 0 t=66ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|[0] 0:zsh*|
+@ 23: 0-9 fg=0 bg=2; 10-79 bg=2
+
+# checkpoint 1 t=69ms 80x24 cursor=0,0 alt modes=app-cursor,paste,keypad,lr=1-80
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|[0] 0:zsh*|
+@ 23: 0-9 fg=0 bg=2; 10-79 bg=2
+
+# checkpoint 2 t=812ms 80x24 cursor=2,0 alt modes=app-cursor,paste,keypad,lr=1-80
+|$|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+|[0] 0:zsh*|
+@ 23: 0-9 fg=0 bg=2; 10-79 bg=2
+
+# checkpoint 3 t=1221ms 80x24 cursor=2,22 alt modes=app-cursor,paste,keypad,lr=1-80
+|row 279 of the scrollback|
+|row 280 of the scrollback|
+|row 281 of the scrollback|
+|row 282 of the scrollback|
+|row 283 of the scrollback|
+|row 284 of the scrollback|
+|row 285 of the scrollback|
+|row 286 of the scrollback|
+|row 287 of the scrollback|
+|row 288 of the scrollback|
+|row 289 of the scrollback|
+|row 290 of the scrollback|
+|row 291 of the scrollback|
+|row 292 of the scrollback|
+|row 293 of the scrollback|
+|row 294 of the scrollback|
+|row 295 of the scrollback|
+|row 296 of the scrollback|
+|row 297 of the scrollback|
+|row 298 of the scrollback|
+|row 299 of the scrollback|
+|row 300 of the scrollback|
+|$|
+|[0] 0:bash*|
+@ 23: 0-10 fg=0 bg=2; 11-79 bg=2
+
+# checkpoint 4 t=1545ms 80x24 cursor=2,22 alt modes=app-cursor,paste,keypad,lr=1-80
+|row 279 of the scrollback                                                [0/279]|
+|row 280 of the scrollback|
+|row 281 of the scrollback|
+|row 282 of the scrollback|
+|row 283 of the scrollback|
+|row 284 of the scrollback|
+|row 285 of the scrollback|
+|row 286 of the scrollback|
+|row 287 of the scrollback|
+|row 288 of the scrollback|
+|row 289 of the scrollback|
+|row 290 of the scrollback|
+|row 291 of the scrollback|
+|row 292 of the scrollback|
+|row 293 of the scrollback|
+|row 294 of the scrollback|
+|row 295 of the scrollback|
+|row 296 of the scrollback|
+|row 297 of the scrollback|
+|row 298 of the scrollback|
+|row 299 of the scrollback|
+|row 300 of the scrollback|
+|$|
+|[0] 0:bash*|
+@ 0: 73-79 fg=0 bg=3
+@ 23: 0-10 fg=0 bg=2; 11-79 bg=2
+
+# checkpoint 5 t=1855ms 80x24 cursor=25,22 alt modes=app-cursor,paste,keypad,lr=1-80
+|row 258 of the scrollback                                         09:04 [21/279]|
+|row 259 of the scrollback|
+|row 260 of the scrollback|
+|row 261 of the scrollback|
+|row 262 of the scrollback|
+|row 263 of the scrollback|
+|row 264 of the scrollback|
+|row 265 of the scrollback|
+|row 266 of the scrollback|
+|row 267 of the scrollback|
+|row 268 of the scrollback|
+|row 269 of the scrollback|
+|row 270 of the scrollback|
+|row 271 of the scrollback|
+|row 272 of the scrollback|
+|row 273 of the scrollback|
+|row 274 of the scrollback|
+|row 275 of the scrollback|
+|row 276 of the scrollback|
+|row 277 of the scrollback|
+|row 278 of the scrollback|
+|row 279 of the scrollback|
+|row 280 of the scrollback|
+|[0] 0:bash*|
+@ 0: 66-79 fg=0 bg=3
+@ 23: 0-10 fg=0 bg=2; 11-79 bg=2
+
+# checkpoint 6 t=2164ms 80x24 cursor=1,22 alt modes=app-cursor,paste,keypad,lr=1-80
+|row 279 of the scrollback                                                [0/279]|
+|row 280 of the scrollback|
+|row 281 of the scrollback|
+|row 282 of the scrollback|
+|row 283 of the scrollback|
+|row 284 of the scrollback|
+|row 285 of the scrollback|
+|row 286 of the scrollback|
+|row 287 of the scrollback|
+|row 288 of the scrollback|
+|row 289 of the scrollback|
+|row 290 of the scrollback|
+|row 291 of the scrollback|
+|row 292 of the scrollback|
+|row 293 of the scrollback|
+|row 294 of the scrollback|
+|row 295 of the scrollback|
+|row 296 of the scrollback|
+|row 297 of the scrollback|
+|row 298 of the scrollback|
+|row 299 of the scrollback|
+|row 300 of the scrollback|
+|$|
+|[0] 0:[tmux]*|
+@ 0: 73-79 fg=0 bg=3
+@ 23: 0-12 fg=0 bg=2; 13-79 bg=2
+
+# checkpoint 7 t=2483ms 80x24 cursor=2,22 alt modes=app-cursor,paste,keypad,lr=1-80
+|row 279 of the scrollback|
+|row 280 of the scrollback|
+|row 281 of the scrollback|
+|row 282 of the scrollback|
+|row 283 of the scrollback|
+|row 284 of the scrollback|
+|row 285 of the scrollback|
+|row 286 of the scrollback|
+|row 287 of the scrollback|
+|row 288 of the scrollback|
+|row 289 of the scrollback|
+|row 290 of the scrollback|
+|row 291 of the scrollback|
+|row 292 of the scrollback|
+|row 293 of the scrollback|
+|row 294 of the scrollback|
+|row 295 of the scrollback|
+|row 296 of the scrollback|
+|row 297 of the scrollback|
+|row 298 of the scrollback|
+|row 299 of the scrollback|
+|row 300 of the scrollback|
+|$|
+|[0] 0:bash*|
+@ 23: 0-10 fg=0 bg=2; 11-79 bg=2
+
+# checkpoint 8 t=2486ms 80x24 cursor=0,1
+|[exited]|
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||
+||

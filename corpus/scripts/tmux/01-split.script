@@ -1,0 +1,24 @@
+#! app: tmux
+#! size: 100x30
+#! cmd: tmux -L berth-corpus -f tui/tmux.conf new-session
+until-quiet 600
+send printf '\\e[1;32mleft pane\\e[0m 中文\\n'\r
+until-quiet 300
+send \x02%
+until-quiet 400
+send seq 1 40\r
+until-quiet 300
+send \x02"
+until-quiet 400
+send printf '\\e[44m blue \\e[0m\\n'\r
+until-quiet 300
+send \x02z
+until-quiet 400
+send \x02z
+until-quiet 400
+send exit\r
+until-quiet 400
+send exit\r
+until-quiet 400
+send exit\r
+until-quiet 400
