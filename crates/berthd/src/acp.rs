@@ -42,6 +42,8 @@ const MAX_LINE: usize = 64 << 20;
 
 /// 到 agent 子进程的连接。写 stdin 在自己的线程上（agent 不读了，daemon 线程也不会被卡住）。
 pub(crate) struct Conn {
+    /// 进程组的编号（Unix 上结束整组用）。
+    #[cfg_attr(not(unix), allow(dead_code))]
     pid: u32,
     child: Mutex<Child>,
     out: mpsc::Sender<Vec<u8>>,
