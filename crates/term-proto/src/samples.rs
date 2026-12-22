@@ -318,6 +318,28 @@ fn v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.Blame",
+            Frame::Request(Request {
+                req_id: 9,
+                req: Some(request::Req::Blame(BlameRequest {
+                    pane: s("p1"),
+                    dir: s("/repo"),
+                    path: s("src/a.rs"),
+                    turn: 3,
+                    head: s("c0ffee"),
+                })),
+            }),
+        ),
+        (
+            "Response.Blame",
+            Frame::Response(Response {
+                req_id: 9,
+                resp: Some(response::Resp::Blame(BlameReply {
+                    lines: vec![0, 3, -1],
+                })),
+            }),
+        ),
+        (
             "Request.Commands",
             Frame::Request(Request {
                 req_id: 8,
@@ -1549,6 +1571,19 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     stale: true,
                     interrupted: true,
                     turn: 4,
+                    // 按轮标注新增；v1 样本为空。
+                    head: String::new(),
+                })),
+            }),
+        ),
+        (
+            "Response.Diff.head",
+            Frame::Response(Response {
+                req_id: 1,
+                resp: Some(response::Resp::Diff(DiffReply {
+                    turn: 2,
+                    head: s("c0ffee"),
+                    ..Default::default()
                 })),
             }),
         ),

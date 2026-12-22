@@ -424,6 +424,19 @@ pub enum FeedCmd {
 
 #[derive(Subcommand)]
 pub enum ReviewCmd {
+    /// 一个文件的每一行是哪一轮改的（本轮、第 N 轮，空着 = 回合之外）
+    Blame {
+        file: String,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        dir: Option<String>,
+        /// 看第几轮结束时的样子（缺省：现在的文件）
+        #[arg(long)]
+        turn: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
     /// 加一条批注（草稿）
     Annotate {
         #[arg(long)]

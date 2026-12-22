@@ -205,6 +205,48 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
                 println!("#{}", a.id);
             }
         }
+        ReviewCmd::Blame {
+            file,
+            pane,
+            dir,
+            turn,
+            json,
+        } => {
+            let (pane, dir) = target(pane, dir)?;
+            if pane.is_empty() {
+                return Err(Fail::usage("要指定 --pane（或者在 Berth 的 pane 里运行）"));
+            }
+            let path = absolute(&file)?;
+            let req = request::Req::Blame(term_proto::msg::BlameRequest {
+                pane,
+                dir,
+                path: path.clone(),
+                turn: turn.unwrap_or(0),
+                head: String::new(),
+            });
+            let lines = match connect(paths)?.request(req, TIMEOUT)? {
+                response::Resp::Blame(r) => r.lines,
+                _ => return Err(Fail::new("意外的响应")),
+            };
+            if json {
+                println!("{}", serde_json::json!({ "lines": lines }));
+                return Ok(());
+            }
+            // 现在的文件才能对上行；看早先某一轮时只给标注。
+            let text = match turn {
+                None => std::fs::read_to_string(&path).unwrap_or_default(),
+                Some(_) => String::new(),
+            };
+            let mut text = text.lines();
+            for (i, n) in lines.iter().enumerate() {
+                let who = match n {
+                    0 => String::new(),
+                    -1 => "?".into(),
+                    n => format!("#{n}"),
+                };
+                println!("{who:>5} {:>5}  {}", i + 1, text.next().unwrap_or_default());
+            }
+        }
         ReviewCmd::Ls { json, pane, dir } => {
             let (pane, dir) = target(pane, dir)?;
             let r = call(paths, pane, dir, Op::List(ReviewList {}))?;

@@ -685,7 +685,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21"
     )]
     pub req: Option<request::Req>,
 }
@@ -725,6 +725,9 @@ pub mod request {
         /// 快捷命令：列出，或者跑一条。
         #[prost(message, tag = "20")]
         Commands(super::CommandsRequest),
+        /// 一个文件的每一行是哪一轮改的。
+        #[prost(message, tag = "21")]
+        Blame(super::BlameRequest),
     }
 }
 
@@ -734,7 +737,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -766,6 +769,8 @@ pub mod response {
         PutFile(super::PutFileReply),
         #[prost(message, tag = "21")]
         Commands(super::CommandsReply),
+        #[prost(message, tag = "22")]
+        Blame(super::BlameReply),
     }
 }
 
@@ -799,6 +804,32 @@ pub struct FilesReply {
     /// 太多，只给了一部分。
     #[prost(bool, tag = "2")]
     pub truncated: bool,
+}
+
+/// 按轮标注：`pane` 的各轮里，`path` 的每一行最后是哪一轮改的。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct BlameRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 空 = 这个 pane 的当前目录。
+    #[prost(string, tag = "2")]
+    pub dir: String,
+    /// 相对 worktree 的根；绝对路径时由 daemon 换算。
+    #[prost(string, tag = "3")]
+    pub path: String,
+    /// 只看到第几轮为止；0 = 全部。
+    #[prost(uint64, tag = "4")]
+    pub turn: u64,
+    /// 标哪一版：`DiffReply.head`；空 = 现在的工作区。
+    #[prost(string, tag = "5")]
+    pub head: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct BlameReply {
+    /// 每一行一个：第几轮；0 = 回合之外（没变、用户或别的进程改的）；-1 = 记录被清掉了，不知道。
+    #[prost(int64, repeated, tag = "1")]
+    pub lines: Vec<i64>,
 }
 
 /// `[[commands]]`：哪个目录的仓库、自己的配置里有哪些；带 `run` 时跑一条。
@@ -1065,6 +1096,9 @@ pub struct DiffReply {
     /// 回合类请求：是第几轮（否则 0）。
     #[prost(uint64, tag = "11")]
     pub turn: u64,
+    /// 右边那一版在影子仓库里的 commit（按轮标注用它，行号才对得上）。
+    #[prost(string, tag = "12")]
+    pub head: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

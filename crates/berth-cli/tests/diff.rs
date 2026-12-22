@@ -133,6 +133,27 @@ fn turn_diff_end_to_end() {
             .trim(),
         "0"
     );
+    // 按轮标注：这一轮写的行，与之后用户自己加的行。
+    let file = root.join("f.txt");
+    std::fs::write(&file, "changed\nmine\n").unwrap();
+    let f = file.to_str().unwrap();
+    let v: Value = serde_json::from_str(&ok(berth(
+        &p,
+        &["review", "blame", f, "--pane", &id, "--json"],
+    )))
+    .unwrap();
+    assert_eq!(v["lines"], serde_json::json!([1, 0]));
+    let text = ok(berth(&p, &["review", "blame", f, "--pane", &id]));
+    assert!(
+        text.lines().next().unwrap().contains("#1") && text.contains("mine"),
+        "{text}"
+    );
+    // 不在 worktree 里的不标。
+    assert!(
+        !berth(&p, &["review", "blame", "/etc/hosts", "--pane", &id])
+            .status
+            .success()
+    );
 }
 
 #[test]

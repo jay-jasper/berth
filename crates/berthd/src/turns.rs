@@ -483,6 +483,7 @@ impl Engine {
                 }
             };
         reply.uncaptured = uncaptured_files(&uncaptured);
+        reply.head = to.clone();
         // 基准的对象已经不在了（用户改写历史后 gc）：如实说，不给一个错的 diff。
         for commit in &check {
             if !s.is_complete(commit)? {

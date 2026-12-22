@@ -59,6 +59,7 @@ berth ports   [--worktree W] [--all]            # 端口扫描结果与归属（
 berth open    URL|PATH                          # 作为 $BROWSER：远端 localhost 先转发再在客户端打开
 
 berth diff    [--pane P] [--dir D] [--turn N | --since-turn N | --uncommitted | --base REF] [--stat] [--json]  # S3a 已实现；--worktree W（S3c，默认看它未提交的改动）
+berth review  blame FILE [--pane P] [--turn N] [--json]   # 每一行是哪一轮改的（2026-12-22）
 berth turns   [--pane P] [--dir D] [--json]      # S3a 已实现：一个 pane 的回合列表
 berth review  annotate --file F (--lines A-B | --line N | --whole-file) --text T [--pane P] [--dir D] [--turn N|--uncommitted|--base REF]  # S3b 已实现
 berth review  ls [--json] | edit ID --text T | rm ID                                  # S3b 已实现

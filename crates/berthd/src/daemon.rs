@@ -3248,6 +3248,11 @@ impl Daemon {
                 }
                 Err((reason, message)) => self.reject(req.req_id, reason, message),
             },
+            Some(request::Req::Blame(b)) => match self.git_target(&b.pane, &b.dir) {
+                Ok((Some(pane), dir)) => return self.blame(conn, req.req_id, pane, dir, b),
+                Ok((None, _)) => self.reject(req.req_id, Reason::Invalid, "要指定 --pane"),
+                Err((reason, message)) => self.reject(req.req_id, reason, message),
+            },
             Some(request::Req::Turns(t)) => match self.git_target(&t.pane, &t.dir) {
                 Ok((Some(pane), dir)) => {
                     self.git_job(crate::gitwork::GitJob::Turns {
@@ -3530,6 +3535,61 @@ impl Daemon {
             });
             let _ = tx.send(ToDaemon::Continue(cont));
         });
+    }
+
+    /// 按轮标注（在 git 线程上算）。
+    fn blame(
+        &self,
+        conn: u64,
+        req_id: u64,
+        pane: String,
+        dir: PathBuf,
+        b: term_proto::msg::BlameRequest,
+    ) {
+        self.git_job(crate::gitwork::GitJob::Call(Box::new(move |engine| {
+            let found = engine.shadow_of(&pane, &dir).map_err(|e| e.to_string());
+            let lines = found.and_then(|s| {
+                // 绝对路径换成相对 worktree 根的；相对的本来就是。不许跑出 worktree。
+                // 根是规范化过的：父目录也规范化（cwd 经过符号链接时），文件名本身不动。
+                let root = std::path::Path::new(&s.worktree().root);
+                let path = std::path::Path::new(&b.path);
+                let path = match (path.is_absolute(), path.parent(), path.file_name()) {
+                    (true, Some(dir), Some(name)) => dir
+                        .canonicalize()
+                        .map_or(path.to_path_buf(), |d| d.join(name)),
+                    _ => path.to_path_buf(),
+                };
+                let rel = match path.is_absolute() {
+                    true => path
+                        .strip_prefix(root)
+                        .map_err(|_| "文件不在这个 worktree 里")?,
+                    false => path.as_path(),
+                };
+                let plain = |c: std::path::Component| matches!(c, std::path::Component::Normal(_));
+                let rel = rel
+                    .to_str()
+                    .filter(|r| !r.is_empty() && !r.contains(char::is_control))
+                    .filter(|_| rel.components().all(plain))
+                    .ok_or("要给 worktree 里的一个文件")?;
+                let upto = (b.turn > 0).then_some(b.turn);
+                let head = Some(b.head.as_str()).filter(|h| !h.is_empty());
+                let origins = s.blame(&pane, rel, upto, head).map_err(|e| e.to_string())?;
+                let code = |o: &berth_git::Origin| match o {
+                    berth_git::Origin::Outside => 0,
+                    berth_git::Origin::Turn(n) => i64::try_from(*n).unwrap_or(i64::MAX),
+                    berth_git::Origin::Unknown => -1,
+                };
+                Ok::<_, String>(origins.iter().map(code).collect())
+            });
+            Box::new(move |d: &mut Daemon| {
+                let resp = match lines {
+                    Ok(lines) => response::Resp::Blame(term_proto::msg::BlameReply { lines }),
+                    Err(why) => d.reject(req_id, Reason::Invalid, why),
+                };
+                let resp = Some(resp);
+                d.send(conn, Frame::Response(Response { req_id, resp }));
+            })
+        })));
     }
 
     /// 能不能现在把多行文字安全地交给这个 pane（规格 5.4）：Err 是给用户看的原因。

@@ -59,6 +59,8 @@ pub enum BodyRow {
         text: String,
         tone: Tone,
         new_line: Option<u32>,
+        /// 这一行是哪一轮改的（见 `line_text`）。
+        turn: String,
     },
     Input {
         key: String,
@@ -112,9 +114,11 @@ pub enum ReviewAction {
     Undo,
 }
 
-/// 一行 diff 的文字：`旧行号 新行号 符号 内容`（行号右对齐）。
-pub fn line_text(old: &str, new: &str, sign: char, text: &str) -> String {
-    format!("{old:>5} {new:>5} {sign} {text}")
+/// 一行 diff 的文字：`轮次 旧行号 新行号 符号 内容`（右对齐；轮次占 5 格，「本轮」两个汉字是 4 格）。
+pub fn line_text(turn: &str, old: &str, new: &str, sign: char, text: &str) -> String {
+    let wide = turn.chars().filter(|c| !c.is_ascii()).count();
+    let pad = " ".repeat(5usize.saturating_sub(turn.chars().count() + wide));
+    format!("{pad}{turn} {old:>5} {new:>5} {sign} {text}")
 }
 
 #[cfg(test)]
@@ -123,7 +127,11 @@ mod tests {
 
     #[test]
     fn line_numbers_are_right_aligned() {
-        assert_eq!(line_text("", "12", '+', "x"), "         12 + x");
-        assert_eq!(line_text("3", "3", ' ', ""), "    3     3   ");
+        assert_eq!(line_text("", "", "12", '+', "x"), "               12 + x");
+        assert_eq!(line_text("#3", "3", "3", ' ', ""), "   #3     3     3   ");
+        assert_eq!(
+            line_text("本轮", "", "1", '+', "y"),
+            " 本轮           1 + y"
+        );
     }
 }

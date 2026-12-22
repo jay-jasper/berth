@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use term_proto::msg::{
-    AnnotationState, DiffFileStatus, DiffReply, DiffRequest, HunkRef, ReviewAnnotate,
+    AnnotationState, BlameRequest, DiffFileStatus, DiffReply, DiffRequest, HunkRef, ReviewAnnotate,
     ReviewAnnotation, ReviewCancelSend, ReviewEdit, ReviewList, ReviewRemove, ReviewReply,
     ReviewRequest, ReviewResolve, ReviewRevert, ReviewRevertRecord, ReviewScope, ReviewSend,
     ReviewUndo, diff_request, request, response, review_request, review_scope,
@@ -152,6 +152,8 @@ pub enum BodyRow {
         kind: LineKind,
         /// 可以点来批注的行（增行与上下文行）。
         new_line: Option<u32>,
+        /// 这一行最后是哪一轮改的：「本轮」「#3」「?」；空 = 回合之外或还不知道。
+        turn: String,
     },
     Input {
         key: String,
@@ -202,6 +204,12 @@ pub struct ReviewModel {
     /// 成功后要重拉 diff 的动作（回滚、撤销）。
     refetch_after: HashSet<u64>,
     next_id: u64,
+    /// 屏幕上这份 diff 是哪个请求的回复。
+    shown_diff: u64,
+    /// 按轮标注：(哪个 diff 请求、哪个文件, 每一行的轮次)。
+    blame: Option<((u64, String), Vec<i64>)>,
+    /// 在途的标注请求与它要的是哪个文件。
+    blame_asked: Option<(u64, (u64, String))>,
 }
 
 fn state_of(a: &ReviewAnnotation) -> AnnotationState {
@@ -266,6 +274,9 @@ impl ReviewModel {
             actions: HashSet::new(),
             refetch_after: HashSet::new(),
             next_id: 1,
+            shown_diff: 0,
+            blame: None,
+            blame_asked: None,
         }
     }
 
@@ -444,9 +455,19 @@ impl ReviewModel {
                 return out;
             }
             Input::Reply { req_id, result } => {
-                if req_id == self.latest_diff {
+                if let Some((_, key)) = self.blame_asked.take_if(|(id, _)| *id == req_id) {
+                    // 标不出来（文件太大、旧的 daemon 不认识）就不标；记下来，不再要。
+                    let lines = match result {
+                        Ok(response::Resp::Blame(b)) => b.lines,
+                        _ => Vec::new(),
+                    };
+                    self.blame = Some((key, lines));
+                } else if req_id == self.latest_diff {
                     match result {
-                        Ok(response::Resp::Diff(d)) => self.apply_diff(d),
+                        Ok(response::Resp::Diff(d)) => {
+                            self.shown_diff = req_id;
+                            self.apply_diff(d);
+                        }
                         Ok(_) => self.notice = "意外的响应".into(),
                         Err(e) => {
                             self.notice = e;
@@ -598,8 +619,57 @@ impl ReviewModel {
                 self.action(review_request::Op::Undo(ReviewUndo {}), true, &mut out);
             }
         }
+        self.ask_blame(&mut out);
         out.push(Output::Render);
         out
+    }
+
+    /// 正在看的文件还没有按轮标注：要一份。看的是哪一轮结束时的 diff，就标那时的样子。
+    fn ask_blame(&mut self, out: &mut Vec<Output>) {
+        let (Some(d), Some(path)) = (&self.diff, &self.selected) else {
+            return;
+        };
+        // 新的 diff 还在路上：等它到了再要，行号才对得上。
+        if self.shown_diff != self.latest_diff {
+            return;
+        }
+        let key = (self.shown_diff, path.clone());
+        let known = self.blame.as_ref().is_some_and(|(k, _)| *k == key);
+        let asked = self.blame_asked.as_ref().is_some_and(|(_, k)| *k == key);
+        if known || asked {
+            return;
+        }
+        // 标屏幕上右边那一版：看某一轮时只算到那一轮。
+        let req = request::Req::Blame(BlameRequest {
+            pane: self.pane.clone(),
+            dir: String::new(),
+            path: path.clone(),
+            turn: d.turn,
+            head: d.head.clone(),
+        });
+        let req_id = self.id();
+        self.blame_asked = Some((req_id, key));
+        out.push(Output::Request { req_id, req });
+    }
+
+    /// 第 `line` 行（从 1 起）的标注。
+    fn turn_label(&self, path: &str, line: Option<u32>) -> String {
+        // 只认这份 diff 的：刷新之后旧的标注对不上新的行号。
+        let Some(((id, p), lines)) = &self.blame else {
+            return String::new();
+        };
+        let at = line.and_then(|n| usize::try_from(n).ok()?.checked_sub(1));
+        let latest = match self.diff.as_ref().map_or(0, |d| d.turn) {
+            0 => self.latest_turn,
+            n => n,
+        };
+        let here = p == path && *id == self.shown_diff;
+        match at.filter(|_| here).and_then(|i| lines.get(i)) {
+            Some(-1) => "?".into(),
+            Some(0) | None => String::new(),
+            Some(n) if u64::try_from(*n) == Ok(latest) => "本轮".into(),
+            Some(n) => format!("#{n}"),
+        }
     }
 
     /// 正在看的是第几轮（0：不是按轮看、或还不知道）。
@@ -814,6 +884,10 @@ impl ReviewModel {
                             text: l.text.clone(),
                             kind: l.kind,
                             new_line: clickable,
+                            turn: match l.kind {
+                                LineKind::Add | LineKind::Ctx => self.turn_label(&path, l.new),
+                                _ => String::new(),
+                            },
                         });
                         if let Some(n) = clickable {
                             for a in mine.iter().filter(|a| first_line(a) == Some(n)) {
@@ -859,7 +933,7 @@ impl ReviewModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use term_proto::msg::{DiffFile, LineRange, UncapturedFile};
+    use term_proto::msg::{BlameReply, DiffFile, LineRange, UncapturedFile};
 
     const PATCH: &str = "\
 diff --git a/a.txt b/a.txt
@@ -954,6 +1028,70 @@ diff --git a/b.txt b/b.txt
             request::Req::Review(r) => r.op.as_ref().unwrap(),
             other => panic!("not a review request: {other:?}"),
         }
+    }
+
+    /// 看一个文件就要它每一行的轮次，画在行号旁边；换文件再要，同一个文件不重复要。
+    #[test]
+    fn lines_show_which_turn_wrote_them() {
+        let mut m = ReviewModel::new("p1".into());
+        let r = reqs(&m.handle(Input::Open));
+        let mut d = diff_reply(3);
+        d.head = "c0ffee".into();
+        let out = reqs(&m.handle(Input::Reply {
+            req_id: r[0].0,
+            result: Ok(response::Resp::Diff(d)),
+        }));
+        let (id, b) = match &out[..] {
+            [(id, request::Req::Blame(b))] => (*id, b.clone()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            (b.path.as_str(), b.turn, b.head.as_str()),
+            ("a.txt", 3, "c0ffee")
+        );
+        assert!(reqs(&m.handle(Input::SelectFile("a.txt".into()))).is_empty());
+        m.handle(Input::Reply {
+            req_id: id,
+            result: Ok(response::Resp::Blame(BlameReply {
+                lines: vec![0, 3, -1],
+            })),
+        });
+        let turns: Vec<String> = m
+            .page()
+            .body
+            .into_iter()
+            .filter_map(|r| match r {
+                BodyRow::Line { turn, sign, .. } if sign != '-' => Some(turn),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(turns, ["", "本轮", "?"]);
+        let out = reqs(&m.handle(Input::SelectFile("b.txt".into())));
+        let id = match &out[..] {
+            [(id, request::Req::Blame(b))] if b.path == "b.txt" => *id,
+            other => panic!("{other:?}"),
+        };
+        // 标不出来（旧的 daemon）：不再要，也不画旧的。
+        let out = reqs(&m.handle(Input::Reply {
+            req_id: id,
+            result: Err("unknown request".into()),
+        }));
+        assert!(out.is_empty(), "{out:?}");
+        assert!(reqs(&m.handle(Input::SelectFile("b.txt".into()))).is_empty());
+        // 刷新之后、新的 diff 到之前，不画上一份的标注。
+        m.handle(Input::SelectFile("a.txt".into()));
+        let r = reqs(&m.handle(Input::Refresh));
+        let lines = |m: &ReviewModel| -> Vec<String> {
+            let rows = m.page().body.into_iter();
+            rows.filter_map(|r| match r {
+                BodyRow::Line { turn, .. } => Some(turn),
+                _ => None,
+            })
+            .filter(|t| !t.is_empty())
+            .collect()
+        };
+        assert!(lines(&m).is_empty());
+        assert!(!r.is_empty());
     }
 
     #[test]

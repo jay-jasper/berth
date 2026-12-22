@@ -1796,10 +1796,11 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                 text: t,
                 tone,
                 new_line,
+                turn,
                 ..
             } => {
-                let mut r =
-                    view().child(text(line_text(&old, &new, sign, &t)).font_family("monospace"));
+                let line = line_text(&turn, &old, &new, sign, &t);
+                let mut r = view().child(text(line).font_family("monospace"));
                 r = match tone {
                     Tone::Add => r.bg(rgb(0xe6ffec)),
                     Tone::Del => r.bg(rgb(0xffebe9)),

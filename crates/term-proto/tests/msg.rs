@@ -356,6 +356,7 @@ fn diff_request_roundtrip() {
         stale: true,
         interrupted: true,
         turn: 4,
+        head: String::new(),
     };
     for resp in [
         response::Resp::Diff(reply),

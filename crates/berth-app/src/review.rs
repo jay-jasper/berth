@@ -60,6 +60,7 @@ fn body_row(r: &rm::BodyRow) -> rp::BodyRow {
             text,
             kind,
             new_line,
+            turn,
         } => rp::BodyRow::Line {
             key: key.clone(),
             old: old.clone(),
@@ -68,6 +69,7 @@ fn body_row(r: &rm::BodyRow) -> rp::BodyRow {
             text: text.clone(),
             tone: tone(*kind),
             new_line: *new_line,
+            turn: turn.clone(),
         },
         rm::BodyRow::Input { key, seed } => rp::BodyRow::Input {
             key: key.clone(),
@@ -212,6 +214,7 @@ mod tests {
                     text: "x".into(),
                     kind: LineKind::Add,
                     new_line: Some(1),
+                    turn: "本轮".into(),
                 },
                 rm::BodyRow::Note("二进制文件".into()),
             ],

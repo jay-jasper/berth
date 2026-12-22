@@ -1,6 +1,7 @@
 //! Berth 的 git 引擎（S3a 规格 5.2–5.6）：给一个目录，找到它的 git 工作区，往 Berth 自己的影子仓库里
 //! 拍快照、记录回合、算 diff。全部经 `git` 命令行；用户仓库只读。API 同步阻塞，调用方放进阻塞线程池。
 
+mod blame;
 mod cmd;
 mod diff;
 mod hunk;
@@ -11,6 +12,7 @@ mod turns;
 mod worktree;
 mod worktrees;
 
+pub use blame::{BLAME_LINES, BLAME_TURNS, Origin};
 pub use cmd::{Git, GitError, MIN_VERSION};
 pub use diff::{Diff, EMPTY_TREE, FileDiff, FileStatus, MAX_PATCH};
 pub use hunk::{FilePatch, Hunk, PatchKind, parse_file_patch, single_hunk_patch};

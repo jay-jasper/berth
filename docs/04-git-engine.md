@@ -172,7 +172,13 @@ pub enum DiffBase {
 
 `DiffBase::Ref` 与 `Uncommitted` 只读用户仓库；head 一律是当前工作区的最新快照。
 
-### 3.5 AI attribution（设计，P3）
+### 3.5 AI attribution（2026-12-22 落地）
+
+> **落地的做法**（[规格](superpowers/specs/2026-12-22-p3-wrapup-design.md) H）：`Shadow::blame`（`berth-git/src/blame.rs`）按时间取这个 pane 各轮开始、结束时的版本，
+> 相邻两版在影子仓库里 `git diff -U0`，把每一行的来历往后传：轮内的变化算那一轮，两轮之间的算回合之外，还开着的一轮算到现在。
+> 最多往回看 50 轮，超过 2 万行的文件不标；最早那一版之前的轮次被清掉了的行标「?」。请求 `Blame`；Review 窗口在行号左边标「本轮」「#N」「?」，
+> 命令行 `berth review blame FILE`。
+
 
 影子仓库保存了每一轮的 baseline 与 head，所以可以对当前文件做「按轮的 blame」：每一行最后是在哪一轮被改动的，Review 的 gutter 据此标出「本轮 / 第 N 轮 / 回合之外（用户或其他进程）」（参考 Orca 的 AI Attribution，它只存在本地、不进 git，已确认）。只在本地计算，不写入用户仓库；轮次被保留策略清理后，对应的行显示为「未知」。
 

@@ -299,3 +299,69 @@ fn many_uncaptured_paths_fit_in_the_message() {
     assert_eq!(t.uncaptured.len(), 600);
     assert_eq!(s.turns(Some("p1")).unwrap()[0].uncaptured.len(), 600);
 }
+
+/// 按轮标注：哪一行是哪一轮改的；两轮之间用户改的算回合之外；还开着的这一轮算到现在。
+#[test]
+fn every_line_knows_its_turn() {
+    use berth_git::Origin::{Outside, Turn as T, Unknown};
+    let root = repo("bl1");
+    let s = shadow(&root);
+    write(&root, "f.txt", "a\nb\nc\nd\n");
+    s.begin_turn(&meta("p1", 1, &root, 1, None)).unwrap();
+    write(&root, "f.txt", "a\nB\nc\nd\n");
+    s.end_turn(&meta("p1", 1, &root, 1, Some(2))).unwrap();
+    // 用户自己在两轮之间改的。
+    write(&root, "f.txt", "a\nB\nc\nD\n");
+    s.begin_turn(&meta("p1", 2, &root, 3, None)).unwrap();
+    write(&root, "f.txt", "new\na\nB\nD\n");
+    s.end_turn(&meta("p1", 2, &root, 3, Some(4))).unwrap();
+    let got = s.blame("p1", "f.txt", None, None).unwrap();
+    assert_eq!(got, [T(2), Outside, T(1), Outside]);
+    // 看第 1 轮结束时的样子。
+    assert_eq!(
+        s.blame("p1", "f.txt", Some(1), None).unwrap(),
+        [Outside, T(1), Outside, Outside]
+    );
+    // 开着的一轮：现在的改动算它的。
+    s.begin_turn(&meta("p1", 3, &root, 5, None)).unwrap();
+    write(&root, "f.txt", "new\na\nB\nD\nlast\n");
+    let got = s.blame("p1", "f.txt", None, None).unwrap();
+    assert_eq!(got, [T(2), Outside, T(1), Outside, T(3)]);
+    // 别的 pane 的轮次不算；早的轮次清掉了：最早那一版的行不知道来历。
+    assert!(s.blame("p2", "f.txt", None, None).unwrap().is_empty());
+    s.end_turn(&meta("p1", 3, &root, 5, Some(6))).unwrap();
+    s.prune("p1", 1).unwrap();
+    let got = s.blame("p1", "f.txt", None, None).unwrap();
+    assert_eq!(got, [Unknown, Unknown, Unknown, Unknown, T(3)]);
+    // 删掉的行；两轮之间用户新建的文件。
+    write(&root, "g.txt", "x\n");
+    s.begin_turn(&meta("p1", 4, &root, 7, None)).unwrap();
+    write(&root, "f.txt", "new\nlast\n");
+    s.end_turn(&meta("p1", 4, &root, 7, Some(8))).unwrap();
+    assert_eq!(s.blame("p1", "f.txt", None, None).unwrap(), [Unknown, T(3)]);
+    assert_eq!(s.blame("p1", "g.txt", None, None).unwrap(), [Outside]);
+    // 文件名里的 `[` `*` 按字面认；用户的 git 配置不改变分块；目录不是文件。
+    write(&root, "app/[id]/p", "1\n2\n3\n4\n5\n6\n");
+    write(&root, "app/i/p", "x\n");
+    s.begin_turn(&meta("p1", 5, &root, 9, None)).unwrap();
+    write(&root, "app/[id]/p", "1\nB\n3\n4\nE\n6\n");
+    write(&root, "app/i/p", "1\n2\n3\n4\n5\n6\n7\n8\nI\n");
+    s.end_turn(&meta("p1", 5, &root, 9, Some(10))).unwrap();
+    let got = s.blame("p1", "app/[id]/p", None, None).unwrap();
+    assert_eq!(got, [Outside, T(5), Outside, Outside, T(5), Outside]);
+    assert!(s.blame("p1", "app", None, None).is_err());
+    // 路径里有空格、这个文件在早先的版本里还没有。
+    s.begin_turn(&meta("p1", 6, &root, 11, None)).unwrap();
+    write(&root, "a b.txt", "x\ny\n");
+    let t6 = s.end_turn(&meta("p1", 6, &root, 11, Some(12))).unwrap();
+    assert_eq!(s.blame("p1", "a b.txt", None, None).unwrap(), [T(6), T(6)]);
+    // 别人给的版本：只认影子仓库里真的 commit。
+    let head = t6.head.unwrap();
+    assert_eq!(
+        s.blame("p1", "a b.txt", None, Some(&head)).unwrap(),
+        [T(6), T(6)]
+    );
+    for bad in ["--output=/tmp/x", "HEAD", &"0".repeat(40)] {
+        assert!(s.blame("p1", "a b.txt", None, Some(bad)).is_err(), "{bad}");
+    }
+}
