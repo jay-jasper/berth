@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<!-- Berth 图标「泊位」：葡萄。码头上两个泊位停着 agent，各亮一个状态灯。 -->
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0.0" stop-color="#c471ed"/><stop offset="0.5" stop-color="#7b2ff7"/><stop offset="1.0" stop-color="#2a0b52"/></linearGradient></defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+<g fill="#fdf2ff">
+<rect x="190" y="250" width="644" height="56" rx="28"/>
+<rect x="250" y="306" width="40" height="470" rx="20"/>
+<rect x="492" y="306" width="40" height="470" rx="20"/>
+<rect x="734" y="306" width="40" height="470" rx="20"/>
+</g>
+<rect x="318" y="360" width="146" height="260" rx="73" fill="#1a0833"/>
+<rect x="560" y="420" width="146" height="300" rx="73" fill="#1a0833"/>
+<circle cx="391" cy="440" r="30" fill="#7ef0ff"/>
+<circle cx="633" cy="500" r="30" fill="#ffd23f"/>
+</svg>

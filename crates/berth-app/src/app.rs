@@ -3328,6 +3328,8 @@ pub fn setup(shell: &NshShellHost) {
     }));
 
     app.open_canvas(MAIN, shell.main_window());
+    #[cfg(target_os = "macos")]
+    dock_icon(&app.settings.borrow().app_icon());
     app.connect();
     std::thread::spawn(|| {
         loop {
@@ -3353,6 +3355,22 @@ pub fn setup(shell: &NshShellHost) {
             post_ui(Box::new(move || with_app(|a| a.check_presence(idle))));
         }
     });
+}
+
+/// `[app] icon`：从 App 里带的几套里换程序坞图标（`Berth.app/Contents/Resources/icons/<名字>.png`）。
+/// 不是从 App 里运行的（开发时直接跑）没有这些图，什么也不做。
+#[cfg(target_os = "macos")]
+fn dock_icon(name: &str) {
+    if name.is_empty() {
+        return;
+    }
+    let exe = std::env::current_exe().unwrap_or_default();
+    let png = exe
+        .with_file_name("../Resources/icons")
+        .join(format!("{name}.png"));
+    if !berth_host_macos::set_dock_icon(&png) {
+        log::info!("dock icon {name}: {} not found", png.display());
+    }
 }
 
 /// 转发只监听 127.0.0.1：打开时也写 127.0.0.1，`localhost` 可能先解析到 ::1 上本机自己的服务。

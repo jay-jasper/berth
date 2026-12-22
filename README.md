@@ -122,6 +122,8 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
     { name = "name", default = "" },
   ]
   ```
+- **图标**：默认夕阳；还有 harbor、mint、ocean、grape、paper、ink、sakura 七套，`config.toml` 写 `[app]` `icon = "harbor"`，重开 Berth 后程序坞里就换了
+  （只换程序坞里正在运行的那个；访达、启动台里还是默认的——改安装好的 App 会弄坏签名）。
 - **新版本**：`berth update` 查 GitHub 上最新发布的版本，只告诉你有没有、去哪下。想让窗口每天查一次：`config.toml` 写
   `[update]` `check = true`（默认关）。请求由系统的 `curl` 发，我们不加任何个人信息；GitHub 会看到你的 IP（你在 `~/.curlrc` 或环境变量里配了代理的话，照用）。
 - **分屏**：`Cmd+D` 向右分、`Cmd+Shift+D` 向下分（别的平台 `Ctrl+Shift+D` / `Ctrl+Shift+S`），可以嵌套，分隔条能拖；

@@ -73,6 +73,21 @@ if [ -n "$remote_dir" ]; then
   [ $found = 1 ] || { echo "bundle-macos.sh: $remote_dir 里没有远端包" >&2; exit 1; }
 fi
 
+# 图标：默认用 dusk 生成 .icns；几套都留一张 PNG，`[app] icon` 运行时换程序坞里的（只用系统自带的 sips、iconutil）。
+mkdir -p "$app/Contents/Resources/icons"
+iconset=$(mktemp -d)/Berth.iconset
+mkdir "$iconset"
+for s in 16 32 128 256 512; do
+  sips -s format png -z $s $s "$root/packaging/icons/dusk.svg" --out "$iconset/icon_${s}x${s}.png" >/dev/null
+  sips -s format png -z $((s * 2)) $((s * 2)) "$root/packaging/icons/dusk.svg" --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Berth.icns"
+rm -r "$(dirname "$iconset")"
+for svg in "$root"/packaging/icons/*.svg; do
+  name=$(basename "$svg" .svg)
+  sips -s format png -z 512 512 "$svg" --out "$app/Contents/Resources/icons/$name.png" >/dev/null
+done
+
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -83,6 +98,8 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleName</key>
   <string>Berth</string>
   <key>CFBundleDisplayName</key>
+  <string>Berth</string>
+  <key>CFBundleIconFile</key>
   <string>Berth</string>
   <key>CFBundleExecutable</key>
   <string>berth-app</string>

@@ -47,6 +47,8 @@ pub struct Config {
     pub sleep_after_hours: u32,
     /// 自己的快捷命令：`[[commands]]`。
     pub commands: Vec<crate::commands::Command>,
+    /// 程序坞里用哪一套图标（`packaging/icons` 里的名字）；空 = 安装包自带的。
+    pub app_icon: String,
     /// 窗口每天去 GitHub 查一次有没有新版本（默认关：Berth 自己不联网）。
     pub update_check: bool,
     /// 总结用的命令；这轮的提问从 stdin 给。
@@ -58,6 +60,11 @@ pub struct Config {
     /// 等这么多秒，期间看过了就不跑。
     pub notify_delay_secs: u32,
 }
+
+/// `[app] icon` 能写的：`packaging/icons` 里的那几套。
+pub const APP_ICONS: [&str; 8] = [
+    "dusk", "harbor", "mint", "ocean", "grape", "paper", "ink", "sakura",
+];
 
 /// `[notify] events` 能写的；缺省是前三个。
 pub const NOTIFY_EVENTS: [&str; 4] = ["blocked", "error", "done", "message"];
@@ -257,6 +264,7 @@ impl Default for Config {
             remotes: Vec::new(),
             naming_summarize: false,
             sleep_after_hours: 0,
+            app_icon: String::new(),
             commands: Vec::new(),
             update_check: false,
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
@@ -469,6 +477,12 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|n| *n <= 720)
                 .ok_or("要 0 到 720 的整数（0 = 不自动休眠）")?;
         }
+        "app.icon" => {
+            let name = v.as_str().filter(|n| APP_ICONS.contains(n));
+            c.app_icon = name
+                .ok_or("只能是 dusk、harbor、mint、ocean、grape、paper、ink、sakura")?
+                .into();
+        }
         "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
         "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
         "naming.command" => {
@@ -547,6 +561,8 @@ mod tests {
             [naming]
             summarize = true
             command = ["my-agent", "-q"]
+            [app]
+            icon = "harbor"
             [agent]
             sleep_after_hours = 8
             [update]
@@ -579,6 +595,7 @@ mod tests {
                 remotes: Vec::new(),
                 naming_summarize: true,
                 sleep_after_hours: 8,
+                app_icon: "harbor".into(),
                 commands: Vec::new(),
                 update_check: true,
                 naming_command: vec!["my-agent".into(), "-q".into()],

@@ -69,6 +69,11 @@ impl Settings {
         self.config().remotes
     }
 
+    /// 程序坞里用哪一套图标；空 = 自带的。
+    pub fn app_icon(&self) -> String {
+        self.config().app_icon
+    }
+
     /// 要不要每天查一次新版本。
     pub fn update_check(&self) -> bool {
         self.config().update_check
