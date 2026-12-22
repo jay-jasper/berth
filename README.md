@@ -136,6 +136,14 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
   （只换程序坞里正在运行的那个；访达、启动台里还是默认的——改安装好的 App 会弄坏签名）。
 - **新版本**：`berth update` 查 GitHub 上最新发布的版本，只告诉你有没有、去哪下。想让窗口每天查一次：`config.toml` 写
   `[update]` `check = true`（默认关）。请求由系统的 `curl` 发，我们不加任何个人信息；GitHub 会看到你的 IP（你在 `~/.curlrc` 或环境变量里配了代理的话，照用）。
+- **设置**：`Cmd+,`（`Ctrl+Shift+,`）打开设置：语言、字体、字号、图标、滚动历史、剪贴板、自动休眠、Chat 的 agent 等。
+  保存时只改动到的那几行，`config.toml` 里自己写的注释和别的项原样留着；值不合规就不写、说出原因。
+  配色、快捷命令、远端还是在文件里写（设置里有「打开配置文件」）。
+- **界面语言**：中文、英文，默认跟系统；设置里选，或 `config.toml` 写 `[app]` `language = "en"`，或环境变量 `BERTH_LANG=en`。命令行的 `--help` 也跟着换。
+- **改快捷键**：`config.toml` 写 `[keys]`，如 `new_pane = "mod+shift+n"`（`mod` 是 macOS 的 Cmd、别的平台的 Ctrl+Shift；
+  也可写 cmd、ctrl、shift、alt 加一个键，或 enter、tab、f1–f12、方向键）。能改的：new_pane、close_pane、new_window、copy、paste、
+  find、copy_output、undo_close、compose、hand_off、remote、rename、split_right、split_down、collapse、bookmark、commands、
+  maximize、settings。改了的原来那个组合键就空出来；和别的撞了、写错了，状态行会说。重开窗口生效。
 - **分屏**：`Cmd+D` 向右分、`Cmd+Shift+D` 向下分（别的平台 `Ctrl+Shift+D` / `Ctrl+Shift+S`），可以嵌套，分隔条能拖；
   `Cmd+Option+方向键`（`Ctrl+Shift+Alt+方向键`）换栏，`Cmd+Shift+X`（`Ctrl+Shift+X`）收起一栏、pane 继续跑；
   `Cmd+Shift+回车`（`Ctrl+Shift+回车`）让一栏临时占满窗口，再按还原；`Cmd+Option+Shift+方向键` 和旁边的栏换位置（只有 macOS）；

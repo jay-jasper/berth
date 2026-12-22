@@ -7,8 +7,12 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// 名字最多多少个字。
 const NAME_MAX: usize = 40;
-const INSTRUCTION: &str = "用 2 到 5 个词概括下面这个任务，当作终端标签页的名字。\
-只输出名字本身，不要引号、标点或解释；用任务本身的语言。\n\n任务：\n";
+fn instruction() -> &'static str {
+    berth_i18n::tr!(
+        "用 2 到 5 个词概括下面这个任务，当作终端标签页的名字。\
+只输出名字本身，不要引号、标点或解释；用任务本身的语言。\n\n任务：\n"
+    )
+}
 
 /// 跑 `command`，stdin 给指令加 `prompt`。
 pub(crate) fn summarize(command: &[String], prompt: &str) -> Option<String> {
@@ -22,7 +26,7 @@ pub(crate) fn summarize(command: &[String], prompt: &str) -> Option<String> {
         .current_dir(std::env::temp_dir())
         // 不是哪个 pane 里的 agent：Berth 的 hook 不认它。
         .env_remove("BERTH_PANE_ID");
-    let input = format!("{INSTRUCTION}{prompt}\n").into_bytes();
+    let input = format!("{}{prompt}\n", instruction()).into_bytes();
     let Ok((status, out, err)) = crate::prs::run_captured(cmd, Some(input), TIMEOUT) else {
         log::info!("naming: {program} did not finish");
         return None;

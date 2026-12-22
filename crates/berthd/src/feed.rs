@@ -14,8 +14,12 @@ pub const FEED_TIMEOUT: Duration = Duration::from_secs(120);
 /// 显示用文字的长度上限（字符）。
 pub const TEXT_MAX: usize = 2048;
 
-const DENY_TEXT: &str = "用户在 Berth 里拒绝了";
-const REJECT_PLAN_TEXT: &str = "用户在 Berth 里驳回了计划";
+fn deny_text() -> &'static str {
+    berth_i18n::tr!("用户在 Berth 里拒绝了")
+}
+fn reject_plan_text() -> &'static str {
+    berth_i18n::tr!("用户在 Berth 里驳回了计划")
+}
 
 /// 解析好的请求（`tool_input` 原样保留，写回 Claude 用）。
 #[derive(Clone, Debug, PartialEq)]
@@ -196,7 +200,7 @@ pub fn output(p: &Parsed, decision: FeedDecision, answers: &[FeedAnswer], messag
             } else {
                 d.insert("behavior".into(), json!("deny"));
                 let m = if message.is_empty() {
-                    DENY_TEXT
+                    deny_text()
                 } else {
                     message
                 };
@@ -223,9 +227,9 @@ pub fn output(p: &Parsed, decision: FeedDecision, answers: &[FeedAnswer], messag
                 inner.insert("updatedInput".into(), updated);
             } else {
                 let default = if p.kind == FeedKind::Plan {
-                    REJECT_PLAN_TEXT
+                    reject_plan_text()
                 } else {
-                    DENY_TEXT
+                    deny_text()
                 };
                 let m = if message.is_empty() { default } else { message };
                 inner.insert("permissionDecision".into(), json!("deny"));

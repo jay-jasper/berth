@@ -57,17 +57,19 @@ fn one(
         Dropped::Path(path) => match read_image(&path) {
             Some(data) => data,
             // 太大、或只有名字像图片：本机的 agent 自己去读原来那个。
-            None if local => return Ok((path_text(&path).ok_or(ODD_NAME)?, name)),
+            None if local => return Ok((path_text(&path).ok_or(odd_name())?, name)),
             None => return Err(tr!("读不出图片，或者超过 10 MB：用 berth cp 拷过去").into()),
         },
     };
     image::check(&data)?;
     let label = tr!("{name}（{v}）", name = name, v = size(data.len()));
     let path = put(data)?;
-    Ok((path_text(Path::new(&path)).ok_or(ODD_NAME)?, label))
+    Ok((path_text(Path::new(&path)).ok_or(odd_name())?, label))
 }
 
-const ODD_NAME: &str = "路径里有特殊字符，没法写进提示里";
+fn odd_name() -> &'static str {
+    berth_i18n::tr!("路径里有特殊字符，没法写进提示里")
+}
 
 /// 是我们收的图片、也不太大：它的内容。
 fn read_image(path: &Path) -> Option<Vec<u8>> {

@@ -58,6 +58,8 @@ pub struct Config {
     pub chat_agent: Vec<String>,
     /// 界面语言：`auto`（跟系统）、`zh`、`en`。
     pub language: String,
+    /// 改过的快捷键：(动作, 组合键)，如 ("new_pane", "cmd+shift+n")。组合键由窗口解析（改了要重开窗口）。
+    pub keys: Vec<(String, String)>,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
@@ -277,6 +279,7 @@ impl Default for Config {
             browser_path: String::new(),
             chat_agent: vec!["gemini".into(), "--acp".into()],
             language: "auto".into(),
+            keys: Vec::new(),
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
@@ -312,6 +315,82 @@ pub fn load(path: &Path) -> (Option<Config>, Vec<String>) {
         Ok(None) => (Some(Config::default()), Vec::new()),
         Err(why) => (None, vec![why]),
     }
+}
+
+/// `[keys]` 里能改的动作（窗口里的快捷键）。
+pub const KEY_ACTIONS: [&str; 19] = [
+    "new_pane",
+    "close_pane",
+    "new_window",
+    "copy",
+    "paste",
+    "find",
+    "copy_output",
+    "undo_close",
+    "compose",
+    "hand_off",
+    "remote",
+    "rename",
+    "split_right",
+    "split_down",
+    "collapse",
+    "bookmark",
+    "commands",
+    "maximize",
+    "settings",
+];
+
+/// 设置窗口改的一项的值。
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    Str(String),
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    List(Vec<String>),
+}
+
+/// 把几项设置写进配置文件：只改这几个键，别的（用户自己写的注释、别的项）原样留着。
+/// 写之前按配置的规则检查一遍：改出了新的问题就不写，把问题说出来。先写到旁边再改名。
+pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<(), String> {
+    let old = read(path)?.unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = old
+        .parse()
+        .map_err(|e| berth_i18n::tr!("配置文件有语法错误，先在文件里改好：{e}", e = e))?;
+    for (table, key, v) in edits {
+        let item = match v {
+            Setting::Str(s) => toml_edit::value(s.as_str()),
+            Setting::Int(n) => toml_edit::value(*n),
+            Setting::Float(f) => toml_edit::value(*f),
+            Setting::Bool(b) => toml_edit::value(*b),
+            Setting::List(items) => {
+                let mut a = toml_edit::Array::new();
+                for i in items {
+                    a.push(i.as_str());
+                }
+                toml_edit::value(a)
+            }
+        };
+        if !doc.contains_table(table) {
+            doc.insert(table, toml_edit::Item::Table(toml_edit::Table::new()));
+        }
+        doc[table][key] = item;
+    }
+    let text = doc.to_string();
+    let (_, before) = parse(&old);
+    let (config, after) = parse(&text);
+    if config.is_none() {
+        return Err(after.join("; "));
+    }
+    if let Some(new) = after.iter().find(|w| !before.contains(w)) {
+        return Err(new.clone());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// 界面语言照配置定（`[app] language`）；配置读不出来就跟系统。CLI、窗口启动时调一次。
@@ -390,6 +469,29 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
             warnings.extend(problems);
             continue;
         }
+        if section == "keys" {
+            let Some(items) = value.as_table() else {
+                warnings.push(tr!("keys 要写成 [keys] 下面的「动作 = \"组合键\"」").into());
+                continue;
+            };
+            for (action, v) in items {
+                match v.as_str() {
+                    Some(chord) if KEY_ACTIONS.contains(&action.as_str()) => {
+                        c.keys.push((action.clone(), chord.to_string()));
+                    }
+                    Some(_) => warnings.push(tr!(
+                        "keys：不认识的动作 {action}（有：{all}）",
+                        action = shown(action),
+                        all = KEY_ACTIONS.join(", ")
+                    )),
+                    None => warnings.push(tr!(
+                        "keys.{action} 要写成字符串，如 \"cmd+shift+n\"",
+                        action = shown(action)
+                    )),
+                }
+            }
+            continue;
+        }
         if section == "remote" {
             let items = value.as_array().map(Vec::as_slice).unwrap_or(&[]);
             if value.as_array().is_none() {
@@ -432,9 +534,13 @@ fn shown(name: &str) -> String {
 
 /// 设一项。`Err("")`：没有这一项。
 fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> {
-    const COLOR: &str = "要写成 \"#rrggbb\"";
-    const SWITCH: &str = "要 true 或 false";
-    let color = || color(v).ok_or(COLOR);
+    fn color_err() -> &'static str {
+        berth_i18n::tr!("要写成 \"#rrggbb\"")
+    }
+    fn switch_err() -> &'static str {
+        berth_i18n::tr!("要 true 或 false")
+    }
+    let color = || color(v).ok_or(color_err());
     match name {
         "font.family" => {
             let names: Option<Vec<String>> = match v {
@@ -466,7 +572,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|n| (0..=MAX_SCROLLBACK_MIB).contains(n));
             c.scrollback_mib = mib.ok_or(tr!("要 0 到 1024 之间的整数"))? as usize;
         }
-        "terminal.image_files" => c.image_files = v.as_bool().ok_or(SWITCH)?,
+        "terminal.image_files" => c.image_files = v.as_bool().ok_or(switch_err())?,
         "terminal.word_chars" => {
             c.word_chars = v.as_str().ok_or(tr!("要一串字符"))?.to_string();
         }
@@ -482,7 +588,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 }
             };
         }
-        "clipboard.copy_on_select" => c.copy_on_select = v.as_bool().ok_or(SWITCH)?,
+        "clipboard.copy_on_select" => c.copy_on_select = v.as_bool().ok_or(switch_err())?,
         "pane.undo_close_secs" => {
             c.undo_close_secs = v
                 .as_integer()
@@ -490,7 +596,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|n| *n <= 3600)
                 .ok_or(tr!("要 0 到 3600 的整数"))?;
         }
-        "shell.integration" => c.shell_integration = v.as_bool().ok_or(SWITCH)?,
+        "shell.integration" => c.shell_integration = v.as_bool().ok_or(switch_err())?,
         "agent.sleep_after_hours" => {
             c.sleep_after_hours = v
                 .as_integer()
@@ -506,7 +612,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 ))?
                 .into();
         }
-        "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
+        "update.check" => c.update_check = v.as_bool().ok_or(switch_err())?,
         "app.language" => {
             c.language = v
                 .as_str()
@@ -526,7 +632,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .ok_or(tr!("要写浏览器可执行文件的绝对路径"))?
                 .into();
         }
-        "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
+        "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(switch_err())?,
         "naming.command" => {
             c.naming_command = strings(v)
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
@@ -577,6 +683,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_are_written_without_losing_the_rest() {
+        let dir = std::env::temp_dir().join(format!("berth-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "# 我的注释\n[font]\nsize = 12 # 小一点\n\n[[remote]]\nname = \"dev\"\nssh = \"me@x\"\n").unwrap();
+        write_settings(
+            &path,
+            &[
+                ("font", "size", Setting::Float(15.0)),
+                ("app", "language", Setting::Str("en".into())),
+                (
+                    "chat",
+                    "agent",
+                    Setting::List(vec!["gemini".into(), "--acp".into()]),
+                ),
+            ],
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# 我的注释") && text.contains("name = \"dev\""),
+            "{text}"
+        );
+        let (c, w) = load(&path);
+        let c = c.unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((c.font_size, c.language.as_str()), (15.0, "en"));
+        assert_eq!(c.chat_agent, ["gemini", "--acp"]);
+        assert_eq!(c.remotes.len(), 1);
+        // 不合规的不写，说出原因。
+        let bad = write_settings(&path, &[("app", "language", Setting::Str("fr".into()))]);
+        assert!(bad.is_err());
+        assert_eq!(load(&path).0.unwrap().language, "en");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn every_setting_is_read() {
         // 绝对路径的写法各平台不同。
         let chrome = if cfg!(windows) {
@@ -620,6 +764,8 @@ mod tests {
             path = "/opt/chrome"
             [chat]
             agent = ["my-acp", "--stdio"]
+            [keys]
+            new_pane = "cmd+shift+n"
             [notify]
             command = ["/bin/push", "-x"]
             events = ["message"]
@@ -655,6 +801,7 @@ mod tests {
                 browser_path: chrome.replace("\\\\", "\\"),
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
                 language: "en".into(),
+                keys: vec![("new_pane".into(), "cmd+shift+n".into())],
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],

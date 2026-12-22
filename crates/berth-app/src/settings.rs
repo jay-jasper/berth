@@ -86,7 +86,12 @@ impl Settings {
         self.config().update_check
     }
 
-    fn config(&self) -> Config {
+    /// 配置文件在哪（设置窗口写它）。
+    pub fn path(&self) -> Option<PathBuf> {
+        self.path.clone()
+    }
+
+    pub fn config(&self) -> Config {
         self.config.clone().unwrap_or_else(Config::cautious)
     }
 

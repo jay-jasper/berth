@@ -77,7 +77,9 @@ pub enum Output {
     Closed,
 }
 
-const STILL_RUNNING: &str = "图片还没传完，等一下再发";
+fn still_running() -> &'static str {
+    berth_i18n::tr!("图片还没传完，等一下再发")
+}
 
 #[derive(Clone, Debug)]
 enum Upload {
@@ -123,7 +125,7 @@ impl Draft {
         for a in self.attached() {
             match &a.upload {
                 Upload::Done(with) => text = text.replace(&a.token, with),
-                Upload::Running => return Err(STILL_RUNNING),
+                Upload::Running => return Err(still_running()),
                 Upload::Failed => return Err(tr!("有图片没附上：先去掉它")),
             }
         }
@@ -373,7 +375,7 @@ impl Compose {
                 let mut all = self.drafts.values_mut();
                 let has = |d: &&mut Draft| d.attached.iter().any(|a| a.token == token);
                 let Some(d) = all.find(has) else { return out };
-                if d.status.0 == STILL_RUNNING {
+                if d.status.0 == still_running() {
                     d.status = Default::default();
                 }
                 let Some(a) = d.attached.iter_mut().find(|a| a.token == token) else {

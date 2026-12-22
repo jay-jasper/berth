@@ -26,7 +26,9 @@ use crate::mirror::{Applied, ScreenMirror};
 use crate::selection::{Selection, Unit};
 
 /// 翻看时底下又有了输出：画在右下角，点它回到底部。
-const NEW_OUTPUT: &str = " ↓ 有新输出 ";
+fn new_output() -> &'static str {
+    berth_i18n::tr!(" ↓ 有新输出 ")
+}
 
 /// 重连退避的起点与上限（S1b 规格 5.4）。
 const BACKOFF_START: Duration = Duration::from_millis(100);
@@ -863,7 +865,7 @@ impl AppModel {
         };
         let (cols, rows) = win.visible(&grid);
         if win.behind {
-            put_label(&mut grid, cols, rows - 1, true, NEW_OUTPUT);
+            put_label(&mut grid, cols, rows - 1, true, new_output());
         }
         if let (Some((_, text)), Some(_)) = (&win.sticky, win.top) {
             put_label(&mut grid, cols, 0, false, text);
@@ -3488,7 +3490,7 @@ impl AppModel {
         else {
             return false;
         };
-        let width = label_cells(NEW_OUTPUT).len() as u32;
+        let width = label_cells(new_output()).len() as u32;
         self.windows[&w].behind && mouse.y + 1 == rows && width <= cols && mouse.x >= cols - width
     }
 

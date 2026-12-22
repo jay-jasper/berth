@@ -5,7 +5,7 @@ use berth_i18n::tr;
 use berth_shell::form::{Button, CANCEL, CARET, Form, Item, Submit, hidden};
 
 /// 一个窗口同时只有一件在等确认。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     /// 程序没开括号粘贴，内容有多行：每个换行都等于按一次回车。
     Paste { pane: String, text: String },
@@ -28,6 +28,8 @@ pub enum Ask {
     Rename { pane: String, current: String },
     /// 快捷命令。
     Commands(Box<crate::palette::Palette>),
+    /// 设置窗口：打开时的配置，与上一次保存的问题（没有就是 None）。
+    Settings(Box<berth_client::config::Config>, Option<String>),
 }
 
 pub const RENAME: &str = "rename";
@@ -79,6 +81,9 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
 pub fn form(ask: &Ask) -> Form {
     if let Ask::Commands(p) = ask {
         return p.form();
+    }
+    if let Ask::Settings(config, status) = ask {
+        return crate::settings_form::form(config, status.clone());
     }
     if let Ask::Rename { current, .. } = ask {
         return Form {
@@ -180,7 +185,11 @@ pub fn form(ask: &Ask) -> Form {
             items.extend(preview(text));
             (tr!("让程序写剪贴板？").into(), items, tr!("允许"), false)
         }
-        Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } | Ask::Commands(_) => {
+        Ask::Restore { .. }
+        | Ask::Remote { .. }
+        | Ask::Rename { .. }
+        | Ask::Commands(_)
+        | Ask::Settings(..) => {
             unreachable!("built above")
         }
         Ask::Link { uri, why, reveal } => {

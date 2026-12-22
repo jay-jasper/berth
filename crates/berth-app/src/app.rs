@@ -126,6 +126,8 @@ const HAND_OFF: ShortcutId = ShortcutId(43);
 const REMOTE: ShortcutId = ShortcutId(44);
 /// 给当前 pane 起名字（pane 命名规格 3.3）。
 const RENAME: ShortcutId = ShortcutId(45);
+/// 设置窗口（Cmd+, / Ctrl+Shift+,）。
+const SETTINGS: ShortcutId = ShortcutId(60);
 
 /// 在新的 Berth 进程里连 `name` 这台远端（一个进程只连一个 daemon，S6e 计划 2）。
 fn open_remote(name: &str) {
@@ -1261,7 +1263,11 @@ impl App {
             }
             // 恢复、远端、改名表单的选择在 `on_sidebar` 里就交出去了。
             Some(
-                Ask::Restore { .. } | Ask::Remote { .. } | Ask::Rename { .. } | Ask::Commands(_),
+                Ask::Restore { .. }
+                | Ask::Remote { .. }
+                | Ask::Rename { .. }
+                | Ask::Commands(_)
+                | Ask::Settings(..),
             ) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
@@ -1438,6 +1444,42 @@ impl App {
                 })
             }));
         });
+    }
+
+    /// 设置窗口的按钮：保存（只改动到的键）、取消、打开配置文件。
+    fn settings_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
+        use crate::settings_form::{OPEN_FILE, SAVE};
+        let path = self.settings.borrow().path();
+        match submit.action.as_str() {
+            berth_shell::form::CANCEL => self.answer(w, false),
+            OPEN_FILE => {
+                if let Some(path) = path {
+                    open_in_editor(&path);
+                }
+                self.answer(w, false);
+            }
+            SAVE => {
+                let Some(path) = path else {
+                    return;
+                };
+                let written = crate::settings_form::edits(submit)
+                    .and_then(|e| berth_client::config::write_settings(&path, &e));
+                match written {
+                    Ok(()) => {
+                        self.answer(w, false);
+                        self.refresh_settings();
+                        #[cfg(target_os = "macos")]
+                        dock_icon(&self.settings.borrow().app_icon());
+                        set_status(tr!("设置已保存"));
+                    }
+                    Err(why) => {
+                        let config = self.settings.borrow().config();
+                        self.ask(w, Ask::Settings(Box::new(config), Some(why)));
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// 配置文件变了就重读（窗口得到焦点时看一次，不常驻监听）。
@@ -1619,6 +1661,11 @@ impl App {
                 if picked_or_cancel(&submit) {
                     self.answer(w, false);
                 }
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Settings(..))) =>
+            {
+                self.settings_submit(w, &submit);
             }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Rename { .. })) =>
@@ -3116,6 +3163,29 @@ fn chord(c: char, shift: bool) -> Chord {
     }
 }
 
+/// 用系统的文本编辑器打开配置文件（还没有就先建一个空的）。
+fn open_in_editor(path: &std::path::Path) {
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, "");
+    }
+    let spawned = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+            .arg("-t")
+            .arg(path)
+            .spawn()
+    } else if cfg!(windows) {
+        std::process::Command::new("notepad").arg(path).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(path).spawn()
+    };
+    if let Err(e) = spawned {
+        set_status(&tr!("打不开配置文件：{e}", e = e));
+    }
+}
+
 fn new_renderer(gpu: &Rc<GpuContext>) -> Result<Renderer, Box<dyn std::error::Error>> {
     let (fonts, families) = platform_fonts()?;
     Ok(Renderer::new(
@@ -3131,10 +3201,114 @@ fn fail(what: &str, e: &dyn std::fmt::Display) {
     set_status(&format!("{what}: {e}"));
 }
 
-/// 全部外壳快捷键，与没能登记上的（冲突、这个平台不许用）。
-fn shortcuts() -> (ShortcutTable, Vec<String>) {
+/// `[keys]` 能改的动作 → 快捷键编号（名字与 `config::KEY_ACTIONS` 一一对应）。
+const NAMED: [(&str, ShortcutId); 19] = [
+    ("new_pane", NEW_PANE),
+    ("close_pane", CLOSE_PANE),
+    ("new_window", NEW_WINDOW),
+    ("copy", COPY),
+    ("paste", PASTE),
+    ("find", FIND),
+    ("copy_output", COPY_OUTPUT),
+    ("undo_close", UNDO_CLOSE),
+    ("compose", COMPOSE),
+    ("hand_off", HAND_OFF),
+    ("remote", REMOTE),
+    ("rename", RENAME),
+    ("split_right", SPLIT_RIGHT),
+    ("split_down", SPLIT_DOWN),
+    ("collapse", COLLAPSE),
+    ("bookmark", BOOKMARK),
+    ("commands", COMMANDS),
+    ("maximize", MAXIMIZE),
+    ("settings", SETTINGS),
+];
+
+/// `"cmd+shift+n"` → 组合键。修饰：cmd / super / win、ctrl、shift、alt / option；`mod` 是这个平台的主修饰
+/// （macOS 的 Cmd，别的平台 Ctrl+Shift）。键：一个字，或 enter、tab、esc、space、up、down、left、right、
+/// home、end、pageup、pagedown、delete、f1–f12、plus（+ 本身）。
+fn parse_chord(text: &str) -> Result<Chord, String> {
+    let mut mods = Mods::default();
+    let mut code = None;
+    let parts: Vec<String> = text
+        .split('+')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .collect();
+    for (i, part) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        match part.as_str() {
+            "cmd" | "command" | "super" | "win" | "logo" if !last => mods.logo = true,
+            "ctrl" | "control" if !last => mods.ctrl = true,
+            "shift" if !last => mods.shift = true,
+            "alt" | "option" | "opt" if !last => mods.alt = true,
+            "mod" if !last => {
+                let m = chord('a', false).mods;
+                mods.logo |= m.logo;
+                mods.ctrl |= m.ctrl;
+                mods.shift |= m.shift;
+            }
+            key if last => {
+                code = Some(match key {
+                    "enter" | "return" => KeyCode::Enter,
+                    "tab" => KeyCode::Tab,
+                    "esc" | "escape" => KeyCode::Escape,
+                    "space" => KeyCode::Char(' '),
+                    "up" => KeyCode::Up,
+                    "down" => KeyCode::Down,
+                    "left" => KeyCode::Left,
+                    "right" => KeyCode::Right,
+                    "home" => KeyCode::Home,
+                    "end" => KeyCode::End,
+                    "pageup" => KeyCode::PageUp,
+                    "pagedown" => KeyCode::PageDown,
+                    "delete" => KeyCode::Delete,
+                    "plus" => KeyCode::Char('+'),
+                    f if f.len() > 1
+                        && f.starts_with('f')
+                        && f[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) =>
+                    {
+                        KeyCode::F(f[1..].parse().unwrap_or(1))
+                    }
+                    k if k.chars().count() == 1 => KeyCode::Char(k.chars().next().unwrap_or(' ')),
+                    _ => return Err(tr!("看不懂的键：{key}", key = key)),
+                });
+            }
+            other => return Err(tr!("看不懂的修饰键：{other}", other = other)),
+        }
+    }
+    code.map(|code| Chord { code, mods })
+        .ok_or_else(|| tr!("没有写键").to_string())
+}
+
+/// 登记一个默认快捷键；`[keys]` 改过这个动作的：不登记默认的（改过的最后再登记）。
+fn insert(
+    table: &mut ShortcutTable,
+    over: &HashMap<ShortcutId, Chord>,
+    chord: Chord,
+    id: ShortcutId,
+) -> Result<(), berth_shell::keys::ShortcutError> {
+    if over.contains_key(&id) {
+        return Ok(());
+    }
+    table.insert(chord, id)
+}
+
+/// 全部外壳快捷键，与没能登记上的（冲突、这个平台不许用、`[keys]` 写错的）。
+fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     let mut table = ShortcutTable::new(ShortcutStyle::current());
     let mut problems = Vec::new();
+    let mut over: HashMap<ShortcutId, Chord> = HashMap::new();
+    for (action, text) in keys {
+        let Some(id) = NAMED.iter().find(|(n, _)| n == action).map(|(_, id)| *id) else {
+            continue;
+        };
+        match parse_chord(text) {
+            Ok(c) => {
+                over.insert(id, c);
+            }
+            Err(why) => problems.push(format!("keys.{action}: {why}")),
+        }
+    }
     for (c, shift, id) in [
         ('t', false, NEW_PANE),
         ('w', true, CLOSE_PANE),
@@ -3146,18 +3320,18 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
     .into_iter()
     .chain(ZOOMS.map(|(c, id, _)| (c, false, id)))
     {
-        if let Err(e) = table.insert(chord(c, shift), id) {
+        if let Err(e) = insert(&mut table, &over, chord(c, shift), id) {
             problems.push(format!("{c}: {e}"));
         }
     }
     if ShortcutStyle::current() == ShortcutStyle::MacCmd {
         // 「Cmd 加」多半是按着 Shift 按的。
-        if let Err(e) = table.insert(chord('=', true), ZOOMS[0].1) {
+        if let Err(e) = insert(&mut table, &over, chord('=', true), ZOOMS[0].1) {
             problems.push(format!("+: {e}"));
         }
         for (code, id, _) in SCROLLS {
             let mods = chord('v', false).mods;
-            if let Err(e) = table.insert(Chord { code, mods }, id) {
+            if let Err(e) = insert(&mut table, &over, Chord { code, mods }, id) {
                 problems.push(format!("{code:?}: {e}"));
             }
         }
@@ -3188,6 +3362,7 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
             (chord('x', true), COLLAPSE),
             (chord('b', false), BOOKMARK),
             (chord('p', true), COMMANDS),
+            (chord(',', false), SETTINGS),
             (
                 Chord {
                     code: KeyCode::Enter,
@@ -3214,8 +3389,14 @@ fn shortcuts() -> (ShortcutTable, Vec<String>) {
             (Chord { code, mods }, id)
         }))
     {
-        if let Err(e) = table.insert(chord, id) {
+        if let Err(e) = insert(&mut table, &over, chord, id) {
             problems.push(format!("{chord:?}: {e}"));
+        }
+    }
+    for (id, c) in over {
+        if let Err(e) = table.insert(c, id) {
+            let name = NAMED.iter().find(|(_, x)| *x == id).map_or("?", |(n, _)| n);
+            problems.push(format!("keys.{name}: {e}"));
         }
     }
     table.once(MAXIMIZE);
@@ -3288,9 +3469,14 @@ pub fn setup(shell: &NshShellHost) {
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
-    let (table, problems) = shortcuts();
-    for p in problems {
+    let keys = app.settings.borrow().config().keys;
+    let (table, problems) = shortcuts(&keys);
+    for p in &problems {
         eprintln!("berth: shortcut {p}");
+    }
+    // 用户自己写的 [keys] 有问题：状态行说一声（默认的快捷键登记不上只记日志）。
+    if let Some(p) = problems.iter().find(|p| p.starts_with("keys.")) {
+        set_status(&tr!("快捷键：{p}", p = p));
     }
     shell.register_shortcuts(&table);
     // 快捷键作用在最近获得焦点的窗口上。
@@ -3318,6 +3504,9 @@ pub fn setup(shell: &NshShellHost) {
                     .map(|r| r.name)
                     .collect();
                 a.ask(w, Ask::Remote { names });
+            } else if id == SETTINGS {
+                let config = a.settings.borrow().config();
+                a.ask(w, Ask::Settings(Box::new(config), None));
             } else if id == RENAME {
                 let model = a.model.borrow();
                 let picked = model.selected(w).and_then(|id| {
@@ -3547,10 +3736,38 @@ mod tests {
         }
     }
 
+    /// `[keys]`：改过的生效、默认的那个让出来；写错的、撞了的说出来。
+    #[test]
+    fn keys_can_be_changed() {
+        use berth_shell::keys::{KeyCode, KeyInput};
+        let press = |c: super::Chord| KeyInput {
+            code: c.code,
+            mods: c.mods,
+            text: None,
+            repeat: false,
+            release: false,
+        };
+        let new = super::parse_chord("mod+shift+n").unwrap();
+        let (table, problems) = super::shortcuts(&[("new_pane".into(), "mod+shift+n".into())]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(table.lookup(&press(new)), Some(super::NEW_PANE));
+        // 原来的 mod+t 让出来了。
+        let old = super::parse_chord("mod+t").unwrap();
+        assert_eq!(table.lookup(&press(old)), None);
+        assert_eq!(super::parse_chord("mod+f5").unwrap().code, KeyCode::F(5));
+        assert!(super::parse_chord("mod+hyper+x").is_err());
+        assert!(super::parse_chord("mod+").is_err());
+        let (_, problems) = super::shortcuts(&[("copy".into(), "mod+wat".into())]);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        // 撞了别的快捷键（mod+f 是查找）。
+        let (_, problems) = super::shortcuts(&[("compose".into(), "mod+f".into())]);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
     /// 登记不上的快捷键按了没有反应，只在启动时的错误输出里有一行：三个平台都要一个不差。
     #[test]
     fn every_shortcut_registers() {
-        assert_eq!(super::shortcuts().1, Vec::<String>::new());
+        assert_eq!(super::shortcuts(&[]).1, Vec::<String>::new());
     }
 
     #[test]

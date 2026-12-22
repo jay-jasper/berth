@@ -5,7 +5,9 @@ use berth_i18n::tr;
 pub const MAX_LINES: u64 = 200;
 pub const MAX_BYTES: usize = 16 * 1024;
 
-const HIDDEN: &str = "«已隐去»";
+fn hidden_mark() -> &'static str {
+    berth_i18n::tr!("«已隐去»")
+}
 
 /// 令牌的前缀：后面至少还有 `MIN_TAIL` 个令牌字符才算。
 const PREFIXES: [&str; 19] = [
@@ -70,7 +72,7 @@ pub fn redact(text: &str) -> (String, usize) {
             continue;
         }
         out.push_str(&rest[..begin]);
-        out.push_str(HIDDEN);
+        out.push_str(hidden_mark());
         hidden += 1;
         rest = match head.find("-----END ") {
             Some(end) => {
@@ -118,7 +120,7 @@ fn redact_tokens(text: &str) -> (String, usize) {
     let (mut out, mut hidden, mut at) = (String::with_capacity(text.len()), 0, 0);
     let mut hide = |out: &mut String, keep: &str| {
         out.push_str(keep);
-        out.push_str(HIDDEN);
+        out.push_str(hidden_mark());
         hidden += 1;
     };
     while at < text.len() {
