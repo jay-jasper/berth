@@ -1,0 +1,157 @@
+//! `berth chat`：Chat pane（ACP 卡片流，P4 M）。daemon 起 agent、存卡片；这里发请求、打印。
+
+use std::time::Duration;
+
+use berth_client::paths::Paths;
+use term_proto::msg::{
+    ChatCard, ChatCardKind, ChatNew, ChatRead, ChatReply, ChatRequest, ChatSend, chat_request::Op,
+    request, response,
+};
+
+use crate::cli::ChatCmd;
+use crate::commands::{Fail, connect};
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+fn ask(paths: &Paths, op: Op) -> Result<ChatReply, Fail> {
+    let req = request::Req::Chat(ChatRequest { op: Some(op) });
+    match connect(paths)?.request(req, TIMEOUT)? {
+        response::Resp::Chat(r) => Ok(r),
+        _ => Err(Fail::new("意外的响应")),
+    }
+}
+
+fn read(paths: &Paths, pane: &str, after: u64) -> Result<ChatReply, Fail> {
+    ask(
+        paths,
+        Op::Read(ChatRead {
+            pane: pane.to_string(),
+            after,
+        }),
+    )
+}
+
+/// agent 给的字：去掉控制字符再打到终端上（不让它往你的终端里注入转义、写剪贴板）。
+fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect()
+}
+
+fn kind_word(c: &ChatCard) -> &'static str {
+    match ChatCardKind::try_from(c.kind).unwrap_or(ChatCardKind::Unknown) {
+        ChatCardKind::User => "you",
+        ChatCardKind::Agent => "agent",
+        ChatCardKind::Thought => "thought",
+        ChatCardKind::Tool => "tool",
+        ChatCardKind::Plan => "plan",
+        ChatCardKind::Permission => "permission",
+        ChatCardKind::Note => "note",
+        ChatCardKind::Unknown => "?",
+    }
+}
+
+fn print(c: &ChatCard, json: bool) {
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "index": c.index, "seq": c.seq, "kind": kind_word(c), "title": c.title,
+                "text": c.text, "status": c.status, "feed": c.feed,
+            })
+        );
+        return;
+    }
+    let mut head = format!("[{}", kind_word(c));
+    if !c.status.is_empty() {
+        head.push_str(&format!(" · {}", c.status));
+    }
+    if c.feed != 0 {
+        head.push_str(&format!(" · berth feed answer {} allow|deny", c.feed));
+    }
+    head.push(']');
+    if !c.title.is_empty() {
+        head.push_str(&format!(" {}", plain(&c.title)));
+    }
+    println!("{head}");
+    if !c.text.is_empty() {
+        println!("{}", plain(&c.text));
+    }
+}
+
+pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
+    match cmd {
+        ChatCmd::New { cwd, title, argv } => {
+            let cwd = match cwd {
+                Some(c) => c,
+                None => std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?,
+            };
+            let cwd = std::path::absolute(&cwd).map_err(|e| Fail::new(e.to_string()))?;
+            let r = ask(
+                paths,
+                Op::New(ChatNew {
+                    cwd: cwd.display().to_string(),
+                    argv,
+                    title: title.unwrap_or_default(),
+                }),
+            )?;
+            println!("{}", r.pane);
+        }
+        ChatCmd::Send { pane, text, wait } => {
+            let before = read(paths, &pane, u64::MAX)?;
+            ask(
+                paths,
+                Op::Send(ChatSend {
+                    pane: pane.clone(),
+                    text,
+                }),
+            )?;
+            if !wait {
+                return Ok(());
+            }
+            // 等到：握完了手、排着的都送了、这一轮做完了（轮数比发之前多）。
+            // shortcut: 每 300 毫秒问一次；daemon 那边没有挂起的等待。
+            let mut after = before.seq;
+            loop {
+                std::thread::sleep(Duration::from_millis(300));
+                let r = read(paths, &pane, after)?;
+                for c in &r.cards {
+                    print(c, false);
+                }
+                after = r.seq.max(after);
+                if !r.ended.is_empty() {
+                    return Err(Fail::new(plain(&r.ended)));
+                }
+                if r.ready && !r.busy && r.queued == 0 && r.turns > before.turns {
+                    return Ok(());
+                }
+            }
+        }
+        ChatCmd::Read {
+            pane,
+            after,
+            follow,
+            json,
+        } => {
+            let mut after = after;
+            loop {
+                let r = read(paths, &pane, after)?;
+                for c in &r.cards {
+                    print(c, json);
+                }
+                after = r.seq.max(after);
+                if !follow {
+                    return Ok(());
+                }
+                if !r.ended.is_empty() {
+                    return Err(Fail::new(plain(&r.ended)));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        }
+        ChatCmd::Cancel { pane } => {
+            ask(paths, Op::Cancel(pane))?;
+        }
+    }
+    Ok(())
+}

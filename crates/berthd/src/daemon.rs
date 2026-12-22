@@ -28,6 +28,43 @@ use crate::store::Store;
 use berth_client::ids::new_pane_id;
 use berth_client::paths::Paths;
 
+/// Chat pane（ACP，P4 M）的运行时：没有终端、没有持有进程；`root_pid` 是 agent 子进程（端口、`berth` 的调用方都按它认）。
+pub(crate) fn chat_rt(generation: u64, pid: u32) -> PaneRt {
+    PaneRt {
+        io: None,
+        term: None,
+        generation,
+        closing: false,
+        connecting: false,
+        retries: 0,
+        pending: Vec::new(),
+        next_offset: 0,
+        clipboard: ClipboardQuota::default(),
+        cwd: String::new(),
+        cwd_sent: None,
+        prompted: false,
+        type_line: None,
+        codex_live: false,
+        named_from: None,
+        naming: false,
+        busy: false,
+        attach: None,
+        lagging: false,
+        screen: ScreenRt::default(),
+        agent: crate::agent::AgentState::new(),
+        root_pid: Some(pid),
+        status_sent: None,
+        status_pending: false,
+        respawn: None,
+        ck_offset: 0,
+        sleeping: false,
+        wake: false,
+        woken: false,
+        agent_at: None,
+        teams: false,
+    }
+}
+
 /// 离上一份检查点多少字节的输出才再存一份（规格 J；持有进程的缓冲是 4 MiB）。
 const CHECKPOINT_BYTES: u64 = 1 << 20;
 /// 最多存这么多个早到的 hook（见 `Daemon::early_hooks`）；超过的按「不在任何 pane 里」处理。
@@ -521,6 +558,8 @@ pub(crate) struct Daemon {
     pub(crate) browser: std::sync::Arc<crate::browser::Browser>,
     pub(crate) browser_ops: usize,
     pub(crate) browser_waiting: HashMap<u64, crate::browser::Waiting>,
+    /// Chat pane（ACP，P4 M）。
+    pub(crate) chats: HashMap<String, crate::acp::Chat>,
     /// agent 会话已经结束的 pane（S3b 审查 C1）。
     pub(crate) sessions_ended: std::collections::HashSet<String>,
     pub(crate) next_send_seq: u64,
@@ -573,7 +612,7 @@ pub(crate) fn rejected(
 }
 
 /// 协议里的按键 → 内核的按键事件。不认识的键、非法的码点：没有（这次按键丢掉）。
-fn to_term_key(k: &KeyInput) -> Option<KeyEvent> {
+pub(crate) fn to_term_key(k: &KeyInput) -> Option<KeyEvent> {
     use term_core::keys::{KeyKind, ModifierKey};
     let key = match NamedKey::try_from(k.key).ok()? {
         NamedKey::Char => Key::Char(char::from_u32(k.ch)?),
@@ -727,6 +766,7 @@ impl Daemon {
         // 正常停下：最后存一次，下一个 daemon 从这里接着。
         self.checkpoint_all(true);
         self.browser.shutdown();
+        self.chats_shutdown();
         let attached: Vec<u64> = self.panes.values().filter_map(|rt| rt.attach).collect();
         for conn in attached {
             self.send(
@@ -1390,6 +1430,10 @@ impl Daemon {
                 rejected(cmd_id, Reason::NotFound, msg, self.state.epoch()),
             );
         }
+        // Chat pane：直接收掉（结束 agent）。
+        if self.chats.contains_key(id) {
+            return self.remove(id);
+        }
         let closed = self.closed.get(id).map(|c| &c.rec);
         let rec = self.state.pane(id).or(closed);
         let exited = rec.is_none_or(|r| r.exit_code.is_some());
@@ -1407,6 +1451,10 @@ impl Daemon {
 
     /// 重新连上一个 pane 的持有进程，结果到 `on_reconnected`。新的代次让旧连接迟到的事件被丢弃。
     fn reconnect(&mut self, id: &str) {
+        // Chat pane 没有持有进程可接。
+        if self.chats.contains_key(id) {
+            return;
+        }
         self.next_generation += 1;
         let generation = self.next_generation;
         let Some(rt) = self.panes.get_mut(id) else {
@@ -1442,6 +1490,9 @@ impl Daemon {
 
     fn remove(&mut self, id: &str) {
         self.panes.remove(id);
+        // 是哪个 Chat 开的终端：等它退出的别一直等。
+        self.acp_pane_exited(id, -1);
+        self.chat_closed(id);
         self.browser.close_tab(id);
         self.tasks_pane_gone(id);
         crate::checkpoint::remove(&self.paths.data_dir, id);
@@ -1513,9 +1564,12 @@ impl Daemon {
     /// 关掉挂起的请求：挂着的 hook 连接还在就回「无决定」，再收起卡片。
     fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
         let mut browser = Vec::new();
+        let mut chat = Vec::new();
         for p in &pendings {
             if p.parsed.event == crate::browser::FEED_EVENT {
                 browser.push(p.id);
+            } else if p.parsed.event == crate::acp::FEED_EVENT {
+                chat.push((p.pane.clone(), p.id));
             } else if self.conns.contains_key(&p.conn) {
                 self.ack_with(p.conn, p.cmd_id, String::new(), String::new());
             }
@@ -1524,6 +1578,9 @@ impl Daemon {
         // 浏览器操作等的批准：没人答、撤回了，就是没批准。
         for id in browser {
             self.browser_answered(id, false);
+        }
+        for (pane, id) in chat {
+            self.acp_answered(&pane, id, None);
         }
     }
 
@@ -1563,7 +1620,7 @@ impl Daemon {
     }
 
     /// 收起卡片并记日志（不回复挂起的连接）。
-    fn feed_close_quiet(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
+    pub(crate) fn feed_close_quiet(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
         if pendings.is_empty() {
             return;
         }
@@ -2061,7 +2118,7 @@ impl Daemon {
     }
 
     /// 把一个信号交给 pane 的状态仲裁，变了就（按节流）推送，并排它的下一个定时点。
-    fn agent_signal(&mut self, id: &str, input: AgentInput) {
+    pub(crate) fn agent_signal(&mut self, id: &str, input: AgentInput) {
         let now = Instant::now();
         let wall = now_unix_ms();
         let Some(rt) = self.panes.get_mut(id) else {
@@ -2366,6 +2423,14 @@ impl Daemon {
                 return Flow::Continue;
             }
             match self.feeds.take(a.id) {
+                Some(p) if p.parsed.event == crate::acp::FEED_EVENT => {
+                    let decision =
+                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                    let (pane, id) = (p.pane.clone(), p.id);
+                    self.feed_close_quiet(vec![p], "answered");
+                    self.acp_answered(&pane, id, Some(decision));
+                    self.ack(conn, cmd_id, pane);
+                }
                 Some(p) if p.parsed.event == crate::browser::FEED_EVENT => {
                     let decision =
                         FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
@@ -2590,7 +2655,7 @@ impl Daemon {
         };
     }
 
-    fn scrollback(&self) -> usize {
+    pub(crate) fn scrollback(&self) -> usize {
         self.config.scrollback_mib * 1024 * 1024
     }
 
@@ -2629,6 +2694,19 @@ impl Daemon {
     /// `RespawnPane`：在原 pane 里换进程。还在跑的先结束，退出时（`respawn` 字段）再起。
     fn respawn_pane(&mut self, conn: u64, cmd_id: u64, r: RespawnPane) {
         let epoch = self.state.epoch();
+        // Chat pane 没有终端可换进程：开一个新的 Chat。
+        if self
+            .find(&r.pane)
+            .is_ok_and(|id| self.chats.contains_key(&id))
+        {
+            let f = rejected(
+                cmd_id,
+                Reason::Invalid,
+                "Chat pane 不能换进程（开一个新的 Chat）",
+                epoch,
+            );
+            return self.send(conn, f);
+        }
         let id = match self.find(&r.pane) {
             Ok(id) if !self.closed.contains_key(&id) => id,
             Ok(_) => {
@@ -2860,6 +2938,7 @@ impl Daemon {
             asleep: false,
             tasks: String::new(),
             browser: String::new(),
+            chat: false,
         };
         let respawn = keep.is_some();
         let mut rec = rec;
@@ -2992,7 +3071,7 @@ impl Daemon {
     }
 
     /// 一块输出：喂给终端，处理它带出来的事件（标题、目录、命令标记、通知……）。
-    fn on_output(&mut self, id: &str, offset: u64, bytes: Vec<u8>) {
+    pub(crate) fn on_output(&mut self, id: &str, offset: u64, bytes: Vec<u8>) {
         let Some(rt) = self.panes.get_mut(id) else {
             return;
         };
@@ -3169,6 +3248,8 @@ impl Daemon {
                 drop(credit);
             }
             PaneEvent::Exited(code) => {
+                // ACP agent 开的终端：答等着它退出的。
+                self.acp_pane_exited(id, code);
                 // 程序自己退出的，不是「机器重启弄没的」：以后不当作可恢复（终审 I2）。
                 // 让它休眠的也不算：daemon 重启之后还能恢复。
                 let sleeping = self.panes.get(id).is_some_and(|rt| rt.sleeping);
@@ -3489,6 +3570,7 @@ impl Daemon {
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
             Some(request::Req::Task(t)) => self.on_task(conn, req.req_id, t),
+            Some(request::Req::Chat(c)) => self.on_chat(conn, req.req_id, c),
             Some(request::Req::Browser(b)) => match self.on_browser(conn, req.req_id, b) {
                 Some(resp) => resp,
                 None => return,
@@ -3735,7 +3817,7 @@ impl Daemon {
     }
 
     /// Compose 框（S5d）：检查与写入在这一步里做完，中间状态不会变。agent 正在干活时也发：它自己会排队或插进这一轮。
-    fn on_prompt(&self, req_id: u64, p: &term_proto::msg::PromptRequest) -> response::Resp {
+    fn on_prompt(&mut self, req_id: u64, p: &term_proto::msg::PromptRequest) -> response::Resp {
         if p.text.len() > MAX_PROMPT {
             return self.reject(req_id, Reason::Invalid, "文字太长（最多 256 KiB）");
         }
@@ -3748,6 +3830,16 @@ impl Daemon {
         };
         if let Err(why) = self.deliverable(&id) {
             return self.reject(req_id, Reason::Busy, why);
+        }
+        // Chat pane：话交给 ACP（「只放进输入框」就放进它的输入框）。
+        if self.chats.contains_key(&id) {
+            match p.no_submit {
+                true => self.chat_input(&id, Some(pane_input::Event::Paste(p.text.clone()))),
+                false => {
+                    self.chat_say(&id, &p.text);
+                }
+            }
+            return response::Resp::Prompt(term_proto::msg::PromptReply {});
         }
         if !self.write_paste(&id, &p.text, !p.no_submit) {
             return self.reject(req_id, Reason::Busy, "pane 还没有接上");
@@ -3864,6 +3956,9 @@ impl Daemon {
     /// 能不能现在把多行文字安全地交给这个 pane（规格 5.4）：Err 是给用户看的原因。
     /// pane 里的 agent 不在了：会话结束了、没检测到 agent，或者前台回到了 shell。
     pub(crate) fn agent_left(&self, pane: &str) -> bool {
+        if self.chats.contains_key(pane) {
+            return self.chat_ended(pane);
+        }
         let Some(rt) = self.panes.get(pane) else {
             return true;
         };
@@ -3875,6 +3970,10 @@ impl Daemon {
     }
 
     pub(crate) fn deliverable(&self, pane: &str) -> Result<AgentState, String> {
+        // Chat pane：没有终端，话直接交给 ACP。
+        if let Some(ready) = self.chat_ready(pane) {
+            return ready.map(|()| self.agent_state(pane));
+        }
         let alive = self.state.pane(pane).is_some_and(|r| r.alive);
         let rt = self.panes.get(pane).filter(|_| alive);
         let Some(rt) = rt else {
@@ -4203,6 +4302,10 @@ impl Daemon {
         let Ok(id) = self.state.find(&input.pane) else {
             return;
         };
+        // Chat pane：键是给输入框的。
+        if self.chats.contains_key(&id) {
+            return self.chat_input(&id, input.event);
+        }
         let Some(rt) = self.panes.get_mut(&id) else {
             return;
         };
@@ -4811,6 +4914,9 @@ impl Daemon {
         };
         if cols == 0 || rows == 0 {
             return;
+        }
+        if self.chats.contains_key(&id) {
+            return self.chat_resize(&id, cols, rows);
         }
         if let Some(rt) = self.panes.get_mut(&id)
             && let (Some(io), Some(term)) = (&rt.io, rt.term.as_mut())

@@ -474,6 +474,9 @@ pub struct PaneState {
     /// 它的浏览器标签页现在的地址（P4 L）；空 = 没开过。
     #[prost(string, tag = "24")]
     pub browser: String,
+    /// 是 Chat pane（ACP 卡片流，P4 M）：没有终端，内容用 `ChatRequest.Read` 取。
+    #[prost(bool, tag = "25")]
+    pub chat: bool,
 }
 
 /// 一个正在监听的 TCP 端口（S6d）。
@@ -706,7 +709,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
     )]
     pub req: Option<request::Req>,
 }
@@ -755,6 +758,9 @@ pub mod request {
         /// 外部浏览器：打开、快照、点击、填写、截图、拾取元素（P4 L）。
         #[prost(message, tag = "23")]
         Browser(super::BrowserRequest),
+        /// ACP 卡片流：开一个 Chat pane、发话、读卡片、取消（P4 M）。
+        #[prost(message, tag = "24")]
+        Chat(super::ChatRequest),
     }
 }
 
@@ -764,7 +770,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -802,6 +808,8 @@ pub mod response {
         Task(super::TaskReply),
         #[prost(message, tag = "24")]
         Browser(super::BrowserReply),
+        #[prost(message, tag = "25")]
+        Chat(super::ChatReply),
     }
 }
 
@@ -1038,6 +1046,119 @@ pub struct BrowserReply {
     pub picked: String,
     #[prost(string, tag = "6")]
     pub picked_image: String,
+}
+
+/// ACP 卡片流（P4 M）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ChatRequest {
+    #[prost(oneof = "chat_request::Op", tags = "1, 2, 3, 4")]
+    pub op: Option<chat_request::Op>,
+}
+
+pub mod chat_request {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Op {
+        #[prost(message, tag = "1")]
+        New(super::ChatNew),
+        #[prost(message, tag = "2")]
+        Send(super::ChatSend),
+        #[prost(message, tag = "3")]
+        Read(super::ChatRead),
+        /// 取消这一轮（`session/cancel`）。
+        #[prost(string, tag = "4")]
+        Cancel(String),
+    }
+}
+
+/// 开一个 Chat pane：在 `cwd` 里起 ACP agent（`argv` 空 = 配置里的 `[chat] agent`）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ChatNew {
+    #[prost(string, tag = "1")]
+    pub cwd: String,
+    #[prost(string, repeated, tag = "2")]
+    pub argv: Vec<String>,
+    #[prost(string, tag = "3")]
+    pub title: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ChatSend {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+}
+
+/// 读卡片：序号大于 `after` 的（新的，和后来又变了的）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ChatRead {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub after: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ChatReply {
+    /// `New`：新开的 pane。
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(message, repeated, tag = "2")]
+    pub cards: Vec<ChatCard>,
+    /// 现在最大的序号（下次 `after` 用它）。
+    #[prost(uint64, tag = "3")]
+    pub seq: u64,
+    /// 这一轮还在进行。
+    #[prost(bool, tag = "4")]
+    pub busy: bool,
+    /// agent 已经退出了（为什么）。
+    #[prost(string, tag = "5")]
+    pub ended: String,
+    /// 握完手了（之前说的话排着）。
+    #[prost(bool, tag = "6")]
+    pub ready: bool,
+    /// 还排着几句没送。
+    #[prost(uint32, tag = "7")]
+    pub queued: u32,
+    /// 做完了几轮（`--wait` 看它变没变）。
+    #[prost(uint64, tag = "8")]
+    pub turns: u64,
+}
+
+/// 一张卡片。`index` 是它在列表里的位置（不变）；内容变了 `seq` 变大，客户端按 `index` 换掉旧的。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ChatCard {
+    #[prost(uint64, tag = "1")]
+    pub index: u64,
+    #[prost(uint64, tag = "2")]
+    pub seq: u64,
+    #[prost(enumeration = "ChatCardKind", tag = "3")]
+    pub kind: i32,
+    /// 工具调用的标题、计划的标题、权限请求问的事。
+    #[prost(string, tag = "4")]
+    pub title: String,
+    #[prost(string, tag = "5")]
+    pub text: String,
+    /// 工具调用的状态：pending、in_progress、completed、failed。
+    #[prost(string, tag = "6")]
+    pub status: String,
+    /// 权限请求挂着的 Feed 请求（`AnswerFeed` 用）；答了或撤了是 0。
+    #[prost(uint64, tag = "7")]
+    pub feed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]
+#[repr(i32)]
+pub enum ChatCardKind {
+    Unknown = 0,
+    User = 1,
+    Agent = 2,
+    Thought = 3,
+    Tool = 4,
+    Plan = 5,
+    Permission = 6,
+    /// Berth 自己说的（agent 退出了、出错了）。
+    Note = 7,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]

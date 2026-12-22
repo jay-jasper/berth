@@ -333,7 +333,8 @@ impl Feeds {
     /// 这个 pane 的 hook 请求（agent 继续了、用户看着它了：它们有 agent 自己的提示兜底）。
     /// 浏览器操作的批准（`berth browser`）不收：它没有别的地方可以答。
     pub fn take_pane_hooks(&mut self, pane: &str) -> Vec<Pending> {
-        self.take_where(|p| p.pane == pane && p.parsed.event != crate::browser::FEED_EVENT)
+        // `berth-` 开头的是 daemon 自己开的（浏览器操作的批准、Chat 的权限请求）。
+        self.take_where(|p| p.pane == pane && !p.parsed.event.starts_with("berth-"))
     }
 
     pub fn take_pane(&mut self, pane: &str) -> Vec<Pending> {

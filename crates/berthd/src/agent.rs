@@ -256,6 +256,24 @@ fn hook_view(agent: &str, event: &str, v: &Value) -> Option<View> {
             }
             view(ProtoState::Done, AgentBlockedKind::Unspecified, None)
         }
+        // ACP（Chat pane，P4 M）：daemon 自己按 JSON-RPC 的进展报的。
+        ("acp", "PromptStart") | ("acp", "Answered") => {
+            view(ProtoState::Working, AgentBlockedKind::Unspecified, None)
+        }
+        ("acp", "PromptEnd") => match v.get("stopReason").and_then(Value::as_str) {
+            Some("refusal") | Some("error") => view(
+                ProtoState::Error,
+                AgentBlockedKind::Unspecified,
+                v.get("stopReason").and_then(Value::as_str).map(truncate),
+            ),
+            _ => view(ProtoState::Done, AgentBlockedKind::Unspecified, None),
+        },
+        ("acp", "Permission") => view(
+            ProtoState::Blocked,
+            AgentBlockedKind::Permission,
+            v.get("title").and_then(Value::as_str).map(truncate),
+        ),
+        ("acp", "Exited") => view(ProtoState::Idle, AgentBlockedKind::Unspecified, None),
         // 会话结束（Ctrl-C 退出、/exit）：不再在跑。
         ("claude", "SessionEnd") => view(ProtoState::Idle, AgentBlockedKind::Unspecified, None),
         ("claude", "StopFailure") => view(

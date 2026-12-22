@@ -27,6 +27,7 @@ fn rec(id: &str) -> PaneRec {
         asleep: false,
         tasks: String::new(),
         browser: String::new(),
+        chat: false,
     }
 }
 

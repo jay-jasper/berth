@@ -53,6 +53,8 @@ pub struct Config {
     pub update_check: bool,
     /// `berth browser` 用哪个浏览器（Chromium 系的可执行文件）；空 = 自己找。
     pub browser_path: String,
+    /// Chat pane 起哪个 ACP agent（命令与参数）。
+    pub chat_agent: Vec<String>,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
@@ -270,6 +272,7 @@ impl Default for Config {
             commands: Vec::new(),
             update_check: false,
             browser_path: String::new(),
+            chat_agent: vec!["gemini".into(), "--acp".into()],
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
@@ -487,6 +490,11 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .into();
         }
         "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
+        "chat.agent" => {
+            c.chat_agent = strings(v)
+                .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
+                .ok_or("要写成一串字符串，第一个是程序")?;
+        }
         "browser.path" => {
             c.browser_path = v
                 .as_str()
@@ -585,6 +593,8 @@ mod tests {
             check = true
             [browser]
             path = "/opt/chrome"
+            [chat]
+            agent = ["my-acp", "--stdio"]
             [notify]
             command = ["/bin/push", "-x"]
             events = ["message"]
@@ -618,6 +628,7 @@ mod tests {
                 commands: Vec::new(),
                 update_check: true,
                 browser_path: chrome.replace("\\\\", "\\"),
+                chat_agent: vec!["my-acp".into(), "--stdio".into()],
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],

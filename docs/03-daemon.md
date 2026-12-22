@@ -268,7 +268,16 @@ flowchart LR
 - `fs/*` 限制在该 worktree 路径内：先把路径规范化（解析符号链接；Windows 上还要处理 junction 与大小写），再检查是否在 worktree 前缀内；越界请求拒绝并提示（设计）。
 - `session/request_permission` 转成 Chat 卡片上的批准/拒绝按钮，同时把 pane 状态置为 `blocked(kind=permission)`。
 - **「ACP 卡片流和原始终端一键无缝切换」不成立**（已确认）：ACP 进程的 stdout 是 JSON-RPC，不是 TUI。所谓切换是两个进程按 session id 交接会话（Orca 的 Chat UI 与 CLI 互切就是这样），前提是 agent 支持 `session/load`（待逐个 agent 验证）。Berth 的 UI 把它做成「在 CLI 中继续」「回到卡片视图」两个动作，交接时先结束一个进程再启动另一个（设计）。
-- ACP 卡片流整体放在 P4（[12](12-roadmap.md)）。
+- ACP 卡片流整体放在 P4（[12](12-roadmap.md)）。**2026-12-22 做了**（`crates/berthd/src/acp.rs`）：
+  - Chat pane 没有持有进程：agent 是 daemon 的子进程，stdin / stdout 上一行一条 JSON-RPC，daemon 重启后 Chat pane 没有了（记录不存）。
+  - 握手 `initialize`（协议版本 1，声明 fs 与 terminal）、`session/new`；一轮 `session/prompt`，这一轮没完时再说的话排着；`session/cancel`。
+  - `session/update` 变成卡片（`ChatCard`，按 `index` 换、`seq` 递增，客户端用 `ChatRequest.Read{after}` 增量取）；
+    权限请求 v1（`toolCall`）、v2（`title` / `subject`）都认，变成卡片加一个不超时的 Feed 请求，pane 状态 blocked；
+    答了按「允许 / 总是允许 / 拒绝」选 agent 给的对应选项，撤了答 `cancelled`。
+  - `fs/read_text_file`、`fs/write_text_file`：规范化之后必须在 Chat 的目录里；写只写普通文件（不顺着符号链接）。
+  - `terminal/create` 开一个普通的可见 pane（目录也必须在 Chat 的目录里），`output` 取它的屏幕与历史，`wait_for_exit` 等它退出，
+    `kill` 结束进程（pane 留着），`release` 之后 pane 归用户。
+  - agent 状态借终端 agent 的那套（一组 `acp` 事件）：在做、等批准、做完、出错、退出；编排（`berth task send`）也能投到 Chat pane。
 
 ## 8. 错误与可观测性（设计）
 

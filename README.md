@@ -127,6 +127,9 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 - **浏览器**：`berth browser open http://localhost:5173` 给这个 pane 开一个标签页（用你装的 Chrome / Edge / Chromium / Brave，
   Berth 专用的 profile，要在里面重新登录）；agent 用 `snapshot`、`click`、`fill`、`press`、`console`、`screenshot` 看和操作网页，
   `eval` 要你批准。侧栏里点「拾取」，到浏览器里点一个元素，它的 HTML、样式和截图就放进这个 agent 的输入框。
+- **Chat**：`berth chat new` 开一个 Chat pane，里面跑一个 ACP agent（默认 `gemini --acp`，`[chat] agent` 可换）。
+  它就是一个普通的 pane：上面是对话的记录（工具调用、计划、权限请求都画出来），最下面是输入框，Enter 发送、Ctrl-C 取消；
+  要批准时按 y / n，或者在收件箱里答。agent 读写文件只许在 Chat 的目录里。
 - **布局模板**：`berth layout save 名字` 把当前窗口的分栏和每一栏跑什么（agent 只记名字，shell 不记）存成 `~/…/layouts/名字.toml`，
   `berth layout open 名字 --dir 别的worktree` 照样开一个新窗口、每栏新开 pane。模板能手改。
 - **图标**：默认夕阳；还有 harbor、mint、ocean、grape、paper、ink、sakura 七套，`config.toml` 写 `[app]` `icon = "harbor"`，重开 Berth 后程序坞里就换了

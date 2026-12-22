@@ -114,6 +114,11 @@ pub enum Cmd {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
+    Chat {
+        #[command(subcommand)]
+        action: ChatCmd,
+    },
     /// 编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
     Task {
         #[command(subcommand)]
@@ -356,6 +361,42 @@ pub enum BrowserCmd {
     },
     /// 等你在浏览器里点一个元素，打印它的 HTML 与样式（Design Mode）
     Pick,
+}
+
+#[derive(Subcommand)]
+pub enum ChatCmd {
+    /// 开一个 Chat pane，打印它的编号；命令不写就用 config.toml 的 [chat] agent
+    New {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(last = true)]
+        argv: Vec<String>,
+    },
+    /// 说一句话（这一轮还在进行就排着）
+    Send {
+        pane: String,
+        #[arg(long)]
+        text: String,
+        /// 等这一轮结束，打印这期间的卡片
+        #[arg(long)]
+        wait: bool,
+    },
+    /// 打印卡片
+    Read {
+        pane: String,
+        /// 只要序号大于它的
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        /// 一直看着，有新的就打印（Ctrl-C 结束）
+        #[arg(long)]
+        follow: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 取消这一轮
+    Cancel { pane: String },
 }
 
 #[derive(Subcommand)]

@@ -457,6 +457,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             paths,
         ),
         Cmd::Task { action } => crate::task::run(paths, action),
+        Cmd::Chat { action } => crate::chat::run(paths, action),
         Cmd::Browser {
             action,
             pane,

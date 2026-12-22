@@ -357,7 +357,12 @@ impl Daemon {
     }
 
     fn paste(&mut self, pane: &str, text: &str, turn: u64) -> bool {
-        if !self.write_paste(pane, text, true) {
+        // Chat pane 没有终端：话直接交给 ACP。
+        let sent = match self.chats.contains_key(pane) {
+            true => self.chat_say(pane, text),
+            false => self.write_paste(pane, text, true),
+        };
+        if !sent {
             return false;
         }
         self.tasks

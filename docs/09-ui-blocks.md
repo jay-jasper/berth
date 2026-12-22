@@ -136,6 +136,18 @@ pub struct Annotation {
 
 ## 4. Agent Chat 块
 
+**2026-12-22 做了**（P4 M，规格 `docs/superpowers/specs/2026-12-22-p4-orchestration-browser-acp-design.md`），与下面的设计的出入：
+
+- **不是 nsh List 的卡片，而是画在 pane 里的一份记录**：daemon 给 Chat pane 一个虚拟终端，把卡片按顺序画进去
+  （你说的话蓝色、agent 的话、想法灰色斜体、工具调用黄色 ⏺ 加状态、计划、权限请求红色 ?、Berth 的话灰色），
+  最下面两行是提示与输入框（Enter 发送、Ctrl-C 取消这一轮、等批准时 y 允许 / a 总是允许 / n 拒绝）。这样 Chat pane
+  就是普通的 pane：分栏、Compose 框、侧栏状态、收件箱、`berth pane capture` 都照常（`berth attach` 不行：它没有持有进程）。卡片本身也存着，`berth chat read --json` 取得到，
+  以后要做 List 视图直接用它。agent 给的文字去掉控制字符再画（不让它往终端里注入转义）。
+- 默认起 `gemini --acp`（Gemini CLI 原生支持 ACP），`config.toml` 的 `[chat] agent` 可以换（Claude Code、Codex 要另装适配包）。
+- 「在终端里继续」（`session/load` 交接）没有做；`elicitation/create` 没有做。
+
+原来的设计：
+
 - 数据源：ACP 桥（[03](03-daemon.md) 第 7 节）；每条 `session/update` 变成一张卡片：消息块（agent、用户、思考）、工具调用（带状态与输出）、计划、可用命令、模式变化。
 - 权限请求（`session/request_permission`）渲染成批准/拒绝按钮；同时 pane 状态置 `blocked(kind=permission)`。
 - 渲染：nsh List（虚拟化，单元格复用，已确认其 List 支持）。长输出卡片内的代码块用自研画布的只读实例（避免大量文本控件，设计）。

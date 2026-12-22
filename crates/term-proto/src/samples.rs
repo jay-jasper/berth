@@ -58,6 +58,8 @@ fn pane_state() -> PaneState {
         tasks: String::new(),
         // 外部浏览器新增。
         browser: String::new(),
+        // ACP 卡片流新增。
+        chat: false,
     }
 }
 
@@ -448,6 +450,56 @@ fn v1() -> Vec<(&'static str, Frame)> {
                     picked: s("<button class=\"go\">Go</button>"),
                     picked_image: s("/tmp/pick.png"),
                 })),
+            }),
+        ),
+        (
+            "Request.Chat",
+            Frame::Request(Request {
+                req_id: 12,
+                req: Some(request::Req::Chat(ChatRequest {
+                    op: Some(chat_request::Op::New(ChatNew {
+                        cwd: s("/repo"),
+                        argv: vec![s("gemini"), s("--acp")],
+                        title: s("chat"),
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Response.Chat",
+            Frame::Response(Response {
+                req_id: 12,
+                resp: Some(response::Resp::Chat(ChatReply {
+                    pane: s("c1"),
+                    cards: vec![ChatCard {
+                        index: 2,
+                        seq: 9,
+                        kind: ChatCardKind::Permission as i32,
+                        title: s("Edit src/a.rs"),
+                        text: s("allow once / reject"),
+                        status: s("pending"),
+                        feed: 4,
+                    }],
+                    seq: 9,
+                    busy: true,
+                    ended: String::new(),
+                    ready: true,
+                    queued: 1,
+                    turns: 3,
+                })),
+            }),
+        ),
+        (
+            "StatePatch.UpsertPane.chat",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        id: s("c1"),
+                        chat: true,
+                        ..Default::default()
+                    })),
+                }],
+                ..Default::default()
             }),
         ),
         (

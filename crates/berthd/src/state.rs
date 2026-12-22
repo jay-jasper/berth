@@ -49,6 +49,8 @@ pub struct PaneRec {
     pub tasks: String,
     /// 它的浏览器标签页现在的地址（P4 L；不持久化）。
     pub browser: String,
+    /// Chat pane（ACP，P4 M）：没有持有进程，不持久化。
+    pub chat: bool,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -101,6 +103,7 @@ impl PaneRec {
             asleep: false,
             tasks: String::new(),
             browser: String::new(),
+            chat: false,
         }
     }
 
@@ -131,6 +134,7 @@ impl PaneRec {
             asleep: self.asleep,
             tasks: self.tasks.clone(),
             browser: self.browser.clone(),
+            chat: self.chat,
         }
     }
 }
@@ -264,6 +268,8 @@ impl State {
         let persist = match self.panes.get(&rec.id) {
             Some(old) if *old == rec => return None,
             Some(old) if old.durable() == rec.durable() => Persist::None,
+            // Chat pane 跟着 daemon 进程走（agent 是它的子进程），重启后没有可接的：不存。
+            _ if rec.chat => Persist::None,
             _ => Persist::Save(rec.durable()),
         };
         let proto = rec.to_proto();

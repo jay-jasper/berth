@@ -195,6 +195,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         browser: std::sync::Arc::new(crate::browser::Browser::new(&browser_dir)),
         browser_ops: 0,
         browser_waiting: HashMap::new(),
+        chats: HashMap::new(),
         sessions_ended: Default::default(),
         next_send_seq: 1,
         wt: Default::default(),
