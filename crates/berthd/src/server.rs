@@ -149,6 +149,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
             None
         }
     };
+    let browser_dir = paths.data_dir.clone();
     let daemon = Daemon {
         closed: Default::default(),
         next_closed: 0,
@@ -191,6 +192,9 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         next_wait: 1,
         pending_sends: HashMap::new(),
         tasks: Default::default(),
+        browser: std::sync::Arc::new(crate::browser::Browser::new(&browser_dir)),
+        browser_ops: 0,
+        browser_waiting: HashMap::new(),
         sessions_ended: Default::default(),
         next_send_seq: 1,
         wt: Default::default(),

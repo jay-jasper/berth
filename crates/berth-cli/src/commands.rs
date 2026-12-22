@@ -457,6 +457,12 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             paths,
         ),
         Cmd::Task { action } => crate::task::run(paths, action),
+        Cmd::Browser {
+            action,
+            pane,
+            snapshot,
+            json,
+        } => crate::browser::run(paths, action, pane, snapshot, json),
         Cmd::Layout { action } => match action {
             LayoutCmd::Save { name, dir } => crate::layout::save(paths, &name, dir),
             LayoutCmd::Open { name, dir } => crate::layout::open(paths, &name, dir),

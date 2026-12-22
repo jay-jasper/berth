@@ -76,6 +76,8 @@ berth run     NAME [ARG=VALUE...]                           # 执行 berth.toml 
 berth events  [--follow] [--filter pane.state,worktree.*] [--since-seq N]   # 事件流（NDJSON，带 seq）
 berth task    new --text T [--run R] [--quiet] | send TASK --to PANE | done DISPATCH [--result T | --result-file F]
               | wait TASK... [--any] [--timeout S] [--json] | ls [--run R] [--json]   # 编排（P4 K，2026-12-22）
+berth browser [--pane P] [--snapshot] [--json] open URL|FILE | snapshot | click REF | fill REF TEXT | press KEY
+              | eval JS | console | screenshot [--out F] | pick      # 外部浏览器（P4 L，2026-12-22；eval 与密码框要批准）
 berth chat    send CHAT --text T                            # P4（ACP）
 berth schema  [CMD]                                         # 机器可读 schema（JSON Schema + 示例）
 ```

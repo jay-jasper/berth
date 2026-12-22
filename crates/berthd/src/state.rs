@@ -47,6 +47,8 @@ pub struct PaneRec {
     pub asleep: bool,
     /// 交给它的、还没做完的活（P4 K；不持久化：daemon 启动时从记录里算）。
     pub tasks: String,
+    /// 它的浏览器标签页现在的地址（P4 L；不持久化）。
+    pub browser: String,
 }
 
 /// 写进 SQLite 的部分。类型上与 `PaneRec` 分开：输入、输出、尺寸、标题进不了持久化路径。
@@ -98,6 +100,7 @@ impl PaneRec {
             summary: String::new(),
             asleep: false,
             tasks: String::new(),
+            browser: String::new(),
         }
     }
 
@@ -127,6 +130,7 @@ impl PaneRec {
             summary: self.summary.clone(),
             asleep: self.asleep,
             tasks: self.tasks.clone(),
+            browser: self.browser.clone(),
         }
     }
 }

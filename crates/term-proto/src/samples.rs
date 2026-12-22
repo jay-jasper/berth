@@ -56,6 +56,8 @@ fn pane_state() -> PaneState {
         asleep: false,
         // 编排新增。
         tasks: String::new(),
+        // 外部浏览器新增。
+        browser: String::new(),
     }
 }
 
@@ -279,6 +281,19 @@ fn v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "StatePatch.UpsertPane.browser",
+            Frame::StatePatch(StatePatch {
+                ops: vec![StateOp {
+                    op: Some(state_op::Op::UpsertPane(PaneState {
+                        id: s("w1"),
+                        browser: s("http://localhost:5173/"),
+                        ..Default::default()
+                    })),
+                }],
+                ..Default::default()
+            }),
+        ),
+        (
             "Request.Open",
             Frame::Request(Request {
                 req_id: 8,
@@ -404,6 +419,34 @@ fn v1() -> Vec<(&'static str, Frame)> {
                             note: String::new(),
                         }],
                     }],
+                })),
+            }),
+        ),
+        (
+            "Request.Browser",
+            Frame::Request(Request {
+                req_id: 11,
+                req: Some(request::Req::Browser(BrowserRequest {
+                    pane: s("p1"),
+                    snapshot_after: true,
+                    op: Some(browser_request::Op::Fill(BrowserFill {
+                        r#ref: s("e12"),
+                        text: s("hello"),
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Response.Browser",
+            Frame::Response(Response {
+                req_id: 11,
+                resp: Some(response::Resp::Browser(BrowserReply {
+                    text: s("ok"),
+                    snapshot: s("- textbox \"Name\" [ref=e12]"),
+                    url: s("http://localhost:5173/"),
+                    title: s("App"),
+                    picked: s("<button class=\"go\">Go</button>"),
+                    picked_image: s("/tmp/pick.png"),
                 })),
             }),
         ),

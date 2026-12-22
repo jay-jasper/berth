@@ -144,7 +144,26 @@ pub struct Annotation {
 
 ## 5. 预览块（CDP 方案）
 
-**首版不做**（[12](12-roadmap.md) 砍掉清单）。设计保留如下。
+**2026-12-22 做了**（P4 L，规格 `docs/superpowers/specs/2026-12-22-p4-orchestration-browser-acp-design.md`），与下面的设计的出入：
+
+- 只认 Chromium 系（Chrome、Edge、Chromium、Brave），按这个顺序找，`config.toml` 的 `[browser] path` 可以指定。走
+  `--remote-debugging-pipe`（POSIX 上 fd 3 读、fd 4 写，每条 JSON 以 NUL 结尾），专用 profile 在 `data_dir/browser-profile`。
+  Windows 要用 `--remote-debugging-io-pipes` 传句柄，还没做：在 Windows 上报「不支持」。
+- daemon 被强行结束时浏览器不一定跟着退；下次拉起前看 profile 的 `SingletonLock`（「主机名-pid」）：主机名是这台、
+  那个进程的命令行里有我们的 `--user-data-dir` 才结束它，否则只删掉留下的锁文件。
+  daemon 正常停下时关浏览器；pane 关了关它的标签页。
+- 每个 pane 一个标签页。快照是无障碍树（`Accessibility.getFullAXTree`），能操作的元素带 `ref=eN`，N 是元素的 backendNodeId；
+  点击是真的鼠标事件（滚到看得见、取盒模型中心），填写先清空再 `Input.insertText`。
+- `eval` 与往密码框里打字要批准：开一个 Feed 请求（窗口里是卡片，终端里 `berth feed answer`），答了才做。
+  - 看的是打字那一刻焦点在哪里（往下进 shadow root 与同源 iframe；进不去的跨源 iframe 也算要批准），`fill` 与打出字来的 `press` 都看。
+  - 卡片上给整段脚本，太长时写明总长度、给开头与结尾。
+  - 发请求的 pane 不能自己批准（`--pane` 指的是别的 pane 时也一样）。
+  - 卡片只在 pane 关了、CLI 断了、超时时收掉（算没批准）；点进 pane、attach 这些收 hook 卡片的时机不收它。
+- Design Mode：侧栏在 pane 下面写着它的标签页的地址，旁边一个「拾取」。点了进检查模式，用户在浏览器里点一个元素，
+  组装成批注（地址、HTML 片段（截到 4096 字）、布局与外观相关、不是默认值的样式、元素截图的路径）放进这个 pane 的 Compose 框，
+  用户补一句再发。source map 的源码位置没有做。
+
+原来的设计：
 
 约束：Berth 自己的界面不含 Web 栈（[ADR-0001](decisions/ADR-0001-no-web-stack.md)），所以预览**不嵌入浏览器引擎**，而是控制一个外部浏览器进程。
 

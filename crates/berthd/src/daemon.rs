@@ -517,6 +517,10 @@ pub(crate) struct Daemon {
     pub(crate) pending_sends: HashMap<String, PendingSend>,
     /// 编排的活（P4 K）。
     pub(crate) tasks: crate::tasks::Tasks,
+    /// 外部浏览器（P4 L）：按需拉起；在做的操作数；等用户批准的操作（Feed 请求的编号 → 操作）。
+    pub(crate) browser: std::sync::Arc<crate::browser::Browser>,
+    pub(crate) browser_ops: usize,
+    pub(crate) browser_waiting: HashMap<u64, crate::browser::Waiting>,
     /// agent 会话已经结束的 pane（S3b 审查 C1）。
     pub(crate) sessions_ended: std::collections::HashSet<String>,
     pub(crate) next_send_seq: u64,
@@ -722,6 +726,7 @@ impl Daemon {
         }
         // 正常停下：最后存一次，下一个 daemon 从这里接着。
         self.checkpoint_all(true);
+        self.browser.shutdown();
         let attached: Vec<u64> = self.panes.values().filter_map(|rt| rt.attach).collect();
         for conn in attached {
             self.send(
@@ -1437,6 +1442,7 @@ impl Daemon {
 
     fn remove(&mut self, id: &str) {
         self.panes.remove(id);
+        self.browser.close_tab(id);
         self.tasks_pane_gone(id);
         crate::checkpoint::remove(&self.paths.data_dir, id);
         if self.closed.remove(id).is_some()
@@ -1477,6 +1483,14 @@ impl Daemon {
         if from == target {
             return Some("不能在发出请求的 pane 里回答它".into());
         }
+        // 浏览器操作：发请求的那个 pane（`--pane` 指的是别的 pane 时）也不能自己批准。
+        if self
+            .browser_waiting
+            .get(&id)
+            .is_some_and(|w| w.from.as_deref() == Some(from.as_str()))
+        {
+            return Some("不能在发出请求的 pane 里批准它".into());
+        }
         if self.panes.get(&from).is_some_and(|rt| rt.agent.hooked(now)) {
             return Some("不能在正运行 agent 的 pane 里回答 Feed 请求".into());
         }
@@ -1498,12 +1512,54 @@ impl Daemon {
 
     /// 关掉挂起的请求：挂着的 hook 连接还在就回「无决定」，再收起卡片。
     fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
+        let mut browser = Vec::new();
         for p in &pendings {
-            if self.conns.contains_key(&p.conn) {
+            if p.parsed.event == crate::browser::FEED_EVENT {
+                browser.push(p.id);
+            } else if self.conns.contains_key(&p.conn) {
                 self.ack_with(p.conn, p.cmd_id, String::new(), String::new());
             }
         }
         self.feed_close_quiet(pendings, word);
+        // 浏览器操作等的批准：没人答、撤回了，就是没批准。
+        for id in browser {
+            self.browser_answered(id, false);
+        }
+    }
+
+    /// 浏览器操作要用户批准（P4 L）：开一个 Feed 请求（窗口里是卡片，终端里 `berth feed answer`），返回编号。
+    pub(crate) fn browser_feed(
+        &mut self,
+        conn: u64,
+        req_id: u64,
+        pane: &str,
+        summary: String,
+    ) -> u64 {
+        let parsed = crate::feed::Parsed {
+            event: crate::browser::FEED_EVENT.into(),
+            kind: FeedKind::Permission,
+            tool: "浏览器".into(),
+            tool_name: crate::browser::FEED_EVENT.into(),
+            summary,
+            questions: Vec::new(),
+            tool_input: serde_json::Value::Null,
+            suggestion: None,
+        };
+        let deadline = now_unix_ms() + u64::try_from(self.feed_timeout.as_millis()).unwrap_or(0);
+        let request = self
+            .feeds
+            .open(conn, req_id, pane, "berth", parsed, deadline);
+        self.feed_log(&request, "open");
+        let id = request.id;
+        let change = self.state.feed(vec![request], Vec::new());
+        self.commit(change);
+        let tx = self.tx.clone();
+        let after = self.feed_timeout;
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let _ = tx.send(ToDaemon::FeedExpire { id });
+        });
+        id
     }
 
     /// 收起卡片并记日志（不回复挂起的连接）。
@@ -1839,7 +1895,7 @@ impl Daemon {
             h.event.as_str(),
             "Stop" | "StopFailure" | "UserPromptSubmit" | "SessionEnd"
         ) {
-            let gone = self.feeds.take_pane(&id);
+            let gone = self.feeds.take_pane_hooks(&id);
             self.feed_close(gone, "withdrawn");
         }
         self.agent_signal(
@@ -2176,7 +2232,7 @@ impl Daemon {
                         .get(&id)
                         .is_some_and(|rt| rt.attach == Some(conn))
                 {
-                    let gone = self.feeds.take_pane(&id);
+                    let gone = self.feeds.take_pane_hooks(&id);
                     self.feed_close(gone, "withdrawn");
                 }
             }
@@ -2294,7 +2350,7 @@ impl Daemon {
                 self.focus.remove(&conn);
             } else {
                 // 用户转去看挂着卡片的 pane：交还给 agent 自己的界面（审查 I4）。
-                let gone = self.feeds.take_pane(&f.pane);
+                let gone = self.feeds.take_pane_hooks(&f.pane);
                 self.feed_close(gone, "withdrawn");
                 self.focus.insert(conn, f.pane);
             }
@@ -2310,6 +2366,17 @@ impl Daemon {
                 return Flow::Continue;
             }
             match self.feeds.take(a.id) {
+                Some(p) if p.parsed.event == crate::browser::FEED_EVENT => {
+                    let decision =
+                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                    let allowed =
+                        matches!(decision, FeedDecision::Allow | FeedDecision::AllowAlways);
+                    let pane = p.pane.clone();
+                    let id = p.id;
+                    self.feed_close_quiet(vec![p], if allowed { "allow" } else { "deny" });
+                    self.browser_answered(id, allowed);
+                    self.ack(conn, cmd_id, pane);
+                }
                 Some(p) => {
                     let decision =
                         FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
@@ -2792,6 +2859,7 @@ impl Daemon {
             ports: Vec::new(),
             asleep: false,
             tasks: String::new(),
+            browser: String::new(),
         };
         let respawn = keep.is_some();
         let mut rec = rec;
@@ -3421,6 +3489,10 @@ impl Daemon {
             }
             Some(request::Req::Prompt(p)) => self.on_prompt(req.req_id, &p),
             Some(request::Req::Task(t)) => self.on_task(conn, req.req_id, t),
+            Some(request::Req::Browser(b)) => match self.on_browser(conn, req.req_id, b) {
+                Some(resp) => resp,
+                None => return,
+            },
             Some(request::Req::Commands(c)) => return self.on_commands(conn, req.req_id, c),
             Some(request::Req::PutFile(f)) => {
                 if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {

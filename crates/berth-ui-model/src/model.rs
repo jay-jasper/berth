@@ -232,6 +232,8 @@ pub struct PaneView {
     pub ports: Vec<(u16, String, String)>,
     /// 交给它的、还没做完的活（daemon 写好的一句）。
     pub tasks: String,
+    /// 它的浏览器标签页现在的地址；空 = 没开过。
+    pub browser: String,
     created: u64,
 }
 
@@ -277,6 +279,7 @@ impl PaneView {
             replaces: p.replaces.clone(),
             asleep: p.asleep,
             tasks: p.tasks.clone(),
+            browser: p.browser.clone(),
             ports: p
                 .ports
                 .iter()

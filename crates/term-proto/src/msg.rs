@@ -471,6 +471,9 @@ pub struct PaneState {
     /// 交给它的、还没做完的活（P4 K），daemon 写好的一句：「2 件活 · 在做 task 5」。空 = 没有。
     #[prost(string, tag = "23")]
     pub tasks: String,
+    /// 它的浏览器标签页现在的地址（P4 L）；空 = 没开过。
+    #[prost(string, tag = "24")]
+    pub browser: String,
 }
 
 /// 一个正在监听的 TCP 端口（S6d）。
@@ -703,7 +706,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
     )]
     pub req: Option<request::Req>,
 }
@@ -749,6 +752,9 @@ pub mod request {
         /// 编排：派活、回执、列出（P4 K）。
         #[prost(message, tag = "22")]
         Task(super::TaskRequest),
+        /// 外部浏览器：打开、快照、点击、填写、截图、拾取元素（P4 L）。
+        #[prost(message, tag = "23")]
+        Browser(super::BrowserRequest),
     }
 }
 
@@ -758,7 +764,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -794,6 +800,8 @@ pub mod response {
         Blame(super::BlameReply),
         #[prost(message, tag = "23")]
         Task(super::TaskReply),
+        #[prost(message, tag = "24")]
+        Browser(super::BrowserReply),
     }
 }
 
@@ -955,6 +963,81 @@ pub struct DispatchInfo {
     /// 为什么是现在这个状态（失败的原因等）。
     #[prost(string, tag = "7")]
     pub note: String,
+}
+
+/// 外部浏览器（P4 L）：每个 pane 一个标签页。`pane` 空 = 请求方所在的 pane。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct BrowserRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    /// 做完之后附一份新的快照。
+    #[prost(bool, tag = "2")]
+    pub snapshot_after: bool,
+    #[prost(
+        oneof = "browser_request::Op",
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18"
+    )]
+    pub op: Option<browser_request::Op>,
+}
+
+pub mod browser_request {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Op {
+        /// 打开一个地址（http、https、file）。
+        #[prost(string, tag = "10")]
+        Open(String),
+        /// 无障碍树，每个能操作的元素带一个 ref。
+        #[prost(bool, tag = "11")]
+        Snapshot(bool),
+        /// 点 ref 指的元素。
+        #[prost(string, tag = "12")]
+        Click(String),
+        #[prost(message, tag = "13")]
+        Fill(super::BrowserFill),
+        /// 按一个键：Enter、Tab、Escape、ArrowDown……
+        #[prost(string, tag = "14")]
+        Press(String),
+        /// 在页面里跑一段 JavaScript（要用户批准）。
+        #[prost(string, tag = "15")]
+        Eval(String),
+        /// 页面的控制台输出（从上次取过之后的）。
+        #[prost(bool, tag = "16")]
+        Console(bool),
+        /// 截图，存到这个路径（空 = daemon 的数据目录里）。
+        #[prost(string, tag = "17")]
+        Screenshot(String),
+        /// Design Mode：等用户在浏览器里点一个元素。
+        #[prost(bool, tag = "18")]
+        Pick(bool),
+    }
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct BrowserFill {
+    #[prost(string, tag = "1")]
+    pub r#ref: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct BrowserReply {
+    /// 操作的结果（eval 的值、控制台的几行、截图的路径……）。
+    #[prost(string, tag = "1")]
+    pub text: String,
+    /// 快照（`Snapshot`，或 `snapshot_after`）。
+    #[prost(string, tag = "2")]
+    pub snapshot: String,
+    /// 现在的地址与标题。
+    #[prost(string, tag = "3")]
+    pub url: String,
+    #[prost(string, tag = "4")]
+    pub title: String,
+    /// `Pick`：拾取到的元素（批注正文）与它的截图（PNG 文件路径）。
+    #[prost(string, tag = "5")]
+    pub picked: String,
+    #[prost(string, tag = "6")]
+    pub picked_image: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]

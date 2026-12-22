@@ -308,6 +308,8 @@ pub struct SidebarRow {
     pub ports: Vec<(u16, String)>,
     /// 交给它的、还没做完的活（编排）；空 = 没有。
     pub tasks: String,
+    /// 它的浏览器标签页的地址；空 = 没开过。有的话给一个「拾取」（Design Mode）。
+    pub browser: String,
 }
 
 /// Feed 卡片上的一个按钮（S2b）。
@@ -399,6 +401,8 @@ pub enum SidebarAction {
     Rest(String),
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
+    /// Design Mode：在这个 pane 的浏览器标签页里拾取一个元素，交给它的 agent。
+    PickElement(String),
     /// 点了 pane 下面的端口（S6d）：用浏览器打开 `http://localhost:<端口>/`。
     OpenPort(u16),
     /// 点了 worktree 的 PR（S6d）：打开这个地址（按链接的规矩）。
@@ -2114,6 +2118,26 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
     list = list.child(line);
     if !row.tasks.is_empty() {
         list = list.child(text(format!("{pad}   {}", row.tasks)).text_color(rgb(0x5c7cfa)));
+    }
+    if !row.browser.is_empty() {
+        let id = row.id.clone();
+        let shown: String = row.browser.chars().take(40).collect();
+        list = list.child(
+            view()
+                .flex_row()
+                .child(text(format!("{pad}   网页 {shown} ")).text_color(rgb(0x868e96)))
+                .child(
+                    view()
+                        .child(text(" 拾取 ").text_color(rgb(0x1971c2)))
+                        .tooltip(text(
+                            "在浏览器里点一个元素，把它的 HTML、样式与截图交给这个 agent",
+                        ))
+                        .on_press(move |_: &()| {
+                            sidebar_action(handle, SidebarAction::PickElement(id.clone()))
+                        }),
+                )
+                .tooltip(text(row.browser.clone())),
+        );
     }
     if !row.ports.is_empty() {
         let mut ports = view().flex_row().child(text(format!("{pad}   ")));

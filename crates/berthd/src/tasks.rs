@@ -160,7 +160,7 @@ impl Daemon {
     }
 
     /// 请求方所在的 pane（按连接对端的进程找）；不在任何 pane 里：None。
-    fn caller_pane(&self, conn: u64) -> Option<String> {
+    pub(crate) fn caller_pane(&self, conn: u64) -> Option<String> {
         let pid = *self.peer_pids.get(&conn)?;
         let roots: HashMap<u32, String> = self
             .panes

@@ -318,6 +318,7 @@ S4a 计划 1–4 的自动化部分见各计划的台账与 CI。窗口这一侧
 95. 布局模板：摆好三栏（agent、dev server、shell）`berth layout save x`，到另一个 worktree 里 `berth layout open x`：开出一个新窗口、三栏的比例与程序都对，目录是新 worktree 的
 96. 重启后精确恢复：一个 pane 里跑出几 MB 的彩色输出（比 4 MiB 多），设好标题，`kill -9` 掉 berthd 再打开窗口：最早的几行还能翻到，颜色、折行、命令标记、书签与重启前一样，标题还在；daemon 不在时程序又输出的也接在后面
 97. 编排：在一个 Claude Code 里让它用 `berth task new/send` 把两件小活派给另外两个 pane 里的 Claude Code；侧栏在 worker 下面写「1 件活 · 在做 task N」；worker 做完交回执后，派活的那个 Claude Code 收到一行「task N 由 pane … 做完了」并接着干
+98. 浏览器：在 agent 的 pane 里 `berth browser open http://localhost:<端口>`，Chrome 开出一个新窗口（专用 profile）；`berth browser snapshot` 列出按钮与输入框；侧栏 pane 下面写着「网页 地址 拾取」，点「拾取」后在浏览器里点一个按钮，Compose 框里出现它的 HTML、样式与截图路径；`berth browser eval` 时窗口弹出批准卡片
 
 ## S4a 结项（2026-12-14）
 
@@ -353,5 +354,5 @@ S4a（term-core 的协议面）的六个计划都做完了：测试设施（语�
 - **内核给了事件、还没人用的**：OSC 7（目录）、OSC 52（剪贴板写入）、OSC 133（命令标记）、超链接的点击。都等 S5 的
   信任策略与界面。
 - **窗口里翻看滚动历史、选区与复制**：S5。现在只有 `berth pane capture --lines N`。
-- **窗口这一侧的新代码没有人手点过**（鼠标、松开键、新属性的绘制、光标形状、终端图片、翻看、选区、粘贴、链接、配置与命令标记）：验收清单第 21–97 项。
+- **窗口这一侧的新代码没有人手点过**（鼠标、松开键、新属性的绘制、光标形状、终端图片、翻看、选区、粘贴、链接、配置与命令标记）：验收清单第 21–98 项。
 

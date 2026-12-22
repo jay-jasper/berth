@@ -51,6 +51,8 @@ pub struct Config {
     pub app_icon: String,
     /// 窗口每天去 GitHub 查一次有没有新版本（默认关：Berth 自己不联网）。
     pub update_check: bool,
+    /// `berth browser` 用哪个浏览器（Chromium 系的可执行文件）；空 = 自己找。
+    pub browser_path: String,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
@@ -267,6 +269,7 @@ impl Default for Config {
             app_icon: String::new(),
             commands: Vec::new(),
             update_check: false,
+            browser_path: String::new(),
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
@@ -484,6 +487,13 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .into();
         }
         "update.check" => c.update_check = v.as_bool().ok_or(SWITCH)?,
+        "browser.path" => {
+            c.browser_path = v
+                .as_str()
+                .filter(|p| p.is_empty() || std::path::Path::new(p).is_absolute())
+                .ok_or("要写浏览器可执行文件的绝对路径")?
+                .into();
+        }
         "naming.summarize" => c.naming_summarize = v.as_bool().ok_or(SWITCH)?,
         "naming.command" => {
             c.naming_command = strings(v)
@@ -567,6 +577,8 @@ mod tests {
             sleep_after_hours = 8
             [update]
             check = true
+            [browser]
+            path = "/opt/chrome"
             [notify]
             command = ["/bin/push", "-x"]
             events = ["message"]
@@ -598,6 +610,7 @@ mod tests {
                 app_icon: "harbor".into(),
                 commands: Vec::new(),
                 update_check: true,
+                browser_path: "/opt/chrome".into(),
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],

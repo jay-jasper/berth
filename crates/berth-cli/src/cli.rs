@@ -101,6 +101,19 @@ pub enum Cmd {
         #[command(subcommand)]
         action: AgentCmd,
     },
+    /// 外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
+    Browser {
+        #[command(subcommand)]
+        action: BrowserCmd,
+        /// 哪个 pane 的标签页（缺省是运行它的 pane）
+        #[arg(long, global = true)]
+        pane: Option<String>,
+        /// 做完附一份新的快照
+        #[arg(long, global = true)]
+        snapshot: bool,
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// 编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
     Task {
         #[command(subcommand)]
@@ -311,6 +324,38 @@ pub enum InboxCmd {
     Read { pane: String },
     /// 标为未读（回退一轮）
     Unread { pane: String },
+}
+
+#[derive(Subcommand)]
+pub enum BrowserCmd {
+    /// 打开地址（http、https、file）
+    Open { url: String },
+    /// 无障碍树：每个能操作的元素带一个 ref（形如 e12），给 click / fill 用
+    Snapshot,
+    /// 点一个元素
+    Click {
+        #[arg(name = "REF")]
+        target: String,
+    },
+    /// 往输入框里填字（先清空）；密码框要用户批准
+    Fill {
+        #[arg(name = "REF")]
+        target: String,
+        text: String,
+    },
+    /// 按一个键：Enter、Tab、Escape、ArrowDown……或者一个字
+    Press { key: String },
+    /// 在页面里运行 JavaScript，打印结果（要用户批准）
+    Eval { js: String },
+    /// 页面的控制台输出（上次取过之后的）
+    Console,
+    /// 截图，打印 PNG 的路径
+    Screenshot {
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// 等你在浏览器里点一个元素，打印它的 HTML 与样式（Design Mode）
+    Pick,
 }
 
 #[derive(Subcommand)]

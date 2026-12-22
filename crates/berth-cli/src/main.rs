@@ -2,6 +2,7 @@
 
 mod agent;
 mod attach;
+mod browser;
 mod cli;
 mod commands;
 mod cp;

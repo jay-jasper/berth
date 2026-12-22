@@ -1054,6 +1054,51 @@ impl App {
         }
     }
 
+    /// Design Mode（P4 L）：在 pane 的浏览器标签页里等用户点一个元素；拾到了放进这个 pane 的 Compose 框，
+    /// 用户补一句要它做什么再发。
+    fn pick_element(self: &Rc<App>, w: WindowId, pane: String) {
+        use term_proto::msg::{BrowserRequest, browser_request::Op, request, response};
+        set_status("到浏览器里点一个元素（5 分钟内）");
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let req = request::Req::Browser(BrowserRequest {
+                pane: pane.clone(),
+                snapshot_after: false,
+                op: Some(Op::Pick(true)),
+            });
+            let result = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| {
+                    c.request(req, std::time::Duration::from_secs(330))
+                        .map_err(|e| match e {
+                            berth_client::client::ClientError::Rejected { message, .. } => message,
+                            other => other.to_string(),
+                        })
+                });
+            post_ui(Box::new(move || {
+                with_app(|a| match result {
+                    Ok(response::Resp::Browser(r)) if !r.picked.is_empty() => {
+                        let mut text = r.picked;
+                        if !r.picked_image.is_empty() {
+                            text.push_str(&format!("截图：{}\n", r.picked_image));
+                        }
+                        set_status("");
+                        let fill = berth_ui_model::compose::Input::Prefill {
+                            pane,
+                            text,
+                            note: "拾取到的网页元素：写一句要 agent 做什么再发".into(),
+                        };
+                        a.compose(w, fill);
+                    }
+                    Ok(response::Resp::Error(e)) => set_status(&e.message),
+                    Ok(_) => set_status("意外的响应"),
+                    Err(e) => set_status(&e),
+                });
+            }));
+        });
+    }
+
     /// 用默认 shell 新建（冒烟用）。
     fn new_pane(self: &Rc<App>, w: WindowId) {
         let argv = default_shell()
@@ -1449,6 +1494,7 @@ impl App {
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
             SidebarAction::Review(pane) => self.open_review(pane),
+            SidebarAction::PickElement(pane) => self.pick_element(w, pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
             SidebarAction::OpenPr(url) => self.open_link(w, url, false),
             SidebarAction::FixChecks(worktree) => self.apply(Event::FixChecks {
