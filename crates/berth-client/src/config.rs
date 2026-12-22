@@ -546,8 +546,14 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
+        // 绝对路径的写法各平台不同。
+        let chrome = if cfg!(windows) {
+            r"C:\\chrome.exe"
+        } else {
+            "/opt/chrome"
+        };
         let (c, w) = parse(
-            r##"
+            &r##"
             [font]
             family = ["A", "B"]
             size = 12
@@ -583,7 +589,8 @@ mod tests {
             command = ["/bin/push", "-x"]
             events = ["message"]
             delay_secs = 0
-            "##,
+            "##
+            .replace("/opt/chrome", chrome),
         );
         let c = c.unwrap();
         assert_eq!(w, Vec::<String>::new());
@@ -610,7 +617,7 @@ mod tests {
                 app_icon: "harbor".into(),
                 commands: Vec::new(),
                 update_check: true,
-                browser_path: "/opt/chrome".into(),
+                browser_path: chrome.replace("\\\\", "\\"),
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],
