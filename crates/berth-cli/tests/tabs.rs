@@ -1,5 +1,6 @@
 //! 工作区与标签（工作区与标签页规格）：`berth tab` / `berth workspace`，标签跨 daemon 重启，退出的 pane 留在标签里，
 //! 在 pane 里运行时只能动自己的工作区。
+#![cfg(unix)]
 
 mod common;
 
