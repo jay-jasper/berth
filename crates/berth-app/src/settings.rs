@@ -121,6 +121,11 @@ impl Settings {
             berth_theme::Os::current(),
         );
         self.theme = theme(&self.config(), &resolved.tokens.term);
+        // 窗口半透明：终端的底色带上透明度（清屏用它；格子自己的底色不变）。
+        let op = resolved.form.window_opacity;
+        if op < 1.0 {
+            self.theme.bg[3] = (op.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
         self.appearance = resolved;
         warnings
     }

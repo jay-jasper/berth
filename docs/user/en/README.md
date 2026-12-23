@@ -59,7 +59,9 @@ All of them can be changed on the Shortcuts page of Settings or under `[keys]`, 
 - An exited pane stays in its tab; closing it (`Cmd+Shift+W`, the sidebar's ×, `berth pane close`) removes it, and an empty tab closes.
 - A split opens its new pane in the current tab; "Collapse pane" moves that pane to a new tab. Clicking a pane in another tab in the
   sidebar switches to it.
-- "View changes" opens (or switches to) the changes tab in the pane's workspace instead of a separate window.
+- "View changes" opens (or switches to) the changes tab in the pane's workspace instead of a separate window; each file in it can be
+  opened as a file tab.
+- Right-click a tab: move left / right, rename, close, close others, copy path (file tabs).
 - Command line: `berth tab ls / new / open / select / close / rename`, `berth workspace ls`, `berth pane new --tab <tab>`.
   Run from inside a pane (with `BERTH_PANE_ID`), they can only touch tabs of that pane's own workspace.
 
@@ -70,11 +72,12 @@ All of them can be changed on the Shortcuts page of Settings or under `[keys]`, 
   C, Swift); it can open at a given line.
 - Files over 20 MB don't open; binary files (a NUL byte, or more than 1% undecodable) aren't shown; lines over 2000 characters are cut
   with a note; files over 2 MB aren't highlighted.
+- The field in its header: Return finds the next match (case-insensitive), `:120` jumps to line 120.
 - When the window gets focus again, a changed file is reloaded.
 
 ## Settings and the config file
 
-- **Settings**: `Cmd+,` (`Ctrl+Shift+,`) opens Settings, with pages along the top: General (language, fonts, font size, icon,
+- **Settings**: `Cmd+,` (`Ctrl+Shift+,`) opens the Settings window, with pages along the top: General (language, fonts, font size, icon,
   scrollback, clipboard, auto rest, the Chat agent and more), Appearance, Shortcuts (one row per action, written like `mod+shift+u`;
   conflicts are reported on the spot; "Restore Defaults" removes what you wrote) and Remotes (lists `[[remote]]`). Saving changes only the lines you changed; your own comments and other entries in `config.toml` stay as they are.
   An invalid value isn't written, and you are told why. Colors, quick commands and remotes are still written in the file
@@ -104,7 +107,8 @@ All of them can be changed on the Shortcuts page of Settings or under `[keys]`, 
   directory and can be edited by hand. `berth theme ls` lists them all.
 - **Form**: five presets (Flat, Floating, Paper, Sharp, Compact), each adjustable: title bar (system / unified / compact), panels
   (edge to edge / floating), shadow, density, corner radius, panel gap, terminal padding, dimming of unfocused splits, terminal line
-  height, interface font and size, sidebar width and side, cursor, what each sidebar row shows, motion. Title bar, panels and sidebar
+  height, interface font and size, sidebar width and side, cursor (style, blink), what each sidebar row shows, motion, window opacity
+  (macOS only). Title bar, panels and sidebar
   side take effect after restarting Berth; the rest at once. On Windows and Linux, "unified" and "compact" are marked
   experimental (not yet verified on real machines).
 - **In the config file**:

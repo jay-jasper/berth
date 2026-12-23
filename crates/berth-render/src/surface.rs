@@ -62,6 +62,14 @@ impl SurfaceSink {
                     .ok_or_else(|| FrameError::Gpu("surface unsupported by adapter".into()))?;
                 c.present_mode = wgpu::PresentMode::Fifo;
                 c.desired_maximum_frame_latency = 1;
+                // 预乘透明度的合成（窗口半透明时底色透出后面）；平台不支持就照默认（不透明）。
+                let caps = self.surface.get_capabilities(&self.gpu.adapter);
+                if caps
+                    .alpha_modes
+                    .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+                {
+                    c.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
+                }
                 c
             }
         };

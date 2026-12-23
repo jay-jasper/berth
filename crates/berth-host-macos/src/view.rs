@@ -93,7 +93,10 @@ define_class!(
 
         #[unsafe(method_id(makeBackingLayer))]
         fn make_backing_layer(&self) -> Retained<CALayer> {
-            Retained::into_super(CAMetalLayer::new())
+            let layer = CAMetalLayer::new();
+            // 窗口半透明时终端底色带透明度：层不能当成不透明的（不透明度 1 时画出来一样）。
+            layer.setOpaque(false);
+            Retained::into_super(layer)
         }
 
         #[unsafe(method(setFrameSize:))]

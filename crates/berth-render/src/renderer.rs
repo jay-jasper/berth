@@ -819,11 +819,13 @@ impl Renderer {
                 f64::from(c) / 255.0
             }
         };
+        // 表面是预乘透明度的（窗口半透明时底色带透明度）：颜色先乘上透明度。
+        let a = f64::from(bg[3]) / 255.0;
         let clear = wgpu::Color {
-            r: channel(bg[0]),
-            g: channel(bg[1]),
-            b: channel(bg[2]),
-            a: f64::from(bg[3]) / 255.0,
+            r: channel(bg[0]) * a,
+            g: channel(bg[1]) * a,
+            b: channel(bg[2]) * a,
+            a,
         };
         self.pipeline(target.format);
         let pipeline = &self.pipelines[&target.format];

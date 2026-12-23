@@ -12,9 +12,9 @@ pub enum Os {
 }
 
 impl Os {
-    /// 窗口能不能半透明。nsh 现在没有设窗口透明度的接口，三个平台都还不行（docs/06）。
+    /// 窗口能不能半透明：macOS（透明窗口 + 不透明度为假的 Metal 层）；别的平台在实机上验证过再开（docs/06）。
     pub fn supports_window_opacity(self) -> bool {
-        false
+        self == Os::MacOs
     }
 
     pub fn current() -> Os {
@@ -434,6 +434,17 @@ mod tests {
         assert!(!Os::Linux.supports_window_opacity());
         assert_eq!(r.form.window_opacity, 1.0);
         assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn opacity_supported_on_macos() {
+        assert!(Os::MacOs.supports_window_opacity());
+        let (r, w) = resolve(
+            &cfg(None, None, &[("window_opacity", 0.8.into())]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!((r.form.window_opacity, w.len()), (0.8, 0), "{w:?}");
     }
 
     #[test]

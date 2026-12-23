@@ -22,11 +22,21 @@ pub struct Appearance {
 impl Appearance {
     /// 从推导好的主题来。
     pub fn of(r: &berth_theme::Resolved) -> Appearance {
+        // 窗口半透明：窗口、面板、侧栏的底色乘上不透明度（弹层、按钮的不变，免得看不清）。
+        let op = r.form.window_opacity.clamp(0.0, 1.0);
         let ui = r
             .tokens
             .ui
             .iter()
-            .map(|(k, c)| (*k, (c.u32() << 8) | u32::from(c.a)))
+            .map(|(k, c)| {
+                let a = match *k {
+                    "bg.window" | "bg.panel" | "bg.sidebar" if op < 1.0 => {
+                        (f32::from(c.a) * op).round() as u32
+                    }
+                    _ => u32::from(c.a),
+                };
+                (*k, (c.u32() << 8) | a)
+            })
             .collect();
         Appearance {
             ui,
@@ -111,7 +121,10 @@ pub(super) fn material() -> bool {
 
 /// 终端背景色。
 pub(super) fn term_bg() -> Rgba {
-    nsh_core::color::rgb(look().term_bg)
+    // 窗口半透明时与终端画布一样带透明度，四周的留白不成一圈实色的框。
+    let a = look();
+    let alpha = (a.form.window_opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    rgba((a.term_bg << 8) | alpha)
 }
 
 /// 一个令牌的颜色写成类名里用的 `#rrggbb`。

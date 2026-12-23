@@ -136,6 +136,7 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
         "cursor_blink",
         if f.cursor_blink { "1" } else { "0" }.into(),
     );
+    put("window_opacity", format!("{}", f.window_opacity));
     put(
         "icon_follows_theme",
         if cfg.icon_follows_theme { "1" } else { "0" }.into(),
@@ -147,7 +148,7 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
 fn setting(key: &str, v: &str) -> Option<Setting> {
     match key {
         "radius" | "gap" | "terminal_padding" | "inactive_dim" | "line_height" | "ui_font_size"
-        | "sidebar_width" => v.parse::<f64>().ok().map(Setting::Float),
+        | "sidebar_width" | "window_opacity" => v.parse::<f64>().ok().map(Setting::Float),
         "title_bar" | "panels" | "shadow" | "density" | "cursor_style" | "sidebar_position"
         | "ui_font" => Some(Setting::Str(v.to_string())),
         "motion" | "cursor_blink" => Some(Setting::Bool(v == "1")),
@@ -340,7 +341,8 @@ impl Page {
         if let Some(v) = t("icon_follows_theme") {
             out.push(("appearance", "icon_follows_theme", Setting::Bool(v == "1")));
         }
-        const KEYS: [&str; 16] = [
+        const KEYS: [&str; 17] = [
+            "window_opacity",
             "cursor_blink",
             "title_bar",
             "panels",
@@ -512,6 +514,25 @@ pub fn form(
             values,
         ),
         toggle("cursor_blink", tr!("光标闪烁"), values),
+    ]);
+    // 窗口半透明只在支持的平台上列出来（别的平台写了也照 1.0 用）。
+    if os.supports_window_opacity() {
+        items.extend([
+            Item::Text(tr!("窗口不透明度").into()),
+            chips(
+                "window_opacity",
+                &[
+                    ("1", "100%"),
+                    ("0.95", "95%"),
+                    ("0.9", "90%"),
+                    ("0.85", "85%"),
+                    ("0.8", "80%"),
+                ],
+                values,
+            ),
+        ]);
+    }
+    items.extend([
         Item::Text(tr!("侧栏位置（重启 Berth 后生效）").into()),
         chips(
             "sidebar_position",
@@ -641,9 +662,12 @@ mod tests {
         let p = page(AppearanceConfig::default());
         let f = form(&p.values, vec![], 1, Os::Windows, None);
         let d = f.defaults();
-        for k in p.values.keys() {
+        // 窗口不透明度只在支持的平台（macOS）上列出来。
+        for k in p.values.keys().filter(|k| *k != "window_opacity") {
             assert!(d.contains_key(k), "{k}");
         }
         assert!(f.items.len() > 12);
+        let mac = form(&p.values, vec![], 1, Os::MacOs, None).defaults();
+        assert!(mac.contains_key("window_opacity"));
     }
 }

@@ -32,11 +32,11 @@ pub fn isolate() {
         // CI 的 Windows 运行机不允许脱离作业对象；冒烟的 daemon 本来就随冒烟结束。
         std::env::set_var("BERTH_ALLOW_NO_BREAKAWAY", "1");
     }
-    // 冒烟也走隐藏系统标题栏、浮起的造型：三个平台都要能开出窗口（界面改版 spec §5.3）。
+    // 冒烟也走隐藏系统标题栏、浮起的造型、窗口半透明（不支持的平台照 1.0）：三个平台都要能开出窗口（界面改版 spec §5.3、§5.9）。
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(
         dir.join("config.toml"),
-        "[appearance]\ntheme = \"晚霞\"\nform = \"floating\"\ntitle_bar = \"unified\"\n",
+        "[appearance]\ntheme = \"晚霞\"\nform = \"floating\"\ntitle_bar = \"unified\"\nwindow_opacity = 0.9\n",
     );
 }
 

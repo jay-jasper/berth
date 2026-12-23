@@ -279,8 +279,8 @@ delay_secs = 10         # 等这么久，期间看过了就不跑（0–3600）
 
 **系统材质**：nsh 的窗口属性有 `backdrop`（macOS 的毛玻璃材质、Windows 11 的 Mica / Acrylic）与 `transparent`。
 macOS 上平铺的造型用 `Backdrop::Sidebar`，侧栏底色七成不透明地透出材质，内容区照旧不透明（`appearance::material`）；
-别的平台还没在实机上看过，先不开。**窗口透明度**（`[appearance] window_opacity`）：要 `transparent = true`、终端画布的 Metal 层
-不透明改成透明、渲染的清屏色带透明度，这几处只能开窗口看效果，还没做；写了照 1.0 用并提示，外观页不列这一项
-（`berth_theme::Os::supports_window_opacity`）。**背景图模糊**：nsh 不会模糊图片，主题的 `blur` 由 app 先做一张模糊过的放在
+别的平台还没在实机上看过，先不开。**窗口透明度**（`[appearance] window_opacity`，macOS）：窗口 `transparent = true`，
+窗口、面板、侧栏的底色乘上不透明度；终端画布的 Metal 层设成不是不透明的、表面用预乘透明度合成，清屏色带透明度（格子自己的底色不变）。
+别的平台写了照 1.0 用并提示，外观页不列这一项（`berth_theme::Os::supports_window_opacity`）。**背景图模糊**：nsh 不会模糊图片，主题的 `blur` 由 app 先做一张模糊过的放在
 数据目录的 `cache/backdrop/`（`backdrop_blur.rs`），好了再换上。**动效**：等你的状态点呼吸、在干活的转圈用 nsh 的
 `animate_pulse` / `animate_spin`；`motion = false` 时不加，系统要求减少动态效果时 nsh 自己不动。
