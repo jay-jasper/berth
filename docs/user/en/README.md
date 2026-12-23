@@ -108,7 +108,7 @@ All of them can be changed on the Shortcuts page of Settings or under `[keys]`, 
 - **Form**: five presets (Flat, Floating, Paper, Sharp, Compact), each adjustable: title bar (system / unified / compact), panels
   (edge to edge / floating), shadow, density, corner radius, panel gap, terminal padding, dimming of unfocused splits, terminal line
   height, interface font and size, sidebar width and side, cursor (style, blink), what each sidebar row shows, motion, window opacity
-  (macOS only). Title bar, panels and sidebar
+  (macOS only, applies to new windows). Title bar, panels and sidebar
   side take effect after restarting Berth; the rest at once. On Windows and Linux, "unified" and "compact" are marked
   experimental (not yet verified on real machines).
 - **In the config file**:
