@@ -136,6 +136,8 @@ pub fn icon_button(i: Icon, tip: &str, on_press: impl Fn() + 'static) -> AnyElem
         .hover(|s| s.bg(tok("hover")))
         .child(icon(i, 14.0, "fg.secondary"))
         .tooltip(text(tip.to_string()))
+        // 读屏念的就是提示的字（图标本身没有字）。
+        .label(tip.to_string())
         .on_press(move |_: &()| on_press())
         .into_element()
 }

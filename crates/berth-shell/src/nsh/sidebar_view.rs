@@ -471,8 +471,10 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> 
     head = head
         .child(
             view()
+                // 没悬停时看不见也点不到（触摸屏上不会点中看不见的按钮）。
                 .opacity(0.0)
-                .group_hover(|s| s.opacity(1.0))
+                .pointer_events(nsh_core::PointerEvents::None)
+                .group_hover(|s| s.opacity(1.0).pointer_events(nsh_core::PointerEvents::Auto))
                 .child(icon_button(
                     Icon::Plus,
                     tr!("在这个 worktree 新建 pane"),
@@ -632,7 +634,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         .flex_row()
         .gap(px(1.0))
         .opacity(0.0)
-        .group_hover(|s| s.opacity(1.0));
+        .pointer_events(nsh_core::PointerEvents::None)
+        .group_hover(|s| s.opacity(1.0).pointer_events(nsh_core::PointerEvents::Auto));
     if !row.selected && !row.beside {
         let bid = id.clone();
         acts = acts.child(icon_button(
@@ -799,6 +802,10 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
             .px(px(8.0))
             .py(px(3.0))
             .rounded(px(6.0))
+            .label(match t.status.is_empty() {
+                true => t.title.clone(),
+                false => format!("{} · {}", t.title, t.status),
+            })
             .on_press(move |_: &()| {
                 sidebar_action(handle, SidebarAction::TabSelect(select.clone()))
             })
