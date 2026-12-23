@@ -12,6 +12,11 @@ pub enum Os {
 }
 
 impl Os {
+    /// 窗口能不能半透明。nsh 现在没有设窗口透明度的接口，三个平台都还不行（docs/06）。
+    pub fn supports_window_opacity(self) -> bool {
+        false
+    }
+
     pub fn current() -> Os {
         if cfg!(target_os = "macos") {
             Os::MacOs
@@ -251,6 +256,10 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
             });
         }
     }
+    if !os.supports_window_opacity() && form.window_opacity < 1.0 {
+        form.window_opacity = 1.0;
+        w.push("appearance.window_opacity: not supported on this platform yet; ignored".into());
+    }
     // 浮起时终端要离卡片的圆角足够远：画布是原生子视图，切不了圆角，不能伸到圆角外面。
     if form.panels == crate::form::Panels::Floating {
         form.terminal_padding = form.terminal_padding.max((0.3 * form.radius).ceil());
@@ -408,6 +417,18 @@ mod tests {
             Os::MacOs,
         );
         assert_eq!(r.form.terminal_padding, 0.0);
+    }
+
+    #[test]
+    fn opacity_is_ignored_where_unsupported() {
+        let (r, w) = resolve(
+            &cfg(None, None, &[("window_opacity", 0.8.into())]),
+            None,
+            Os::Linux,
+        );
+        assert!(!Os::Linux.supports_window_opacity());
+        assert_eq!(r.form.window_opacity, 1.0);
+        assert_eq!(w.len(), 1, "{w:?}");
     }
 
     #[test]

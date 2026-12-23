@@ -176,18 +176,21 @@ fn agent_badge(agent: &str, ring: Ring) -> AnyElement {
     };
     let mut wrap = view().w(px(22.0)).h(px(22.0)).flex_none().child(tile);
     if let Some((_, token)) = ring_look(ring) {
-        wrap = wrap.child(
-            view()
-                .absolute()
-                .right(px(0.0))
-                .bottom(px(0.0))
-                .w(px(9.0))
-                .h(px(9.0))
-                .rounded(px(5.0))
-                .bg(tok(token))
-                .border(px(2.0))
-                .border_color(tok("bg.sidebar")),
-        );
+        let mut dot = view()
+            .absolute()
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .w(px(9.0))
+            .h(px(9.0))
+            .rounded(px(5.0))
+            .bg(tok(token))
+            .border(px(2.0))
+            .border_color(tok("bg.sidebar"));
+        // 等你的点轻轻呼吸（外观关了动效、或系统要求减少动态效果时 nsh 不动）。
+        if ring == Ring::Attention && look().form.motion {
+            dot = dot.animate_pulse();
+        }
+        wrap = wrap.child(dot);
     }
     wrap.into_element()
 }
@@ -565,6 +568,15 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
                 .rounded(px(3.0))
                 .bg(tok("status.waiting")),
         );
+    }
+    if row.ring == Ring::Working {
+        let mut spin = view()
+            .flex_none()
+            .child(icon(Icon::Spinner, 12.0, "status.working"));
+        if a.form.motion {
+            spin = spin.animate_spin();
+        }
+        first = first.child(spin);
     }
     // 右侧：状态的字（出错的退出码、休眠）或悬停时的操作。
     if !matches!(row.ring, Ring::Plain)

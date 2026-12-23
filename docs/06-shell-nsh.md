@@ -276,3 +276,7 @@ delay_secs = 10         # 等这么久，期间看过了就不跑（0–3600）
 顶栏与侧栏顶上那条用 `window_drag` 拖动窗口。**已确认**：三平台冒烟（CI）用 `unified` 能开出窗口。**待验证**：Windows / Linux
 上拖动、双击放大、贴边分屏的手感（没有实机），所以这两个平台的默认仍是 `system`，另两种在设置里标「实验」。
 结构（浮起 / 铺满、侧栏在哪边、标题栏）在开窗口时定，改了要重开窗口；颜色、圆角、间距实时变。
+
+**窗口透明度**（`[appearance] window_opacity`）：nsh 现在没有设窗口透明的接口，三个平台都还不支持；写了照 1.0 用并提示，
+外观页不列这一项（`berth_theme::Os::supports_window_opacity`）。**动效**：等你的状态点呼吸、在干活的转圈用 nsh 的
+`animate_pulse` / `animate_spin`；`motion = false` 时不加，系统要求减少动态效果时 nsh 自己不动。
