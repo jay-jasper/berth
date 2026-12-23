@@ -4125,6 +4125,194 @@ fn insert(
     table.insert(chord, id)
 }
 
+/// 系统菜单栏（工作区与标签页规格 5.9）。菜单项就是快捷键的动作，显示的键从快捷键表取（`[keys]` 改了跟着变）。
+/// 键只在 macOS 的菜单上显示：别的平台菜单的加速键会和快捷键表各触发一次。
+fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::MenuSpec> {
+    use berth_shell::nsh::menus::{MenuEntry as E, MenuSpec, Role, keystroke};
+    let item = |label: &str, action: ShortcutId| E::Item {
+        label: label.to_string(),
+        action,
+        keystroke: mac
+            .then(|| table.chord_of(action).and_then(|c| keystroke(&c)))
+            .flatten(),
+    };
+    let menu = |title: &str, items: Vec<E>| MenuSpec {
+        title: title.to_string(),
+        items,
+    };
+    let mut app = vec![
+        E::Role(Role::About),
+        E::Separator,
+        item(tr!("设置…"), SETTINGS),
+    ];
+    if mac {
+        app.extend([
+            E::Separator,
+            E::Role(Role::Hide),
+            E::Role(Role::HideOthers),
+            E::Role(Role::ShowAll),
+        ]);
+    }
+    app.extend([E::Separator, E::Role(Role::Quit)]);
+    let mut view = vec![
+        item(tr!("上一个标签"), PREV_TAB),
+        item(tr!("下一个标签"), NEXT_TAB),
+        E::Separator,
+    ];
+    view.extend((0..9).map(|i| item(&tr!("第 {n} 个标签", n = i + 1), TAB_N[i])));
+    view.extend([
+        E::Separator,
+        item(tr!("放大字号"), ZOOMS[0].1),
+        item(tr!("缩小字号"), ZOOMS[2].1),
+        item(tr!("原始字号"), ZOOMS[3].1),
+        E::Separator,
+        item(tr!("放大这一栏"), MAXIMIZE),
+        E::Role(Role::FullScreen),
+    ]);
+    vec![
+        menu("Berth", app),
+        menu(
+            tr!("文件"),
+            vec![
+                item(tr!("新标签"), NEW_PANE),
+                item(tr!("新窗口"), NEW_WINDOW),
+                item(tr!("打开文件…"), OPEN_FILE),
+                E::Separator,
+                item(tr!("向右分屏"), SPLIT_RIGHT),
+                item(tr!("向下分屏"), SPLIT_DOWN),
+                item(tr!("收起这一栏"), COLLAPSE),
+                E::Separator,
+                item(tr!("关闭标签"), CLOSE_TAB),
+                item(tr!("关闭 pane"), CLOSE_PANE),
+                item(tr!("恢复刚关掉的"), UNDO_CLOSE),
+            ],
+        ),
+        menu(
+            tr!("编辑"),
+            vec![
+                item(tr!("复制"), COPY),
+                item(tr!("粘贴"), PASTE),
+                E::Separator,
+                item(tr!("查找"), FIND),
+                item(tr!("复制上一条命令的输出"), COPY_OUTPUT),
+                E::Separator,
+                item(tr!("命令…"), COMMANDS),
+                item(tr!("写一段长的再发给 agent"), COMPOSE),
+                item(tr!("改名"), RENAME),
+            ],
+        ),
+        menu(tr!("显示"), view),
+        menu(
+            tr!("窗口"),
+            vec![E::Role(Role::Minimize), E::Role(Role::Zoom)],
+        ),
+    ]
+}
+
+/// 快捷键与菜单项：动作 `id` 作用在窗口（栏）`w` 上。
+fn run_shortcut(a: &Rc<App>, id: ShortcutId, w: WindowId) {
+    a.touch(w);
+    if id == NEW_PANE {
+        a.new_tab(w);
+    } else if id == CLOSE_TAB {
+        let win = a.window(w);
+        let tab = a.tabs.borrow().current(win).map(|(_, t)| t.to_string());
+        match tab {
+            Some(tab) => a.close_tab(win, &tab),
+            None => a.close_selected(w),
+        }
+    } else if id == OPEN_FILE {
+        a.ask_open_file(w);
+    } else if id == NEXT_TAB || id == PREV_TAB {
+        a.step_tab(a.window(w), if id == NEXT_TAB { 1 } else { -1 });
+    } else if let Some(i) = TAB_N.iter().position(|t| *t == id) {
+        a.nth_tab(a.window(w), i);
+    } else if id == CLOSE_PANE {
+        a.close_selected(w);
+    } else if id == NEW_WINDOW {
+        a.new_window();
+    } else if id == PASTE {
+        a.paste(w, false);
+    } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
+        a.zoom(w, by);
+    } else if id == REMOTE {
+        let names = a
+            .settings
+            .borrow()
+            .remotes()
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        a.ask(w, Ask::Remote { names });
+    } else if id == SETTINGS {
+        let config = a.settings.borrow().config();
+        a.ask(w, Ask::Settings(Box::new(config), None));
+    } else if id == RENAME {
+        let model = a.model.borrow();
+        let picked = model.selected(w).and_then(|id| {
+            let p = model.panes().iter().find(|p| p.id == id)?;
+            Some((p.id.clone(), p.given.clone()))
+        });
+        drop(model);
+        if let Some((pane, current)) = picked {
+            a.ask(w, Ask::Rename { pane, current });
+        }
+    } else if id == SPLIT_RIGHT {
+        a.split(w, Axis::Horizontal, None);
+    } else if id == SPLIT_DOWN {
+        a.split(w, Axis::Vertical, None);
+    } else if id == BOOKMARK {
+        a.apply(Event::ToggleBookmark(w));
+    } else if id == COLLAPSE {
+        // 正在这个画布的按键回调里：下一轮再拆它。
+        post_ui(Box::new(move || with_app(|a| a.close_view(w))));
+    } else if let Some((_, _, side)) = SIDES.into_iter().find(|s| s.1 == id) {
+        let next = a.splits.borrow().neighbor(w, side);
+        if let Some(v) = next {
+            a.focus_view(v);
+        }
+    } else if id == COMMANDS {
+        let pane = a.model.borrow().selected(w).map(str::to_owned);
+        let id = a.palettes.get() + 1;
+        a.palettes.set(id);
+        let palette = Palette::new(id, pane.unwrap_or_default());
+        a.ask(w, Ask::Commands(Box::new(palette)));
+        a.command_request(w, None);
+    } else if id == MAXIMIZE {
+        let win = a.window(w);
+        let done = a.splits.borrow_mut().toggle_zoom(win);
+        if done {
+            a.rearranged(win);
+        }
+    } else if let Some((_, _, side)) = SWAPS.into_iter().find(|s| s.1 == id) {
+        let done = a.splits.borrow_mut().swap(w, side);
+        if done {
+            a.rearranged(a.window(w));
+        }
+    } else if id == HAND_OFF {
+        let key = CommandKey::HandOff;
+        a.apply(Event::Command { window: w, key });
+    } else if id == COMPOSE {
+        let pane = a.model.borrow().selected(w).map(str::to_owned);
+        if let Some(pane) = pane {
+            a.compose(w, berth_ui_model::compose::Input::Open(pane));
+        }
+    } else if id == UNDO_CLOSE {
+        a.apply(Event::UndoClose(w));
+    } else if id == FIND {
+        a.apply(Event::FindOpen(w));
+    } else if id == COPY {
+        a.apply(Event::Copy(w));
+    } else if id == COPY_OUTPUT {
+        let key = CommandKey::CopyOutput;
+        a.apply(Event::Command { window: w, key });
+    } else if let Some((_, _, key)) = JUMPS.into_iter().find(|j| j.1 == id) {
+        a.apply(Event::Command { window: w, key });
+    } else if let Some((_, _, by)) = SCROLLS.into_iter().find(|s| s.1 == id) {
+        a.apply(Event::Scroll { window: w, by });
+    }
+}
+
 /// 全部外壳快捷键，与没能登记上的（冲突、这个平台不许用、`[keys]` 写错的）。
 fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     let mut table = ShortcutTable::new(ShortcutStyle::current());
@@ -4389,112 +4577,17 @@ pub fn setup(shell: &NshShellHost) {
         set_status(&tr!("快捷键：{p}", p = p));
     }
     shell.register_shortcuts(&table);
+    berth_shell::nsh::menus::set_menus(menu_specs(&table, cfg!(target_os = "macos")));
     // 快捷键作用在最近获得焦点的窗口上。
     shell.set_shortcut_handler(Box::new(|id, s| {
-        with_app(|a| {
-            // 按下快捷键时有焦点的画布所在的窗口。
-            let w = u64::from(s.0);
-            a.touch(w);
-            if id == NEW_PANE {
-                a.new_tab(w);
-            } else if id == CLOSE_TAB {
-                let win = a.window(w);
-                let tab = a.tabs.borrow().current(win).map(|(_, t)| t.to_string());
-                match tab {
-                    Some(tab) => a.close_tab(win, &tab),
-                    None => a.close_selected(w),
-                }
-            } else if id == OPEN_FILE {
-                a.ask_open_file(w);
-            } else if id == NEXT_TAB || id == PREV_TAB {
-                a.step_tab(a.window(w), if id == NEXT_TAB { 1 } else { -1 });
-            } else if let Some(i) = TAB_N.iter().position(|t| *t == id) {
-                a.nth_tab(a.window(w), i);
-            } else if id == CLOSE_PANE {
-                a.close_selected(w);
-            } else if id == NEW_WINDOW {
-                a.new_window();
-            } else if id == PASTE {
-                a.paste(w, false);
-            } else if let Some((_, _, by)) = ZOOMS.into_iter().find(|z| z.1 == id) {
-                a.zoom(w, by);
-            } else if id == REMOTE {
-                let names = a
-                    .settings
-                    .borrow()
-                    .remotes()
-                    .into_iter()
-                    .map(|r| r.name)
-                    .collect();
-                a.ask(w, Ask::Remote { names });
-            } else if id == SETTINGS {
-                let config = a.settings.borrow().config();
-                a.ask(w, Ask::Settings(Box::new(config), None));
-            } else if id == RENAME {
-                let model = a.model.borrow();
-                let picked = model.selected(w).and_then(|id| {
-                    let p = model.panes().iter().find(|p| p.id == id)?;
-                    Some((p.id.clone(), p.given.clone()))
-                });
-                drop(model);
-                if let Some((pane, current)) = picked {
-                    a.ask(w, Ask::Rename { pane, current });
-                }
-            } else if id == SPLIT_RIGHT {
-                a.split(w, Axis::Horizontal, None);
-            } else if id == SPLIT_DOWN {
-                a.split(w, Axis::Vertical, None);
-            } else if id == BOOKMARK {
-                a.apply(Event::ToggleBookmark(w));
-            } else if id == COLLAPSE {
-                // 正在这个画布的按键回调里：下一轮再拆它。
-                post_ui(Box::new(move || with_app(|a| a.close_view(w))));
-            } else if let Some((_, _, side)) = SIDES.into_iter().find(|s| s.1 == id) {
-                let next = a.splits.borrow().neighbor(w, side);
-                if let Some(v) = next {
-                    a.focus_view(v);
-                }
-            } else if id == COMMANDS {
-                let pane = a.model.borrow().selected(w).map(str::to_owned);
-                let id = a.palettes.get() + 1;
-                a.palettes.set(id);
-                let palette = Palette::new(id, pane.unwrap_or_default());
-                a.ask(w, Ask::Commands(Box::new(palette)));
-                a.command_request(w, None);
-            } else if id == MAXIMIZE {
-                let win = a.window(w);
-                let done = a.splits.borrow_mut().toggle_zoom(win);
-                if done {
-                    a.rearranged(win);
-                }
-            } else if let Some((_, _, side)) = SWAPS.into_iter().find(|s| s.1 == id) {
-                let done = a.splits.borrow_mut().swap(w, side);
-                if done {
-                    a.rearranged(a.window(w));
-                }
-            } else if id == HAND_OFF {
-                let key = CommandKey::HandOff;
-                a.apply(Event::Command { window: w, key });
-            } else if id == COMPOSE {
-                let pane = a.model.borrow().selected(w).map(str::to_owned);
-                if let Some(pane) = pane {
-                    a.compose(w, berth_ui_model::compose::Input::Open(pane));
-                }
-            } else if id == UNDO_CLOSE {
-                a.apply(Event::UndoClose(w));
-            } else if id == FIND {
-                a.apply(Event::FindOpen(w));
-            } else if id == COPY {
-                a.apply(Event::Copy(w));
-            } else if id == COPY_OUTPUT {
-                let key = CommandKey::CopyOutput;
-                a.apply(Event::Command { window: w, key });
-            } else if let Some((_, _, key)) = JUMPS.into_iter().find(|j| j.1 == id) {
-                a.apply(Event::Command { window: w, key });
-            } else if let Some((_, _, by)) = SCROLLS.into_iter().find(|s| s.1 == id) {
-                a.apply(Event::Scroll { window: w, by });
-            }
-        });
+        // 按下快捷键时有焦点的画布所在的窗口。
+        with_app(|a| run_shortcut(a, id, u64::from(s.0)));
+    }));
+    // 菜单栏：同一个入口，作用在最近用过的窗口上。
+    berth_shell::nsh::menus::set_menu_handler(Box::new(|id| {
+        post_ui(Box::new(move || {
+            with_app(|a| run_shortcut(a, id, a.current.get()));
+        }));
     }));
     // 点了系统通知：回到那个 pane（S2b）。
     berth_shell::nsh::set_notice_handler(Box::new(|id| {
@@ -4723,5 +4816,55 @@ mod tests {
                 .contains("daemon stop")
         );
         assert_eq!(hint(None, "berth: not found"), "");
+    }
+
+    #[test]
+    fn every_menu_item_has_a_shortcut_action() {
+        use berth_shell::nsh::menus::MenuEntry;
+        let (table, _) = super::shortcuts(&[]);
+        let menus = super::menu_specs(&table, true);
+        let items: Vec<_> = menus
+            .iter()
+            .flat_map(|m| &m.items)
+            .filter_map(|e| match e {
+                MenuEntry::Item {
+                    action, keystroke, ..
+                } => Some((*action, keystroke.clone())),
+                _ => None,
+            })
+            .collect();
+        assert!(items.len() > 20);
+        // 每一项都有键（这个平台登记上了的动作）。
+        for (action, key) in &items {
+            assert!(
+                key.is_some() == table.chord_of(*action).is_some(),
+                "{action:?}"
+            );
+        }
+        // 别的平台的菜单不显示键。
+        let plain = super::menu_specs(&table, false);
+        assert!(plain.iter().flat_map(|m| &m.items).all(|e| !matches!(
+            e,
+            MenuEntry::Item {
+                keystroke: Some(_),
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn keystrokes_follow_keys_table() {
+        use berth_shell::nsh::menus::MenuEntry;
+        let (table, _) = super::shortcuts(&[("new_tab".into(), "mod+shift+u".into())]);
+        let menus = super::menu_specs(&table, true);
+        let new_tab = menus.iter().flat_map(|m| &m.items).find_map(|e| match e {
+            MenuEntry::Item {
+                action, keystroke, ..
+            } if *action == super::NEW_PANE => keystroke.clone(),
+            _ => None,
+        });
+        let want = berth_shell::nsh::menus::keystroke(&super::parse_chord("mod+shift+u").unwrap());
+        assert_eq!(new_tab, want);
+        assert!(new_tab.unwrap().ends_with("+u"));
     }
 }

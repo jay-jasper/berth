@@ -41,6 +41,7 @@ mod icon_paths;
 pub mod icons;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod menus;
 mod sidebar_view;
 #[cfg(target_os = "macos")]
 mod uiqueue;
@@ -1223,6 +1224,13 @@ pub fn BerthRoot() -> impl IntoElement {
     };
     let look = signal(appearance::current());
     appearance::install(look);
+    // 系统菜单栏：app 给的菜单变了就重新交给系统。
+    let menus_now = signal(menus::current());
+    nsh_core::element::effect(move || {
+        if let Some(m) = menus_now.get() {
+            menus::install(&m);
+        }
+    });
     sidebar_view::install_menu_owner();
     // 点了系统通知（S2b）：交给外壳的回调。
     if cfg!(target_os = "macos") {
@@ -1315,6 +1323,10 @@ pub fn BerthRoot() -> impl IntoElement {
             let a = appearance::current();
             if look.get() != a {
                 look.set(a);
+            }
+            let m = menus::current();
+            if menus_now.get() != m {
+                menus_now.set(m);
             }
         }
     });

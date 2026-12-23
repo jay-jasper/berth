@@ -196,6 +196,11 @@ impl ShortcutTable {
         self.style
     }
 
+    /// 这个动作登记的组合键（菜单上显示的）。
+    pub fn chord_of(&self, id: ShortcutId) -> Option<Chord> {
+        self.entries.iter().find(|(_, i)| *i == id).map(|(c, _)| *c)
+    }
+
     pub fn insert(&mut self, chord: Chord, id: ShortcutId) -> Result<(), ShortcutError> {
         let m = chord.mods;
         let styled = match self.style {
