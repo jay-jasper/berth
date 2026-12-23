@@ -2005,6 +2005,8 @@ fn window_body(
         .flex_1()
         .flex_col()
         .min_w(px(0.0))
+        // 窗口里画的菜单栏：Linux 上系统不显示应用菜单，总是画；Windows 隐藏了标题栏时画（spec §5.9）。
+        .child(dynamic(menu_bar_row))
         .child(dynamic(move || {
             sidebar_view::pane_header(handle, state.get().headers.get(&handle).cloned())
         }))
@@ -2270,6 +2272,43 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
                 review_view(handle, s),
             ]
         })
+        .into_element()
+}
+
+/// 窗口里画的菜单栏（nsh-base 的 MenuBar，读 `set_application_menu` 设的那份）。macOS 上它自己什么也不画。
+fn menu_bar_row() -> AnyElement {
+    let hidden_title =
+        *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
+    let draw = cfg!(target_os = "linux") || (cfg!(windows) && hidden_title);
+    if !draw {
+        return view().into_element();
+    }
+    let (fg, hover, popup, stroke, muted) = (
+        appearance::hex("fg.primary"),
+        appearance::hex("hover"),
+        appearance::hex("bg.overlay"),
+        appearance::hex("stroke.subtle"),
+        appearance::hex("fg.tertiary"),
+    );
+    view()
+        .flex_none()
+        .px(px(4.0))
+        .border_b(px(1.0))
+        .border_color(tok("stroke.subtle"))
+        .child(
+            nsh_base::menu_bar()
+                .title_class(format!(
+                    "px-2 py-1 rounded text-[{fg}] hover:bg-[{hover}] aria-expanded:bg-[{hover}]"
+                ))
+                .popup_class(format!(
+                    "py-1 rounded-md bg-[{popup}] border border-[{stroke}] shadow-lg min-w-[180px]"
+                ))
+                .item_class(format!(
+                    "flex flex-row justify-between gap-6 px-3 py-1 text-[{fg}] hover:bg-[{hover}] focus:bg-[{hover}] disabled:opacity-40"
+                ))
+                .shortcut_class(format!("text-[{muted}]"))
+                .separator_class(format!("my-1 h-px bg-[{stroke}]")),
+        )
         .into_element()
 }
 
