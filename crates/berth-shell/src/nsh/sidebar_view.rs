@@ -16,6 +16,9 @@ pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
         | 0x20000..=0x3fffd => 2,
         _ => 1,
     };
+    if max_cols == 0 {
+        return String::new();
+    }
     if s.chars().map(width).sum::<usize>() <= max_cols {
         return s.to_string();
     }
@@ -32,19 +35,13 @@ pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
     out
 }
 
-/// pane 行的第二行：按 `sidebar_rows`（branch、port、dir、latest）的顺序拼出有内容的几项。
+/// pane 行的第二行：按 `sidebar_rows` 的顺序拼出 latest（最新一句）、dir（目录）里有内容的几项。
+/// port 另画成能点的胶囊；branch 在 worktree 那一行。
 pub fn detail_line(row: &SidebarRow, rows: &[String]) -> String {
     let parts: Vec<String> = rows
         .iter()
         .filter_map(|r| match r.as_str() {
             "latest" if !row.msg.is_empty() => Some(row.msg.clone()),
-            "port" if !row.ports.is_empty() => Some(
-                row.ports
-                    .iter()
-                    .map(|(p, _)| format!(":{p}"))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
             "dir" if !row.hint.is_empty() => Some(
                 row.hint
                     .trim_end_matches(['/', '\\'])
@@ -68,10 +65,28 @@ use super::appearance::{look, tok};
 use super::icons::{Icon, icon, icon_button};
 use super::{List, Ring, Sidebar, SidebarAction, SidebarEntry, WorktreeLine, sidebar_action};
 
+thread_local! {
+    /// 根视图的 owner：菜单的处理函数挂在它下面。挂在侧栏的 dynamic 下面的话，菜单开着时侧栏一刷新
+    /// （agent 一有输出就会）处理函数就没了，选了也没反应。
+    static MENU_OWNER: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
+}
+
+/// engine 线程上、根视图里调用一次。
+pub(super) fn install_menu_owner() {
+    MENU_OWNER.with(|o| *o.borrow_mut() = Some(Owner::current()));
+}
+
 /// 弹出菜单。菜单在调用时就弹出来了，返回的 future 只报告它什么时候关，不用等。
 #[allow(clippy::let_underscore_future)]
 fn show_menu(items: Vec<MenuItem>) {
-    let _ = popup_menu(items);
+    MENU_OWNER.with(|o| match o.borrow().as_ref() {
+        Some(owner) => {
+            let _ = owner.run(|| popup_menu(items));
+        }
+        None => {
+            let _ = popup_menu(items);
+        }
+    });
 }
 
 /// 侧栏一行能放下的字（按 13 pt 字估算，两格一个汉字）。
@@ -653,7 +668,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
     list = list.child(
         line.on_press(move |_: &()| sidebar_action(handle, SidebarAction::Select(sid.clone()))),
     );
-    if !row.ports.is_empty() && !a.form.sidebar_rows.iter().any(|r| r == "port") {
+    if !row.ports.is_empty() && a.form.sidebar_rows.iter().any(|r| r == "port") {
         let mut ports = view()
             .flex_row()
             .gap(px(4.0))
@@ -774,6 +789,7 @@ mod tests {
     fn truncates_by_display_width() {
         assert_eq!(truncate_for_width("很长的中文名字abc", 8), "很长的…");
         assert_eq!(truncate_for_width("short", 8), "short");
+        assert_eq!(truncate_for_width("abc", 0), "");
         assert_eq!(truncate_for_width("abcdefghij", 8), "abcdefg…");
     }
 
@@ -796,10 +812,11 @@ mod tests {
             browser: String::new(),
             agent: String::new(),
         };
-        assert_eq!(detail_line(&row, &["port".into()]), ":3000 :5173");
+        // 端口不在这一行：另画成能点的胶囊。
+        assert_eq!(detail_line(&row, &["port".into()]), "");
         assert_eq!(
             detail_line(&row, &["latest".into(), "port".into()]),
-            "改好了 · :3000 :5173"
+            "改好了"
         );
         assert_eq!(detail_line(&row, &["dir".into()]), "app");
         assert_eq!(detail_line(&row, &[]), "");

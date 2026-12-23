@@ -105,3 +105,127 @@ impl Layout {
         }
     }
 }
+
+/// 一块画布四个角里哪几个贴着内容卡片的角（浮起造型时渲染器把这几个角画圆）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CornerMask {
+    pub tl: bool,
+    pub tr: bool,
+    pub bl: bool,
+    pub br: bool,
+}
+
+/// 每块画布的角：从整棵树的四个角往下分。
+pub fn corner_masks(tree: &LayoutTree) -> Vec<(SlotId, CornerMask)> {
+    fn walk(node: &LayoutTree, m: CornerMask, out: &mut Vec<(SlotId, CornerMask)>) {
+        match node {
+            LayoutTree::Leaf(slot) => out.push((*slot, m)),
+            LayoutTree::Split { axis, children, .. } => {
+                let last = children.len().saturating_sub(1);
+                for (i, c) in children.iter().enumerate() {
+                    let (first, end) = (i == 0, i == last);
+                    let sub = match axis {
+                        // 左右排：第一个拿左边两个角，最后一个拿右边两个角。
+                        Axis::Horizontal => CornerMask {
+                            tl: m.tl && first,
+                            bl: m.bl && first,
+                            tr: m.tr && end,
+                            br: m.br && end,
+                        },
+                        Axis::Vertical => CornerMask {
+                            tl: m.tl && first,
+                            tr: m.tr && first,
+                            bl: m.bl && end,
+                            br: m.br && end,
+                        },
+                    };
+                    walk(c, sub, out);
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let all = CornerMask {
+        tl: true,
+        tr: true,
+        bl: true,
+        br: true,
+    };
+    walk(tree, all, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod corner_tests {
+    use super::*;
+
+    #[test]
+    fn corner_mask_for_leaf() {
+        let all = CornerMask {
+            tl: true,
+            tr: true,
+            bl: true,
+            br: true,
+        };
+        assert_eq!(
+            corner_masks(&LayoutTree::Leaf(SlotId(1))),
+            vec![(SlotId(1), all)]
+        );
+        let two = Layout::two_panes(SlotId(1), SlotId(2)).tree;
+        assert_eq!(
+            corner_masks(&two),
+            vec![
+                (
+                    SlotId(1),
+                    CornerMask {
+                        tl: true,
+                        bl: true,
+                        ..Default::default()
+                    }
+                ),
+                (
+                    SlotId(2),
+                    CornerMask {
+                        tr: true,
+                        br: true,
+                        ..Default::default()
+                    }
+                ),
+            ]
+        );
+        // 右边一栏再上下分：右上那块只有右上角，右下那块只有右下角。
+        let nested = LayoutTree::Split {
+            axis: Axis::Horizontal,
+            children: vec![
+                LayoutTree::Leaf(SlotId(1)),
+                LayoutTree::Split {
+                    axis: Axis::Vertical,
+                    children: vec![LayoutTree::Leaf(SlotId(2)), LayoutTree::Leaf(SlotId(3))],
+                    sizes_pt: vec![None, None],
+                },
+            ],
+            sizes_pt: vec![None, None],
+        };
+        let m = corner_masks(&nested);
+        assert_eq!(
+            m[1],
+            (
+                SlotId(2),
+                CornerMask {
+                    tr: true,
+                    ..Default::default()
+                }
+            )
+        );
+        assert_eq!(
+            m[2],
+            (
+                SlotId(3),
+                CornerMask {
+                    br: true,
+                    ..Default::default()
+                }
+            )
+        );
+    }
+}

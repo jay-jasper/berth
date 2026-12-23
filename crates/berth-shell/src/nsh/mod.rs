@@ -105,6 +105,7 @@ fn window_closed(handle: u32) {
         | forget_review(handle);
     LAYOUTS.lock().expect("layout lock").remove(&handle);
     SIDEBAR.lock().expect("sidebar lock").remove(&handle);
+    HEADERS.lock().expect("header lock").remove(&handle);
     forget_form(handle);
     if removed {
         let h = WINDOW_CLOSED_HANDLER
@@ -907,6 +908,7 @@ impl ShellHost for NshShellHost {
         EXTRA_WINDOWS.lock().expect("windows lock").remove(&w.0);
         LAYOUTS.lock().expect("layout lock").remove(&w.0);
         SIDEBAR.lock().expect("sidebar lock").remove(&w.0);
+        HEADERS.lock().expect("header lock").remove(&w.0);
         wake_engine();
     }
 
@@ -1068,6 +1070,7 @@ pub fn BerthRoot() -> impl IntoElement {
     let raises = signal(review_raises());
     let look = signal(appearance::current());
     appearance::install(look);
+    sidebar_view::install_menu_owner();
     // 点了系统通知（S2b）：交给外壳的回调。
     if cfg!(target_os = "macos") {
         let _presses = spawn(async move {
