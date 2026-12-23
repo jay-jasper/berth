@@ -55,7 +55,11 @@ fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if bytes.starts_with(&[0xff, 0xd8]) {
         use zune_jpeg::zune_core::{colorspace::ColorSpace, options::DecoderOptions};
-        let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        // 再大的照片也只缩到 2048：长宽各不超过 12000（约 550 MB 的像素），免得一张图吃光内存。
+        let opts = DecoderOptions::default()
+            .jpeg_set_out_colorspace(ColorSpace::RGBA)
+            .set_max_width(12_000)
+            .set_max_height(12_000);
         let mut d = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(bytes), opts);
         let px = d
             .decode()
@@ -63,7 +67,11 @@ fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
         let info = d.info().ok_or("jpeg: no size")?;
         return Ok((u32::from(info.width), u32::from(info.height), px));
     }
-    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    // png 默认只许分配 64 MB：6K 的壁纸就超了。放到 512 MB（解完马上缩小）。
+    let mut dec = png::Decoder::new_with_limits(
+        std::io::Cursor::new(bytes),
+        png::Limits { bytes: 512 << 20 },
+    );
     dec.set_transformations(
         png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
     );

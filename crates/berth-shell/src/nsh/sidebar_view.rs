@@ -25,11 +25,22 @@ pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
             0x0300..=0x036f | 0x1ab0..=0x1aff | 0x20d0..=0x20ff | 0xfe00..=0xfe0f
             | 0x1f3fb..=0x1f3ff | 0xe0020..=0xe007f | 0x200d)
     };
+    // 区域指示符两个一对是一面国旗（两格）；带 FE0F 的按 emoji 画（两格）。
+    let regional = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
     let mut clusters: Vec<(usize, usize)> = Vec::new(); // (起点字节, 宽)
-    let mut joined = false;
+    let (mut joined, mut flag_half) = (false, false);
     for (i, c) in s.char_indices() {
-        if clusters.is_empty() || !(attaches(c) || joined) {
-            clusters.push((i, width(c)));
+        let pairs = regional(c) && flag_half;
+        if clusters.is_empty() || !(attaches(c) || joined || pairs) {
+            clusters.push((i, if regional(c) { 2 } else { width(c) }));
+            flag_half = regional(c);
+        } else {
+            flag_half = false;
+            if c == '\u{fe0f}'
+                && let Some(last) = clusters.last_mut()
+            {
+                last.1 = 2;
+            }
         }
         joined = c == '\u{200d}';
     }
@@ -1037,5 +1048,22 @@ mod tests {
         // 地址里的用户名、令牌不显示（共享屏幕时会被看到）。
         assert_eq!(browser_line("https://bob:tok3n@host.dev/x"), "host.dev/x");
         assert_eq!(browser_line("https://host.dev/a@b"), "host.dev/a@b");
+    }
+
+    #[test]
+    fn emoji_presentation_and_flags_count_two() {
+        // ❤️（带 FE0F）、国旗（两个区域指示符）各占两格，国旗不拆开。
+        let heart = "\u{2764}\u{fe0f}";
+        assert_eq!(
+            truncate_for_width(&format!("{heart}{heart}"), 4),
+            format!("{heart}{heart}")
+        );
+        assert_eq!(
+            truncate_for_width(&format!("{heart}{heart}{heart}"), 4),
+            format!("{heart}…")
+        );
+        let flag = "\u{1f1e8}\u{1f1f3}";
+        let t = truncate_for_width(&format!("{flag}{flag}{flag}"), 5);
+        assert_eq!(t, format!("{flag}{flag}…"));
     }
 }

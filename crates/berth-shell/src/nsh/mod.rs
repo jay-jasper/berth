@@ -143,6 +143,9 @@ static PREFS_WINDOW: Mutex<Option<(u32, String)>> = Mutex::new(None);
 /// 设置窗口现在有没有焦点（菜单的「关闭」在它上面时关它，不去关终端的标签）。
 static PREFS_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// 设置窗口要提到前面的次数（变了就聚焦）。
+static PREFS_RAISE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// 任意线程：设置窗口有焦点吗。
 pub fn prefs_focused() -> bool {
     PREFS_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)
@@ -152,6 +155,9 @@ pub fn prefs_focused() -> bool {
 pub fn open_prefs_window(title: String) -> WindowHandle {
     let mut p = PREFS_WINDOW.lock().expect("prefs lock");
     if let Some((h, _)) = p.as_ref() {
+        // 已经开着：提到前面。
+        PREFS_RAISE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        wake_engine();
         return WindowHandle(*h);
     }
     let n = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -171,7 +177,12 @@ pub fn close_prefs_window() {
     }
 }
 
-fn prefs_window(handle: u32, title: String, forms: Signal<Forms>) -> AnyElement {
+fn prefs_window(
+    handle: u32,
+    title: String,
+    forms: Signal<Forms>,
+    raise: Signal<u64>,
+) -> AnyElement {
     window()
         .id(format!("p{handle}"))
         .title(title)
@@ -185,7 +196,16 @@ fn prefs_window(handle: u32, title: String, forms: Signal<Forms>) -> AnyElement 
             me.focus();
             PREFS_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
             me.on_focus_change(|f| PREFS_FOCUSED.store(f, std::sync::atomic::Ordering::Relaxed));
+            let seen = Rc::new(Cell::new(raise.get()));
             vec![
+                dynamic(move || {
+                    let n = raise.get();
+                    if n != seen.get() {
+                        seen.set(n);
+                        nsh_core::element::desktop::current_window().focus();
+                    }
+                    view().into_element()
+                }),
                 view()
                     .flex_1()
                     .bg(|| AdaptiveColor::from(tok("bg.panel")))
@@ -925,9 +945,17 @@ fn form_pick(handle: u32, key: &str, value: String) {
 
 /// 任意线程：系统的选文件框（从 `dir` 开始），选了就交给 app 开成文件标签。
 pub fn pick_file(w: WindowHandle, dir: Option<std::path::PathBuf>) {
+    // 这个窗口已经弹着一个（或排着）：不再排一个（连按 Cmd+O 不会一个接一个地弹）。
+    if !PICKING.lock().expect("pick lock").insert(w.0) {
+        return;
+    }
     PICKS.lock().expect("pick lock").push((w.0, dir));
     wake_engine();
 }
+
+/// 弹着（或排着）选文件框的窗口。
+static PICKING: Mutex<std::collections::BTreeSet<u32>> =
+    Mutex::new(std::collections::BTreeSet::new());
 
 /// 任意线程：系统的确认框（macOS 是窗口的 sheet）。选了交回 `SidebarAction::Confirmed`。
 /// `token`：交回时带着，app 拿它认是哪一次问的（过期的答复不算数）。
@@ -983,7 +1011,9 @@ fn start_picks() {
                 if let Some(d) = dir {
                     dialog = dialog.directory(d);
                 }
-                if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await
+                let picked = nsh_core::element::pick_paths(dialog).await;
+                PICKING.lock().expect("pick lock").remove(&handle);
+                if let Ok(Some(paths)) = picked
                     && let Some(p) = paths.into_iter().next()
                 {
                     sidebar_action(handle, SidebarAction::OpenFile(p.display().to_string()));
@@ -1377,6 +1407,7 @@ pub fn BerthRoot() -> impl IntoElement {
     let forms = signal(current_forms());
     let reviews = signal(review_list());
     let prefs = signal(PREFS_WINDOW.lock().expect("prefs lock").clone());
+    let prefs_raise = signal(PREFS_RAISE.load(std::sync::atomic::Ordering::Relaxed));
     let (h0, f0, b0) = review_parts();
     let headers = signal(h0);
     let file_lists = signal(f0);
@@ -1470,6 +1501,10 @@ pub fn BerthRoot() -> impl IntoElement {
             if prefs.get() != p {
                 prefs.set(p);
             }
+            let r = PREFS_RAISE.load(std::sync::atomic::Ordering::Relaxed);
+            if prefs_raise.get() != r {
+                prefs_raise.set(r);
+            }
             let (h, f, b) = review_parts();
             if headers.get() != h {
                 headers.set(h);
@@ -1522,7 +1557,7 @@ pub fn BerthRoot() -> impl IntoElement {
                 dynamic(move || popup_for(&popups.get(), 0)),
                 dynamic(move || form_for(&forms.get(), 0)),
                 dynamic(move || match prefs.get() {
-                    Some((h, title)) => prefs_window(h, title, forms),
+                    Some((h, title)) => prefs_window(h, title, forms, prefs_raise),
                     None => view().into_element(),
                 }),
                 each(

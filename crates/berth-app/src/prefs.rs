@@ -81,18 +81,27 @@ pub fn key_edits(
             continue;
         };
         let value = value.trim();
+        // new_tab 以前叫 new_pane：两个名字都算它，改了、清了旧名字一起拿掉。
+        let names: &[&'static str] = match action {
+            "new_tab" => &["new_tab", "new_pane"],
+            _ => std::slice::from_ref(&action),
+        };
         let old = now
             .iter()
             .rev()
-            .find(|(k, _)| k == action)
+            .find(|(k, _)| names.contains(&k.as_str()))
             .map(|(_, v)| v.as_str());
         if old.unwrap_or("") == value {
             continue;
         }
-        next.retain(|(k, _)| k != action);
-        if value.is_empty() {
-            edits.push(("keys", action, Setting::Remove));
-        } else {
+        next.retain(|(k, _)| !names.contains(&k.as_str()));
+        for n in names.iter().filter(|n| now.iter().any(|(k, _)| k == *n)) {
+            if !value.is_empty() && *n == action {
+                continue;
+            }
+            edits.push(("keys", *n, Setting::Remove));
+        }
+        if !value.is_empty() {
             next.push((action.to_string(), value.to_string()));
             edits.push(("keys", action, Setting::Str(value.to_string())));
         }
@@ -207,5 +216,13 @@ mod tests {
                 ("keys", "new_pane", Setting::Remove)
             ]
         );
+    }
+
+    #[test]
+    fn clearing_new_tab_also_drops_the_old_new_pane_key() {
+        let now = vec![("new_pane".to_string(), "mod+u".to_string())];
+        let s = submit(&[("k:new_tab", "")]);
+        let edits = key_edits(&now, &s, |_| Vec::new()).unwrap();
+        assert_eq!(edits, vec![("keys", "new_pane", Setting::Remove)]);
     }
 }

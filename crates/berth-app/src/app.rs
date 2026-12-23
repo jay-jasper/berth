@@ -297,9 +297,9 @@ pub struct App {
     /// 每个窗口：最后一次与 daemon 对上的标签分屏、自己改了正要交（或刚交）的。
     tab_kept: RefCell<HashMap<WindowId, crate::tabs::Kept>>,
     /// 等着改动标签出现的窗口与 pane（出现后切过去）。
-    pending_review: RefCell<HashMap<WindowId, String>>,
+    pending_review: RefCell<HashMap<WindowId, (String, Instant)>>,
     /// 等着文件标签出现的窗口与路径（出现后切过去）。
-    pending_file: RefCell<HashMap<WindowId, String>>,
+    pending_file: RefCell<HashMap<WindowId, (String, Instant)>>,
     /// 窗口显示着的文件：标签、路径、行、读的时候的修改时间（得到焦点时变了就重读）。
     file_shown: RefCell<HashMap<WindowId, FileShown>>,
     /// 要新开标签的窗口：它新建的 pane 出现后切到那个 pane 的标签（分了屏也是）。
@@ -1238,14 +1238,10 @@ impl App {
         });
     }
 
-    /// 这一栏的光标要不要闪：外观里开了，或者程序（DECSCUSR）要了。
+    /// 这一栏的光标要不要闪：看外观里的「光标闪烁」。关了就不闪（程序要闪也不闪：用户说了算，也照顾不想要动效的人）；
+    /// 被改动 / 文件标签盖住的不闪（看不见，白白重画）。
     fn wants_blink(&self, w: WindowId) -> bool {
-        self.settings.borrow().appearance.form.cursor_blink
-            || self
-                .model
-                .borrow()
-                .mirror(w)
-                .is_some_and(|m| m.cursor_style().1)
+        self.settings.borrow().appearance.form.cursor_blink && !self.covered(w)
     }
 
     /// 闪烁的定时器：530 ms 换一次明暗，只重画有焦点的那一栏；没有要闪的就停下（不常驻）。
@@ -1588,8 +1584,25 @@ impl App {
                 },
             ),
             // 点了本机的一个文件：开成文件标签（目录照旧问要不要在文件管理器里显示）。
-            Verdict::Reveal(path) if clicked && !alt && std::path::Path::new(&path).is_file() => {
-                post_ui(Box::new(move || with_app(|a| a.open_file(w, path, 0))));
+            // 点了本机的路径：是普通文件就开成文件标签，别的（目录、不在了）照旧问要不要在文件管理器里显示。
+            // 看是不是文件放到后台：路径来自程序的输出，可能在卡住的网络盘上。
+            Verdict::Reveal(path) if clicked && !alt => {
+                std::thread::spawn(move || {
+                    let file = std::path::Path::new(&path).is_file();
+                    post_ui(Box::new(move || {
+                        with_app(|a| match file {
+                            true => a.open_file(w, path, 0),
+                            false => a.ask(
+                                w,
+                                Ask::Link {
+                                    uri,
+                                    why: tr!("这是本机上的一个文件。"),
+                                    reveal: Some(path),
+                                },
+                            ),
+                        })
+                    }));
+                });
             }
             Verdict::Reveal(path) => self.ask(
                 w,
@@ -1833,7 +1846,9 @@ impl App {
 
     /// 打开设置窗口（单独的窗口，spec §5.9）；已经开着就留着它现在的那一页。
     fn open_prefs(&self) {
+        // 已经开着：提到前面。
         if self.prefs.get().is_some() {
+            berth_shell::nsh::open_prefs_window(String::new());
             return;
         }
         let pw = window_of(berth_shell::nsh::open_prefs_window(tr!("设置").to_string()));
@@ -2019,6 +2034,10 @@ impl App {
             SidebarAction::Form(_) => self.form_view(win),
             _ => self.active(win),
         };
+        // 在这个窗口的侧栏、标签栏上点了东西：菜单的动作之后作用在它上面（设置窗口不算）。
+        if self.prefs.get() != Some(win) && self.splits.borrow().windows().contains(&win) {
+            self.current.set(self.active(win));
+        }
         match action {
             SidebarAction::Select(pane) => self.select_pane(win, pane),
             SidebarAction::TabSelect(tab) => {
@@ -2313,7 +2332,9 @@ impl App {
                     .borrow()
                     .current(win)
                     .map_or(String::new(), |(_, t)| t.to_string());
-                self.pending_review.borrow_mut().insert(win, pane.clone());
+                self.pending_review
+                    .borrow_mut()
+                    .insert(win, (pane.clone(), Instant::now()));
                 self.apply(Event::Daemon(
                     term_proto::msg::command_envelope::Command::TabNew(term_proto::msg::TabNew {
                         workspace: ws,
@@ -2334,11 +2355,11 @@ impl App {
 
     /// 窗口切到文件标签：先盖上「加载中」，后台读好、着好色再换上。
     fn show_file(self: &Rc<App>, win: WindowId, tab: &str, path: String, line: u32) {
-        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         let seq = self.file_shown.borrow().get(&win).map_or(0, |f| f.4) + 1;
+        // 修改时间在后台读（读文件时一起），先记成没有。
         self.file_shown
             .borrow_mut()
-            .insert(win, (tab.to_string(), path.clone(), line, mtime, seq));
+            .insert(win, (tab.to_string(), path.clone(), line, None, seq));
         berth_shell::nsh::set_file(
             handle(win),
             Some(berth_shell::nsh::FileView {
@@ -2351,14 +2372,18 @@ impl App {
         let colors = crate::file_tab::Colors::from_theme(&self.settings.borrow().theme);
         std::thread::spawn(move || {
             let p = std::path::PathBuf::from(&path);
+            let mtime = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
             let view = crate::file_tab::view(&p, crate::file_tab::load(&p), line, &colors);
             post_ui(Box::new(move || {
                 with_app(|a| {
                     // 读的时候切走了、又读了一次：不盖回去（只认最后一次读的）。
-                    let still = a.file_shown.borrow().get(&win).is_some_and(|f| f.4 == seq);
-                    if still {
-                        berth_shell::nsh::set_file(handle(win), Some(view));
-                    }
+                    let mut shown = a.file_shown.borrow_mut();
+                    let Some(f) = shown.get_mut(&win).filter(|f| f.4 == seq) else {
+                        return;
+                    };
+                    f.3 = mtime;
+                    drop(shown);
+                    berth_shell::nsh::set_file(handle(win), Some(view));
                 });
             }));
         });
@@ -2373,13 +2398,24 @@ impl App {
     /// 窗口得到焦点：显示着的文件改过了就重读（滚回打开时的那一行）。
     fn reload_file(self: &Rc<App>, win: WindowId) {
         let shown = self.file_shown.borrow().get(&win).cloned();
-        let Some((tab, path, line, mtime, _)) = shown else {
+        let Some((tab, path, line, mtime, seq)) = shown else {
             return;
         };
-        let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-        if now != mtime {
-            self.show_file(win, &tab, path, line);
-        }
+        // 读修改时间放到后台（网络盘可能卡住）；改过了、还是同一次显示的才重读。
+        std::thread::spawn(move || {
+            let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            if now == mtime {
+                return;
+            }
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    let same = a.file_shown.borrow().get(&win).is_some_and(|f| f.4 == seq);
+                    if same {
+                        a.show_file(win, &tab, path, line);
+                    }
+                })
+            }));
+        });
     }
 
     /// 开一个文件标签（选文件框、终端里点的路径、审查里的文件、`berth tab open` 之外的入口）：
@@ -2417,7 +2453,9 @@ impl App {
             .borrow()
             .current(win)
             .map_or(String::new(), |(_, t)| t.to_string());
-        self.pending_file.borrow_mut().insert(win, path.clone());
+        self.pending_file
+            .borrow_mut()
+            .insert(win, (path.clone(), Instant::now()));
         self.apply(Event::Daemon(
             term_proto::msg::command_envelope::Command::TabNew(term_proto::msg::TabNew {
                 workspace: ws,
@@ -3261,8 +3299,16 @@ impl App {
                     .find(|x| &x.id == t)
                     .map(crate::tabs::layout_of)
             });
-            // 等着的改动标签出现了：切过去。
-            let pending = self.pending_review.borrow().get(&w).cloned();
+            // 等着的改动 / 文件标签出现了：切过去。daemon 没答应（标签没出来）的，10 秒后就不等了，
+            // 免得之后别处开了同一个文件时窗口被拉过去。
+            let fresh = |at: &Instant| at.elapsed() < std::time::Duration::from_secs(10);
+            self.pending_review
+                .borrow_mut()
+                .retain(|_, (_, at)| fresh(at));
+            self.pending_file
+                .borrow_mut()
+                .retain(|_, (_, at)| fresh(at));
+            let pending = self.pending_review.borrow().get(&w).map(|(p, _)| p.clone());
             let review = pending.and_then(|pane| {
                 let (ws, _) = model.tab_of_pane(&pane)?;
                 Some((ws.id.clone(), crate::review::existing_tab(ws, &pane)?))
@@ -3271,7 +3317,7 @@ impl App {
                 .pending_file
                 .borrow()
                 .get(&w)
-                .cloned()
+                .map(|(p, _)| p.clone())
                 .and_then(|path| {
                     let (ws, _) = cur.as_ref()?;
                     let t = model.workspace(ws)?.tabs.iter().rev().find(|t| {
@@ -3625,6 +3671,8 @@ impl InputHandler for CanvasInput {
         if self.covered() {
             return false;
         }
+        // 打字时光标先亮着（闪烁从亮开始）。
+        with_app(|a| a.blink_off.set(false));
         // 备用屏没有历史可翻：这几个键照样给程序。
         if let Some(by) = scroll_key(key) {
             let mut taken = false;
