@@ -2,7 +2,7 @@
 
 use berth_i18n::tr;
 use berth_shell::nsh::{
-    FeedCard, FeedChoice, InboxRow, Ring, SidebarEntry, SidebarRow, WorktreeLine,
+    FeedCard, FeedChoice, InboxRow, PaneHeader, Ring, SidebarEntry, SidebarRow, WorktreeLine,
 };
 use berth_ui_model::model::{AgentView, AppModel, ConnState, PaneView, WindowId};
 use berth_ui_model::wtree::{self, Node};
@@ -199,6 +199,31 @@ fn hint(dir: &str) -> String {
         Some(extra) if extra > 0 => format!("…{}", clean[extra..].iter().collect::<String>()),
         _ => clean.into_iter().collect(),
     }
+}
+
+/// 内容区顶栏：这个窗口选中的 pane。
+pub fn header(model: &AppModel, window: WindowId) -> Option<PaneHeader> {
+    let id = model.selected(window)?;
+    let p = model.panes().iter().find(|p| p.id == id)?;
+    let (ring, _) = p.status.as_ref().map_or((Ring::Plain, ""), ring);
+    let branch = model
+        .worktrees()
+        .iter()
+        .find(|w| !p.worktree.is_empty() && w.id == p.worktree)
+        .map(|w| clean(&w.branch))
+        .unwrap_or_default();
+    Some(PaneHeader {
+        pane: p.id.clone(),
+        label: label(p),
+        agent: agent_of(p),
+        ring,
+        status: p
+            .status
+            .as_ref()
+            .map(|s| state_text(s).to_string())
+            .unwrap_or_default(),
+        branch,
+    })
 }
 
 /// 哪种 agent：能接回会话的那个（`claude`、`codex`），否则 hook 报的程序名里认得出的；都没有是 shell（空）。
@@ -583,6 +608,18 @@ mod tests {
             r[0].ports,
             vec![(5173, "node · 127.0.0.1:5173".to_string())]
         );
+    }
+
+    #[test]
+    fn header_is_the_selected_pane() {
+        let mut p = pane("p1aaaaaaaa", "/bin/zsh", true, None, 1);
+        p.resume = "claude".into();
+        let m = model(vec![p]);
+        let h = header(&m, 1).unwrap();
+        assert_eq!(h.pane, "p1aaaaaaaa");
+        assert_eq!(h.agent, "claude");
+        assert_eq!(h.label, rows(&m, 1)[0].label);
+        assert!(header(&model(vec![]), 1).is_none());
     }
 
     #[test]

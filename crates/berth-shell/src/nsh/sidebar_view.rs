@@ -696,6 +696,58 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
     list
 }
 
+/// 内容区顶栏：agent、名字、状态、分支；右边分屏、看改动、写长消息。
+pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyElement {
+    let Some(h) = h else {
+        return view().into_element();
+    };
+    let height = match look().form.title_bar {
+        berth_theme::form::TitleBar::Compact => 28.0,
+        _ => 34.0,
+    };
+    let (rv, cp) = (h.pane.clone(), h.pane.clone());
+    let mut bar = view()
+        .h(px(height))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(10.0))
+        .border_b(px(1.0))
+        .border_color(tok("stroke.subtle"))
+        .child(agent_badge(&h.agent, h.ring))
+        .child(text(truncate_for_width(&h.label, 40)).font_weight(FontWeight::SEMIBOLD));
+    if !h.status.is_empty() {
+        let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
+        bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
+    }
+    if !h.branch.is_empty() {
+        bar = bar
+            .child(icon(Icon::Branch, 12.0, "fg.tertiary"))
+            .child(small(truncate_for_width(&h.branch, 30), "fg.tertiary"));
+    }
+    bar.child(view().flex_1())
+        .child(icon_button(
+            Icon::SplitRight,
+            tr!("向右分屏"),
+            move || sidebar_action(handle, SidebarAction::SplitRight),
+        ))
+        .child(icon_button(
+            Icon::SplitDown,
+            tr!("向下分屏"),
+            move || sidebar_action(handle, SidebarAction::SplitDown),
+        ))
+        .child(icon_button(Icon::Diff, tr!("看改动"), move || {
+            sidebar_action(handle, SidebarAction::Review(rv.clone()))
+        }))
+        .child(icon_button(
+            Icon::Compose,
+            tr!("写一段长的再发给 agent"),
+            move || sidebar_action(handle, SidebarAction::Compose(cp.clone())),
+        ))
+        .into_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

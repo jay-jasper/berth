@@ -981,6 +981,7 @@ impl App {
             let wtui = self.wtui.borrow();
             let ui = wtui.get(&win);
             let mut entries = sidebar::entries(&model, active);
+            berth_shell::nsh::set_header(handle(win), sidebar::header(&model, active));
             sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
             set_sidebar(
                 handle(win),
@@ -1660,6 +1661,11 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::PopupClosed => self.focus_canvas(w),
+            SidebarAction::SplitRight => self.split(w, Axis::Horizontal, None),
+            SidebarAction::SplitDown => self.split(w, Axis::Vertical, None),
+            SidebarAction::Compose(pane) => {
+                self.compose(w, berth_ui_model::compose::Input::Open(pane));
+            }
             SidebarAction::Settings => {
                 let config = self.settings.borrow().config();
                 self.ask(w, Ask::Settings(Box::new(config), None));

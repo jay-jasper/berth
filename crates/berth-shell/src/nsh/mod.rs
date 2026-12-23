@@ -359,6 +359,34 @@ pub struct WorktreeLine {
     pub comment: String,
 }
 
+/// 内容区顶栏（界面改版 spec §6）：当前 pane 的信息。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneHeader {
+    pub pane: String,
+    pub label: String,
+    pub agent: String,
+    pub ring: Ring,
+    /// 状态的字（「等批准」等）；空 = 不显示。
+    pub status: String,
+    pub branch: String,
+}
+
+static HEADERS: Mutex<BTreeMap<u32, PaneHeader>> = Mutex::new(BTreeMap::new());
+
+/// 任意线程调用：换某个窗口的顶栏（None = 没有 pane）。
+pub fn set_header(w: WindowHandle, h: Option<PaneHeader>) {
+    let mut cur = HEADERS.lock().expect("header lock");
+    if cur.get(&w.0) == h.as_ref() {
+        return;
+    }
+    match h {
+        Some(h) => cur.insert(w.0, h),
+        None => cur.remove(&w.0),
+    };
+    drop(cur);
+    wake_engine();
+}
+
 /// 侧栏自上而下的条目（S3c：仓库 → worktree → pane）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SidebarEntry {
@@ -419,6 +447,10 @@ pub enum SidebarAction {
     ToggleInbox,
     /// 打开设置（侧栏底部的齿轮）。
     Settings,
+    /// 顶栏的按钮：向右分、向下分、写长消息（给当前 pane）。
+    SplitRight,
+    SplitDown,
+    Compose(String),
     /// 给这个 pane 改名（行上的「更多」菜单）。
     Rename(String),
     /// 点了收件箱里的一条。
@@ -958,6 +990,7 @@ struct View {
     extra: BTreeMap<u32, String>,
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
+    headers: BTreeMap<u32, PaneHeader>,
 }
 
 /// 审查窗口的三部分各自一个信号：输入框所在的正文只在正文变化时重建。
@@ -1002,6 +1035,7 @@ fn current_view() -> View {
         extra: EXTRA_WINDOWS.lock().expect("windows lock").clone(),
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
+        headers: HEADERS.lock().expect("header lock").clone(),
     }
 }
 
@@ -1502,7 +1536,15 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
         .bg(|| AdaptiveColor::from(tok("bg.panel")))
         .text_color(|| AdaptiveColor::from(tok("fg.primary")))
         .child(sidebar)
-        .child(view().flex_1().child(body))
+        .child(
+            view()
+                .flex_1()
+                .flex_col()
+                .child(dynamic(move || {
+                    sidebar_view::pane_header(handle, state.get().headers.get(&handle).cloned())
+                }))
+                .child(view().flex_1().child(body)),
+        )
         .into_element()
 }
 
