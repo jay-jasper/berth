@@ -105,12 +105,21 @@ fn resized(handle: u32, path: Vec<usize>, sizes: Vec<f32>) {
 }
 
 fn window_closed(handle: u32) {
+    let prefs = {
+        let mut p = PREFS_WINDOW.lock().expect("prefs lock");
+        let was = p.as_ref().is_some_and(|(h, _)| *h == handle);
+        if was {
+            *p = None;
+        }
+        was
+    };
     let removed = EXTRA_WINDOWS
         .lock()
         .expect("windows lock")
         .remove(&handle)
         .is_some()
-        | forget_review(handle);
+        | forget_review(handle)
+        | prefs;
     LAYOUTS.lock().expect("layout lock").remove(&handle);
     SIDEBAR.lock().expect("sidebar lock").remove(&handle);
     HEADERS.lock().expect("header lock").remove(&handle);
@@ -126,6 +135,56 @@ fn window_closed(handle: u32) {
         wake_engine();
     }
 }
+// --- 设置窗口（spec §5.9）：单独的一个窗口，里面只有设置的表单 ------------------------------
+
+/// 开着的设置窗口：(handle, 标题)。同时只有一个。
+static PREFS_WINDOW: Mutex<Option<(u32, String)>> = Mutex::new(None);
+
+/// 任意线程：开设置窗口（已经开着就返回它）。表单照旧用 `set_form(这个 handle, …)` 给。
+pub fn open_prefs_window(title: String) -> WindowHandle {
+    let mut p = PREFS_WINDOW.lock().expect("prefs lock");
+    if let Some((h, _)) = p.as_ref() {
+        return WindowHandle(*h);
+    }
+    let n = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *p = Some((n, title));
+    drop(p);
+    wake_engine();
+    WindowHandle(n)
+}
+
+/// 任意线程：关掉设置窗口（不调用关闭回调）。
+pub fn close_prefs_window() {
+    let gone = PREFS_WINDOW.lock().expect("prefs lock").take();
+    if let Some((h, _)) = gone {
+        forget_form(h);
+        wake_engine();
+    }
+}
+
+fn prefs_window(handle: u32, title: String, forms: Signal<Forms>) -> AnyElement {
+    window()
+        .id(format!("p{handle}"))
+        .title(title)
+        .on_open_change(move |e| {
+            if !e.open {
+                window_closed(handle);
+            }
+        })
+        .content(move || {
+            nsh_core::element::desktop::current_window().focus();
+            vec![
+                view()
+                    .flex_1()
+                    .bg(|| AdaptiveColor::from(tok("bg.panel")))
+                    .text_color(|| AdaptiveColor::from(tok("fg.primary")))
+                    .into_element(),
+                dynamic(move || form_for(&forms.get(), handle)),
+            ]
+        })
+        .into_element()
+}
+
 // --- 审查窗口（S3b）：没有画布、没有布局；内容由它自己的信号驱动 -------------------------
 
 /// 打开着的审查窗口：handle → 标题。
@@ -1305,6 +1364,7 @@ pub fn BerthRoot() -> impl IntoElement {
     let popups = signal(current_popups());
     let forms = signal(current_forms());
     let reviews = signal(review_list());
+    let prefs = signal(PREFS_WINDOW.lock().expect("prefs lock").clone());
     let (h0, f0, b0) = review_parts();
     let headers = signal(h0);
     let file_lists = signal(f0);
@@ -1394,6 +1454,10 @@ pub fn BerthRoot() -> impl IntoElement {
             if reviews.get() != r {
                 reviews.set(r);
             }
+            let p = PREFS_WINDOW.lock().expect("prefs lock").clone();
+            if prefs.get() != p {
+                prefs.set(p);
+            }
             let (h, f, b) = review_parts();
             if headers.get() != h {
                 headers.set(h);
@@ -1445,6 +1509,10 @@ pub fn BerthRoot() -> impl IntoElement {
                 window_body(state, layouts, rs, 0),
                 dynamic(move || popup_for(&popups.get(), 0)),
                 dynamic(move || form_for(&forms.get(), 0)),
+                dynamic(move || match prefs.get() {
+                    Some((h, title)) => prefs_window(h, title, forms),
+                    None => view().into_element(),
+                }),
                 each(
                     windows,
                     |(handle, _): &(u32, String)| *handle,

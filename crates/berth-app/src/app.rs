@@ -308,6 +308,8 @@ pub struct App {
     relayout: RefCell<std::collections::HashSet<WindowId>>,
     /// 上次交给 daemon 的窗口列表。
     windows_kept: RefCell<Vec<term_proto::msg::WindowView>>,
+    /// 开着的设置窗口（窗口 id）。
+    prefs: Cell<Option<WindowId>>,
     /// 系统确认框：每一栏在等的那一次的编号，与下一个编号。
     sheets: RefCell<HashMap<WindowId, u64>>,
     next_sheet: Cell<u64>,
@@ -1106,6 +1108,16 @@ impl App {
             self.form_shown.borrow_mut().insert(win, (owner, id));
             berth_shell::nsh::set_form(handle(win), form);
         }
+        // 设置窗口：只有设置的表单。表单答完（关闭、取消）就把窗口也关了。
+        if let Some(pw) = self.prefs.get() {
+            match self.asks.borrow().get(&pw) {
+                Some(ask) => berth_shell::nsh::set_form(handle(pw), Some(crate::ask::form(ask))),
+                None => {
+                    self.prefs.set(None);
+                    berth_shell::nsh::close_prefs_window();
+                }
+            }
+        }
         self.sync_tabs(&model, &splits);
         if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
             println!("berth: smoke worktree tree");
@@ -1815,14 +1827,28 @@ impl App {
             });
         }
         if submit.action == SETTINGS {
-            let config = self.settings.borrow().config();
-            self.ask(w, Ask::Settings(Box::new(config), None));
+            self.open_prefs();
         }
+    }
+
+    /// 打开设置窗口（单独的窗口，spec §5.9）；已经开着就留着它现在的那一页。
+    fn open_prefs(&self) {
+        if self.prefs.get().is_some() {
+            return;
+        }
+        let pw = window_of(berth_shell::nsh::open_prefs_window(tr!("设置").to_string()));
+        self.prefs.set(Some(pw));
+        let config = self.settings.borrow().config();
+        self.ask(pw, Ask::Settings(Box::new(config), None));
     }
 
     /// 设置换到另一页（当前页没保存的改动不带过去）。
     fn open_pref_page(self: &Rc<App>, w: WindowId, page: &str) {
-        self.answer(w, false);
+        // 直接换成新的一页（不先答掉：设置窗口没有表单时会关掉）。离开外观页时撤回没保存的预览。
+        if matches!(self.asks.borrow().get(&w), Some(Ask::Appearance(_))) {
+            self.settings.borrow_mut().restore();
+            self.look_changed();
+        }
         let config = self.settings.borrow().config();
         match page {
             "appearance" => self.open_appearance(w),
@@ -1885,10 +1911,8 @@ impl App {
                 }
                 self.answer(w, false);
             }
-            crate::settings_form::APPEARANCE => {
-                self.answer(w, false);
-                self.open_appearance(w);
-            }
+            // 直接换成外观页（不先答掉：设置窗口没有表单时会关掉）。
+            crate::settings_form::APPEARANCE => self.open_appearance(w),
             SAVE => {
                 let Some(path) = path else {
                     return;
@@ -2070,10 +2094,7 @@ impl App {
             SidebarAction::Compose(pane) => {
                 self.compose(w, berth_ui_model::compose::Input::Open(pane));
             }
-            SidebarAction::Settings => {
-                let config = self.settings.borrow().config();
-                self.ask(w, Ask::Settings(Box::new(config), None));
-            }
+            SidebarAction::Settings => self.open_prefs(),
             SidebarAction::Rename(pane) => {
                 let current = self
                     .model
@@ -3456,6 +3477,14 @@ impl App {
 
     /// 用户关掉了窗口 `w`：卸下画布，告诉模型（它退订不再有人看的 pane）。
     fn window_closed(self: &Rc<App>, w: WindowId) {
+        // 用户关了设置窗口：当成取消（外观页没保存的预览撤回）。
+        if self.prefs.get() == Some(w) {
+            self.prefs.set(None);
+            if self.asks.borrow().contains_key(&w) {
+                self.answer(w, false);
+            }
+            return;
+        }
         let views = self.splits.borrow_mut().close_window(w);
         self.hide_review(w);
         self.pending_review.borrow_mut().remove(&w);
@@ -4553,8 +4582,7 @@ fn run_shortcut(a: &Rc<App>, id: ShortcutId, w: WindowId) {
             .collect();
         a.ask(w, Ask::Remote { names });
     } else if id == SETTINGS {
-        let config = a.settings.borrow().config();
-        a.ask(w, Ask::Settings(Box::new(config), None));
+        a.open_prefs();
     } else if id == RENAME {
         let model = a.model.borrow();
         let picked = model.selected(w).and_then(|id| {
@@ -4844,6 +4872,7 @@ pub fn setup(shell: &NshShellHost) {
         file_shown: RefCell::new(HashMap::new()),
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: RefCell::new(HashMap::new()),
+        prefs: Cell::new(None),
         sheets: RefCell::new(HashMap::new()),
         next_sheet: Cell::new(0),
         blurring: RefCell::new(None),
