@@ -472,6 +472,10 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             LayoutCmd::Rm { name } => crate::layout::rm(paths, &name),
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
+        Cmd::Theme { action } => match action {
+            crate::cli::ThemeCmd::Ls => crate::theme::ls(),
+            crate::cli::ThemeCmd::Import { file } => crate::theme::import(&file),
+        },
         Cmd::Update => {
             use berth_client::update::{CURRENT, PAGE, check};
             match check().map_err(|msg| Fail { code: 1, msg })? {

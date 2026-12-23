@@ -21,6 +21,7 @@ mod run;
 mod shim;
 mod skill;
 mod task;
+mod theme;
 mod tmux;
 mod tty;
 mod worktree;

@@ -147,6 +147,11 @@ pub enum Cmd {
     },
     /// 查 GitHub 上有没有更新的版本（只查，不下载）
     Update,
+    /// 界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
+    Theme {
+        #[command(subcommand)]
+        action: ThemeCmd,
+    },
     /// 诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
     Doctor {
         /// 另外把几份日志的末尾一起写进这个文件（主目录、用户名换掉），发不发由你
@@ -716,5 +721,16 @@ pub enum AgentCmd {
         pane: Option<String>,
         #[arg(long)]
         json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ThemeCmd {
+    /// 列出全部主题（* 是正在用的）
+    Ls,
+    /// 导入一个主题文件到配置目录的 themes/（按内容判断格式）
+    Import {
+        /// 主题文件
+        file: std::path::PathBuf,
     },
 }

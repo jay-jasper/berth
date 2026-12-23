@@ -26,6 +26,7 @@ Commands:
   layout        布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
   run           跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
   update        查 GitHub 上有没有更新的版本（只查，不下载）
+  theme         界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
   doctor        诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
   skill         给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
   inbox         收件箱：列出（新到旧）；子命令标记已读 / 未读
@@ -1043,6 +1044,47 @@ Options:
 查 GitHub 上有没有更新的版本（只查，不下载）
 
 Usage: berth update
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth theme`
+
+```text
+界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
+
+Usage: berth theme <COMMAND>
+
+Commands:
+  ls      列出全部主题（* 是正在用的）
+  import  导入一个主题文件到配置目录的 themes/（按内容判断格式）
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth theme ls`
+
+```text
+列出全部主题（* 是正在用的）
+
+Usage: berth theme ls
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth theme import`
+
+```text
+导入一个主题文件到配置目录的 themes/（按内容判断格式）
+
+Usage: berth theme import <FILE>
+
+Arguments:
+  <FILE>  主题文件
 
 Options:
   -h, --help  Print help
