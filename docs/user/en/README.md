@@ -23,7 +23,7 @@ you close the window or lose the connection. Runs on macOS, Windows and Linux.
 1. Open Berth. The first time, a welcome popup lets you pick the language and, if you like, install the berth skill for Claude Code
    (writes `~/.claude/skills/berth/SKILL.md`, so agents use `berth` to open panes and see changes). Skip it if you prefer;
    `berth skill install` does the same later.
-2. Press `Cmd+T` (Windows / Linux: `Ctrl+Shift+T`) for a new pane running your shell. Run `claude`, `codex` or similar in it and the
+2. Press `Cmd+T` (Windows / Linux: `Ctrl+Shift+T`) for a new tab running your shell. Run `claude`, `codex` or similar in it and the
    sidebar shows its status: working, waiting for your approval, done.
 3. The inbox in the sidebar collects every agent's questions and permission requests; you can answer right there.
 4. Closing the window doesn't stop panes; open Berth again to get them back. To really stop a pane: `Cmd+Shift+W` (`Ctrl+Shift+W`).
@@ -32,8 +32,12 @@ you close the window or lose the connection. Runs on macOS, Windows and Linux.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
-| New pane | `Cmd+T` | `Ctrl+Shift+T` |
-| Close pane | `Cmd+Shift+W` | `Ctrl+Shift+W` |
+| New tab | `Cmd+T` | `Ctrl+Shift+T` |
+| Close tab | `Cmd+W` | `Ctrl+Shift+W` |
+| Next / previous tab | `Cmd+Shift+]` / `Cmd+Shift+[` | `Ctrl+Shift+PageDown` / `Ctrl+Shift+PageUp` |
+| Tab 1…9 | `Cmd+1…9` | `Ctrl+Shift+1…9` |
+| Open a file (read-only) | `Cmd+O` | `Ctrl+Shift+O` |
+| Close pane | `Cmd+Shift+W` | `Ctrl+Shift+K` |
 | New window | `Cmd+N` | `Ctrl+Shift+N` |
 | Split right / down | `Cmd+D` / `Cmd+Shift+D` | `Ctrl+Shift+D` / `Ctrl+Shift+S` |
 | Find | `Cmd+F` | `Ctrl+Shift+F` |
@@ -41,19 +45,45 @@ you close the window or lose the connection. Runs on macOS, Windows and Linux.
 | Quick commands | `Cmd+Shift+P` | `Ctrl+Shift+P` |
 | Restore a just-closed pane | `Cmd+Shift+T` | `Ctrl+Shift+Z` |
 | Settings | `Cmd+,` | `Ctrl+Shift+,` |
+| Copy the last command's output | `Cmd+Shift+C` | `Ctrl+Shift+Y` |
 
-All of them can be changed under `[keys]`, see below.
+All of them can be changed on the Shortcuts page of Settings or under `[keys]`, see below. On macOS they are in the menu bar too.
+
+## Workspaces and tabs
+
+- **Workspaces**: one per git worktree; panes outside a worktree are grouped by folder (an existing folder workspace that contains
+  them, otherwise the root of the repository their directory is in). The sidebar lists panes by repository → worktree, then by folder.
+- **Tabs**: each workspace has a row of tabs above the content. Three kinds: terminal (can be split), changes (one pane's changes) and
+  file (read-only). Each window remembers which workspace and tab it shows; tabs and splits live in the daemon, so they survive
+  restarting Berth and the daemon.
+- An exited pane stays in its tab; closing it (`Cmd+Shift+W`, the sidebar's ×, `berth pane close`) removes it, and an empty tab closes.
+- A split opens its new pane in the current tab; "Collapse pane" moves that pane to a new tab. Clicking a pane in another tab in the
+  sidebar switches to it.
+- "View changes" opens (or switches to) the changes tab in the pane's workspace instead of a separate window.
+- Command line: `berth tab ls / new / open / select / close / rename`, `berth workspace ls`, `berth pane new --tab <tab>`.
+  Run from inside a pane (with `BERTH_PANE_ID`), they can only touch tabs of that pane's own workspace.
+
+## File tabs
+
+- Open with `Cmd+O` (`Ctrl+Shift+O`), by clicking a local file path in the terminal, or `berth tab open <file>[:<line>]`.
+- Read-only, with line numbers and highlighting in the theme's colors (Rust, TS/JS, Python, Go, Shell, TOML, JSON, YAML, Markdown,
+  C, Swift); it can open at a given line.
+- Files over 20 MB don't open; binary files (a NUL byte, or more than 1% undecodable) aren't shown; lines over 2000 characters are cut
+  with a note; files over 2 MB aren't highlighted.
+- When the window gets focus again, a changed file is reloaded.
 
 ## Settings and the config file
 
-- **Settings**: `Cmd+,` (`Ctrl+Shift+,`) opens Settings: language, fonts, font size, icon, scrollback, clipboard, auto rest, the Chat
-  agent and more. Saving changes only the lines you changed; your own comments and other entries in `config.toml` stay as they are.
+- **Settings**: `Cmd+,` (`Ctrl+Shift+,`) opens Settings, with pages along the top: General (language, fonts, font size, icon,
+  scrollback, clipboard, auto rest, the Chat agent and more), Appearance, Shortcuts (one row per action, written like `mod+shift+u`;
+  conflicts are reported on the spot; "Restore Defaults" removes what you wrote) and Remotes (lists `[[remote]]`). Saving changes only the lines you changed; your own comments and other entries in `config.toml` stay as they are.
   An invalid value isn't written, and you are told why. Colors, quick commands and remotes are still written in the file
   (Settings has "Open config file").
 - **Language**: Chinese or English, following the system by default. Pick it in Settings, or write `[app]` `language = "en"` in
   `config.toml`, or set `BERTH_LANG=en`. The command line's `--help` follows too.
-- **Changing shortcuts**: write `[keys]` in `config.toml`, e.g. `new_pane = "mod+shift+u"` (`mod` is Cmd on macOS and Ctrl+Shift
-  elsewhere; you can also write cmd, ctrl, shift, alt plus a key, or enter, tab, f1–f12, arrow keys). Actions: new_pane, close_pane,
+- **Changing shortcuts**: write `[keys]` in `config.toml`, e.g. `new_tab = "mod+shift+u"` (`mod` is Cmd on macOS and Ctrl+Shift
+  elsewhere; you can also write cmd, ctrl, shift, alt plus a key, or enter, tab, f1–f12, arrow keys). Actions: new_tab (the old name new_pane still works), close_tab, next_tab,
+  prev_tab, tab_1…tab_9, open_file, close_pane,
   new_window, copy, paste, find, copy_output, undo_close, compose, hand_off, remote, rename, split_right, split_down, collapse,
   bookmark, commands, maximize, settings. The old chord of a changed action becomes free; conflicts and typos are reported in the
   status line. Takes effect after restarting Berth.

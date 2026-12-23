@@ -277,6 +277,10 @@ delay_secs = 10         # 等这么久，期间看过了就不跑（0–3600）
 上拖动、双击放大、贴边分屏的手感（没有实机），所以这两个平台的默认仍是 `system`，另两种在设置里标「实验」。
 结构（浮起 / 铺满、侧栏在哪边、标题栏）在开窗口时定，改了要重开窗口；颜色、圆角、间距实时变。
 
-**窗口透明度**（`[appearance] window_opacity`）：nsh 现在没有设窗口透明的接口，三个平台都还不支持；写了照 1.0 用并提示，
-外观页不列这一项（`berth_theme::Os::supports_window_opacity`）。**动效**：等你的状态点呼吸、在干活的转圈用 nsh 的
+**系统材质**：nsh 的窗口属性有 `backdrop`（macOS 的毛玻璃材质、Windows 11 的 Mica / Acrylic）与 `transparent`。
+macOS 上平铺的造型用 `Backdrop::Sidebar`，侧栏底色七成不透明地透出材质，内容区照旧不透明（`appearance::material`）；
+别的平台还没在实机上看过，先不开。**窗口透明度**（`[appearance] window_opacity`）：要 `transparent = true`、终端画布的 Metal 层
+不透明改成透明、渲染的清屏色带透明度，这几处只能开窗口看效果，还没做；写了照 1.0 用并提示，外观页不列这一项
+（`berth_theme::Os::supports_window_opacity`）。**背景图模糊**：nsh 不会模糊图片，主题的 `blur` 由 app 先做一张模糊过的放在
+数据目录的 `cache/backdrop/`（`backdrop_blur.rs`），好了再换上。**动效**：等你的状态点呼吸、在干活的转圈用 nsh 的
 `animate_pulse` / `animate_spin`；`motion = false` 时不加，系统要求减少动态效果时 nsh 自己不动。

@@ -19,17 +19,21 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
 
 1. 打开 Berth。第一次会有欢迎弹层：选语言，可以顺手给 Claude Code 装 berth 的 skill（写 `~/.claude/skills/berth/SKILL.md`，
    agent 就会用 `berth` 开 pane、看改动）；不想装就跳过，以后运行 `berth skill install` 也一样。
-2. 按 `Cmd+T`（Windows / Linux：`Ctrl+Shift+T`）新建一个 pane，里面是你的 shell。在里面运行 `claude`、`codex` 之类，侧栏就会显示它的状态：
+2. 按 `Cmd+T`（Windows / Linux：`Ctrl+Shift+T`）新开一个标签，里面是你的 shell。在里面运行 `claude`、`codex` 之类，侧栏就会显示它的状态：
    在干活、在等你批准、做完了。
 3. 侧栏的收件箱汇总所有 agent 的提问和权限请求，可以直接在侧栏里答。
-4. 关掉窗口 pane 也不会停；再打开 Berth 就接回来。真要停掉某个 pane：`Cmd+Shift+W`（`Ctrl+Shift+W`）。
+4. 关掉窗口 pane 也不会停；再打开 Berth 就接回来。真要停掉某个 pane：`Cmd+Shift+W`（`Ctrl+Shift+K`）。
 
 ## 常用快捷键
 
 | 做什么 | macOS | Windows / Linux |
 |---|---|---|
-| 新建 pane | `Cmd+T` | `Ctrl+Shift+T` |
-| 关闭 pane | `Cmd+Shift+W` | `Ctrl+Shift+W` |
+| 新标签 | `Cmd+T` | `Ctrl+Shift+T` |
+| 关闭标签 | `Cmd+W` | `Ctrl+Shift+W` |
+| 下一个 / 上一个标签 | `Cmd+Shift+]` / `Cmd+Shift+[` | `Ctrl+Shift+PageDown` / `Ctrl+Shift+PageUp` |
+| 第 1…9 个标签 | `Cmd+1…9` | `Ctrl+Shift+1…9` |
+| 打开文件（只看） | `Cmd+O` | `Ctrl+Shift+O` |
+| 关闭 pane | `Cmd+Shift+W` | `Ctrl+Shift+K` |
 | 新窗口 | `Cmd+N` | `Ctrl+Shift+N` |
 | 向右 / 向下分屏 | `Cmd+D` / `Cmd+Shift+D` | `Ctrl+Shift+D` / `Ctrl+Shift+S` |
 | 查找 | `Cmd+F` | `Ctrl+Shift+F` |
@@ -37,17 +41,38 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
 | 快捷命令 | `Cmd+Shift+P` | `Ctrl+Shift+P` |
 | 恢复刚关的 pane | `Cmd+Shift+T` | `Ctrl+Shift+Z` |
 | 设置 | `Cmd+,` | `Ctrl+Shift+,` |
+| 复制上一条命令的输出 | `Cmd+Shift+C` | `Ctrl+Shift+Y` |
 
-都能在 `[keys]` 里改，见下面。
+都能在设置的「快捷键」页或 `[keys]` 里改，见下面。macOS 上这些也在菜单栏里。
+
+## 工作区与标签页
+
+- **工作区**：一个 git worktree 一个工作区；不在 worktree 里的 pane 按目录归到工作区（在已有的目录工作区里就归它，否则用当前目录所在仓库的根）。
+  侧栏按仓库 → worktree、再按目录工作区列出 pane。
+- **标签**：每个工作区一排标签，在内容区顶上。三种：终端（里面可以分屏）、改动（看一个 pane 的改动）、文件（只看）。
+  窗口看哪个工作区的哪个标签各窗口自己记；标签与分屏存在 daemon 里，重开 Berth、重启 daemon 都在。
+- pane 退出了还留在它的标签里；关掉 pane（`Cmd+Shift+W`、侧栏的 ×、`berth pane close`）才从标签里拿掉，标签空了就关掉。
+- 分屏新开的 pane 进当前标签；「收起这一栏」把那个 pane 挪到一个新标签。侧栏点别的标签里的 pane 会切过去。
+- 「看改动」开到 pane 所在工作区的改动标签（已有就切过去），不再单独开窗口。
+- 命令行：`berth tab ls / new / open / select / close / rename`、`berth workspace ls`、`berth pane new --tab <标签>`。
+  在 pane 里运行时（有 `BERTH_PANE_ID`）只能动它自己所在工作区的标签。
+
+## 文件标签
+
+- 打开：`Cmd+O`（`Ctrl+Shift+O`）选文件、终端里点本机文件路径、`berth tab open <文件>[:<行>]`。
+- 只看：带行号、按主题的颜色高亮（Rust、TS/JS、Python、Go、Shell、TOML、JSON、YAML、Markdown、C、Swift），打开时可以跳到指定行。
+- 超过 20 MB 的不开；二进制的（有 NUL，或乱码超过 1%）不显示；一行超过 2000 字截断并说明；超过 2 MB 的不着色。
+- 窗口重新得到焦点时文件改过就重读。
 
 ## 设置与配置文件
 
-- **设置**：`Cmd+,`（`Ctrl+Shift+,`）打开设置：语言、字体、字号、图标、滚动历史、剪贴板、自动休眠、Chat 的 agent 等。
+- **设置**：`Cmd+,`（`Ctrl+Shift+,`）打开设置，上面一排分页：通用（语言、字体、字号、图标、滚动历史、剪贴板、自动休眠、Chat 的 agent 等）、
+  外观、快捷键（每个动作一行，写 `mod+shift+u` 这样的组合键；撞了当场说；「恢复默认」删掉写过的）、远端（列出 `[[remote]]`）。
   保存时只改动到的那几行，`config.toml` 里自己写的注释和别的项原样留着；值不合规就不写、说出原因。
   配色、快捷命令、远端还是在文件里写（设置里有「打开配置文件」）。
 - **界面语言**：中文、英文，默认跟系统；设置里选，或 `config.toml` 写 `[app]` `language = "en"`，或环境变量 `BERTH_LANG=en`。命令行的 `--help` 也跟着换。
-- **改快捷键**：`config.toml` 写 `[keys]`，如 `new_pane = "mod+shift+u"`（`mod` 是 macOS 的 Cmd、别的平台的 Ctrl+Shift；
-  也可写 cmd、ctrl、shift、alt 加一个键，或 enter、tab、f1–f12、方向键）。能改的：new_pane、close_pane、new_window、copy、paste、
+- **改快捷键**：`config.toml` 写 `[keys]`，如 `new_tab = "mod+shift+u"`（`mod` 是 macOS 的 Cmd、别的平台的 Ctrl+Shift；
+  也可写 cmd、ctrl、shift、alt 加一个键，或 enter、tab、f1–f12、方向键）。能改的：new_tab（旧名字 new_pane 照旧认）、close_tab、next_tab、prev_tab、tab_1…tab_9、open_file、close_pane、new_window、copy、paste、
   find、copy_output、undo_close、compose、hand_off、remote、rename、split_right、split_down、collapse、bookmark、commands、
   maximize、settings。改了的原来那个组合键就空出来；和别的撞了、写错了，状态行会说。重启 Berth 后生效。
 - **配置文件在哪**：macOS、Linux 是 `~/.config/berth/config.toml`（设了 `XDG_CONFIG_HOME` 就在它下面），Windows 是
