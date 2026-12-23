@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 /// 长边最多这么多像素。
 const MAX_SIDE: u32 = 2048;
+/// 模糊半径最多这么多像素。
+const MAX_RADIUS: u32 = 200;
 
 /// 模糊过的图在缓存里的路径；还没有就做一张（慢：放在后台线程上调）。`cache` 下面的 `backdrop/` 里。
 pub fn blurred(path: &Path, blur: f32, cache: &Path) -> Result<PathBuf, String> {
@@ -29,7 +31,8 @@ pub fn blurred(path: &Path, blur: f32, cache: &Path) -> Result<PathBuf, String> 
     let (w, h, px) = decode(path)?;
     let (nw, nh) = fit(w, h);
     let mut px = scale(&px, (w, h), (nw, nh));
-    let r = blur.round().max(1.0) as usize;
+    // 半径来自主题文件：夹在 1..=200，也不超过图的长边（再大也只是一片均匀的颜色）。
+    let r = (blur.round().clamp(1.0, MAX_RADIUS as f32) as usize).min(nw.max(nh) as usize);
     for _ in 0..3 {
         box_blur(&mut px, nw as usize, nh as usize, r);
     }
@@ -37,7 +40,11 @@ pub fn blurred(path: &Path, blur: f32, cache: &Path) -> Result<PathBuf, String> 
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     // 先写到旁边再改名：另一个窗口同时在读也读不到半张。
-    let tmp = out.with_extension(format!("{}.tmp", std::process::id()));
+    // 临时文件名每次不同：两个同时做的不会写进同一个文件。
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = out.with_extension(format!("{}.{nanos}.tmp", std::process::id()));
     write_png(&tmp, nw, nh, &px)?;
     std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(out)
@@ -235,5 +242,15 @@ mod tests {
         let (w, h) = fit(4096, 1024);
         assert_eq!((w, h), (2048, 512));
         assert_eq!(fit(100, 50), (100, 50));
+    }
+
+    #[test]
+    fn a_huge_radius_is_capped() {
+        let d = dir("huge");
+        let src = d.join("a.png");
+        dot_png(&src, 6, 6);
+        let start = std::time::Instant::now();
+        blurred(&src, 1e9, &d.join("cache")).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 }

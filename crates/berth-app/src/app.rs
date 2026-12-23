@@ -308,6 +308,11 @@ pub struct App {
     relayout: RefCell<std::collections::HashSet<WindowId>>,
     /// 上次交给 daemon 的窗口列表。
     windows_kept: RefCell<Vec<term_proto::msg::WindowView>>,
+    /// 系统确认框：每一栏在等的那一次的编号，与下一个编号。
+    sheets: RefCell<HashMap<WindowId, u64>>,
+    next_sheet: Cell<u64>,
+    /// 正在后台模糊的背景图（同一张不重复做）。
+    blurring: RefCell<Option<(std::path::PathBuf, f32)>>,
     /// 光标闪烁：现在是暗的那半拍；定时器在跑。
     blink_off: Cell<bool>,
     blink_running: Cell<bool>,
@@ -1360,8 +1365,12 @@ impl App {
         // macOS：只问是 / 否的用系统的确认框（窗口的 sheet），不画表单。
         if SHEETS && crate::ask::uses_sheet(&ask) {
             let (title, message, yes) = crate::ask::sheet_text(&ask);
+            let token = self.next_sheet.get() + 1;
+            self.next_sheet.set(token);
+            self.sheets.borrow_mut().insert(w, token);
             berth_shell::nsh::confirm(
                 handle(self.window(w)),
+                token,
                 title,
                 message,
                 yes,
@@ -1375,6 +1384,8 @@ impl App {
     /// 用户答了（或者按了 Esc、点了取消）。
     fn answer(self: &Rc<App>, w: WindowId, yes: bool) {
         let asked = self.asks.borrow_mut().remove(&w);
+        // 系统确认框问的那一次答完了（或被别的方式答了）：它之后交回的不算数。
+        self.sheets.borrow_mut().remove(&w);
         // 外观页怎么关掉的（取消、Esc）：没保存的预览撤回。保存的已经先写了配置。
         if matches!(asked, Some(Ask::Appearance(_))) {
             self.settings.borrow_mut().restore();
@@ -1621,7 +1632,12 @@ impl App {
     /// 主题的背景图要模糊、还没有模糊好的：后台做一张（缓存在数据目录的 cache/backdrop），好了再换上。
     fn blur_backdrop(&self) {
         let want = match &self.settings.borrow().appearance.theme.backdrop {
-            berth_theme::Backdrop::Image { path, blur, .. } if *blur > 0.0 => {
+            // 背景图只在浮起的造型里画：平铺的不用做。
+            berth_theme::Backdrop::Image { path, blur, .. }
+                if *blur > 0.0
+                    && self.settings.borrow().appearance.form.panels
+                        == berth_theme::form::Panels::Floating =>
+            {
                 Some((path.clone(), *blur))
             }
             _ => None,
@@ -1633,21 +1649,28 @@ impl App {
             .blurred
             .as_ref()
             .is_some_and(|(s, r, _)| *s == src && *r == blur);
-        if done {
+        // 已经好了、或者同一张正在做：不再起一个（拖动半径预览时不堆一串）。
+        let running = self.blurring.borrow().as_ref() == Some(&(src.clone(), blur));
+        if done || running {
             return;
         }
+        *self.blurring.borrow_mut() = Some((src.clone(), blur));
         let cache = self.paths.data_dir.join("cache");
-        std::thread::spawn(
-            move || match crate::backdrop_blur::blurred(&src, blur, &cache) {
-                Ok(out) => post_ui(Box::new(move || {
-                    with_app(|a| {
-                        a.settings.borrow_mut().blurred = Some((src, blur, out));
-                        a.look_changed();
-                    });
-                })),
-                Err(e) => log::warn!("backdrop blur: {e}"),
-            },
-        );
+        std::thread::spawn(move || {
+            let made = crate::backdrop_blur::blurred(&src, blur, &cache);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    a.blurring.borrow_mut().take();
+                    match made {
+                        Ok(out) => {
+                            a.settings.borrow_mut().blurred = Some((src, blur, out));
+                            a.look_changed();
+                        }
+                        Err(e) => log::warn!("backdrop blur: {e}"),
+                    }
+                });
+            }));
+        });
     }
 
     /// 打开外观页。
@@ -1982,16 +2005,15 @@ impl App {
             SidebarAction::TabClose(tab) => self.close_tab(win, &tab),
             SidebarAction::TabNew => self.new_tab(w),
             SidebarAction::OpenFile(path) => self.open_file(win, path, 0),
-            // 系统确认框答了：交给这个窗口里在等它的那一栏。
-            SidebarAction::Confirmed(yes) => {
-                let views = self.splits.borrow().views(win);
-                let waiting = views.into_iter().find(|v| {
-                    self.asks
-                        .borrow()
-                        .get(v)
-                        .is_some_and(crate::ask::uses_sheet)
-                });
-                if let Some(v) = waiting {
+            // 系统确认框答了：只交给问它的那一次（换过、答过的不算）。
+            SidebarAction::Confirmed { token, yes } => {
+                let asked = self
+                    .sheets
+                    .borrow()
+                    .iter()
+                    .find(|(_, t)| **t == token)
+                    .map(|(v, _)| *v);
+                if let Some(v) = asked {
                     self.answer(v, yes);
                 }
             }
@@ -2102,6 +2124,11 @@ impl App {
                 });
                 self.focus_canvas(w);
             }
+            // 设置的分页：切到那一页。
+            SidebarAction::Form(submit) if submit.action.starts_with(crate::prefs::PAGE) => {
+                let page = submit.action[crate::prefs::PAGE.len()..].to_string();
+                self.open_pref_page(w, &page);
+            }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Remote { .. })) =>
             {
@@ -2127,11 +2154,6 @@ impl App {
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Welcome { .. })) =>
             {
                 self.welcome_submit(w, &submit);
-            }
-            // 设置的分页：切到那一页。
-            SidebarAction::Form(submit) if submit.action.starts_with(crate::prefs::PAGE) => {
-                let page = submit.action[crate::prefs::PAGE.len()..].to_string();
-                self.open_pref_page(w, &page);
             }
             SidebarAction::Form(submit)
                 if matches!(
@@ -4384,9 +4406,15 @@ fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::
         ),
         menu(
             tr!("编辑"),
+            // 系统的编辑项（输入框里的 Cmd+C、V、X、A、Z 靠它们）；终端里的复制粘贴走快捷键表。
             vec![
-                item(tr!("复制"), COPY),
-                item(tr!("粘贴"), PASTE),
+                E::Role(Role::Undo),
+                E::Role(Role::Redo),
+                E::Separator,
+                E::Role(Role::Cut),
+                E::Role(Role::Copy),
+                E::Role(Role::Paste),
+                E::Role(Role::SelectAll),
                 E::Separator,
                 item(tr!("查找"), FIND),
                 item(tr!("复制上一条命令的输出"), COPY_OUTPUT),
@@ -4731,6 +4759,9 @@ pub fn setup(shell: &NshShellHost) {
         file_shown: RefCell::new(HashMap::new()),
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: RefCell::new(HashMap::new()),
+        sheets: RefCell::new(HashMap::new()),
+        next_sheet: Cell::new(0),
+        blurring: RefCell::new(None),
         blink_off: Cell::new(false),
         blink_running: Cell::new(false),
         canvases: RefCell::new(HashMap::new()),

@@ -37,6 +37,13 @@ pub enum Role {
     Minimize,
     Zoom,
     FullScreen,
+    /// 编辑的几项：系统发给有焦点的视图（输入框里用；终端画布不接，这时菜单项灰着、键照旧给快捷键表）。
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 type Handler = Box<dyn Fn(ShortcutId) + Send + Sync>;
@@ -85,6 +92,12 @@ fn item(e: &MenuEntry) -> MenuItem {
             Role::Minimize => MenuRole::Minimize,
             Role::Zoom => MenuRole::Zoom,
             Role::FullScreen => MenuRole::ToggleFullScreen,
+            Role::Undo => MenuRole::Undo,
+            Role::Redo => MenuRole::Redo,
+            Role::Cut => MenuRole::Cut,
+            Role::Copy => MenuRole::Copy,
+            Role::Paste => MenuRole::Paste,
+            Role::SelectAll => MenuRole::SelectAll,
         }),
         MenuEntry::Item {
             label,

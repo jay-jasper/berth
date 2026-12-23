@@ -503,8 +503,11 @@ pub enum SidebarAction {
     Beside(String),
     /// 点了 pane 行的「休」：让它休眠。
     Rest(String),
-    /// 系统确认框的回答。
-    Confirmed(bool),
+    /// 系统确认框的回答；`token` 是问的时候给的。
+    Confirmed {
+        token: u64,
+        yes: bool,
+    },
     /// 开一个文件标签（选文件框选的）。
     OpenFile(String),
     /// 标签栏：切到、关掉一个标签，新开一个终端标签。
@@ -806,21 +809,29 @@ pub fn pick_file(w: WindowHandle, dir: Option<std::path::PathBuf>) {
 }
 
 /// 任意线程：系统的确认框（macOS 是窗口的 sheet）。选了交回 `SidebarAction::Confirmed`。
-pub fn confirm(w: WindowHandle, title: String, message: String, yes: String, no: String) {
+/// `token`：交回时带着，app 拿它认是哪一次问的（过期的答复不算数）。
+pub fn confirm(
+    w: WindowHandle,
+    token: u64,
+    title: String,
+    message: String,
+    yes: String,
+    no: String,
+) {
     CONFIRMS
         .lock()
         .expect("confirm lock")
-        .push((w.0, title, message, yes, no));
+        .push((w.0, token, title, message, yes, no));
     wake_engine();
 }
 
-type ConfirmRequest = (u32, String, String, String, String);
+type ConfirmRequest = (u32, u64, String, String, String, String);
 static CONFIRMS: Mutex<Vec<ConfirmRequest>> = Mutex::new(Vec::new());
 
 /// engine 线程：弹出排着的确认框。
 fn start_confirms() {
     let asks: Vec<_> = CONFIRMS.lock().expect("confirm lock").drain(..).collect();
-    for (handle, title, message, yes, no) in asks {
+    for (handle, token, title, message, yes, no) in asks {
         sidebar_view::run_rooted(move || {
             spawn(async move {
                 let answer = nsh_base::alert_dialog()
@@ -832,7 +843,7 @@ fn start_confirms() {
                     .show()
                     .await;
                 let yes = answer.is_ok_and(|r| r.action.as_deref() == Some("yes"));
-                sidebar_action(handle, SidebarAction::Confirmed(yes));
+                sidebar_action(handle, SidebarAction::Confirmed { token, yes });
             })
         });
     }

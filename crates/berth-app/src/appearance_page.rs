@@ -132,7 +132,10 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
         );
     }
     put("motion", if f.motion { "1" } else { "0" }.into());
-    put("cursor_blink", if f.cursor_blink { "1" } else { "0" }.into());
+    put(
+        "cursor_blink",
+        if f.cursor_blink { "1" } else { "0" }.into(),
+    );
     put(
         "icon_follows_theme",
         if cfg.icon_follows_theme { "1" } else { "0" }.into(),
