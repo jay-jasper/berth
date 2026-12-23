@@ -25,3 +25,6 @@ perf.data*
 fuzz/artifacts/
 fuzz/corpus/
 *.berthrec.partial
+
+# 设计讨论的草图（brainstorm 服务）
+.superpowers/
