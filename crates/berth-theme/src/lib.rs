@@ -4,6 +4,7 @@
 pub mod builtin;
 pub mod color;
 pub mod derive;
+pub mod import;
 pub mod model;
 
 pub use builtin::{DEFAULT_THEME, ICONS, builtins, find_builtin};

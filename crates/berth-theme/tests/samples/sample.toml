@@ -1,0 +1,5 @@
+name = "Sample"
+[seeds]
+background = "#101820"
+text = "#e0e8f0"
+accent = "#ffaa00"

@@ -1,0 +1,23 @@
+accent: "#ffaa00"
+background: "#101820"
+foreground: "#e0e8f0"
+details: darker
+terminal_colors:
+  normal:
+    black: "#00ff00"
+    red: "#0ff328"
+    green: "#1ee750"
+    yellow: "#2ddb78"
+    blue: "#3ccfa0"
+    magenta: "#4bc3c8"
+    cyan: "#5ab7f0"
+    white: "#69ab18"
+  bright:
+    black: "#789f40"
+    red: "#879368"
+    green: "#968790"
+    yellow: "#a57bb8"
+    blue: "#b46fe0"
+    magenta: "#c36308"
+    cyan: "#d25730"
+    white: "#e14b58"
