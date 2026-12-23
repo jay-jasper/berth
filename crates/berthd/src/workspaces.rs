@@ -328,6 +328,21 @@ impl Workspaces {
         changed
     }
 
+    /// 标签所在工作区的键：在标签里新建的 pane 归这个工作区（不管它的当前目录在哪）。
+    pub fn key_of_tab(&self, tab: &str) -> Option<Key> {
+        let (i, _) = self.find_tab(tab)?;
+        let w = &self.list[i];
+        Some(match w.worktree.is_empty() {
+            true => Key::Folder {
+                path: w.path.clone(),
+            },
+            false => Key::Worktree {
+                id: w.worktree.clone(),
+                path: w.path.clone(),
+            },
+        })
+    }
+
     pub fn workspace_of_pane(&self, pane: &str) -> Option<&Workspace> {
         self.list.iter().find(|w| {
             w.tabs.iter().any(|t| match &t.kind {
@@ -807,5 +822,14 @@ mod tests {
         assert_eq!(ws.tabs.len(), 1, "p2's own tab closed");
         assert_eq!(terminal_panes(ws, &t1), ["p1", "p2"]);
         assert!(ws.tabs.iter().all(|t| t.id != t2));
+    }
+
+    #[test]
+    fn a_tab_hint_decides_the_workspace() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let tab = w.get("wt:w1").unwrap().active.clone();
+        assert_eq!(w.key_of_tab(&tab), Some(wt("w1")));
+        assert_eq!(w.key_of_tab("nope"), None);
     }
 }

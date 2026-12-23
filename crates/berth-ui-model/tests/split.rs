@@ -61,6 +61,7 @@ fn split(m: &mut AppModel, window: u64, from: u64, show: Option<&str>) -> Fx {
         show: show.map(str::to_string),
         argv: vec!["zsh".into()],
         cwd: "/".into(),
+        tab: String::new(),
     })
 }
 

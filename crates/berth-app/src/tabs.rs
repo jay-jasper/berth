@@ -26,6 +26,71 @@ impl WindowTabs {
     }
 }
 
+/// 一个窗口与 daemon 的标签分屏对到哪了：最后一次对上的、自己改了正要交（或刚交）的。只记树与大小，焦点每个窗口自己的。
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+    synced: Option<WindowLayout>,
+    mine: Option<WindowLayout>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sync {
+    Keep,
+    /// daemon 那边换了 pane：按它重摆。
+    Relayout,
+    /// 自己改了：交过去（`structural`：换了 pane，马上交；只改大小的停下来再交）。
+    Send {
+        structural: bool,
+    },
+}
+
+fn panes(l: &WindowLayout) -> Vec<String> {
+    l.root
+        .as_ref()
+        .map(berth_ui_model::wtree::leaves)
+        .unwrap_or_default()
+}
+
+/// 窗口现在的分屏 `now` 与 daemon 存的 `daemon` 对一下。daemon 只改了大小（别的窗口拖的）就留着自己的、也不回写，免得两个窗口来回抢。
+pub fn reconcile(k: &mut Kept, daemon: &WindowLayout, now: &WindowLayout) -> Sync {
+    let norm = |l: &WindowLayout| WindowLayout {
+        root: l.root.clone(),
+        focused: String::new(),
+    };
+    let (d, n) = (norm(daemon), norm(now));
+    if k.synced.as_ref() != Some(&d) {
+        let echo = k.mine.as_ref() == Some(&d);
+        let differ = panes(&d) != panes(&n);
+        k.synced = Some(d);
+        if echo {
+            return Sync::Keep;
+        }
+        if differ {
+            k.mine = None;
+            return Sync::Relayout;
+        }
+        k.mine = Some(n);
+        return Sync::Keep;
+    }
+    if Some(&n) == k.mine.as_ref() || Some(&n) == k.synced.as_ref() {
+        return Sync::Keep;
+    }
+    let structural = panes(&n) != panes(k.synced.as_ref().expect("set above"));
+    k.mine = Some(n);
+    Sync::Send { structural }
+}
+
+/// 按 daemon 的重摆过了：从它开始对。
+pub fn synced_to(layout: &WindowLayout) -> Kept {
+    Kept {
+        synced: Some(WindowLayout {
+            root: layout.root.clone(),
+            focused: String::new(),
+        }),
+        mine: None,
+    }
+}
+
 /// 终端标签的分屏；改动 / 文件标签没有。
 pub fn layout_of(tab: &Tab) -> Option<WindowLayout> {
     match &tab.kind {
@@ -99,5 +164,75 @@ mod tests {
         assert_eq!(t.current(1), Some(("wt:a", "t3")));
         t.forget(1);
         assert_eq!(t.current(1), None);
+    }
+
+    fn lay(panes: &[&str], size: u32, focused: &str) -> WindowLayout {
+        WindowLayout {
+            root: Some(LayoutNode {
+                children: panes
+                    .iter()
+                    .map(|p| LayoutNode {
+                        pane: (*p).into(),
+                        size,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+            focused: focused.into(),
+        }
+    }
+
+    #[test]
+    fn own_changes_are_sent_and_their_echo_is_quiet() {
+        let mut k = Kept::default();
+        let d = lay(&["a", "b"], 100, "a");
+        assert_eq!(reconcile(&mut k, &d, &d), Sync::Keep);
+        // 自己拖了分隔条：只改大小，停下来再交。
+        let mine = lay(&["a", "b"], 200, "a");
+        assert_eq!(
+            reconcile(&mut k, &d, &mine),
+            Sync::Send { structural: false }
+        );
+        assert_eq!(reconcile(&mut k, &d, &mine), Sync::Keep, "not sent twice");
+        // daemon 回过来同样的：不动。
+        assert_eq!(reconcile(&mut k, &mine, &mine), Sync::Keep);
+        // 换了 pane：马上交。
+        let more = lay(&["a", "b", "c"], 200, "c");
+        assert_eq!(
+            reconcile(&mut k, &mine, &more),
+            Sync::Send { structural: true }
+        );
+    }
+
+    #[test]
+    fn focus_alone_is_not_a_change() {
+        let mut k = Kept::default();
+        let d = lay(&["a", "b"], 100, "a");
+        reconcile(&mut k, &d, &d);
+        assert_eq!(
+            reconcile(&mut k, &d, &lay(&["a", "b"], 100, "b")),
+            Sync::Keep
+        );
+    }
+
+    #[test]
+    fn daemon_size_changes_are_not_echoed_back() {
+        // 两个窗口看同一个标签：别的窗口改了大小，这边不回写。
+        let mut k = Kept::default();
+        let d = lay(&["a", "b"], 100, "a");
+        reconcile(&mut k, &d, &d);
+        let other = lay(&["a", "b"], 300, "a");
+        assert_eq!(reconcile(&mut k, &other, &d), Sync::Keep);
+        assert_eq!(reconcile(&mut k, &other, &d), Sync::Keep);
+    }
+
+    #[test]
+    fn daemon_pane_changes_relayout() {
+        let mut k = Kept::default();
+        let d = lay(&["a", "b"], 100, "a");
+        reconcile(&mut k, &d, &d);
+        let fewer = lay(&["a"], 100, "a");
+        assert_eq!(reconcile(&mut k, &fewer, &d), Sync::Relayout);
     }
 }

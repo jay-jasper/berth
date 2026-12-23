@@ -117,9 +117,6 @@ const MIN_SPLIT_PT: f64 = 202.0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 /// 布局停下来多久没变才存。
-/// (最后一次与 daemon 对上的分屏, 自己改了正要交或刚交的)。
-type TabKept = (Option<WindowLayout>, Option<WindowLayout>);
-
 const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
@@ -291,15 +288,15 @@ pub struct App {
     /// 每个窗口看哪个工作区的哪个标签（工作区与标签页规格）。
     tabs: RefCell<crate::tabs::WindowTabs>,
     /// 每个窗口：最后一次与 daemon 对上的标签分屏、自己改了正要交（或刚交）的。
-    tab_kept: RefCell<HashMap<WindowId, TabKept>>,
+    tab_kept: RefCell<HashMap<WindowId, crate::tabs::Kept>>,
     /// 要新开标签的窗口：它新建的 pane 出现后切到那个 pane 的标签（分了屏也是）。
     new_tab: RefCell<std::collections::HashSet<WindowId>>,
     /// 等着按 daemon 的分屏重摆的窗口（`show_tab` 排在下一轮）。
     relayout: RefCell<std::collections::HashSet<WindowId>>,
     /// 上次交给 daemon 的窗口列表。
     windows_kept: RefCell<Vec<term_proto::msg::WindowView>>,
-    /// 只改了大小的分屏变过多少次（停下来才交）。
-    layout_moves: Cell<u64>,
+    /// 每个标签的分屏交过几次（只改了大小的停下来才交，晚到的旧的作废）。
+    layout_moves: RefCell<HashMap<String, u64>>,
     /// 每一栏的画布状态。
     canvases: RefCell<HashMap<WindowId, CanvasState>>,
     /// 收件箱面板打开着的窗口（S2b）。
@@ -1819,6 +1816,8 @@ impl App {
             SidebarAction::New => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
+                    // 新建弹层开的是新标签：pane 出现后窗口切过去（分了屏也是）。
+                    self.new_tab.borrow_mut().insert(win);
                     self.new_pane_with(w, argv);
                 }
                 self.focus_canvas(w);
@@ -2446,6 +2445,12 @@ impl App {
             c.zoom = zoom;
         }
         self.apply_layout(win);
+        // 新建的 pane 放进窗口当前的标签（归那个工作区，不管来源 pane 的当前目录在哪）。
+        let tab = self
+            .tabs
+            .borrow()
+            .current(self.window(from))
+            .map_or(String::new(), |(_, t)| t.to_string());
         self.apply(Event::Split {
             window: new,
             from,
@@ -2455,6 +2460,7 @@ impl App {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect(),
             cwd: home().to_string_lossy().into_owned(),
+            tab,
         });
         self.focus_view(new);
         self.redraw_all();
@@ -2587,6 +2593,10 @@ impl App {
     /// 窗口 `win` 换成看工作区 `ws` 的标签 `tab`：按 daemon 存的分屏重摆。
     fn show_tab(self: &Rc<App>, win: WindowId, ws: &str, tab: &str) {
         self.relayout.borrow_mut().remove(&win);
+        // 排着的时候窗口关了。
+        if !self.splits.borrow().windows().contains(&win) {
+            return;
+        }
         let saved = {
             let model = self.model.borrow();
             model
@@ -2601,7 +2611,7 @@ impl App {
         };
         self.tab_kept
             .borrow_mut()
-            .insert(win, (Some(saved.clone()), None));
+            .insert(win, crate::tabs::synced_to(&saved));
         let panes: Vec<String> = self
             .model
             .borrow()
@@ -2616,7 +2626,6 @@ impl App {
 
     /// 新开一个终端标签：问要跑什么，pane 出现后切到它的标签。
     fn new_tab(self: &Rc<App>, w: WindowId) {
-        self.new_tab.borrow_mut().insert(self.window(w));
         self.ask_new_pane(w);
     }
 
@@ -2716,12 +2725,6 @@ impl App {
         {
             return;
         }
-        let leaves = |l: &WindowLayout| {
-            l.root
-                .as_ref()
-                .map(berth_ui_model::wtree::leaves)
-                .unwrap_or_default()
-        };
         let mut wins = splits.windows();
         wins.sort();
         let mut views = Vec::new();
@@ -2729,6 +2732,10 @@ impl App {
         let mut sends: Vec<(String, WindowLayout, bool)> = Vec::new();
         for w in wins {
             let pane_of = |v: WindowId| model.selected(v).map(str::to_owned);
+            // 还有栏在等它的 pane（刚分出来）：等到了再对，不然会把这半截的树当成改动。
+            if splits.views(w).iter().any(|v| model.selected(*v).is_none()) {
+                continue;
+            }
             let Some(now) = splits.save_one(w, &pane_of) else {
                 continue;
             };
@@ -2751,11 +2758,12 @@ impl App {
             let single = splits.views(w).len() == 1;
             let adopt = match (&cur, &daemon) {
                 (None, _) => of_active.clone(),
-                // 标签没了（关掉了、最后一个 pane 走了）：跟着当前 pane 走，没有就工作区当前的标签。
-                (Some((ws, _)), None) => of_active.clone().or_else(|| {
-                    let w = model.workspace(ws)?;
-                    w.tabs.first().map(|_| (ws.clone(), w.active.clone()))
-                }),
+                // 标签没了（关掉了、最后一个 pane 走了）：工作区当前的标签，没有了才跟着当前 pane 走。
+                (Some((ws, _)), None) => model
+                    .workspace(ws)
+                    .filter(|w| w.tabs.iter().any(|t| t.id == w.active))
+                    .map(|w| (ws.clone(), w.active.clone()))
+                    .or_else(|| of_active.clone()),
                 (Some(c), Some(_))
                     if (single || self.new_tab.borrow().contains(&w))
                         && of_active.as_ref().is_some_and(|o| o != c) =>
@@ -2777,25 +2785,10 @@ impl App {
             });
             let Some(Some(d)) = daemon else { continue };
             let mut kept = self.tab_kept.borrow_mut();
-            let (synced, mine) = kept.entry(w).or_insert((None, None));
-            if synced.as_ref() != Some(&d) {
-                if mine.as_ref() == Some(&d) {
-                    *synced = Some(d);
-                    continue;
-                }
-                // daemon 那边变了。
-                let differ = leaves(&d) != leaves(&now);
-                *synced = Some(d);
-                *mine = None;
-                if differ {
-                    relayout.push((w, ws, tab));
-                }
-                continue;
-            }
-            if Some(&now) != mine.as_ref() && Some(&now) != synced.as_ref() {
-                let structural = leaves(&now) != leaves(synced.as_ref().expect("set above"));
-                *mine = Some(now.clone());
-                sends.push((tab, now, structural));
+            match crate::tabs::reconcile(kept.entry(w).or_default(), &d, &now) {
+                crate::tabs::Sync::Keep => {}
+                crate::tabs::Sync::Relayout => relayout.push((w, ws, tab)),
+                crate::tabs::Sync::Send { structural } => sends.push((tab, now, structural)),
             }
         }
         for (w, ws, tab) in relayout {
@@ -2807,6 +2800,14 @@ impl App {
             post_ui(Box::new(move || with_app(|a| a.apply(Event::Daemon(c)))));
         };
         for (tab, layout, structural) in sends {
+            // 每次交都记一笔：之前排着的（旧的大小）作废，不会晚到盖掉新的。
+            let n = {
+                let mut moves = self.layout_moves.borrow_mut();
+                let n = moves.entry(tab.clone()).or_default();
+                *n += 1;
+                *n
+            };
+            let key = tab.clone();
             let c = C::TabSetLayout(TabSetLayout {
                 tab,
                 layout: Some(layout),
@@ -2815,13 +2816,13 @@ impl App {
                 send(c);
                 continue;
             }
-            let n = self.layout_moves.get() + 1;
-            self.layout_moves.set(n);
             std::thread::spawn(move || {
                 std::thread::sleep(LAYOUT_SETTLE);
                 post_ui(Box::new(move || {
                     with_app(|a| {
-                        if a.layout_moves.get() == n && !a.shutting_down.get() {
+                        let current = a.layout_moves.borrow().get(&key) == Some(&n);
+                        let live = a.model.borrow().conn() == ConnState::Connected;
+                        if current && live && !a.shutting_down.get() {
                             a.apply(Event::Daemon(c));
                         }
                     });
@@ -3935,17 +3936,14 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
         ShortcutStyle::MacCmd => (chord('c', true), chord('t', true)),
         ShortcutStyle::CtrlShift => (chord('o', true), chord('z', true)),
     };
-    // 关 pane：macOS Cmd+Shift+W；别的平台 Ctrl+Shift+W 是关标签，关 pane 加 Alt。
-    // 切标签：macOS Cmd+Shift+] / [、Cmd+1…9；别的平台 Ctrl+Shift+PageDown / PageUp、Alt+1…9。
+    // 关 pane：macOS Cmd+Shift+W；别的平台 Ctrl+Shift+W 是关标签，关 pane 用 Ctrl+Shift+K。
+    // 切标签：macOS Cmd+Shift+] / [、Cmd+1…9；别的平台 Ctrl+Shift+PageDown / PageUp、Ctrl+Shift+1…9。
     let (close_pane, next, prev) = match ShortcutStyle::current() {
         ShortcutStyle::MacCmd => (chord('w', true), chord(']', true), chord('[', true)),
         ShortcutStyle::CtrlShift => {
             let m = chord('w', true).mods;
             (
-                Chord {
-                    code: KeyCode::Char('w'),
-                    mods: Mods { alt: true, ..m },
-                },
+                chord('k', true),
                 Chord {
                     code: KeyCode::PageDown,
                     mods: m,
@@ -3957,16 +3955,8 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
             )
         }
     };
-    let digit = |d: char| match ShortcutStyle::current() {
-        ShortcutStyle::MacCmd => chord(d, false),
-        ShortcutStyle::CtrlShift => Chord {
-            code: KeyCode::Char(d),
-            mods: Mods {
-                alt: true,
-                ..Mods::default()
-            },
-        },
-    };
+    // 别的平台也是 Ctrl+Shift 加数字：快捷键表只收带 Ctrl+Shift 的，单按 Alt 的留给终端。
+    let digit = |d: char| chord(d, false);
     for (c, id) in [(close_pane, CLOSE_PANE), (next, NEXT_TAB), (prev, PREV_TAB)]
         .into_iter()
         .chain(('1'..='9').zip(TAB_N).map(|(d, id)| (digit(d), id)))
@@ -4099,7 +4089,7 @@ pub fn setup(shell: &NshShellHost) {
         relayout: RefCell::new(Default::default()),
         new_tab: RefCell::new(Default::default()),
         windows_kept: RefCell::new(Vec::new()),
-        layout_moves: Cell::new(0),
+        layout_moves: RefCell::new(HashMap::new()),
         canvases: RefCell::new(HashMap::new()),
         inbox_open: RefCell::new(std::collections::HashSet::new()),
         reviews: RefCell::new(HashMap::new()),

@@ -145,18 +145,8 @@ impl Daemon {
                     Ok((ws, dropped)) => {
                         // 被挤出去的 pane：各开一个终端标签（每个 pane 都在某个标签里）。
                         let mut changed = vec![ws.clone()];
-                        for p in dropped {
-                            if let Some(key) = self.state.workspaces.get(&ws).map(|w| {
-                                match w.worktree.is_empty() {
-                                    true => crate::workspaces::Key::Folder {
-                                        path: w.path.clone(),
-                                    },
-                                    false => crate::workspaces::Key::Worktree {
-                                        id: w.worktree.clone(),
-                                        path: w.path.clone(),
-                                    },
-                                }
-                            }) {
+                        if let Some(key) = self.state.workspaces.key_of_tab(&t.tab) {
+                            for p in dropped {
                                 changed.extend(self.state.workspaces.add_pane(&p, &key, ""));
                             }
                         }

@@ -2200,6 +2200,7 @@ fn a_list_beside_the_text_of_the_same_pane() {
         show: Some("p".into()),
         argv: vec![],
         cwd: String::new(),
+        tab: String::new(),
     });
     r.open_list("error");
     r.handle(Event::Scroll {

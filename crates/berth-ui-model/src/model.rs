@@ -315,6 +315,8 @@ pub enum Event {
         show: Option<String>,
         argv: Vec<String>,
         cwd: String,
+        /// 新建的 pane 放进这个标签（窗口当前的标签；daemon 按它定工作区）。
+        tab: String,
     },
     /// 按存着的布局摆出一栏（还没连上时）：属于系统窗口 `host`，显示 `pane`。
     Restored {
@@ -2924,6 +2926,7 @@ impl AppModel {
                 show,
                 argv,
                 cwd,
+                tab,
             } => {
                 let Some(near) = self.windows.get(&from) else {
                     return fx;
@@ -2941,7 +2944,9 @@ impl AppModel {
                 match show {
                     _ if !known => self.give_up_waiting(window, &mut fx),
                     Some(id) => self.set_selection(window, Some(id), &mut fx),
-                    None => self.new_pane(window, pane, size, argv, cwd, String::new(), &mut fx),
+                    None => {
+                        self.new_pane(window, pane, size, argv, cwd, String::new(), tab, &mut fx)
+                    }
                 }
                 fx.push(Effect::RedrawSidebar);
             }
@@ -3236,7 +3241,16 @@ impl AppModel {
                     return fx;
                 };
                 let (near, size) = (win.selected.clone(), (win.cols, win.rows));
-                self.new_pane(window, near, size, argv, cwd, worktree, &mut fx);
+                self.new_pane(
+                    window,
+                    near,
+                    size,
+                    argv,
+                    cwd,
+                    worktree,
+                    String::new(),
+                    &mut fx,
+                );
             }
             Event::Rename { pane, name } => {
                 let cmd = command_envelope::Command::SetTitle(SetTitle { pane, title: name });
@@ -3334,6 +3348,7 @@ impl AppModel {
         argv: Vec<String>,
         cwd: String,
         worktree: String,
+        tab: String,
         fx: &mut Vec<Effect>,
     ) {
         // 画布还没布局（尺寸 0）时用 80×24，之后选中时会按画布改尺寸。
@@ -3342,7 +3357,7 @@ impl AppModel {
             false => (u32::from(cols), u32::from(rows)),
         };
         let cmd = command_envelope::Command::NewPane(NewPane {
-            tab: String::new(),
+            tab,
             title: String::new(),
             near: near.unwrap_or_default(),
             worktree,

@@ -354,16 +354,21 @@ impl State {
 
     /// 新 pane 归到哪个工作区。
     fn place(&mut self, rec: &PaneRec) -> Vec<String> {
-        let worktree = self
-            .worktrees
-            .get(&rec.worktree)
-            .map(|w| (w.id.clone(), w.path.clone()));
-        let key = self.workspaces.key_for(
-            worktree.as_ref().map(|(i, p)| (i.as_str(), p.as_str())),
-            &rec.cwd,
-            repo_root,
-        );
         let tab = self.tab_hints.remove(&rec.id).unwrap_or_default();
+        let key = match self.workspaces.key_of_tab(&tab) {
+            Some(k) => k,
+            None => {
+                let worktree = self
+                    .worktrees
+                    .get(&rec.worktree)
+                    .map(|w| (w.id.clone(), w.path.clone()));
+                self.workspaces.key_for(
+                    worktree.as_ref().map(|(i, p)| (i.as_str(), p.as_str())),
+                    &rec.cwd,
+                    repo_root,
+                )
+            }
+        };
         self.workspaces.add_pane(&rec.id, &key, &tab)
     }
 

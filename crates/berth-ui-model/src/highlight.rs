@@ -685,32 +685,23 @@ mod tests {
 
     #[test]
     fn long_line_is_linear() {
+        // 200 ms 说的是发布版；调试版、机器忙的时候宽一些（平方的话要几分钟，照样抓得到）。
+        let budget =
+            std::time::Duration::from_millis(if cfg!(debug_assertions) { 2000 } else { 200 });
         let text = "let a = 1; ".repeat(100_000);
         let start = std::time::Instant::now();
         let spans = line(Lang::Rust, &mut State::default(), &text);
-        assert!(
-            start.elapsed() < std::time::Duration::from_millis(200),
-            "{:?}",
-            start.elapsed()
-        );
+        assert!(start.elapsed() < budget, "{:?}", start.elapsed());
         assert!(!spans.is_empty());
         // 没收尾的引号、反引号也不会每个位置往后找一遍。
         let ticks = format!("`{}", "a".repeat(1_000_000));
         let start = std::time::Instant::now();
         line(Lang::Md, &mut State::default(), &ticks);
-        assert!(
-            start.elapsed() < std::time::Duration::from_millis(200),
-            "{:?}",
-            start.elapsed()
-        );
+        assert!(start.elapsed() < budget, "{:?}", start.elapsed());
         let quotes = "\"".repeat(1_000_000);
         let start = std::time::Instant::now();
         line(Lang::Ts, &mut State::default(), &quotes);
-        assert!(
-            start.elapsed() < std::time::Duration::from_millis(200),
-            "{:?}",
-            start.elapsed()
-        );
+        assert!(start.elapsed() < budget, "{:?}", start.elapsed());
     }
 
     #[test]
