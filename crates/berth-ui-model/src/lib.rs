@@ -4,6 +4,7 @@ pub mod compose;
 pub mod diffview;
 mod find;
 pub mod handoff;
+pub mod highlight;
 mod history;
 pub mod images;
 pub mod links;
