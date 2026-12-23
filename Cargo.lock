@@ -370,6 +370,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-theme"
+version = "0.1.0"
+dependencies = [
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "berth-ui-model"
 version = "0.1.0"
 dependencies = [
