@@ -60,6 +60,8 @@ pub struct Config {
     pub language: String,
     /// 改过的快捷键：(动作, 组合键)，如 ("new_pane", "cmd+shift+n")。组合键由窗口解析（改了要重开窗口）。
     pub keys: Vec<(String, String)>,
+    /// `[appearance]`：主题、造型与其参数（由 `berth_theme::resolve` 校验与夹值）。
+    pub appearance: berth_theme::AppearanceConfig,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
@@ -280,6 +282,7 @@ impl Default for Config {
             chat_agent: vec!["gemini".into(), "--acp".into()],
             language: "auto".into(),
             keys: Vec::new(),
+            appearance: berth_theme::AppearanceConfig::default(),
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
@@ -339,6 +342,11 @@ pub const KEY_ACTIONS: [&str; 19] = [
     "maximize",
     "settings",
 ];
+
+/// 主题文件的目录：配置文件旁边的 `themes/`。
+pub fn themes_dir() -> Option<PathBuf> {
+    Some(default_path()?.parent()?.join("themes"))
+}
 
 /// 设置窗口改的一项的值。
 #[derive(Clone, Debug, PartialEq)]
@@ -500,6 +508,33 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
                         "keys.{action} 要写成字符串，如 \"cmd+shift+n\"",
                         action = shown(action)
                     )),
+                }
+            }
+            continue;
+        }
+        if section == "appearance" {
+            let Some(items) = value.as_table() else {
+                warnings.push(tr!("appearance 要写成 [appearance] 一节").into());
+                continue;
+            };
+            for (key, v) in items {
+                let text = || {
+                    v.as_str()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                };
+                match key.as_str() {
+                    "theme" | "form" => match text() {
+                        Some(t) if key == "theme" => c.appearance.theme = Some(t),
+                        Some(t) => c.appearance.form = Some(t),
+                        None => warnings.push(tr!("appearance.{key} 要写成字符串", key = key)),
+                    },
+                    "icon_follows_theme" => match v.as_bool() {
+                        Some(b) => c.appearance.icon_follows_theme = b,
+                        None => warnings
+                            .push(tr!("appearance.icon_follows_theme 要 true 或 false").into()),
+                    },
+                    _ => c.appearance.overrides.push((key.clone(), v.clone())),
                 }
             }
             continue;
@@ -740,6 +775,11 @@ mod tests {
     }
 
     #[test]
+    fn app_icons_match_the_theme_crate() {
+        assert_eq!(APP_ICONS, berth_theme::ICONS);
+    }
+
+    #[test]
     fn every_setting_is_read() {
         // 绝对路径的写法各平台不同。
         let chrome = if cfg!(windows) {
@@ -785,6 +825,10 @@ mod tests {
             agent = ["my-acp", "--stdio"]
             [keys]
             new_pane = "cmd+shift+n"
+            [appearance]
+            theme = "纸面"
+            icon_follows_theme = true
+            radius = 4
             [notify]
             command = ["/bin/push", "-x"]
             events = ["message"]
@@ -821,6 +865,12 @@ mod tests {
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
                 language: "en".into(),
                 keys: vec![("new_pane".into(), "cmd+shift+n".into())],
+                appearance: berth_theme::AppearanceConfig {
+                    theme: Some("纸面".into()),
+                    form: None,
+                    icon_follows_theme: true,
+                    overrides: vec![("radius".into(), toml::Value::Integer(4))],
+                },
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],

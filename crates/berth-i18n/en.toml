@@ -981,3 +981,8 @@
 "配置文件" = "config file"
 "（窗口还没记过）" = "(not recorded by the window yet)"
 "连不上：{e}" = "can't connect: {e}"
+
+# --- 外观 ---
+"appearance 要写成 [appearance] 一节" = "appearance must be an [appearance] section"
+"appearance.icon_follows_theme 要 true 或 false" = "appearance.icon_follows_theme must be true or false"
+"appearance.{key} 要写成字符串" = "appearance.{key} must be a string"

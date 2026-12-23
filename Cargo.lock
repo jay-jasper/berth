@@ -211,6 +211,7 @@ version = "0.1.0"
 dependencies = [
  "berth-i18n",
  "berth-pty",
+ "berth-theme",
  "interprocess",
  "rustix",
  "serde_json",

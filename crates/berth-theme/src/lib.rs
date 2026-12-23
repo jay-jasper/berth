@@ -4,10 +4,14 @@
 pub mod builtin;
 pub mod color;
 pub mod derive;
+pub mod form;
 pub mod import;
 pub mod model;
+pub mod resolve;
 
 pub use builtin::{DEFAULT_THEME, ICONS, builtins, find_builtin};
 pub use color::Rgba;
 pub use derive::{TermTokens, Tokens, UI_TOKENS, derive};
+pub use form::Form;
 pub use model::{Appearance, Backdrop, Fit, Glow, Seeds, TerminalColors, ThemeFile};
+pub use resolve::{AppearanceConfig, Os, Resolved, list_themes, resolve};

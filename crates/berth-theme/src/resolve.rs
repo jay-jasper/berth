@@ -1,0 +1,394 @@
+//! 配置里的 `[appearance]` → 用哪个主题、什么造型（spec §5.6）。数值夹在范围里，出问题的写进警告。
+
+use crate::form::{Form, preset};
+use crate::{ThemeFile, Tokens};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl Os {
+    pub fn current() -> Os {
+        if cfg!(target_os = "macos") {
+            Os::MacOs
+        } else if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Linux
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppearanceConfig {
+    pub theme: Option<String>,
+    pub form: Option<String>,
+    pub icon_follows_theme: bool,
+    /// `[appearance]` 里其余的键（造型参数），原样交给 `resolve` 校验。
+    pub overrides: Vec<(String, toml::Value)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub theme: ThemeFile,
+    pub tokens: Tokens,
+    pub form: Form,
+}
+
+/// themes 目录里的主题：(文件名不带扩展名, 主题)，按文件名排序。读不了的跳过。
+pub fn user_themes(dir: Option<&Path>) -> Vec<(String, ThemeFile)> {
+    let Some(Ok(entries)) = dir.map(std::fs::read_dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, ThemeFile)> = entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
+        .filter_map(|e| {
+            let stem = e.path().file_stem()?.to_string_lossy().into_owned();
+            // shortcut: 主题文件不大，整份读；超过 256 KiB 的不当主题。
+            if e.metadata().ok()?.len() > 256 * 1024 {
+                return None;
+            }
+            let text = std::fs::read_to_string(e.path()).ok()?;
+            Some((stem, ThemeFile::parse(&text).ok()?.0))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// 全部主题：(名字, 英文名, 是不是内置)。内置在前（色板顺序），导入的按文件名。
+pub fn list_themes(dir: Option<&Path>) -> Vec<(String, Option<String>, bool)> {
+    crate::builtins()
+        .into_iter()
+        .map(|t| (t.name, t.name_en, true))
+        .chain(
+            user_themes(dir)
+                .into_iter()
+                .map(|(_, t)| (t.name, t.name_en, false)),
+        )
+        .collect()
+}
+
+fn find_theme(name: &str, dir: Option<&Path>) -> Option<ThemeFile> {
+    let user = user_themes(dir);
+    let matches = |t: &ThemeFile| {
+        t.name == name
+            || t.name_en
+                .as_deref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(name))
+    };
+    user.iter()
+        .find(|(_, t)| matches(t))
+        .or_else(|| user.iter().find(|(stem, _)| stem == name))
+        .map(|(_, t)| t.clone())
+        .or_else(|| crate::find_builtin(name))
+}
+
+fn shown(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(60).collect()
+}
+
+/// 一项造型参数；返回 Err(原因) 时这一项不改。
+fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
+    use crate::form::*;
+    let num = || {
+        v.as_float()
+            .or_else(|| v.as_integer().map(|i| i as f64))
+            .map(|f| f as f32)
+            .ok_or("a number".to_string())
+    };
+    let word = || v.as_str().map(str::to_string).ok_or("a string".to_string());
+    let flag = || v.as_bool().ok_or("true or false".to_string());
+    let pick = |opts: &[&str]| -> Result<String, String> {
+        let w = word()?;
+        if opts.contains(&w.as_str()) {
+            Ok(w)
+        } else {
+            Err(opts.join(" / "))
+        }
+    };
+    match key {
+        "title_bar" => {
+            form.title_bar = match pick(&["system", "unified", "compact"])?.as_str() {
+                "system" => TitleBar::System,
+                "unified" => TitleBar::Unified,
+                _ => TitleBar::Compact,
+            }
+        }
+        "panels" => {
+            form.panels = if pick(&["flat", "floating"])? == "flat" {
+                Panels::Flat
+            } else {
+                Panels::Floating
+            }
+        }
+        "shadow" => {
+            form.shadow = match pick(&["none", "small", "medium", "large"])?.as_str() {
+                "none" => Shadow::None,
+                "small" => Shadow::Small,
+                "medium" => Shadow::Medium,
+                _ => Shadow::Large,
+            }
+        }
+        "density" => {
+            form.density = match pick(&["compact", "standard", "comfortable"])?.as_str() {
+                "compact" => Density::Compact,
+                "standard" => Density::Standard,
+                _ => Density::Comfortable,
+            }
+        }
+        "cursor_style" => {
+            form.cursor_style = match pick(&["block", "bar", "underline"])?.as_str() {
+                "block" => CursorStyle::Block,
+                "bar" => CursorStyle::Bar,
+                _ => CursorStyle::Underline,
+            }
+        }
+        "sidebar_position" => {
+            form.sidebar_side = if pick(&["left", "right"])? == "left" {
+                SidebarSide::Left
+            } else {
+                SidebarSide::Right
+            }
+        }
+        "ui_font" => form.ui_font = word()?.trim().chars().take(100).collect(),
+        "cursor_blink" => form.cursor_blink = flag()?,
+        "motion" => form.motion = flag()?,
+        "sidebar_rows" => {
+            let items = v.as_array().ok_or("a list")?;
+            let mut rows = Vec::new();
+            let mut bad = Vec::new();
+            for i in items {
+                match i.as_str() {
+                    Some(r) if SIDEBAR_ROWS.contains(&r) => rows.push(r.to_string()),
+                    other => bad.push(shown(other.unwrap_or("?"))),
+                }
+            }
+            form.sidebar_rows = rows;
+            if !bad.is_empty() {
+                return Err(format!(
+                    "unknown {} ({})",
+                    bad.join(", "),
+                    SIDEBAR_ROWS.join(", ")
+                ));
+            }
+        }
+        k => {
+            let Some((_, lo, hi)) = RANGES.iter().find(|(n, _, _)| *n == k) else {
+                return Err(String::new());
+            };
+            let n = num()?;
+            let clamped = n.clamp(*lo, *hi);
+            match k {
+                "gap" => form.gap = clamped,
+                "radius" => form.radius = clamped,
+                "border" => form.border = clamped,
+                "ui_font_size" => form.ui_font_size = clamped,
+                "line_height" => form.line_height = clamped,
+                "inactive_dim" => form.inactive_dim = clamped,
+                "terminal_padding" => form.terminal_padding = clamped,
+                "sidebar_width" => form.sidebar_width = clamped,
+                _ => form.window_opacity = clamped,
+            }
+            if clamped != n {
+                return Err(format!("{n} is out of range {lo}–{hi}; using {clamped}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved, Vec<String>) {
+    let mut w = Vec::new();
+    let name = cfg.theme.as_deref().unwrap_or(crate::DEFAULT_THEME);
+    let theme = find_theme(name, dir).unwrap_or_else(|| {
+        w.push(format!(
+            "appearance.theme: no theme named {}; using {}",
+            shown(name),
+            crate::DEFAULT_THEME
+        ));
+        crate::find_builtin(crate::DEFAULT_THEME).expect("default theme is built in")
+    });
+    let default_form = match theme.name.as_str() {
+        "晚霞" => "floating",
+        "纸面" => "paper",
+        _ => "flat",
+    };
+    let mut form = match cfg.form.as_deref().map(|f| (f, preset(f))) {
+        Some((_, Some(f))) => f,
+        Some((bad, None)) => {
+            w.push(format!(
+                "appearance.form: {} ({})",
+                shown(bad),
+                crate::form::PRESETS.join(" / ")
+            ));
+            preset(default_form).expect("preset")
+        }
+        None => preset(default_form).expect("preset"),
+    };
+    if os != Os::MacOs {
+        form.title_bar = crate::form::TitleBar::System;
+    }
+    for (k, v) in &cfg.overrides {
+        if let Err(why) = apply(&mut form, k, v) {
+            w.push(match why.as_str() {
+                "" => format!("appearance: unknown key {}", shown(k)),
+                why => format!("appearance.{}: {why}", shown(k)),
+            });
+        }
+    }
+    let (tokens, tw) = crate::derive(&theme);
+    // 内置主题的对比度调整不打扰用户（经典配色照官方的值）；导入的、自己写的才说。
+    if crate::find_builtin(&theme.name).as_ref() != Some(&theme) {
+        w.extend(tw.into_iter().map(|t| format!("theme {}: {t}", theme.name)));
+    }
+    (
+        Resolved {
+            theme,
+            tokens,
+            form,
+        },
+        w,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::{Panels, TitleBar};
+
+    fn cfg(
+        theme: Option<&str>,
+        form: Option<&str>,
+        kv: &[(&str, toml::Value)],
+    ) -> AppearanceConfig {
+        AppearanceConfig {
+            theme: theme.map(str::to_string),
+            form: form.map(str::to_string),
+            icon_follows_theme: false,
+            overrides: kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+        }
+    }
+
+    #[test]
+    fn defaults_are_dusk_and_flat() {
+        let (r, w) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(r.theme.name, "暮色");
+        assert_eq!(
+            (r.form.panels, r.form.title_bar),
+            (Panels::Flat, TitleBar::Unified)
+        );
+    }
+
+    #[test]
+    fn clamps_and_warns() {
+        let (r, w) = resolve(
+            &cfg(
+                None,
+                None,
+                &[("radius", 50.into()), ("line_height", 0.5.into())],
+            ),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!((r.form.radius, r.form.line_height), (20.0, 1.0));
+        assert_eq!(w.len(), 2, "{w:?}");
+    }
+
+    #[test]
+    fn unknown_theme_falls_back() {
+        let (r, w) = resolve(&cfg(Some("没有这个"), None, &[]), None, Os::MacOs);
+        assert_eq!(r.theme.name, "暮色");
+        assert_eq!(w.len(), 1);
+    }
+
+    #[test]
+    fn duplicate_names_take_first_file() {
+        let dir = std::env::temp_dir().join(format!("berth-themes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = |accent: &str| {
+            format!(
+                "name = \"X\"\n[seeds]\nbackground = \"#101010\"\ntext = \"#eeeeee\"\naccent = \"{accent}\"\n"
+            )
+        };
+        std::fs::write(dir.join("a.toml"), t("#ff0000")).unwrap();
+        std::fs::write(dir.join("b.toml"), t("#00ff00")).unwrap();
+        std::fs::write(dir.join("broken.toml"), "nope").unwrap();
+        let (r, _) = resolve(&cfg(Some("X"), None, &[]), Some(&dir), Os::MacOs);
+        assert_eq!(r.theme.seeds.accent, crate::Rgba::rgb(0xff0000));
+        // 也能用文件名找。
+        let (r, _) = resolve(&cfg(Some("b"), None, &[]), Some(&dir), Os::MacOs);
+        assert_eq!(r.theme.seeds.accent, crate::Rgba::rgb(0x00ff00));
+        let names: Vec<String> = list_themes(Some(&dir)).into_iter().map(|t| t.0).collect();
+        assert!(names.len() >= 17 + 2 && names[0] == "暮色", "{names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn afterglow_defaults_to_floating_and_paper_to_paper() {
+        let (r, _) = resolve(&cfg(Some("Afterglow"), None, &[]), None, Os::MacOs);
+        assert_eq!(r.form.panels, Panels::Floating);
+        let (r, _) = resolve(&cfg(Some("纸面"), None, &[]), None, Os::MacOs);
+        assert_eq!(r.form, crate::form::preset("paper").unwrap());
+    }
+
+    #[test]
+    fn non_mac_defaults_to_system_title_bar() {
+        let (r, _) = resolve(&AppearanceConfig::default(), None, Os::Windows);
+        assert_eq!(r.form.title_bar, TitleBar::System);
+        let (r, _) = resolve(
+            &cfg(None, None, &[("title_bar", "unified".into())]),
+            None,
+            Os::Linux,
+        );
+        assert_eq!(r.form.title_bar, TitleBar::Unified);
+    }
+
+    #[test]
+    fn explicit_override_beats_preset() {
+        let (r, w) = resolve(
+            &cfg(
+                Some("晚霞"),
+                Some("sharp"),
+                &[
+                    ("gap", 4.into()),
+                    (
+                        "sidebar_rows",
+                        toml::Value::Array(vec!["port".into(), "x".into()]),
+                    ),
+                ],
+            ),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!((r.form.radius, r.form.gap), (0.0, 4.0));
+        assert_eq!(r.form.sidebar_rows, ["port"]);
+        assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn bad_values_and_unknown_keys_warn() {
+        let (r, w) = resolve(
+            &cfg(
+                None,
+                Some("wobbly"),
+                &[
+                    ("density", "huge".into()),
+                    ("nope", 1.into()),
+                    ("motion", false.into()),
+                ],
+            ),
+            None,
+            Os::MacOs,
+        );
+        assert!(!r.form.motion);
+        assert_eq!(w.len(), 3, "{w:?}");
+    }
+}
