@@ -269,6 +269,14 @@ pub fn apply_patch(snapshot: &mut Snapshot, patch: StatePatch) {
                 }
             }
             Some(state_op::Op::RemoveRepo(r)) => snapshot.repos.retain(|x| x.root != r.root),
+            Some(state_op::Op::UpsertWorkspace(w)) => {
+                match snapshot.workspaces.iter_mut().find(|x| x.id == w.id) {
+                    Some(slot) => *slot = w,
+                    None => snapshot.workspaces.push(w),
+                }
+            }
+            Some(state_op::Op::RemoveWorkspace(r)) => snapshot.workspaces.retain(|x| x.id != r.id),
+            Some(state_op::Op::Windows(w)) => snapshot.windows = w.windows,
             Some(state_op::Op::UpsertWorktree(w)) => {
                 match snapshot.worktrees.iter_mut().find(|x| x.id == w.id) {
                     Some(slot) => *slot = w,

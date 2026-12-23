@@ -421,6 +421,8 @@ mod tests {
     fn sidebar_rows_follow_model_order() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            windows: Default::default(),
+            workspaces: Default::default(),
             layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
@@ -529,6 +531,8 @@ mod tests {
     fn sidebar_label_is_short() {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            windows: Default::default(),
+            workspaces: Default::default(),
             layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
@@ -570,6 +574,8 @@ mod tests {
     fn model(panes: Vec<PaneState>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            windows: Default::default(),
+            workspaces: Default::default(),
             layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),
@@ -778,6 +784,8 @@ mod tests {
     fn with_items(items: Vec<term_proto::msg::AttentionItem>) -> AppModel {
         let mut m = AppModel::new();
         m.handle(Event::Connected(Snapshot {
+            windows: Default::default(),
+            workspaces: Default::default(),
             layouts: Vec::new(),
             repos: Vec::new(),
             worktrees: Vec::new(),

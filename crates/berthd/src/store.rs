@@ -80,6 +80,7 @@ impl Store {
                  title TEXT NOT NULL DEFAULT ''
              );
              CREATE TABLE IF NOT EXISTS layouts (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS workspaces (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS worktrees (
@@ -312,6 +313,23 @@ impl Store {
             params![data],
         )?;
         Ok(())
+    }
+
+    /// 工作区与标签（整份；`State::take_workspaces_blob`）。
+    pub fn save_workspaces(&self, data: &[u8]) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO workspaces (id, data) VALUES (1, ?1)",
+            params![data],
+        )?;
+        Ok(())
+    }
+
+    pub fn workspaces(&self) -> Result<Vec<u8>, StoreError> {
+        let row = self
+            .conn
+            .query_row("SELECT data FROM workspaces WHERE id = 1", [], |r| r.get(0))
+            .optional()?;
+        Ok(row.unwrap_or_default())
     }
 
     pub fn layouts(&self) -> Result<Vec<u8>, StoreError> {

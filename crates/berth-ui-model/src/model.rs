@@ -694,6 +694,10 @@ pub struct AppModel {
     /// 已知的仓库与 worktree（S3c），照 daemon 给的顺序。
     repos: Vec<RepoState>,
     worktrees: Vec<WorktreeState>,
+    /// 工作区与标签（daemon 存着；工作区与标签页规格）。
+    workspaces: Vec<term_proto::msg::Workspace>,
+    /// daemon 记着的上次开着的窗口。
+    saved_windows: Vec<term_proto::msg::WindowView>,
 }
 
 /// 提示里怎么叫一条命令：第一行，太长的截断。
@@ -792,6 +796,8 @@ impl Default for AppModel {
 impl AppModel {
     pub fn new() -> AppModel {
         AppModel {
+            saved_windows: Default::default(),
+            workspaces: Default::default(),
             conn: ConnState::Connecting,
             instance: None,
             epoch: 0,
@@ -3303,6 +3309,7 @@ impl AppModel {
             false => (u32::from(cols), u32::from(rows)),
         };
         let cmd = command_envelope::Command::NewPane(NewPane {
+            tab: String::new(),
             title: String::new(),
             near: near.unwrap_or_default(),
             worktree,
@@ -3648,6 +3655,8 @@ impl AppModel {
         self.inbox = s.attention;
         self.repos = s.repos;
         self.worktrees = s.worktrees;
+        self.workspaces = s.workspaces;
+        self.saved_windows = s.windows;
         self.feed = s.feed;
         self.feed.sort_by_key(|f| f.id);
         self.reconcile_notices(same_instance, fx);
@@ -3756,6 +3765,14 @@ impl AppModel {
                     }
                 }
                 Some(state_op::Op::RemoveRepo(r)) => self.repos.retain(|x| x.root != r.root),
+                Some(state_op::Op::UpsertWorkspace(w)) => {
+                    match self.workspaces.iter_mut().find(|x| x.id == w.id) {
+                        Some(slot) => *slot = w,
+                        None => self.workspaces.push(w),
+                    }
+                }
+                Some(state_op::Op::RemoveWorkspace(r)) => self.workspaces.retain(|x| x.id != r.id),
+                Some(state_op::Op::Windows(w)) => self.saved_windows = w.windows,
                 Some(state_op::Op::UpsertWorktree(w)) => {
                     match self.worktrees.iter_mut().find(|x| x.id == w.id) {
                         Some(slot) => *slot = w,

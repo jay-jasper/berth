@@ -174,6 +174,9 @@ pub struct NewPane {
     /// 在这个 pane 的当前目录里开（S5c；知道的话，否则用 `cwd`）。
     #[prost(string, tag = "8")]
     pub near: String,
+    /// 放进这个终端标签（在当前栏右边分）；空 = 新开一个终端标签。
+    #[prost(string, tag = "9")]
+    pub tab: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -210,6 +213,167 @@ pub struct WindowLayout {
     /// 当前栏的 pane。
     #[prost(string, tag = "2")]
     pub focused: String,
+}
+
+/// 改动标签：看哪个 pane 的改动（与 `berth review` 一样）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct ReviewTab {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
+/// 文件标签：只看。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct FileTab {
+    #[prost(string, tag = "1")]
+    pub path: String,
+    /// 打开时跳到哪一行（从 1 开始；0 = 开头）。
+    #[prost(uint32, tag = "2")]
+    pub line: u32,
+}
+
+/// 工作区里的一个标签（工作区与标签页规格 5.1）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Tab {
+    /// daemon 分配，不复用。
+    #[prost(string, tag = "1")]
+    pub id: String,
+    /// 空 = 自动（终端：当前栏 pane 的名字；改动：「改动」；文件：文件名）。
+    #[prost(string, tag = "2")]
+    pub title: String,
+    #[prost(oneof = "tab::Kind", tags = "3, 4, 5")]
+    pub kind: Option<tab::Kind>,
+}
+
+pub mod tab {
+    #[derive(Clone, PartialEq, prost::Oneof)]
+    pub enum Kind {
+        /// 终端：分屏树与当前栏。
+        #[prost(message, tag = "3")]
+        Terminal(super::WindowLayout),
+        #[prost(message, tag = "4")]
+        Review(super::ReviewTab),
+        #[prost(message, tag = "5")]
+        File(super::FileTab),
+    }
+}
+
+/// 工作区：一个 worktree（`worktree` 非空）或一个普通目录。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct Workspace {
+    /// `wt:<worktree id>` 或 `dir:<路径的哈希>`。
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(string, tag = "2")]
+    pub worktree: String,
+    /// 工作区的目录（worktree 的路径，或目录工作区的路径）。
+    #[prost(string, tag = "3")]
+    pub path: String,
+    #[prost(message, repeated, tag = "4")]
+    pub tabs: Vec<Tab>,
+    /// 最后一次切到的标签。
+    #[prost(string, tag = "5")]
+    pub active: String,
+}
+
+/// 一个窗口在看哪个工作区的哪个标签。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WindowView {
+    #[prost(string, tag = "1")]
+    pub workspace: String,
+    #[prost(string, tag = "2")]
+    pub tab: String,
+}
+
+/// 窗口程序上报：现在开着哪些窗口（整份替换；重启 Berth 时照它开回来）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SaveWindows {
+    #[prost(message, repeated, tag = "1")]
+    pub windows: Vec<WindowView>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoveWorkspace {
+    #[prost(string, tag = "1")]
+    pub id: String,
+}
+
+/// 开一个改动 / 文件标签，或用已经开好的 pane 组一个终端标签（布局模板）。只开终端时用 `NewPane`。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TabNew {
+    #[prost(string, tag = "1")]
+    pub workspace: String,
+    /// 只看 `kind`（与 `title`）；`id` 忽略。
+    #[prost(message, optional, tag = "2")]
+    pub tab: Option<Tab>,
+    /// 放在哪个标签后面；空 = 最后。
+    #[prost(string, tag = "3")]
+    pub after: String,
+    /// 在 pane 里运行的命令：那个 pane 的 id（只许动它所在工作区的标签）。
+    #[prost(string, tag = "4")]
+    pub from_pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TabClose {
+    #[prost(string, tag = "1")]
+    pub tab: String,
+    /// 在 pane 里运行的命令：那个 pane 的 id（只许动它所在工作区的标签）。
+    #[prost(string, tag = "2")]
+    pub from_pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TabSelect {
+    #[prost(string, tag = "1")]
+    pub workspace: String,
+    #[prost(string, tag = "2")]
+    pub tab: String,
+    /// 在 pane 里运行的命令：那个 pane 的 id（只许动它所在工作区的标签）。
+    #[prost(string, tag = "3")]
+    pub from_pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TabMove {
+    #[prost(string, tag = "1")]
+    pub tab: String,
+    #[prost(uint32, tag = "2")]
+    pub index: u32,
+    /// 在 pane 里运行的命令：那个 pane 的 id（只许动它所在工作区的标签）。
+    #[prost(string, tag = "3")]
+    pub from_pane: String,
+}
+
+/// 窗口改了一个终端标签的分屏（分屏、关栏、拖分隔条）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TabSetLayout {
+    #[prost(string, tag = "1")]
+    pub tab: String,
+    #[prost(message, optional, tag = "2")]
+    pub layout: Option<WindowLayout>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct TabRename {
+    #[prost(string, tag = "1")]
+    pub tab: String,
+    #[prost(string, tag = "2")]
+    pub title: String,
+    /// 在 pane 里运行的命令：那个 pane 的 id（只许动它所在工作区的标签）。
+    #[prost(string, tag = "3")]
+    pub from_pane: String,
+}
+
+/// daemon 存盘用：工作区、窗口列表与下一个标签号。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WorkspaceStore {
+    #[prost(message, repeated, tag = "1")]
+    pub workspaces: Vec<Workspace>,
+    #[prost(message, repeated, tag = "2")]
+    pub windows: Vec<WindowView>,
+    #[prost(uint64, tag = "3")]
+    pub next_tab: u64,
 }
 
 /// 所有窗口的布局，整份替换（分屏规格 3.5）。只收窗口程序发的。
@@ -303,7 +467,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -360,6 +524,20 @@ pub mod command_envelope {
         /// 叫一个窗口按这个布局开一个新窗口（`berth layout open`；pane 已经开好）。
         #[prost(message, tag = "29")]
         OpenLayout(super::OpenLayout),
+        #[prost(message, tag = "30")]
+        TabNew(super::TabNew),
+        #[prost(message, tag = "31")]
+        TabClose(super::TabClose),
+        #[prost(message, tag = "32")]
+        TabSelect(super::TabSelect),
+        #[prost(message, tag = "33")]
+        TabMove(super::TabMove),
+        #[prost(message, tag = "34")]
+        TabSetLayout(super::TabSetLayout),
+        #[prost(message, tag = "35")]
+        TabRename(super::TabRename),
+        #[prost(message, tag = "36")]
+        SaveWindows(super::SaveWindows),
     }
 }
 
@@ -514,6 +692,12 @@ pub struct Snapshot {
     /// 存着的窗口布局（分屏规格 3.5）：窗口程序启动后第一次连上时用。
     #[prost(message, repeated, tag = "8")]
     pub layouts: Vec<WindowLayout>,
+    /// 工作区与它们的标签（工作区与标签页规格）。
+    #[prost(message, repeated, tag = "9")]
+    pub workspaces: Vec<Workspace>,
+    /// 上次开着的窗口：窗口程序启动后照它开回来。
+    #[prost(message, repeated, tag = "10")]
+    pub windows: Vec<WindowView>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -527,7 +711,7 @@ pub struct StateOp {
     /// `None`：未知的（更新版本的）操作，客户端跳过并记日志。
     #[prost(
         oneof = "state_op::Op",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16"
     )]
     pub op: Option<state_op::Op>,
 }
@@ -570,6 +754,14 @@ pub mod state_op {
         /// 按这个布局开一个新窗口（不进快照；只发给一个窗口程序）。
         #[prost(message, tag = "13")]
         OpenWindow(super::WindowLayout),
+        /// 工作区（含标签）新增或变化（整份替换）。
+        #[prost(message, tag = "14")]
+        UpsertWorkspace(super::Workspace),
+        #[prost(message, tag = "15")]
+        RemoveWorkspace(super::RemoveWorkspace),
+        /// 窗口列表变了（窗口程序启动时照它开回来）。
+        #[prost(message, tag = "16")]
+        Windows(super::SaveWindows),
     }
 }
 

@@ -1109,7 +1109,7 @@ impl Daemon {
     }
 
     /// 界面上关掉一个 pane：留一阵，期间可以恢复。返回留多少秒；0 = 没什么可留的，已经在结束了。
-    fn close_with_undo(&mut self, id: &str) -> u32 {
+    pub(crate) fn close_with_undo(&mut self, id: &str) -> u32 {
         self.read_config();
         let secs = self.config.undo_close_secs;
         let alive = self.state.pane(id).is_some_and(|r| r.alive);
@@ -1242,6 +1242,11 @@ impl Daemon {
             .inspect_err(|e| log::warn!("layouts: {e}"))
             .unwrap_or_default()
             .windows;
+        // 工作区要在恢复 pane 之前读回来：恢复的 pane 已经在树里，不会再新开标签。
+        match self.store.workspaces() {
+            Ok(blob) => self.state.load_workspaces(&blob),
+            Err(e) => log::warn!("workspaces: {e}"),
+        }
         self.auto_resume = std::fs::read_to_string(self.paths.data_dir.join(AUTO_RESUME))
             .unwrap_or_default()
             .lines()
@@ -1357,6 +1362,9 @@ impl Daemon {
                 self.reconnect(&id);
             }
         }
+        // 树里已经不在的 pane（上次关掉的、过期的）拿掉。
+        let change = self.state.prune_workspaces();
+        self.commit(change);
     }
 
     pub(crate) fn send(&self, conn: u64, f: Frame) {
@@ -1392,6 +1400,11 @@ impl Daemon {
         };
         if let Err(e) = self.store.apply(&change.persist) {
             log::error!("persist: {e}");
+        }
+        if let Some(blob) = self.state.take_workspaces_blob()
+            && let Err(e) = self.store.save_workspaces(&blob)
+        {
+            log::error!("persist workspaces: {e}");
         }
         let targets: Vec<u64> = self
             .conns
@@ -2322,6 +2335,9 @@ impl Daemon {
             self.new_pane_near(conn, cmd_id, np);
             return Flow::Continue;
         }
+        if self.tab_command(conn, cmd_id, &cmd) {
+            return Flow::Continue;
+        }
         if let Command::SaveLayout(l) = cmd {
             let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
             let checked = match window {
@@ -2552,6 +2568,13 @@ impl Daemon {
             | Command::OpenLayout(_)
             | Command::SaveLayout(_)
             | Command::NotifyTest(_)
+            | Command::TabNew(_)
+            | Command::TabClose(_)
+            | Command::TabSelect(_)
+            | Command::TabMove(_)
+            | Command::TabSetLayout(_)
+            | Command::TabRename(_)
+            | Command::SaveWindows(_)
             | Command::Restore(_) => unreachable!(),
         };
         let id = match self.find(pane) {
@@ -2631,6 +2654,13 @@ impl Daemon {
             | Command::OpenLayout(_)
             | Command::SaveLayout(_)
             | Command::NotifyTest(_)
+            | Command::TabNew(_)
+            | Command::TabClose(_)
+            | Command::TabSelect(_)
+            | Command::TabMove(_)
+            | Command::TabSetLayout(_)
+            | Command::TabRename(_)
+            | Command::SaveWindows(_)
             | Command::Restore(_) => unreachable!(),
         }
         self.ack(conn, cmd_id, id);
@@ -2810,6 +2840,7 @@ impl Daemon {
         mut np: NewPane,
         keep: Option<PaneRec>,
     ) -> Option<String> {
+        self.state.hint_tab(&id, &np.tab);
         self.read_config();
         let holder_src = match &self.holder_src {
             Ok(p) => p.clone(),

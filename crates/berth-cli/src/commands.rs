@@ -615,6 +615,7 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 .collect();
             let id = reply(
                 c.command(Command::NewPane(NewPane {
+                    tab: String::new(),
                     near: String::new(),
                     title: String::new(),
                     // daemon 按 id / 路径 / 分支名找，并以它的路径为 cwd。

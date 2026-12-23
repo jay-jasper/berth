@@ -20,6 +20,11 @@ pub fn check(l: &SaveLayout) -> Result<(), String> {
     Ok(())
 }
 
+/// 一个标签的分屏树：同样的大小、深度、形状限制。
+pub fn check_tree(root: &LayoutNode) -> Result<(), String> {
+    node(root, 1, &mut 0)
+}
+
 fn node(n: &LayoutNode, depth: usize, leaves: &mut usize) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err(tr!("最多嵌套 {MAX_DEPTH} 层", MAX_DEPTH = MAX_DEPTH));

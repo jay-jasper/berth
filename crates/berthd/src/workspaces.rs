@@ -1,0 +1,668 @@
+//! 工作区与标签（工作区与标签页规格 5.1）：pane 归属、标签的增删改、分屏树里放进 / 拿掉 pane。
+//! 纯数据，不碰进程与连接；`State` 拿它生成补丁，daemon 存盘。
+
+use term_proto::msg::{
+    LayoutNode, Tab, WindowLayout, WindowView, Workspace, WorkspaceStore, tab::Kind,
+};
+
+/// 一个 pane 该归到哪个工作区。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Worktree { id: String, path: String },
+    Folder { path: String },
+}
+
+pub fn ws_id(key: &Key) -> String {
+    match key {
+        Key::Worktree { id, .. } => format!("wt:{id}"),
+        Key::Folder { path } => format!("dir:{:016x}", berth_client::paths::fnv1a(path.as_bytes())),
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Workspaces {
+    list: Vec<Workspace>,
+    windows: Vec<WindowView>,
+    next_tab: u64,
+}
+
+fn tab_id(n: u64) -> String {
+    format!("t{n}")
+}
+
+fn terminal(pane: &str) -> Kind {
+    Kind::Terminal(WindowLayout {
+        root: Some(LayoutNode {
+            pane: pane.into(),
+            ..Default::default()
+        }),
+        focused: pane.into(),
+    })
+}
+
+/// `pane` 是不是在 `dir` 里（或就是它）：按路径分段比，`/rx` 不在 `/r` 里。
+fn within(path: &str, dir: &str) -> bool {
+    let (p, d) = (path.trim_end_matches('/'), dir.trim_end_matches('/'));
+    p == d
+        || p.strip_prefix(d)
+            .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+}
+
+/// 在 `focused` 那一栏右边分出 `pane`（找不到 focused 就分在整棵树右边）。
+fn insert_right(root: LayoutNode, focused: &str, pane: &str) -> LayoutNode {
+    fn walk(n: LayoutNode, focused: &str, pane: &str, done: &mut bool) -> LayoutNode {
+        if *done {
+            return n;
+        }
+        if n.children.is_empty() {
+            if n.pane == focused {
+                *done = true;
+                let size = n.size;
+                return LayoutNode {
+                    vertical: false,
+                    children: vec![
+                        LayoutNode { size: 0, ..n },
+                        LayoutNode {
+                            pane: pane.into(),
+                            ..Default::default()
+                        },
+                    ],
+                    size,
+                    ..Default::default()
+                };
+            }
+            return n;
+        }
+        let children = n
+            .children
+            .into_iter()
+            .map(|c| walk(c, focused, pane, done))
+            .collect();
+        LayoutNode { children, ..n }
+    }
+    let mut done = false;
+    let out = walk(root.clone(), focused, pane, &mut done);
+    if done {
+        return out;
+    }
+    LayoutNode {
+        vertical: false,
+        children: vec![
+            root,
+            LayoutNode {
+                pane: pane.into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+/// 拿掉一个叶子；只剩一个孩子的那一层收起来；树空了是 None。
+fn remove_leaf(n: LayoutNode, pane: &str) -> Option<LayoutNode> {
+    if n.children.is_empty() {
+        return (n.pane != pane).then_some(n);
+    }
+    let size = n.size;
+    let mut kids: Vec<LayoutNode> = n
+        .children
+        .into_iter()
+        .filter_map(|c| remove_leaf(c, pane))
+        .collect();
+    match kids.len() {
+        0 => None,
+        1 => {
+            let mut only = kids.remove(0);
+            only.size = size;
+            Some(only)
+        }
+        _ => Some(LayoutNode {
+            children: kids,
+            ..n
+        }),
+    }
+}
+
+impl Workspaces {
+    pub fn load(s: WorkspaceStore) -> Workspaces {
+        Workspaces {
+            list: s.workspaces,
+            windows: s.windows,
+            next_tab: s.next_tab,
+        }
+    }
+
+    pub fn to_store(&self) -> WorkspaceStore {
+        WorkspaceStore {
+            workspaces: self.list.clone(),
+            windows: self.windows.clone(),
+            next_tab: self.next_tab,
+        }
+    }
+
+    pub fn list(&self) -> &[Workspace] {
+        &self.list
+    }
+
+    pub fn windows(&self) -> &[WindowView] {
+        &self.windows
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Workspace> {
+        self.list.iter().find(|w| w.id == id)
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut Workspace> {
+        self.list.iter_mut().find(|w| w.id == id)
+    }
+
+    /// 标签在哪个工作区：(工作区下标, 标签下标)。
+    fn find_tab(&self, tab: &str) -> Option<(usize, usize)> {
+        self.list
+            .iter()
+            .enumerate()
+            .find_map(|(i, w)| w.tabs.iter().position(|t| t.id == tab).map(|j| (i, j)))
+    }
+
+    /// pane 的工作区：给了 worktree 就是它；否则 cwd 落在哪个已有的目录工作区里（取最深的）；都没有就新建，目录取 cwd 所在的 git 仓库根（不是仓库取 cwd）。
+    pub fn key_for(
+        &self,
+        worktree: Option<(&str, &str)>,
+        cwd: &str,
+        repo_root: impl Fn(&str) -> Option<String>,
+    ) -> Key {
+        if let Some((id, path)) = worktree.filter(|(id, _)| !id.is_empty()) {
+            return Key::Worktree {
+                id: id.into(),
+                path: path.into(),
+            };
+        }
+        let known = self
+            .list
+            .iter()
+            .filter(|w| w.worktree.is_empty() && within(cwd, &w.path))
+            .max_by_key(|w| w.path.len());
+        if let Some(w) = known {
+            return Key::Folder {
+                path: w.path.clone(),
+            };
+        }
+        Key::Folder {
+            path: repo_root(cwd).unwrap_or_else(|| cwd.to_string()),
+        }
+    }
+
+    fn ensure(&mut self, key: &Key) -> usize {
+        let id = ws_id(key);
+        if let Some(i) = self.list.iter().position(|w| w.id == id) {
+            return i;
+        }
+        let (worktree, path) = match key {
+            Key::Worktree { id, path } => (id.clone(), path.clone()),
+            Key::Folder { path } => (String::new(), path.clone()),
+        };
+        self.list.push(Workspace {
+            id,
+            worktree,
+            path,
+            tabs: Vec::new(),
+            active: String::new(),
+        });
+        self.list.len() - 1
+    }
+
+    fn next_id(&mut self) -> String {
+        self.next_tab += 1;
+        tab_id(self.next_tab)
+    }
+
+    /// 放进一个标签：`tab` 是已有的终端标签就在它当前栏右边分，否则新开一个终端标签。返回变了的工作区 id。
+    pub fn add_pane(&mut self, pane: &str, key: &Key, tab: &str) -> Vec<String> {
+        if self.workspace_of_pane(pane).is_some() {
+            return Vec::new();
+        }
+        let i = self.ensure(key);
+        let into = self.list[i]
+            .tabs
+            .iter_mut()
+            .find(|t| !tab.is_empty() && t.id == tab);
+        if let Some(Tab {
+            kind: Some(Kind::Terminal(l)),
+            ..
+        }) = into
+        {
+            let root = l.root.take().unwrap_or_default();
+            l.root = Some(insert_right(root, &l.focused.clone(), pane));
+            l.focused = pane.into();
+        } else {
+            let id = self.next_id();
+            let w = &mut self.list[i];
+            w.tabs.push(Tab {
+                id: id.clone(),
+                title: String::new(),
+                kind: Some(terminal(pane)),
+            });
+            w.active = id;
+        }
+        vec![self.list[i].id.clone()]
+    }
+
+    /// 关掉的 pane 从树里拿掉；终端标签空了就关掉它。返回变了的工作区 id。
+    pub fn remove_pane(&mut self, pane: &str) -> Vec<String> {
+        let mut changed = Vec::new();
+        for w in &mut self.list {
+            let mut hit = false;
+            w.tabs.retain_mut(|t| {
+                let Some(Kind::Terminal(l)) = &mut t.kind else {
+                    return true;
+                };
+                let Some(root) = l.root.take() else {
+                    return false;
+                };
+                if !leaves(&root).iter().any(|p| p == pane) {
+                    l.root = Some(root);
+                    return true;
+                }
+                hit = true;
+                match remove_leaf(root, pane) {
+                    Some(r) => {
+                        if l.focused == pane {
+                            l.focused = leaves(&r).into_iter().next().unwrap_or_default();
+                        }
+                        l.root = Some(r);
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if hit {
+                if !w.tabs.iter().any(|t| t.id == w.active) {
+                    w.active = w.tabs.last().map(|t| t.id.clone()).unwrap_or_default();
+                }
+                changed.push(w.id.clone());
+            }
+        }
+        changed
+    }
+
+    pub fn workspace_of_pane(&self, pane: &str) -> Option<&Workspace> {
+        self.list.iter().find(|w| {
+            w.tabs.iter().any(|t| match &t.kind {
+                Some(Kind::Terminal(l)) => l
+                    .root
+                    .as_ref()
+                    .is_some_and(|r| leaves(r).iter().any(|p| p == pane)),
+                _ => false,
+            })
+        })
+    }
+
+    /// 新标签（改动、文件，或布局模板的终端），返回标签 id。
+    pub fn new_tab(&mut self, ws: &str, tab: Tab, after: &str) -> Result<String, String> {
+        if self.get(ws).is_none() {
+            return Err(format!("no workspace {ws:?}"));
+        }
+        if tab.kind.is_none() {
+            return Err("tab has no kind".into());
+        }
+        let id = self.next_id();
+        let w = self.get_mut(ws).expect("checked");
+        let at = w
+            .tabs
+            .iter()
+            .position(|t| t.id == after)
+            .map_or(w.tabs.len(), |i| i + 1);
+        w.tabs.insert(
+            at,
+            Tab {
+                id: id.clone(),
+                ..tab
+            },
+        );
+        w.active = id.clone();
+        Ok(id)
+    }
+
+    /// 关掉一个标签：改动 / 文件标签直接拿掉，返回 (工作区, [])；终端标签返回它里面的 pane（调用方去关它们，最后一个关了标签就没了）。
+    pub fn close_tab(&mut self, tab: &str) -> Result<(String, Vec<String>), String> {
+        let (i, j) = self
+            .find_tab(tab)
+            .ok_or_else(|| format!("no tab {tab:?}"))?;
+        let w = &mut self.list[i];
+        if let Some(Kind::Terminal(l)) = &w.tabs[j].kind {
+            return Ok((
+                w.id.clone(),
+                l.root.as_ref().map(leaves).unwrap_or_default(),
+            ));
+        }
+        w.tabs.remove(j);
+        if w.active == tab {
+            w.active = w
+                .tabs
+                .get(j)
+                .or(w.tabs.last())
+                .map(|t| t.id.clone())
+                .unwrap_or_default();
+        }
+        Ok((w.id.clone(), Vec::new()))
+    }
+
+    pub fn select(&mut self, ws: &str, tab: &str) -> Result<(), String> {
+        let w = self
+            .get_mut(ws)
+            .ok_or_else(|| format!("no workspace {ws:?}"))?;
+        if !w.tabs.iter().any(|t| t.id == tab) {
+            return Err(format!("no tab {tab:?} in {ws:?}"));
+        }
+        w.active = tab.into();
+        Ok(())
+    }
+
+    pub fn move_tab(&mut self, tab: &str, index: usize) -> Result<String, String> {
+        let (i, j) = self
+            .find_tab(tab)
+            .ok_or_else(|| format!("no tab {tab:?}"))?;
+        let w = &mut self.list[i];
+        let t = w.tabs.remove(j);
+        w.tabs.insert(index.min(w.tabs.len()), t);
+        Ok(w.id.clone())
+    }
+
+    pub fn rename(&mut self, tab: &str, title: &str) -> Result<String, String> {
+        let (i, j) = self
+            .find_tab(tab)
+            .ok_or_else(|| format!("no tab {tab:?}"))?;
+        self.list[i].tabs[j].title = title.chars().filter(|c| !c.is_control()).take(80).collect();
+        Ok(self.list[i].id.clone())
+    }
+
+    /// 换一个终端标签的分屏。新树里的 pane 都要是这个工作区的、每个只出现一次；原来在、新树里没有的 pane 返回，调用方给它们各开一个标签。
+    pub fn set_layout(
+        &mut self,
+        tab: &str,
+        layout: WindowLayout,
+        in_ws: impl Fn(&str) -> bool,
+    ) -> Result<(String, Vec<String>), String> {
+        let (i, j) = self
+            .find_tab(tab)
+            .ok_or_else(|| format!("no tab {tab:?}"))?;
+        let root = layout.root.clone().ok_or("empty layout")?;
+        crate::layouts::check_tree(&root)?;
+        let new = leaves(&root);
+        let mut seen = std::collections::HashSet::new();
+        for p in &new {
+            if !seen.insert(p.clone()) {
+                return Err(format!("pane {p} appears twice"));
+            }
+            if !in_ws(p) {
+                return Err(format!("pane {p} is not in this workspace"));
+            }
+            // 不能从别的标签里抢过来（别的标签还有它）。
+            let elsewhere = self.list.iter().flat_map(|w| &w.tabs).any(|t| {
+                t.id != tab
+                    && matches!(&t.kind, Some(Kind::Terminal(l)) if l.root.as_ref().is_some_and(|r| leaves(r).contains(p)))
+            });
+            if elsewhere {
+                return Err(format!("pane {p} is in another tab"));
+            }
+        }
+        let w = &mut self.list[i];
+        let Some(Kind::Terminal(old)) = &mut w.tabs[j].kind else {
+            return Err("not a terminal tab".into());
+        };
+        let before = old.root.as_ref().map(leaves).unwrap_or_default();
+        let dropped = before.into_iter().filter(|p| !new.contains(p)).collect();
+        let focused = if new.contains(&layout.focused) {
+            layout.focused
+        } else {
+            new[0].clone()
+        };
+        *old = WindowLayout {
+            root: Some(root),
+            focused,
+        };
+        Ok((w.id.clone(), dropped))
+    }
+
+    pub fn set_windows(&mut self, windows: Vec<WindowView>) {
+        self.windows = windows;
+    }
+
+    /// 去掉树里已经不存在的 pane（启动时）。返回变了的工作区 id。
+    pub fn prune(&mut self, exists: impl Fn(&str) -> bool) -> Vec<String> {
+        let gone: Vec<String> = self
+            .list
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .filter_map(|t| match &t.kind {
+                Some(Kind::Terminal(l)) => l.root.as_ref().map(leaves),
+                _ => None,
+            })
+            .flatten()
+            .filter(|p| !exists(p))
+            .collect();
+        let mut changed = Vec::new();
+        for p in gone {
+            for id in self.remove_pane(&p) {
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+            }
+        }
+        changed
+    }
+}
+
+/// 树里的叶子（pane），从左到右、从上到下。
+pub fn leaves(n: &LayoutNode) -> Vec<String> {
+    if n.children.is_empty() {
+        return if n.pane.is_empty() {
+            Vec::new()
+        } else {
+            vec![n.pane.clone()]
+        };
+    }
+    n.children.iter().flat_map(leaves).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaf(p: &str) -> LayoutNode {
+        LayoutNode {
+            pane: p.into(),
+            ..Default::default()
+        }
+    }
+
+    fn terminal_panes(w: &Workspace, tab: &str) -> Vec<String> {
+        let t = w.tabs.iter().find(|t| t.id == tab).unwrap();
+        match &t.kind {
+            Some(Kind::Terminal(l)) => leaves(l.root.as_ref().unwrap()),
+            _ => vec![],
+        }
+    }
+
+    fn wt(id: &str) -> Key {
+        Key::Worktree {
+            id: id.into(),
+            path: format!("/repo/{id}"),
+        }
+    }
+
+    #[test]
+    fn pane_goes_to_its_worktree_workspace() {
+        let mut w = Workspaces::default();
+        let k = w.key_for(Some(("w1", "/repo/w1")), "/repo/w1/src", |_| None);
+        assert_eq!(k, wt("w1"));
+        let changed = w.add_pane("p1", &k, "");
+        assert_eq!(changed, vec!["wt:w1".to_string()]);
+        let ws = w.get("wt:w1").unwrap();
+        assert_eq!(
+            (ws.tabs.len(), ws.path.as_str(), ws.worktree.as_str()),
+            (1, "/repo/w1", "w1")
+        );
+        assert_eq!(ws.active, ws.tabs[0].id);
+        assert_eq!(terminal_panes(ws, &ws.active), ["p1"]);
+    }
+
+    #[test]
+    fn subdirectory_joins_the_ancestor_folder_workspace() {
+        let mut w = Workspaces::default();
+        let k = w.key_for(None, "/r", |_| None);
+        assert_eq!(k, Key::Folder { path: "/r".into() });
+        w.add_pane("p1", &k, "");
+        assert_eq!(
+            w.key_for(None, "/r/src/a", |_| None),
+            Key::Folder { path: "/r".into() }
+        );
+        // 不是已有的：取仓库根。
+        assert_eq!(
+            w.key_for(None, "/other/x", |_| Some("/other".into())),
+            Key::Folder {
+                path: "/other".into()
+            }
+        );
+        // /rx 不是 /r 的子目录。
+        assert_eq!(
+            w.key_for(None, "/rx", |_| None),
+            Key::Folder { path: "/rx".into() }
+        );
+    }
+
+    #[test]
+    fn tab_pane_split_right() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let tab = w.get("wt:w1").unwrap().active.clone();
+        w.add_pane("p2", &wt("w1"), &tab);
+        let ws = w.get("wt:w1").unwrap();
+        assert_eq!(ws.tabs.len(), 1);
+        assert_eq!(terminal_panes(ws, &tab), ["p1", "p2"]);
+        // 不存在的标签：新开一个。
+        w.add_pane("p3", &wt("w1"), "nope");
+        assert_eq!(w.get("wt:w1").unwrap().tabs.len(), 2);
+        assert_eq!(w.workspace_of_pane("p3").unwrap().id, "wt:w1");
+    }
+
+    #[test]
+    fn closing_the_last_pane_closes_the_tab_but_keeps_the_workspace() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let tab = w.get("wt:w1").unwrap().active.clone();
+        w.add_pane("p2", &wt("w1"), &tab);
+        w.remove_pane("p1");
+        assert_eq!(terminal_panes(w.get("wt:w1").unwrap(), &tab), ["p2"]);
+        assert_eq!(w.remove_pane("p2"), vec!["wt:w1".to_string()]);
+        let ws = w.get("wt:w1").unwrap();
+        assert!(ws.tabs.is_empty() && ws.active.is_empty());
+        assert!(w.remove_pane("p9").is_empty());
+    }
+
+    #[test]
+    fn set_layout_rejects_foreign_or_duplicate_panes() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let tab = w.get("wt:w1").unwrap().active.clone();
+        let dup = WindowLayout {
+            root: Some(LayoutNode {
+                children: vec![leaf("p1"), leaf("p1")],
+                ..Default::default()
+            }),
+            focused: "p1".into(),
+        };
+        assert!(w.set_layout(&tab, dup, |_| true).is_err());
+        let foreign = WindowLayout {
+            root: Some(leaf("px")),
+            focused: "px".into(),
+        };
+        assert!(w.set_layout(&tab, foreign, |p| p == "p1").is_err());
+    }
+
+    #[test]
+    fn set_layout_returns_dropped_live_panes() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let tab = w.get("wt:w1").unwrap().active.clone();
+        w.add_pane("p2", &wt("w1"), &tab);
+        let only = WindowLayout {
+            root: Some(leaf("p1")),
+            focused: "p1".into(),
+        };
+        let (ws, dropped) = w.set_layout(&tab, only, |_| true).unwrap();
+        assert_eq!((ws.as_str(), dropped), ("wt:w1", vec!["p2".to_string()]));
+    }
+
+    #[test]
+    fn tab_ids_are_never_reused() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let first = w.get("wt:w1").unwrap().active.clone();
+        w.remove_pane("p1");
+        w.add_pane("p2", &wt("w1"), "");
+        assert_ne!(w.get("wt:w1").unwrap().active, first);
+        // 存下来再读回来，下一个号接着往上。
+        let mut back = Workspaces::load(w.to_store());
+        back.add_pane("p3", &wt("w1"), "");
+        let ids: Vec<String> = back
+            .get("wt:w1")
+            .unwrap()
+            .tabs
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+    }
+
+    #[test]
+    fn file_and_review_tabs_close_directly_terminal_returns_panes() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let file = Tab {
+            kind: Some(Kind::File(term_proto::msg::FileTab {
+                path: "/repo/w1/a.rs".into(),
+                line: 3,
+            })),
+            ..Default::default()
+        };
+        let id = w.new_tab("wt:w1", file, "").unwrap();
+        assert_eq!(w.get("wt:w1").unwrap().active, id);
+        assert_eq!(w.close_tab(&id).unwrap(), ("wt:w1".to_string(), vec![]));
+        let term = w.get("wt:w1").unwrap().tabs[0].id.clone();
+        assert_eq!(w.close_tab(&term).unwrap().1, vec!["p1".to_string()]);
+        assert!(w.new_tab("nope", Tab::default(), "").is_err());
+    }
+
+    #[test]
+    fn move_and_rename() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        w.add_pane("p2", &wt("w1"), "");
+        let ids: Vec<String> = w
+            .get("wt:w1")
+            .unwrap()
+            .tabs
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        w.move_tab(&ids[1], 0).unwrap();
+        assert_eq!(w.get("wt:w1").unwrap().tabs[0].id, ids[1]);
+        w.rename(&ids[0], "dev").unwrap();
+        assert_eq!(w.get("wt:w1").unwrap().tabs[1].title, "dev");
+        w.select("wt:w1", &ids[0]).unwrap();
+        assert_eq!(w.get("wt:w1").unwrap().active, ids[0]);
+        assert!(w.select("wt:w1", "nope").is_err());
+    }
+
+    #[test]
+    fn prune_drops_missing_panes() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let tab = w.get("wt:w1").unwrap().active.clone();
+        w.add_pane("p2", &wt("w1"), &tab);
+        assert_eq!(w.prune(|p| p == "p2"), vec!["wt:w1".to_string()]);
+        assert_eq!(terminal_panes(w.get("wt:w1").unwrap(), &tab), ["p2"]);
+    }
+}

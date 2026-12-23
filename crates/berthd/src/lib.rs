@@ -31,8 +31,10 @@ pub mod shims;
 mod sleep;
 pub mod state;
 pub mod store;
+mod tabcmds;
 pub(crate) mod tasks;
 pub mod turns;
+pub mod workspaces;
 mod worktrees;
 
 // 客户端代码在 berth-client（S1b 计划 3）；旧路径保留。

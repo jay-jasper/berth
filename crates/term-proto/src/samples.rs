@@ -160,6 +160,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.layouts",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![sample_layout()],
                 ..Default::default()
             }),
@@ -648,6 +650,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 worktree: String::new(),
                 title: String::new(),
                 near: String::new(),
+                tab: String::new(),
             })),
         ),
         (
@@ -712,6 +715,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
@@ -1301,6 +1306,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.worktrees",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![],
                 instance: s("i"),
                 epoch: 1,
@@ -1819,6 +1826,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.feed",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
@@ -1890,6 +1899,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.attention",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
@@ -1929,6 +1940,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.status",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
@@ -1955,6 +1968,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "Snapshot.out_seq",
             Frame::Snapshot(Snapshot {
+                workspaces: vec![],
+                windows: vec![],
                 layouts: vec![],
                 repos: Vec::new(),
                 worktrees: Vec::new(),
@@ -1968,7 +1983,135 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                 }],
             }),
         ),
+        (
+            "Snapshot.workspaces",
+            Frame::Snapshot(Snapshot {
+                workspaces: vec![sample_workspace()],
+                windows: vec![WindowView {
+                    workspace: s("wt:w1"),
+                    tab: s("t1"),
+                }],
+                instance: s("inst"),
+                epoch: 6,
+                ..Default::default()
+            }),
+        ),
+        (
+            "StatePatch.workspaces",
+            Frame::StatePatch(StatePatch {
+                epoch: 7,
+                ops: vec![
+                    StateOp {
+                        op: Some(state_op::Op::UpsertWorkspace(sample_workspace())),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::RemoveWorkspace(RemoveWorkspace {
+                            id: s("dir:1"),
+                        })),
+                    },
+                    StateOp {
+                        op: Some(state_op::Op::Windows(SaveWindows {
+                            windows: vec![WindowView {
+                                workspace: s("wt:w1"),
+                                tab: s("t2"),
+                            }],
+                        })),
+                    },
+                ],
+            }),
+        ),
+        (
+            "Command.TabNew",
+            command(command_envelope::Command::TabNew(TabNew {
+                workspace: s("wt:w1"),
+                tab: Some(Tab {
+                    kind: Some(tab::Kind::Review(ReviewTab { pane: s("p1") })),
+                    ..Default::default()
+                }),
+                after: s("t1"),
+                from_pane: s("p1"),
+            })),
+        ),
+        (
+            "Command.TabClose",
+            command(command_envelope::Command::TabClose(TabClose {
+                tab: s("t2"),
+                from_pane: String::new(),
+            })),
+        ),
+        (
+            "Command.TabSelect",
+            command(command_envelope::Command::TabSelect(TabSelect {
+                workspace: s("wt:w1"),
+                tab: s("t1"),
+                from_pane: String::new(),
+            })),
+        ),
+        (
+            "Command.TabMove",
+            command(command_envelope::Command::TabMove(TabMove {
+                tab: s("t1"),
+                index: 2,
+                from_pane: String::new(),
+            })),
+        ),
+        (
+            "Command.TabSetLayout",
+            command(command_envelope::Command::TabSetLayout(TabSetLayout {
+                tab: s("t1"),
+                layout: Some(sample_layout()),
+            })),
+        ),
+        (
+            "Command.TabRename",
+            command(command_envelope::Command::TabRename(TabRename {
+                tab: s("t1"),
+                title: s("dev"),
+                from_pane: String::new(),
+            })),
+        ),
+        (
+            "Command.SaveWindows",
+            command(command_envelope::Command::SaveWindows(SaveWindows {
+                windows: vec![WindowView {
+                    workspace: s("wt:w1"),
+                    tab: s("t1"),
+                }],
+            })),
+        ),
+        (
+            "Command.NewPane.tab",
+            command(command_envelope::Command::NewPane(NewPane {
+                argv: vec![s("zsh")],
+                tab: s("t1"),
+                ..Default::default()
+            })),
+        ),
     ]
+}
+
+fn sample_workspace() -> Workspace {
+    Workspace {
+        id: s("wt:w1"),
+        worktree: s("w1"),
+        path: s("/r/w1"),
+        tabs: vec![
+            Tab {
+                id: s("t1"),
+                title: String::new(),
+                kind: Some(tab::Kind::Terminal(sample_layout())),
+            },
+            Tab {
+                id: s("t2"),
+                title: s("a.rs"),
+                kind: Some(tab::Kind::File(FileTab {
+                    path: s("/r/w1/a.rs"),
+                    line: 3,
+                })),
+            },
+        ],
+        active: s("t1"),
+    }
 }
 
 fn image_table() -> ImageTable {

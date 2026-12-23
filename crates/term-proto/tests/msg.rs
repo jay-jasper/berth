@@ -18,6 +18,7 @@ fn new_pane_round_trip() {
         cmd_id: 7,
         base_epoch: 41,
         command: Some(command_envelope::Command::NewPane(NewPane {
+            tab: String::new(),
             near: String::new(),
             title: String::new(),
             worktree: String::new(),
@@ -177,6 +178,8 @@ fn item(id: u64, read: bool) -> AttentionItem {
 #[test]
 fn attention_roundtrip() {
     let snap = Snapshot {
+        windows: Vec::new(),
+        workspaces: Vec::new(),
         layouts: Vec::new(),
         repos: Vec::new(),
         worktrees: Vec::new(),

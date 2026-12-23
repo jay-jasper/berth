@@ -186,6 +186,12 @@ pub struct State {
     worktrees: BTreeMap<String, WorktreeState>,
     /// 存着的窗口布局（分屏规格 3.5）：只进快照，变了不发补丁（窗口程序只在启动时用一次）。
     pub(crate) layouts: Vec<WindowLayout>,
+    /// 工作区与标签（工作区与标签页规格）。
+    pub(crate) workspaces: crate::workspaces::Workspaces,
+    /// 新建 pane 时要放进的标签（`NewPane.tab`），放进去就删。
+    tab_hints: BTreeMap<String, String>,
+    /// 工作区改过、还没存盘。
+    ws_dirty: bool,
     ring: VecDeque<StatePatch>,
     ring_cap: usize,
 }
@@ -201,6 +207,9 @@ impl State {
             repos: BTreeMap::new(),
             worktrees: BTreeMap::new(),
             layouts: Vec::new(),
+            workspaces: Default::default(),
+            tab_hints: BTreeMap::new(),
+            ws_dirty: false,
             ring: VecDeque::new(),
             ring_cap: ring_cap.max(1),
         }
@@ -263,6 +272,91 @@ impl State {
         Change { patch, persist }
     }
 
+    /// 新建的 pane 要放进哪个标签（在它第一次 `upsert` 之前说）。
+    pub fn hint_tab(&mut self, pane: &str, tab: &str) {
+        if !tab.is_empty() {
+            self.tab_hints.insert(pane.to_string(), tab.to_string());
+        }
+    }
+
+    /// 这些工作区变了：补丁里的几条，并记下要存盘。
+    fn ws_ops(&mut self, changed: Vec<String>) -> Vec<state_op::Op> {
+        if !changed.is_empty() {
+            self.ws_dirty = true;
+        }
+        changed
+            .iter()
+            .filter_map(|id| self.workspaces.get(id).cloned())
+            .map(state_op::Op::UpsertWorkspace)
+            .collect()
+    }
+
+    /// 工作区命令改完之后发补丁（不改 pane）。
+    pub fn workspaces_changed(&mut self, changed: Vec<String>) -> Option<Change> {
+        let ops = self.ws_ops(changed);
+        (!ops.is_empty()).then(|| self.commit_ops(ops, Persist::None))
+    }
+
+    /// 窗口列表变了。
+    pub fn windows_changed(&mut self, windows: Vec<term_proto::msg::WindowView>) -> Option<Change> {
+        if self.workspaces.windows() == windows.as_slice() {
+            return None;
+        }
+        self.workspaces.set_windows(windows.clone());
+        self.ws_dirty = true;
+        Some(self.commit(
+            state_op::Op::Windows(term_proto::msg::SaveWindows { windows }),
+            Persist::None,
+        ))
+    }
+
+    /// 要存的工作区（改过才有）：带标记头的 protobuf，旧格式的布局数据读到会被丢掉。
+    pub fn take_workspaces_blob(&mut self) -> Option<Vec<u8>> {
+        if !std::mem::take(&mut self.ws_dirty) {
+            return None;
+        }
+        let mut out = WS_MAGIC.to_vec();
+        out.extend(prost::Message::encode_to_vec(&self.workspaces.to_store()));
+        Some(out)
+    }
+
+    /// 读存着的工作区；没有、旧格式、读不了的都当没有（不兼容旧数据）。
+    pub fn load_workspaces(&mut self, blob: &[u8]) {
+        let Some(body) = blob.strip_prefix(WS_MAGIC) else {
+            if !blob.is_empty() {
+                log::info!("workspaces: discarding an old layout record");
+                self.ws_dirty = true;
+            }
+            return;
+        };
+        match <term_proto::msg::WorkspaceStore as prost::Message>::decode(body) {
+            Ok(s) => self.workspaces = crate::workspaces::Workspaces::load(s),
+            Err(e) => log::warn!("workspaces: {e}"),
+        }
+    }
+
+    /// 启动恢复完之后：树里已经不在的 pane 拿掉。
+    pub fn prune_workspaces(&mut self) -> Option<Change> {
+        let panes = &self.panes;
+        let changed = self.workspaces.prune(|p| panes.contains_key(p));
+        self.workspaces_changed(changed)
+    }
+
+    /// 新 pane 归到哪个工作区。
+    fn place(&mut self, rec: &PaneRec) -> Vec<String> {
+        let worktree = self
+            .worktrees
+            .get(&rec.worktree)
+            .map(|w| (w.id.clone(), w.path.clone()));
+        let key = self.workspaces.key_for(
+            worktree.as_ref().map(|(i, p)| (i.as_str(), p.as_str())),
+            &rec.cwd,
+            repo_root,
+        );
+        let tab = self.tab_hints.remove(&rec.id).unwrap_or_default();
+        self.workspaces.add_pane(&rec.id, &key, &tab)
+    }
+
     /// 与现值相同返回 None（不占 epoch）。
     pub fn upsert(&mut self, rec: PaneRec) -> Option<Change> {
         let persist = match self.panes.get(&rec.id) {
@@ -273,26 +367,31 @@ impl State {
             _ => Persist::Save(rec.durable()),
         };
         let proto = rec.to_proto();
+        // 第一次出现（新建、恢复、撤销关闭）：放进它工作区的一个标签。已经在树里的（启动时读回来的）不动。
+        let fresh = !self.panes.contains_key(&rec.id);
+        let changed = if fresh { self.place(&rec) } else { Vec::new() };
         self.panes.insert(rec.id.clone(), rec);
-        Some(self.commit(state_op::Op::UpsertPane(proto), persist))
+        let mut ops = vec![state_op::Op::UpsertPane(proto)];
+        ops.extend(self.ws_ops(changed));
+        Some(self.commit_ops(ops, persist))
     }
 
     /// 关掉、但先留到 `until_ms`（S5d）：对客户端来说没有了，记录还在库里。
     pub fn close(&mut self, id: &str, until_ms: u64) -> Option<(PaneRec, Change)> {
         let rec = self.panes.remove(id)?;
-        let change = self.commit(
-            state_op::Op::RemovePane(RemovePane { id: id.to_string() }),
-            Persist::Close(id.to_string(), until_ms),
-        );
+        let changed = self.workspaces.remove_pane(id);
+        let mut ops = vec![state_op::Op::RemovePane(RemovePane { id: id.to_string() })];
+        ops.extend(self.ws_ops(changed));
+        let change = self.commit_ops(ops, Persist::Close(id.to_string(), until_ms));
         Some((rec, change))
     }
 
     pub fn remove(&mut self, id: &str) -> Option<Change> {
         self.panes.remove(id)?;
-        Some(self.commit(
-            state_op::Op::RemovePane(RemovePane { id: id.to_string() }),
-            Persist::Delete(id.to_string()),
-        ))
+        let changed = self.workspaces.remove_pane(id);
+        let mut ops = vec![state_op::Op::RemovePane(RemovePane { id: id.to_string() })];
+        ops.extend(self.ws_ops(changed));
+        Some(self.commit_ops(ops, Persist::Delete(id.to_string())))
     }
 
     /// 收件箱的一组变化作为一个补丁（空则 None）。
@@ -401,6 +500,8 @@ impl State {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
+            windows: self.workspaces.windows().to_vec(),
+            workspaces: self.workspaces.list().to_vec(),
             instance: self.instance.clone(),
             epoch: self.epoch,
             panes: self.panes.values().map(PaneRec::to_proto).collect(),
@@ -431,5 +532,19 @@ impl State {
             ),
             _ => CatchUp::Snapshot(self.snapshot()),
         }
+    }
+}
+
+/// 存盘的工作区数据的标记头（没有它的是旧的窗口布局，丢掉）。
+const WS_MAGIC: &[u8] = b"BWS1";
+
+/// cwd 所在的 git 仓库根（往上找 `.git`）；不在仓库里是 None。
+fn repo_root(cwd: &str) -> Option<String> {
+    let mut dir = std::path::Path::new(cwd);
+    loop {
+        if dir.join(".git").exists() {
+            return Some(dir.display().to_string());
+        }
+        dir = dir.parent()?;
     }
 }
