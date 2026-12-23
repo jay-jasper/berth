@@ -105,7 +105,16 @@ pub fn start_daemon(name: &str) -> Daemon {
 
 /// 带额外环境变量启动 daemon（测试用的调节项，如 `BERTH_FEED_TIMEOUT_MS`）。
 pub fn start_daemon_with(name: &str, extra: &[(&str, &str)]) -> Daemon {
-    let p = paths(name);
+    start_at(paths(name), extra)
+}
+
+/// 用原来的目录再起一个 daemon（不清数据：测重启）。
+#[allow(dead_code)]
+pub fn restart_daemon(p: &Paths) -> Daemon {
+    start_at(p.clone(), &[])
+}
+
+fn start_at(p: Paths, extra: &[(&str, &str)]) -> Daemon {
     let child = Command::new(berthd_exe())
         .arg("--foreground")
         .envs(envs(&p))
@@ -145,6 +154,16 @@ impl Daemon {
     pub fn kill(&mut self) {
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+impl Daemon {
+    /// 已经用 `berth daemon stop` 停了：等它退出，丢开时不再去关 pane。
+    #[allow(dead_code)]
+    pub fn forget(&mut self) {
+        if let Some(mut c) = self.child.take() {
             let _ = c.wait();
         }
     }

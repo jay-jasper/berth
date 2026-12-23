@@ -26,6 +26,8 @@ Commands:
   layout        布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
   run           跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
   update        查 GitHub 上有没有更新的版本（只查，不下载）
+  tab           标签：一个工作区里的终端、改动、文件标签（在 pane 里运行时只能动它所在的工作区）
+  workspace     工作区：worktree 或普通目录，各有自己的一排标签
   theme         界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
   doctor        诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
   skill         给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
@@ -1049,6 +1051,140 @@ Options:
   -h, --help  Print help
 ```
 
+## `berth tab`
+
+```text
+标签：一个工作区里的终端、改动、文件标签（在 pane 里运行时只能动它所在的工作区）
+
+Usage: berth tab <COMMAND>
+
+Commands:
+  ls      列出一个工作区的标签（* 是当前的）
+  new     新开一个终端标签（不给命令就是 shell），或 --review 开一个改动标签；打印标签 id 与 pane id
+  open    开一个只看的文件标签：路径，可以带 :行号
+  select  切到这个标签
+  close   关掉这个标签（终端标签里的 pane 一起关，能撤销）
+  rename  给标签起名字（"" 清掉，回到自动的名字）
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth tab ls`
+
+```text
+列出一个工作区的标签（* 是当前的）
+
+Usage: berth tab ls [OPTIONS]
+
+Options:
+      --workspace <WORKSPACE>  哪个工作区（缺省：在 pane 里是它的工作区，否则按当前目录找）
+      --json                   
+  -h, --help                   Print help
+```
+
+## `berth tab new`
+
+```text
+新开一个终端标签（不给命令就是 shell），或 --review 开一个改动标签；打印标签 id 与 pane id
+
+Usage: berth tab new [OPTIONS] [-- <CMD>...]
+
+Arguments:
+  [CMD]...  
+
+Options:
+      --workspace <WORKSPACE>  
+      --review <REVIEW>        开一个看这个 pane 改动的标签
+  -h, --help                   Print help
+```
+
+## `berth tab open`
+
+```text
+开一个只看的文件标签：路径，可以带 :行号
+
+Usage: berth tab open [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  
+
+Options:
+      --workspace <WORKSPACE>  
+  -h, --help                   Print help
+```
+
+## `berth tab select`
+
+```text
+切到这个标签
+
+Usage: berth tab select <TAB>
+
+Arguments:
+  <TAB>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth tab close`
+
+```text
+关掉这个标签（终端标签里的 pane 一起关，能撤销）
+
+Usage: berth tab close <TAB>
+
+Arguments:
+  <TAB>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth tab rename`
+
+```text
+给标签起名字（"" 清掉，回到自动的名字）
+
+Usage: berth tab rename <TAB> <TITLE>
+
+Arguments:
+  <TAB>    
+  <TITLE>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth workspace`
+
+```text
+工作区：worktree 或普通目录，各有自己的一排标签
+
+Usage: berth workspace <COMMAND>
+
+Commands:
+  ls    列出全部工作区
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth workspace ls`
+
+```text
+列出全部工作区
+
+Usage: berth workspace ls [OPTIONS]
+
+Options:
+      --json  
+  -h, --help  Print help
+```
+
 ## `berth theme`
 
 ```text
@@ -1271,6 +1407,7 @@ Options:
       --cwd <CWD>            
       --worktree <WORKTREE>  在这个 worktree 里开（id、路径或分支名）
       --size <SIZE>          COLSxROWS；缺省取当前终端尺寸
+      --tab <TAB>            放进这个终端标签（在它当前栏右边分）；不给就新开一个标签
   -h, --help                 Print help
 ```
 

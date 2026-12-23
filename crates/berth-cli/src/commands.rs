@@ -472,6 +472,8 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             LayoutCmd::Rm { name } => crate::layout::rm(paths, &name),
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
+        Cmd::Tab { action } => crate::tab::run(paths, action),
+        Cmd::Workspace { action } => crate::tab::workspaces(paths, action),
         Cmd::Theme { action } => match action {
             crate::cli::ThemeCmd::Ls => crate::theme::ls(),
             crate::cli::ThemeCmd::Import { file } => crate::theme::import(&file),
@@ -594,6 +596,7 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
         PaneCmd::New {
             cwd,
             worktree,
+            tab,
             size,
             cmd,
         } => {
@@ -615,7 +618,7 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 .collect();
             let id = reply(
                 c.command(Command::NewPane(NewPane {
-                    tab: String::new(),
+                    tab: tab.unwrap_or_default(),
                     near: String::new(),
                     title: String::new(),
                     // daemon 按 id / 路径 / 分支名找，并以它的路径为 cwd。

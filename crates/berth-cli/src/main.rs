@@ -20,6 +20,7 @@ mod review;
 mod run;
 mod shim;
 mod skill;
+mod tab;
 mod task;
 mod theme;
 mod tmux;

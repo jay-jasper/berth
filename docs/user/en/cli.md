@@ -26,6 +26,8 @@ Commands:
   layout        Layout templates: save a window's splits and what runs in each, then open them in another directory
   run           Run a quick command ([[commands]] in berth.toml or config.toml): berth run name arg=value…; lists them without a name
   update        Check GitHub for a newer version (check only, no download)
+  tab           Tabs: terminal, changes and file tabs of a workspace (inside a pane only its own workspace)
+  workspace     Workspaces: worktrees or plain directories, each with its own row of tabs
   theme         Interface themes: list them, or import theme files from other apps (iTerm2, Ghostty, base16, Warp)
   doctor        Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
   skill         Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
@@ -1049,6 +1051,140 @@ Options:
   -h, --help  Print help
 ```
 
+## `berth tab`
+
+```text
+Tabs: terminal, changes and file tabs of a workspace (inside a pane only its own workspace)
+
+Usage: berth tab <COMMAND>
+
+Commands:
+  ls      List a workspace's tabs (* is the current one)
+  new     Open a terminal tab (a shell without a command), or a changes tab with --review; prints the tab id and pane id
+  open    Open a read-only file tab: a path, optionally with :line
+  select  Switch to this tab
+  close   Close this tab (panes in a terminal tab close with it, undoable)
+  rename  Name a tab ("" clears it, back to the automatic name)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth tab ls`
+
+```text
+List a workspace's tabs (* is the current one)
+
+Usage: berth tab ls [OPTIONS]
+
+Options:
+      --workspace <WORKSPACE>  Which workspace (default: the pane's workspace when run in a pane, else found from the current directory)
+      --json                   
+  -h, --help                   Print help
+```
+
+## `berth tab new`
+
+```text
+Open a terminal tab (a shell without a command), or a changes tab with --review; prints the tab id and pane id
+
+Usage: berth tab new [OPTIONS] [-- <CMD>...]
+
+Arguments:
+  [CMD]...  
+
+Options:
+      --workspace <WORKSPACE>  
+      --review <REVIEW>        Open a tab showing this pane's changes
+  -h, --help                   Print help
+```
+
+## `berth tab open`
+
+```text
+Open a read-only file tab: a path, optionally with :line
+
+Usage: berth tab open [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>  
+
+Options:
+      --workspace <WORKSPACE>  
+  -h, --help                   Print help
+```
+
+## `berth tab select`
+
+```text
+Switch to this tab
+
+Usage: berth tab select <TAB>
+
+Arguments:
+  <TAB>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth tab close`
+
+```text
+Close this tab (panes in a terminal tab close with it, undoable)
+
+Usage: berth tab close <TAB>
+
+Arguments:
+  <TAB>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth tab rename`
+
+```text
+Name a tab ("" clears it, back to the automatic name)
+
+Usage: berth tab rename <TAB> <TITLE>
+
+Arguments:
+  <TAB>    
+  <TITLE>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth workspace`
+
+```text
+Workspaces: worktrees or plain directories, each with its own row of tabs
+
+Usage: berth workspace <COMMAND>
+
+Commands:
+  ls    List all workspaces
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth workspace ls`
+
+```text
+List all workspaces
+
+Usage: berth workspace ls [OPTIONS]
+
+Options:
+      --json  
+  -h, --help  Print help
+```
+
 ## `berth theme`
 
 ```text
@@ -1271,6 +1407,7 @@ Options:
       --cwd <CWD>            
       --worktree <WORKTREE>  Open in this worktree (id, path or branch name)
       --size <SIZE>          COLSxROWS; defaults to the current terminal size
+      --tab <TAB>            Put it in this terminal tab (split right of its current pane); without it, a new tab
   -h, --help                 Print help
 ```
 

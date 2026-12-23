@@ -189,6 +189,26 @@ fn an_agent_session_comes_back_after_a_reboot() {
     );
     let new = now.iter().find(|x| x.alive).unwrap();
     assert_eq!(Path::new(&new.cwd).canonicalize().unwrap(), work);
+    // 标签里：放弃的、接回来前的旧记录都拿掉了，新的 pane 在某个标签里。
+    let snap = Client::connect(&p, ClientKind::Cli)
+        .unwrap()
+        .snapshot()
+        .clone();
+    let in_tabs: Vec<String> = snap
+        .workspaces
+        .iter()
+        .flat_map(|w| &w.tabs)
+        .filter_map(|t| match &t.kind {
+            Some(term_proto::msg::tab::Kind::Terminal(l)) => l.root.clone(),
+            _ => None,
+        })
+        .flat_map(|r| leaves(&r))
+        .collect();
+    assert!(
+        !in_tabs.contains(&bad) && !in_tabs.contains(&id),
+        "{in_tabs:?}"
+    );
+    assert!(in_tabs.contains(&new.id), "{in_tabs:?}");
     let auto = std::fs::read_to_string(p.data_dir.join("auto_resume")).unwrap();
     assert_eq!(auto, "claude\n");
 
@@ -382,4 +402,11 @@ fn window_layouts_survive_restarts_and_follow_restored_panes() {
 
 fn ok_reply(r: term_proto::msg::CommandReply) -> bool {
     matches!(r.reply, Some(term_proto::msg::command_reply::Reply::Ack(_)))
+}
+
+fn leaves(n: &term_proto::msg::LayoutNode) -> Vec<String> {
+    if n.children.is_empty() {
+        return vec![n.pane.clone()];
+    }
+    n.children.iter().flat_map(leaves).collect()
 }

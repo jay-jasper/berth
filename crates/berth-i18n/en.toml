@@ -1043,3 +1043,13 @@
 "面板（重启 Berth 后生效）" = "Panels (after restarting Berth)"
 "＋ 导入…" = "+ Import…"
 "导入了「{theme}」：{w}" = "Imported \"{theme}\": {w}"
+
+# --- 工作区与标签 ---
+"{n} 个标签" = "{n} tabs"
+"只有窗口能存窗口列表" = "Only windows can save the window list"
+"在 pane 里只能动自己所在工作区的标签" = "From inside a pane you can only change tabs of its own workspace"
+"当前目录不在任何工作区里（用 --workspace 指定）" = "The current directory isn't in any workspace (use --workspace)"
+"没有这个工作区：{g}" = "No such workspace: {g}"
+"没有这个文件：{p}" = "No such file: {p}"
+"没有这个标签：{tab}" = "No such tab: {tab}"
+"终端标签用 NewPane 开" = "Terminal tabs are opened with NewPane"
