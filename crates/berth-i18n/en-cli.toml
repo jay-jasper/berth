@@ -129,7 +129,7 @@
 "给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）" = "Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)"
 "给 pane 起名字（侧栏里显示它，优先于程序设的标题）；名字给 \"\" 时清掉" = "Name a pane (shown in the sidebar, over the program's title); \"\" clears it"
 "编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）" = "Orchestration: hand tasks to agents in other panes and collect results (the coordinating pane is woken when they finish)"
-"脱离键，形如 ^\\\\（默认）或 ^X；1 秒内连按两次脱离" = "Detach key, like ^\\\\ (default) or ^X; press it twice within 1 second to detach"
+"脱离键，形如 ^\\（默认）或 ^X；1 秒内连按两次脱离" = "Detach key, like ^\\ (default) or ^X; press it twice within 1 second to detach"
 "让 Berth 记住一个仓库" = "Make Berth remember a repository"
 "让闲着的 agent 休眠：停掉进程、省内存，画面留着；唤醒时接回会话。 有未读、排队的文字、监听的端口、窗口正显示着它时拒绝" = "Put an idle agent to rest: stop the process to save memory, keeping the screen; waking resumes the session. Refused when there are unread items, queued text, listening ports, or a window showing it"
 "设工作区状态与备注" = "Set worktree status and note"
