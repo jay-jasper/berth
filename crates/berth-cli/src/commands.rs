@@ -471,6 +471,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             LayoutCmd::Ls => crate::layout::ls(paths),
             LayoutCmd::Rm { name } => crate::layout::rm(paths, &name),
         },
+        Cmd::Doctor { save } => crate::doctor::run(paths, save),
         Cmd::Update => {
             use berth_client::update::{CURRENT, PAGE, check};
             match check().map_err(|msg| Fail { code: 1, msg })? {

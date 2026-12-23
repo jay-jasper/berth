@@ -3276,6 +3276,7 @@ fn new_renderer(gpu: &Rc<GpuContext>) -> Result<Renderer, Box<dyn std::error::Er
 
 fn fail(what: &str, e: &dyn std::fmt::Display) {
     eprintln!("berth: {what}: {e}");
+    log::error!("{what}: {e}");
     set_status(&format!("{what}: {e}"));
 }
 
@@ -3510,10 +3511,13 @@ pub fn setup(shell: &NshShellHost) {
         Ok(gpu) => Rc::new(gpu),
         Err(e) => return fail("GPU", &e),
     };
-    println!(
-        "berth: gpu {:?} {} software={}",
+    let gpu_line = format!(
+        "gpu {:?} {} software={}",
         gpu.info.backend, gpu.info.name, gpu.info.software
     );
+    // 冒烟在标准输出里认这一行；日志里也记一份给 `berth doctor`。
+    println!("berth: {gpu_line}");
+    log::info!("{gpu_line}");
     // 字体在这里先试一次：失败就在侧栏写明，不开窗口。
     if let Err(e) = new_renderer(&gpu) {
         return fail("fonts", &e);

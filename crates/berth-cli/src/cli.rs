@@ -147,6 +147,12 @@ pub enum Cmd {
     },
     /// 查 GitHub 上有没有更新的版本（只查，不下载）
     Update,
+    /// 诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
+    Doctor {
+        /// 另外把几份日志的末尾一起写进这个文件（主目录、用户名换掉），发不发由你
+        #[arg(long)]
+        save: Option<std::path::PathBuf>,
+    },
     /// 给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
     Skill {
         #[command(subcommand)]

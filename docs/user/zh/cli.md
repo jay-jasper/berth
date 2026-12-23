@@ -26,6 +26,7 @@ Commands:
   layout        布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
   run           跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
   update        查 GitHub 上有没有更新的版本（只查，不下载）
+  doctor        诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
   skill         给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
   inbox         收件箱：列出（新到旧）；子命令标记已读 / 未读
   notify        往收件箱加一条通知（--pane 缺省取 $BERTH_PANE_ID）
@@ -1045,6 +1046,18 @@ Usage: berth update
 
 Options:
   -h, --help  Print help
+```
+
+## `berth doctor`
+
+```text
+诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
+
+Usage: berth doctor [OPTIONS]
+
+Options:
+      --save <SAVE>  另外把几份日志的末尾一起写进这个文件（主目录、用户名换掉），发不发由你
+  -h, --help         Print help
 ```
 
 ## `berth skill`

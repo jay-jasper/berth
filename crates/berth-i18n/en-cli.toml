@@ -147,3 +147,5 @@
 "配置里 [[remote]] 的 name" = "name of a [[remote]] in the config"
 "页面的控制台输出（上次取过之后的）" = "The page's console output (since it was last read)"
 "默认是当前 pane" = "Default: the current pane"
+"另外把几份日志的末尾一起写进这个文件（主目录、用户名换掉），发不发由你" = "Also write the ends of several logs into this file (home directory and user name replaced); whether to send it is up to you"
+"诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）" = "Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)"

@@ -14,7 +14,39 @@ fn report(line: &str) {
     let _ = out.flush();
 }
 
+/// panic 写进数据目录的 `logs/crash-berth-pty.log`：标准错误接的是空设备，不写就丢了。
+/// 持有进程装在 `<数据目录>/holders/<哈希>/berth-pty`（berthd 的 holder_exe）；别处跑的（测试）不写。
+fn crash_log() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        let Some(data) = std::env::current_exe().ok().and_then(|e| {
+            let holders = e.parent()?.parent()?;
+            (holders.file_name()? == "holders").then(|| holders.parent().map(|d| d.join("logs")))?
+        }) else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&data);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(data.join("crash-berth-pty.log"))
+        {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let _ = writeln!(
+                f,
+                "=== {now} berth-pty {}\n{info}\n{}",
+                env!("CARGO_PKG_VERSION"),
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
+    }));
+}
+
 fn main() -> ExitCode {
+    crash_log();
     let (socket, options) = match berth_pty::holder::parse_args(std::env::args_os().skip(1)) {
         Ok(parsed) => parsed,
         Err(msg) => {

@@ -13,6 +13,7 @@ fn main() -> ExitCode {
         eprintln!("usage: berthd [--foreground]");
         return ExitCode::from(2);
     }
+    berth_client::crash::install("berthd", &Paths::from_env().data_dir);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

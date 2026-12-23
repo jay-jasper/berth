@@ -26,6 +26,7 @@ Commands:
   layout        Layout templates: save a window's splits and what runs in each, then open them in another directory
   run           Run a quick command ([[commands]] in berth.toml or config.toml): berth run name arg=value…; lists them without a name
   update        Check GitHub for a newer version (check only, no download)
+  doctor        Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
   skill         Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
   inbox         Inbox: list (newest first); subcommands mark read / unread
   notify        Add a notification to the inbox (--pane defaults to $BERTH_PANE_ID)
@@ -1045,6 +1046,18 @@ Usage: berth update
 
 Options:
   -h, --help  Print help
+```
+
+## `berth doctor`
+
+```text
+Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
+
+Usage: berth doctor [OPTIONS]
+
+Options:
+      --save <SAVE>  Also write the ends of several logs into this file (home directory and user name replaced); whether to send it is up to you
+  -h, --help         Print help
 ```
 
 ## `berth skill`

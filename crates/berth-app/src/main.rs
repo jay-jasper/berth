@@ -9,9 +9,12 @@ use berth_app::{app, smoke};
 use berth_shell::types::{SlotId, WindowSpec};
 
 fn main() -> ExitCode {
-    env_logger::init();
-    if std::env::args().any(|a| a == "--smoke") {
+    let smoke = std::env::args().any(|a| a == "--smoke");
+    if smoke {
         smoke::isolate();
+    }
+    log_to_file(smoke);
+    if smoke {
         // 主窗口与冒烟开的第二个窗口（S1b 计划 4）；分出来的一栏、收起之后（分屏）。
         let mut slots = vec![SlotId(1), SlotId(2), smoke::SPLIT, smoke::COLLAPSED];
         if cfg!(unix) {
@@ -30,4 +33,21 @@ fn main() -> ExitCode {
         },
         app::setup,
     )
+}
+
+/// 日志写进数据目录的 `logs/berth-app.log`（从程序坞、开始菜单打开时没有终端），panic 写 `crash-berth-app.log`。
+/// 设了 RUST_LOG 时照它，并且照旧打到终端（开发时看）；冒烟也打到终端（CI 的输出里看得到）。
+fn log_to_file(smoke: bool) {
+    let data_dir = berth_client::paths::Paths::from_env().data_dir;
+    berth_client::crash::install("berth-app", &data_dir);
+    let mut b = env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("warn,berth_app=info"),
+    );
+    if !smoke
+        && std::env::var_os("RUST_LOG").is_none()
+        && let Some(file) = berth_client::crash::open_log(&data_dir, "berth-app.log")
+    {
+        b.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    b.init();
 }

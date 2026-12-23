@@ -170,5 +170,7 @@ All of them can be changed under `[keys]`, see below.
 - **Watching a pane in my own terminal?** `berth attach <pane>`; press `Ctrl+\` twice to detach.
 - **Does Berth go online?** No, unless you turn on "check for a new version once a day" (asks GitHub), or configure a notification
   command, remotes or the browser.
-- **How do I report a problem?** Include the version (`berth --version`), your OS, and the last few dozen lines of `logs/berthd.log`
-  from the data directory above (look through it first for paths or commands you'd rather not share).
+- **How do I diagnose or report a problem?** `berth doctor` summarizes the version, config problems, the daemon, the window's GPU,
+  crash records and recent errors (read-only). To report one: `berth doctor --save diag.txt` writes all that plus the ends of several
+  logs into one file, with your home directory and user name replaced; look through it before sending. Crashes of the window,
+  daemon and holder processes are recorded in `logs/crash-*.log` in the data directory.

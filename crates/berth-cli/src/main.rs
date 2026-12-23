@@ -8,6 +8,7 @@ mod cli;
 mod commands;
 mod cp;
 mod diff;
+mod doctor;
 mod feed;
 mod help;
 mod hook;
