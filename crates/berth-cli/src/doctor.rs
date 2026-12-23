@@ -79,7 +79,7 @@ fn ago(then: u64) -> String {
 }
 
 /// 把 `needle` 换成 `with`，只换整段的：后面（用户名还有前面）不是字母、数字或 `also` 里的字符。
-/// `/Users/al` 不吃掉 `/Users/alex`，用户名 `lee` 不改 `sleeping`。`ascii_case`：不分大小写（Windows）。
+/// `/Users/al` 不吃掉 `/Users/alex`，用户名 `bob` 不改 `bobsled`。`ascii_case`：不分大小写（Windows）。
 fn replace_whole(text: &str, needle: &str, with: &str, also: &str, ascii_case: bool) -> String {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || also.contains(c));
     let (hay, pat) = match ascii_case {
@@ -119,7 +119,7 @@ pub fn redact(text: &str, home: Option<&Path>, user: Option<&str>) -> String {
         }
     }
     if let Some(u) = user.filter(|u| u.chars().count() >= 2) {
-        // 用户名连着 `-` 的（如 lee-macbook）也换。
+        // 用户名连着 `-` 的（如 bob-laptop）也换。
         out = replace_whole(&out, u, "<user>", "_", windows);
     }
     out
@@ -291,11 +291,11 @@ mod tests {
         assert_eq!(out, "open ~/x failed; <user> did it");
         // 只换整段的。
         let out = redact(
-            "/home/al/x /home/alex/y sleeping lee-x lee",
+            "/home/al/x /home/alex/y bobsled bob-x bob",
             Some(Path::new("/home/al")),
-            Some("lee"),
+            Some("bob"),
         );
-        assert_eq!(out, "~/x /home/alex/y sleeping <user>-x <user>");
+        assert_eq!(out, "~/x /home/alex/y bobsled <user>-x <user>");
     }
 
     #[test]
