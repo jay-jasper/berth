@@ -1236,15 +1236,29 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
+    let look = appearance::look();
+    let kinds: Vec<crate::form::ButtonKind> =
+        form.buttons.iter().map(|b| form.kind_of(b)).collect();
+    // 对话框：圆角、阴影、内边距；Compose 框贴着底边、宽一些，其余在窗口上方居中。
     let panel = view()
-        .absolute()
-        .left(px(left))
         .flex_col()
+        .gap(px(10.0))
+        .px(px(16.0))
+        .py(px(14.0))
+        .rounded(px(look.form.radii().2.max(8.0)))
+        .shadow_lg()
+        .border(px(1.0))
+        .border_color(tok("stroke.subtle"))
         .bg(tok("bg.overlay"))
-        .text_color(tok("fg.primary"));
+        .text_color(tok("fg.primary"))
+        .text_size(px(look.form.ui_font_size));
     let panel = match form.bottom {
-        true => panel.right(px(12.0)).bottom(px(12.0)),
-        false => panel.top(px(40.0)).w(px(460.0)),
+        true => panel
+            .absolute()
+            .left(px(left))
+            .right(px(12.0))
+            .bottom(px(12.0)),
+        false => panel.w(px(480.0)).max_w(px(520.0)),
     };
     // 有多行输入框的才收文件；拖到弹层的哪里都行。
     let area_ref = nsh_core::element::element_ref();
@@ -1260,7 +1274,11 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         }),
         None => panel,
     };
-    let mut col = panel.child(text(form.title.clone()));
+    let mut col = panel.child(
+        text(form.title.clone())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(look.form.ui_font_size + 1.0)),
+    );
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
     for (stroke, action) in form.keys.clone().into_iter().filter(|_| typing) {
@@ -1314,6 +1332,13 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 };
                 let pressed = cancel.clone();
                 let field = nsh_core::element::input()
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(tok("bg.panel"))
+                    .border(px(1.0))
+                    .border_color(tok("stroke.strong"))
+                    .text_color(tok("fg.primary"))
                     .default_value(stored.unwrap_or(initial))
                     // 分支名、要找的文字：别把引号、连字符换成花样的。
                     .auto_correct(false)
@@ -1391,6 +1416,13 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 let k = key.clone();
                 let (gained, lost, pasted) = (key.clone(), key.clone(), key.clone());
                 let field = nsh_core::element::input()
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(tok("bg.panel"))
+                    .border(px(1.0))
+                    .border_color(tok("stroke.strong"))
+                    .text_color(tok("fg.primary"))
                     .on_focus(move |_: &()| form_pick(handle, FOCUS, gained.clone()))
                     // 换框时新的可能先得到焦点：只收回自己的。
                     .on_blur(move |_: &()| {
@@ -1447,7 +1479,12 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 action,
                 current,
             } => {
-                let mut row = view().child(text(format!(" {label} ")));
+                let mut row = view()
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .hover(|s| s.bg(tok("hover")))
+                    .child(text(label));
                 if current {
                     row = row.bg(tok("selected"));
                 }
@@ -1455,10 +1492,30 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             }
             FormItem::Toggle { key, label, on } => {
                 let on = picks.get(&key).map_or(on, |v| v == "1");
-                let mark = if on { "[x]" } else { "[ ]" };
+                // 开关：一个小方框，开着是强调色加对勾。
+                let mut boxed = view()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .border(px(1.0))
+                    .border_color(tok(if on { "accent" } else { "stroke.strong" }));
+                if on {
+                    boxed = boxed.bg(tok("accent")).child(icons::icon(
+                        icons::Icon::Check,
+                        12.0,
+                        "fg.on_accent",
+                    ));
+                }
                 col.child(
                     view()
-                        .child(text(format!("{mark} {label}")))
+                        .flex_row()
+                        .items_start()
+                        .gap(px(8.0))
+                        .child(boxed)
+                        .child(view().flex_1().child(text(label)))
                         .on_press(move |_: &()| {
                             form_pick(handle, &key, if on { "0" } else { "1" }.to_string());
                         }),
@@ -1470,12 +1527,24 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 selected,
             } => {
                 let current = picks.get(&key).cloned().unwrap_or(selected);
-                let mut row = view().flex_row();
+                // 分段按钮：选中的是强调色的浅底。
+                let mut row = view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(4.0))
+                    .p(px(3.0))
+                    .rounded(px(8.0))
+                    .bg(tok("bg.panel"));
                 for (value, label) in options {
                     let key = key.clone();
-                    let mut b = view().child(text(format!(" {label} ")));
+                    let mut b = view()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(tok("hover")))
+                        .child(text(label));
                     if value == current {
-                        b = b.bg(tok("selected"));
+                        b = b.bg(tok("accent.soft")).text_color(tok("accent"));
                     }
                     row = row.child(b.on_press(move |_: &()| {
                         form_pick(handle, &key, value.clone());
@@ -1492,22 +1561,51 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             tok("fg.secondary")
         }));
     }
-    let mut buttons = view().flex_row();
-    for b in form.buttons {
-        let mut label = text(format!(" [{}] ", b.label));
-        if !b.enabled {
-            label = label.text_color(tok("fg.tertiary"));
-        } else if b.danger {
-            label = label.text_color(tok("status.error"));
-        }
-        let mut el = view().child(label);
+    let mut buttons = view()
+        .flex_row()
+        .flex_wrap()
+        .justify_end()
+        .gap(px(8.0))
+        .pt(px(4.0));
+    for (b, kind) in form.buttons.into_iter().zip(kinds) {
+        use crate::form::ButtonKind;
+        let (bg, fg, hover) = match kind {
+            ButtonKind::Primary => ("accent", "fg.on_accent", "accent2"),
+            ButtonKind::Danger => ("status.error", "fg.on_accent", "status.error"),
+            ButtonKind::Secondary => ("hover", "fg.primary", "pressed"),
+        };
+        let mut el = view()
+            .px(px(14.0))
+            .py(px(6.0))
+            .rounded(px(look.form.radii().0.max(6.0)))
+            .bg(tok(bg))
+            .child(text(b.label.clone()).text_color(tok(fg)));
         if b.enabled {
             let action = b.action.clone();
-            el = el.on_press(move |_: &()| form_submit(handle, &action));
+            el = el
+                .hover(move |s| s.bg(tok(hover)))
+                .on_press(move |_: &()| form_submit(handle, &action));
+        } else {
+            el = el.opacity(0.45);
         }
         buttons = buttons.child(el);
     }
-    overlay().child(col.child(buttons)).into_element()
+    let dialog = col.child(buttons);
+    match form.bottom {
+        true => overlay().child(dialog).into_element(),
+        false => overlay()
+            .child(
+                view()
+                    .absolute()
+                    .top(px(56.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .flex_row()
+                    .justify_center()
+                    .child(dialog),
+            )
+            .into_element(),
+    }
 }
 
 fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> AnyElement {
@@ -1551,7 +1649,16 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
 /// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。
 fn new_pane_popup(handle: u32, default: String) -> AnyElement {
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
+    let look = appearance::look();
     let field = nsh_core::element::input()
+        .px(px(9.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(tok("bg.panel"))
+        .border(px(1.0))
+        .border_color(tok("stroke.strong"))
+        .text_color(tok("fg.primary"))
+        .font_family("monospace")
         .default_value(default)
         .auto_focus(true)
         .on_change(move |text: &str| {
@@ -1572,29 +1679,43 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
                 close_popup(handle);
             }
         });
+    let button = |label: &str, primary: bool| {
+        let (bg, fg) = if primary {
+            ("accent", "fg.on_accent")
+        } else {
+            ("hover", "fg.primary")
+        };
+        view()
+            .px(px(14.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .bg(tok(bg))
+            .child(text(label.to_string()).text_color(tok(fg)))
+    };
     let buttons = view()
         .flex_row()
-        .child(
-            view()
-                .child(text(tr!(" 新建 ")))
-                .on_press(move |_: &()| submit_current(handle)),
-        )
-        .child(
-            view()
-                .child(text(tr!(" 取消 ")))
-                .on_press(move |_: &()| close_popup(handle)),
-        );
+        .justify_end()
+        .gap(px(8.0))
+        .child(button(tr!("取消"), false).on_press(move |_: &()| close_popup(handle)))
+        .child(button(tr!("新建"), true).on_press(move |_: &()| submit_current(handle)));
     overlay()
         .child(
             view()
                 .absolute()
                 .top(px(40.0))
                 .left(px(left))
-                .w(px(380.0))
+                .w(px(400.0))
                 .flex_col()
+                .gap(px(10.0))
+                .px(px(16.0))
+                .py(px(14.0))
+                .rounded(px(look.form.radii().2.max(8.0)))
+                .shadow_lg()
+                .border(px(1.0))
+                .border_color(tok("stroke.subtle"))
                 .bg(tok("bg.overlay"))
                 .text_color(tok("fg.primary"))
-                .child(text(tr!("新建 pane：命令")))
+                .child(text(tr!("新建 pane：命令")).font_weight(FontWeight::SEMIBOLD))
                 .child(field)
                 .child(buttons),
         )
@@ -1642,7 +1763,12 @@ struct ReviewSignals {
 /// 审查窗口里的一个文字按钮。
 fn review_button(handle: u32, label: &str, action: ReviewAction) -> AnyElement {
     view()
-        .child(text(format!(" [{label}] ")))
+        .px(px(10.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .bg(tok("hover"))
+        .hover(|s| s.bg(tok("pressed")))
+        .child(text(label.to_string()))
         .on_press(move |_: &()| review_action(handle, action.clone()))
         .into_element()
 }
@@ -1713,6 +1839,11 @@ fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
     };
     let mut row = view()
         .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(12.0))
+        .py(px(8.0))
         .child(text(tr!("基准：{base}  ", base = h.base)));
     if h.can_prev {
         row = row.child(review_button(
@@ -1767,7 +1898,7 @@ fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
 }
 
 fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
-    let mut col = view().flex_col();
+    let mut col = view().flex_col().gap(px(1.0)).py(px(6.0));
     if files.is_empty() {
         col = col.child(text(tr!("（没有改动）")).text_color(tok("fg.secondary")));
     }
@@ -1778,6 +1909,11 @@ fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
         }
         let path = f.path.clone();
         let mut line = view()
+            .mx(px(6.0))
+            .px(px(8.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .hover(|s| s.bg(tok("hover")))
             .child(text(f.label))
             .on_press(move |_: &()| review_action(handle, ReviewAction::SelectFile(path.clone())));
         if f.selected {

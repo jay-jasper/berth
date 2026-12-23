@@ -96,8 +96,6 @@
 "[图片 {n}]" = "[image {n}]"
 "文件名里有特殊字符，没法写进提示里" = "The file name has special characters and can't go into the prompt"
 "远端读不到本机的文件（图片除外）：先用 berth cp 拷过去" = "The remote can't read local files (except images): copy them over with berth cp first"
-" 新建 " = " New "
-" 取消 " = " Cancel "
 "新建 pane：命令" = "New pane: command"
 "加载中…" = "Loading…"
 "基准：{base}  " = "Base: {base}  "

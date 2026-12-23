@@ -55,6 +55,28 @@ pub struct Button {
     pub enabled: bool,
 }
 
+/// 按钮画成哪种（界面改版 spec §6）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// 回车会按的那个（表单的 `submit`）：强调色。
+    Primary,
+    Secondary,
+    /// 会丢东西的：危险色。
+    Danger,
+}
+
+impl Form {
+    pub fn kind_of(&self, b: &Button) -> ButtonKind {
+        if b.danger {
+            ButtonKind::Danger
+        } else if !self.submit.is_empty() && b.action == self.submit && b.action != CANCEL {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Secondary
+        }
+    }
+}
+
 impl Button {
     pub fn new(label: &str, action: &str) -> Button {
         Button {
@@ -219,6 +241,37 @@ impl Form {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn submit_button_is_primary() {
+        let mut f = Form {
+            id: "x".into(),
+            title: String::new(),
+            items: vec![],
+            status: None,
+            buttons: vec![
+                Button::new("取消", CANCEL),
+                Button::new("改名", "rename"),
+                Button::new("删", "rm").danger(),
+            ],
+            submit: "rename".into(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: vec![],
+            bottom: false,
+        };
+        let kinds: Vec<ButtonKind> = f.buttons.iter().map(|b| f.kind_of(b)).collect();
+        assert_eq!(
+            kinds,
+            [
+                ButtonKind::Secondary,
+                ButtonKind::Primary,
+                ButtonKind::Danger
+            ]
+        );
+        f.submit = CANCEL.into();
+        assert_eq!(f.kind_of(&f.buttons[0]), ButtonKind::Secondary);
+    }
+
     use super::*;
 
     fn form() -> Form {

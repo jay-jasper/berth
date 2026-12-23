@@ -753,6 +753,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ring_maps_to_icon_and_token() {
+        use super::super::Ring;
+        use super::super::icons::Icon;
+        assert_eq!(ring_look(Ring::Plain), None);
+        assert_eq!(
+            ring_look(Ring::Attention),
+            Some((Icon::Circle, "status.waiting"))
+        );
+        assert_eq!(
+            ring_look(Ring::Working),
+            Some((Icon::Spinner, "status.working"))
+        );
+        assert_eq!(ring_look(Ring::Done), Some((Icon::Check, "status.done")));
+        assert_eq!(ring_look(Ring::Error), Some((Icon::X, "status.error")));
+        assert_eq!(ring_look(Ring::Idle), Some((Icon::Circle, "status.idle")));
+    }
+
+    #[test]
     fn truncates_by_display_width() {
         assert_eq!(truncate_for_width("很长的中文名字abc", 8), "很长的…");
         assert_eq!(truncate_for_width("short", 8), "short");
