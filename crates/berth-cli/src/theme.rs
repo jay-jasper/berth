@@ -27,22 +27,6 @@ pub fn ls() -> Result<(), Fail> {
     Ok(())
 }
 
-/// 文件名里不能有的字符换成 `-`。
-fn file_name(name: &str) -> String {
-    let n: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let n = n.trim().trim_matches('.').to_string();
-    if n.is_empty() { "theme".into() } else { n }
-}
-
 pub fn import(file: &Path) -> Result<(), Fail> {
     let dir = berth_client::config::themes_dir().ok_or_else(|| Fail::new(tr!("找不到配置目录")))?;
     let meta =
@@ -55,31 +39,8 @@ pub fn import(file: &Path) -> Result<(), Fail> {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (mut theme, warnings) = berth_theme::import::import(&bytes, &stem)
+    let (name, path, warnings) = berth_theme::import::install(&bytes, &stem, &dir)
         .map_err(|e| Fail::new(tr!("导入失败：{e}", e = e)))?;
-    std::fs::create_dir_all(&dir).map_err(|e| Fail::new(format!("{}: {e}", dir.display())))?;
-    // 重名（文件或主题名）加 2、3……，主题名跟着改，免得两个叫同一个名字。
-    let taken: Vec<String> = berth_theme::list_themes(Some(&dir))
-        .into_iter()
-        .map(|t| t.0)
-        .collect();
-    let base = theme.name.clone();
-    let mut n = 1;
-    let path = loop {
-        let name = if n == 1 {
-            base.clone()
-        } else {
-            format!("{base} {n}")
-        };
-        let path = dir.join(format!("{}.toml", file_name(&name)));
-        if !path.exists() && !taken.contains(&name) {
-            theme.name = name;
-            break path;
-        }
-        n += 1;
-    };
-    std::fs::write(&path, theme.to_toml())
-        .map_err(|e| Fail::new(format!("{}: {e}", path.display())))?;
     for w in warnings {
         eprintln!("{}", tr!("提示：{w}", w = w));
     }
@@ -87,7 +48,7 @@ pub fn import(file: &Path) -> Result<(), Fail> {
         "{}",
         tr!(
             "导入为「{name}」：{path}",
-            name = theme.name,
+            name = name,
             path = path.display()
         )
     );

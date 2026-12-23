@@ -105,3 +105,21 @@ fn nested_base16_palette_and_comments() {
     assert_eq!(t.seeds.text, Rgba::rgb(0xe0e8f0));
     assert_eq!(t.name, "Nested");
 }
+
+#[test]
+fn install_writes_into_the_folder_and_avoids_clashes() {
+    let dir = std::env::temp_dir().join(format!("berth-install-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bytes = sample("sample-ghostty");
+    let (name, path, _) = berth_theme::import::install(&bytes, "Night Owl", &dir).unwrap();
+    assert_eq!(name, "Night Owl");
+    assert!(path.exists() && path.parent() == Some(dir.as_path()));
+    let (name2, path2, _) = berth_theme::import::install(&bytes, "Night Owl", &dir).unwrap();
+    assert_eq!(name2, "Night Owl 2");
+    assert_ne!(path, path2);
+    // 名字里的路径分隔符不会跑出这个目录。
+    let (_, p3, _) = berth_theme::import::install(&bytes, "../../evil", &dir).unwrap();
+    assert_eq!(p3.parent(), Some(dir.as_path()));
+    assert!(berth_theme::import::install(b"nope", "x", &dir).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

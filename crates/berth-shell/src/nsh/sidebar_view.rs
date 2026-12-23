@@ -76,6 +76,14 @@ pub(super) fn install_menu_owner() {
     MENU_OWNER.with(|o| *o.borrow_mut() = Some(Owner::current()));
 }
 
+/// 在根视图的 owner 下运行（菜单、选文件这类比当前视图活得长的事）。
+pub(super) fn run_rooted<R>(f: impl FnOnce() -> R) -> R {
+    MENU_OWNER.with(|o| match o.borrow().as_ref() {
+        Some(owner) => owner.run(f),
+        None => f(),
+    })
+}
+
 /// 弹出菜单。菜单在调用时就弹出来了，返回的 future 只报告它什么时候关，不用等。
 #[allow(clippy::let_underscore_future)]
 fn show_menu(items: Vec<MenuItem>) {

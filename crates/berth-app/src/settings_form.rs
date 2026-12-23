@@ -7,6 +7,7 @@ use berth_shell::form::{Button, CANCEL, Form, Item, Submit};
 
 pub const SAVE: &str = "settings.save";
 pub const OPEN_FILE: &str = "settings.file";
+pub const APPEARANCE: &str = "settings.appearance";
 
 const ICONS: [&str; 8] = [
     "dusk", "harbor", "mint", "ocean", "grape", "paper", "ink", "sakura",
@@ -156,6 +157,7 @@ pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form 
         items,
         status: status.map(|s| (s, true)),
         buttons: vec![
+            Button::new(tr!("外观…"), APPEARANCE),
             Button::new(tr!("打开配置文件"), OPEN_FILE),
             Button::new(tr!("取消"), CANCEL),
             Button::new(tr!("保存"), SAVE),

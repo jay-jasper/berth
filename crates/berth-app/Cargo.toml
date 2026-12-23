@@ -20,6 +20,7 @@ term-core = { path = "../term-core" }
 term-proto = { path = "../term-proto" }
 berth-client = { path = "../berth-client" }
 berth-theme = { path = "../berth-theme" }
+toml.workspace = true
 berth-ui-model = { path = "../berth-ui-model" }
 
 [target.'cfg(unix)'.dependencies]

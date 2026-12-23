@@ -452,6 +452,11 @@ pub enum SidebarAction {
     ToggleInbox,
     /// 打开设置（侧栏底部的齿轮）。
     Settings,
+    /// 外观页选好了一个主题文件：文件名与内容。
+    ImportTheme {
+        name: String,
+        bytes: Vec<u8>,
+    },
     /// 顶栏的按钮：向右分、向下分、写长消息（给当前 pane）。
     SplitRight,
     SplitDown,
@@ -704,6 +709,35 @@ fn form_pick(handle: u32, key: &str, value: String) {
         .or_default()
         .insert(key.to_string(), value);
     wake_engine();
+    // 选了、切了也算「改了」：外观页靠它实时套用。
+    let change = FORMS
+        .lock()
+        .expect("form lock")
+        .get(&handle)
+        .map(|f| f.change.clone());
+    if let Some(change) = change.filter(|c| !c.is_empty()) {
+        form_submit(handle, &change);
+    }
+}
+
+/// 外观页的「导入…」：系统的选文件框，选了就把文件交给 app（不超过 1 MiB）。
+fn pick_theme_file(handle: u32) {
+    // 挂在根视图下：选文件时表单会重建，挂在表单下面这件事就没了。
+    sidebar_view::run_rooted(move || {
+        spawn(async move {
+            let request = nsh_core::picker::FilePickRequest::new(false, 1).max_size(1024 * 1024);
+            let files = nsh_core::element::pick_files(request).await;
+            if let Some(f) = files.into_iter().next() {
+                sidebar_action(
+                    handle,
+                    SidebarAction::ImportTheme {
+                        name: f.name.clone(),
+                        bytes: f.data.bytes().to_vec(),
+                    },
+                );
+            }
+        })
+    });
 }
 
 type Forms = BTreeMap<u32, (Form, BTreeMap<String, String>)>;
@@ -1284,11 +1318,15 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         }),
         None => panel,
     };
-    let mut col = panel.child(
+    // 项目多的（外观页）：中间那段能滚，对话框占窗口高度的 82%。
+    let tall = form.items.len() > 12;
+    let panel = if tall { panel.h(relative(0.82)) } else { panel };
+    let head = panel.child(
         text(form.title.clone())
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(look.form.ui_font_size + 1.0)),
     );
+    let mut col = view().flex_col().gap(px(10.0));
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
     for (stroke, action) in form.keys.clone().into_iter().filter(|_| typing) {
@@ -1562,6 +1600,71 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 }
                 col.child(row)
             }
+            FormItem::Swatches {
+                key,
+                options,
+                selected,
+                import,
+            } => {
+                let current = picks.get(&key).cloned().unwrap_or(selected);
+                let mut grid = view().flex_row().flex_wrap().gap(px(8.0));
+                for sw in options {
+                    let key = key.clone();
+                    let on = sw.value == current;
+                    let tile = view()
+                        .w(px(78.0))
+                        .h(px(52.0))
+                        .flex_col()
+                        .justify_between()
+                        .p(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(rgb(sw.bg))
+                        .border(px(2.0))
+                        .border_color(if on {
+                            tok("accent")
+                        } else {
+                            tok("stroke.subtle")
+                        })
+                        .child(
+                            view().flex_row().justify_end().child(
+                                view()
+                                    .w(px(10.0))
+                                    .h(px(10.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(sw.accent)),
+                            ),
+                        )
+                        .child(
+                            text(sidebar_view::truncate_for_width(&sw.label, 11))
+                                .text_size(px(11.0))
+                                .text_color(rgb(sw.fg)),
+                        )
+                        .tooltip(text(sw.label.clone()));
+                    let value = sw.value.clone();
+                    grid = grid
+                        .child(tile.on_press(move |_: &()| form_pick(handle, &key, value.clone())));
+                }
+                if !import.is_empty() {
+                    grid = grid.child(
+                        view()
+                            .w(px(78.0))
+                            .h(px(52.0))
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(8.0))
+                            .border(px(1.0))
+                            .border_color(tok("stroke.strong"))
+                            .hover(|s| s.bg(tok("hover")))
+                            .child(
+                                text(import)
+                                    .text_size(px(11.0))
+                                    .text_color(tok("fg.secondary")),
+                            )
+                            .on_press(move |_: &()| pick_theme_file(handle)),
+                    );
+                }
+                col.child(grid)
+            }
         };
     }
     if let Some((status, is_error)) = form.status {
@@ -1600,7 +1703,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         }
         buttons = buttons.child(el);
     }
-    let dialog = col.child(buttons);
+    let dialog = match tall {
+        true => head.child(scroll().flex_1().child(col)).child(buttons),
+        false => head.child(col).child(buttons),
+    };
     match form.bottom {
         true => overlay().child(dialog).into_element(),
         false => overlay()

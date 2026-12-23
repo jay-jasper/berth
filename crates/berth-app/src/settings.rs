@@ -58,18 +58,7 @@ impl Settings {
         let config = self.config();
         // 界面语言跟着设置走（改了设置，下一次画的时候就是新的）。
         berth_i18n::configure(&config.language);
-        let themes = self
-            .path
-            .as_deref()
-            .and_then(|p| p.parent())
-            .map(|d| d.join("themes"));
-        let (appearance, look) = berth_theme::resolve(
-            &config.appearance,
-            themes.as_deref(),
-            berth_theme::Os::current(),
-        );
-        self.theme = theme(&config, &appearance.tokens.term);
-        self.appearance = appearance;
+        let look = self.set_look(&config.appearance);
         let warnings: Vec<String> = warnings.into_iter().chain(look).collect();
         self.families = config.font_family.clone();
         self.families.extend(default_families());
@@ -85,6 +74,37 @@ impl Settings {
                 warnings_len = warnings.len()
             ),
         };
+    }
+
+    /// 主题文件的目录（配置文件旁边的 themes/）。
+    pub fn themes_dir(&self) -> Option<PathBuf> {
+        self.path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(|d| d.join("themes"))
+    }
+
+    /// 按这份外观算主题与终端颜色（`[colors]` 照旧盖在上面），返回警告。
+    fn set_look(&mut self, appearance: &berth_theme::AppearanceConfig) -> Vec<String> {
+        let (resolved, warnings) = berth_theme::resolve(
+            appearance,
+            self.themes_dir().as_deref(),
+            berth_theme::Os::current(),
+        );
+        self.theme = theme(&self.config(), &resolved.tokens.term);
+        self.appearance = resolved;
+        warnings
+    }
+
+    /// 外观页的预览：照草稿算，不写文件（调用方再 `apply`、重画）。
+    pub fn preview(&mut self, draft: &berth_theme::AppearanceConfig) {
+        let _ = self.set_look(draft);
+    }
+
+    /// 回到配置文件里的外观（外观页取消时）。
+    pub fn restore(&mut self) {
+        let appearance = self.config().appearance;
+        let _ = self.set_look(&appearance);
     }
 
     /// 配置里的远端（S6e）。
@@ -201,6 +221,23 @@ mod tests {
     fn colors_still_override_the_theme() {
         let s = with("[appearance]\ntheme = \"纸面\"\n[colors]\nbackground = '#102030'\n");
         assert_eq!(s.theme.bg, [0x10, 0x20, 0x30, 255]);
+    }
+
+    #[test]
+    fn preview_then_restore() {
+        let mut s = with("[appearance]\ntheme = \"纸面\"\n");
+        let opened = s.appearance.clone();
+        let theme = s.theme.clone();
+        let draft = berth_theme::AppearanceConfig {
+            theme: Some("墨".into()),
+            ..Default::default()
+        };
+        s.preview(&draft);
+        assert_eq!(s.appearance.theme.name, "墨");
+        assert_ne!(s.theme, theme);
+        s.restore();
+        assert_eq!(s.appearance, opened);
+        assert_eq!(s.theme, theme);
     }
 
     #[test]

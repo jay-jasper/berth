@@ -185,6 +185,7 @@ dependencies = [
  "term-core",
  "term-proto",
  "tokio",
+ "toml 0.8.23",
 ]
 
 [[package]]

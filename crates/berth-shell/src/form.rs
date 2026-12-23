@@ -43,6 +43,24 @@ pub enum Item {
         options: Vec<(String, String)>,
         selected: String,
     },
+    /// 色板（外观页的主题）：每块画它的背景与强调色；`import` 有字时最后一块是「导入…」，点了弹出选文件的框。
+    Swatches {
+        key: String,
+        options: Vec<Swatch>,
+        selected: String,
+        import: String,
+    },
+}
+
+/// 色板的一块。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swatch {
+    pub value: String,
+    pub label: String,
+    /// 0xRRGGBB。
+    pub bg: u32,
+    pub accent: u32,
+    pub fg: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,7 +227,7 @@ impl Form {
                 Item::Toggle { key, on, .. } => {
                     out.insert(key.clone(), if *on { "1" } else { "0" }.to_string());
                 }
-                Item::Choice { key, selected, .. } => {
+                Item::Choice { key, selected, .. } | Item::Swatches { key, selected, .. } => {
                     out.insert(key.clone(), selected.clone());
                 }
                 Item::Area {
@@ -304,6 +322,20 @@ mod tests {
             keys: Vec::new(),
             bottom: false,
         }
+    }
+
+    #[test]
+    fn swatches_have_a_value() {
+        let f = Form {
+            items: vec![Item::Swatches {
+                key: "theme".into(),
+                options: vec![],
+                selected: "暮色".into(),
+                import: String::new(),
+            }],
+            ..form()
+        };
+        assert_eq!(f.defaults()["theme"], "暮色");
     }
 
     #[test]

@@ -1243,6 +1243,11 @@ impl App {
     /// 用户答了（或者按了 Esc、点了取消）。
     fn answer(self: &Rc<App>, w: WindowId, yes: bool) {
         let asked = self.asks.borrow_mut().remove(&w);
+        // 外观页怎么关掉的（取消、Esc）：没保存的预览撤回。保存的已经先写了配置。
+        if matches!(asked, Some(Ask::Appearance(_))) {
+            self.settings.borrow_mut().restore();
+            self.look_changed();
+        }
         // 欢迎弹层怎么关掉的都算答过（按钮、表单里的 Esc、画布上的 Esc）。
         if matches!(asked, Some(Ask::Welcome { .. })) {
             let marker = crate::welcome::marker(&self.paths.data_dir);
@@ -1282,6 +1287,7 @@ impl App {
                 | Ask::Rename { .. }
                 | Ask::Commands(_)
                 | Ask::Welcome { .. }
+                | Ask::Appearance(_)
                 | Ask::Settings(..),
             ) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
@@ -1461,6 +1467,119 @@ impl App {
         });
     }
 
+    /// 外观变了（预览、撤回、保存后）：交给模型与外壳、重画。
+    fn look_changed(self: &Rc<App>) {
+        self.settings.borrow().apply(&mut self.model.borrow_mut());
+        self.apply(Event::ThemeChanged);
+        self.redraw_all();
+    }
+
+    /// 打开外观页。
+    fn open_appearance(self: &Rc<App>, w: WindowId) {
+        let (values, dir) = {
+            let s = self.settings.borrow();
+            (
+                crate::appearance_page::initial(&s.config().appearance, &s.appearance),
+                s.themes_dir(),
+            )
+        };
+        let page = crate::appearance_page::Page {
+            opened: values.clone(),
+            values,
+            swatches: crate::appearance_page::swatches(dir.as_deref()),
+            id: 1,
+            status: None,
+        };
+        self.ask(w, Ask::Appearance(Box::new(page)));
+    }
+
+    /// 外观页的改动、保存与取消。
+    fn appearance_submit(self: &Rc<App>, w: WindowId, submit: berth_shell::form::Submit) {
+        use crate::appearance_page::{CHANGE, SAVE, apply_preset, draft, edits};
+        let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
+            return;
+        };
+        match submit.action.as_str() {
+            CHANGE => {
+                let mut values = submit.values.clone();
+                let preset = values.get("form").cloned().unwrap_or_default();
+                if page.values.get("form") != Some(&preset) && preset != "custom" {
+                    // 换了预设：参数回到预设的值，表单按新的值重画。
+                    values = apply_preset(&values, &preset);
+                    page.id += 1;
+                }
+                page.values = values;
+                self.settings.borrow_mut().preview(&draft(&page.values));
+                self.look_changed();
+                self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+                self.update_sidebar();
+            }
+            SAVE => {
+                page.values = submit.values.clone();
+                let changes = edits(&page.opened, &page.values, |name| {
+                    berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon)
+                });
+                let path = self.settings.borrow().path();
+                let written = match (path, changes.is_empty()) {
+                    (_, true) => Ok(()),
+                    (Some(p), false) => berth_client::config::write_settings(&p, &changes),
+                    (None, false) => Err(tr!("找不到配置目录").to_string()),
+                };
+                match written {
+                    Ok(()) => {
+                        // 先换掉「打开时」的值，answer 里的撤回就回到刚存的样子。
+                        self.asks.borrow_mut().remove(&w);
+                        self.refresh_settings();
+                        self.look_changed();
+                        #[cfg(target_os = "macos")]
+                        dock_icon(&self.settings.borrow().app_icon());
+                        self.update_sidebar();
+                        self.focus_canvas(w);
+                        set_status(tr!("外观已保存"));
+                    }
+                    Err(why) => {
+                        page.status = Some(why);
+                        self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+                        self.update_sidebar();
+                    }
+                }
+            }
+            berth_shell::form::CANCEL => self.answer(w, false),
+            _ => {}
+        }
+    }
+
+    /// 外观页选了一个主题文件：导入进 themes/，选中它。
+    fn import_theme(self: &Rc<App>, w: WindowId, name: &str, bytes: &[u8]) {
+        let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
+            return;
+        };
+        let dir = self.settings.borrow().themes_dir();
+        let stem = std::path::Path::new(name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let result = match &dir {
+            Some(d) => berth_theme::import::install(bytes, &stem, d),
+            None => Err(tr!("找不到配置目录").to_string()),
+        };
+        match result {
+            Ok((theme, _, _)) => {
+                page.swatches = crate::appearance_page::swatches(dir.as_deref());
+                page.values.insert("theme".into(), theme);
+                page.id += 1;
+                page.status = None;
+                self.settings
+                    .borrow_mut()
+                    .preview(&crate::appearance_page::draft(&page.values));
+                self.look_changed();
+            }
+            Err(e) => page.status = Some(tr!("导入失败：{e}", e = e)),
+        }
+        self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+        self.update_sidebar();
+    }
+
     /// 第一次打开 Berth：在第一个窗口问一次（冒烟、连远端时不问；别的弹层开着时先不问）。
     fn ask_welcome(&self, w: WindowId) {
         if self.smoke
@@ -1524,6 +1643,10 @@ impl App {
                     open_in_editor(&path);
                 }
                 self.answer(w, false);
+            }
+            crate::settings_form::APPEARANCE => {
+                self.answer(w, false);
+                self.open_appearance(w);
             }
             SAVE => {
                 let Some(path) = path else {
@@ -1757,6 +1880,12 @@ impl App {
                     self.answer(w, false);
                 }
             }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Appearance(_))) =>
+            {
+                self.appearance_submit(w, submit);
+            }
+            SidebarAction::ImportTheme { name, bytes } => self.import_theme(w, &name, &bytes),
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Welcome { .. })) =>
             {

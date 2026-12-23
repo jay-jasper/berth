@@ -359,3 +359,53 @@ pub fn import(bytes: &[u8], fallback_name: &str) -> Result<(ThemeFile, Vec<Strin
         named.as_deref().unwrap_or(fallback_name),
     ))
 }
+
+/// 文件名里不能有的字符换成 `-`。
+fn file_name(name: &str) -> String {
+    let n: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let n = n.trim().trim_matches('.').to_string();
+    if n.is_empty() { "theme".into() } else { n }
+}
+
+/// 导入并装进 themes 目录：(主题名, 写到哪, 提示)。重名（文件或主题名）加 2、3……，主题名跟着改。
+pub fn install(
+    bytes: &[u8],
+    fallback_name: &str,
+    dir: &std::path::Path,
+) -> Result<(String, std::path::PathBuf, Vec<String>), String> {
+    if bytes.len() > 1024 * 1024 {
+        return Err("larger than 1 MiB".into());
+    }
+    let (mut theme, warnings) = import(bytes, fallback_name)?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let taken: Vec<String> = crate::list_themes(Some(dir))
+        .into_iter()
+        .map(|t| t.0)
+        .collect();
+    let base = theme.name.clone();
+    let mut n = 1;
+    let path = loop {
+        let name = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base} {n}")
+        };
+        let path = dir.join(format!("{}.toml", file_name(&name)));
+        if !path.exists() && !taken.contains(&name) {
+            theme.name = name;
+            break path;
+        }
+        n += 1;
+    };
+    std::fs::write(&path, theme.to_toml()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((theme.name, path, warnings))
+}
