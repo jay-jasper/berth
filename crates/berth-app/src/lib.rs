@@ -5,6 +5,7 @@ pub mod app;
 pub mod appearance_page;
 pub mod ask;
 pub mod attach;
+pub mod backdrop_blur;
 pub mod command;
 pub mod conn;
 pub mod file_tab;

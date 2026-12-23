@@ -20,6 +20,10 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
         }));
         a.title_bar = Some(t);
     }
+    // 平铺的造型：窗口底下垫系统的侧栏材质（macOS 的毛玻璃），侧栏半透明地透出来。
+    if super::appearance::material() {
+        a.backdrop = Some(nsh_core::desktop::Backdrop::Sidebar);
+    }
     a
 }
 

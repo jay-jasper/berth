@@ -186,6 +186,7 @@ dependencies = [
  "term-proto",
  "tokio",
  "toml 0.8.23",
+ "zune-jpeg",
 ]
 
 [[package]]

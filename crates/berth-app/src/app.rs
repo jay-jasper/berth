@@ -1555,6 +1555,7 @@ impl App {
     /// 外观变了（预览、撤回、保存后）：交给模型与外壳、重画。
     fn look_changed(self: &Rc<App>) {
         self.settings.borrow().apply(&mut self.model.borrow_mut());
+        self.blur_backdrop();
         self.apply(Event::ThemeChanged);
         // 侧栏宽度在布局里：每个窗口重新下发一次。
         let windows: Vec<WindowId> = self.splits.borrow().windows();
@@ -1562,6 +1563,38 @@ impl App {
             self.apply_layout(win);
         }
         self.redraw_all();
+    }
+
+    /// 主题的背景图要模糊、还没有模糊好的：后台做一张（缓存在数据目录的 cache/backdrop），好了再换上。
+    fn blur_backdrop(&self) {
+        let want = match &self.settings.borrow().appearance.theme.backdrop {
+            berth_theme::Backdrop::Image { path, blur, .. } if *blur > 0.0 => {
+                Some((path.clone(), *blur))
+            }
+            _ => None,
+        };
+        let Some((src, blur)) = want else { return };
+        let done = self
+            .settings
+            .borrow()
+            .blurred
+            .as_ref()
+            .is_some_and(|(s, r, _)| *s == src && *r == blur);
+        if done {
+            return;
+        }
+        let cache = self.paths.data_dir.join("cache");
+        std::thread::spawn(
+            move || match crate::backdrop_blur::blurred(&src, blur, &cache) {
+                Ok(out) => post_ui(Box::new(move || {
+                    with_app(|a| {
+                        a.settings.borrow_mut().blurred = Some((src, blur, out));
+                        a.look_changed();
+                    });
+                })),
+                Err(e) => log::warn!("backdrop blur: {e}"),
+            },
+        );
     }
 
     /// 打开外观页。
@@ -4735,6 +4768,7 @@ pub fn setup(shell: &NshShellHost) {
     #[cfg(target_os = "macos")]
     dock_icon(&app.settings.borrow().app_icon());
     app.connect();
+    app.blur_backdrop();
     std::thread::spawn(|| {
         loop {
             // 先重读配置：关掉之后窗口可能一直没再得到焦点，不能照旧的去联网。

@@ -97,6 +97,18 @@ pub(super) fn tok(name: &str) -> Rgba {
     rgba(packed(name))
 }
 
+/// 一个令牌的颜色，透明度乘上 `k`（侧栏透出系统材质）。
+pub(super) fn tok_alpha(name: &str, k: f32) -> Rgba {
+    let p = packed(name);
+    let a = ((p & 0xff) as f32 * k.clamp(0.0, 1.0)).round() as u32;
+    rgba((p & !0xff) | a)
+}
+
+/// 用不用系统材质（spec §5.9）：macOS 上平铺的造型，侧栏透出毛玻璃。
+pub(super) fn material() -> bool {
+    cfg!(target_os = "macos") && look().form.panels == berth_theme::form::Panels::Flat
+}
+
 /// 终端背景色。
 pub(super) fn term_bg() -> Rgba {
     nsh_core::color::rgb(look().term_bg)

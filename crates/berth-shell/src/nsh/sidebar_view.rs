@@ -217,7 +217,11 @@ pub(super) fn sidebar_view(
         .gap(px(1.0))
         .px(px(6.0))
         .py(px(6.0))
-        .bg(tok("bg.sidebar"))
+        // 有系统材质时只盖七成，透出底下的毛玻璃（spec §5.9）。
+        .bg(match super::appearance::material() {
+            true => super::appearance::tok_alpha("bg.sidebar", 0.7),
+            false => tok("bg.sidebar"),
+        })
         .text_color(tok("fg.primary"))
         .text_size(px(a.form.ui_font_size));
     if !a.form.ui_font.is_empty() {

@@ -20,6 +20,8 @@ pub struct Settings {
     pub theme: Theme,
     /// 主题与造型（`[appearance]`）。
     pub appearance: berth_theme::Resolved,
+    /// 背景图模糊好的：(原图, 半径, 模糊过的)。和现在的背景对得上才用。
+    pub blurred: Option<(PathBuf, f32, PathBuf)>,
 }
 
 impl Settings {
@@ -33,6 +35,7 @@ impl Settings {
             theme: Theme::default(),
             appearance: berth_theme::resolve(&Default::default(), None, berth_theme::Os::current())
                 .0,
+            blurred: None,
         }
     }
 
@@ -146,6 +149,14 @@ impl Settings {
         model.set_theme(rgb(t.fg), rgb(t.bg), rgb(t.cursor));
         let mut look = berth_shell::nsh::Appearance::of(&self.appearance);
         look.term_bg = rgb(t.bg);
+        // 背景图要模糊：模糊好的才换上（没好之前先用原图，`App::blur_backdrop` 在后台做）。
+        if let berth_theme::Backdrop::Image { path, blur, .. } = &mut look.backdrop
+            && let Some((src, r, out)) = &self.blurred
+            && src == path
+            && r == blur
+        {
+            *path = out.clone();
+        }
         berth_shell::nsh::set_appearance(look);
         model.set_word_chars(&config.word_chars);
         model.set_copy_on_select(config.copy_on_select);

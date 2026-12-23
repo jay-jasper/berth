@@ -16,6 +16,7 @@ berth-session = { path = "../berth-session" }
 env_logger.workspace = true
 log.workspace = true
 png.workspace = true
+zune-jpeg.workspace = true
 term-core = { path = "../term-core" }
 term-proto = { path = "../term-proto" }
 berth-client = { path = "../berth-client" }

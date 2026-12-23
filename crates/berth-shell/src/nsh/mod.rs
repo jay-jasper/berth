@@ -1992,9 +1992,16 @@ fn window_body(
                 .flex_none()
                 .border_r(px(1.0))
                 .border_color(|| AdaptiveColor::from(tok("stroke.subtle")))
+                // 有系统材质时这一列不垫底色（侧栏自己半透明地画，透出毛玻璃）；内容区照旧不透明。
+                .bg(|| match appearance::material() {
+                    true => AdaptiveColor::from(appearance::tok_alpha("bg.sidebar", 0.0)),
+                    false => AdaptiveColor::from(tok("bg.panel")),
+                })
                 .child(sidebar)
                 .into_element(),
-            content.into_element(),
+            content
+                .bg(|| AdaptiveColor::from(tok("bg.panel")))
+                .into_element(),
         )
     };
     let mut root = view()
@@ -2015,7 +2022,8 @@ fn window_body(
                     .into_element()
             }))
     } else {
-        root.bg(|| AdaptiveColor::from(tok("bg.panel")))
+        // 侧栏、内容区各自上色（侧栏可能半透明，根视图不能垫一层不透明的）。
+        root
     };
     let mut row = view().flex_1().flex_row();
     if floating {

@@ -1,0 +1,239 @@
+//! 主题背景图的模糊（工作区与标签页规格 5.9）：nsh 不会模糊图片，这里先做好一张模糊过的放在缓存里。
+//! PNG / JPEG 读进来，长边缩到 2048 以内，三遍盒式模糊（约等于高斯），写成 PNG；同一张图、同一个半径只做一次。
+
+use std::path::{Path, PathBuf};
+
+/// 长边最多这么多像素。
+const MAX_SIDE: u32 = 2048;
+
+/// 模糊过的图在缓存里的路径；还没有就做一张（慢：放在后台线程上调）。`cache` 下面的 `backdrop/` 里。
+pub fn blurred(path: &Path, blur: f32, cache: &Path) -> Result<PathBuf, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{}: not a file", path.display()));
+    }
+    // 图换了（大小、修改时间）或半径变了就是另一张。
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let key = format!("{}|{}|{stamp}|{blur}", path.display(), meta.len());
+    let out = cache.join("backdrop").join(format!(
+        "{:016x}.png",
+        berth_client::paths::fnv1a(key.as_bytes())
+    ));
+    if out.is_file() {
+        return Ok(out);
+    }
+    let (w, h, px) = decode(path)?;
+    let (nw, nh) = fit(w, h);
+    let mut px = scale(&px, (w, h), (nw, nh));
+    let r = blur.round().max(1.0) as usize;
+    for _ in 0..3 {
+        box_blur(&mut px, nw as usize, nh as usize, r);
+    }
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    // 先写到旁边再改名：另一个窗口同时在读也读不到半张。
+    let tmp = out.with_extension(format!("{}.tmp", std::process::id()));
+    write_png(&tmp, nw, nh, &px)?;
+    std::fs::rename(&tmp, &out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out)
+}
+
+/// 读 PNG 或 JPEG（看文件头），成 RGBA。
+fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        use zune_jpeg::zune_core::{colorspace::ColorSpace, options::DecoderOptions};
+        let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        let mut d = zune_jpeg::JpegDecoder::new_with_options(std::io::Cursor::new(bytes), opts);
+        let px = d
+            .decode()
+            .map_err(|e| format!("{}: {e:?}", path.display()))?;
+        let info = d.info().ok_or("jpeg: no size")?;
+        return Ok((u32::from(info.width), u32::from(info.height), px));
+    }
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut reader = dec
+        .read_info()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut buf = vec![0; reader.output_buffer_size().ok_or("png: too large")?];
+    let frame = reader
+        .next_frame(&mut buf)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    buf.truncate(frame.buffer_size());
+    let px = match frame.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        other => return Err(format!("png: unexpected {other:?}")),
+    };
+    Ok((frame.width, frame.height, px))
+}
+
+/// 长边缩到 `MAX_SIDE` 以内，保持比例。
+fn fit(w: u32, h: u32) -> (u32, u32) {
+    let long = w.max(h);
+    if long <= MAX_SIDE {
+        return (w, h);
+    }
+    let k = f64::from(MAX_SIDE) / f64::from(long);
+    (
+        ((f64::from(w) * k).round() as u32).max(1),
+        ((f64::from(h) * k).round() as u32).max(1),
+    )
+}
+
+/// 缩小（每个新像素取它盖住的那块的平均）。
+fn scale(px: &[u8], (w, h): (u32, u32), (nw, nh): (u32, u32)) -> Vec<u8> {
+    if (w, h) == (nw, nh) {
+        return px.to_vec();
+    }
+    let mut out = vec![0u8; (nw * nh * 4) as usize];
+    for y in 0..nh {
+        let (y0, y1) = (y * h / nh, ((y + 1) * h / nh).max(y * h / nh + 1));
+        for x in 0..nw {
+            let (x0, x1) = (x * w / nw, ((x + 1) * w / nw).max(x * w / nw + 1));
+            let mut sum = [0u32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let i = ((sy * w + sx) * 4) as usize;
+                    for c in 0..4 {
+                        sum[c] += u32::from(px[i + c]);
+                    }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            let o = ((y * nw + x) * 4) as usize;
+            for c in 0..4 {
+                out[o + c] = (sum[c] / n) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// 一遍盒式模糊：先横着、再竖着，半径 `r`（边上按边缘像素延伸）。
+fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
+    let mut tmp = vec![0u8; px.len()];
+    let pass = |src: &[u8],
+                dst: &mut [u8],
+                len: usize,
+                lines: usize,
+                at: &dyn Fn(usize, usize) -> usize| {
+        let n = (2 * r + 1) as u32;
+        for line in 0..lines {
+            for c in 0..4 {
+                let get =
+                    |i: isize| u32::from(src[at(line, i.clamp(0, len as isize - 1) as usize) + c]);
+                let mut sum: u32 = (-(r as isize)..=r as isize).map(get).sum();
+                for i in 0..len {
+                    dst[at(line, i) + c] = (sum / n) as u8;
+                    sum += get(i as isize + r as isize + 1);
+                    sum -= get(i as isize - r as isize);
+                }
+            }
+        }
+    };
+    pass(px, &mut tmp, w, h, &|y, x| (y * w + x) * 4);
+    pass(&tmp, px, h, w, &|x, y| (y * w + x) * 4);
+}
+
+fn write_png(path: &Path, w: u32, h: u32, px: &[u8]) -> Result<(), String> {
+    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(px).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("berth-blur-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// 一张 `w`×`h` 的黑图，中间一个白点。
+    fn dot_png(path: &Path, w: u32, h: u32) {
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for p in px.chunks_mut(4) {
+            p[3] = 255;
+        }
+        let c = ((h / 2 * w + w / 2) * 4) as usize;
+        px[c..c + 3].copy_from_slice(&[255, 255, 255]);
+        write_png(path, w, h, &px).unwrap();
+    }
+
+    fn read_rgba(path: &Path) -> (u32, u32, Vec<u8>) {
+        let (w, h, px) = decode(path).unwrap();
+        (w, h, px)
+    }
+
+    #[test]
+    fn blur_spreads_a_dot() {
+        let d = dir("dot");
+        let src = d.join("dot.png");
+        dot_png(&src, 21, 21);
+        let out = blurred(&src, 3.0, &d.join("cache")).unwrap();
+        let (w, _, px) = read_rgba(&out);
+        let at = |x: u32, y: u32| px[((y * w + x) * 4) as usize];
+        assert!(at(10, 10) < 255, "the dot is spread out");
+        assert!(at(12, 10) > 0 && at(10, 8) > 0, "neighbours lit");
+        assert_eq!(at(0, 0), 0, "far corners stay dark");
+    }
+
+    #[test]
+    fn blur_is_cached_and_reused() {
+        let d = dir("cache");
+        let src = d.join("a.png");
+        dot_png(&src, 8, 8);
+        let a = blurred(&src, 2.0, &d.join("cache")).unwrap();
+        let t = std::fs::metadata(&a).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let b = blurred(&src, 2.0, &d.join("cache")).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(
+            std::fs::metadata(&b).unwrap().modified().unwrap(),
+            t,
+            "not recomputed"
+        );
+        // 换个半径是另一张。
+        assert_ne!(blurred(&src, 4.0, &d.join("cache")).unwrap(), a);
+    }
+
+    #[test]
+    fn jpeg_and_png_both_load() {
+        let d = dir("jpeg");
+        // 一张 8×8 的灰色 JPEG（基线，单色），手写的最小文件。
+        let jpeg = include_bytes!("../tests/data/gray8.jpg");
+        let src = d.join("g.jpg");
+        std::fs::write(&src, jpeg).unwrap();
+        let (w, h, px) = decode(&src).unwrap();
+        assert_eq!((w, h, px.len()), (8, 8, 8 * 8 * 4));
+        let png = d.join("p.png");
+        dot_png(&png, 4, 3);
+        assert_eq!(decode(&png).unwrap().0, 4);
+        assert!(decode(&d.join("missing.png")).is_err());
+    }
+
+    #[test]
+    fn big_images_are_scaled_down() {
+        let (w, h) = fit(4096, 1024);
+        assert_eq!((w, h), (2048, 512));
+        assert_eq!(fit(100, 50), (100, 50));
+    }
+}
