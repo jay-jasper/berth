@@ -35,7 +35,8 @@ pub fn install(process: &'static str, data_dir: &Path) {
         let Some(mut file) = open_log(&data_dir, &format!("crash-{process}.log")) else {
             return;
         };
-        let _ = write!(file, "{}", entry(process, &info.to_string()));
+        // 一次写完：几个线程同时 panic 时记录不会交错。
+        let _ = file.write_all(entry(process, &info.to_string()).as_bytes());
     }));
 }
 

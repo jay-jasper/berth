@@ -22,11 +22,17 @@ fn yes_no(b: bool) -> &'static str {
     if b { tr!("是") } else { tr!("否") }
 }
 
-/// 文件的最后 `n` 行（读不了就空）。
+/// 文件的最后 `n` 行（读不了就空）。只读最后 256 KiB：daemon 的日志只在启动时轮换，可能很大。
 fn tail(path: &Path, n: usize) -> Vec<String> {
-    let text = std::fs::read(path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX: u64 = 256 * 1024;
+    let mut bytes = Vec::new();
+    if let Ok(mut f) = std::fs::File::open(path) {
+        let len = f.metadata().map_or(0, |m| m.len());
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub(MAX)));
+        let _ = f.take(MAX).read_to_end(&mut bytes);
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(n)..]
         .iter()
@@ -42,12 +48,12 @@ fn crashes(logs: &Path) -> Vec<(String, usize, u64)> {
     };
     for e in dir.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if !name.starts_with("crash-") {
+        // 只看现在的那份（`.log.1` 是轮换下来的旧记录）。
+        if !name.starts_with("crash-") || !name.ends_with(".log") {
             continue;
         }
-        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
-        let stamps: Vec<u64> = text
-            .lines()
+        let stamps: Vec<u64> = tail(&e.path(), usize::MAX)
+            .iter()
             .filter_map(|l| l.strip_prefix("=== "))
             .filter_map(|l| l.split(' ').next()?.parse().ok())
             .collect();
@@ -72,17 +78,49 @@ fn ago(then: u64) -> String {
     }
 }
 
-/// 主目录换成 `~`，用户名换成 `<user>`（诊断包要给别人看）。
+/// 把 `needle` 换成 `with`，只换整段的：后面（用户名还有前面）不是字母、数字或 `also` 里的字符。
+/// `/Users/al` 不吃掉 `/Users/alex`，用户名 `lee` 不改 `sleeping`。`ascii_case`：不分大小写（Windows）。
+fn replace_whole(text: &str, needle: &str, with: &str, also: &str, ascii_case: bool) -> String {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || also.contains(c));
+    let (hay, pat) = match ascii_case {
+        true => (text.to_ascii_lowercase(), needle.to_ascii_lowercase()),
+        false => (text.to_string(), needle.to_string()),
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (i, _) in hay.match_indices(&pat) {
+        if i < last {
+            continue;
+        }
+        let end = i + pat.len();
+        // 路径以分隔符开头：前面是什么都行。
+        let starts_clean = needle.starts_with(['/', '\\']) || !word(text[..i].chars().next_back());
+        if starts_clean && !word(text[end..].chars().next()) {
+            out.push_str(&text[last..i]);
+            out.push_str(with);
+            last = end;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// 主目录换成 `~`，用户名换成 `<user>`（诊断包要给别人看）。主目录也试 `/` 与 `\` 两种写法。
 pub fn redact(text: &str, home: Option<&Path>, user: Option<&str>) -> String {
+    let windows = cfg!(windows);
     let mut out = text.to_string();
     if let Some(h) = home
         .map(|h| h.display().to_string())
         .filter(|h| h.len() > 1)
     {
-        out = out.replace(&h, "~");
+        let h = h.trim_start_matches(r"\\?\");
+        for form in [h.to_string(), h.replace('\\', "/"), h.replace('/', "\\")] {
+            out = replace_whole(&out, &form, "~", "_-.", windows);
+        }
     }
-    if let Some(u) = user.filter(|u| u.len() >= 3) {
-        out = out.replace(u, "<user>");
+    if let Some(u) = user.filter(|u| u.chars().count() >= 2) {
+        // 用户名连着 `-` 的（如 lee-macbook）也换。
+        out = replace_whole(&out, u, "<user>", "_", windows);
     }
     out
 }
@@ -126,7 +164,8 @@ fn report(paths: &Paths) -> String {
         line("", format!("! {w}"));
     }
     line(tr!("数据目录"), paths.data_dir.display().to_string());
-    match Client::connect(paths, ClientKind::Cli) {
+    // daemon 卡住时不能跟着卡住。
+    match Client::connect_within(paths, ClientKind::Cli, std::time::Duration::from_secs(2)) {
         Ok(c) => line(
             "daemon",
             tr!(
@@ -135,7 +174,15 @@ fn report(paths: &Paths) -> String {
                 i = c.snapshot().instance
             ),
         ),
-        Err(_) => line("daemon", tr!("没在运行").into()),
+        Err(berth_client::client::ClientError::Connect(e))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            line("daemon", tr!("没在运行").into())
+        }
+        Err(e) => line("daemon", tr!("连不上：{e}", e = e)),
     }
     if let Some(c) = &config {
         line(tr!("界面语言"), c.language.clone());
@@ -153,7 +200,7 @@ fn report(paths: &Paths) -> String {
     let gpu = tail(&logs.join("berth-app.log"), 2000)
         .into_iter()
         .rev()
-        .find_map(|l| l.split_once("gpu ").map(|(_, g)| g.to_string()));
+        .find_map(|l| l.split_once("] gpu ").map(|(_, g)| g.to_string()));
     line(
         tr!("窗口的 GPU"),
         gpu.unwrap_or_else(|| tr!("（窗口还没记过）").into()),
@@ -242,6 +289,13 @@ mod tests {
         let text = "open /home/alice/x failed; alice did it";
         let out = redact(text, Some(Path::new("/home/alice")), Some("alice"));
         assert_eq!(out, "open ~/x failed; <user> did it");
+        // 只换整段的。
+        let out = redact(
+            "/home/al/x /home/alex/y sleeping lee-x lee",
+            Some(Path::new("/home/al")),
+            Some("lee"),
+        );
+        assert_eq!(out, "~/x /home/alex/y sleeping <user>-x <user>");
     }
 
     #[test]

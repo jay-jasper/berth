@@ -15,6 +15,9 @@ fn help(p: &berth_client::paths::Paths, lang: &str, words: &[String]) -> String 
         .envs(envs(p))
         .env("BERTH_LANG", lang)
         .env("BERTH_NO_AUTOSTART", "1")
+        // 文档里不要颜色转义。
+        .env_remove("CLICOLOR_FORCE")
+        .env("NO_COLOR", "1")
         .output()
         .unwrap();
     assert!(o.status.success(), "{words:?}");

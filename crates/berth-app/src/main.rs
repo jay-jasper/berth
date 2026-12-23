@@ -41,7 +41,9 @@ fn log_to_file(smoke: bool) {
     let data_dir = berth_client::paths::Paths::from_env().data_dir;
     berth_client::crash::install("berth-app", &data_dir);
     let mut b = env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("warn,berth_app=info"),
+        // wgpu 的警告可能每帧一条：只记错误。
+        env_logger::Env::default()
+            .default_filter_or("warn,berth_app=info,wgpu_core=error,wgpu_hal=error,naga=error"),
     );
     if !smoke
         && std::env::var_os("RUST_LOG").is_none()

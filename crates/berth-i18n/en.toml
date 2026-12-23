@@ -980,3 +980,4 @@
 "通知命令" = "notify command"
 "配置文件" = "config file"
 "（窗口还没记过）" = "(not recorded by the window yet)"
+"连不上：{e}" = "can't connect: {e}"

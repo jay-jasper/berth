@@ -35,12 +35,13 @@ fn crash_log() {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            let _ = writeln!(
-                f,
-                "=== {now} berth-pty {}\n{info}\n{}",
+            // 一次写完：几个持有进程同时 panic 时记录不会交错。
+            let entry = format!(
+                "=== {now} berth-pty {}\n{info}\n{}\n",
                 env!("CARGO_PKG_VERSION"),
                 std::backtrace::Backtrace::force_capture()
             );
+            let _ = f.write_all(entry.as_bytes());
         }
     }));
 }

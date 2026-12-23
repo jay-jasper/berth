@@ -289,7 +289,16 @@ pub fn apply_patch(snapshot: &mut Snapshot, patch: StatePatch) {
 
 impl Client {
     pub fn connect(paths: &Paths, kind: ClientKind) -> Result<Client, ClientError> {
-        Client::handshake(paths, kind, None)
+        Client::handshake(paths, kind, None, None)
+    }
+
+    /// 握手最多等 `timeout`（诊断用：daemon 卡住时不能跟着卡住）。
+    pub fn connect_within(
+        paths: &Paths,
+        kind: ClientKind,
+        timeout: Duration,
+    ) -> Result<Client, ClientError> {
+        Client::handshake(paths, kind, None, Some(Instant::now() + timeout))
     }
 
     /// 带着上次的快照重连（S1b）：同一个 daemon 实例时它只补发错过的补丁，应用到 `base` 上；
@@ -299,7 +308,7 @@ impl Client {
         kind: ClientKind,
         base: Snapshot,
     ) -> Result<Client, ClientError> {
-        Client::handshake(paths, kind, Some(base))
+        Client::handshake(paths, kind, Some(base), None)
     }
 
     /// 经一个传输命令连（S6e：`ssh host berth daemon proxy --stdio`）：它的 stdin/stdout 就是帧通道。
@@ -332,6 +341,11 @@ impl Client {
             // 握手没走完：多半是传输命令自己出了错（认证失败、远端没有 berth），它的话比「连接关闭」有用。
             // 等它退出、stderr 读完再看（终审 I2）。
             pipe.settle(Duration::from_secs(2));
+            // 读写管道本身的错（命令先退出了，写 Hello 时管道已断）就是断了，不是「输出里有别的东西」。
+            let e = match e {
+                ClientError::Frame(FrameError::Io(_)) => ClientError::Closed,
+                e => e,
+            };
             match (e, pipe.stderr_tail()) {
                 (ClientError::Closed | ClientError::Frame(_) | ClientError::Unexpected(_), said)
                     if !said.is_empty() =>
@@ -361,12 +375,13 @@ impl Client {
         paths: &Paths,
         kind: ClientKind,
         base: Option<Snapshot>,
+        deadline: Option<Instant>,
     ) -> Result<Client, ClientError> {
         let socket = paths.daemon_socket().map_err(ClientError::Connect)?;
         let stream = Arc::new(Pipe::Local(
             connect_stream(&socket).map_err(ClientError::Connect)?,
         ));
-        Client::handshake_on(stream, kind, base, None)
+        Client::handshake_on(stream, kind, base, deadline)
     }
 
     fn handshake_on(

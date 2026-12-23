@@ -1242,6 +1242,16 @@ impl App {
     /// 用户答了（或者按了 Esc、点了取消）。
     fn answer(self: &Rc<App>, w: WindowId, yes: bool) {
         let asked = self.asks.borrow_mut().remove(&w);
+        // 欢迎弹层怎么关掉的都算答过（按钮、表单里的 Esc、画布上的 Esc）。
+        if matches!(asked, Some(Ask::Welcome { .. })) {
+            let marker = crate::welcome::marker(&self.paths.data_dir);
+            if let Some(dir) = marker.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Err(e) = std::fs::write(&marker, "") {
+                log::warn!("welcome marker {}: {e}", marker.display());
+            }
+        }
         self.update_sidebar();
         self.focus_canvas(w);
         match asked.filter(|_| yes) {
@@ -1473,13 +1483,6 @@ impl App {
         if ![berth_shell::form::CANCEL, START, SETTINGS].contains(&submit.action.as_str()) {
             return;
         }
-        let marker = crate::welcome::marker(&self.paths.data_dir);
-        if let Some(dir) = marker.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(&marker, "") {
-            log::warn!("welcome marker {}: {e}", marker.display());
-        }
         let current = self.settings.borrow().config().language;
         let (language, skill) = crate::welcome::choice(&current, submit);
         self.answer(w, false);
@@ -1493,11 +1496,15 @@ impl App {
             }
         }
         self.refresh_settings();
-        if skill {
-            said.push(crate::welcome::install_skill());
-        }
         if !said.is_empty() {
             set_status(&said.join(tr!("；")));
+        }
+        // 起一个进程装 skill：不在 UI 线程上等它。
+        if skill {
+            std::thread::spawn(|| {
+                let said = crate::welcome::install_skill();
+                post_ui(Box::new(move || set_status(&said)));
+            });
         }
         if submit.action == SETTINGS {
             let config = self.settings.borrow().config();
