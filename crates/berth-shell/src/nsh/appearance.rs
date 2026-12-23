@@ -113,9 +113,11 @@ pub(super) fn tok_alpha(name: &str, k: f32) -> Rgba {
     rgba((p & !0xff) | a)
 }
 
-/// 用不用系统材质（spec §5.9）：macOS 上平铺的造型，侧栏透出毛玻璃。
+/// 用不用系统材质（spec §5.9）：平铺的造型，侧栏透出 macOS 的毛玻璃、Windows 11 的 Mica。
+/// Linux 上 nsh 没有窗口材质。
 pub(super) fn material() -> bool {
-    cfg!(target_os = "macos") && look().form.panels == berth_theme::form::Panels::Flat
+    (cfg!(target_os = "macos") || cfg!(windows))
+        && look().form.panels == berth_theme::form::Panels::Flat
 }
 
 /// 终端背景色。

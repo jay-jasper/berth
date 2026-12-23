@@ -78,8 +78,8 @@ All of them can be changed on the Shortcuts page of Settings or under `[keys]`, 
 ## Settings and the config file
 
 - **Settings**: `Cmd+,` (`Ctrl+Shift+,`) opens the Settings window, with pages along the top: General (language, fonts, font size, icon,
-  scrollback, clipboard, auto rest, the Chat agent and more), Appearance, Shortcuts (one row per action, written like `mod+shift+u`;
-  conflicts are reported on the spot; "Restore Defaults" removes what you wrote) and Remotes (lists `[[remote]]`). Saving changes only the lines you changed; your own comments and other entries in `config.toml` stay as they are.
+  scrollback, clipboard, auto rest, the Chat agent and more), Appearance, Shortcuts (one box per action: click it and press the shortcut you want, Backspace for the default;
+  conflicts are reported on the spot; "Restore Defaults" removes what you wrote) and Remotes (lists `[[remote]]`). Switches and choices save at once, text fields on Return or Save; only the lines you changed are written; your own comments and other entries in `config.toml` stay as they are.
   An invalid value isn't written, and you are told why. Colors, quick commands and remotes are still written in the file
   (Settings has "Open config file").
 - **Language**: Chinese or English, following the system by default. Pick it in Settings, or write `[app]` `language = "en"` in

@@ -278,8 +278,8 @@ delay_secs = 10         # 等这么久，期间看过了就不跑（0–3600）
 结构（浮起 / 铺满、侧栏在哪边、标题栏）在开窗口时定，改了要重开窗口；颜色、圆角、间距实时变。
 
 **系统材质**：nsh 的窗口属性有 `backdrop`（macOS 的毛玻璃材质、Windows 11 的 Mica / Acrylic）与 `transparent`。
-macOS 上平铺的造型用 `Backdrop::Sidebar`，侧栏底色七成不透明地透出材质，内容区照旧不透明（`appearance::material`）；
-别的平台还没在实机上看过，先不开。**窗口透明度**（`[appearance] window_opacity`，macOS）：窗口 `transparent = true`，
+macOS、Windows（11 的 Mica Alt）上平铺的造型用 `Backdrop::Sidebar`，侧栏底色七成不透明地透出材质，内容区照旧不透明
+（`appearance::material`）；Linux 上 nsh 没有窗口材质。Windows 还没在实机上看过。**窗口透明度**（`[appearance] window_opacity`，macOS）：窗口 `transparent = true`，
 窗口、面板、侧栏的底色乘上不透明度；终端画布的 Metal 层设成不是不透明的、表面用预乘透明度合成，清屏色带透明度（格子自己的底色不变）。
 别的平台写了照 1.0 用并提示，外观页不列这一项（`berth_theme::Os::supports_window_opacity`）。**背景图模糊**：nsh 不会模糊图片，主题的 `blur` 由 app 先做一张模糊过的放在
 数据目录的 `cache/backdrop/`（`backdrop_blur.rs`），好了再换上。**动效**：等你的状态点呼吸、在干活的转圈用 nsh 的
