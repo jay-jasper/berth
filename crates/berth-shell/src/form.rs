@@ -43,6 +43,12 @@ pub enum Item {
         options: Vec<(String, String)>,
         selected: String,
     },
+    /// 录快捷键：点一下再按组合键就记下（`cmd+shift+t` 这样的写法）；Backspace 清空（回到默认）。`current` 空 = 默认。
+    KeyRecorder {
+        key: String,
+        label: String,
+        current: String,
+    },
     /// 色板（外观页的主题）：每块画它的背景与强调色；`import` 有字时最后一块是「导入…」，点了弹出选文件的框。
     Swatches {
         key: String,
@@ -226,6 +232,9 @@ impl Form {
                 }
                 Item::Toggle { key, on, .. } => {
                     out.insert(key.clone(), if *on { "1" } else { "0" }.to_string());
+                }
+                Item::KeyRecorder { key, current, .. } => {
+                    out.insert(key.clone(), current.clone());
                 }
                 Item::Choice { key, selected, .. } | Item::Swatches { key, selected, .. } => {
                     out.insert(key.clone(), selected.clone());

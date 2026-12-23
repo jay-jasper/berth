@@ -6,6 +6,8 @@ use berth_i18n::tr;
 use berth_shell::form::{Button, CANCEL, Form, Item, Submit};
 
 pub const SAVE: &str = "settings.save";
+/// 开关、选项一改就交回来：马上存（输入框的字等回车 / 保存）。
+pub const CHANGE: &str = "settings.change";
 pub const OPEN_FILE: &str = "settings.file";
 pub const APPEARANCE: &str = "settings.appearance";
 
@@ -155,7 +157,11 @@ pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form 
         id: "settings".into(),
         title: tr!("设置").into(),
         items,
-        status: status.map(|s| (s, true)),
+        // 「已保存」（开关一改就存了）不是错误，别的都是保存时的问题。
+        status: status.map(|s| {
+            let error = s != tr!("已保存");
+            (s, error)
+        }),
         buttons: vec![
             Button::new(tr!("外观…"), APPEARANCE),
             Button::new(tr!("打开配置文件"), OPEN_FILE),
@@ -164,7 +170,7 @@ pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form 
         ],
         submit: SAVE.into(),
         submit_shift: String::new(),
-        change: String::new(),
+        change: CHANGE.into(),
         keys: Vec::new(),
         bottom: false,
     }
@@ -302,5 +308,15 @@ mod tests {
         assert!(f.items.iter().any(
             |i| matches!(i, Item::Input { key, initial, .. } if key == "font_size" && initial == "big")
         ));
+    }
+
+    #[test]
+    fn switches_save_on_change_and_saved_is_not_an_error() {
+        let c = berth_client::config::Config::default();
+        let f = form(&c, Some(tr!("已保存").to_string()), None);
+        assert_eq!(f.change, CHANGE);
+        assert_eq!(f.status.map(|s| s.1), Some(false));
+        let f = form(&c, Some("bad".into()), None);
+        assert_eq!(f.status.map(|s| s.1), Some(true));
     }
 }

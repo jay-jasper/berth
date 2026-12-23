@@ -308,6 +308,11 @@ pub struct App {
     relayout: RefCell<std::collections::HashSet<WindowId>>,
     /// 上次交给 daemon 的窗口列表。
     windows_kept: RefCell<Vec<term_proto::msg::WindowView>>,
+    /// 系统菜单：平时的（带快捷键）、录快捷键时的（不带）。
+    menus: RefCell<(
+        Vec<berth_shell::nsh::menus::MenuSpec>,
+        Vec<berth_shell::nsh::menus::MenuSpec>,
+    )>,
     /// 开着的设置窗口（窗口 id）。
     prefs: Cell<Option<WindowId>>,
     /// 系统确认框：每一栏在等的那一次的编号，与下一个编号。
@@ -1115,6 +1120,7 @@ impl App {
                 None => {
                     self.prefs.set(None);
                     berth_shell::nsh::close_prefs_window();
+                    berth_shell::nsh::menus::set_menus(self.menus.borrow().0.clone());
                 }
             }
         }
@@ -1928,6 +1934,32 @@ impl App {
             }
             // 直接换成外观页（不先答掉：设置窗口没有表单时会关掉）。
             crate::settings_form::APPEARANCE => self.open_appearance(w),
+            // 开关、选项改了：马上写进配置，窗口留着（spec §5.9「改了就存」）。
+            crate::settings_form::CHANGE => {
+                let Some(path) = path else { return };
+                let opened = match self.asks.borrow().get(&w) {
+                    Some(Ask::Settings(c, _)) => (**c).clone(),
+                    _ => return,
+                };
+                let written =
+                    crate::settings_form::edits(&opened, submit).and_then(|e| match e.is_empty() {
+                        true => Ok(false),
+                        false => berth_client::config::write_settings(&path, &e).map(|()| true),
+                    });
+                match written {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        self.refresh_settings();
+                        let now = self.settings.borrow().config();
+                        let status = Some((tr!("已保存").to_string(), submit.clone()));
+                        self.ask(w, Ask::Settings(Box::new(now), status));
+                    }
+                    Err(why) => self.ask(
+                        w,
+                        Ask::Settings(Box::new(opened), Some((why, submit.clone()))),
+                    ),
+                }
+            }
             SAVE => {
                 let Some(path) = path else {
                     return;
@@ -2070,6 +2102,14 @@ impl App {
             }
             SidebarAction::TabNew => self.new_tab(w),
             SidebarAction::OpenFile(path) => self.open_file(win, path, 0),
+            SidebarAction::Recording(on) => {
+                let menus = self.menus.borrow();
+                berth_shell::nsh::menus::set_menus(if on {
+                    menus.1.clone()
+                } else {
+                    menus.0.clone()
+                });
+            }
             // 系统确认框答了：只交给问它的那一次（换过、答过的不算）。
             SidebarAction::Confirmed { token, yes } => {
                 let asked = self
@@ -3526,6 +3566,8 @@ impl App {
         // 用户关了设置窗口：当成取消（外观页没保存的预览撤回）。
         if self.prefs.get() == Some(w) {
             self.prefs.set(None);
+            // 关的时候录制框可能还拿着焦点：菜单的快捷键换回来。
+            berth_shell::nsh::menus::set_menus(self.menus.borrow().0.clone());
             if self.asks.borrow().contains_key(&w) {
                 self.answer(w, false);
             }
@@ -4921,6 +4963,7 @@ pub fn setup(shell: &NshShellHost) {
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: RefCell::new(HashMap::new()),
         prefs: Cell::new(None),
+        menus: RefCell::new((Vec::new(), Vec::new())),
         sheets: RefCell::new(HashMap::new()),
         next_sheet: Cell::new(0),
         blurring: RefCell::new(None),
@@ -4967,7 +5010,10 @@ pub fn setup(shell: &NshShellHost) {
         set_status(&tr!("快捷键：{p}", p = p));
     }
     shell.register_shortcuts(&table);
-    berth_shell::nsh::menus::set_menus(menu_specs(&table, cfg!(target_os = "macos")));
+    let full = menu_specs(&table, cfg!(target_os = "macos"));
+    berth_shell::nsh::menus::set_menus(full.clone());
+    // 录快捷键时换上不带快捷键的那份（菜单不占键，按下的才到得了录制框）。
+    *app.menus.borrow_mut() = (full, menu_specs(&table, false));
     // 快捷键作用在最近获得焦点的窗口上。
     shell.set_shortcut_handler(Box::new(|id, s| {
         // 按下快捷键时有焦点的画布所在的窗口。

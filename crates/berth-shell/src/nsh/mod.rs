@@ -40,6 +40,7 @@ mod chrome;
 pub mod file_find;
 mod icon_paths;
 pub mod icons;
+pub mod key_record;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod menus;
@@ -639,6 +640,8 @@ pub enum SidebarAction {
     Beside(String),
     /// 点了 pane 行的「休」：让它休眠。
     Rest(String),
+    /// 快捷键页的录制框拿到 / 失去焦点：录的时候菜单先不占快捷键。
+    Recording(bool),
     /// 系统确认框的回答；`token` 是问的时候给的。
     Confirmed {
         token: u64,
@@ -1911,6 +1914,48 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                                 .child(track)
                                 .child(view().flex_1().child(text(label))),
                         ),
+                )
+            }
+            FormItem::KeyRecorder {
+                key,
+                label,
+                current,
+            } => {
+                let value = picks.get(&key).cloned().unwrap_or(current);
+                let shown = match value.is_empty() {
+                    true => tr!("默认").to_string(),
+                    false => value,
+                };
+                let k = key.clone();
+                // 点一下（拿到焦点）再按组合键。录的时候菜单先不占快捷键，按下的键才到得了这里。
+                let field = view()
+                    .w(px(180.0))
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(tok("bg.panel"))
+                    .border(px(1.0))
+                    .border_color(tok("stroke.strong"))
+                    .focus(|s| s.border_color(tok("accent")))
+                    .focusable(true)
+                    .label(label.clone())
+                    .on_focus(move |_: &()| sidebar_action(handle, SidebarAction::Recording(true)))
+                    .on_blur(move |_: &()| sidebar_action(handle, SidebarAction::Recording(false)))
+                    .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+                        match key_record::record(&e.key, &e.modifiers) {
+                            key_record::Recorded::Chord(c) => form_pick(handle, &k, c),
+                            key_record::Recorded::Clear => form_pick(handle, &k, String::new()),
+                            key_record::Recorded::Ignore => {}
+                        }
+                    })
+                    .child(text(shown).font_family("monospace"));
+                col.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(view().flex_1().child(text(label)))
+                        .child(field),
                 )
             }
             FormItem::Choice {

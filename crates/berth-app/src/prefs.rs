@@ -35,7 +35,7 @@ fn action_name(a: &str) -> Option<&'static str> {
 pub fn keys_form(now: &[(String, String)], status: Option<String>) -> Form {
     let mut items = tabs("keys");
     items.push(Item::Muted(
-        tr!("写成 mod+shift+u 这样（mod 是 macOS 的 Cmd、别的平台的 Ctrl+Shift）；空着用默认。重启 Berth 后生效。").into(),
+        tr!("点一个框，再按想要的组合键；Backspace 回到默认。重启 Berth 后生效。").into(),
     ));
     for a in KEY_ACTIONS.iter().filter(|a| **a != "new_pane") {
         let current = now
@@ -43,10 +43,10 @@ pub fn keys_form(now: &[(String, String)], status: Option<String>) -> Form {
             .rev()
             .find(|(k, _)| k == a || (*a == "new_tab" && k == "new_pane"))
             .map_or(String::new(), |(_, v)| v.clone());
-        items.push(Item::Input {
+        items.push(Item::KeyRecorder {
             key: format!("k:{a}"),
             label: (*a).to_string(),
-            initial: current,
+            current,
         });
     }
     Form {
