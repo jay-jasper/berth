@@ -99,6 +99,21 @@ pub fn layout_of(tab: &Tab) -> Option<WindowLayout> {
     }
 }
 
+/// 把 `tab` 往左（-1）、往右（1）挪一格后的位置；已经在头上、尾上是 None。
+pub fn moved(ws: &Workspace, tab: &str, by: isize) -> Option<u32> {
+    let i = ws.tabs.iter().position(|t| t.id == tab)? as isize + by;
+    (0..ws.tabs.len() as isize).contains(&i).then_some(i as u32)
+}
+
+/// 除了 `tab` 以外的标签（「关闭其他」）。
+pub fn others(ws: &Workspace, tab: &str) -> Vec<String> {
+    ws.tabs
+        .iter()
+        .filter(|t| t.id != tab)
+        .map(|t| t.id.clone())
+        .collect()
+}
+
 /// 关掉 `closed` 之后切到哪个：右边的，没有就左边的。
 pub fn after_close(ws: &Workspace, closed: &str) -> Option<String> {
     let i = ws.tabs.iter().position(|t| t.id == closed)?;
@@ -234,5 +249,18 @@ mod tests {
         reconcile(&mut k, &d, &d);
         let fewer = lay(&["a"], 100, "a");
         assert_eq!(reconcile(&mut k, &fewer, &d), Sync::Relayout);
+    }
+
+    #[test]
+    fn moving_and_closing_others() {
+        let ws = Workspace {
+            tabs: vec![tab("a"), tab("b"), tab("c")],
+            ..Default::default()
+        };
+        assert_eq!(moved(&ws, "b", -1), Some(0));
+        assert_eq!(moved(&ws, "b", 1), Some(2));
+        assert_eq!(moved(&ws, "a", -1), None, "already first");
+        assert_eq!(moved(&ws, "c", 1), None, "already last");
+        assert_eq!(others(&ws, "b"), ["a", "c"]);
     }
 }

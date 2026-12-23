@@ -26,6 +26,8 @@ pub enum Ask {
     Remote { names: Vec<String> },
     /// 给 pane 起名字（pane 命名规格 3.3）：现在起的名字（没有就空）。
     Rename { pane: String, current: String },
+    /// 给标签起名字（空 = 回到自动的名字）。
+    RenameTab { tab: String, current: String },
     /// 快捷命令。
     Commands(Box<crate::palette::Palette>),
     /// 外观页。
@@ -151,13 +153,24 @@ pub fn form(ask: &Ask) -> Form {
         f.items.splice(0..0, crate::prefs::tabs("general"));
         return f;
     }
-    if let Ask::Rename { current, .. } = ask {
+    if let Ask::Rename { current, .. } | Ask::RenameTab { current, .. } = ask {
+        let tab = matches!(ask, Ask::RenameTab { .. });
         return Form {
-            id: "rename".into(),
-            title: tr!("给 pane 起名字").into(),
+            id: if tab { "rename-tab" } else { "rename" }.into(),
+            title: if tab {
+                tr!("给标签起名字")
+            } else {
+                tr!("给 pane 起名字")
+            }
+            .into(),
             items: vec![Item::Input {
                 key: "name".into(),
-                label: tr!("侧栏里显示它；空着就用 agent 或程序给的名字").into(),
+                label: if tab {
+                    tr!("标签栏上显示它；空着就用自动的名字")
+                } else {
+                    tr!("侧栏里显示它；空着就用 agent 或程序给的名字")
+                }
+                .into(),
                 initial: current.clone(),
             }],
             status: None,
@@ -254,6 +267,7 @@ pub fn form(ask: &Ask) -> Form {
         Ask::Restore { .. }
         | Ask::Remote { .. }
         | Ask::Rename { .. }
+        | Ask::RenameTab { .. }
         | Ask::Commands(_)
         | Ask::Welcome { .. }
         | Ask::Appearance(_)

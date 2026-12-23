@@ -785,7 +785,8 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
     let mut strip = view().flex_row().items_center().gap(px(2.0)).min_w(px(0.0));
     for t in tabs {
         let current = t.id == active;
-        let (select, close) = (t.id.clone(), t.id.clone());
+        let (select, close, menu_tab) = (t.id.clone(), t.id.clone(), t.id.clone());
+        let is_file = t.icon == TabIcon::File;
         let lead = match &t.icon {
             TabIcon::Terminal { agent, ring } => agent_badge(agent, *ring),
             TabIcon::Review => icon(Icon::Diff, 12.0, "fg.secondary"),
@@ -800,6 +801,37 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
             .rounded(px(6.0))
             .on_press(move |_: &()| {
                 sidebar_action(handle, SidebarAction::TabSelect(select.clone()))
+            })
+            // 右键：挪位置、改名、关闭、关闭其他、复制路径（文件标签）。拖动排序 nsh 还没有，用左移 / 右移。
+            .on_context_menu(move |_: &nsh_core::element::ContextMenuEvent| {
+                use super::TabWhat as W;
+                let item = |label: &str, what: W| {
+                    let tab = menu_tab.clone();
+                    MenuItem::new(label.to_string()).on_select(move || {
+                        sidebar_action(
+                            handle,
+                            SidebarAction::TabMenu {
+                                tab: tab.clone(),
+                                what,
+                            },
+                        )
+                    })
+                };
+                let mut items = vec![
+                    item(tr!("左移"), W::Left),
+                    item(tr!("右移"), W::Right),
+                    MenuItem::separator(),
+                    item(tr!("改名…"), W::Rename),
+                ];
+                if is_file {
+                    items.push(item(tr!("复制路径"), W::CopyPath));
+                }
+                items.extend([
+                    MenuItem::separator(),
+                    item(tr!("关闭"), W::Close),
+                    item(tr!("关闭其他"), W::CloseOthers),
+                ]);
+                show_menu(items);
             })
             .child(lead)
             .child(

@@ -1428,6 +1428,7 @@ impl App {
                 Ask::Restore { .. }
                 | Ask::Remote { .. }
                 | Ask::Rename { .. }
+                | Ask::RenameTab { .. }
                 | Ask::Commands(_)
                 | Ask::Welcome { .. }
                 | Ask::Appearance(_)
@@ -2003,6 +2004,26 @@ impl App {
                 }
             }
             SidebarAction::TabClose(tab) => self.close_tab(win, &tab),
+            SidebarAction::TabMenu { tab, what } => self.tab_menu(win, w, &tab, what),
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::RenameTab { .. })) =>
+            {
+                let tab = match self.asks.borrow().get(&w) {
+                    Some(Ask::RenameTab { tab, .. }) => tab.clone(),
+                    _ => String::new(),
+                };
+                if let Some(title) = crate::ask::rename_choice(&submit) {
+                    use term_proto::msg::command_envelope::Command as C;
+                    self.apply(Event::Daemon(C::TabRename(term_proto::msg::TabRename {
+                        tab,
+                        title,
+                        from_pane: String::new(),
+                    })));
+                    self.answer(w, false);
+                } else if submit.action == berth_shell::form::CANCEL {
+                    self.answer(w, false);
+                }
+            }
             SidebarAction::TabNew => self.new_tab(w),
             SidebarAction::OpenFile(path) => self.open_file(win, path, 0),
             // 系统确认框答了：只交给问它的那一次（换过、答过的不算）。
@@ -3050,6 +3071,57 @@ impl App {
                 from_pane: String::new(),
             }),
         ));
+    }
+
+    /// 标签的右键菜单。
+    fn tab_menu(
+        self: &Rc<App>,
+        win: WindowId,
+        w: WindowId,
+        tab: &str,
+        what: berth_shell::nsh::TabWhat,
+    ) {
+        use berth_shell::nsh::TabWhat as W;
+        use term_proto::msg::command_envelope::Command as C;
+        let found = self.model.borrow().workspaces().iter().find_map(|ws| {
+            let t = ws.tabs.iter().find(|t| t.id == tab)?;
+            Some((ws.clone(), t.clone()))
+        });
+        let Some((ws, t)) = found else { return };
+        match what {
+            W::Left | W::Right => {
+                let by = if what == W::Left { -1 } else { 1 };
+                if let Some(index) = crate::tabs::moved(&ws, tab, by) {
+                    self.apply(Event::Daemon(C::TabMove(term_proto::msg::TabMove {
+                        tab: tab.to_string(),
+                        index,
+                        from_pane: String::new(),
+                    })));
+                }
+            }
+            W::Rename => self.ask(
+                w,
+                Ask::RenameTab {
+                    tab: tab.to_string(),
+                    current: t.title.clone(),
+                },
+            ),
+            W::Close => self.close_tab(win, tab),
+            W::CloseOthers => {
+                // 先切到它，再关别的（关的时候不用再挑下一个）。
+                self.show_tab(win, &ws.id, tab);
+                for other in crate::tabs::others(&ws, tab) {
+                    self.close_tab(win, &other);
+                }
+            }
+            W::CopyPath => {
+                if let Some(term_proto::msg::tab::Kind::File(f)) = &t.kind {
+                    let path = f.path.clone();
+                    self.shell
+                        .with_canvas(slot(self.active(win)), |c| c.write_clipboard(&path));
+                }
+            }
+        }
     }
 
     /// 当前工作区的第 `i` 个标签（从 0 数）；没有那么多就不动。

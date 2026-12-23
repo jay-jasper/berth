@@ -424,6 +424,17 @@ pub struct PaneHeader {
     pub active_tab: String,
 }
 
+/// 标签右键菜单里的一项。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabWhat {
+    Left,
+    Right,
+    Rename,
+    Close,
+    CloseOthers,
+    CopyPath,
+}
+
 /// 标签栏上的一个标签。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabChip {
@@ -510,6 +521,11 @@ pub enum SidebarAction {
     },
     /// 开一个文件标签（选文件框选的）。
     OpenFile(String),
+    /// 标签的右键菜单。
+    TabMenu {
+        tab: String,
+        what: TabWhat,
+    },
     /// 标签栏：切到、关掉一个标签，新开一个终端标签。
     TabSelect(String),
     TabClose(String),
