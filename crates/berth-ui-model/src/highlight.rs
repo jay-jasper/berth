@@ -71,6 +71,8 @@ struct Table {
     keywords: &'static [&'static str],
     /// 大写开头的名字算类型。
     caps_are_types: bool,
+    /// `'x'`、`'\n'` 是字符（Rust）：单引号不是字符串的开头，`'a` 是生命周期。
+    char_literals: bool,
 }
 
 const RUST: Table = Table {
@@ -84,6 +86,7 @@ const RUST: Table = Table {
         "true", "type", "unsafe", "use", "where", "while",
     ],
     caps_are_types: true,
+    char_literals: true,
 };
 const TS: Table = Table {
     line: &["//"],
@@ -137,6 +140,7 @@ const TS: Table = Table {
         "yield",
     ],
     caps_are_types: true,
+    char_literals: false,
 };
 const PY: Table = Table {
     line: &["#"],
@@ -149,6 +153,7 @@ const PY: Table = Table {
         "try", "while", "with", "yield", "self",
     ],
     caps_are_types: true,
+    char_literals: false,
 };
 const GO: Table = Table {
     line: &["//"],
@@ -185,6 +190,7 @@ const GO: Table = Table {
         "var",
     ],
     caps_are_types: true,
+    char_literals: false,
 };
 const SH: Table = Table {
     line: &["#"],
@@ -195,6 +201,7 @@ const SH: Table = Table {
         "in", "local", "return", "then", "until", "while",
     ],
     caps_are_types: false,
+    char_literals: false,
 };
 const TOML: Table = Table {
     line: &["#"],
@@ -202,6 +209,7 @@ const TOML: Table = Table {
     quotes: &[("\"\"\"", true), ("'''", true), ("\"", false), ("'", false)],
     keywords: &["true", "false"],
     caps_are_types: false,
+    char_literals: false,
 };
 const JSON: Table = Table {
     line: &[],
@@ -209,6 +217,7 @@ const JSON: Table = Table {
     quotes: &[("\"", false)],
     keywords: &["true", "false", "null"],
     caps_are_types: false,
+    char_literals: false,
 };
 const YAML: Table = Table {
     line: &["#"],
@@ -216,6 +225,7 @@ const YAML: Table = Table {
     quotes: &[("\"", false), ("'", false)],
     keywords: &["true", "false", "null", "yes", "no"],
     caps_are_types: false,
+    char_literals: false,
 };
 const C: Table = Table {
     line: &["//"],
@@ -263,6 +273,7 @@ const C: Table = Table {
         "while",
     ],
     caps_are_types: true,
+    char_literals: false,
 };
 const SWIFT: Table = Table {
     line: &["//"],
@@ -308,6 +319,7 @@ const SWIFT: Table = Table {
         "while",
     ],
     caps_are_types: true,
+    char_literals: false,
 };
 
 fn table(lang: Lang) -> Option<&'static Table> {
@@ -449,6 +461,16 @@ fn code(t: &Table, state: &mut State, text: &str, out: &mut Spans) {
                 }
             }
         }
+        if t.char_literals
+            && b[i] == b'\''
+            && let Some(end) = char_literal(b, i)
+        {
+            out.push(plain, i, Token::Plain);
+            out.push(i, end, Token::String);
+            i = end;
+            plain = i;
+            continue;
+        }
         if let Some(&(q, multi)) = t.quotes.iter().find(|(q, _)| rest.starts_with(q)) {
             out.push(plain, i, Token::Plain);
             match close_quote(text, i + q.len(), q) {
@@ -500,6 +522,26 @@ fn code(t: &Table, state: &mut State, text: &str, out: &mut Spans) {
         i += 1;
     }
     out.push(plain, b.len(), Token::Plain);
+}
+
+/// `b[i]` 是单引号：`'x'`、`'\n'`、`'\u{1F600}'`、`'界'` 这样的字符，返回收尾引号之后的位置；`'a`（生命周期）不是。
+fn char_literal(b: &[u8], i: usize) -> Option<usize> {
+    let body = i + 1;
+    let close = match *b.get(body)? {
+        b'\\' => (body + 2..(body + 12).min(b.len())).find(|&j| b[j] == b'\'')?,
+        c => {
+            // 一个字（UTF-8 的长度看第一个字节）。
+            let len = match c {
+                0..=0x7f => 1,
+                0xc0..=0xdf => 2,
+                0xe0..=0xef => 3,
+                _ => 4,
+            };
+            let j = body + len;
+            (b.get(j) == Some(&b'\'')).then_some(j)?
+        }
+    };
+    Some(close + 1)
 }
 
 /// 从 `from` 起找收尾的引号（跳过反斜杠转义），返回引号之后的位置。
@@ -711,5 +753,24 @@ mod tests {
         assert_eq!(lang_of("Makefile"), Lang::Sh);
         assert_eq!(lang_of("README.md"), Lang::Md);
         assert_eq!(lang_of("notes"), Lang::Plain);
+    }
+
+    #[test]
+    fn rust_char_literals_are_not_strings_that_run_on() {
+        let mut s = State::default();
+        let t = "let q = '\"'; let e = '\\''; fn f<'a>(x: &'a str) {}";
+        let spans = line(Lang::Rust, &mut s, t);
+        assert_eq!(s, State::default(), "nothing carried to the next line");
+        assert!(
+            spans
+                .iter()
+                .any(|(a, b, k)| &t[*a..*b] == "'\"'" && *k == Token::String),
+            "{spans:?}"
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|(a, b, k)| &t[*a..*b] == "fn" && *k == Token::Keyword)
+        );
     }
 }

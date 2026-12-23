@@ -8,6 +8,8 @@ use berth_ui_model::highlight::{self, Token};
 
 /// 超过就不打开。
 pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// 超过就不着色。
+pub const HIGHLIGHT_MAX: usize = 2 * 1024 * 1024;
 /// 一行最多显示这么多字，多的截掉。
 pub const MAX_LINE_CHARS: usize = 2000;
 
@@ -58,15 +60,21 @@ pub fn view(path: &Path, loaded: Loaded, line: u32, colors: &Colors) -> FileView
     let shown = path.display().to_string();
     let (lines, note) = match loaded {
         Loaded::Text { lines, truncated } => {
-            let lang = highlight::lang_of(&shown);
+            // 大文件不着色：一行一段正文色（着色的区间比字本身还占地方）。
+            let total: usize = lines.iter().map(|l| l.len() + 1).sum();
+            let lang = match total > HIGHLIGHT_MAX {
+                true => highlight::Lang::Plain,
+                false => highlight::lang_of(&shown),
+            };
             let mut state = highlight::State::default();
             let colored = lines
-                .iter()
+                .into_iter()
                 .map(|l| {
-                    highlight::line(lang, &mut state, l)
+                    let spans = highlight::line(lang, &mut state, &l)
                         .into_iter()
-                        .map(|(a, b, t)| (l[a..b].to_string(), colors.of(t)))
-                        .collect()
+                        .map(|(a, b, t)| (a as u32, b as u32, colors.of(t)))
+                        .collect();
+                    (l, spans)
                 })
                 .collect();
             let note = (!truncated.is_empty()).then(|| {
@@ -84,7 +92,7 @@ pub fn view(path: &Path, loaded: Loaded, line: u32, colors: &Colors) -> FileView
             Some(
                 tr!(
                     "文件太大（{mb} MB），只打开 20 MB 以内的",
-                    mb = n / 1024 / 1024
+                    mb = format!("{:.1}", n as f64 / 1024.0 / 1024.0)
                 )
                 .to_string(),
             ),
@@ -107,14 +115,21 @@ pub fn load(path: &Path) -> Loaded {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
         Err(e) => return Loaded::Error(e.to_string()),
     };
+    // 只读普通文件：设备（/dev/zero 报的大小是 0）、FIFO、目录都不读（链接跟着走，看的是真正的文件）。
+    if !meta.is_file() {
+        return Loaded::Error(tr!("不是普通文件").to_string());
+    }
     if meta.len() > MAX_BYTES {
         return Loaded::TooLarge(meta.len());
     }
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) => return Loaded::Error(e.to_string()),
-    };
-    // 读的时候又变大了：照样按上限算。
+    // 最多读到上限多一个字节：读的时候又变大了照样按上限算。
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| {
+        std::io::Read::read_to_end(&mut std::io::Read::take(f, MAX_BYTES + 1), &mut bytes)
+    });
+    if let Err(e) = read {
+        return Loaded::Error(e.to_string());
+    }
     if bytes.len() as u64 > MAX_BYTES {
         return Loaded::TooLarge(bytes.len() as u64);
     }
@@ -231,10 +246,39 @@ mod tests {
             truncated: vec![],
         };
         let v = view(Path::new("/w/a.rs"), text, 3, &colors);
-        assert_eq!(v.lines[0][0], ("fn".to_string(), 105));
+        assert_eq!(v.lines[0].0, "fn x() {}");
+        assert_eq!(v.lines[0].1[0], (0, 2, 105));
         assert_eq!(v.scroll_to, Some(3));
         assert_eq!(v.note, None);
         let v = view(Path::new("/w/a.bin"), Loaded::Binary, 0, &colors);
         assert!(v.lines.is_empty() && v.note.is_some() && v.scroll_to.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_refused() {
+        // 大小报 0 的设备：不能一直读下去。
+        assert!(matches!(load(Path::new("/dev/zero")), Loaded::Error(_)));
+        assert!(matches!(load(Path::new("/")), Loaded::Error(_)));
+    }
+
+    #[test]
+    fn big_files_are_not_highlighted() {
+        let colors = Colors {
+            fg: 1,
+            ansi: [7; 16],
+        };
+        let lines: Vec<String> = (0..2).map(|_| "fn x() {}".repeat(200_000)).collect();
+        let v = view(
+            Path::new("/w/a.rs"),
+            Loaded::Text {
+                lines,
+                truncated: vec![],
+            },
+            0,
+            &colors,
+        );
+        // 超过 2 MB：一行一段正文色。
+        assert_eq!(v.lines[0].1, vec![(0, v.lines[0].0.len() as u32, 1)]);
     }
 }

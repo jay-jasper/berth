@@ -116,8 +116,8 @@ const MIN_SPLIT_PT: f64 = 202.0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 /// 布局停下来多久没变才存。
-/// 窗口显示着的文件：(标签, 路径, 行, 读的时候的修改时间)。
-type FileShown = (String, String, u32, Option<std::time::SystemTime>);
+/// 窗口显示着的文件：(标签, 路径, 行, 读的时候的修改时间, 第几次读)。
+type FileShown = (String, String, u32, Option<std::time::SystemTime>, u64);
 
 const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
@@ -1210,8 +1210,18 @@ impl App {
         });
     }
 
+    /// 窗口当前的标签盖住了终端（改动 / 文件）。
+    fn covered(&self, view: WindowId) -> bool {
+        let win = self.window(view);
+        self.file_shown.borrow().contains_key(&win)
+            || self.reviews.borrow().contains_key(&handle(win).0)
+    }
+
     /// 把系统剪贴板（`primary`：Linux 的主选区）里的文字粘给窗口 `w` 选中的 pane。
     fn paste(&self, w: WindowId, primary: bool) {
+        if self.covered(w) {
+            return;
+        }
         let Some(pane) = self.model.borrow().selected(w).map(str::to_owned) else {
             return;
         };
@@ -2074,9 +2084,10 @@ impl App {
     /// 窗口切到文件标签：先盖上「加载中」，后台读好、着好色再换上。
     fn show_file(self: &Rc<App>, win: WindowId, tab: &str, path: String, line: u32) {
         let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let seq = self.file_shown.borrow().get(&win).map_or(0, |f| f.4) + 1;
         self.file_shown
             .borrow_mut()
-            .insert(win, (tab.to_string(), path.clone(), line, mtime));
+            .insert(win, (tab.to_string(), path.clone(), line, mtime, seq));
         berth_shell::nsh::set_file(
             handle(win),
             Some(berth_shell::nsh::FileView {
@@ -2087,18 +2098,13 @@ impl App {
             }),
         );
         let colors = crate::file_tab::Colors::from_theme(&self.settings.borrow().theme);
-        let tab = tab.to_string();
         std::thread::spawn(move || {
             let p = std::path::PathBuf::from(&path);
             let view = crate::file_tab::view(&p, crate::file_tab::load(&p), line, &colors);
             post_ui(Box::new(move || {
                 with_app(|a| {
-                    // 读的时候切走了：不盖回去。
-                    let still = a
-                        .file_shown
-                        .borrow()
-                        .get(&win)
-                        .is_some_and(|(t, ..)| *t == tab);
+                    // 读的时候切走了、又读了一次：不盖回去（只认最后一次读的）。
+                    let still = a.file_shown.borrow().get(&win).is_some_and(|f| f.4 == seq);
                     if still {
                         berth_shell::nsh::set_file(handle(win), Some(view));
                     }
@@ -2116,7 +2122,7 @@ impl App {
     /// 窗口得到焦点：显示着的文件改过了就重读（滚回打开时的那一行）。
     fn reload_file(self: &Rc<App>, win: WindowId) {
         let shown = self.file_shown.borrow().get(&win).cloned();
-        let Some((tab, path, line, mtime)) = shown else {
+        let Some((tab, path, line, mtime, _)) = shown else {
             return;
         };
         let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -2129,6 +2135,10 @@ impl App {
     /// 当前工作区已有就切过去，否则新开，出现后切过去。`line` 从 1 数，0 = 开头。
     fn open_file(self: &Rc<App>, win: WindowId, path: String, line: u32) {
         let win = self.window(win);
+        // 同一个文件不同写法（./a.rs、链接）开成同一个标签。
+        let path = std::fs::canonicalize(&path)
+            .map(|p| p.display().to_string())
+            .unwrap_or(path);
         let found = {
             let tabs = self.tabs.borrow();
             let model = self.model.borrow();
@@ -3269,6 +3279,16 @@ impl CanvasInput {
     }
 }
 
+impl CanvasInput {
+    /// 这一栏所在的窗口当前显示的是改动 / 文件标签（盖住了终端）。
+    fn covered(&self) -> bool {
+        let w = self.w;
+        let mut covered = false;
+        with_app(|a| covered = a.covered(w));
+        covered
+    }
+}
+
 impl InputHandler for CanvasInput {
     fn key(&mut self, key: &KeyInput) -> bool {
         // 有事在等确认：键盘还在画布上，但这时按的键不能落到底下的程序里。Esc 取消，别的都吞掉。
@@ -3277,6 +3297,10 @@ impl InputHandler for CanvasInput {
                 let w = self.w;
                 with_app(|a| a.answer(w, false));
             }
+            return false;
+        }
+        // 当前标签是改动 / 文件：终端盖在下面，按的键不能落到看不见的 shell 里（快捷键在这之前已经处理了）。
+        if self.covered() {
             return false;
         }
         // 备用屏没有历史可翻：这几个键照样给程序。
@@ -3413,7 +3437,7 @@ impl InputHandler for CanvasInput {
 
     fn text(&mut self, text: &str) -> bool {
         let w = self.w;
-        if self.asking() {
+        if self.asking() || self.covered() {
             return false;
         }
         CanvasInput::pressed(w);

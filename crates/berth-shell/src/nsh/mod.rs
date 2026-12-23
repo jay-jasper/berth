@@ -130,30 +130,29 @@ fn window_closed(handle: u32) {
 static REVIEW_WINDOWS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
 static REVIEW_PAGES: Mutex<BTreeMap<u32, ReviewPage>> = Mutex::new(BTreeMap::new());
 
+/// 文件的一行：字，与着色的区间（字节起止、0xRRGGBB）。
+pub type FileLine = (String, Vec<(u32, u32, u32)>);
+
 /// 文件标签的内容（工作区与标签页规格 5.6）：只看。每行是着好色的几段（字、0xRRGGBB）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileView {
     pub path: String,
-    pub lines: Vec<Vec<(String, u32)>>,
+    /// 每行：字，与着色的区间（字节起止、0xRRGGBB）。
+    pub lines: Vec<FileLine>,
     /// 打开时滚到这一行（从 1 数）。
     pub scroll_to: Option<u32>,
     /// 上面的一行说明（打不开的原因、截断了几行）。
     pub note: Option<String>,
 }
 
-/// 各窗口显示着的文件，与它变过几次（大文件不在每次唤醒时整份比较、复制）。
+/// 各窗口显示着的文件，与每个窗口的文件换过几次（大文件不在每次唤醒时整份比较、复制；一个窗口换了不重建别的窗口）。
 static FILES: Mutex<BTreeMap<u32, std::sync::Arc<FileView>>> = Mutex::new(BTreeMap::new());
-static FILES_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FILES_GEN: Mutex<BTreeMap<u32, u64>> = Mutex::new(BTreeMap::new());
 
 /// 任意线程：换窗口 `w` 内容区盖着的文件（None = 不盖）。
 pub fn set_file(w: WindowHandle, f: Option<FileView>) {
     let mut files = FILES.lock().expect("files lock");
-    let same = match (&f, files.get(&w.0)) {
-        (Some(a), Some(b)) => a == b.as_ref(),
-        (None, None) => true,
-        _ => false,
-    };
-    if same {
+    if f.is_none() && !files.contains_key(&w.0) {
         return;
     }
     match f {
@@ -161,7 +160,11 @@ pub fn set_file(w: WindowHandle, f: Option<FileView>) {
         None => files.remove(&w.0),
     };
     drop(files);
-    FILES_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *FILES_GEN
+        .lock()
+        .expect("files lock")
+        .entry(w.0)
+        .or_insert(0) += 1;
     wake_engine();
 }
 
@@ -1210,7 +1213,7 @@ pub fn BerthRoot() -> impl IntoElement {
     let file_lists = signal(f0);
     let bodies = signal(b0);
     let raises = signal(review_raises());
-    let files = signal(FILES_GEN.load(std::sync::atomic::Ordering::Relaxed));
+    let files = signal(FILES_GEN.lock().expect("files lock").clone());
     let rs = ReviewSignals {
         headers,
         file_lists,
@@ -1302,7 +1305,7 @@ pub fn BerthRoot() -> impl IntoElement {
                 raises.set(rs);
             }
             start_picks();
-            let fg = FILES_GEN.load(std::sync::atomic::Ordering::Relaxed);
+            let fg = FILES_GEN.lock().expect("files lock").clone();
             if files.get() != fg {
                 files.set(fg);
             }
@@ -1874,6 +1877,8 @@ fn window_body(
         Some(l) => tree(handle, &l.tree, Vec::new()),
         None => text("starting…").into_element(),
     });
+    // 只看这个窗口的：别的窗口换文件不重建这里（滚动位置不丢）。
+    let file_gen = computed(move || review.files.get().get(&handle).copied().unwrap_or(0));
     let content = view()
         .flex_1()
         .flex_col()
@@ -1888,7 +1893,7 @@ fn window_body(
                 .child(body)
                 // 当前标签是文件：同样盖在上面。
                 .child(dynamic(move || {
-                    review.files.get();
+                    file_gen.get();
                     match file_of(handle) {
                         Some(f) => view()
                             .absolute()
@@ -2092,8 +2097,8 @@ struct ReviewSignals {
     file_lists: Signal<FileLists>,
     bodies: Signal<Bodies>,
     raises: Signal<BTreeMap<u32, u64>>,
-    /// 文件标签变过几次（内容在 `FILES`）。
-    files: Signal<u64>,
+    /// 每个窗口的文件标签换过几次（内容在 `FILES`）。
+    files: Signal<BTreeMap<u32, u64>>,
 }
 
 /// 审查窗口里的一个文字按钮。
@@ -2163,12 +2168,15 @@ fn file_view(f: std::sync::Arc<FileView>) -> AnyElement {
                     .text_color(tok("fg.tertiary")),
             ),
         );
-        for (s, color) in rows.lines.get(i).map(Vec::as_slice).unwrap_or(&[]) {
-            row = row.child(
-                text(s.clone())
-                    .font_family("monospace")
-                    .text_color(rgb(*color)),
-            );
+        if let Some((line, spans)) = rows.lines.get(i) {
+            for &(a, b, color) in spans {
+                let piece = line.get(a as usize..b as usize).unwrap_or_default();
+                row = row.child(
+                    text(piece.to_string())
+                        .font_family("monospace")
+                        .text_color(rgb(color)),
+                );
+            }
         }
         row
     });
