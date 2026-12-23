@@ -132,6 +132,7 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
         );
     }
     put("motion", if f.motion { "1" } else { "0" }.into());
+    put("cursor_blink", if f.cursor_blink { "1" } else { "0" }.into());
     put(
         "icon_follows_theme",
         if cfg.icon_follows_theme { "1" } else { "0" }.into(),
@@ -146,7 +147,7 @@ fn setting(key: &str, v: &str) -> Option<Setting> {
         | "sidebar_width" => v.parse::<f64>().ok().map(Setting::Float),
         "title_bar" | "panels" | "shadow" | "density" | "cursor_style" | "sidebar_position"
         | "ui_font" => Some(Setting::Str(v.to_string())),
-        "motion" => Some(Setting::Bool(v == "1")),
+        "motion" | "cursor_blink" => Some(Setting::Bool(v == "1")),
         _ => None,
     }
 }
@@ -336,7 +337,8 @@ impl Page {
         if let Some(v) = t("icon_follows_theme") {
             out.push(("appearance", "icon_follows_theme", Setting::Bool(v == "1")));
         }
-        const KEYS: [&str; 15] = [
+        const KEYS: [&str; 16] = [
+            "cursor_blink",
             "title_bar",
             "panels",
             "shadow",
@@ -506,6 +508,7 @@ pub fn form(
             ],
             values,
         ),
+        toggle("cursor_blink", tr!("光标闪烁"), values),
         Item::Text(tr!("侧栏位置（重启 Berth 后生效）").into()),
         chips(
             "sidebar_position",

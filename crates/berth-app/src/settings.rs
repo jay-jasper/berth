@@ -11,6 +11,8 @@ pub struct Settings {
     path: Option<PathBuf>,
     /// 上次读到的内容；Ok(None) = 没有这个文件。比内容而不比修改时间：有的工具改了内容、时间却不变。
     last: Result<Option<String>, String>,
+    /// 上次读时 themes 目录里的主题文件（名字、大小、修改时间）：改了主题文件也要重读。
+    themes_seen: Vec<(String, u64, Option<std::time::SystemTime>)>,
     /// 读到过能用的配置。
     config: Option<Config>,
     /// 给用户看的一句话；没有问题时是空的。
@@ -29,6 +31,7 @@ impl Settings {
         Settings {
             path,
             last: Ok(None),
+            themes_seen: Vec::new(),
             config: None,
             problem: String::new(),
             families: default_families(),
@@ -44,12 +47,34 @@ impl Settings {
     }
 
     pub fn changed(&self) -> bool {
-        self.file() != self.last
+        self.file() != self.last || self.themes_signature() != self.themes_seen
+    }
+
+    /// themes 目录里的 .toml：(名字, 大小, 修改时间)，按名字排。
+    pub fn themes_signature(&self) -> Vec<(String, u64, Option<std::time::SystemTime>)> {
+        let Some(Ok(entries)) = self.themes_dir().map(std::fs::read_dir) else {
+            return Vec::new();
+        };
+        let mut out: Vec<_> = entries
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                Some((
+                    e.file_name().to_string_lossy().into_owned(),
+                    m.len(),
+                    m.modified().ok(),
+                ))
+            })
+            .collect();
+        out.sort();
+        out
     }
 
     /// 重读。文件用不了（读不了、语法错误）时接着用上次的；从来没有读到过能用的，用谨慎的默认值。
     pub fn reload(&mut self) {
         self.last = self.file();
+        self.themes_seen = self.themes_signature();
         let (config, warnings) = match &self.last {
             Ok(Some(text)) => parse(text),
             Ok(None) => (Some(Config::default()), Vec::new()),
@@ -307,5 +332,25 @@ mod tests {
         s.reload();
         assert_eq!(s.theme, default_theme());
         assert_eq!(s.config().program_write, ProgramWrite::Allow);
+    }
+
+    #[test]
+    fn editing_a_theme_file_triggers_reload() {
+        let dir = std::env::temp_dir().join(format!("berth-theme-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("themes")).unwrap();
+        let cfg = dir.join("config.toml");
+        std::fs::write(&cfg, "[appearance]\ntheme = \"mine\"\n").unwrap();
+        let theme = dir.join("themes/mine.toml");
+        std::fs::write(&theme, "name = \"mine\"\n").unwrap();
+        let mut s = Settings::new(Some(cfg));
+        s.reload();
+        assert!(!s.changed());
+        // 内容变了（长度也变了）：要重读。
+        std::fs::write(&theme, "name = \"mine\"\n# edited\n").unwrap();
+        assert!(s.changed());
+        s.reload();
+        assert!(!s.changed());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

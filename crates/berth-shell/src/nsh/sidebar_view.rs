@@ -19,20 +19,41 @@ pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
     if max_cols == 0 {
         return String::new();
     }
-    if s.chars().map(width).sum::<usize>() <= max_cols {
+    // 按字（字形簇）走：组合附加符号、变体选择符、肤色、ZWJ 连起来的 emoji 跟着前一个字，不拆开。
+    let attaches = |c: char| {
+        matches!(c as u32,
+            0x0300..=0x036f | 0x1ab0..=0x1aff | 0x20d0..=0x20ff | 0xfe00..=0xfe0f
+            | 0x1f3fb..=0x1f3ff | 0xe0020..=0xe007f | 0x200d)
+    };
+    let mut clusters: Vec<(usize, usize)> = Vec::new(); // (起点字节, 宽)
+    let mut joined = false;
+    for (i, c) in s.char_indices() {
+        if clusters.is_empty() || !(attaches(c) || joined) {
+            clusters.push((i, width(c)));
+        }
+        joined = c == '\u{200d}';
+    }
+    if clusters.iter().map(|c| c.1).sum::<usize>() <= max_cols {
         return s.to_string();
     }
-    let mut out = String::new();
     let mut used = 0;
-    for c in s.chars() {
-        if used + width(c) + 1 > max_cols {
+    let mut end = 0;
+    for (k, &(_, w)) in clusters.iter().enumerate() {
+        if used + w + 1 > max_cols {
             break;
         }
-        used += width(c);
-        out.push(c);
+        used += w;
+        end = clusters.get(k + 1).map_or(s.len(), |c| c.0);
     }
+    let mut out = s[..end].to_string();
     out.push('…');
     out
+}
+
+/// 浏览器标签页的地址，侧栏里显示的样子：去掉协议头与结尾的斜杠。
+pub fn browser_line(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.strip_suffix('/').unwrap_or(rest).to_string()
 }
 
 /// pane 行的第二行：按 `sidebar_rows` 的顺序拼出 latest（最新一句）、dir（目录）里有内容的几项。
@@ -665,6 +686,12 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
             "accent2",
         ));
     }
+    if browser {
+        body = body.child(small(
+            truncate_for_width(&browser_line(&row.browser), name_cols + 4),
+            "fg.tertiary",
+        ));
+    }
     let h = a.form.density.row_height(berth_theme::Os::current());
     let mut line = view()
         .group()
@@ -934,5 +961,33 @@ mod tests {
         );
         assert_eq!(detail_line(&row, &["dir".into()]), "app");
         assert_eq!(detail_line(&row, &[]), "");
+    }
+
+    #[test]
+    fn truncate_keeps_zwj_sequences() {
+        let family = "👨\u{200d}👩\u{200d}👧";
+        let s = format!("{family}{family}{family}");
+        let t = truncate_for_width(&s, 5);
+        // 只留整个的一家人，后面是省略号。
+        assert!(t.ends_with('…'), "{t:?}");
+        let kept = t.trim_end_matches('…');
+        assert!(
+            kept.is_empty() || kept.split(family).all(|x| x.is_empty()),
+            "{t:?}"
+        );
+        // 组合附加符号跟着它的字母。
+        let accents = "e\u{301}e\u{301}e\u{301}e\u{301}";
+        let t = truncate_for_width(accents, 3);
+        assert_eq!(t, "e\u{301}e\u{301}…");
+    }
+
+    #[test]
+    fn browser_line_shows_the_address() {
+        assert_eq!(
+            browser_line("https://example.com/a/b?x=1"),
+            "example.com/a/b?x=1"
+        );
+        assert_eq!(browser_line("http://localhost:3000/"), "localhost:3000");
+        assert_eq!(browser_line(""), "");
     }
 }

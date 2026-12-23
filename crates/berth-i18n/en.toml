@@ -1090,3 +1090,7 @@
 "通用" = "General"
 "配置文件里还没有远端。" = "No remotes in the config file yet."
 "好" = "OK"
+"休眠" = "Asleep"
+"已退出" = "Exited"
+"已退出 {code}" = "Exited {code}"
+"光标闪烁" = "Blinking cursor"

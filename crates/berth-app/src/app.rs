@@ -308,6 +308,9 @@ pub struct App {
     relayout: RefCell<std::collections::HashSet<WindowId>>,
     /// 上次交给 daemon 的窗口列表。
     windows_kept: RefCell<Vec<term_proto::msg::WindowView>>,
+    /// 光标闪烁：现在是暗的那半拍；定时器在跑。
+    blink_off: Cell<bool>,
+    blink_running: Cell<bool>,
     /// 每个标签的分屏交过几次（只改了大小的停下来才交，晚到的旧的作废）。
     layout_moves: RefCell<HashMap<String, u64>>,
     /// 每一栏的画布状态。
@@ -1215,6 +1218,56 @@ impl App {
             window: w,
             argv,
             cwd,
+        });
+    }
+
+    /// 这一栏的光标要不要闪：外观里开了，或者程序（DECSCUSR）要了。
+    fn wants_blink(&self, w: WindowId) -> bool {
+        self.settings.borrow().appearance.form.cursor_blink
+            || self
+                .model
+                .borrow()
+                .mirror(w)
+                .is_some_and(|m| m.cursor_style().1)
+    }
+
+    /// 闪烁的定时器：530 ms 换一次明暗，只重画有焦点的那一栏；没有要闪的就停下（不常驻）。
+    fn start_blink(&self) {
+        if self.blink_running.replace(true) {
+            return;
+        }
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(530));
+                let (tx, rx) = std::sync::mpsc::channel();
+                post_ui(Box::new(move || {
+                    with_app(|a| {
+                        let focused: Vec<WindowId> = a
+                            .canvases
+                            .borrow()
+                            .iter()
+                            .filter(|(_, c)| c.focused)
+                            .map(|(w, _)| *w)
+                            .collect();
+                        let blinking: Vec<WindowId> =
+                            focused.into_iter().filter(|w| a.wants_blink(*w)).collect();
+                        if blinking.is_empty() {
+                            a.blink_running.set(false);
+                            a.blink_off.set(false);
+                        } else {
+                            a.blink_off.set(!a.blink_off.get());
+                            for w in blinking {
+                                a.shell.redraw(slot(w));
+                            }
+                        }
+                        let _ = tx.send(a.blink_running.get());
+                    });
+                }));
+                // 界面线程说停了（或者应用没了）就退出。
+                if !rx.recv().unwrap_or(false) {
+                    return;
+                }
+            }
         });
     }
 
@@ -3876,6 +3929,14 @@ fn draw_app(
         return;
     };
     let cursor = grid.cursor;
+    // 闪烁：有焦点、要闪（外观里开了、或程序要了）的画布，在暗的那半拍不画光标。
+    let blinks = c.focused && app.wants_blink(w);
+    if blinks {
+        app.start_blink();
+        if app.blink_off.get() {
+            grid.cursor = None;
+        }
+    }
     if !c.focused {
         grid.cursor = None;
     }
@@ -4092,12 +4153,13 @@ fn chord(c: char, shift: bool) -> Chord {
 
 /// 光标的形状：程序设过（DECSCUSR）的照程序；还是默认的常亮方块时照外观设置。
 fn cursor_shape(
-    (shape, blink): (term_core::engine::CursorShape, bool),
+    (shape, _blink): (term_core::engine::CursorShape, bool),
     form: &berth_theme::Form,
 ) -> term_core::engine::CursorShape {
     use berth_theme::form::CursorStyle;
     use term_core::engine::CursorShape;
-    if shape != CursorShape::Block || blink {
+    // 方块是默认（DECSCUSR 0、1、2）：照外观的样式；程序明说了竖线、下划线的照程序。
+    if shape != CursorShape::Block {
         return shape;
     }
     match form.cursor_style {
@@ -4669,6 +4731,8 @@ pub fn setup(shell: &NshShellHost) {
         file_shown: RefCell::new(HashMap::new()),
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: RefCell::new(HashMap::new()),
+        blink_off: Cell::new(false),
+        blink_running: Cell::new(false),
         canvases: RefCell::new(HashMap::new()),
         inbox_open: RefCell::new(std::collections::HashSet::new()),
         reviews: RefCell::new(HashMap::new()),
@@ -5000,5 +5064,28 @@ mod tests {
         let want = berth_shell::nsh::menus::keystroke(&super::parse_chord("mod+shift+u").unwrap());
         assert_eq!(new_tab, want);
         assert!(new_tab.unwrap().ends_with("+u"));
+    }
+
+    #[test]
+    fn cursor_style_applies_with_blink() {
+        use term_core::engine::CursorShape;
+        let form = berth_theme::form::Form {
+            cursor_style: berth_theme::form::CursorStyle::Bar,
+            ..berth_theme::form::preset("flat").unwrap()
+        };
+        // 程序要的是「默认（闪烁的）方块」：照外观的样式。
+        assert_eq!(
+            super::cursor_shape((CursorShape::Block, true), &form),
+            CursorShape::Bar
+        );
+        assert_eq!(
+            super::cursor_shape((CursorShape::Block, false), &form),
+            CursorShape::Bar
+        );
+        // 程序明说了别的形状：照程序。
+        assert_eq!(
+            super::cursor_shape((CursorShape::Underline, true), &form),
+            CursorShape::Underline
+        );
     }
 }

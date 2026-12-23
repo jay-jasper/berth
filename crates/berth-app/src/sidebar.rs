@@ -244,11 +244,19 @@ pub fn tab_chips(model: &AppModel, ws: &str) -> Vec<berth_shell::nsh::TabChip> {
                 Some(Kind::Terminal(l)) => match pane(&l.focused) {
                     Some(p) => {
                         let (ring, _) = p.status.as_ref().map_or((Ring::Plain, ""), ring);
-                        let status = p
-                            .status
-                            .as_ref()
-                            .map(|s| state_text(s).to_string())
-                            .unwrap_or_default();
+                        let status = if p.asleep {
+                            tr!("休眠").to_string()
+                        } else if !p.alive {
+                            match p.exit_code {
+                                Some(code) => tr!("已退出 {code}", code = code).to_string(),
+                                None => tr!("已退出").to_string(),
+                            }
+                        } else {
+                            p.status
+                                .as_ref()
+                                .map(|s| state_text(s).to_string())
+                                .unwrap_or_default()
+                        };
                         (
                             label(p),
                             TabIcon::Terminal {
@@ -1155,5 +1163,38 @@ mod tests {
             berth_shell::nsh::TabIcon::Terminal { .. }
         ));
         assert_eq!(chips[2].icon, berth_shell::nsh::TabIcon::File);
+    }
+
+    #[test]
+    fn asleep_and_exited_status() {
+        use term_proto::msg::{LayoutNode, Tab, WindowLayout, Workspace, tab::Kind};
+        let term = |id: &str, pane: &str| Tab {
+            id: id.into(),
+            kind: Some(Kind::Terminal(WindowLayout {
+                root: Some(LayoutNode {
+                    pane: pane.into(),
+                    ..Default::default()
+                }),
+                focused: pane.into(),
+            })),
+            ..Default::default()
+        };
+        let mut sleeping = pane("p1", "/bin/zsh", true, None, 1);
+        sleeping.asleep = true;
+        let mut m = AppModel::new();
+        m.handle(Event::Connected(Snapshot {
+            instance: "i".into(),
+            panes: vec![sleeping, pane("p2", "/bin/zsh", false, Some(3), 2)],
+            workspaces: vec![Workspace {
+                id: "dir:1".into(),
+                path: "/w".into(),
+                tabs: vec![term("t1", "p1"), term("t2", "p2")],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        let chips = tab_chips(&m, "dir:1");
+        assert_eq!(chips[0].status, tr!("休眠"));
+        assert_eq!(chips[1].status, tr!("已退出 {code}", code = 3));
     }
 }
