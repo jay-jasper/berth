@@ -110,6 +110,7 @@ fn window_closed(handle: u32) {
         let was = p.as_ref().is_some_and(|(h, _)| *h == handle);
         if was {
             *p = None;
+            PREFS_FOCUSED.store(false, std::sync::atomic::Ordering::Relaxed);
         }
         was
     };
@@ -139,6 +140,13 @@ fn window_closed(handle: u32) {
 
 /// 开着的设置窗口：(handle, 标题)。同时只有一个。
 static PREFS_WINDOW: Mutex<Option<(u32, String)>> = Mutex::new(None);
+/// 设置窗口现在有没有焦点（菜单的「关闭」在它上面时关它，不去关终端的标签）。
+static PREFS_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 任意线程：设置窗口有焦点吗。
+pub fn prefs_focused() -> bool {
+    PREFS_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// 任意线程：开设置窗口（已经开着就返回它）。表单照旧用 `set_form(这个 handle, …)` 给。
 pub fn open_prefs_window(title: String) -> WindowHandle {
@@ -156,6 +164,7 @@ pub fn open_prefs_window(title: String) -> WindowHandle {
 /// 任意线程：关掉设置窗口（不调用关闭回调）。
 pub fn close_prefs_window() {
     let gone = PREFS_WINDOW.lock().expect("prefs lock").take();
+    PREFS_FOCUSED.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some((h, _)) = gone {
         forget_form(h);
         wake_engine();
@@ -172,7 +181,10 @@ fn prefs_window(handle: u32, title: String, forms: Signal<Forms>) -> AnyElement 
             }
         })
         .content(move || {
-            nsh_core::element::desktop::current_window().focus();
+            let me = nsh_core::element::desktop::current_window();
+            me.focus();
+            PREFS_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+            me.on_focus_change(|f| PREFS_FOCUSED.store(f, std::sync::atomic::Ordering::Relaxed));
             vec![
                 view()
                     .flex_1()

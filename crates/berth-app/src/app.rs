@@ -4928,7 +4928,16 @@ pub fn setup(shell: &NshShellHost) {
     // 菜单栏：同一个入口，作用在最近用过的窗口上。
     berth_shell::nsh::menus::set_menu_handler(Box::new(|id| {
         post_ui(Box::new(move || {
-            with_app(|a| run_shortcut(a, id, a.current.get()));
+            with_app(|a| {
+                // 设置窗口在前面：「关闭」关的是它（不是主窗口里的终端标签）；别的动作照旧作用在最近用过的那一栏。
+                if let Some(pw) = a.prefs.get().filter(|_| berth_shell::nsh::prefs_focused())
+                    && (id == CLOSE_TAB || id == CLOSE_PANE)
+                {
+                    a.answer(pw, false);
+                    return;
+                }
+                run_shortcut(a, id, a.current.get())
+            });
         }));
     }));
     // 点了系统通知：回到那个 pane（S2b）。

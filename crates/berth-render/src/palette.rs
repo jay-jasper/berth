@@ -14,6 +14,9 @@ pub struct Theme {
     pub ansi: [Rgba8; 16],
     /// 16–255 号里被改过的（程序用 OSC 4 设的）；没列的按 xterm 的 256 色公式算。
     pub extra: Vec<(u8, Rgba8)>,
+    /// 清屏（没有自己底色的格子）的不透明度：窗口半透明时是 0，让下面的面板透出来；平时 255。
+    /// 单独放，`bg` 当前景色用时（光标下、反显）不跟着变透明。
+    pub clear_alpha: u8,
 }
 
 const fn rgb(v: u32) -> Rgba8 {
@@ -46,6 +49,7 @@ impl Default for Theme {
                 rgb(0xffffff),
             ],
             extra: Vec::new(),
+            clear_alpha: 255,
         }
     }
 }

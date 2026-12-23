@@ -1103,4 +1103,4 @@
 "没找到" = "Not found"
 "第 {k} / {n} 处" = "{k} of {n}"
 "打开文件" = "Open file"
-"窗口不透明度" = "Window opacity"
+"窗口不透明度（新开的窗口生效）" = "Window opacity (applies to new windows)"

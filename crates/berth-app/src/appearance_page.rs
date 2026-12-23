@@ -518,7 +518,7 @@ pub fn form(
     // 窗口半透明只在支持的平台上列出来（别的平台写了也照 1.0 用）。
     if os.supports_window_opacity() {
         items.extend([
-            Item::Text(tr!("窗口不透明度").into()),
+            Item::Text(tr!("窗口不透明度（新开的窗口生效）").into()),
             chips(
                 "window_opacity",
                 &[

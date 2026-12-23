@@ -40,6 +40,10 @@ fn rgba_of(c: berth_theme::Rgba) -> Rgba {
 pub(super) fn backdrop_layers() -> Vec<AnyElement> {
     let a = look();
     let mut out = Vec::new();
+    // 窗口半透明：底下不铺渐变、图片（不然实色的一层把桌面挡住）。
+    if a.form.window_opacity < 1.0 {
+        return out;
+    }
     match &a.backdrop {
         Backdrop::Solid => {}
         Backdrop::Gradient {

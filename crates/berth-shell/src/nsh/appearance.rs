@@ -22,7 +22,7 @@ pub struct Appearance {
 impl Appearance {
     /// 从推导好的主题来。
     pub fn of(r: &berth_theme::Resolved) -> Appearance {
-        // 窗口半透明：窗口、面板、侧栏的底色乘上不透明度（弹层、按钮的不变，免得看不清）。
+        // 窗口半透明：面板、侧栏的底色乘上不透明度，窗口底色不画（只一层透明，不叠几层）；弹层、按钮的不变。
         let op = r.form.window_opacity.clamp(0.0, 1.0);
         let ui = r
             .tokens
@@ -30,9 +30,8 @@ impl Appearance {
             .iter()
             .map(|(k, c)| {
                 let a = match *k {
-                    "bg.window" | "bg.panel" | "bg.sidebar" if op < 1.0 => {
-                        (f32::from(c.a) * op).round() as u32
-                    }
+                    "bg.window" if op < 1.0 => 0,
+                    "bg.panel" | "bg.sidebar" if op < 1.0 => (f32::from(c.a) * op).round() as u32,
                     _ => u32::from(c.a),
                 };
                 (*k, (c.u32() << 8) | a)
@@ -121,9 +120,9 @@ pub(super) fn material() -> bool {
 
 /// 终端背景色。
 pub(super) fn term_bg() -> Rgba {
-    // 窗口半透明时与终端画布一样带透明度，四周的留白不成一圈实色的框。
+    // 窗口半透明时终端（与四周留白）不垫底色，透出下面半透明的面板。
     let a = look();
-    let alpha = (a.form.window_opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let alpha = if a.form.window_opacity < 1.0 { 0 } else { 0xff };
     rgba((a.term_bg << 8) | alpha)
 }
 
