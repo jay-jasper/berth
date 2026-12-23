@@ -1,0 +1,96 @@
+//! 窗口骨架（界面改版 spec §5.3）：标题栏样式、窗口背景（纯色 / 渐变加光晕 / 图片）。
+
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle};
+use nsh_core::prelude::*;
+
+use super::appearance::look;
+use berth_theme::form::TitleBar;
+use berth_theme::model::{Backdrop, Fit};
+
+/// 打开窗口时用的标题栏：融合、紧凑都隐藏系统的（系统的窗口按钮留着）。
+pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::WindowAttributes {
+    let mut a = nsh_core::desktop::WindowAttributes::default();
+    if title_bar != TitleBar::System {
+        let mut t = TitleBarOptions::default();
+        t.style = TitleBarStyle::Hidden;
+        t.height = Some(px(if title_bar == TitleBar::Compact {
+            28.0
+        } else {
+            38.0
+        }));
+        a.title_bar = Some(t);
+    }
+    a
+}
+
+fn rgba_of(c: berth_theme::Rgba) -> Rgba {
+    nsh_core::color::rgba((c.u32() << 8) | u32::from(c.a))
+}
+
+/// 浮起造型时窗口底下那一层：纯色是 `bg.window`；渐变按主题的角度与颜色（最多取头、中、尾三个），
+/// 每个光晕一层径向渐变；图片铺满（模糊 nsh 没有就不做）。
+pub(super) fn backdrop_layers() -> Vec<AnyElement> {
+    let a = look();
+    let mut out = Vec::new();
+    match &a.backdrop {
+        Backdrop::Solid => {}
+        Backdrop::Gradient {
+            angle,
+            stops,
+            glows,
+        } => {
+            if let (Some(first), Some(last)) = (stops.first(), stops.last()) {
+                let mut g = view()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .bg_linear(deg(*angle))
+                    .gradient_from(rgba_of(*first))
+                    .gradient_to(rgba_of(*last));
+                if stops.len() > 2 {
+                    g = g.gradient_via(rgba_of(stops[stops.len() / 2]));
+                }
+                out.push(g.into_element());
+            }
+            for glow in glows.iter().take(4) {
+                let r = glow.radius.clamp(0.05, 1.5);
+                out.push(
+                    view()
+                        .absolute()
+                        .left(relative(glow.x - r))
+                        .top(relative(glow.y - r))
+                        .w(relative(2.0 * r))
+                        .h(relative(2.0 * r))
+                        .bg_radial()
+                        .gradient_from(rgba_of(glow.color))
+                        .gradient_to(rgba_of(glow.color.with_alpha(0)))
+                        .into_element(),
+                );
+            }
+        }
+        Backdrop::Image {
+            path, fit, opacity, ..
+        } => {
+            let mode = match fit {
+                Fit::Fill => nsh_core::ResizeMode::Cover,
+                Fit::Fit => nsh_core::ResizeMode::Contain,
+                // shortcut: nsh 没有平铺，按原尺寸居中；要平铺时自己画格子。
+                Fit::Tile => nsh_core::ResizeMode::Center,
+            };
+            out.push(
+                image(format!("file://{}", path.display()))
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .object_fit(mode)
+                    .opacity(opacity.clamp(0.0, 1.0))
+                    .into_element(),
+            );
+        }
+    }
+    out
+}

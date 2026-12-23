@@ -36,6 +36,7 @@ use crate::types::{
 };
 
 pub mod appearance;
+mod chrome;
 mod icon_paths;
 pub mod icons;
 #[cfg(target_os = "macos")]
@@ -66,6 +67,9 @@ pub type ShortcutHandler = Box<dyn FnMut(ShortcutId, SlotId)>;
 
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
 static TITLE: Mutex<String> = Mutex::new(String::new());
+/// 开窗口时用的标题栏样式（启动时由配置定，改了要重开）。
+static TITLE_BAR: Mutex<berth_theme::form::TitleBar> =
+    Mutex::new(berth_theme::form::TitleBar::System);
 /// 每个窗口的布局（S1b：多窗口）。主窗口是 `WindowHandle(0)`。
 static LAYOUTS: Mutex<BTreeMap<u32, Layout>> = Mutex::new(BTreeMap::new());
 /// 主窗口之外打开着的窗口：handle → 标题。
@@ -791,6 +795,7 @@ pub struct NshShellHost {
 pub fn run(spec: WindowSpec, setup: impl FnOnce(&NshShellHost) + Send + 'static) -> ExitCode {
     *SETUP.lock().expect("setup lock") = Some(Box::new(setup));
     *TITLE.lock().expect("title lock") = spec.title.clone();
+    *TITLE_BAR.lock().expect("title bar lock") = spec.title_bar;
     platform::run(&spec)
 }
 
@@ -1161,8 +1166,10 @@ pub fn BerthRoot() -> impl IntoElement {
         }
     });
     let title = TITLE.lock().expect("title lock").clone();
+    let title_bar = *TITLE_BAR.lock().expect("title bar lock");
     window()
         .id("main")
+        .attributes(chrome::window_attributes(title_bar))
         .title(title)
         // 关掉主窗口就退出应用（其他窗口在 nsh 的树里挂在主窗口下面，没有主窗口就都没了）；
         // daemon 与 pane 继续运行。
@@ -1612,6 +1619,11 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
 }
 
 fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> AnyElement {
+    // 结构（铺满还是浮起、侧栏在哪边）在开窗口时定；颜色、圆角、间距跟着外观实时变。
+    let form = appearance::look().form.clone();
+    let floating = form.panels == berth_theme::form::Panels::Floating;
+    let hidden_title =
+        *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
     let sidebar = dynamic(move || {
         let v = state.get();
         // 主窗口才写状态文字。
@@ -1621,7 +1633,19 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
         };
         match crate::nsh_view::sidebar_width(layouts.get().get(&handle)) {
             Some(w) => {
-                sidebar_view::sidebar_view(handle, w, status, v.sidebars.get(&handle).cloned())
+                let mut col = view().flex_col().h_full();
+                // 隐藏了系统标题栏：macOS 的红绿灯在侧栏左上角，让出那一条，那一条能拖动窗口。
+                let top = nsh_core::element::desktop::title_bar().top.0;
+                if hidden_title && top > 0.0 {
+                    col = col.child(view().h(px(top)).flex_none().window_drag(true));
+                }
+                col.child(view().flex_1().child(sidebar_view::sidebar_view(
+                    handle,
+                    w,
+                    status,
+                    v.sidebars.get(&handle).cloned(),
+                )))
+                .into_element()
             }
             None => view().into_element(),
         }
@@ -1630,23 +1654,70 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
         Some(l) => tree(handle, &l.tree, Vec::new()),
         None => text("starting…").into_element(),
     });
-    view()
+    let content = view()
         .flex_1()
-        .flex_row()
-        // 闭包：换主题时跟着变（根视图本身不重建）。
-        .bg(|| AdaptiveColor::from(tok("bg.panel")))
-        .text_color(|| AdaptiveColor::from(tok("fg.primary")))
-        .child(sidebar)
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .child(dynamic(move || {
-                    sidebar_view::pane_header(handle, state.get().headers.get(&handle).cloned())
-                }))
-                .child(view().flex_1().child(body)),
+        .flex_col()
+        .min_w(px(0.0))
+        .child(dynamic(move || {
+            sidebar_view::pane_header(handle, state.get().headers.get(&handle).cloned())
+        }))
+        .child(view().flex_1().child(body));
+    let (sidebar, content) = if floating {
+        // 浮起：两张卡片，圆角、阴影，卡片之间、卡片与窗口边缘之间留缝。
+        let card = |v: nsh_core::element::View, bg: &'static str| {
+            v.rounded(|| px(appearance::look().form.radii().1))
+                .overflow_hidden()
+                .bg(move || AdaptiveColor::from(tok(bg)))
+                .border(px(1.0))
+                .border_color(|| AdaptiveColor::from(tok("stroke.subtle")))
+                .shadow_md()
+        };
+        (
+            card(view().flex_none().child(sidebar), "bg.sidebar").into_element(),
+            card(content.p(|| px(appearance::look().form.border)), "bg.panel").into_element(),
         )
-        .into_element()
+    } else {
+        (
+            view()
+                .flex_none()
+                .border_r(px(1.0))
+                .border_color(|| AdaptiveColor::from(tok("stroke.subtle")))
+                .child(sidebar)
+                .into_element(),
+            content.into_element(),
+        )
+    };
+    let mut root = view()
+        .flex_1()
+        .relative()
+        // 闭包：换主题时跟着变（根视图本身不重建）。
+        .text_color(|| AdaptiveColor::from(tok("fg.primary")));
+    root = if floating {
+        root.bg(|| AdaptiveColor::from(tok("bg.window")))
+            .child(dynamic(|| {
+                view()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .children(chrome::backdrop_layers())
+                    .into_element()
+            }))
+    } else {
+        root.bg(|| AdaptiveColor::from(tok("bg.panel")))
+    };
+    let mut row = view().flex_1().flex_row();
+    if floating {
+        row = row
+            .p(|| px(appearance::look().form.gap))
+            .gap(|| px(appearance::look().form.gap));
+    }
+    row = match form.sidebar_side {
+        berth_theme::form::SidebarSide::Left => row.child(sidebar).child(content),
+        berth_theme::form::SidebarSide::Right => row.child(content).child(sidebar),
+    };
+    root.child(row).into_element()
 }
 
 /// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。
@@ -1737,6 +1808,9 @@ fn extra_window(
 ) -> AnyElement {
     window()
         .id(format!("w{handle}"))
+        .attributes(chrome::window_attributes(
+            *TITLE_BAR.lock().expect("title bar lock"),
+        ))
         .title(title)
         .on_open_change(move |e| {
             if !e.open {

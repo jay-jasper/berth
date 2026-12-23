@@ -17,6 +17,8 @@ pub struct PaneId(pub u64);
 pub struct WindowSpec {
     pub title: String,
     pub size_pt: (u32, u32),
+    /// 系统标题栏、融合或紧凑（界面改版 spec §5.3）。主窗口用这一项；之后开的窗口跟主窗口一样。
+    pub title_bar: berth_theme::form::TitleBar,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

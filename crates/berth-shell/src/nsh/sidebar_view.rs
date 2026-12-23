@@ -741,6 +741,11 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             .child(icon(Icon::Branch, 12.0, "fg.tertiary"))
             .child(small(truncate_for_width(&h.branch, 30), "fg.tertiary"));
     }
+    // 隐藏了系统标题栏：顶栏能拖动窗口，右边让出 Windows / Linux 的窗口按钮。
+    if *super::TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System {
+        let edges = nsh_core::element::desktop::title_bar();
+        bar = bar.window_drag(true).pr(px(10.0 + edges.right.0));
+    }
     bar.child(view().flex_1())
         .child(icon_button(
             Icon::SplitRight,

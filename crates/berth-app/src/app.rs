@@ -2354,6 +2354,7 @@ impl App {
         let h = self.shell.open_window(WindowSpec {
             title: window_title(),
             size_pt: (1000, 700),
+            title_bar: self.settings.borrow().appearance.form.title_bar,
         });
         self.open_canvas(window_of(h), h);
         self.lay_out(window_of(h), saved, known);
@@ -2495,6 +2496,7 @@ impl App {
         let h = self.shell.open_window(WindowSpec {
             title: window_title(),
             size_pt: (1000, 700),
+            title_bar: self.settings.borrow().appearance.form.title_bar,
         });
         self.open_canvas(window_of(h), h);
     }

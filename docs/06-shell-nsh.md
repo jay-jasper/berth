@@ -268,3 +268,11 @@ delay_secs = 10         # 等这么久，期间看过了就不跑（0–3600）
 
 什么时候生效：窗口的部分（字体、颜色、`word_chars`、`[clipboard]`）在窗口下一次得到焦点时；daemon 的部分（`scrollback_mib`、
 `image_files`、`[shell]`）对之后新建的 pane，以及 daemon 重启后恢复的全部 pane；`[notify]` 立刻；`[naming]` 在下一次新建 pane 或收件箱有新条目（daemon 那时重读配置）或 daemon 重启后对所有 pane 生效。环境变量 `BERTH_IMAGE_FILES` 优先于 `image_files`；`BERTH_CONFIG` 换一个文件（测试用）。
+
+## 标题栏样式（界面改版，2026-12-23）
+
+`[appearance] title_bar`：`system`（系统标题栏）、`unified`（融合）、`compact`（紧凑）。后两种用 nsh 的
+`TitleBarStyle::Hidden`：系统的窗口按钮留着（macOS 红绿灯在侧栏左上角，Windows / Linux 的按钮在内容区顶栏右边），
+顶栏与侧栏顶上那条用 `window_drag` 拖动窗口。**已确认**：三平台冒烟（CI）用 `unified` 能开出窗口。**待验证**：Windows / Linux
+上拖动、双击放大、贴边分屏的手感（没有实机），所以这两个平台的默认仍是 `system`，另两种在设置里标「实验」。
+结构（浮起 / 铺满、侧栏在哪边、标题栏）在开窗口时定，改了要重开窗口；颜色、圆角、间距实时变。
