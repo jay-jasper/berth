@@ -15,6 +15,14 @@ use term_proto::msg::{ClientKind, request, response};
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// 窗口标题：「审查 — <pane 短 id> <命令名>」。
+/// 工作区里已经有的、看这个 pane 改动的标签。
+pub fn existing_tab(ws: &term_proto::msg::Workspace, pane: &str) -> Option<String> {
+    ws.tabs.iter().find_map(|t| match &t.kind {
+        Some(term_proto::msg::tab::Kind::Review(r)) if r.pane == pane => Some(t.id.clone()),
+        _ => None,
+    })
+}
+
 pub fn title(pane: &str, name: &str) -> String {
     let short: String = pane.chars().take(6).collect();
     if name.is_empty() {
@@ -255,5 +263,21 @@ mod tests {
             to_input(rp::ReviewAction::Save("t".into())),
             rm::Input::Save("t".into())
         );
+    }
+
+    #[test]
+    fn opening_review_reuses_the_tab() {
+        use term_proto::msg::{ReviewTab, Tab, Workspace, tab::Kind};
+        let review = |id: &str, pane: &str| Tab {
+            id: id.into(),
+            kind: Some(Kind::Review(ReviewTab { pane: pane.into() })),
+            ..Default::default()
+        };
+        let ws = Workspace {
+            tabs: vec![review("t1", "p1"), review("t2", "p2")],
+            ..Default::default()
+        };
+        assert_eq!(super::existing_tab(&ws, "p2").as_deref(), Some("t2"));
+        assert_eq!(super::existing_tab(&ws, "p3"), None);
     }
 }

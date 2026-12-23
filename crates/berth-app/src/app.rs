@@ -27,9 +27,8 @@ use berth_shell::keys::{
 };
 use berth_shell::layout::{Axis, Layout};
 use berth_shell::nsh::{
-    NshShellHost, SidebarAction, close_review_window, open_new_pane_popover, open_review_window,
-    post_ui, raise_review_window, set_review, set_review_handler, set_sidebar, set_sidebar_handler,
-    set_status, set_window_closed_handler,
+    NshShellHost, SidebarAction, close_review_window, open_new_pane_popover, post_ui, set_review,
+    set_review_handler, set_sidebar, set_sidebar_handler, set_status, set_window_closed_handler,
 };
 use berth_shell::types::{AccessibleSnapshot, RectPx, SlotId, WindowHandle, WindowSpec};
 use berth_ui_model::images::{Got, ImageLoader};
@@ -289,6 +288,8 @@ pub struct App {
     tabs: RefCell<crate::tabs::WindowTabs>,
     /// 每个窗口：最后一次与 daemon 对上的标签分屏、自己改了正要交（或刚交）的。
     tab_kept: RefCell<HashMap<WindowId, crate::tabs::Kept>>,
+    /// 等着改动标签出现的窗口与 pane（出现后切过去）。
+    pending_review: RefCell<HashMap<WindowId, String>>,
     /// 要新开标签的窗口：它新建的 pane 出现后切到那个 pane 的标签（分了屏也是）。
     new_tab: RefCell<std::collections::HashSet<WindowId>>,
     /// 等着按 daemon 的分屏重摆的窗口（`show_tab` 排在下一轮）。
@@ -1800,7 +1801,7 @@ impl App {
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
-            SidebarAction::Review(pane) => self.open_review(pane),
+            SidebarAction::Review(pane) => self.open_review(win, pane),
             SidebarAction::PickElement(pane) => self.pick_element(w, pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
             SidebarAction::OpenPr(url) => self.open_link(w, url, false),
@@ -2020,31 +2021,62 @@ impl App {
         }
     }
 
-    /// 打开 `pane` 的审查窗口；已经开着就提到前面。
-    fn open_review(self: &Rc<App>, pane: String) {
-        let existing = self
+    /// 看 `pane` 的改动：它的工作区已经有这个改动标签就切过去，否则新开一个（出现后切过去）。
+    fn open_review(self: &Rc<App>, win: WindowId, pane: String) {
+        let win = self.window(win);
+        let found = {
+            let model = self.model.borrow();
+            model
+                .tab_of_pane(&pane)
+                .map(|(w, _)| (w.id.clone(), crate::review::existing_tab(w, &pane)))
+        };
+        match found {
+            Some((ws, Some(tab))) => self.show_tab(win, &ws, &tab),
+            Some((ws, None)) => {
+                let after = self
+                    .tabs
+                    .borrow()
+                    .current(win)
+                    .map_or(String::new(), |(_, t)| t.to_string());
+                self.pending_review.borrow_mut().insert(win, pane.clone());
+                self.apply(Event::Daemon(
+                    term_proto::msg::command_envelope::Command::TabNew(term_proto::msg::TabNew {
+                        workspace: ws,
+                        tab: Some(term_proto::msg::Tab {
+                            kind: Some(term_proto::msg::tab::Kind::Review(
+                                term_proto::msg::ReviewTab { pane },
+                            )),
+                            ..Default::default()
+                        }),
+                        after,
+                        from_pane: String::new(),
+                    }),
+                ));
+            }
+            None => {}
+        }
+    }
+
+    /// 窗口切到改动标签：内容区盖上这个 pane 的审查，每次切过来都重新拉取。
+    fn show_review(self: &Rc<App>, win: WindowId, pane: String) {
+        let h = handle(win).0;
+        let same = self
             .reviews
             .borrow()
-            .iter()
-            .find(|(_, m)| m.pane() == pane)
-            .map(|(h, _)| *h);
-        if let Some(h) = existing {
-            raise_review_window(WindowHandle(h));
-            return;
+            .get(&h)
+            .is_some_and(|m| m.pane() == pane);
+        if !same {
+            self.reviews.borrow_mut().insert(h, ReviewModel::new(pane));
         }
-        let name = self
-            .model
-            .borrow()
-            .panes()
-            .iter()
-            .find(|p| p.id == pane)
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
-        let h = open_review_window(crate::review::title(&pane, &name));
-        self.reviews
-            .borrow_mut()
-            .insert(h.0, ReviewModel::new(pane));
-        self.review_input(h.0, ReviewInput::Open);
+        self.review_input(h, ReviewInput::Open);
+    }
+
+    /// 窗口切走了改动标签：拿掉盖着的审查。
+    fn hide_review(&self, win: WindowId) {
+        let h = handle(win).0;
+        if self.reviews.borrow_mut().remove(&h).is_some() {
+            close_review_window(WindowHandle(h));
+        }
     }
 
     /// 把一个输入交给审查窗口 `h` 的模型，落地它的输出（窗口已关就什么也不做）。
@@ -2112,7 +2144,7 @@ impl App {
     fn smoke_review(self: &Rc<App>, deadline: Instant) {
         let first = self.model.borrow().panes().first().map(|p| p.id.clone());
         if let Some(pane) = first {
-            self.open_review(pane);
+            self.open_review(MAIN, pane);
             return;
         }
         if Instant::now() >= deadline {
@@ -2597,18 +2629,31 @@ impl App {
         if !self.splits.borrow().windows().contains(&win) {
             return;
         }
-        let saved = {
+        let kind = {
             let model = self.model.borrow();
             model
                 .workspace(ws)
                 .and_then(|w| w.tabs.iter().find(|t| t.id == tab))
-                .and_then(crate::tabs::layout_of)
+                .and_then(|t| t.kind.clone())
         };
         self.tabs.borrow_mut().show(win, ws, tab);
-        // 改动 / 文件标签：内容区换视图（之后的任务）；这里只记下选择。
-        let Some(saved) = saved else {
-            return;
+        use term_proto::msg::tab::Kind;
+        let saved = match kind {
+            Some(Kind::Terminal(l)) => l,
+            Some(Kind::Review(r)) => {
+                self.show_review(win, r.pane);
+                self.redraw_all();
+                self.update_sidebar();
+                return;
+            }
+            // 文件标签：之后的任务。
+            _ => {
+                self.hide_review(win);
+                self.update_sidebar();
+                return;
+            }
         };
+        self.hide_review(win);
         self.tab_kept
             .borrow_mut()
             .insert(win, crate::tabs::synced_to(&saved));
@@ -2755,6 +2800,26 @@ impl App {
                     .find(|x| &x.id == t)
                     .map(crate::tabs::layout_of)
             });
+            // 等着的改动标签出现了：切过去。
+            let pending = self.pending_review.borrow().get(&w).cloned();
+            let review = pending.and_then(|pane| {
+                let (ws, _) = model.tab_of_pane(&pane)?;
+                Some((ws.id.clone(), crate::review::existing_tab(ws, &pane)?))
+            });
+            if let Some((ws, tab)) = review {
+                self.pending_review.borrow_mut().remove(&w);
+                relayout.push((w, ws.clone(), tab.clone()));
+                views.push(WindowView { workspace: ws, tab });
+                continue;
+            }
+            // 当前是改动 / 文件标签：没有分屏要对。
+            if let (Some((ws, tab)), Some(None)) = (&cur, &daemon) {
+                views.push(WindowView {
+                    workspace: ws.clone(),
+                    tab: tab.clone(),
+                });
+                continue;
+            }
             let single = splits.views(w).len() == 1;
             let adopt = match (&cur, &daemon) {
                 (None, _) => of_active.clone(),
@@ -2934,6 +2999,8 @@ impl App {
     /// 用户关掉了窗口 `w`：卸下画布，告诉模型（它退订不再有人看的 pane）。
     fn window_closed(self: &Rc<App>, w: WindowId) {
         let views = self.splits.borrow_mut().close_window(w);
+        self.hide_review(w);
+        self.pending_review.borrow_mut().remove(&w);
         self.tabs.borrow_mut().forget(w);
         self.tab_kept.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
@@ -4088,6 +4155,7 @@ pub fn setup(shell: &NshShellHost) {
         tab_kept: RefCell::new(HashMap::new()),
         relayout: RefCell::new(Default::default()),
         new_tab: RefCell::new(Default::default()),
+        pending_review: RefCell::new(HashMap::new()),
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: RefCell::new(HashMap::new()),
         canvases: RefCell::new(HashMap::new()),

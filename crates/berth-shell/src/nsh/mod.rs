@@ -1140,6 +1140,12 @@ pub fn BerthRoot() -> impl IntoElement {
     let file_lists = signal(f0);
     let bodies = signal(b0);
     let raises = signal(review_raises());
+    let rs = ReviewSignals {
+        headers,
+        file_lists,
+        bodies,
+        raises,
+    };
     let look = signal(appearance::current());
     appearance::install(look);
     sidebar_view::install_menu_owner();
@@ -1247,7 +1253,7 @@ pub fn BerthRoot() -> impl IntoElement {
         })
         .content(move || {
             vec![
-                window_body(state, layouts, 0),
+                window_body(state, layouts, rs, 0),
                 dynamic(move || popup_for(&popups.get(), 0)),
                 dynamic(move || form_for(&forms.get(), 0)),
                 each(
@@ -1255,7 +1261,7 @@ pub fn BerthRoot() -> impl IntoElement {
                     |(handle, _): &(u32, String)| *handle,
                     move |w, _| {
                         let (handle, title) = w.get();
-                        extra_window(handle, title, (state, layouts), popups, forms)
+                        extra_window(handle, title, (state, layouts, rs), popups, forms)
                     },
                 ),
                 each(
@@ -1755,7 +1761,12 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     }
 }
 
-fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> AnyElement {
+fn window_body(
+    state: Signal<View>,
+    layouts: Signal<Layouts>,
+    review: ReviewSignals,
+    handle: u32,
+) -> AnyElement {
     // 结构（铺满还是浮起、侧栏在哪边）在开窗口时定；颜色、圆角、间距跟着外观实时变。
     let form = OPEN_FORM
         .lock()
@@ -1802,7 +1813,27 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
         .child(dynamic(move || {
             sidebar_view::pane_header(handle, state.get().headers.get(&handle).cloned())
         }))
-        .child(view().flex_1().child(body));
+        .child(
+            view()
+                .flex_1()
+                .relative()
+                .child(body)
+                // 当前标签是改动：盖在分屏上面（画布留着，切回来不用重建）。
+                .child(dynamic(move || {
+                    if !review.file_lists.get().contains_key(&handle) {
+                        return view().into_element();
+                    }
+                    view()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .flex_col()
+                        .child(review_view(handle, review))
+                        .into_element()
+                })),
+        );
     let (sidebar, content) = if floating {
         // 浮起：两张卡片，圆角、阴影，卡片之间、卡片与窗口边缘之间留缝。
         let card = |v: nsh_core::element::View, bg: &'static str| {
@@ -1943,7 +1974,7 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
 fn extra_window(
     handle: u32,
     title: String,
-    (state, layouts): (Signal<View>, Signal<Layouts>),
+    (state, layouts, rs): (Signal<View>, Signal<Layouts>, ReviewSignals),
     popups: Signal<BTreeMap<u32, String>>,
     forms: Signal<Forms>,
 ) -> AnyElement {
@@ -1962,7 +1993,7 @@ fn extra_window(
             // 新窗口放到最前面并取得焦点（否则可能开在当前窗口后面，被整个盖住）。
             nsh_core::element::desktop::current_window().focus();
             vec![
-                window_body(state, layouts, handle),
+                window_body(state, layouts, rs, handle),
                 dynamic(move || popup_for(&popups.get(), handle)),
                 dynamic(move || form_for(&forms.get(), handle)),
             ]
@@ -2014,40 +2045,44 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
                     }
                     view().into_element()
                 }),
-                view()
-                    .flex_1()
-                    .flex_col()
-                    .bg(|| AdaptiveColor::from(tok("bg.panel")))
-                    .text_color(|| AdaptiveColor::from(tok("fg.primary")))
-                    .child(dynamic(move || {
-                        review_header(handle, s.headers.get().get(&handle).cloned())
-                    }))
-                    .child(
-                        view()
-                            .flex_1()
-                            .flex_row()
-                            .child(scroll().w(px(280.0)).bg(tok("bg.sidebar")).child(dynamic(
-                                move || {
-                                    review_files(
-                                        handle,
-                                        s.file_lists
-                                            .get()
-                                            .get(&handle)
-                                            .cloned()
-                                            .unwrap_or_default(),
-                                    )
-                                },
-                            )))
-                            .child(scroll().flex_1().child(dynamic(move || {
-                                review_body(
-                                    handle,
-                                    s.bodies.get().get(&handle).cloned().unwrap_or_default(),
-                                )
-                            }))),
-                    )
-                    .into_element(),
+                review_view(handle, s),
             ]
         })
+        .into_element()
+}
+
+/// 审查的内容：头部、左栏文件列表、右栏 diff（单独的窗口与改动标签共用）。
+fn review_view(handle: u32, s: ReviewSignals) -> AnyElement {
+    view()
+        .flex_1()
+        .flex_col()
+        .bg(|| AdaptiveColor::from(tok("bg.panel")))
+        .text_color(|| AdaptiveColor::from(tok("fg.primary")))
+        .child(dynamic(move || {
+            review_header(handle, s.headers.get().get(&handle).cloned())
+        }))
+        .child(
+            view()
+                .flex_1()
+                .flex_row()
+                .child(
+                    scroll()
+                        .w(px(280.0))
+                        .bg(tok("bg.sidebar"))
+                        .child(dynamic(move || {
+                            review_files(
+                                handle,
+                                s.file_lists.get().get(&handle).cloned().unwrap_or_default(),
+                            )
+                        })),
+                )
+                .child(scroll().flex_1().child(dynamic(move || {
+                    review_body(
+                        handle,
+                        s.bodies.get().get(&handle).cloned().unwrap_or_default(),
+                    )
+                }))),
+        )
         .into_element()
 }
 
