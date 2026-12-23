@@ -321,7 +321,8 @@ pub fn load(path: &Path) -> (Option<Config>, Vec<String>) {
 }
 
 /// `[keys]` 里能改的动作（窗口里的快捷键）。
-pub const KEY_ACTIONS: [&str; 32] = [
+pub const KEY_ACTIONS: [&str; 33] = [
+    "open_file",
     "new_tab",
     // 旧名字，当 new_tab。
     "new_pane",

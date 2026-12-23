@@ -7,6 +7,7 @@ pub mod ask;
 pub mod attach;
 pub mod command;
 pub mod conn;
+pub mod file_tab;
 pub mod fonts;
 pub mod forward;
 pub mod images;

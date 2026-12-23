@@ -116,6 +116,9 @@ const MIN_SPLIT_PT: f64 = 202.0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 /// 布局停下来多久没变才存。
+/// 窗口显示着的文件：(标签, 路径, 行, 读的时候的修改时间)。
+type FileShown = (String, String, u32, Option<std::time::SystemTime>);
+
 const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
@@ -129,6 +132,8 @@ const RENAME: ShortcutId = ShortcutId(45);
 const SETTINGS: ShortcutId = ShortcutId(60);
 /// 标签（工作区与标签页规格 5.5）：关掉当前标签、下一个、上一个、第 1…9 个。新建标签用 `NEW_PANE`。
 const CLOSE_TAB: ShortcutId = ShortcutId(61);
+/// 开文件标签：选文件框。
+const OPEN_FILE: ShortcutId = ShortcutId(73);
 const NEXT_TAB: ShortcutId = ShortcutId(62);
 const PREV_TAB: ShortcutId = ShortcutId(63);
 const TAB_N: [ShortcutId; 9] = [
@@ -290,6 +295,10 @@ pub struct App {
     tab_kept: RefCell<HashMap<WindowId, crate::tabs::Kept>>,
     /// 等着改动标签出现的窗口与 pane（出现后切过去）。
     pending_review: RefCell<HashMap<WindowId, String>>,
+    /// 等着文件标签出现的窗口与路径（出现后切过去）。
+    pending_file: RefCell<HashMap<WindowId, String>>,
+    /// 窗口显示着的文件：标签、路径、行、读的时候的修改时间（得到焦点时变了就重读）。
+    file_shown: RefCell<HashMap<WindowId, FileShown>>,
     /// 要新开标签的窗口：它新建的 pane 出现后切到那个 pane 的标签（分了屏也是）。
     new_tab: RefCell<std::collections::HashSet<WindowId>>,
     /// 等着按 daemon 的分屏重摆的窗口（`show_tab` 排在下一轮）。
@@ -1469,6 +1478,10 @@ impl App {
                     reveal: None,
                 },
             ),
+            // 点了本机的一个文件：开成文件标签（目录照旧问要不要在文件管理器里显示）。
+            Verdict::Reveal(path) if clicked && std::path::Path::new(&path).is_file() => {
+                post_ui(Box::new(move || with_app(|a| a.open_file(w, path, 0))));
+            }
             Verdict::Reveal(path) => self.ask(
                 w,
                 Ask::Link {
@@ -1798,6 +1811,7 @@ impl App {
             }
             SidebarAction::TabClose(tab) => self.close_tab(win, &tab),
             SidebarAction::TabNew => self.new_tab(w),
+            SidebarAction::OpenFile(path) => self.open_file(win, path, 0),
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
@@ -2055,6 +2069,121 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// 窗口切到文件标签：先盖上「加载中」，后台读好、着好色再换上。
+    fn show_file(self: &Rc<App>, win: WindowId, tab: &str, path: String, line: u32) {
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        self.file_shown
+            .borrow_mut()
+            .insert(win, (tab.to_string(), path.clone(), line, mtime));
+        berth_shell::nsh::set_file(
+            handle(win),
+            Some(berth_shell::nsh::FileView {
+                path: path.clone(),
+                lines: Vec::new(),
+                scroll_to: None,
+                note: Some(tr!("加载中…").to_string()),
+            }),
+        );
+        let colors = crate::file_tab::Colors::from_theme(&self.settings.borrow().theme);
+        let tab = tab.to_string();
+        std::thread::spawn(move || {
+            let p = std::path::PathBuf::from(&path);
+            let view = crate::file_tab::view(&p, crate::file_tab::load(&p), line, &colors);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    // 读的时候切走了：不盖回去。
+                    let still = a
+                        .file_shown
+                        .borrow()
+                        .get(&win)
+                        .is_some_and(|(t, ..)| *t == tab);
+                    if still {
+                        berth_shell::nsh::set_file(handle(win), Some(view));
+                    }
+                });
+            }));
+        });
+    }
+
+    fn hide_file(&self, win: WindowId) {
+        if self.file_shown.borrow_mut().remove(&win).is_some() {
+            berth_shell::nsh::set_file(handle(win), None);
+        }
+    }
+
+    /// 窗口得到焦点：显示着的文件改过了就重读（滚回打开时的那一行）。
+    fn reload_file(self: &Rc<App>, win: WindowId) {
+        let shown = self.file_shown.borrow().get(&win).cloned();
+        let Some((tab, path, line, mtime)) = shown else {
+            return;
+        };
+        let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if now != mtime {
+            self.show_file(win, &tab, path, line);
+        }
+    }
+
+    /// 开一个文件标签（选文件框、终端里点的路径、审查里的文件、`berth tab open` 之外的入口）：
+    /// 当前工作区已有就切过去，否则新开，出现后切过去。`line` 从 1 数，0 = 开头。
+    fn open_file(self: &Rc<App>, win: WindowId, path: String, line: u32) {
+        let win = self.window(win);
+        let found = {
+            let tabs = self.tabs.borrow();
+            let model = self.model.borrow();
+            tabs.current(win).and_then(|(ws, _)| {
+                let w = model.workspace(ws)?;
+                let existing = w.tabs.iter().find_map(|t| match &t.kind {
+                    Some(term_proto::msg::tab::Kind::File(f)) if f.path == path => {
+                        Some(t.id.clone())
+                    }
+                    _ => None,
+                });
+                Some((ws.to_string(), existing))
+            })
+        };
+        let Some((ws, existing)) = found else {
+            set_status(tr!("先开一个终端标签，文件标签开在它的工作区里"));
+            return;
+        };
+        if let Some(tab) = existing {
+            self.show_tab(win, &ws, &tab);
+            return;
+        }
+        let after = self
+            .tabs
+            .borrow()
+            .current(win)
+            .map_or(String::new(), |(_, t)| t.to_string());
+        self.pending_file.borrow_mut().insert(win, path.clone());
+        self.apply(Event::Daemon(
+            term_proto::msg::command_envelope::Command::TabNew(term_proto::msg::TabNew {
+                workspace: ws,
+                tab: Some(term_proto::msg::Tab {
+                    kind: Some(term_proto::msg::tab::Kind::File(term_proto::msg::FileTab {
+                        path,
+                        line,
+                    })),
+                    ..Default::default()
+                }),
+                after,
+                from_pane: String::new(),
+            }),
+        ));
+    }
+
+    /// Cmd+O：系统的选文件框，从当前工作区的目录开始。
+    fn ask_open_file(&self, w: WindowId) {
+        let win = self.window(w);
+        let dir = {
+            let tabs = self.tabs.borrow();
+            let model = self.model.borrow();
+            tabs.current(win)
+                .and_then(|(ws, _)| model.workspace(ws))
+                .map(|w| std::path::PathBuf::from(&w.path))
+        };
+        berth_shell::nsh::pick_file(handle(win), dir);
     }
 
     /// 窗口切到改动标签：内容区盖上这个 pane 的审查，每次切过来都重新拉取。
@@ -2641,19 +2770,27 @@ impl App {
         let saved = match kind {
             Some(Kind::Terminal(l)) => l,
             Some(Kind::Review(r)) => {
+                self.hide_file(win);
                 self.show_review(win, r.pane);
                 self.redraw_all();
                 self.update_sidebar();
                 return;
             }
-            // 文件标签：之后的任务。
-            _ => {
+            Some(Kind::File(f)) => {
                 self.hide_review(win);
+                self.show_file(win, tab, f.path, f.line);
+                self.update_sidebar();
+                return;
+            }
+            None => {
+                self.hide_review(win);
+                self.hide_file(win);
                 self.update_sidebar();
                 return;
             }
         };
         self.hide_review(win);
+        self.hide_file(win);
         self.tab_kept
             .borrow_mut()
             .insert(win, crate::tabs::synced_to(&saved));
@@ -2806,6 +2943,24 @@ impl App {
                 let (ws, _) = model.tab_of_pane(&pane)?;
                 Some((ws.id.clone(), crate::review::existing_tab(ws, &pane)?))
             });
+            let file = self
+                .pending_file
+                .borrow()
+                .get(&w)
+                .cloned()
+                .and_then(|path| {
+                    let (ws, _) = cur.as_ref()?;
+                    let t = model.workspace(ws)?.tabs.iter().rev().find(|t| {
+                    matches!(&t.kind, Some(term_proto::msg::tab::Kind::File(f)) if f.path == path)
+                })?;
+                    Some((ws.clone(), t.id.clone()))
+                });
+            if let Some((ws, tab)) = file {
+                self.pending_file.borrow_mut().remove(&w);
+                relayout.push((w, ws.clone(), tab.clone()));
+                views.push(WindowView { workspace: ws, tab });
+                continue;
+            }
             if let Some((ws, tab)) = review {
                 self.pending_review.borrow_mut().remove(&w);
                 relayout.push((w, ws.clone(), tab.clone()));
@@ -3001,6 +3156,8 @@ impl App {
         let views = self.splits.borrow_mut().close_window(w);
         self.hide_review(w);
         self.pending_review.borrow_mut().remove(&w);
+        self.pending_file.borrow_mut().remove(&w);
+        self.hide_file(w);
         self.tabs.borrow_mut().forget(w);
         self.tab_kept.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
@@ -3299,6 +3456,7 @@ impl InputHandler for CanvasInput {
                 a.refresh_settings();
                 a.away.set(false);
                 a.activate(w);
+                a.reload_file(a.window(w));
                 a.apply(Event::WindowFocused(w));
             } else {
                 // 画布失焦（切到别的应用、别的窗口、最小化、弹层拿走键盘）：不再算「正在看」。
@@ -3832,7 +3990,8 @@ fn fail(what: &str, e: &dyn std::fmt::Display) {
 }
 
 /// `[keys]` 能改的动作 → 快捷键编号（名字与 `config::KEY_ACTIONS` 一一对应）。
-const NAMED: [(&str, ShortcutId); 31] = [
+const NAMED: [(&str, ShortcutId); 32] = [
+    ("open_file", OPEN_FILE),
     ("new_tab", NEW_PANE),
     ("close_tab", CLOSE_TAB),
     ("next_tab", NEXT_TAB),
@@ -3998,10 +4157,10 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
             }
         }
     }
-    // Ctrl+Shift+C 已经是复制选区、Ctrl+Shift+T 是新建：别的平台用 O、Z。
+    // Ctrl+Shift+C 已经是复制选区、Ctrl+Shift+T 是新建、Ctrl+Shift+O 是开文件：别的平台用 Y、Z。
     let (output, undo) = match ShortcutStyle::current() {
         ShortcutStyle::MacCmd => (chord('c', true), chord('t', true)),
-        ShortcutStyle::CtrlShift => (chord('o', true), chord('z', true)),
+        ShortcutStyle::CtrlShift => (chord('y', true), chord('z', true)),
     };
     // 关 pane：macOS Cmd+Shift+W；别的平台 Ctrl+Shift+W 是关标签，关 pane 用 Ctrl+Shift+K。
     // 切标签：macOS Cmd+Shift+] / [、Cmd+1…9；别的平台 Ctrl+Shift+PageDown / PageUp、Ctrl+Shift+1…9。
@@ -4024,9 +4183,14 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     };
     // 别的平台也是 Ctrl+Shift 加数字：快捷键表只收带 Ctrl+Shift 的，单按 Alt 的留给终端。
     let digit = |d: char| chord(d, false);
-    for (c, id) in [(close_pane, CLOSE_PANE), (next, NEXT_TAB), (prev, PREV_TAB)]
-        .into_iter()
-        .chain(('1'..='9').zip(TAB_N).map(|(d, id)| (digit(d), id)))
+    for (c, id) in [
+        (close_pane, CLOSE_PANE),
+        (next, NEXT_TAB),
+        (prev, PREV_TAB),
+        (chord('o', false), OPEN_FILE),
+    ]
+    .into_iter()
+    .chain(('1'..='9').zip(TAB_N).map(|(d, id)| (digit(d), id)))
     {
         if let Err(e) = insert(&mut table, &over, &mut skipped, c, id) {
             problems.push(format!("{c:?}: {e}"));
@@ -4156,6 +4320,8 @@ pub fn setup(shell: &NshShellHost) {
         relayout: RefCell::new(Default::default()),
         new_tab: RefCell::new(Default::default()),
         pending_review: RefCell::new(HashMap::new()),
+        pending_file: RefCell::new(HashMap::new()),
+        file_shown: RefCell::new(HashMap::new()),
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: RefCell::new(HashMap::new()),
         canvases: RefCell::new(HashMap::new()),
@@ -4214,6 +4380,8 @@ pub fn setup(shell: &NshShellHost) {
                     Some(tab) => a.close_tab(win, &tab),
                     None => a.close_selected(w),
                 }
+            } else if id == OPEN_FILE {
+                a.ask_open_file(w);
             } else if id == NEXT_TAB || id == PREV_TAB {
                 a.step_tab(a.window(w), if id == NEXT_TAB { 1 } else { -1 });
             } else if let Some(i) = TAB_N.iter().position(|t| *t == id) {

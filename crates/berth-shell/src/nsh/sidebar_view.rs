@@ -102,7 +102,7 @@ fn cols_for(width: f32) -> usize {
     ((width - 70.0) / 7.0).max(8.0) as usize
 }
 
-fn small(s: impl Into<String>, color: &'static str) -> AnyElement {
+pub(super) fn small(s: impl Into<String>, color: &'static str) -> AnyElement {
     text(s.into())
         .text_size(px(11.0))
         .text_color(tok(color))

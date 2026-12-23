@@ -129,6 +129,45 @@ fn window_closed(handle: u32) {
 /// 打开着的审查窗口：handle → 标题。
 static REVIEW_WINDOWS: Mutex<BTreeMap<u32, String>> = Mutex::new(BTreeMap::new());
 static REVIEW_PAGES: Mutex<BTreeMap<u32, ReviewPage>> = Mutex::new(BTreeMap::new());
+
+/// 文件标签的内容（工作区与标签页规格 5.6）：只看。每行是着好色的几段（字、0xRRGGBB）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileView {
+    pub path: String,
+    pub lines: Vec<Vec<(String, u32)>>,
+    /// 打开时滚到这一行（从 1 数）。
+    pub scroll_to: Option<u32>,
+    /// 上面的一行说明（打不开的原因、截断了几行）。
+    pub note: Option<String>,
+}
+
+/// 各窗口显示着的文件，与它变过几次（大文件不在每次唤醒时整份比较、复制）。
+static FILES: Mutex<BTreeMap<u32, std::sync::Arc<FileView>>> = Mutex::new(BTreeMap::new());
+static FILES_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 任意线程：换窗口 `w` 内容区盖着的文件（None = 不盖）。
+pub fn set_file(w: WindowHandle, f: Option<FileView>) {
+    let mut files = FILES.lock().expect("files lock");
+    let same = match (&f, files.get(&w.0)) {
+        (Some(a), Some(b)) => a == b.as_ref(),
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return;
+    }
+    match f {
+        Some(f) => files.insert(w.0, std::sync::Arc::new(f)),
+        None => files.remove(&w.0),
+    };
+    drop(files);
+    FILES_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    wake_engine();
+}
+
+fn file_of(handle: u32) -> Option<std::sync::Arc<FileView>> {
+    FILES.lock().expect("files lock").get(&handle).cloned()
+}
 /// 输入框里的文字：handle → (输入框 key → 文字)。页面重建时据此找回，不随重建丢失。
 static REVIEW_INPUTS: Mutex<BTreeMap<u32, BTreeMap<String, String>>> = Mutex::new(BTreeMap::new());
 /// 「提到前面」的次数：每次加一，窗口看到变化就把自己聚焦。
@@ -460,6 +499,8 @@ pub enum SidebarAction {
     Beside(String),
     /// 点了 pane 行的「休」：让它休眠。
     Rest(String),
+    /// 开一个文件标签（选文件框选的）。
+    OpenFile(String),
     /// 标签栏：切到、关掉一个标签，新开一个终端标签。
     TabSelect(String),
     TabClose(String),
@@ -749,6 +790,35 @@ fn form_pick(handle: u32, key: &str, value: String) {
         .map(|f| f.change.clone());
     if let Some(change) = change.filter(|c| !c.is_empty()) {
         form_submit(handle, &change);
+    }
+}
+
+/// 任意线程：系统的选文件框（从 `dir` 开始），选了就交给 app 开成文件标签。
+pub fn pick_file(w: WindowHandle, dir: Option<std::path::PathBuf>) {
+    PICKS.lock().expect("pick lock").push((w.0, dir));
+    wake_engine();
+}
+
+/// 等着在 engine 线程上弹出的选文件框。
+static PICKS: Mutex<Vec<(u32, Option<std::path::PathBuf>)>> = Mutex::new(Vec::new());
+
+/// engine 线程：弹出排着的选文件框。
+fn start_picks() {
+    let picks: Vec<_> = PICKS.lock().expect("pick lock").drain(..).collect();
+    for (handle, dir) in picks {
+        sidebar_view::run_rooted(move || {
+            spawn(async move {
+                let mut dialog = nsh_core::file_dialog::OpenDialog::files();
+                if let Some(d) = dir {
+                    dialog = dialog.directory(d);
+                }
+                if let Ok(Some(paths)) = nsh_core::element::pick_paths(dialog).await
+                    && let Some(p) = paths.into_iter().next()
+                {
+                    sidebar_action(handle, SidebarAction::OpenFile(p.display().to_string()));
+                }
+            })
+        });
     }
 }
 
@@ -1140,11 +1210,13 @@ pub fn BerthRoot() -> impl IntoElement {
     let file_lists = signal(f0);
     let bodies = signal(b0);
     let raises = signal(review_raises());
+    let files = signal(FILES_GEN.load(std::sync::atomic::Ordering::Relaxed));
     let rs = ReviewSignals {
         headers,
         file_lists,
         bodies,
         raises,
+        files,
     };
     let look = signal(appearance::current());
     appearance::install(look);
@@ -1229,6 +1301,11 @@ pub fn BerthRoot() -> impl IntoElement {
             if raises.get() != rs {
                 raises.set(rs);
             }
+            start_picks();
+            let fg = FILES_GEN.load(std::sync::atomic::Ordering::Relaxed);
+            if files.get() != fg {
+                files.set(fg);
+            }
             if state.get() != next {
                 state.set(next);
             }
@@ -1269,16 +1346,7 @@ pub fn BerthRoot() -> impl IntoElement {
                     |(handle, _): &(u32, String)| *handle,
                     move |w, _| {
                         let (handle, title) = w.get();
-                        review_window(
-                            handle,
-                            title,
-                            ReviewSignals {
-                                headers,
-                                file_lists,
-                                bodies,
-                                raises,
-                            },
-                        )
+                        review_window(handle, title, rs)
                     },
                 ),
             ]
@@ -1818,6 +1886,23 @@ fn window_body(
                 .flex_1()
                 .relative()
                 .child(body)
+                // 当前标签是文件：同样盖在上面。
+                .child(dynamic(move || {
+                    review.files.get();
+                    match file_of(handle) {
+                        Some(f) => view()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex_col()
+                            .bg(tok("bg.panel"))
+                            .child(file_view(f))
+                            .into_element(),
+                        None => view().into_element(),
+                    }
+                }))
                 // 当前标签是改动：盖在分屏上面（画布留着，切回来不用重建）。
                 .child(dynamic(move || {
                     if !review.file_lists.get().contains_key(&handle) {
@@ -2007,6 +2092,8 @@ struct ReviewSignals {
     file_lists: Signal<FileLists>,
     bodies: Signal<Bodies>,
     raises: Signal<BTreeMap<u32, u64>>,
+    /// 文件标签变过几次（内容在 `FILES`）。
+    files: Signal<u64>,
 }
 
 /// 审查窗口里的一个文字按钮。
@@ -2048,6 +2135,51 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
                 review_view(handle, s),
             ]
         })
+        .into_element()
+}
+
+/// 文件标签：路径与说明，下面是带行号的只读内容（只建看得见的行）。
+fn file_view(f: std::sync::Arc<FileView>) -> AnyElement {
+    let mut head = view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .py(px(6.0))
+        .border_b(px(1.0))
+        .border_color(tok("stroke.subtle"))
+        .child(sidebar_view::small(f.path.clone(), "fg.secondary"));
+    if let Some(note) = &f.note {
+        head = head.child(sidebar_view::small(note.clone(), "status.working"));
+    }
+    let width = f.lines.len().to_string().len().max(3) as f32 * 8.0 + 16.0;
+    let rows = f.clone();
+    let mut list = virtual_list(f.lines.len(), move |at| {
+        let i = at.index();
+        let mut row = view().flex_row().px(px(4.0)).child(
+            view().w(px(width)).flex_none().child(
+                text((i + 1).to_string())
+                    .font_family("monospace")
+                    .text_color(tok("fg.tertiary")),
+            ),
+        );
+        for (s, color) in rows.lines.get(i).map(Vec::as_slice).unwrap_or(&[]) {
+            row = row.child(
+                text(s.clone())
+                    .font_family("monospace")
+                    .text_color(rgb(*color)),
+            );
+        }
+        row
+    });
+    if let Some(n) = f.scroll_to.filter(|n| *n > 0) {
+        list = list.initial_scroll_index(n as usize - 1);
+    }
+    view()
+        .flex_1()
+        .flex_col()
+        .child(head)
+        .child(view().flex_1().child(list))
         .into_element()
 }
 
