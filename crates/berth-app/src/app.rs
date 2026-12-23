@@ -309,6 +309,8 @@ pub struct App {
     textures: RefCell<ImageTextures>,
     smoke: bool,
     smoke_created: Cell<bool>,
+    /// 这个进程里问过欢迎了（没答就退出的，下次启动再问）。
+    welcome_asked: Cell<bool>,
     /// 冒烟：已经开始往 pane 里打印图片。
     smoke_image_started: Cell<bool>,
     /// 冒烟分屏走到哪一步、那一步之前第一栏有多少列；是不是排了一次重画。
@@ -1000,6 +1002,7 @@ impl App {
             );
             // 机器重启后能恢复的 pane：只问一次（S6c），问在第一个窗口里。
             self.ask_restore(&model, active);
+            self.ask_welcome(active);
             // 弹层一个窗口只画一个：先看当前栏的，再看别的栏还开着的（被放大的那一栏盖住的不算）。
             let views = splits.shown(win);
             let asks = self.asks.borrow();
@@ -1267,6 +1270,7 @@ impl App {
                 | Ask::Remote { .. }
                 | Ask::Rename { .. }
                 | Ask::Commands(_)
+                | Ask::Welcome { .. }
                 | Ask::Settings(..),
             ) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
@@ -1444,6 +1448,61 @@ impl App {
                 })
             }));
         });
+    }
+
+    /// 第一次打开 Berth：在第一个窗口问一次（冒烟、连远端时不问；别的弹层开着时先不问）。
+    fn ask_welcome(&self, w: WindowId) {
+        if self.smoke
+            || self.remote.is_some()
+            || self.welcome_asked.get()
+            || !self.asks.borrow().is_empty()
+        {
+            return;
+        }
+        self.welcome_asked.set(true);
+        if crate::welcome::marker(&self.paths.data_dir).exists() {
+            return;
+        }
+        let language = self.settings.borrow().config().language;
+        self.asks.borrow_mut().insert(w, Ask::Welcome { language });
+    }
+
+    /// 欢迎弹层的按钮：哪个都算答过（留记号）；开始、打开设置时照选的改语言、装 skill。
+    fn welcome_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
+        use crate::welcome::{SETTINGS, START};
+        if ![berth_shell::form::CANCEL, START, SETTINGS].contains(&submit.action.as_str()) {
+            return;
+        }
+        let marker = crate::welcome::marker(&self.paths.data_dir);
+        if let Some(dir) = marker.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&marker, "") {
+            log::warn!("welcome marker {}: {e}", marker.display());
+        }
+        let current = self.settings.borrow().config().language;
+        let (language, skill) = crate::welcome::choice(&current, submit);
+        self.answer(w, false);
+        let mut said = Vec::new();
+        if let Some(lang) = language
+            && let Some(path) = self.settings.borrow().path()
+        {
+            let edit = [("app", "language", berth_client::config::Setting::Str(lang))];
+            if let Err(why) = berth_client::config::write_settings(&path, &edit) {
+                said.push(why);
+            }
+        }
+        self.refresh_settings();
+        if skill {
+            said.push(crate::welcome::install_skill());
+        }
+        if !said.is_empty() {
+            set_status(&said.join(tr!("；")));
+        }
+        if submit.action == SETTINGS {
+            let config = self.settings.borrow().config();
+            self.ask(w, Ask::Settings(Box::new(config), None));
+        }
     }
 
     /// 设置窗口的按钮：保存（只改动到的键）、取消、打开配置文件。
@@ -1668,6 +1727,11 @@ impl App {
                 if picked_or_cancel(&submit) {
                     self.answer(w, false);
                 }
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Welcome { .. })) =>
+            {
+                self.welcome_submit(w, &submit);
             }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Settings(..))) =>
@@ -3499,6 +3563,7 @@ pub fn setup(shell: &NshShellHost) {
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
+        welcome_asked: Cell::new(false),
         shutting_down: Cell::new(false),
         last_error: RefCell::new(String::new()),
         remote: remote_arg().map(|name| RemoteTarget { name }),

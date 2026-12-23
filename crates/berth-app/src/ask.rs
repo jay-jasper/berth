@@ -28,6 +28,8 @@ pub enum Ask {
     Rename { pane: String, current: String },
     /// 快捷命令。
     Commands(Box<crate::palette::Palette>),
+    /// 首次启动的欢迎：现在配置里的语言。
+    Welcome { language: String },
     /// 设置窗口：打开时的配置；上一次保存的问题与那次填的（没有就是 None）。
     Settings(
         Box<berth_client::config::Config>,
@@ -84,6 +86,9 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
 pub fn form(ask: &Ask) -> Form {
     if let Ask::Commands(p) = ask {
         return p.form();
+    }
+    if let Ask::Welcome { language } = ask {
+        return crate::welcome::form(language);
     }
     if let Ask::Settings(config, status) = ask {
         return match status {
@@ -197,6 +202,7 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Remote { .. }
         | Ask::Rename { .. }
         | Ask::Commands(_)
+        | Ask::Welcome { .. }
         | Ask::Settings(..) => {
             unreachable!("built above")
         }
