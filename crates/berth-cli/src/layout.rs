@@ -255,7 +255,27 @@ pub fn save(paths: &Paths, name: &str, at: Option<String>) -> Result<(), Fail> {
         }
         walk(n, id)
     };
-    let windows = &snap.layouts;
+    // 终端标签的分屏：窗口正看着的标签在前，其余的标签在后。
+    let tab_layout = |ws: &str, tab: &str| {
+        let w = snap.workspaces.iter().find(|w| w.id == ws)?;
+        match &w.tabs.iter().find(|t| t.id == tab)?.kind {
+            Some(term_proto::msg::tab::Kind::Terminal(l)) => Some(l.clone()),
+            _ => None,
+        }
+    };
+    let shown = snap
+        .windows
+        .iter()
+        .filter_map(|v| tab_layout(&v.workspace, &v.tab));
+    let all = snap
+        .workspaces
+        .iter()
+        .flat_map(|w| &w.tabs)
+        .filter_map(|t| match &t.kind {
+            Some(term_proto::msg::tab::Kind::Terminal(l)) => Some(l.clone()),
+            _ => None,
+        });
+    let windows: Vec<WindowLayout> = shown.chain(all).collect();
     let window = windows
         .iter()
         .find(|w| {
@@ -264,7 +284,7 @@ pub fn save(paths: &Paths, name: &str, at: Option<String>) -> Result<(), Fail> {
         })
         .or(windows.first());
     let root = window.and_then(|w| w.root.as_ref());
-    let root = root.ok_or_else(|| Fail::new(tr!("还没有存过的窗口布局：先在 Berth 窗口里摆好")))?;
+    let root = root.ok_or_else(|| Fail::new(tr!("还没有终端标签：先开一个")))?;
     let tree = save_node(root, &snap.panes, &base)
         .ok_or_else(|| Fail::new(tr!("这个窗口里的 pane 都已经不在了")))?;
     let mut text = format!("# berth layout open {name}\n");

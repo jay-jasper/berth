@@ -42,30 +42,6 @@ fn node(n: &LayoutNode, depth: usize, leaves: &mut usize) -> Result<(), String> 
         .try_for_each(|c| node(c, depth + 1, leaves))
 }
 
-/// 恢复出来的 pane 换了 id：旧的换成新的。返回有没有换到。
-pub fn rename(l: &mut SaveLayout, old: &str, new: &str) -> bool {
-    fn walk(n: &mut LayoutNode, old: &str, new: &str) -> bool {
-        let mut hit = n.pane == old;
-        if hit {
-            n.pane = new.into();
-        }
-        for c in &mut n.children {
-            hit |= walk(c, old, new);
-        }
-        hit
-    }
-    let mut hit = false;
-    for w in &mut l.windows {
-        if w.focused == old {
-            w.focused = new.into();
-        }
-        if let Some(r) = &mut w.root {
-            hit |= walk(r, old, new);
-        }
-    }
-    hit
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,18 +90,5 @@ mod tests {
         let mut many = save(leaf("a"));
         many.windows = vec![many.windows[0].clone(); 33];
         assert!(check(&many).is_err());
-    }
-
-    #[test]
-    fn a_restored_pane_takes_the_old_place() {
-        let mut l = save(split(vec![leaf("a"), split(vec![leaf("b")])]));
-        assert!(rename(&mut l, "b", "n"));
-        assert!(rename(&mut l, "a", "m"));
-        assert!(!rename(&mut l, "zz", "m"));
-        assert_eq!(l.windows[0].focused, "m");
-        assert_eq!(
-            l.windows[0].root,
-            Some(split(vec![leaf("m"), split(vec![leaf("n")])]))
-        );
     }
 }

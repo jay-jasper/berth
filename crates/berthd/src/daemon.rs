@@ -869,30 +869,12 @@ impl Daemon {
         self.update(id, |r| r.resume = String::new());
     }
 
-    /// 恢复出来的 `new` 起来了：旧的删掉，存着的布局换成新的 id。
+    /// 恢复出来的 `new` 起来了：旧的删掉，标签里换成新的 id。
     fn replaced(&mut self, old: &str, new: &str) {
         if self.state.pane(old).is_some_and(|r| !r.alive) {
-            self.rename_in_layouts(old, new);
             let change = self.state.replace_in_tabs(old, new);
             self.commit(change);
             self.remove(old);
-        }
-    }
-
-    fn keep_layouts(&mut self, l: SaveLayout) {
-        if let Err(e) = self.store.save_layouts(&prost::Message::encode_to_vec(&l)) {
-            log::error!("persist: {e}");
-        }
-        self.state.layouts = l.windows;
-    }
-
-    fn rename_in_layouts(&mut self, old: &str, new: &str) {
-        let mut l = SaveLayout {
-            windows: std::mem::take(&mut self.state.layouts),
-        };
-        match crate::layouts::rename(&mut l, old, new) {
-            true => self.keep_layouts(l),
-            false => self.state.layouts = l.windows,
         }
     }
 
@@ -1236,14 +1218,6 @@ impl Daemon {
             log::error!("load: {e}");
             Default::default()
         });
-        self.state.layouts = self
-            .store
-            .layouts()
-            .map_err(|e| e.to_string())
-            .and_then(|d| <SaveLayout as prost::Message>::decode(&d[..]).map_err(|e| e.to_string()))
-            .inspect_err(|e| log::warn!("layouts: {e}"))
-            .unwrap_or_default()
-            .windows;
         // 工作区要在恢复 pane 之前读回来：恢复的 pane 已经在树里，不会再新开标签。
         match self.store.workspaces() {
             Ok(blob) => self.state.load_workspaces(&blob),
@@ -2340,19 +2314,9 @@ impl Daemon {
         if self.tab_command(conn, cmd_id, &cmd) {
             return Flow::Continue;
         }
-        if let Command::SaveLayout(l) = cmd {
-            let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
-            let checked = match window {
-                true => crate::layouts::check(&l),
-                false => Err(tr!("只有窗口能存布局").into()),
-            };
-            match checked {
-                Ok(()) => {
-                    self.keep_layouts(l);
-                    self.ack(conn, cmd_id, String::new());
-                }
-                Err(msg) => self.send(conn, rejected(cmd_id, Reason::Invalid, msg, epoch)),
-            }
+        // 窗口布局改成存在标签里（工作区与标签页规格）：旧窗口发来的照样答应，不存。
+        if let Command::SaveLayout(_) = cmd {
+            self.ack(conn, cmd_id, String::new());
             return Flow::Continue;
         }
         if let Command::OpenLayout(o) = cmd {
@@ -2842,7 +2806,6 @@ impl Daemon {
         mut np: NewPane,
         keep: Option<PaneRec>,
     ) -> Option<String> {
-        self.state.hint_tab(&id, &np.tab);
         self.read_config();
         let holder_src = match &self.holder_src {
             Ok(p) => p.clone(),
@@ -2991,6 +2954,8 @@ impl Daemon {
             self.scan_repo(PathBuf::from(&cwd), None);
         }
         let new_id = id.clone();
+        // 要放进哪个标签：检查都过了才记（前面出错返回的不会留下）。
+        self.state.hint_tab(&id, &np.tab);
         self.pending_recs.insert(id.clone(), rec);
         let paths = self.paths.clone();
         let tx = self.tx.clone();
@@ -3063,6 +3028,8 @@ impl Daemon {
                     }
                 } else {
                     self.panes.remove(id);
+                    // 没起来：要放进哪个标签的那条也不要了。
+                    self.state.drop_hint(id);
                     // 恢复没成：旧的还在，可以再试；给新的记的那份不要了。
                     if let Some(old) = rec.map(|r| r.replaces).filter(|o| !o.is_empty()) {
                         log::warn!("pane {old}: restoring failed: {e}");

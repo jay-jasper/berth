@@ -186,3 +186,27 @@ fn exited_panes_stay_in_their_tab_and_tabs_survive_a_restart() {
             .any(|x| x == live.as_str())
     }));
 }
+
+#[test]
+fn only_windows_change_splits() {
+    use berth_client::client::Client;
+    use term_proto::msg::{ClientKind, TabSetLayout, WindowLayout, command_envelope::Command};
+    let d = start_daemon("tabsplit");
+    let p = &d.paths;
+    let (_, ws) = pane_in(p, &dir("s"), &sleep_cmd(30));
+    let tab = tabs(p, &ws)[0]["id"].as_str().unwrap().to_string();
+    let mut c = Client::connect(p, ClientKind::Cli).unwrap();
+    let r = c
+        .command(Command::TabSetLayout(TabSetLayout {
+            tab,
+            layout: Some(WindowLayout::default()),
+        }))
+        .unwrap();
+    assert!(
+        matches!(
+            r.reply,
+            Some(term_proto::msg::command_reply::Reply::Rejected(_))
+        ),
+        "{r:?}"
+    );
+}

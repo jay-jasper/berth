@@ -11,9 +11,7 @@ use berthd::client::Client;
 use berthd::paths::Paths;
 use common::*;
 use term_proto::msg::command_envelope::Command as Cmd;
-use term_proto::msg::{
-    ClientKind, LayoutNode, PaneState, Restore, SaveLayout, Snapshot, WindowLayout,
-};
+use term_proto::msg::{ClientKind, PaneState, Restore, Snapshot};
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("brs{}{name}", std::process::id()));
@@ -326,88 +324,6 @@ fn a_pane_that_exited_by_itself_is_not_restorable() {
     assert!(!pane.restorable);
     drop(c);
     stop(&p, d);
-}
-
-fn leaf(pane: &str) -> LayoutNode {
-    LayoutNode {
-        pane: pane.into(),
-        size: 300,
-        ..Default::default()
-    }
-}
-
-fn layout(panes: &[&str]) -> SaveLayout {
-    SaveLayout {
-        windows: vec![WindowLayout {
-            root: Some(LayoutNode {
-                children: panes.iter().map(|p| leaf(p)).collect(),
-                ..Default::default()
-            }),
-            focused: panes[0].into(),
-        }],
-    }
-}
-
-/// 分屏规格 3.5：布局存进 daemon，重启后还在；恢复出来的 pane 换了 id，布局跟着换。
-#[test]
-fn window_layouts_survive_restarts_and_follow_restored_panes() {
-    let p = paths("rsl");
-    let base = tmp("l");
-    let bin = fake_bin(&base);
-    let d = daemon(&p, &bin);
-    let id = agent_pane(&p, &base, "0f8fad5b-d9cb-469f-a165-70867728950e");
-    let save = |kind, l: SaveLayout| {
-        let mut c = Client::connect(&p, kind).unwrap();
-        ok_reply(c.command(Cmd::SaveLayout(l)).unwrap())
-    };
-    let want = layout(&[&id, "other"]);
-    assert!(
-        !save(ClientKind::Cli, want.clone()),
-        "only windows may save"
-    );
-    assert!(save(ClientKind::App, want.clone()));
-    assert!(!save(
-        ClientKind::App,
-        SaveLayout {
-            windows: vec![WindowLayout::default()]
-        }
-    ));
-    let mut c = Client::connect(&p, ClientKind::App).unwrap();
-    assert_eq!(c.snapshot().layouts, want.windows);
-    wait(&mut c, "session recorded", |s| {
-        s.panes.iter().any(|x| x.id == id && x.resume == "claude")
-    });
-    drop(c);
-    reboot(&p, d);
-
-    let d = daemon(&p, &bin);
-    let mut c = Client::connect(&p, ClientKind::App).unwrap();
-    assert_eq!(c.snapshot().layouts, want.windows);
-    wait(&mut c, "restorable", |s| {
-        s.panes.iter().any(|x| x.restorable)
-    });
-    restore(
-        &p,
-        ClientKind::App,
-        Restore {
-            restore: vec![id.clone()],
-            ..Default::default()
-        },
-    );
-    wait(&mut c, "restored", |s| {
-        s.panes.iter().any(|x| x.id != id && x.alive) && !s.panes.iter().any(|x| x.id == id)
-    });
-    let pane = panes(&mut c)[0].clone();
-    assert_eq!(pane.replaces, id);
-    let new = pane.id;
-    let again = Client::connect(&p, ClientKind::App).unwrap();
-    assert_eq!(again.snapshot().layouts, layout(&[&new, "other"]).windows);
-    drop((c, again));
-    reboot(&p, d);
-}
-
-fn ok_reply(r: term_proto::msg::CommandReply) -> bool {
-    matches!(r.reply, Some(term_proto::msg::command_reply::Reply::Ack(_)))
 }
 
 fn leaves(n: &term_proto::msg::LayoutNode) -> Vec<String> {

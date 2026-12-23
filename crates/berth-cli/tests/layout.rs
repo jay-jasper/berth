@@ -9,7 +9,7 @@ use berthd::client::Client;
 use common::*;
 use term_proto::frame_msg::Frame;
 use term_proto::msg::command_envelope::Command;
-use term_proto::msg::{ClientKind, LayoutNode, SaveLayout, WindowLayout, state_op};
+use term_proto::msg::{ClientKind, LayoutNode, WindowLayout, state_op};
 
 fn ids(n: &LayoutNode, out: &mut Vec<String>) {
     if !n.pane.is_empty() {
@@ -47,10 +47,27 @@ fn a_layout_is_saved_and_opened_elsewhere() {
         }),
         focused: a.clone(),
     };
-    app.command(Command::SaveLayout(SaveLayout {
-        windows: vec![window],
-    }))
-    .unwrap();
+    // 窗口把 b 拉到 a 的标签里，摆成左右两栏（窗口改分屏时就是这样告诉 daemon 的）。
+    let tab = app
+        .snapshot()
+        .workspaces
+        .iter()
+        .flat_map(|w| &w.tabs)
+        .find(
+            |t| matches!(&t.kind, Some(term_proto::msg::tab::Kind::Terminal(l)) if l.focused == a),
+        )
+        .map(|t| t.id.clone())
+        .expect("a's tab");
+    let r = app
+        .command(Command::TabSetLayout(term_proto::msg::TabSetLayout {
+            tab,
+            layout: Some(window),
+        }))
+        .unwrap();
+    assert!(
+        matches!(r.reply, Some(term_proto::msg::command_reply::Reply::Ack(_))),
+        "{r:?}"
+    );
     let saved = ok(berth(
         p,
         &["layout", "save", "two", "--dir", root.to_str().unwrap()],

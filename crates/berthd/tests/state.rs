@@ -179,3 +179,25 @@ fn notify_is_a_patch_but_not_in_snapshot() {
         berthd::state::CatchUp::Snapshot(_) => panic!("expected patches"),
     }
 }
+
+/// 关掉一个终端标签（里面的 pane 都关、能撤销）再一个个撤销：回到同一个标签里，不是各开一个。
+#[test]
+fn undoing_a_closed_tab_brings_its_panes_back_together() {
+    let mut s = State::new("i1".into(), 16);
+    let mut a = rec("a");
+    a.cwd = "/nowhere-a".into();
+    let mut b = rec("b");
+    b.cwd = "/nowhere-a".into();
+    s.upsert(a.clone());
+    let tab = s.snapshot().workspaces[0].tabs[0].id.clone();
+    s.hint_tab("b", &tab);
+    s.upsert(b.clone());
+    assert_eq!(s.snapshot().workspaces[0].tabs.len(), 1);
+    s.close("a", 10);
+    s.close("b", 10);
+    assert!(s.snapshot().workspaces.iter().all(|w| w.tabs.is_empty()));
+    s.upsert(b);
+    s.upsert(a);
+    let tabs: usize = s.snapshot().workspaces.iter().map(|w| w.tabs.len()).sum();
+    assert_eq!(tabs, 1, "both panes back in one tab");
+}

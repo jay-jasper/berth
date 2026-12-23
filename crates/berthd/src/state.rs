@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use term_proto::msg::{
     AttentionItem, FeedRequest, NotifyEvent, PaneState, RemoveAttention, RemoveFeed, RemovePane,
     RemoveRepo, RemoveWorktree, RepoState, Resume, ReviewChanged, Snapshot, StateOp, StatePatch,
-    WindowLayout, WorktreeState, state_op,
+    WorktreeState, state_op,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,12 +184,16 @@ pub struct State {
     /// 已知的仓库（按主 checkout 根）与 worktree（按 id）（S3c）。
     repos: BTreeMap<String, RepoState>,
     worktrees: BTreeMap<String, WorktreeState>,
-    /// 存着的窗口布局（分屏规格 3.5）：只进快照，变了不发补丁（窗口程序只在启动时用一次）。
-    pub(crate) layouts: Vec<WindowLayout>,
     /// 工作区与标签（工作区与标签页规格）。
     pub(crate) workspaces: crate::workspaces::Workspaces,
     /// 新建 pane 时要放进的标签（`NewPane.tab`），放进去就删。
     tab_hints: BTreeMap<String, String>,
+    /// 能撤销地关掉的 pane 原来在哪个标签；那个标签没了、撤销时另开的是哪个（同一个标签里的一起回到一个标签）。
+    closed_from: BTreeMap<String, String>,
+    tab_alias: BTreeMap<String, String>,
+    /// 目录 → 它所在仓库的根（往上找 `.git` 每次都要读几层目录；网络盘上慢，记下来）。
+    /// shortcut: 之后才 `git init` 的目录要等 daemon 重启（或记满 1024 条清掉）才认成仓库。
+    repo_roots: BTreeMap<String, Option<String>>,
     /// 工作区改过、还没存盘。
     ws_dirty: bool,
     ring: VecDeque<StatePatch>,
@@ -206,9 +210,11 @@ impl State {
             feed: BTreeMap::new(),
             repos: BTreeMap::new(),
             worktrees: BTreeMap::new(),
-            layouts: Vec::new(),
             workspaces: Default::default(),
             tab_hints: BTreeMap::new(),
+            closed_from: BTreeMap::new(),
+            tab_alias: BTreeMap::new(),
+            repo_roots: BTreeMap::new(),
             ws_dirty: false,
             ring: VecDeque::new(),
             ring_cap: ring_cap.max(1),
@@ -277,6 +283,11 @@ impl State {
         if !tab.is_empty() {
             self.tab_hints.insert(pane.to_string(), tab.to_string());
         }
+    }
+
+    /// 新 pane 没起来：要放进哪个标签的那条不要了。
+    pub fn drop_hint(&mut self, pane: &str) {
+        self.tab_hints.remove(pane);
     }
 
     /// 这些工作区变了：补丁里的几条，并记下要存盘。
@@ -354,7 +365,19 @@ impl State {
 
     /// 新 pane 归到哪个工作区。
     fn place(&mut self, rec: &PaneRec) -> Vec<String> {
-        let tab = self.tab_hints.remove(&rec.id).unwrap_or_default();
+        let mut tab = self.tab_hints.remove(&rec.id).unwrap_or_default();
+        // 撤销关闭：回到原来的标签；它没了就去同一个标签里先回来的那个开的新标签。
+        let from = self.closed_from.remove(&rec.id).filter(|_| tab.is_empty());
+        if let Some(old) = &from {
+            let target = self
+                .tab_alias
+                .get(old)
+                .cloned()
+                .unwrap_or_else(|| old.clone());
+            if self.workspaces.key_of_tab(&target).is_some() {
+                tab = target;
+            }
+        }
         let key = match self.workspaces.key_of_tab(&tab) {
             Some(k) => k,
             None => {
@@ -362,14 +385,33 @@ impl State {
                     .worktrees
                     .get(&rec.worktree)
                     .map(|w| (w.id.clone(), w.path.clone()));
+                if self.repo_roots.len() > 1024 {
+                    self.repo_roots.clear();
+                }
+                let root = self
+                    .repo_roots
+                    .entry(rec.cwd.clone())
+                    .or_insert_with(|| repo_root(&rec.cwd))
+                    .clone();
                 self.workspaces.key_for(
                     worktree.as_ref().map(|(i, p)| (i.as_str(), p.as_str())),
                     &rec.cwd,
-                    repo_root,
+                    |_| root.clone(),
                 )
             }
         };
-        self.workspaces.add_pane(&rec.id, &key, &tab)
+        let changed = self.workspaces.add_pane(&rec.id, &key, &tab);
+        if let Some(old) = from
+            && let Some(now) = self.workspaces.tab_of(&rec.id)
+            && now != old
+        {
+            // 只留最近的几个（撤销是一会儿的事）。
+            if self.tab_alias.len() > 256 {
+                self.tab_alias.clear();
+            }
+            self.tab_alias.insert(old, now);
+        }
+        changed
     }
 
     /// 与现值相同返回 None（不占 epoch）。
@@ -394,6 +436,9 @@ impl State {
     /// 关掉、但先留到 `until_ms`（S5d）：对客户端来说没有了，记录还在库里。
     pub fn close(&mut self, id: &str, until_ms: u64) -> Option<(PaneRec, Change)> {
         let rec = self.panes.remove(id)?;
+        if let Some(tab) = self.workspaces.tab_of(id) {
+            self.closed_from.insert(id.to_string(), tab);
+        }
         let changed = self.workspaces.remove_pane(id);
         let mut ops = vec![state_op::Op::RemovePane(RemovePane { id: id.to_string() })];
         ops.extend(self.ws_ops(changed));
@@ -403,6 +448,7 @@ impl State {
 
     pub fn remove(&mut self, id: &str) -> Option<Change> {
         self.panes.remove(id)?;
+        self.closed_from.remove(id);
         let changed = self.workspaces.remove_pane(id);
         let mut ops = vec![state_op::Op::RemovePane(RemovePane { id: id.to_string() })];
         ops.extend(self.ws_ops(changed));
@@ -524,7 +570,7 @@ impl State {
             feed: self.feed.values().cloned().collect(),
             repos: self.repos.values().cloned().collect(),
             worktrees: self.worktrees.values().cloned().collect(),
-            layouts: self.layouts.clone(),
+            layouts: Vec::new(),
         }
     }
 

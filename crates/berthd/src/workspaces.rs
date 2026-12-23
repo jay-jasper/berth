@@ -42,10 +42,32 @@ fn terminal(pane: &str) -> Kind {
 
 /// `pane` 是不是在 `dir` 里（或就是它）：按路径分段比，`/rx` 不在 `/r` 里。
 fn within(path: &str, dir: &str) -> bool {
-    let (p, d) = (path.trim_end_matches('/'), dir.trim_end_matches('/'));
+    // Windows：两种分隔符都认，不分大小写。
+    let norm = |s: &str| {
+        let s = s.trim_end_matches(['/', '\\']);
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s.to_string()
+        }
+    };
+    let (p, d) = (norm(path), norm(dir));
     p == d
-        || p.strip_prefix(d)
+        || p.strip_prefix(&d)
             .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+}
+
+/// 一个工作区最多这么多标签；标签名最多这么多字；文件标签的路径最多这么多字节。
+pub const MAX_TABS: usize = 200;
+const MAX_TITLE: usize = 80;
+const MAX_PATH: usize = 4096;
+
+/// 标签名：去掉控制字符，截到 `MAX_TITLE` 个字。
+fn clean_title(t: &str) -> String {
+    t.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TITLE)
+        .collect()
 }
 
 /// 在 `focused` 那一栏右边分出 `pane`（找不到 focused 就分在整棵树右边）。
@@ -328,6 +350,23 @@ impl Workspaces {
         changed
     }
 
+    /// 这个 pane 在哪个终端标签里。
+    pub fn tab_of(&self, pane: &str) -> Option<String> {
+        self.list
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .find_map(|t| match &t.kind {
+                Some(Kind::Terminal(l))
+                    if l.root
+                        .as_ref()
+                        .is_some_and(|r| leaves(r).iter().any(|p| p == pane)) =>
+                {
+                    Some(t.id.clone())
+                }
+                _ => None,
+            })
+    }
+
     /// 标签所在工作区的键：在标签里新建的 pane 归这个工作区（不管它的当前目录在哪）。
     pub fn key_of_tab(&self, tab: &str) -> Option<Key> {
         let (i, _) = self.find_tab(tab)?;
@@ -363,6 +402,19 @@ impl Workspaces {
         if tab.kind.is_none() {
             return Err("tab has no kind".into());
         }
+        // 来自命令行、别的客户端：名字去掉控制字符，路径不能太长、不能带控制字符，标签不能无限多。
+        if let Some(Kind::File(f)) = &tab.kind
+            && (f.path.len() > MAX_PATH || f.path.chars().any(char::is_control))
+        {
+            return Err("bad file path".into());
+        }
+        if self.get(ws).is_some_and(|w| w.tabs.len() >= MAX_TABS) {
+            return Err(format!("at most {MAX_TABS} tabs in a workspace"));
+        }
+        let tab = Tab {
+            title: clean_title(&tab.title),
+            ..tab
+        };
         let id = self.next_id();
         let w = self.get_mut(ws).expect("checked");
         let at = w
@@ -432,7 +484,7 @@ impl Workspaces {
         let (i, j) = self
             .find_tab(tab)
             .ok_or_else(|| format!("no tab {tab:?}"))?;
-        self.list[i].tabs[j].title = title.chars().filter(|c| !c.is_control()).take(80).collect();
+        self.list[i].tabs[j].title = clean_title(title);
         Ok(self.list[i].id.clone())
     }
 
@@ -831,5 +883,51 @@ mod tests {
         let tab = w.get("wt:w1").unwrap().active.clone();
         assert_eq!(w.key_of_tab(&tab), Some(wt("w1")));
         assert_eq!(w.key_of_tab("nope"), None);
+    }
+
+    #[test]
+    fn new_tabs_are_cleaned_and_capped() {
+        use term_proto::msg::FileTab;
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        let file = |title: &str, path: &str| Tab {
+            title: title.into(),
+            kind: Some(Kind::File(FileTab {
+                path: path.into(),
+                line: 0,
+            })),
+            ..Default::default()
+        };
+        let id = w.new_tab("wt:w1", file("a\u{1b}[31mb", "/x"), "").unwrap();
+        let t = w
+            .get("wt:w1")
+            .unwrap()
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .clone();
+        assert_eq!(t.title, "a[31mb", "control characters dropped");
+        assert!(
+            w.new_tab("wt:w1", file("", &"x".repeat(5000)), "").is_err(),
+            "path too long"
+        );
+        while w.get("wt:w1").unwrap().tabs.len() < MAX_TABS {
+            w.new_tab("wt:w1", file("", "/x"), "").unwrap();
+        }
+        assert!(
+            w.new_tab("wt:w1", file("", "/x"), "").is_err(),
+            "too many tabs"
+        );
+    }
+
+    #[test]
+    fn windows_paths_match_any_separator_and_case() {
+        assert!(within("C:\\r\\src", "C:\\r\\"));
+        assert!(within("/r/src", "/r/"));
+        assert!(!within("/rx", "/r"));
+        if cfg!(windows) {
+            assert!(within("c:\\R\\src", "C:\\r"));
+        }
     }
 }

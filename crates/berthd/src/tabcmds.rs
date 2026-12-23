@@ -119,6 +119,10 @@ impl Daemon {
                         .map_err(|e| (Reason::NotFound, e)),
                 },
             },
+            // 分屏只有窗口会改（它显示着那个标签）；命令行、pane 里的 agent 不能拿它把别的工作区的栏挤来挤去。
+            Command::TabSetLayout(_) if self.conn_kinds.get(&conn) != Some(&ClientKind::App) => {
+                Err((Reason::Invalid, tr!("只有窗口能改标签的分屏").into()))
+            }
             Command::TabSetLayout(t) => {
                 let Some(ws) = self.ws_of_tab(&t.tab) else {
                     fail(self, Reason::NotFound, format!("no tab {:?}", t.tab));
