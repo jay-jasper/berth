@@ -223,7 +223,86 @@ pub fn header(model: &AppModel, window: WindowId) -> Option<PaneHeader> {
             .map(|s| state_text(s).to_string())
             .unwrap_or_default(),
         branch,
+        tabs: Vec::new(),
+        active_tab: String::new(),
     })
+}
+
+/// 一个工作区的标签栏。标题：起了名字的用名字；终端 = 当前一栏 pane 的名字；改动 = 「改动 · pane 名」；
+/// 文件 = 文件名，工作区外的加「外部 ·」。
+pub fn tab_chips(model: &AppModel, ws: &str) -> Vec<berth_shell::nsh::TabChip> {
+    use berth_shell::nsh::{TabChip, TabIcon};
+    use term_proto::msg::tab::Kind;
+    let Some(w) = model.workspace(ws) else {
+        return Vec::new();
+    };
+    let pane = |id: &str| model.panes().iter().find(|p| p.id == id);
+    w.tabs
+        .iter()
+        .map(|t| {
+            let (auto, icon, status) = match &t.kind {
+                Some(Kind::Terminal(l)) => match pane(&l.focused) {
+                    Some(p) => {
+                        let (ring, _) = p.status.as_ref().map_or((Ring::Plain, ""), ring);
+                        let status = p
+                            .status
+                            .as_ref()
+                            .map(|s| state_text(s).to_string())
+                            .unwrap_or_default();
+                        (
+                            label(p),
+                            TabIcon::Terminal {
+                                agent: agent_of(p),
+                                ring,
+                            },
+                            status,
+                        )
+                    }
+                    None => (
+                        String::new(),
+                        TabIcon::Terminal {
+                            agent: String::new(),
+                            ring: Ring::Plain,
+                        },
+                        String::new(),
+                    ),
+                },
+                Some(Kind::Review(r)) => {
+                    let name = pane(&r.pane).map(label).unwrap_or_else(|| r.pane.clone());
+                    (
+                        format!("{} · {name}", tr!("改动")),
+                        TabIcon::Review,
+                        String::new(),
+                    )
+                }
+                Some(Kind::File(f)) => {
+                    let name = std::path::Path::new(&f.path)
+                        .file_name()
+                        .map(|n| clean(&n.to_string_lossy()))
+                        .unwrap_or_default();
+                    let inside = std::path::Path::new(&f.path).starts_with(&w.path);
+                    let title = if inside {
+                        name
+                    } else {
+                        format!("{} · {name}", tr!("外部"))
+                    };
+                    (title, TabIcon::File, String::new())
+                }
+                None => (String::new(), TabIcon::File, String::new()),
+            };
+            let title = if t.title.is_empty() {
+                auto
+            } else {
+                clean(&t.title)
+            };
+            TabChip {
+                id: t.id.clone(),
+                title,
+                icon,
+                status,
+            }
+        })
+        .collect()
 }
 
 /// 哪种 agent：能接回会话的那个（`claude`、`codex`），否则 hook 报的程序名里认得出的；都没有是 shell（空）。
@@ -1003,5 +1082,78 @@ mod tests {
             "已断开，正在重连…"
         );
         assert_eq!(footer(ConnState::Connecting, 0, None), "正在连接…");
+    }
+
+    #[test]
+    fn tab_chips_follow_kind() {
+        use term_proto::msg::{
+            FileTab, LayoutNode, ReviewTab, Tab, WindowLayout, Workspace, tab::Kind,
+        };
+        let mut m = AppModel::new();
+        m.handle(Event::Connected(Snapshot {
+            instance: "i".into(),
+            panes: vec![pane("p1", "/bin/zsh", true, None, 1)],
+            workspaces: vec![Workspace {
+                id: "dir:1".into(),
+                path: "/w".into(),
+                active: "t2".into(),
+                tabs: vec![
+                    Tab {
+                        id: "t1".into(),
+                        kind: Some(Kind::Terminal(WindowLayout {
+                            root: Some(LayoutNode {
+                                pane: "p1".into(),
+                                ..Default::default()
+                            }),
+                            focused: "p1".into(),
+                        })),
+                        ..Default::default()
+                    },
+                    Tab {
+                        id: "t2".into(),
+                        kind: Some(Kind::Review(ReviewTab { pane: "p1".into() })),
+                        ..Default::default()
+                    },
+                    Tab {
+                        id: "t3".into(),
+                        kind: Some(Kind::File(FileTab {
+                            path: "/w/src/a.rs".into(),
+                            line: 0,
+                        })),
+                        ..Default::default()
+                    },
+                    Tab {
+                        id: "t4".into(),
+                        kind: Some(Kind::File(FileTab {
+                            path: "/etc/hosts".into(),
+                            line: 0,
+                        })),
+                        ..Default::default()
+                    },
+                    Tab {
+                        id: "t5".into(),
+                        title: "dev".into(),
+                        kind: Some(Kind::Review(ReviewTab { pane: "p1".into() })),
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        let chips = tab_chips(&m, "dir:1");
+        let titles: Vec<&str> = chips.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles[0], label(&m.panes()[0]));
+        assert_eq!(
+            titles[1],
+            format!("{} · {}", tr!("改动"), label(&m.panes()[0]))
+        );
+        assert_eq!(titles[2], "a.rs");
+        assert_eq!(titles[3], format!("{} · hosts", tr!("外部")));
+        assert_eq!(titles[4], "dev");
+        assert!(matches!(
+            chips[0].icon,
+            berth_shell::nsh::TabIcon::Terminal { .. }
+        ));
+        assert_eq!(chips[2].icon, berth_shell::nsh::TabIcon::File);
     }
 }

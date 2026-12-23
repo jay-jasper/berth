@@ -1053,3 +1053,7 @@
 "没有这个文件：{p}" = "No such file: {p}"
 "没有这个标签：{tab}" = "No such tab: {tab}"
 "终端标签用 NewPane 开" = "Terminal tabs are opened with NewPane"
+"关闭标签" = "Close tab"
+"外部" = "External"
+"改动" = "Changes"
+"新标签" = "New tab"

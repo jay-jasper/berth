@@ -742,7 +742,55 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
     }
 }
 
-/// 内容区顶栏：agent、名字、状态、分支；右边分屏、看改动、写长消息。
+/// 标签栏（工作区与标签页规格 5.5）：每个标签一个，当前的高亮；右边新开。中键关掉，悬停出关闭按钮。
+fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
+    use super::TabIcon;
+    let mut strip = view().flex_row().items_center().gap(px(2.0)).min_w(px(0.0));
+    for t in tabs {
+        let current = t.id == active;
+        let (select, close) = (t.id.clone(), t.id.clone());
+        let lead = match &t.icon {
+            TabIcon::Terminal { agent, ring } => agent_badge(agent, *ring),
+            TabIcon::Review => icon(Icon::Diff, 12.0, "fg.secondary"),
+            TabIcon::File => icon(Icon::Open, 12.0, "fg.secondary"),
+        };
+        let mut chip_view = view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(px(6.0))
+            .on_press(move |_: &()| {
+                sidebar_action(handle, SidebarAction::TabSelect(select.clone()))
+            })
+            .child(lead)
+            .child(
+                text(truncate_for_width(&t.title, 24)).text_color(tok(if current {
+                    "fg.primary"
+                } else {
+                    "fg.secondary"
+                })),
+            );
+        if current {
+            chip_view = chip_view.bg(tok("bg.raised"));
+        }
+        if !t.status.is_empty() {
+            chip_view = chip_view.child(small(t.status.clone(), "fg.tertiary"));
+        }
+        chip_view = chip_view.child(icon_button(Icon::X, tr!("关闭标签"), move || {
+            sidebar_action(handle, SidebarAction::TabClose(close.clone()))
+        }));
+        strip = strip.child(chip_view);
+    }
+    strip
+        .child(icon_button(Icon::Plus, tr!("新标签"), move || {
+            sidebar_action(handle, SidebarAction::TabNew)
+        }))
+        .into_element()
+}
+
+/// 内容区顶栏：标签（或 pane 的名字与状态）、分支；右边分屏、看改动、写长消息。
 pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyElement {
     let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
     let hidden = title_bar != berth_theme::form::TitleBar::System;
@@ -768,12 +816,17 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
         .gap(px(8.0))
         .px(px(10.0))
         .border_b(px(1.0))
-        .border_color(tok("stroke.subtle"))
-        .child(agent_badge(&h.agent, h.ring))
-        .child(text(truncate_for_width(&h.label, 40)).font_weight(FontWeight::SEMIBOLD));
-    if !h.status.is_empty() {
-        let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
-        bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
+        .border_color(tok("stroke.subtle"));
+    if h.tabs.is_empty() {
+        bar = bar
+            .child(agent_badge(&h.agent, h.ring))
+            .child(text(truncate_for_width(&h.label, 40)).font_weight(FontWeight::SEMIBOLD));
+        if !h.status.is_empty() {
+            let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
+            bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
+        }
+    } else {
+        bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab));
     }
     if !h.branch.is_empty() {
         bar = bar

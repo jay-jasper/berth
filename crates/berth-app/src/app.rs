@@ -131,6 +131,21 @@ const REMOTE: ShortcutId = ShortcutId(44);
 const RENAME: ShortcutId = ShortcutId(45);
 /// 设置窗口（Cmd+, / Ctrl+Shift+,）。
 const SETTINGS: ShortcutId = ShortcutId(60);
+/// 标签（工作区与标签页规格 5.5）：关掉当前标签、下一个、上一个、第 1…9 个。新建标签用 `NEW_PANE`。
+const CLOSE_TAB: ShortcutId = ShortcutId(61);
+const NEXT_TAB: ShortcutId = ShortcutId(62);
+const PREV_TAB: ShortcutId = ShortcutId(63);
+const TAB_N: [ShortcutId; 9] = [
+    ShortcutId(64),
+    ShortcutId(65),
+    ShortcutId(66),
+    ShortcutId(67),
+    ShortcutId(68),
+    ShortcutId(69),
+    ShortcutId(70),
+    ShortcutId(71),
+    ShortcutId(72),
+];
 
 /// 在新的 Berth 进程里连 `name` 这台远端（一个进程只连一个 daemon，S6e 计划 2）。
 fn open_remote(name: &str) {
@@ -277,6 +292,8 @@ pub struct App {
     tabs: RefCell<crate::tabs::WindowTabs>,
     /// 每个窗口：最后一次与 daemon 对上的标签分屏、自己改了正要交（或刚交）的。
     tab_kept: RefCell<HashMap<WindowId, TabKept>>,
+    /// 要新开标签的窗口：它新建的 pane 出现后切到那个 pane 的标签（分了屏也是）。
+    new_tab: RefCell<std::collections::HashSet<WindowId>>,
     /// 等着按 daemon 的分屏重摆的窗口（`show_tab` 排在下一轮）。
     relayout: RefCell<std::collections::HashSet<WindowId>>,
     /// 上次交给 daemon 的窗口列表。
@@ -992,7 +1009,14 @@ impl App {
             let wtui = self.wtui.borrow();
             let ui = wtui.get(&win);
             let mut entries = sidebar::entries(&model, active);
-            berth_shell::nsh::set_header(handle(win), sidebar::header(&model, active));
+            let header = sidebar::header(&model, active).map(|mut h| {
+                if let Some((ws, tab)) = self.tabs.borrow().current(win) {
+                    h.tabs = sidebar::tab_chips(&model, ws);
+                    h.active_tab = tab.to_string();
+                }
+                h
+            });
+            berth_shell::nsh::set_header(handle(win), header);
             sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
             set_sidebar(
                 handle(win),
@@ -1767,6 +1791,15 @@ impl App {
         };
         match action {
             SidebarAction::Select(pane) => self.select_pane(win, pane),
+            SidebarAction::TabSelect(tab) => {
+                let ws = self.tabs.borrow().current(win).map(|(w, _)| w.to_string());
+                if let Some(ws) = ws {
+                    self.show_tab(win, &ws, &tab);
+                    self.focus_canvas(self.active(win));
+                }
+            }
+            SidebarAction::TabClose(tab) => self.close_tab(win, &tab),
+            SidebarAction::TabNew => self.new_tab(w),
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
@@ -2581,6 +2614,68 @@ impl App {
         self.update_sidebar();
     }
 
+    /// 新开一个终端标签：问要跑什么，pane 出现后切到它的标签。
+    fn new_tab(self: &Rc<App>, w: WindowId) {
+        self.new_tab.borrow_mut().insert(self.window(w));
+        self.ask_new_pane(w);
+    }
+
+    /// 关掉标签：是窗口当前的就先切到右边（没有就左边）的；终端标签里的 pane 一起关（能撤销）。
+    fn close_tab(self: &Rc<App>, win: WindowId, tab: &str) {
+        let found = self.model.borrow().workspaces().iter().find_map(|w| {
+            w.tabs
+                .iter()
+                .any(|t| t.id == tab)
+                .then(|| (w.id.clone(), crate::tabs::after_close(w, tab)))
+        });
+        let Some((ws, next)) = found else { return };
+        let current = self.tabs.borrow().current(win).map(|(_, t)| t == tab);
+        if current == Some(true)
+            && let Some(next) = next
+        {
+            self.show_tab(win, &ws, &next);
+        }
+        self.apply(Event::Daemon(
+            term_proto::msg::command_envelope::Command::TabClose(term_proto::msg::TabClose {
+                tab: tab.to_string(),
+                from_pane: String::new(),
+            }),
+        ));
+    }
+
+    /// 当前工作区的第 `i` 个标签（从 0 数）；没有那么多就不动。
+    fn nth_tab(self: &Rc<App>, win: WindowId, i: usize) {
+        let target = {
+            let tabs = self.tabs.borrow();
+            let model = self.model.borrow();
+            tabs.current(win).and_then(|(ws, _)| {
+                let t = model.workspace(ws)?.tabs.get(i)?;
+                Some((ws.to_string(), t.id.clone()))
+            })
+        };
+        if let Some((ws, tab)) = target {
+            self.show_tab(win, &ws, &tab);
+        }
+    }
+
+    /// 下一个 / 上一个标签（转圈）。
+    fn step_tab(self: &Rc<App>, win: WindowId, by: isize) {
+        let target = {
+            let tabs = self.tabs.borrow();
+            let model = self.model.borrow();
+            tabs.current(win).and_then(|(ws, cur)| {
+                let list = &model.workspace(ws)?.tabs;
+                let i = list.iter().position(|t| t.id == cur)? as isize;
+                let n = list.len() as isize;
+                let t = &list[(i + by).rem_euclid(n) as usize];
+                Some((ws.to_string(), t.id.clone()))
+            })
+        };
+        if let Some((ws, tab)) = target {
+            self.show_tab(win, &ws, &tab);
+        }
+    }
+
     /// 侧栏点了一个 pane：它在别的标签里就先切过去，再把焦点放到显示它的那一栏。
     fn select_pane(self: &Rc<App>, win: WindowId, pane: String) {
         let target = self
@@ -2661,7 +2756,11 @@ impl App {
                     let w = model.workspace(ws)?;
                     w.tabs.first().map(|_| (ws.clone(), w.active.clone()))
                 }),
-                (Some(c), Some(_)) if single && of_active.as_ref().is_some_and(|o| o != c) => {
+                (Some(c), Some(_))
+                    if (single || self.new_tab.borrow().contains(&w))
+                        && of_active.as_ref().is_some_and(|o| o != c) =>
+                {
+                    self.new_tab.borrow_mut().remove(&w);
                     of_active.clone()
                 }
                 _ => None,
@@ -3261,7 +3360,7 @@ fn dim(grid: &mut RenderGrid) {
 fn new_pane_hint(app: &App) -> String {
     // `[keys]` 改了新建的键：照写的说。
     let keys = app.settings.borrow().config().keys;
-    if let Some((_, key)) = keys.iter().find(|(a, _)| a == "new_pane") {
+    if let Some((_, key)) = keys.iter().find(|(a, _)| a == "new_tab" || a == "new_pane") {
         return tr!("没有 pane。按 {key} 新建", key = key);
     }
     match ShortcutStyle::current() {
@@ -3665,8 +3764,20 @@ fn fail(what: &str, e: &dyn std::fmt::Display) {
 }
 
 /// `[keys]` 能改的动作 → 快捷键编号（名字与 `config::KEY_ACTIONS` 一一对应）。
-const NAMED: [(&str, ShortcutId); 19] = [
-    ("new_pane", NEW_PANE),
+const NAMED: [(&str, ShortcutId); 31] = [
+    ("new_tab", NEW_PANE),
+    ("close_tab", CLOSE_TAB),
+    ("next_tab", NEXT_TAB),
+    ("prev_tab", PREV_TAB),
+    ("tab_1", TAB_N[0]),
+    ("tab_2", TAB_N[1]),
+    ("tab_3", TAB_N[2]),
+    ("tab_4", TAB_N[3]),
+    ("tab_5", TAB_N[4]),
+    ("tab_6", TAB_N[5]),
+    ("tab_7", TAB_N[6]),
+    ("tab_8", TAB_N[7]),
+    ("tab_9", TAB_N[8]),
     ("close_pane", CLOSE_PANE),
     ("new_window", NEW_WINDOW),
     ("copy", COPY),
@@ -3770,7 +3881,13 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     let mut over: HashMap<ShortcutId, Chord> = HashMap::new();
     let mut skipped = Vec::new();
     for (action, text) in keys {
-        let Some(id) = NAMED.iter().find(|(n, _)| n == action).map(|(_, id)| *id) else {
+        // 以前叫 new_pane，现在是 new_tab。
+        let action = if action == "new_pane" {
+            "new_tab"
+        } else {
+            action.as_str()
+        };
+        let Some(id) = NAMED.iter().find(|(n, _)| *n == action).map(|(_, id)| *id) else {
             continue;
         };
         match parse_chord(text) {
@@ -3782,7 +3899,7 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
     }
     for (c, shift, id) in [
         ('t', false, NEW_PANE),
-        ('w', true, CLOSE_PANE),
+        ('w', false, CLOSE_TAB),
         ('n', false, NEW_WINDOW),
         ('v', false, PASTE),
         ('c', false, COPY),
@@ -3818,6 +3935,46 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
         ShortcutStyle::MacCmd => (chord('c', true), chord('t', true)),
         ShortcutStyle::CtrlShift => (chord('o', true), chord('z', true)),
     };
+    // 关 pane：macOS Cmd+Shift+W；别的平台 Ctrl+Shift+W 是关标签，关 pane 加 Alt。
+    // 切标签：macOS Cmd+Shift+] / [、Cmd+1…9；别的平台 Ctrl+Shift+PageDown / PageUp、Alt+1…9。
+    let (close_pane, next, prev) = match ShortcutStyle::current() {
+        ShortcutStyle::MacCmd => (chord('w', true), chord(']', true), chord('[', true)),
+        ShortcutStyle::CtrlShift => {
+            let m = chord('w', true).mods;
+            (
+                Chord {
+                    code: KeyCode::Char('w'),
+                    mods: Mods { alt: true, ..m },
+                },
+                Chord {
+                    code: KeyCode::PageDown,
+                    mods: m,
+                },
+                Chord {
+                    code: KeyCode::PageUp,
+                    mods: m,
+                },
+            )
+        }
+    };
+    let digit = |d: char| match ShortcutStyle::current() {
+        ShortcutStyle::MacCmd => chord(d, false),
+        ShortcutStyle::CtrlShift => Chord {
+            code: KeyCode::Char(d),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        },
+    };
+    for (c, id) in [(close_pane, CLOSE_PANE), (next, NEXT_TAB), (prev, PREV_TAB)]
+        .into_iter()
+        .chain(('1'..='9').zip(TAB_N).map(|(d, id)| (digit(d), id)))
+    {
+        if let Err(e) = insert(&mut table, &over, &mut skipped, c, id) {
+            problems.push(format!("{c:?}: {e}"));
+        }
+    }
     // Ctrl+Shift+D 已经是向右分：别的平台向下分用 S。
     let split_down = match ShortcutStyle::current() {
         ShortcutStyle::MacCmd => chord('d', true),
@@ -3940,6 +4097,7 @@ pub fn setup(shell: &NshShellHost) {
         tabs: RefCell::new(Default::default()),
         tab_kept: RefCell::new(HashMap::new()),
         relayout: RefCell::new(Default::default()),
+        new_tab: RefCell::new(Default::default()),
         windows_kept: RefCell::new(Vec::new()),
         layout_moves: Cell::new(0),
         canvases: RefCell::new(HashMap::new()),
@@ -3990,7 +4148,18 @@ pub fn setup(shell: &NshShellHost) {
             let w = u64::from(s.0);
             a.touch(w);
             if id == NEW_PANE {
-                a.ask_new_pane(w);
+                a.new_tab(w);
+            } else if id == CLOSE_TAB {
+                let win = a.window(w);
+                let tab = a.tabs.borrow().current(win).map(|(_, t)| t.to_string());
+                match tab {
+                    Some(tab) => a.close_tab(win, &tab),
+                    None => a.close_selected(w),
+                }
+            } else if id == NEXT_TAB || id == PREV_TAB {
+                a.step_tab(a.window(w), if id == NEXT_TAB { 1 } else { -1 });
+            } else if let Some(i) = TAB_N.iter().position(|t| *t == id) {
+                a.nth_tab(a.window(w), i);
             } else if id == CLOSE_PANE {
                 a.close_selected(w);
             } else if id == NEW_WINDOW {
@@ -4252,7 +4421,11 @@ mod tests {
             release: false,
         };
         let new = super::parse_chord("mod+shift+u").unwrap();
+        // new_tab 与旧名字 new_pane 都认。
+        let (t2, p2) = super::shortcuts(&[("new_tab".into(), "mod+shift+u".into())]);
+        assert!(p2.is_empty(), "{p2:?}");
         let (table, problems) = super::shortcuts(&[("new_pane".into(), "mod+shift+u".into())]);
+        assert_eq!(t2.lookup(&press(new)), table.lookup(&press(new)));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(table.lookup(&press(new)), Some(super::NEW_PANE));
         // 原来的 mod+t 让出来了。

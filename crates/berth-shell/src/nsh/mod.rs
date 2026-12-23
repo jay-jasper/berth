@@ -376,6 +376,26 @@ pub struct PaneHeader {
     /// 状态的字（「等批准」等）；空 = 不显示。
     pub status: String,
     pub branch: String,
+    /// 窗口当前工作区的标签（空 = 还没有工作区，只显示 pane 的名字）与当前的那个。
+    pub tabs: Vec<TabChip>,
+    pub active_tab: String,
+}
+
+/// 标签栏上的一个标签。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabChip {
+    pub id: String,
+    pub title: String,
+    pub icon: TabIcon,
+    /// agent 的状态字；空 = 不显示。
+    pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TabIcon {
+    Terminal { agent: String, ring: Ring },
+    Review,
+    File,
 }
 
 static HEADERS: Mutex<BTreeMap<u32, PaneHeader>> = Mutex::new(BTreeMap::new());
@@ -440,6 +460,10 @@ pub enum SidebarAction {
     Beside(String),
     /// 点了 pane 行的「休」：让它休眠。
     Rest(String),
+    /// 标签栏：切到、关掉一个标签，新开一个终端标签。
+    TabSelect(String),
+    TabClose(String),
+    TabNew,
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
     /// Design Mode：在这个 pane 的浏览器标签页里拾取一个元素，交给它的 agent。
