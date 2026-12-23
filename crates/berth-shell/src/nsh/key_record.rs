@@ -46,8 +46,14 @@ pub fn record(key: &str, m: &Modifiers) -> Recorded {
         return Recorded::Ignore;
     }
     let mut parts = Vec::new();
+    // Windows / Linux 的徽标键写成 super（`[keys]` 里的 cmd 在那边当 Ctrl+Shift 用）。
+    let logo = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "super"
+    };
     for (on, word) in [
-        (m.cmd, "cmd"),
+        (m.cmd, logo),
         (m.ctrl, "ctrl"),
         (m.alt, "alt"),
         (m.shift, "shift"),
@@ -76,13 +82,16 @@ mod tests {
 
     #[test]
     fn keys_become_chords() {
-        assert_eq!(
-            record("t", &mods(true, false, false, false)),
-            Recorded::Chord("cmd+t".into())
-        );
+        let cmd = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "super"
+        };
+        let c = |rest: &str| Recorded::Chord(rest.replace("cmd", cmd));
+        assert_eq!(record("t", &mods(true, false, false, false)), c("cmd+t"));
         assert_eq!(
             record("T", &mods(true, false, false, true)),
-            Recorded::Chord("cmd+shift+t".into())
+            c("cmd+shift+t")
         );
         assert_eq!(
             record("PageDown", &mods(false, true, false, true)),
@@ -90,16 +99,13 @@ mod tests {
         );
         assert_eq!(
             record("ArrowUp", &mods(true, false, true, false)),
-            Recorded::Chord("cmd+alt+up".into())
+            c("cmd+alt+up")
         );
         assert_eq!(
             record("F5", &mods(false, false, false, false)),
             Recorded::Chord("f5".into())
         );
-        assert_eq!(
-            record("+", &mods(true, false, false, false)),
-            Recorded::Chord("cmd+plus".into())
-        );
+        assert_eq!(record("+", &mods(true, false, false, false)), c("cmd+plus"));
     }
 
     #[test]

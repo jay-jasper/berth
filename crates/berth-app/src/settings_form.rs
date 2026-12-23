@@ -226,6 +226,20 @@ pub fn edits(c: &Config, s: &Submit) -> Result<Vec<(&'static str, &'static str, 
         .collect())
 }
 
+/// 开关、选项、下拉一改就存（`CHANGE`）：只看它们，输入框按打开时的值算（正打着的字不写、不合规的也不拦着开关）。
+pub fn switch_edits(
+    c: &Config,
+    s: &Submit,
+) -> Result<Vec<(&'static str, &'static str, Setting)>, String> {
+    let mut only = s.clone();
+    for item in form(c, None, None).items {
+        if let Item::Input { key, initial, .. } = item {
+            only.values.insert(key, initial);
+        }
+    }
+    edits(c, &only)
+}
+
 /// 表单交上来的值 → 每一项。看不懂的数字：说出来，不写。
 fn all(s: &Submit) -> Result<Vec<(&'static str, &'static str, Setting)>, String> {
     let int = |key: &str, what: &str| -> Result<i64, String> {
@@ -335,5 +349,29 @@ mod tests {
         assert_eq!(f.status.map(|s| s.1), Some(false));
         let f = form(&c, Some("bad".into()), None);
         assert_eq!(f.status.map(|s| s.1), Some(true));
+    }
+
+    #[test]
+    fn typing_in_a_text_field_does_not_save_but_a_switch_does() {
+        let c = berth_client::config::Config::default();
+        let mut sub = form(&c, None, None).defaults();
+        // 字号正打到一半（「1」，不合规）：改了就存不碰它，也不因为它存不了开关。
+        sub.insert("font_size".into(), "1".into());
+        let s = Submit {
+            action: CHANGE.into(),
+            values: sub.clone(),
+        };
+        assert_eq!(switch_edits(&c, &s), Ok(vec![]));
+        sub.insert(
+            "update_check".into(),
+            if c.update_check { "0" } else { "1" }.into(),
+        );
+        let s = Submit {
+            action: CHANGE.into(),
+            values: sub,
+        };
+        let e = switch_edits(&c, &s).unwrap();
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert_eq!(e[0].1, "check");
     }
 }

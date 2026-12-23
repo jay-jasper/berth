@@ -447,8 +447,9 @@ impl State {
     }
 
     pub fn remove(&mut self, id: &str) -> Option<Change> {
-        self.panes.remove(id)?;
+        // 能撤销地关掉的到期了：先忘掉它原来在哪个标签（它这时已不在 panes 里）。
         self.closed_from.remove(id);
+        self.panes.remove(id)?;
         let changed = self.workspaces.remove_pane(id);
         let mut ops = vec![state_op::Op::RemovePane(RemovePane { id: id.to_string() })];
         ops.extend(self.ws_ops(changed));

@@ -1595,8 +1595,17 @@ impl App {
             Verdict::Reveal(path) if clicked && !alt => {
                 std::thread::spawn(move || {
                     let file = std::path::Path::new(&path).is_file();
+                    // 规范化也在这里做（一样可能卡在网络盘上）。
+                    let path = match file {
+                        true => std::fs::canonicalize(&path)
+                            .map(|p| p.display().to_string())
+                            .unwrap_or(path),
+                        false => path,
+                    };
                     post_ui(Box::new(move || {
                         with_app(|a| match file {
+                            // 查的时候那一栏关了：什么也不做。
+                            _ if !a.canvases.borrow().contains_key(&w) => {}
                             true => a.open_file(w, path, 0),
                             false => a.ask(
                                 w,
@@ -1865,6 +1874,8 @@ impl App {
 
     /// 设置换到另一页（当前页没保存的改动不带过去）。
     fn open_pref_page(self: &Rc<App>, w: WindowId, page: &str) {
+        // 离开快捷键页时录制框可能还拿着焦点：菜单的快捷键先换回来。
+        berth_shell::nsh::menus::set_menus(self.menus.borrow().0.clone());
         // 直接换成新的一页（不先答掉：设置窗口没有表单时会关掉）。离开外观页时撤回没保存的预览。
         if matches!(self.asks.borrow().get(&w), Some(Ask::Appearance(_))) {
             self.settings.borrow_mut().restore();
@@ -1941,11 +1952,12 @@ impl App {
                     Some(Ask::Settings(c, _)) => (**c).clone(),
                     _ => return,
                 };
-                let written =
-                    crate::settings_form::edits(&opened, submit).and_then(|e| match e.is_empty() {
+                let written = crate::settings_form::switch_edits(&opened, submit).and_then(|e| {
+                    match e.is_empty() {
                         true => Ok(false),
                         false => berth_client::config::write_settings(&path, &e).map(|()| true),
-                    });
+                    }
+                });
                 match written {
                     Ok(false) => {}
                     Ok(true) => {
@@ -2441,6 +2453,10 @@ impl App {
         let Some((tab, path, line, mtime, seq)) = shown else {
             return;
         };
+        // 还在第一次读（修改时间还没回来）：不重读。
+        if mtime.is_none() {
+            return;
+        }
         // 读修改时间放到后台（网络盘可能卡住）；改过了、还是同一次显示的才重读。
         std::thread::spawn(move || {
             let now = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
