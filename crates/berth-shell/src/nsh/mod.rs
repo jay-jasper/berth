@@ -2165,9 +2165,17 @@ type List = nsh_core::element::Scroll;
 /// `path`：从根往下第几个孩子，拖完分隔条时说明是哪一层。
 fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>) -> AnyElement {
     match node {
-        LayoutTree::Leaf(slot) => native(SURFACE_COMPONENT)
-            .prop("slot", serde_json::json!(slot.0))
+        // 画布四周留白（外观的 terminal_padding），颜色同终端背景；浮起时它让画布离卡片的圆角足够远。
+        LayoutTree::Leaf(slot) => view()
             .flex_1()
+            .flex_col()
+            .p(|| px(appearance::look().form.terminal_padding))
+            .bg(|| AdaptiveColor::from(appearance::term_bg()))
+            .child(
+                native(SURFACE_COMPONENT)
+                    .prop("slot", serde_json::json!(slot.0))
+                    .flex_1(),
+            )
             .into_element(),
         LayoutTree::Split {
             axis,

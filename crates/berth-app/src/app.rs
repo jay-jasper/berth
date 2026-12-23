@@ -2232,7 +2232,7 @@ impl App {
     fn apply_layout(&self, win: WindowId) {
         let tree = self.splits.borrow().layout(win);
         if let Some(tree) = tree {
-            let sidebar_pt = Some(220.0);
+            let sidebar_pt = Some(self.settings.borrow().appearance.form.sidebar_width);
             self.shell
                 .apply_layout(handle(win), &Layout { sidebar_pt, tree });
         }
@@ -2997,6 +2997,10 @@ fn draw_app(
         if let Err(e) = renderer.set_font(&settings.families, settings.size(zoom)) {
             log::warn!("font: {e}");
         }
+        let form = &settings.appearance.form;
+        if let Err(e) = renderer.set_chrome(form.line_height, form.inactive_dim) {
+            log::warn!("line height: {e}");
+        }
     }
     let grid_size = renderer.grid_size(size);
     if let Some(c) = app.canvases.borrow_mut().get_mut(&w) {
@@ -3079,7 +3083,7 @@ fn draw_app(
             let palette = colors.palette.iter().map(|p| (p.index, p.rgb));
             (
                 Decor {
-                    cursor: m.cursor_style().0,
+                    cursor: cursor_shape(m.cursor_style(), &app.settings.borrow().appearance.form),
                     reverse_video: m.reverse_video(),
                     selection: app.model.borrow().selected_cells(w),
                     link: app.model.borrow().link_cells(w),
@@ -3269,6 +3273,23 @@ fn chord(c: char, shift: bool) -> Chord {
     Chord {
         code: KeyCode::Char(c),
         mods,
+    }
+}
+
+/// 光标的形状：程序设过（DECSCUSR）的照程序；还是默认的常亮方块时照外观设置。
+fn cursor_shape(
+    (shape, blink): (term_core::engine::CursorShape, bool),
+    form: &berth_theme::Form,
+) -> term_core::engine::CursorShape {
+    use berth_theme::form::CursorStyle;
+    use term_core::engine::CursorShape;
+    if shape != CursorShape::Block || blink {
+        return shape;
+    }
+    match form.cursor_style {
+        CursorStyle::Block => CursorShape::Block,
+        CursorStyle::Bar => CursorShape::Bar,
+        CursorStyle::Underline => CursorShape::Underline,
     }
 }
 

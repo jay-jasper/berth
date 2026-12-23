@@ -15,6 +15,8 @@ pub struct Appearance {
     pub form: berth_theme::Form,
     pub backdrop: berth_theme::Backdrop,
     pub dark: bool,
+    /// 终端的背景色（0xRRGGBB，含 `[colors]` 改过的）：画布四周留白用它，看起来是一块。
+    pub term_bg: u32,
 }
 
 impl Appearance {
@@ -31,6 +33,7 @@ impl Appearance {
             form: r.form.clone(),
             backdrop: r.theme.backdrop.clone(),
             dark: r.tokens.appearance == berth_theme::Appearance::Dark,
+            term_bg: r.tokens.term.background.u32(),
         }
     }
 }
@@ -92,6 +95,11 @@ fn packed(name: &str) -> u32 {
 /// 一个令牌的颜色。
 pub(super) fn tok(name: &str) -> Rgba {
     rgba(packed(name))
+}
+
+/// 终端背景色。
+pub(super) fn term_bg() -> Rgba {
+    nsh_core::color::rgb(look().term_bg)
 }
 
 /// 一个令牌的颜色写成类名里用的 `#rrggbb`。

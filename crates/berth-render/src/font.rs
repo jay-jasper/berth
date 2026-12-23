@@ -127,3 +127,36 @@ pub trait FontBackend {
     }
     fn rasterize(&mut self, glyph: GlyphId) -> Result<RasterGlyph, FontError>;
 }
+
+/// 行高倍数（界面改版 spec §5.4）：格子变高，字在里面上下居中。
+pub fn with_line_height(cell: CellMetrics, line_height: f32) -> CellMetrics {
+    if line_height.is_nan() || line_height <= 1.0 {
+        return cell;
+    }
+    let height = ((cell.height as f32) * line_height.min(3.0)).round() as u32;
+    let extra = height - cell.height;
+    CellMetrics {
+        height,
+        baseline: cell.baseline + extra / 2,
+        ..cell
+    }
+}
+
+#[cfg(test)]
+mod line_height_tests {
+    use super::*;
+
+    #[test]
+    fn line_height_keeps_the_text_centered() {
+        let c = CellMetrics {
+            width: 9,
+            height: 20,
+            baseline: 15,
+        };
+        assert_eq!(with_line_height(c, 1.0), c);
+        let tall = with_line_height(c, 1.5);
+        assert_eq!((tall.width, tall.height, tall.baseline), (9, 30, 20));
+        // 不会比原来矮。
+        assert_eq!(with_line_height(c, 0.5), c);
+    }
+}

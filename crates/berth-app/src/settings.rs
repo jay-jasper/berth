@@ -124,7 +124,9 @@ impl Settings {
         let rgb = |c: [u8; 4]| u32::from_be_bytes([0, c[0], c[1], c[2]]);
         let (t, config) = (&self.theme, self.config());
         model.set_theme(rgb(t.fg), rgb(t.bg), rgb(t.cursor));
-        berth_shell::nsh::set_appearance(berth_shell::nsh::Appearance::of(&self.appearance));
+        let mut look = berth_shell::nsh::Appearance::of(&self.appearance);
+        look.term_bg = rgb(t.bg);
+        berth_shell::nsh::set_appearance(look);
         model.set_word_chars(&config.word_chars);
         model.set_copy_on_select(config.copy_on_select);
         model.set_program_clipboard(match config.program_write {

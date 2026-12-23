@@ -251,6 +251,10 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
             });
         }
     }
+    // 浮起时终端要离卡片的圆角足够远：画布是原生子视图，切不了圆角，不能伸到圆角外面。
+    if form.panels == crate::form::Panels::Floating {
+        form.terminal_padding = form.terminal_padding.max((0.3 * form.radius).ceil());
+    }
     let (tokens, tw) = crate::derive(&theme);
     // 内置主题的对比度调整不打扰用户（经典配色照官方的值）；导入的、自己写的才说。
     if crate::find_builtin(&theme.name).as_ref() != Some(&theme) {
@@ -380,6 +384,30 @@ mod tests {
         assert_eq!((r.form.radius, r.form.gap), (0.0, 4.0));
         assert_eq!(r.form.sidebar_rows, ["port"]);
         assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn floating_padding_covers_the_corner() {
+        let (r, _) = resolve(
+            &cfg(
+                Some("晚霞"),
+                None,
+                &[("terminal_padding", 0.into()), ("radius", 20.into())],
+            ),
+            None,
+            Os::MacOs,
+        );
+        assert!(
+            r.form.terminal_padding >= 0.3 * 20.0,
+            "{}",
+            r.form.terminal_padding
+        );
+        let (r, _) = resolve(
+            &cfg(None, Some("flat"), &[("terminal_padding", 0.into())]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(r.form.terminal_padding, 0.0);
     }
 
     #[test]

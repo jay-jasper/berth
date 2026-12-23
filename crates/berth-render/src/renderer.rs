@@ -30,12 +30,24 @@ use crate::sprite::sprite;
 /// 没有焦点的一栏盖上多浓的背景色：约三成。
 const DIM_ALPHA: u8 = 77;
 
+/// 没选中的栏压暗多少（0–0.6）→ 盖上去的背景色的不透明度。
+pub fn dim_alpha(dim: f32) -> u8 {
+    if dim.is_nan() {
+        return DIM_ALPHA;
+    }
+    (dim.clamp(0.0, 0.6) * 255.0).round() as u8
+}
+
 #[derive(Clone, Debug)]
 pub struct RendererConfig {
     pub families: Vec<String>,
     pub size_pt: f32,
     pub theme: Theme,
     pub atlas_size: u32,
+    /// 行高倍数（1.0–1.6）。
+    pub line_height: f32,
+    /// 没选中的栏压暗多少（0–0.6）。
+    pub dim: f32,
 }
 
 impl RendererConfig {
@@ -46,6 +58,8 @@ impl RendererConfig {
             size_pt: 14.0,
             theme: Theme::default(),
             atlas_size: 1024,
+            line_height: 1.0,
+            dim: 0.3,
         }
     }
 }
@@ -111,7 +125,8 @@ impl Fonts {
             true => (both, true),
             false => (self.bold, false),
         };
-        self.cell = self.backend.metrics(self.base).cell();
+        self.cell =
+            crate::font::with_line_height(self.backend.metrics(self.base).cell(), cfg.line_height);
         Ok(())
     }
 }
@@ -511,6 +526,23 @@ impl Renderer {
         Ok(())
     }
 
+    /// 换行高与压暗程度（外观）；行高变了重新算格子并清空图集。
+    pub fn set_chrome(&mut self, line_height: f32, dim: f32) -> Result<(), FontError> {
+        self.cfg.dim = dim;
+        if (self.cfg.line_height - line_height).abs() < 1e-6 {
+            return Ok(());
+        }
+        let cfg = RendererConfig {
+            line_height,
+            ..self.cfg.clone()
+        };
+        self.fonts.rescale(&cfg, self.scale)?;
+        self.cfg = cfg;
+        self.atlas.clear();
+        self.cache.clear();
+        Ok(())
+    }
+
     /// 换字体或字号；没变时什么都不做。出错时还是原来的。
     pub fn set_font(&mut self, families: &[String], size_pt: f32) -> Result<(), FontError> {
         if self.cfg.families == families && self.cfg.size_pt == size_pt {
@@ -747,7 +779,7 @@ impl Renderer {
                 count: 1,
             });
             self.instances
-                .push(solid(0.0, 0.0, w, h, [r, g, b, DIM_ALPHA]));
+                .push(solid(0.0, 0.0, w, h, [r, g, b, dim_alpha(self.cfg.dim)]));
         }
         let srgb = target.format.is_srgb();
         let globals = Globals {
@@ -848,5 +880,15 @@ impl Renderer {
             joined
         });
         out
+    }
+}
+
+#[cfg(test)]
+mod dim_tests {
+    #[test]
+    fn dim_maps_to_alpha() {
+        assert_eq!(super::dim_alpha(0.0), 0);
+        assert_eq!(super::dim_alpha(0.3), 77);
+        assert_eq!(super::dim_alpha(5.0), 153);
     }
 }
