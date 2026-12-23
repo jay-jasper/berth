@@ -536,11 +536,15 @@ impl Renderer {
             line_height,
             ..self.cfg.clone()
         };
-        self.fonts.rescale(&cfg, self.scale)?;
+        let result = self.fonts.rescale(&cfg, self.scale);
+        if result.is_err() {
+            // 回到原来的字体；行高照新的记下，不每帧重试。
+            let _ = self.fonts.rescale(&self.cfg, self.scale);
+        }
         self.cfg = cfg;
         self.atlas.clear();
         self.cache.clear();
-        Ok(())
+        result
     }
 
     /// 换字体或字号；没变时什么都不做。出错时还是原来的。

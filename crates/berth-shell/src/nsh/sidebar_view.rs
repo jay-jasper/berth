@@ -731,14 +731,32 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
     list
 }
 
+/// 顶栏的高度：隐藏了系统标题栏时和它一样高（系统的窗口按钮在这一条里，画布不能盖住它们）。
+pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top: f32) -> f32 {
+    use berth_theme::form::TitleBar;
+    match title_bar {
+        TitleBar::System => 34.0,
+        TitleBar::Unified => reported_top.max(38.0),
+        TitleBar::Compact => reported_top.max(28.0),
+    }
+}
+
 /// 内容区顶栏：agent、名字、状态、分支；右边分屏、看改动、写长消息。
 pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyElement {
+    let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
+    let hidden = title_bar != berth_theme::form::TitleBar::System;
+    let edges = nsh_core::element::desktop::title_bar();
+    let height = header_height(title_bar, edges.top.0);
     let Some(h) = h else {
-        return view().into_element();
-    };
-    let height = match look().form.title_bar {
-        berth_theme::form::TitleBar::Compact => 28.0,
-        _ => 34.0,
+        // 还没有 pane：隐藏了标题栏时仍留一条能拖动窗口的，系统的窗口按钮在里面，画布不能顶上来盖住它们。
+        return match hidden {
+            true => view()
+                .h(px(height))
+                .flex_none()
+                .window_drag(true)
+                .into_element(),
+            false => view().into_element(),
+        };
     };
     let (rv, cp) = (h.pane.clone(), h.pane.clone());
     let mut bar = view()
@@ -762,9 +780,12 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             .child(small(truncate_for_width(&h.branch, 30), "fg.tertiary"));
     }
     // 隐藏了系统标题栏：顶栏能拖动窗口，右边让出 Windows / Linux 的窗口按钮。
-    if *super::TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System {
-        let edges = nsh_core::element::desktop::title_bar();
-        bar = bar.window_drag(true).pr(px(10.0 + edges.right.0));
+    // 隐藏了系统标题栏：顶栏能拖动窗口，两边让出系统的窗口按钮（侧栏在右时 macOS 的红绿灯在这一条的左边）。
+    if hidden {
+        bar = bar
+            .window_drag(true)
+            .pl(px(10.0 + edges.left.0))
+            .pr(px(10.0 + edges.right.0));
     }
     bar.child(view().flex_1())
         .child(icon_button(
@@ -791,6 +812,16 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_is_as_tall_as_the_hidden_title_bar() {
+        use berth_theme::form::TitleBar;
+        assert_eq!(header_height(TitleBar::System, 0.0), 34.0);
+        assert_eq!(header_height(TitleBar::Unified, 38.0), 38.0);
+        assert_eq!(header_height(TitleBar::Compact, 28.0), 28.0);
+        // 平台没报高度：不比系统按钮矮。
+        assert_eq!(header_height(TitleBar::Unified, 0.0), 38.0);
+    }
 
     #[test]
     fn ring_maps_to_icon_and_token() {

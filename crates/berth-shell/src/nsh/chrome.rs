@@ -80,7 +80,8 @@ pub(super) fn backdrop_layers() -> Vec<AnyElement> {
                 Fit::Tile => nsh_core::ResizeMode::Center,
             };
             out.push(
-                image(format!("file://{}", path.display()))
+                // 原样交给 nsh（它认绝对路径）：拼成 file:// 会把 #、?、% 当成地址的一部分。
+                image(path.display().to_string())
                     .absolute()
                     .top(px(0.0))
                     .left(px(0.0))

@@ -30,7 +30,7 @@ fn main() -> ExitCode {
                 None => "Berth".into(),
             },
             size_pt: (1200, 800),
-            title_bar: title_bar(),
+            form: open_form(),
         },
         app::setup,
     )
@@ -55,8 +55,8 @@ fn log_to_file(smoke: bool) {
     b.init();
 }
 
-/// 主窗口的标题栏样式：照配置的 `[appearance]`（改了要重开 Berth）。
-fn title_bar() -> berth_theme::form::TitleBar {
+/// 开窗口时的造型：照配置的 `[appearance]`（标题栏、面板、侧栏在哪边改了要重开 Berth）。
+fn open_form() -> berth_theme::Form {
     let config = berth_client::config::default_path()
         .and_then(|p| berth_client::config::load(&p).0)
         .unwrap_or_default();
@@ -68,5 +68,4 @@ fn title_bar() -> berth_theme::form::TitleBar {
     )
     .0
     .form
-    .title_bar
 }

@@ -70,6 +70,8 @@ static TITLE: Mutex<String> = Mutex::new(String::new());
 /// 开窗口时用的标题栏样式（启动时由配置定，改了要重开）。
 static TITLE_BAR: Mutex<berth_theme::form::TitleBar> =
     Mutex::new(berth_theme::form::TitleBar::System);
+/// 开窗口时的造型（面板、侧栏在哪边）：启动时定。
+static OPEN_FORM: Mutex<Option<berth_theme::Form>> = Mutex::new(None);
 /// 每个窗口的布局（S1b：多窗口）。主窗口是 `WindowHandle(0)`。
 static LAYOUTS: Mutex<BTreeMap<u32, Layout>> = Mutex::new(BTreeMap::new());
 /// 主窗口之外打开着的窗口：handle → 标题。
@@ -829,7 +831,8 @@ pub struct NshShellHost {
 pub fn run(spec: WindowSpec, setup: impl FnOnce(&NshShellHost) + Send + 'static) -> ExitCode {
     *SETUP.lock().expect("setup lock") = Some(Box::new(setup));
     *TITLE.lock().expect("title lock") = spec.title.clone();
-    *TITLE_BAR.lock().expect("title bar lock") = spec.title_bar;
+    *TITLE_BAR.lock().expect("title bar lock") = spec.form.title_bar;
+    *OPEN_FORM.lock().expect("form lock") = Some(spec.form.clone());
     platform::run(&spec)
 }
 
@@ -1726,7 +1729,11 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
 
 fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> AnyElement {
     // 结构（铺满还是浮起、侧栏在哪边）在开窗口时定；颜色、圆角、间距跟着外观实时变。
-    let form = appearance::look().form.clone();
+    let form = OPEN_FORM
+        .lock()
+        .expect("form lock")
+        .clone()
+        .unwrap_or_else(|| appearance::look().form.clone());
     let floating = form.panels == berth_theme::form::Panels::Floating;
     let hidden_title =
         *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
