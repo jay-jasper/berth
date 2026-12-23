@@ -287,6 +287,11 @@ impl ReviewModel {
         &self.pane
     }
 
+    /// 改动所在的 worktree 的根（还没取到是空的）。
+    pub fn root(&self) -> &str {
+        &self.root
+    }
+
     pub fn editing(&self) -> Option<&Editing> {
         self.editing.as_ref()
     }

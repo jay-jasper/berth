@@ -2445,14 +2445,22 @@ fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
             col = col.child(text(f.label).text_color(tok("fg.tertiary")));
             continue;
         }
-        let path = f.path.clone();
+        let (path, open) = (f.path.clone(), f.path.clone());
         let mut line = view()
             .mx(px(6.0))
             .px(px(8.0))
             .py(px(4.0))
             .rounded(px(6.0))
+            .flex_row()
+            .items_center()
             .hover(|s| s.bg(tok("hover")))
-            .child(text(f.label))
+            .child(view().flex_1().min_w(px(0.0)).child(text(f.label)))
+            // 开成文件标签看整个文件。
+            .child(icons::icon_button(
+                icons::Icon::Open,
+                tr!("打开文件"),
+                move || review_action(handle, ReviewAction::OpenFile(open.clone())),
+            ))
             .on_press(move |_: &()| review_action(handle, ReviewAction::SelectFile(path.clone())));
         if f.selected {
             line = line.bg(tok("selected"));

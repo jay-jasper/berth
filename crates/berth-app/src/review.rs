@@ -134,7 +134,8 @@ pub fn to_page(p: &rm::Page) -> rp::Page {
 pub fn to_input(a: rp::ReviewAction) -> rm::Input {
     use rp::ReviewAction as A;
     match a {
-        A::SelectFile(p) => rm::Input::SelectFile(p),
+        // 「打开」在 app 里就截下来开成文件标签了；万一到这里就当选中它。
+        A::SelectFile(p) | A::OpenFile(p) => rm::Input::SelectFile(p),
         A::SetBase(b) => rm::Input::SetBase(match b {
             rp::ReviewBase::Latest => rm::BaseChoice::Latest,
             rp::ReviewBase::Uncommitted => rm::BaseChoice::Uncommitted,

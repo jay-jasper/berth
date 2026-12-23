@@ -917,7 +917,7 @@ impl App {
                     };
                     self.compose(window, fill);
                 }
-                Effect::OpenLink { window, url } => self.open_link(window, url, false),
+                Effect::OpenLink { window, url } => self.open_link(window, url, false, false),
                 Effect::SetClipboard {
                     window,
                     text,
@@ -1525,7 +1525,8 @@ impl App {
                     .is_some_and(|(shown, since)| *shown == uri && since.elapsed() >= LINK_SETTLE)
             };
             if seen {
-                self.open_link(w, uri, true);
+                // Alt 点本机文件：照旧在文件管理器里显示；不按 Alt 开成文件标签。
+                self.open_link(w, uri, true, ev.mods.alt);
             }
         }
         true
@@ -1533,7 +1534,7 @@ impl App {
 
     /// 用户点了一个链接。
     /// `clicked`：用户在画面上点的（地址被窗口截断时先问）；false = 程序要开的（`berth open`）。
-    fn open_link(&self, w: WindowId, uri: String, clicked: bool) {
+    fn open_link(&self, w: WindowId, uri: String, clicked: bool, alt: bool) {
         use berth_ui_model::links::{Verdict, judge};
         // 远端窗口里的本机文件：说的是远端的路径。
         if self.remote.is_some() && matches!(judge(&uri), Verdict::Reveal(_)) {
@@ -1575,7 +1576,7 @@ impl App {
                 },
             ),
             // 点了本机的一个文件：开成文件标签（目录照旧问要不要在文件管理器里显示）。
-            Verdict::Reveal(path) if clicked && std::path::Path::new(&path).is_file() => {
+            Verdict::Reveal(path) if clicked && !alt && std::path::Path::new(&path).is_file() => {
                 post_ui(Box::new(move || with_app(|a| a.open_file(w, path, 0))));
             }
             Verdict::Reveal(path) => self.ask(
@@ -2044,7 +2045,7 @@ impl App {
             SidebarAction::Review(pane) => self.open_review(win, pane),
             SidebarAction::PickElement(pane) => self.pick_element(w, pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
-            SidebarAction::OpenPr(url) => self.open_link(w, url, false),
+            SidebarAction::OpenPr(url) => self.open_link(w, url, false, false),
             SidebarAction::FixChecks(worktree) => self.apply(Event::FixChecks {
                 window: w,
                 worktree,
@@ -2423,6 +2424,18 @@ impl App {
                 .map(|w| std::path::PathBuf::from(&w.path))
         };
         berth_shell::nsh::pick_file(handle(win), dir);
+    }
+
+    /// 审查里点了文件的「打开」：worktree 的根加上它的路径，开成文件标签。
+    fn open_review_file(self: &Rc<App>, h: u32, rel: &str) {
+        let root = self.reviews.borrow().get(&h).map(|m| m.root().to_string());
+        let Some(root) = root.filter(|r| !r.is_empty()) else {
+            return;
+        };
+        // 审查页按窗口的 handle 存。
+        let win = window_of(WindowHandle(h));
+        let path = std::path::Path::new(&root).join(rel);
+        self.open_file(win, path.display().to_string(), 0);
     }
 
     /// 窗口切到改动标签：内容区盖上这个 pane 的审查，每次切过来都重新拉取。
@@ -4927,7 +4940,13 @@ pub fn setup(shell: &NshShellHost) {
     }));
     set_review_handler(Box::new(|h, action| {
         post_ui(Box::new(move || {
-            with_app(|a| a.review_input(h.0, crate::review::to_input(action)));
+            with_app(|a| match action {
+                // 开成文件标签：不交给审查的模型。
+                berth_shell::review_page::ReviewAction::OpenFile(rel) => {
+                    a.open_review_file(h.0, &rel)
+                }
+                action => a.review_input(h.0, crate::review::to_input(action)),
+            });
         }));
     }));
 

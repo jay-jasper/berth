@@ -97,11 +97,16 @@ pub enum ReviewBase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReviewAction {
     SelectFile(String),
+    /// 把这个文件开成文件标签（路径相对 worktree 的根）。
+    OpenFile(String),
     SetBase(ReviewBase),
     PrevTurn,
     NextTurn,
     Refresh,
-    ClickLine { path: String, new_line: u32 },
+    ClickLine {
+        path: String,
+        new_line: u32,
+    },
     AnnotateFile(String),
     EditAnnotation(u64),
     Save(String),
@@ -110,7 +115,10 @@ pub enum ReviewAction {
     Resolve(u64, bool),
     Send,
     CancelSend,
-    Revert { path: String, hunk: usize },
+    Revert {
+        path: String,
+        hunk: usize,
+    },
     Undo,
 }
 
