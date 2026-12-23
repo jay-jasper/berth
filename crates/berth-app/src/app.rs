@@ -4786,11 +4786,11 @@ mod tests {
         assert_eq!(table.lookup(&press(compose)), Some(super::COMPOSE));
         // 两个写了同一个：前面那个（new_pane）赢，后面的用回默认。
         let (table, problems) = super::shortcuts(&[
-            ("rename".into(), "mod+shift+y".into()),
-            ("new_pane".into(), "mod+shift+y".into()),
+            ("rename".into(), "mod+shift+j".into()),
+            ("new_pane".into(), "mod+shift+j".into()),
         ]);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        let y = super::parse_chord("mod+shift+y").unwrap();
+        let y = super::parse_chord("mod+shift+j").unwrap();
         assert_eq!(table.lookup(&press(y)), Some(super::NEW_PANE));
     }
 
