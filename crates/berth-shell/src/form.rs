@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Text(String),
     /// 灰色的说明。
@@ -39,6 +39,21 @@ pub enum Item {
     },
     /// 几选一：(值, 文字)。
     Choice {
+        key: String,
+        options: Vec<(String, String)>,
+        selected: String,
+    },
+    /// 滑块（数值）：拖动、方向键改，松开时交回（`value` 写成最短的十进制）。
+    Slider {
+        key: String,
+        label: String,
+        min: f64,
+        max: f64,
+        step: f64,
+        value: f64,
+    },
+    /// 下拉选择：显示现在的，点了弹出选项菜单。(值, 文字)。
+    Select {
         key: String,
         options: Vec<(String, String)>,
         selected: String,
@@ -122,7 +137,7 @@ impl Button {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Form {
     /// 表单的身份（换了一个表单时，外壳清掉上一个表单里输入的东西）。
     pub id: String,
@@ -232,6 +247,12 @@ impl Form {
                 }
                 Item::Toggle { key, on, .. } => {
                     out.insert(key.clone(), if *on { "1" } else { "0" }.to_string());
+                }
+                Item::Slider { key, value, .. } => {
+                    out.insert(key.clone(), number(*value));
+                }
+                Item::Select { key, selected, .. } => {
+                    out.insert(key.clone(), selected.clone());
                 }
                 Item::KeyRecorder { key, current, .. } => {
                     out.insert(key.clone(), current.clone());
@@ -387,5 +408,26 @@ mod tests {
         assert!(text("/a\nb").is_none() && text("/a\u{202e}b").is_none());
         let image = |p: &str| Dropped::Path(p.into()).looks_like_image();
         assert!(image("/x/a.PNG") && !image("/x/png") && !image("/x/a.txt"));
+    }
+}
+
+/// 滑块的值写成字：整数不带小数点，别的最多两位小数（0.25、1.2）。
+pub fn number(v: f64) -> String {
+    let r = (v * 100.0).round() / 100.0;
+    if r.fract() == 0.0 {
+        format!("{}", r as i64)
+    } else {
+        format!("{r}")
+    }
+}
+
+#[cfg(test)]
+mod number_tests {
+    #[test]
+    fn numbers_are_short() {
+        assert_eq!(super::number(12.0), "12");
+        assert_eq!(super::number(0.25), "0.25");
+        assert_eq!(super::number(1.2000001), "1.2");
+        assert_eq!(super::number(0.95), "0.95");
     }
 }

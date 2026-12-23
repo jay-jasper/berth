@@ -1916,6 +1916,96 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         ),
                 )
             }
+            FormItem::Slider {
+                key,
+                label,
+                min,
+                max,
+                step,
+                value,
+            } => {
+                let v = picks
+                    .get(&key)
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(value)
+                    .clamp(min, max);
+                let k = key.clone();
+                // 系统风格的滑块：细轨道、强调色的已选段、白色圆点；行为（拖动、方向键、读屏）交给 nsh-base。
+                let slider = nsh_base::slider()
+                    .min(min)
+                    .max(max)
+                    .step(step)
+                    .value(Some(nsh_base::SliderValue::Single(v)))
+                    .accessibility_label(label.clone())
+                    .track_style(|s| s.w(px(180.0)).h(px(16.0)).justify_center())
+                    .indicator_style(|s| s.h(px(4.0)).rounded(px(2.0)).bg(tok("stroke.strong")))
+                    .range_style(|s| s.h(px(4.0)).rounded(px(2.0)).bg(tok("accent")))
+                    .thumb_style(|s| {
+                        s.size(px(14.0))
+                            .rounded(px(7.0))
+                            .bg(tok("fg.on_accent"))
+                            .border(px(0.5))
+                            .border_color(tok("stroke.strong"))
+                    })
+                    .on_change_end(move |sv: &nsh_base::SliderValue| {
+                        if let nsh_base::SliderValue::Single(x) = sv {
+                            form_pick(handle, &k, crate::form::number(*x));
+                        }
+                    });
+                col.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(view().flex_1().child(text(label)))
+                        .child(slider)
+                        .child(
+                            view().w(px(40.0)).child(
+                                text(crate::form::number(v)).text_color(tok("fg.secondary")),
+                            ),
+                        ),
+                )
+            }
+            FormItem::Select {
+                key,
+                options,
+                selected,
+            } => {
+                let current = picks.get(&key).cloned().unwrap_or(selected);
+                let shown = options
+                    .iter()
+                    .find(|(v, _)| *v == current)
+                    .map_or(current.clone(), |(_, t)| t.clone());
+                // 下拉：一个带 ⌃⌄ 的按钮，点了弹出选项菜单（系统风格的弹出按钮）。
+                col.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(6.0))
+                        .bg(tok("bg.raised"))
+                        .border(px(0.5))
+                        .border_color(tok("stroke.strong"))
+                        .shadow_sm()
+                        .label(shown.clone())
+                        .child(view().flex_1().child(text(shown)))
+                        .child(text("⌃⌄").text_color(tok("fg.tertiary")))
+                        .on_press(move |_: &()| {
+                            let items = options
+                                .iter()
+                                .map(|(v, t)| {
+                                    let (key, v) = (key.clone(), v.clone());
+                                    nsh_core::element::desktop::MenuItem::new(t.clone())
+                                        .checked(v == current)
+                                        .on_select(move || form_pick(handle, &key, v.clone()))
+                                })
+                                .collect();
+                            sidebar_view::popup(items);
+                        }),
+                )
+            }
             FormItem::KeyRecorder {
                 key,
                 label,

@@ -70,7 +70,15 @@ pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form 
         ),
         input("font_size", tr!("字号（6–72）"), format!("{}", c.font_size)),
         Item::Text(tr!("程序坞图标").into()),
-        choice("icon", &icons, icon),
+        // 八个图标：下拉比一排按钮省地方。
+        Item::Select {
+            key: "icon".into(),
+            options: icons
+                .iter()
+                .map(|(v, t)| (v.to_string(), t.to_string()))
+                .collect(),
+            selected: icon.into(),
+        },
         Item::Muted(tr!("终端").into()),
         input(
             "scrollback",
@@ -149,6 +157,15 @@ pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form 
                     key,
                     options,
                 },
+                Item::Select {
+                    key,
+                    options,
+                    selected,
+                } => Item::Select {
+                    selected: t.values.get(&key).cloned().unwrap_or(selected),
+                    key,
+                    options,
+                },
                 other => other,
             })
             .collect(),
@@ -187,7 +204,7 @@ fn initial(c: &Config) -> Submit {
             Item::Toggle { key, on, .. } => {
                 values.insert(key, if on { "1" } else { "0" }.to_string());
             }
-            Item::Choice { key, selected, .. } => {
+            Item::Choice { key, selected, .. } | Item::Select { key, selected, .. } => {
                 values.insert(key, selected);
             }
             _ => {}

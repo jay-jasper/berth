@@ -13,15 +13,38 @@ pub const CHANGE: &str = "appearance.change";
 pub type Values = BTreeMap<String, String>;
 
 /// 数值参数：(键, 可选的值)。用胶囊选，值都在 spec 的范围里。
-const STEPS: &[(&str, &[&str])] = &[
-    ("radius", &["0", "4", "6", "8", "10", "12", "16", "20"]),
-    ("gap", &["0", "4", "6", "8", "10", "12", "16"]),
-    ("terminal_padding", &["0", "4", "8", "12", "16", "24"]),
-    ("inactive_dim", &["0", "0.15", "0.25", "0.4", "0.6"]),
-    ("line_height", &["1", "1.1", "1.2", "1.3", "1.4", "1.6"]),
-    ("ui_font_size", &["11", "12", "13", "14", "15", "16"]),
-    ("sidebar_width", &["180", "200", "220", "260", "300", "360"]),
+/// 数值参数的滑块一格走多少（范围照 `berth_theme::form::RANGES`）。
+const STEPS: &[(&str, f64)] = &[
+    ("radius", 1.0),
+    ("gap", 1.0),
+    ("terminal_padding", 1.0),
+    ("inactive_dim", 0.05),
+    ("line_height", 0.05),
+    ("ui_font_size", 1.0),
+    ("sidebar_width", 10.0),
+    ("window_opacity", 0.05),
 ];
+
+/// 一个数值参数的滑块。
+fn slider(key: &str, label: &str, values: &Values) -> Item {
+    let (min, max) = berth_theme::form::RANGES
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map_or((0.0, 1.0), |(_, lo, hi)| (f64::from(*lo), f64::from(*hi)));
+    let step = STEPS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map_or(1.0, |(_, s)| *s);
+    let value = values.get(key).and_then(|v| v.parse().ok()).unwrap_or(min);
+    Item::Slider {
+        key: key.into(),
+        label: label.into(),
+        min,
+        max,
+        step,
+        value,
+    }
+}
 
 fn word<T: PartialEq>(v: T, map: &[(T, &'static str)]) -> &'static str {
     map.iter().find(|(k, _)| *k == v).map_or("", |(_, w)| w)
@@ -484,23 +507,7 @@ pub fn form(
         ("sidebar_width", tr!("侧栏宽度")),
     ];
     for (key, label) in labels {
-        let steps = STEPS
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map_or(&[][..], |(_, s)| s);
-        let opts: Vec<(&str, &str)> = steps.iter().map(|s| (*s, *s)).collect();
-        items.push(Item::Text(label.into()));
-        let mut c = chips(key, &opts, values);
-        // 现在的值不在这几档里（手写进配置的）：也列出来，免得看不出选的是哪个。
-        if let Item::Choice {
-            options, selected, ..
-        } = &mut c
-            && !options.iter().any(|(v, _)| v == selected)
-            && !selected.is_empty()
-        {
-            options.push((selected.clone(), selected.clone()));
-        }
-        items.push(c);
+        items.push(slider(key, label, values));
     }
     items.extend([
         Item::Text(tr!("光标").into()),
@@ -517,20 +524,11 @@ pub fn form(
     ]);
     // 窗口半透明只在支持的平台上列出来（别的平台写了也照 1.0 用）。
     if os.supports_window_opacity() {
-        items.extend([
-            Item::Text(tr!("窗口不透明度（新开的窗口生效）").into()),
-            chips(
-                "window_opacity",
-                &[
-                    ("1", "100%"),
-                    ("0.95", "95%"),
-                    ("0.9", "90%"),
-                    ("0.85", "85%"),
-                    ("0.8", "80%"),
-                ],
-                values,
-            ),
-        ]);
+        items.push(slider(
+            "window_opacity",
+            tr!("窗口不透明度（新开的窗口生效）"),
+            values,
+        ));
     }
     items.extend([
         Item::Text(tr!("侧栏位置（重启 Berth 后生效）").into()),

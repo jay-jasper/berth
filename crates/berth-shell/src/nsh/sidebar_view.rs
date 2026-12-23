@@ -122,6 +122,11 @@ pub(super) fn run_rooted<R>(f: impl FnOnce() -> R) -> R {
     })
 }
 
+/// 弹出菜单（别的模块用）。
+pub(super) fn popup(items: Vec<MenuItem>) {
+    show_menu(items);
+}
+
 /// 弹出菜单。菜单在调用时就弹出来了，返回的 future 只报告它什么时候关，不用等。
 #[allow(clippy::let_underscore_future)]
 fn show_menu(items: Vec<MenuItem>) {
