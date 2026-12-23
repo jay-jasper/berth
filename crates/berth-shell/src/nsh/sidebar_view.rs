@@ -1,0 +1,737 @@
+//! 侧栏（界面改版 spec §6）：收件箱、仓库分组、worktree 行、两行的 pane 行、底部。
+
+use super::SidebarRow;
+
+/// 按显示宽度截断（中文两格），超出的用 `…` 结尾。
+pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
+    let width = |c: char| match c as u32 {
+        0x1100..=0x115f
+        | 0x2e80..=0xa4cf
+        | 0xac00..=0xd7a3
+        | 0xf900..=0xfaff
+        | 0xfe30..=0xfe4f
+        | 0xff00..=0xff60
+        | 0xffe0..=0xffe6
+        | 0x1f300..=0x1faff
+        | 0x20000..=0x3fffd => 2,
+        _ => 1,
+    };
+    if s.chars().map(width).sum::<usize>() <= max_cols {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        if used + width(c) + 1 > max_cols {
+            break;
+        }
+        used += width(c);
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+/// pane 行的第二行：按 `sidebar_rows`（branch、port、dir、latest）的顺序拼出有内容的几项。
+pub fn detail_line(row: &SidebarRow, rows: &[String]) -> String {
+    let parts: Vec<String> = rows
+        .iter()
+        .filter_map(|r| match r.as_str() {
+            "latest" if !row.msg.is_empty() => Some(row.msg.clone()),
+            "port" if !row.ports.is_empty() => Some(
+                row.ports
+                    .iter()
+                    .map(|(p, _)| format!(":{p}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            "dir" if !row.hint.is_empty() => Some(
+                row.hint
+                    .trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("")
+                    .to_string(),
+            ),
+            _ => None,
+        })
+        .filter(|p| !p.is_empty())
+        .collect();
+    parts.join(" · ")
+}
+
+use berth_i18n::tr;
+use nsh_core::element::desktop::{MenuItem, popup_menu};
+use nsh_core::prelude::*;
+
+use super::appearance::{look, tok};
+use super::icons::{Icon, icon, icon_button};
+use super::{List, Ring, Sidebar, SidebarAction, SidebarEntry, WorktreeLine, sidebar_action};
+
+/// 弹出菜单。菜单在调用时就弹出来了，返回的 future 只报告它什么时候关，不用等。
+#[allow(clippy::let_underscore_future)]
+fn show_menu(items: Vec<MenuItem>) {
+    let _ = popup_menu(items);
+}
+
+/// 侧栏一行能放下的字（按 13 pt 字估算，两格一个汉字）。
+fn cols_for(width: f32) -> usize {
+    ((width - 70.0) / 7.0).max(8.0) as usize
+}
+
+fn small(s: impl Into<String>, color: &'static str) -> AnyElement {
+    text(s.into())
+        .text_size(px(11.0))
+        .text_color(tok(color))
+        .into_element()
+}
+
+/// 分组标题：小号大写，右边放几个图标按钮。
+fn group_header(label: &str, buttons: Vec<AnyElement>) -> AnyElement {
+    let mut row = view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .pt(px(10.0))
+        .pb(px(2.0))
+        .child(
+            view()
+                .flex_1()
+                .child(small(label.to_uppercase(), "fg.tertiary")),
+        );
+    for b in buttons {
+        row = row.child(b);
+    }
+    row.into_element()
+}
+
+/// 状态 → 图标与令牌（spec §6：颜色加形状）。
+pub(super) fn ring_look(r: Ring) -> Option<(Icon, &'static str)> {
+    match r {
+        Ring::Plain => None,
+        Ring::Idle => Some((Icon::Circle, "status.idle")),
+        Ring::Working => Some((Icon::Spinner, "status.working")),
+        Ring::Attention => Some((Icon::Circle, "status.waiting")),
+        Ring::Done => Some((Icon::Check, "status.done")),
+        Ring::Error => Some((Icon::X, "status.error")),
+    }
+}
+
+/// 已知 agent 的颜色与首字母（不用官方标志：品牌规范没查清之前用带色的首字母方块）。
+fn agent_tile(agent: &str) -> (u32, String) {
+    match agent {
+        "claude" => (0xd97757, "C".into()),
+        "codex" => (0x10a37f, "X".into()),
+        "gemini" => (0x4285f4, "G".into()),
+        "" => (0, String::new()),
+        other => {
+            let h = other
+                .bytes()
+                .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+            const HUES: [u32; 6] = [0x7b61ff, 0xe0306f, 0x2ec4b6, 0xf59f00, 0x3a86ff, 0x8f5bd8];
+            (
+                HUES[(h % 6) as usize],
+                other.chars().next().unwrap_or('?').to_uppercase().collect(),
+            )
+        }
+    }
+}
+
+/// pane 行左边 20 pt 的方块：agent 首字母或终端图标，右下角状态点。
+fn agent_badge(agent: &str, ring: Ring) -> AnyElement {
+    let (color, letter) = agent_tile(agent);
+    let mut tile = view()
+        .w(px(20.0))
+        .h(px(20.0))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0));
+    tile = if letter.is_empty() {
+        tile.bg(tok("bg.raised"))
+            .child(icon(Icon::Terminal, 13.0, "fg.secondary"))
+    } else {
+        tile.bg(rgb(color)).child(
+            text(letter)
+                .text_size(px(11.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(0xffffff)),
+        )
+    };
+    let mut wrap = view().w(px(22.0)).h(px(22.0)).flex_none().child(tile);
+    if let Some((_, token)) = ring_look(ring) {
+        wrap = wrap.child(
+            view()
+                .absolute()
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .w(px(9.0))
+                .h(px(9.0))
+                .rounded(px(5.0))
+                .bg(tok(token))
+                .border(px(2.0))
+                .border_color(tok("bg.sidebar")),
+        );
+    }
+    wrap.into_element()
+}
+
+pub(super) fn sidebar_view(
+    handle: u32,
+    width: f32,
+    status: String,
+    sidebar: Option<Sidebar>,
+) -> AnyElement {
+    let a = look();
+    let cols = cols_for(width);
+    let mut col = view()
+        .w(px(width))
+        .flex_col()
+        .gap(px(1.0))
+        .px(px(6.0))
+        .py(px(6.0))
+        .bg(tok("bg.sidebar"))
+        .text_color(tok("fg.primary"))
+        .text_size(px(a.form.ui_font_size));
+    if !a.form.ui_font.is_empty() {
+        col = col.font_family(a.form.ui_font.clone());
+    }
+    let Some(sb) = sidebar else {
+        return col.child(small(status, "fg.secondary")).into_element();
+    };
+    // 收件箱一行。
+    col = col.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded(px(a.form.radii().0.max(4.0)))
+            .hover(|s| s.bg(tok("hover")))
+            .child(icon(Icon::Inbox, 15.0, "status.waiting"))
+            .child(view().flex_1().child(text(sb.inbox_title.clone())))
+            .on_press(move |_: &()| sidebar_action(handle, SidebarAction::ToggleInbox)),
+    );
+    let mut list = scroll().flex_1();
+    if let Some(items) = sb.inbox {
+        if items.is_empty() {
+            list = list.child(
+                view()
+                    .px(px(10.0))
+                    .child(small(tr!("（空）"), "fg.tertiary")),
+            );
+        }
+        for item in items {
+            let id = item.id;
+            let bar = if item.unread {
+                "status.waiting"
+            } else {
+                "stroke.strong"
+            };
+            let mut card = view()
+                .flex_col()
+                .gap(px(2.0))
+                .mx(px(4.0))
+                .my(px(2.0))
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(a.form.radii().1))
+                .bg(tok("bg.raised"))
+                .border_l(px(3.0))
+                .border_color(tok(bar))
+                .child(text(truncate_for_width(&item.title, cols)));
+            if !item.body.is_empty() {
+                card = card.child(small(
+                    truncate_for_width(&item.body, cols * 2),
+                    "fg.secondary",
+                ));
+            }
+            list = list.child(
+                card.on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenItem(id))),
+            );
+        }
+    }
+    for entry in sb.entries {
+        list = match entry {
+            SidebarEntry::Repo {
+                root,
+                name,
+                warnings,
+            } => {
+                let (new_root, forget_root) = (root.clone(), root);
+                let more = icon_button(Icon::More, tr!("更多"), move || {
+                    let forget = forget_root.clone();
+                    show_menu(vec![
+                        MenuItem::new(tr!("不再显示这个仓库"))
+                            .destructive(true)
+                            .on_select(move || {
+                                sidebar_action(handle, SidebarAction::ForgetRepo(forget.clone()))
+                            }),
+                    ]);
+                });
+                let plus = icon_button(Icon::Plus, tr!("新建 worktree"), move || {
+                    sidebar_action(handle, SidebarAction::NewWorktree(new_root.clone()))
+                });
+                let mut buttons = vec![plus, more];
+                if !warnings.is_empty() {
+                    buttons.insert(0, icon(Icon::Warning, 13.0, "status.working"));
+                }
+                let mut l = list.child(group_header(&name, buttons));
+                for w in warnings {
+                    l = l.child(view().px(px(10.0)).child(small(w, "status.working")));
+                }
+                l
+            }
+            SidebarEntry::Worktree(w) => worktree_lines(handle, list, w, cols),
+            SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent, cols),
+            SidebarEntry::Others => list.child(group_header(tr!("其他"), Vec::new())),
+        };
+    }
+    col = col.child(list);
+    for n in sb.notices {
+        col = col.child(view().px(px(8.0)).child(small(n, "status.error")));
+    }
+    if let Some(line) = sb.status_line {
+        col = col.child(view().px(px(8.0)).child(small(line, "fg.secondary")));
+    }
+    // 底部：新建 pane、添加仓库、设置；连接状态。
+    col = col.child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .pt(px(4.0))
+            .border_t(px(1.0))
+            .border_color(tok("stroke.subtle"))
+            .child(
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .py(px(5.0))
+                    .rounded(px(a.form.radii().0.max(4.0)))
+                    .hover(|s| s.bg(tok("hover")))
+                    .child(icon(Icon::Plus, 14.0, "fg.secondary"))
+                    .child(text(tr!("新建 pane")))
+                    .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
+            )
+            .child(icon_button(
+                Icon::Folder,
+                tr!("添加仓库…"),
+                move || sidebar_action(handle, SidebarAction::AddRepo),
+            ))
+            .child(icon_button(Icon::Settings, tr!("设置"), move || {
+                sidebar_action(handle, SidebarAction::Settings)
+            })),
+    );
+    col = col.child(view().px(px(8.0)).child(small(sb.footer, "fg.tertiary")));
+    if !status.is_empty() {
+        col = col.child(view().px(px(8.0)).child(small(status, "fg.secondary")));
+    }
+    col.into_element()
+}
+
+/// 一个小胶囊（状态、端口）。
+fn chip(label: String, fg: &'static str, bg: &'static str) -> AnyElement {
+    view()
+        .flex_none()
+        .px(px(6.0))
+        .rounded(px(8.0))
+        .bg(tok(bg))
+        .child(text(label).text_size(px(10.5)).text_color(tok(fg)))
+        .into_element()
+}
+
+fn text_button(label: String, primary: bool, action: impl Fn() + 'static) -> AnyElement {
+    let (bg, fg) = if primary {
+        ("accent", "fg.on_accent")
+    } else {
+        ("hover", "fg.primary")
+    };
+    view()
+        .px(px(10.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .bg(tok(bg))
+        .hover(|s| s.bg(tok(if primary { "accent2" } else { "pressed" })))
+        .child(text(label).text_size(px(11.5)).text_color(tok(fg)))
+        .on_press(move |_: &()| action())
+        .into_element()
+}
+
+fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> List {
+    let a = look();
+    let id = w.id.clone();
+    let (pane_id, status_id, remove_id) = (id.clone(), id.clone(), id.clone());
+    let main = w.main;
+    let more = icon_button(Icon::More, tr!("更多"), move || {
+        let (s, r) = (status_id.clone(), remove_id.clone());
+        let mut items =
+            vec![MenuItem::new(tr!("设状态与备注…")).on_select(move || {
+                sidebar_action(handle, SidebarAction::WorktreeStatus(s.clone()))
+            })];
+        if !main {
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(tr!("删除 worktree…"))
+                    .destructive(true)
+                    .on_select(move || {
+                        sidebar_action(handle, SidebarAction::WorktreeRemove(r.clone()))
+                    }),
+            );
+        }
+        show_menu(items);
+    });
+    let branch = if w.branch.is_empty() {
+        w.title.clone()
+    } else {
+        w.branch.clone()
+    };
+    let mut head = view()
+        .group()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .rounded(px(a.form.radii().0.max(4.0)))
+        .hover(|s| s.bg(tok("hover")))
+        .child(icon(Icon::Branch, 13.0, "fg.tertiary"))
+        .child(
+            view().flex_1().child(
+                text(truncate_for_width(&branch, cols.saturating_sub(10)))
+                    .text_color(tok("fg.secondary")),
+            ),
+        );
+    if !w.status.is_empty() {
+        head = head.child(chip(w.status.clone(), "accent", "accent.soft"));
+    }
+    head = head
+        .child(
+            view()
+                .opacity(0.0)
+                .group_hover(|s| s.opacity(1.0))
+                .child(icon_button(
+                    Icon::Plus,
+                    tr!("在这个 worktree 新建 pane"),
+                    move || sidebar_action(handle, SidebarAction::WorktreePane(pane_id.clone())),
+                )),
+        )
+        .child(more);
+    if !w.comment.is_empty() {
+        head = head.tooltip(text(w.comment.clone()));
+    }
+    list = list.child(head);
+    if let Some((label, url, failed)) = w.pr {
+        let mut row = view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .pl(px(26.0))
+            .pr(px(8.0))
+            .child(
+                view()
+                    .flex_1()
+                    .child(small(label, if failed { "status.error" } else { "accent" }))
+                    .on_press(move |_: &()| {
+                        sidebar_action(handle, SidebarAction::OpenPr(url.clone()))
+                    }),
+            );
+        if failed {
+            let fid = id.clone();
+            row = row.child(text_button(tr!("交给 agent").into(), false, move || {
+                sidebar_action(handle, SidebarAction::FixChecks(fid.clone()))
+            }));
+        }
+        list = list.child(row);
+    }
+    if let Some((line, is_error)) = w.progress {
+        let mut row = view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .pl(px(26.0))
+            .pr(px(8.0))
+            .child(view().flex_1().child(small(
+                line,
+                if is_error {
+                    "status.error"
+                } else {
+                    "fg.secondary"
+                },
+            )));
+        if w.can_retry {
+            let rid = id.clone();
+            row = row.child(icon_button(Icon::Retry, tr!("重试"), move || {
+                sidebar_action(handle, SidebarAction::WorktreeRetry(rid.clone()))
+            }));
+        }
+        list = list.child(row);
+    }
+    for n in w.notes {
+        list = list.child(
+            view()
+                .pl(px(26.0))
+                .child(small(format!("! {n}"), "fg.secondary")),
+        );
+    }
+    if !w.pending.is_empty() {
+        let hashes: Vec<String> = w.pending.iter().map(|(_, h)| h.clone()).collect();
+        let mut card = view()
+            .flex_col()
+            .gap(px(4.0))
+            .mx(px(6.0))
+            .my(px(4.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .rounded(px(a.form.radii().1))
+            .bg(tok("bg.raised"))
+            .border_l(px(3.0))
+            .border_color(tok("status.working"))
+            .child(text(tr!("仓库要运行这些命令")).font_weight(FontWeight::SEMIBOLD));
+        for (c, _) in w.pending {
+            card = card.child(
+                text(c)
+                    .font_family("monospace")
+                    .text_size(px(11.0))
+                    .text_color(tok("fg.secondary")),
+            );
+        }
+        let (aid, sid) = (id.clone(), id.clone());
+        card = card.child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .child(text_button(
+                    tr!("批准并运行").into(),
+                    true,
+                    move || {
+                        sidebar_action(
+                            handle,
+                            SidebarAction::Approve {
+                                id: aid.clone(),
+                                hashes: hashes.clone(),
+                            },
+                        )
+                    },
+                ))
+                .child(text_button(tr!("不运行").into(), false, move || {
+                    sidebar_action(handle, SidebarAction::Skip(sid.clone()))
+                })),
+        );
+        list = list.child(card);
+    }
+    list
+}
+
+fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: usize) -> List {
+    let a = look();
+    let id = row.id.clone();
+    let detail = detail_line(&row, &a.form.sidebar_rows);
+    let name_cols = cols.saturating_sub(if indent { 8 } else { 6 });
+    let mut name = text(truncate_for_width(&row.label, name_cols));
+    if row.selected {
+        name = name.font_weight(FontWeight::SEMIBOLD);
+    }
+    let mut first = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(view().flex_1().child(name));
+    if row.unread {
+        first = first.child(
+            view()
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded(px(3.0))
+                .bg(tok("status.waiting")),
+        );
+    }
+    // 右侧：状态的字（出错的退出码、休眠）或悬停时的操作。
+    if !matches!(row.ring, Ring::Plain)
+        || row.status.starts_with('✕')
+        || row.status.starts_with('☾')
+    {
+        let tone = ring_look(row.ring).map_or("fg.tertiary", |(_, t)| t);
+        if row.status.starts_with('✕') || row.status.starts_with('☾') {
+            first = first.child(small(row.status.clone(), tone));
+        }
+    }
+    let mut acts = view()
+        .flex_row()
+        .gap(px(1.0))
+        .opacity(0.0)
+        .group_hover(|s| s.opacity(1.0));
+    if !row.selected && !row.beside {
+        let bid = id.clone();
+        acts = acts.child(icon_button(
+            Icon::Join,
+            tr!("放到当前栏的右边"),
+            move || sidebar_action(handle, SidebarAction::Beside(bid.clone())),
+        ));
+    }
+    if row.can_rest {
+        let rid = id.clone();
+        acts = acts.child(icon_button(
+            Icon::Rest,
+            tr!("休眠：停掉进程省内存，点它时接回会话"),
+            move || sidebar_action(handle, SidebarAction::Rest(rid.clone())),
+        ));
+    }
+    let (rv, cl, rn, pk) = (id.clone(), id.clone(), id.clone(), id.clone());
+    let browser = !row.browser.is_empty();
+    acts =
+        acts.child(icon_button(Icon::More, tr!("更多"), move || {
+            let (rv, cl, rn, pk) = (rv.clone(), cl.clone(), rn.clone(), pk.clone());
+            let mut items = vec![
+                MenuItem::new(tr!("看改动"))
+                    .on_select(move || sidebar_action(handle, SidebarAction::Review(rv.clone()))),
+                MenuItem::new(tr!("改名…"))
+                    .on_select(move || sidebar_action(handle, SidebarAction::Rename(rn.clone()))),
+            ];
+            if browser {
+                items.push(MenuItem::new(tr!("拾取网页元素")).on_select(move || {
+                    sidebar_action(handle, SidebarAction::PickElement(pk.clone()))
+                }));
+            }
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(tr!("关闭"))
+                    .destructive(true)
+                    .on_select(move || sidebar_action(handle, SidebarAction::Close(cl.clone()))),
+            );
+            show_menu(items);
+        }));
+    first = first.child(acts);
+    let mut body = view()
+        .flex_1()
+        .flex_col()
+        .gap(px(1.0))
+        .min_w(px(0.0))
+        .child(first);
+    if !detail.is_empty() {
+        body = body.child(small(
+            truncate_for_width(&detail, name_cols + 4),
+            "fg.tertiary",
+        ));
+    }
+    if !row.tasks.is_empty() {
+        body = body.child(small(
+            truncate_for_width(&row.tasks, name_cols + 4),
+            "accent2",
+        ));
+    }
+    let h = a.form.density.row_height();
+    let mut line = view()
+        .group()
+        .flex_row()
+        .items_start()
+        .gap(px(8.0))
+        .ml(px(if indent { 10.0 } else { 0.0 }))
+        .px(px(8.0))
+        .py(px((h - 22.0).max(2.0) / 2.0))
+        .rounded(px(a.form.radii().0.max(5.0)))
+        .hover(|s| s.bg(tok("hover")))
+        .child(agent_badge(&row.agent, row.ring))
+        .child(body);
+    if row.selected {
+        line = line
+            .bg(tok("selected"))
+            .border(px(1.0))
+            .border_color(tok("accent.soft"));
+    } else if row.beside {
+        line = line.bg(tok("hover"));
+    }
+    if !row.hint.is_empty() {
+        line = line.tooltip(text(row.hint.clone()));
+    }
+    let sid = id.clone();
+    list = list.child(
+        line.on_press(move |_: &()| sidebar_action(handle, SidebarAction::Select(sid.clone()))),
+    );
+    if !row.ports.is_empty() && !a.form.sidebar_rows.iter().any(|r| r == "port") {
+        let mut ports = view()
+            .flex_row()
+            .gap(px(4.0))
+            .pl(px(if indent { 46.0 } else { 36.0 }));
+        for (port, hint) in row.ports {
+            ports = ports.child(
+                view()
+                    .child(chip(format!(":{port}"), "accent", "accent.soft"))
+                    .tooltip(text(hint))
+                    .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPort(port))),
+            );
+        }
+        list = list.child(ports);
+    }
+    for card in row.cards {
+        let cid = card.id;
+        let mut c = view()
+            .flex_col()
+            .gap(px(4.0))
+            .ml(px(if indent { 40.0 } else { 30.0 }))
+            .mr(px(6.0))
+            .my(px(3.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .rounded(px(a.form.radii().1))
+            .bg(tok("bg.raised"))
+            .border_l(px(3.0))
+            .border_color(tok("status.waiting"))
+            .child(text(card.title).font_weight(FontWeight::SEMIBOLD))
+            .child(small(card.summary, "fg.secondary"));
+        let mut buttons = view().flex_row().gap(px(6.0)).flex_wrap();
+        for (i, (label, choice)) in card.buttons.into_iter().enumerate() {
+            buttons = buttons.child(text_button(label, i == 0, move || {
+                sidebar_action(handle, SidebarAction::AnswerFeed(cid, choice.clone()))
+            }));
+        }
+        c = c.child(buttons);
+        list = list.child(c);
+    }
+    list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_by_display_width() {
+        assert_eq!(truncate_for_width("很长的中文名字abc", 8), "很长的…");
+        assert_eq!(truncate_for_width("short", 8), "short");
+        assert_eq!(truncate_for_width("abcdefghij", 8), "abcdefg…");
+    }
+
+    #[test]
+    fn detail_follows_sidebar_rows() {
+        let row = SidebarRow {
+            id: "p".into(),
+            label: "x".into(),
+            status: String::new(),
+            ring: super::super::Ring::Idle,
+            msg: "改好了".into(),
+            hint: "/repo/app".into(),
+            unread: false,
+            selected: false,
+            beside: false,
+            can_rest: false,
+            cards: vec![],
+            ports: vec![(3000, String::new()), (5173, String::new())],
+            tasks: String::new(),
+            browser: String::new(),
+            agent: String::new(),
+        };
+        assert_eq!(detail_line(&row, &["port".into()]), ":3000 :5173");
+        assert_eq!(
+            detail_line(&row, &["latest".into(), "port".into()]),
+            "改好了 · :3000 :5173"
+        );
+        assert_eq!(detail_line(&row, &["dir".into()]), "app");
+        assert_eq!(detail_line(&row, &[]), "");
+    }
+}

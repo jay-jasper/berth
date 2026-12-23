@@ -201,6 +201,22 @@ fn hint(dir: &str) -> String {
     }
 }
 
+/// 哪种 agent：能接回会话的那个（`claude`、`codex`），否则 hook 报的程序名里认得出的；都没有是 shell（空）。
+fn agent_of(p: &PaneView) -> String {
+    if !p.resume.is_empty() {
+        return clean(&p.resume);
+    }
+    let app = p
+        .status
+        .as_ref()
+        .map(|s| s.app.to_ascii_lowercase())
+        .unwrap_or_default();
+    ["claude", "codex", "gemini", "opencode", "aider", "cursor"]
+        .into_iter()
+        .find(|a| app.contains(a))
+        .map_or_else(|| clean(&app), str::to_string)
+}
+
 pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
     let selected = model.selected(window);
     model
@@ -239,6 +255,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
                 cards: feed_cards(model, &p.id),
                 tasks: clean(&p.tasks),
                 browser: clean(&p.browser),
+                agent: agent_of(p),
                 ports: p
                     .ports
                     .iter()
@@ -294,6 +311,9 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
                 warnings,
             }),
             Node::Worktree(w) => Some(SidebarEntry::Worktree(WorktreeLine {
+                branch: clean(&w.branch),
+                status: w.status_label.to_string(),
+                comment: clean(&w.comment),
                 id: w.id,
                 title: w.title,
                 main: w.main,
@@ -563,6 +583,14 @@ mod tests {
             r[0].ports,
             vec![(5173, "node · 127.0.0.1:5173".to_string())]
         );
+    }
+
+    #[test]
+    fn agent_kind_is_known() {
+        let mut p = pane("p1aaaaaaaa", "/bin/zsh", true, None, 1);
+        assert_eq!(rows(&model(vec![p.clone()]), 1)[0].agent, "");
+        p.resume = "codex".into();
+        assert_eq!(rows(&model(vec![p]), 1)[0].agent, "codex");
     }
 
     #[test]

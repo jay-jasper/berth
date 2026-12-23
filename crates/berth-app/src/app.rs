@@ -1660,6 +1660,22 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::PopupClosed => self.focus_canvas(w),
+            SidebarAction::Settings => {
+                let config = self.settings.borrow().config();
+                self.ask(w, Ask::Settings(Box::new(config), None));
+            }
+            SidebarAction::Rename(pane) => {
+                let current = self
+                    .model
+                    .borrow()
+                    .panes()
+                    .iter()
+                    .find(|p| p.id == pane)
+                    .map(|p| p.given.clone());
+                if let Some(current) = current {
+                    self.ask(w, Ask::Rename { pane, current });
+                }
+            }
             SidebarAction::ToggleInbox => {
                 {
                     let mut open = self.inbox_open.borrow_mut();

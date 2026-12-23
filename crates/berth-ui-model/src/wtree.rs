@@ -25,6 +25,9 @@ pub struct WorktreeRow {
     pub main: bool,
     /// 工作区状态（`todo` 等）与备注：状态弹层的初值。
     pub status: String,
+    /// 分支名（分离时是「（分离）abc1234」）与给人看的状态。
+    pub branch: String,
+    pub status_label: &'static str,
     pub comment: String,
     /// 新建 / 目录的状况：(文字, 是不是错误)。
     pub progress: Option<(String, bool)>,
@@ -63,7 +66,7 @@ pub enum Node {
         /// `berth.toml` 的问题。
         warnings: Vec<String>,
     },
-    Worktree(WorktreeRow),
+    Worktree(Box<WorktreeRow>),
     /// 一个 pane（id）；它属于上面最近的那个 worktree 行，或「其他」。
     Pane {
         id: String,
@@ -118,6 +121,8 @@ fn row(w: &WorktreeState) -> WorktreeRow {
         }
     });
     WorktreeRow {
+        branch: branch.clone(),
+        status_label: status_text(&w.status),
         id: w.id.clone(),
         repo: w.repo.clone(),
         title,
@@ -169,7 +174,7 @@ pub fn tree(repos: &[RepoState], worktrees: &[WorktreeState], panes: &[PaneView]
                 .then_with(|| a.path.cmp(&b.path))
         });
         for w in mine {
-            out.push(Node::Worktree(row(w)));
+            out.push(Node::Worktree(Box::new(row(w))));
             for p in panes.iter().filter(|p| p.worktree == w.id) {
                 placed.insert(p.id.as_str());
                 out.push(Node::Pane { id: p.id.clone() });
@@ -210,6 +215,19 @@ mod tests {
             status: "todo".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn rows_carry_branch_and_status_apart() {
+        let mut w = wt("w1", "/r", "feat/x", false);
+        w.status = "in-review".into();
+        w.comment = "almost".into();
+        let r = row(&w);
+        assert_eq!(
+            (r.branch.as_str(), r.status_label),
+            ("feat/x", status_text("in-review"))
+        );
+        assert_eq!(r.comment, "almost");
     }
 
     fn pane(id: &str, worktree: &str) -> PaneView {

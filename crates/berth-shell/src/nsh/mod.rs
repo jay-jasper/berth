@@ -40,6 +40,7 @@ mod icon_paths;
 pub mod icons;
 #[cfg(target_os = "macos")]
 mod macos;
+mod sidebar_view;
 #[cfg(target_os = "macos")]
 mod uiqueue;
 pub use appearance::{Appearance, set_appearance};
@@ -277,20 +278,6 @@ pub enum Ring {
     Error,
 }
 
-impl Ring {
-    /// 空闲 / 在跑不提醒（灰）；等人醒目色；完成色；出错色（S2a 计划 3 Global Constraints）。
-    fn token(self) -> Option<&'static str> {
-        match self {
-            Ring::Plain => None,
-            Ring::Idle => Some("status.idle"),
-            Ring::Working => Some("status.working"),
-            Ring::Attention => Some("status.waiting"),
-            Ring::Done => Some("status.done"),
-            Ring::Error => Some("status.error"),
-        }
-    }
-}
-
 /// 侧栏的一行（S1b 计划 3；S2a 加状态环与消息）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarRow {
@@ -317,6 +304,8 @@ pub struct SidebarRow {
     pub tasks: String,
     /// 它的浏览器标签页的地址；空 = 没开过。有的话给一个「拾取」（Design Mode）。
     pub browser: String,
+    /// 哪种 agent（`claude`、`codex`、`gemini`……）；空 = shell。
+    pub agent: String,
 }
 
 /// Feed 卡片上的一个按钮（S2b）。
@@ -364,6 +353,10 @@ pub struct WorktreeLine {
     pub can_retry: bool,
     /// 分支的 PR（S6d）：(文字, 地址, 有失败的 check)。
     pub pr: Option<(String, String, bool)>,
+    /// 分支名、工作区状态（给人看的）、备注；title 是三者拼好的。
+    pub branch: String,
+    pub status: String,
+    pub comment: String,
 }
 
 /// 侧栏自上而下的条目（S3c：仓库 → worktree → pane）。
@@ -424,6 +417,10 @@ pub enum SidebarAction {
     PopupClosed,
     /// 点了「收件箱」入口：打开 / 收起面板。
     ToggleInbox,
+    /// 打开设置（侧栏底部的齿轮）。
+    Settings,
+    /// 给这个 pane 改名（行上的「更多」菜单）。
+    Rename(String),
     /// 点了收件箱里的一条。
     OpenItem(u64),
     /// 点了 Feed 卡片上的按钮。
@@ -1488,7 +1485,9 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
             _ => String::new(),
         };
         match crate::nsh_view::sidebar_width(layouts.get().get(&handle)) {
-            Some(w) => sidebar_view(handle, w, status, v.sidebars.get(&handle).cloned()),
+            Some(w) => {
+                sidebar_view::sidebar_view(handle, w, status, v.sidebars.get(&handle).cloned())
+            }
             None => view().into_element(),
         }
     });
@@ -1906,320 +1905,7 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
 }
 
 /// 侧栏：标题、可滚动的 pane 列表（点行选中，点「×」关闭）、「+ 新建」、底部连接状态。
-fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar>) -> AnyElement {
-    let mut col = view()
-        .w(px(width))
-        .flex_col()
-        .bg(tok("bg.sidebar"))
-        .text_color(tok("fg.primary"))
-        .child(text("Berth"));
-    if let Some(sb) = sidebar {
-        col = col.child(
-            view()
-                .child(text(sb.inbox_title))
-                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::ToggleInbox)),
-        );
-        let mut list = scroll().flex_1();
-        if let Some(items) = sb.inbox {
-            if items.is_empty() {
-                list = list.child(text(tr!("  （空）")).text_color(tok("fg.secondary")));
-            }
-            for item in items {
-                let id = item.id;
-                let mark = if item.unread { "• " } else { "  " };
-                let mut line = view()
-                    .flex_col()
-                    .child(text(format!("{mark}{}", item.title)));
-                if !item.body.is_empty() {
-                    line = line
-                        .child(text(format!("  {}", item.body)).text_color(tok("fg.secondary")));
-                }
-                list =
-                    list.child(line.on_press(move |_: &()| {
-                        sidebar_action(handle, SidebarAction::OpenItem(id))
-                    }));
-            }
-            list = list.child(text("──────").text_color(tok("stroke.strong")));
-        }
-        for entry in sb.entries {
-            list = match entry {
-                SidebarEntry::Repo {
-                    root,
-                    name,
-                    warnings,
-                } => {
-                    let (new_root, forget_root) = (root.clone(), root);
-                    let mut head = view()
-                        .flex_row()
-                        .bg(tok("bg.raised"))
-                        .child(view().flex_1().child(text(format!("▾ {name}"))))
-                        .child(view().child(text(" + worktree ")).on_press(move |_: &()| {
-                            sidebar_action(handle, SidebarAction::NewWorktree(new_root.clone()))
-                        }))
-                        .child(view().child(text(tr!(" 移除 "))).on_press(move |_: &()| {
-                            sidebar_action(handle, SidebarAction::ForgetRepo(forget_root.clone()))
-                        }));
-                    if !warnings.is_empty() {
-                        head = head.child(text(" !").text_color(tok("status.working")));
-                    }
-                    let mut l = list.child(head);
-                    for w in warnings {
-                        l = l.child(text(format!("  ! {w}")).text_color(tok("status.working")));
-                    }
-                    l
-                }
-                SidebarEntry::Worktree(w) => worktree_lines(handle, list, w),
-                SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent),
-                SidebarEntry::Others => {
-                    list.child(view().bg(tok("bg.raised")).child(text(tr!("▾ 其他"))))
-                }
-            };
-        }
-        list = list.child(
-            view()
-                .child(text(tr!("+ 新建")))
-                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
-        );
-        list = list.child(
-            view()
-                .child(text(tr!("添加仓库…")))
-                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::AddRepo)),
-        );
-        col = col.child(list);
-        for n in sb.notices {
-            col = col.child(text(n).text_color(tok("status.error")));
-        }
-        if let Some(line) = sb.status_line {
-            col = col.child(text(line));
-        }
-        col = col.child(text(sb.footer));
-    }
-    if !status.is_empty() {
-        col = col.child(text(status));
-    }
-    col.into_element()
-}
-
-/// 侧栏里的小按钮。
-fn side_button(handle: u32, label: &str, action: SidebarAction) -> AnyElement {
-    view()
-        .child(text(format!(" {label} ")))
-        .on_press(move |_: &()| sidebar_action(handle, action.clone()))
-        .into_element()
-}
-
 type List = nsh_core::element::Scroll;
-
-/// worktree 行：标题与操作、进度 / 错误、提示、审批卡片（S3c）。
-fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
-    let mut head = view()
-        .flex_row()
-        .bg(tok("bg.raised"))
-        .child(view().flex_1().child(text(format!(" {}", w.title))))
-        .child(side_button(
-            handle,
-            "+ pane",
-            SidebarAction::WorktreePane(w.id.clone()),
-        ))
-        .child(side_button(
-            handle,
-            tr!("状态"),
-            SidebarAction::WorktreeStatus(w.id.clone()),
-        ));
-    if !w.main {
-        head = head.child(side_button(
-            handle,
-            tr!("删除"),
-            SidebarAction::WorktreeRemove(w.id.clone()),
-        ));
-    }
-    list = list.child(head);
-    if let Some((label, url, failed)) = w.pr {
-        let mut row = view().flex_row().child(
-            view()
-                .flex_1()
-                .child(text(format!("   {label}")).text_color(if failed {
-                    tok("status.error")
-                } else {
-                    tok("accent")
-                }))
-                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPr(url.clone()))),
-        );
-        if failed {
-            row = row.child(side_button(
-                handle,
-                tr!("交给 agent"),
-                SidebarAction::FixChecks(w.id.clone()),
-            ));
-        }
-        list = list.child(row);
-    }
-    if let Some((line, is_error)) = w.progress {
-        let mut row =
-            view()
-                .flex_row()
-                .child(
-                    view()
-                        .flex_1()
-                        .child(text(format!("   {line}")).text_color(if is_error {
-                            tok("status.error")
-                        } else {
-                            tok("fg.secondary")
-                        })),
-                );
-        if w.can_retry {
-            row = row.child(side_button(
-                handle,
-                tr!("重试"),
-                SidebarAction::WorktreeRetry(w.id.clone()),
-            ));
-        }
-        list = list.child(row);
-    }
-    for n in w.notes {
-        list = list.child(text(format!("   ! {n}")).text_color(tok("fg.secondary")));
-    }
-    if !w.pending.is_empty() {
-        let mut card = view()
-            .flex_col()
-            .bg(tok("accent.soft"))
-            .child(text(tr!("仓库要运行这些命令")).text_color(tok("status.working")));
-        let hashes: Vec<String> = w.pending.iter().map(|(_, h)| h.clone()).collect();
-        for (c, _) in w.pending {
-            card = card.child(text(c).font_family("monospace"));
-        }
-        card = card.child(
-            view()
-                .flex_row()
-                .child(side_button(
-                    handle,
-                    tr!("[批准并运行]"),
-                    SidebarAction::Approve {
-                        id: w.id.clone(),
-                        hashes,
-                    },
-                ))
-                .child(side_button(
-                    handle,
-                    tr!("[不运行]"),
-                    SidebarAction::Skip(w.id.clone()),
-                )),
-        );
-        list = list.child(card);
-    }
-    list
-}
-
-/// pane 行与它的 Feed 卡片。
-fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> List {
-    let pad = if indent { "  " } else { "" };
-    let (select_id, close_id, review_id) = (row.id.clone(), row.id.clone(), row.id.clone());
-    let unread = if row.unread { " •" } else { "" };
-    let mut glyph = text(format!("{pad}{}", row.status));
-    if let Some(t) = row.ring.token() {
-        glyph = glyph.text_color(tok(t));
-    }
-    let mut main = view()
-        .flex_1()
-        .flex_row()
-        .child(glyph)
-        .child(text(format!(" {}{unread}", row.label)));
-    if !row.msg.is_empty() {
-        main = main.child(text(format!("  {}", row.msg)).text_color(tok("fg.secondary")));
-    }
-    if !row.hint.is_empty() {
-        main = main.tooltip(text(row.hint.clone()));
-    }
-    let main = main
-        .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Select(select_id.clone())));
-    let review = view()
-        .child(text(tr!(" 审 ")))
-        .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Review(review_id.clone())));
-    let close = view()
-        .child(text(" × "))
-        .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Close(close_id.clone())));
-    let mut line = view().flex_row().child(main);
-    // 已经在这个窗口里显示着的不用再「并」。
-    if !row.selected && !row.beside {
-        let id = row.id.clone();
-        line = line.child(
-            view()
-                .child(text(tr!(" 并 ")))
-                .tooltip(text(tr!("放到当前栏的右边")))
-                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Beside(id.clone()))),
-        );
-    }
-    if row.can_rest {
-        let id = row.id.clone();
-        line = line.child(
-            view()
-                .child(text(tr!(" 休 ")))
-                .tooltip(text(tr!("休眠：停掉进程省内存，点它时接回会话")))
-                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::Rest(id.clone()))),
-        );
-    }
-    line = line.child(review).child(close);
-    if row.selected {
-        line = line.bg(tok("selected"));
-    } else if row.beside {
-        line = line.bg(tok("hover"));
-    }
-    list = list.child(line);
-    if !row.tasks.is_empty() {
-        list = list.child(text(format!("{pad}   {}", row.tasks)).text_color(tok("accent2")));
-    }
-    if !row.browser.is_empty() {
-        let id = row.id.clone();
-        let shown: String = row.browser.chars().take(40).collect();
-        list = list.child(
-            view()
-                .flex_row()
-                .child(
-                    text(tr!("{pad}   网页 {shown} ", pad = pad, shown = shown))
-                        .text_color(tok("fg.secondary")),
-                )
-                .child(
-                    view()
-                        .child(text(tr!(" 拾取 ")).text_color(tok("accent")))
-                        .tooltip(text(tr!(
-                            "在浏览器里点一个元素，把它的 HTML、样式与截图交给这个 agent"
-                        )))
-                        .on_press(move |_: &()| {
-                            sidebar_action(handle, SidebarAction::PickElement(id.clone()))
-                        }),
-                )
-                .tooltip(text(row.browser.clone())),
-        );
-    }
-    if !row.ports.is_empty() {
-        let mut ports = view().flex_row().child(text(format!("{pad}   ")));
-        for (port, hint) in row.ports {
-            ports = ports.child(
-                view()
-                    .child(text(format!(":{port} ")).text_color(tok("accent")))
-                    .tooltip(text(hint))
-                    .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPort(port))),
-            );
-        }
-        list = list.child(ports);
-    }
-    for card in row.cards {
-        let id = card.id;
-        let c = view()
-            .flex_col()
-            .bg(tok("accent.soft"))
-            .child(text(card.title).text_color(tok("status.working")))
-            .child(text(card.summary));
-        let mut buttons = view().flex_row();
-        for (label, choice) in card.buttons {
-            buttons = buttons.child(view().child(text(format!(" [{label}] "))).on_press(
-                move |_: &()| sidebar_action(handle, SidebarAction::AnswerFeed(id, choice.clone())),
-            ));
-        }
-        list = list.child(c.child(buttons));
-    }
-    list
-}
 
 /// `path`：从根往下第几个孩子，拖完分隔条时说明是哪一层。
 fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>) -> AnyElement {
