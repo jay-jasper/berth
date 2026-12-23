@@ -1759,33 +1759,43 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             }
             FormItem::Toggle { key, label, on } => {
                 let on = picks.get(&key).map_or(on, |v| v == "1");
-                // 开关：一个小方框，开着是强调色加对勾。
-                let mut boxed = view()
-                    .w(px(16.0))
-                    .h(px(16.0))
+                // 系统风格的开关：胶囊轨道、圆点滑块，开着是强调色（spec §5.9）。
+                // 行为（键盘的空格 / 回车、读屏的开关角色）交给 nsh-base 的 Switch，样子自己画。
+                let thumb = view()
+                    .w(px(11.0))
+                    .h(px(11.0))
+                    .rounded(px(6.0))
+                    .bg(tok("fg.on_accent"))
+                    .shadow_sm();
+                let track = view()
+                    .w(px(26.0))
+                    .h(px(15.0))
                     .flex_none()
+                    .flex_row()
                     .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .border(px(1.0))
-                    .border_color(tok(if on { "accent" } else { "stroke.strong" }));
-                if on {
-                    boxed = boxed.bg(tok("accent")).child(icons::icon(
-                        icons::Icon::Check,
-                        12.0,
-                        "fg.on_accent",
-                    ));
+                    .px(px(2.0))
+                    .rounded(px(8.0))
+                    .bg(tok(if on { "accent" } else { "stroke.strong" }));
+                let track = match on {
+                    true => track.justify_end(),
+                    false => track.justify_start(),
                 }
+                .child(thumb);
                 col.child(
-                    view()
-                        .flex_row()
-                        .items_start()
-                        .gap(px(8.0))
-                        .child(boxed)
-                        .child(view().flex_1().child(text(label)))
-                        .on_press(move |_: &()| {
-                            form_pick(handle, &key, if on { "0" } else { "1" }.to_string());
-                        }),
+                    nsh_base::switch()
+                        .checked(on)
+                        .accessibility_label(label.clone())
+                        .on_change(move |next: &bool| {
+                            form_pick(handle, &key, if *next { "1" } else { "0" }.to_string());
+                        })
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(track)
+                                .child(view().flex_1().child(text(label))),
+                        ),
                 )
             }
             FormItem::Choice {
@@ -1794,14 +1804,14 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 selected,
             } => {
                 let current = picks.get(&key).cloned().unwrap_or(selected);
-                // 分段按钮：选中的是强调色的浅底。
+                // 分段按钮（系统风格）：一条凹槽，选中的那段浮起来。
                 let mut row = view()
                     .flex_row()
                     .flex_wrap()
-                    .gap(px(4.0))
-                    .p(px(3.0))
-                    .rounded(px(8.0))
-                    .bg(tok("bg.panel"));
+                    .gap(px(2.0))
+                    .p(px(2.0))
+                    .rounded(px(7.0))
+                    .bg(tok("hover"));
                 for (value, label) in options {
                     let key = key.clone();
                     let mut b = view()
@@ -1811,7 +1821,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         .hover(|s| s.bg(tok("hover")))
                         .child(text(label));
                     if value == current {
-                        b = b.bg(tok("accent.soft")).text_color(tok("accent"));
+                        b = b
+                            .bg(tok("bg.raised"))
+                            .shadow_sm()
+                            .text_color(tok("fg.primary"));
                     }
                     row = row.child(b.on_press(move |_: &()| {
                         form_pick(handle, &key, value.clone());
