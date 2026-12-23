@@ -1348,6 +1348,8 @@ impl App {
                 | Ask::Commands(_)
                 | Ask::Welcome { .. }
                 | Ask::Appearance(_)
+                | Ask::Keys(..)
+                | Ask::Remotes(_)
                 | Ask::Settings(..),
             ) => {}
             Some(Ask::Link { uri, reveal, .. }) => {
@@ -1688,6 +1690,59 @@ impl App {
         }
     }
 
+    /// 设置换到另一页（当前页没保存的改动不带过去）。
+    fn open_pref_page(self: &Rc<App>, w: WindowId, page: &str) {
+        self.answer(w, false);
+        let config = self.settings.borrow().config();
+        match page {
+            "appearance" => self.open_appearance(w),
+            "keys" => self.ask(w, Ask::Keys(config.keys, None)),
+            "remotes" => {
+                let names = self
+                    .settings
+                    .borrow()
+                    .remotes()
+                    .into_iter()
+                    .map(|r| r.name)
+                    .collect();
+                self.ask(w, Ask::Remotes(names));
+            }
+            _ => self.ask(w, Ask::Settings(Box::new(config), None)),
+        }
+    }
+
+    /// 快捷键页、远端页的按钮。
+    fn prefs_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
+        let path = self.settings.borrow().path();
+        let keys = self.settings.borrow().config().keys;
+        let edits = match submit.action.as_str() {
+            berth_shell::form::CANCEL => return self.answer(w, false),
+            crate::settings_form::OPEN_FILE => {
+                if let Some(path) = path {
+                    open_in_editor(&path);
+                }
+                return self.answer(w, false);
+            }
+            crate::prefs::SAVE_KEYS => crate::prefs::key_edits(&keys, submit, |k| shortcuts(k).1),
+            crate::prefs::RESET_KEYS => Ok(crate::prefs::reset_edits(&keys)),
+            _ => return,
+        };
+        let Some(path) = path else { return };
+        let status = match edits.and_then(|e| match e.is_empty() {
+            true => Ok(false),
+            false => berth_client::config::write_settings(&path, &e).map(|()| true),
+        }) {
+            Ok(true) => {
+                self.refresh_settings();
+                tr!("已保存，重启 Berth 后生效").to_string()
+            }
+            Ok(false) => tr!("没有改动").to_string(),
+            Err(why) => why,
+        };
+        let keys = self.settings.borrow().config().keys;
+        self.ask(w, Ask::Keys(keys, Some(status)));
+    }
+
     /// 设置窗口的按钮：保存（只改动到的键）、取消、打开配置文件。
     fn settings_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
         use crate::settings_form::{OPEN_FILE, SAVE};
@@ -1954,6 +2009,19 @@ impl App {
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Welcome { .. })) =>
             {
                 self.welcome_submit(w, &submit);
+            }
+            // 设置的分页：切到那一页。
+            SidebarAction::Form(submit) if submit.action.starts_with(crate::prefs::PAGE) => {
+                let page = submit.action[crate::prefs::PAGE.len()..].to_string();
+                self.open_pref_page(w, &page);
+            }
+            SidebarAction::Form(submit)
+                if matches!(
+                    self.asks.borrow().get(&w),
+                    Some(Ask::Keys(..) | Ask::Remotes(_))
+                ) =>
+            {
+                self.prefs_submit(w, &submit);
             }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Settings(..))) =>

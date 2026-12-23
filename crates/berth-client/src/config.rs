@@ -371,6 +371,8 @@ pub enum Setting {
     Float(f64),
     Bool(bool),
     List(Vec<String>),
+    /// 删掉这个键（回到默认）。
+    Remove,
 }
 
 /// 把几项设置写进配置文件：只改这几个键，别的（用户自己写的注释、别的项）原样留着。
@@ -381,7 +383,14 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
         .parse()
         .map_err(|e| berth_i18n::tr!("配置文件有语法错误，先在文件里改好：{e}", e = e))?;
     for (table, key, v) in edits {
+        if *v == Setting::Remove {
+            if let Some(t) = doc.get_mut(table).and_then(|t| t.as_table_like_mut()) {
+                t.remove(key);
+            }
+            continue;
+        }
         let item = match v {
+            Setting::Remove => unreachable!("handled above"),
             Setting::Str(s) => toml_edit::value(s.as_str()),
             Setting::Int(n) => toml_edit::value(*n),
             Setting::Float(f) => toml_edit::value(*f),
@@ -786,6 +795,18 @@ mod tests {
         let bad = write_settings(&path, &[("app", "language", Setting::Str("fr".into()))]);
         assert!(bad.is_err());
         assert_eq!(load(&path).0.unwrap().language, "en");
+        // 删掉一个键：回到默认，别的留着；没有这个键、没有这一节也不出错。
+        std::fs::write(&path, "[keys]\ncopy = \"mod+shift+j\"\nfind = \"mod+g\"\n").unwrap();
+        write_settings(
+            &path,
+            &[
+                ("keys", "copy", Setting::Remove),
+                ("nope", "x", Setting::Remove),
+            ],
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("copy") && text.contains("find"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

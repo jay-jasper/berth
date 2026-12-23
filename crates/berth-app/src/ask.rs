@@ -32,6 +32,10 @@ pub enum Ask {
     Appearance(Box<crate::appearance_page::Page>),
     /// 首次启动的欢迎：现在配置里的语言。
     Welcome { language: String },
+    /// 设置的快捷键页：`[keys]` 现在写的、上一次保存的结果。
+    Keys(Vec<(String, String)>, Option<String>),
+    /// 设置的远端页：配置里的远端。
+    Remotes(Vec<String>),
     /// 设置窗口：打开时的配置；上一次保存的问题与那次填的（没有就是 None）。
     Settings(
         Box<berth_client::config::Config>,
@@ -90,24 +94,34 @@ pub fn form(ask: &Ask) -> Form {
         return p.form();
     }
     if let Ask::Appearance(p) = ask {
-        return crate::appearance_page::form(
+        let mut f = crate::appearance_page::form(
             &p.values,
             p.swatches.clone(),
             p.id,
             berth_theme::Os::current(),
             p.status.clone(),
         );
+        f.items.splice(0..0, crate::prefs::tabs("appearance"));
+        return f;
+    }
+    if let Ask::Keys(keys, status) = ask {
+        return crate::prefs::keys_form(keys, status.clone());
+    }
+    if let Ask::Remotes(names) = ask {
+        return crate::prefs::remotes_form(names);
     }
     if let Ask::Welcome { language } = ask {
         return crate::welcome::form(language);
     }
     if let Ask::Settings(config, status) = ask {
-        return match status {
+        let mut f = match status {
             Some((why, typed)) => {
                 crate::settings_form::form(config, Some(why.clone()), Some(typed))
             }
             None => crate::settings_form::form(config, None, None),
         };
+        f.items.splice(0..0, crate::prefs::tabs("general"));
+        return f;
     }
     if let Ask::Rename { current, .. } = ask {
         return Form {
@@ -215,6 +229,8 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Commands(_)
         | Ask::Welcome { .. }
         | Ask::Appearance(_)
+        | Ask::Keys(..)
+        | Ask::Remotes(_)
         | Ask::Settings(..) => {
             unreachable!("built above")
         }
