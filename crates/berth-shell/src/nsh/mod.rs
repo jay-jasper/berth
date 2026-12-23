@@ -1712,17 +1712,15 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     };
     match form.bottom {
         true => overlay().child(dialog).into_element(),
+        // 覆盖层本身横着铺满窗口（它是固定定位的盒子，自己没有宽度：里面再套一层 left/right 0 是零宽，
+        // 对话框会以窗口左边为中心、一半在窗口外面）。
         false => overlay()
-            .child(
-                view()
-                    .absolute()
-                    .top(px(56.0))
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .flex_row()
-                    .justify_center()
-                    .child(dialog),
-            )
+            .left_0()
+            .right_0()
+            .top(px(56.0))
+            .flex_row()
+            .justify_center()
+            .child(dialog)
             .into_element(),
     }
 }
