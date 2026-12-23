@@ -1,0 +1,166 @@
+//! 界面图标（Lucide，ISC）：画布描路径（`icon_paths.rs` 由 scripts/gen-icons.py 生成），颜色取主题令牌。
+
+use nsh_core::canvas::{LineCap, LineJoin};
+use nsh_core::prelude::*;
+
+use super::appearance::tok;
+use super::icon_paths::ICONS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Plus,
+    More,
+    Settings,
+    Branch,
+    Inbox,
+    Check,
+    X,
+    Rest,
+    SplitRight,
+    SplitDown,
+    Diff,
+    Compose,
+    Terminal,
+    Folder,
+    Warning,
+    Spinner,
+    Circle,
+    Join,
+    Search,
+    ChevronDown,
+    ChevronRight,
+    Trash,
+    Retry,
+    Open,
+    Eye,
+    Bookmark,
+}
+
+pub const ALL: [Icon; 26] = [
+    Icon::Plus,
+    Icon::More,
+    Icon::Settings,
+    Icon::Branch,
+    Icon::Inbox,
+    Icon::Check,
+    Icon::X,
+    Icon::Rest,
+    Icon::SplitRight,
+    Icon::SplitDown,
+    Icon::Diff,
+    Icon::Compose,
+    Icon::Terminal,
+    Icon::Folder,
+    Icon::Warning,
+    Icon::Spinner,
+    Icon::Circle,
+    Icon::Join,
+    Icon::Search,
+    Icon::ChevronDown,
+    Icon::ChevronRight,
+    Icon::Trash,
+    Icon::Retry,
+    Icon::Open,
+    Icon::Eye,
+    Icon::Bookmark,
+];
+
+impl Icon {
+    /// icons/ 里的文件名。
+    pub fn file(self) -> &'static str {
+        match self {
+            Icon::Plus => "plus",
+            Icon::More => "ellipsis",
+            Icon::Settings => "settings",
+            Icon::Branch => "git-branch",
+            Icon::Inbox => "inbox",
+            Icon::Check => "check",
+            Icon::X => "x",
+            Icon::Rest => "moon",
+            Icon::SplitRight => "columns-2",
+            Icon::SplitDown => "rows-2",
+            Icon::Diff => "diff",
+            Icon::Compose => "pencil",
+            Icon::Terminal => "terminal",
+            Icon::Folder => "folder",
+            Icon::Warning => "triangle",
+            Icon::Spinner => "loader-circle",
+            Icon::Circle => "circle",
+            Icon::Join => "panel-right",
+            Icon::Search => "search",
+            Icon::ChevronDown => "chevron-down",
+            Icon::ChevronRight => "chevron-right",
+            Icon::Trash => "trash",
+            Icon::Retry => "refresh-cw",
+            Icon::Open => "external-link",
+            Icon::Eye => "eye",
+            Icon::Bookmark => "bookmark",
+        }
+    }
+
+    fn paths(self) -> &'static [&'static str] {
+        let f = self.file();
+        ICONS.iter().find(|(n, _)| *n == f).map_or(&[], |(_, d)| d)
+    }
+}
+
+/// 一个 `size` pt 见方的图标，描边用令牌 `color` 的颜色。
+pub fn icon(i: Icon, size: f32, color: &str) -> AnyElement {
+    let scale = size / 24.0;
+    let mut p = Painter::new()
+        .scale(scale, scale)
+        .stroke_color(tok(color))
+        .line_width(2.0)
+        .line_cap(LineCap::Round)
+        .line_join(LineJoin::Round);
+    for d in i.paths() {
+        p = p.stroke_svg(d);
+    }
+    canvas(p.finish())
+        .w(px(size))
+        .h(px(size))
+        .flex_none()
+        .into_element()
+}
+
+/// 图标按钮：22 pt 见方的点击区，悬停有底色，鼠标停住显示 `tip`。
+pub fn icon_button(i: Icon, tip: &str, on_press: impl Fn() + 'static) -> AnyElement {
+    let radius = super::appearance::look().form.radii().0;
+    view()
+        .w(px(22.0))
+        .h(px(22.0))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius.max(4.0)))
+        .hover(|s| s.bg(tok("hover")))
+        .child(icon(i, 14.0, "fg.secondary"))
+        .tooltip(text(tip.to_string()))
+        .on_press(move |_: &()| on_press())
+        .into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_has_paths() {
+        for i in ALL {
+            assert!(!i.paths().is_empty(), "{i:?}");
+            for d in i.paths() {
+                assert!(
+                    !nsh_core::canvas::parse_svg_path(d).is_empty(),
+                    "{i:?}: {d}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_svg_file_is_used() {
+        for (file, _) in ICONS {
+            assert!(ALL.iter().any(|i| i.file() == *file), "{file}");
+        }
+    }
+}

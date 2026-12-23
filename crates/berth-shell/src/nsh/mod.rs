@@ -36,6 +36,8 @@ use crate::types::{
 };
 
 pub mod appearance;
+mod icon_paths;
+pub mod icons;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
