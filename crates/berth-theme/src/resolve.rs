@@ -1,6 +1,6 @@
 //! 配置里的 `[appearance]` → 用哪个主题、什么造型（spec §5.6）。数值夹在范围里，出问题的写进警告。
 
-use crate::form::{Form, preset};
+use crate::form::{Form, preset_for};
 use crate::{ThemeFile, Tokens};
 use std::path::Path;
 
@@ -238,7 +238,7 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         crate::find_builtin(crate::DEFAULT_THEME).expect("default theme is built in")
     });
     let default_form = default_form(&theme.name);
-    let mut form = match cfg.form.as_deref().map(|f| (f, preset(f))) {
+    let mut form = match cfg.form.as_deref().map(|f| (f, preset_for(f, os))) {
         Some((_, Some(f))) => f,
         Some((bad, None)) => {
             w.push(format!(
@@ -246,9 +246,9 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
                 shown(bad),
                 crate::form::PRESETS.join(" / ")
             ));
-            preset(default_form).expect("preset")
+            preset_for(default_form, os).expect("preset")
         }
-        None => preset(default_form).expect("preset"),
+        None => preset_for(default_form, os).expect("preset"),
     };
     if os != Os::MacOs {
         form.title_bar = crate::form::TitleBar::System;
@@ -363,7 +363,7 @@ mod tests {
         let (r, _) = resolve(&cfg(Some("Afterglow"), None, &[]), None, Os::MacOs);
         assert_eq!(r.form.panels, Panels::Floating);
         let (r, _) = resolve(&cfg(Some("纸面"), None, &[]), None, Os::MacOs);
-        assert_eq!(r.form, crate::form::preset("paper").unwrap());
+        assert_eq!(r.form, crate::form::preset_for("paper", Os::MacOs).unwrap());
     }
 
     #[test]
@@ -478,5 +478,17 @@ mod tests {
         );
         assert!(!r.form.motion);
         assert_eq!(w.len(), 3, "{w:?}");
+    }
+
+    #[test]
+    fn user_values_beat_the_table() {
+        let (r, _) = resolve(
+            &cfg(None, None, &[("ui_font_size", 15.0.into())]),
+            None,
+            Os::Windows,
+        );
+        assert_eq!(r.form.ui_font_size, 15.0);
+        let (r, _) = resolve(&AppearanceConfig::default(), None, Os::Windows);
+        assert_eq!(r.form.ui_font_size, 14.0);
     }
 }

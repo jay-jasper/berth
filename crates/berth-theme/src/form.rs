@@ -29,12 +29,17 @@ pub enum Density {
 }
 
 impl Density {
-    /// 侧栏一行的高度（pt）。
-    pub fn row_height(self) -> f32 {
+    /// 侧栏一行的高度（pt），按平台规范（spec §5.9）：macOS 22/26/30、Windows 28/32/36、Linux 24/28/32。
+    pub fn row_height(self, os: crate::Os) -> f32 {
+        let base = match os {
+            crate::Os::MacOs => 22.0,
+            crate::Os::Windows => 28.0,
+            crate::Os::Linux => 24.0,
+        };
         match self {
-            Density::Compact => 24.0,
-            Density::Standard => 30.0,
-            Density::Comfortable => 36.0,
+            Density::Compact => base,
+            Density::Standard => base + 4.0,
+            Density::Comfortable => base + 8.0,
         }
     }
 }
@@ -99,6 +104,25 @@ impl Form {
         let r = self.radius;
         (r * 0.5, r, (r * 1.6).min(20.0))
     }
+}
+
+/// 一个预设，套上平台规范的默认（spec §5.9）：界面字号 macOS / Linux 13、Windows 14 且用 Segoe UI；
+/// macOS 的分隔线 0.5 pt。用户写了的照用户的（`resolve` 之后套）。
+pub fn preset_for(name: &str, os: crate::Os) -> Option<Form> {
+    let mut f = preset(name)?;
+    match os {
+        crate::Os::MacOs => {
+            if f.border > 0.0 {
+                f.border = 0.5;
+            }
+        }
+        crate::Os::Windows => {
+            f.ui_font_size = 14.0;
+            f.ui_font = "Segoe UI".into();
+        }
+        crate::Os::Linux => {}
+    }
+    Some(f)
 }
 
 /// 一个预设（spec §5.3 的表；其余项用 §5.5 的默认）。
@@ -186,6 +210,26 @@ mod tests {
             ..preset("flat").unwrap()
         };
         assert_eq!(f.radii(), (10.0, 20.0, 20.0));
-        assert_eq!(Density::Comfortable.row_height(), 36.0);
+        assert_eq!(Density::Comfortable.row_height(crate::Os::Windows), 36.0);
+    }
+
+    #[test]
+    fn row_heights_follow_the_platform_table() {
+        use crate::Os;
+        let rows = |os| {
+            [Density::Compact, Density::Standard, Density::Comfortable].map(|d| d.row_height(os))
+        };
+        assert_eq!(rows(Os::MacOs), [22.0, 26.0, 30.0]);
+        assert_eq!(rows(Os::Windows), [28.0, 32.0, 36.0]);
+        assert_eq!(rows(Os::Linux), [24.0, 28.0, 32.0]);
+        let mac = preset_for("flat", Os::MacOs).unwrap();
+        let win = preset_for("flat", Os::Windows).unwrap();
+        assert_eq!((mac.ui_font_size, mac.border), (13.0, 0.5));
+        assert_eq!(
+            (win.ui_font_size, win.ui_font.as_str(), win.border),
+            (14.0, "Segoe UI", 1.0)
+        );
+        // 纸面本来没有边框：哪个平台都没有。
+        assert_eq!(preset_for("paper", Os::MacOs).unwrap().border, 0.0);
     }
 }

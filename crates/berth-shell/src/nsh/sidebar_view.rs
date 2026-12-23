@@ -661,7 +661,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
             "accent2",
         ));
     }
-    let h = a.form.density.row_height();
+    let h = a.form.density.row_height(berth_theme::Os::current());
     let mut line = view()
         .group()
         .flex_row()
