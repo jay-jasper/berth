@@ -217,6 +217,15 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
     Ok(())
 }
 
+/// 没写 `form` 时这个主题配哪个造型预设。
+pub fn default_form(theme: &str) -> &'static str {
+    match theme {
+        "晚霞" => "floating",
+        "纸面" => "paper",
+        _ => "flat",
+    }
+}
+
 pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved, Vec<String>) {
     let mut w = Vec::new();
     let name = cfg.theme.as_deref().unwrap_or(crate::DEFAULT_THEME);
@@ -228,11 +237,7 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         ));
         crate::find_builtin(crate::DEFAULT_THEME).expect("default theme is built in")
     });
-    let default_form = match theme.name.as_str() {
-        "晚霞" => "floating",
-        "纸面" => "paper",
-        _ => "flat",
-    };
+    let default_form = default_form(&theme.name);
     let mut form = match cfg.form.as_deref().map(|f| (f, preset(f))) {
         Some((_, Some(f))) => f,
         Some((bad, None)) => {

@@ -1471,54 +1471,43 @@ impl App {
     fn look_changed(self: &Rc<App>) {
         self.settings.borrow().apply(&mut self.model.borrow_mut());
         self.apply(Event::ThemeChanged);
+        // 侧栏宽度在布局里：每个窗口重新下发一次。
+        let windows: Vec<WindowId> = self.splits.borrow().windows();
+        for win in windows {
+            self.apply_layout(win);
+        }
         self.redraw_all();
     }
 
     /// 打开外观页。
     fn open_appearance(self: &Rc<App>, w: WindowId) {
-        let (values, dir) = {
+        let (config, dir) = {
             let s = self.settings.borrow();
-            (
-                crate::appearance_page::initial(&s.config().appearance, &s.appearance),
-                s.themes_dir(),
-            )
+            (s.config().appearance, s.themes_dir())
         };
-        let page = crate::appearance_page::Page {
-            opened: values.clone(),
-            values,
-            swatches: crate::appearance_page::swatches(dir.as_deref()),
-            id: 1,
-            status: None,
-        };
+        let swatches = crate::appearance_page::swatches(dir.as_deref());
+        let page = crate::appearance_page::Page::open(config, dir, swatches);
         self.ask(w, Ask::Appearance(Box::new(page)));
     }
 
     /// 外观页的改动、保存与取消。
     fn appearance_submit(self: &Rc<App>, w: WindowId, submit: berth_shell::form::Submit) {
-        use crate::appearance_page::{CHANGE, SAVE, apply_preset, draft, edits};
+        use crate::appearance_page::{CHANGE, SAVE};
         let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
             return;
         };
         match submit.action.as_str() {
             CHANGE => {
-                let mut values = submit.values.clone();
-                let preset = values.get("form").cloned().unwrap_or_default();
-                if page.values.get("form") != Some(&preset) && preset != "custom" {
-                    // 换了预设：参数回到预设的值，表单按新的值重画。
-                    values = apply_preset(&values, &preset);
-                    page.id += 1;
-                }
-                page.values = values;
-                self.settings.borrow_mut().preview(&draft(&page.values));
+                page.change(&submit.values, None);
+                self.settings.borrow_mut().preview(&page.draft());
                 self.look_changed();
                 self.asks.borrow_mut().insert(w, Ask::Appearance(page));
                 self.update_sidebar();
             }
             SAVE => {
-                page.values = submit.values.clone();
-                let changes = edits(&page.opened, &page.values, |name| {
-                    berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon)
-                });
+                page.change(&submit.values, None);
+                let changes = page
+                    .edits(|name| berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon));
                 let path = self.settings.borrow().path();
                 let written = match (path, changes.is_empty()) {
                     (_, true) => Ok(()),
@@ -1527,7 +1516,7 @@ impl App {
                 };
                 match written {
                     Ok(()) => {
-                        // 先换掉「打开时」的值，answer 里的撤回就回到刚存的样子。
+                        // 先拿掉弹层（answer 里的撤回不用了），再照刚存的配置重读。
                         self.asks.borrow_mut().remove(&w);
                         self.refresh_settings();
                         self.look_changed();
@@ -1549,7 +1538,7 @@ impl App {
         }
     }
 
-    /// 外观页选了一个主题文件：导入进 themes/，选中它。
+    /// 外观页选了一个主题文件：导入进 themes/，选中它；缺了什么写在页上。
     fn import_theme(self: &Rc<App>, w: WindowId, name: &str, bytes: &[u8]) {
         let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
             return;
@@ -1564,14 +1553,17 @@ impl App {
             None => Err(tr!("找不到配置目录").to_string()),
         };
         match result {
-            Ok((theme, _, _)) => {
+            Ok((theme, _, warnings)) => {
                 page.swatches = crate::appearance_page::swatches(dir.as_deref());
-                page.values.insert("theme".into(), theme);
-                page.id += 1;
-                page.status = None;
-                self.settings
-                    .borrow_mut()
-                    .preview(&crate::appearance_page::draft(&page.values));
+                page.select_theme(&theme);
+                page.status = (!warnings.is_empty()).then(|| {
+                    tr!(
+                        "导入了「{theme}」：{w}",
+                        theme = theme,
+                        w = warnings.join(tr!("；"))
+                    )
+                });
+                self.settings.borrow_mut().preview(&page.draft());
                 self.look_changed();
             }
             Err(e) => page.status = Some(tr!("导入失败：{e}", e = e)),

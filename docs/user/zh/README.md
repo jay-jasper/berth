@@ -49,7 +49,7 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
 - **改快捷键**：`config.toml` 写 `[keys]`，如 `new_pane = "mod+shift+u"`（`mod` 是 macOS 的 Cmd、别的平台的 Ctrl+Shift；
   也可写 cmd、ctrl、shift、alt 加一个键，或 enter、tab、f1–f12、方向键）。能改的：new_pane、close_pane、new_window、copy、paste、
   find、copy_output、undo_close、compose、hand_off、remote、rename、split_right、split_down、collapse、bookmark、commands、
-  maximize、settings。改了的原来那个组合键就空出来；和别的撞了、写错了，状态行会说。重开窗口生效。
+  maximize、settings。改了的原来那个组合键就空出来；和别的撞了、写错了，状态行会说。重启 Berth 后生效。
 - **配置文件在哪**：macOS、Linux 是 `~/.config/berth/config.toml`（设了 `XDG_CONFIG_HOME` 就在它下面），Windows 是
   `%APPDATA%\berth\config.toml`；环境变量 `BERTH_CONFIG` 可以指到别处。改了不用重启，窗口下次得到焦点时重读；写错的地方状态行会说。
 - **数据与日志**：macOS `~/Library/Application Support/Berth`，Windows `%LOCALAPPDATA%\Berth`，Linux `~/.local/share/berth`。
@@ -64,7 +64,7 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
   base16（YAML）、Warp（YAML）与 Berth 自己的 TOML，按内容判断格式。导入的主题放在配置目录的 `themes/` 里，能手改。`berth theme ls` 列出全部。
 - **造型**：平铺、浮起、纸片、锐利、紧凑五个预设，选了还能逐项改：标题栏（系统 / 融合 / 紧凑）、面板（铺满 / 浮起）、阴影、密度、
   圆角、面板间距、终端留白、没选中的栏变暗、终端行高、界面字号与字体、侧栏宽度与位置、光标、侧栏每行显示什么、动效。
-  标题栏、面板、侧栏位置改了要重开窗口；其余立刻生效。Windows、Linux 上「融合」「紧凑」标着实验（没有实机验收过）。
+  标题栏、面板、侧栏位置改了要重启 Berth；其余立刻生效。Windows、Linux 上「融合」「紧凑」标着实验（没有实机验收过）。
 - **写在配置里**：
 
   ```toml

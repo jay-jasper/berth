@@ -17,7 +17,7 @@ pub struct PaneId(pub u64);
 pub struct WindowSpec {
     pub title: String,
     pub size_pt: (u32, u32),
-    /// 开窗口时的造型（界面改版 spec §5.3）：标题栏、面板、侧栏在哪边都照它，改了要重开窗口。
+    /// 开窗口时的造型（界面改版 spec §5.3）：标题栏、面板、侧栏在哪边都照它，改了要重启 Berth。
     /// 由调用方从配置算好（不等 app 下发外观，免得和界面线程抢先后）。主窗口的这一份之后开的窗口也用。
     pub form: berth_theme::Form,
 }

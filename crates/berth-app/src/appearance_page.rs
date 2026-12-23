@@ -41,7 +41,12 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
         v.insert(k.to_string(), val);
     };
     put("theme", r.theme.name.clone());
-    put("form", cfg.form.clone().unwrap_or_else(|| "custom".into()));
+    put(
+        "form",
+        cfg.form
+            .clone()
+            .unwrap_or_else(|| berth_theme::resolve::default_form(&r.theme.name).into()),
+    );
     put(
         "title_bar",
         word(
@@ -134,37 +139,6 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
     v
 }
 
-/// 换了造型预设：参数回到预设的值，主题与其余开关不动。
-pub fn apply_preset(values: &Values, preset: &str) -> Values {
-    let Some(f) = berth_theme::form::preset(preset) else {
-        return values.clone();
-    };
-    let cfg = AppearanceConfig {
-        theme: values.get("theme").cloned(),
-        form: Some(preset.into()),
-        ..Default::default()
-    };
-    let r = berth_theme::Resolved {
-        theme: berth_theme::find_builtin(berth_theme::DEFAULT_THEME).expect("default theme"),
-        tokens: berth_theme::derive(
-            &berth_theme::find_builtin(berth_theme::DEFAULT_THEME).expect("default theme"),
-        )
-        .0,
-        form: f,
-    };
-    let fresh = initial(&cfg, &r);
-    let mut out = values.clone();
-    for (k, v) in fresh {
-        if !matches!(
-            k.as_str(),
-            "theme" | "icon_follows_theme" | "ui_font" | "title_bar"
-        ) {
-            out.insert(k, v);
-        }
-    }
-    out
-}
-
 /// 每个造型参数写进配置时的样子。
 fn setting(key: &str, v: &str) -> Option<Setting> {
     match key {
@@ -183,90 +157,6 @@ fn rows(v: &Values) -> Vec<String> {
         .filter(|r| v.get(&format!("row_{r}")).is_some_and(|x| x == "1"))
         .map(str::to_string)
         .collect()
-}
-
-/// 当前的值 → 外观配置（预览用）。
-pub fn draft(values: &Values) -> AppearanceConfig {
-    let mut overrides = Vec::new();
-    for (k, v) in values {
-        let value = match setting(k, v) {
-            Some(Setting::Float(f)) => toml::Value::Float(f),
-            Some(Setting::Str(s)) => toml::Value::String(s),
-            Some(Setting::Bool(b)) => toml::Value::Boolean(b),
-            _ => continue,
-        };
-        overrides.push((k.clone(), value));
-    }
-    overrides.push((
-        "sidebar_rows".into(),
-        toml::Value::Array(rows(values).into_iter().map(toml::Value::String).collect()),
-    ));
-    AppearanceConfig {
-        theme: values.get("theme").cloned(),
-        form: values
-            .get("form")
-            .filter(|f| f.as_str() != "custom")
-            .cloned(),
-        icon_follows_theme: values.get("icon_follows_theme").is_some_and(|v| v == "1"),
-        overrides,
-    }
-}
-
-/// 要写进配置的：只有和打开时不一样的；跟着主题换图标时另写 `[app] icon`。
-pub fn edits(
-    before: &Values,
-    after: &Values,
-    icon_of: impl Fn(&str) -> Option<String>,
-) -> Vec<(&'static str, &'static str, Setting)> {
-    let mut out = Vec::new();
-    let changed = |k: &str| before.get(k) != after.get(k);
-    let text = |k: &str| after.get(k).cloned().unwrap_or_default();
-    for key in ["theme", "form"] {
-        if changed(key) {
-            out.push(("appearance", key, Setting::Str(text(key))));
-        }
-    }
-    if changed("icon_follows_theme") {
-        out.push((
-            "appearance",
-            "icon_follows_theme",
-            Setting::Bool(text("icon_follows_theme") == "1"),
-        ));
-    }
-    const KEYS: [&str; 15] = [
-        "title_bar",
-        "panels",
-        "shadow",
-        "density",
-        "cursor_style",
-        "sidebar_position",
-        "radius",
-        "gap",
-        "terminal_padding",
-        "inactive_dim",
-        "line_height",
-        "ui_font_size",
-        "sidebar_width",
-        "ui_font",
-        "motion",
-    ];
-    for key in KEYS {
-        if changed(key)
-            && let Some(s) = setting(key, &text(key))
-        {
-            out.push(("appearance", key, s));
-        }
-    }
-    if rows(before) != rows(after) {
-        out.push(("appearance", "sidebar_rows", Setting::List(rows(after))));
-    }
-    if changed("theme")
-        && text("icon_follows_theme") == "1"
-        && let Some(icon) = icon_of(&text("theme"))
-    {
-        out.push(("app", "icon", Setting::Str(icon)));
-    }
-    out
 }
 
 fn chips(key: &str, options: &[(&str, &str)], values: &Values) -> Item {
@@ -314,16 +204,188 @@ pub fn swatches(dir: Option<&std::path::Path>) -> Vec<Swatch> {
         .collect()
 }
 
-/// 外观页开着时的状态。
+/// 造型预设管的几项：换预设时回到预设的值。
+const PRESET_KEYS: [&str; 7] = [
+    "panels",
+    "gap",
+    "radius",
+    "shadow",
+    "border",
+    "density",
+    "title_bar",
+];
+
+/// 外观页开着时的状态。预览与保存走同一条路：配置文件里的外观，盖上用户在页上动过的键（`touched`），
+/// 再交给 `resolve`——所以看到的就是存下去之后的样子。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
-    /// 打开时的值（保存时对比、取消时恢复）。
-    pub opened: Values,
+    /// 打开时配置里的外观。
+    pub config: AppearanceConfig,
+    /// 用户在页上动过的键与它现在的值。
+    pub touched: Values,
+    /// 页上显示的值（照预览推出来的外观）。
     pub values: Values,
     pub swatches: Vec<Swatch>,
-    /// 换预设、导入后加一：外壳清掉表单里选过的，按新的值重画。
+    /// 显示的值不是用户刚选的那些时（换了预设、主题带来了别的造型、导入）加一：外壳清掉表单里选过的，按新的值重画。
     pub id: u64,
     pub status: Option<String>,
+    dir: Option<std::path::PathBuf>,
+}
+
+impl Page {
+    pub fn open(
+        config: AppearanceConfig,
+        dir: Option<std::path::PathBuf>,
+        swatches: Vec<Swatch>,
+    ) -> Page {
+        let r = berth_theme::resolve(&config, dir.as_deref(), Os::current()).0;
+        let values = initial(&config, &r);
+        Page {
+            config,
+            touched: Values::new(),
+            values,
+            swatches,
+            id: 1,
+            status: None,
+            dir,
+        }
+    }
+
+    /// 页上的改动（外壳交来的全部值）：记下变了的键，按新的草稿重算显示的值。
+    pub fn change(&mut self, sent: &Values, _dir: Option<&std::path::Path>) {
+        for (k, v) in sent {
+            if self.values.get(k) == Some(v) {
+                continue;
+            }
+            self.touched.insert(k.clone(), v.clone());
+            if k == "form" {
+                for p in PRESET_KEYS {
+                    self.touched.remove(p);
+                }
+            }
+        }
+        // 先换成刚交来的值（侧栏每行显示什么是从这里拼的），再按草稿重算。
+        self.values = sent.clone();
+        let cfg = self.draft();
+        let r = berth_theme::resolve(&cfg, self.dir.as_deref(), Os::current()).0;
+        let fresh = initial(&cfg, &r);
+        if fresh != *sent {
+            self.id += 1;
+        }
+        self.values = fresh;
+    }
+
+    /// 选中一个主题（导入之后）。
+    pub fn select_theme(&mut self, name: &str) {
+        let mut sent = self.values.clone();
+        sent.insert("theme".into(), name.into());
+        self.change(&sent, None);
+        self.id += 1;
+    }
+
+    /// 预览用的外观：配置里的，盖上动过的键。
+    pub fn draft(&self) -> AppearanceConfig {
+        let mut cfg = self.config.clone();
+        for (k, v) in &self.touched {
+            match k.as_str() {
+                "theme" => cfg.theme = Some(v.clone()),
+                "form" => cfg.form = Some(v.clone()),
+                "icon_follows_theme" => cfg.icon_follows_theme = v == "1",
+                key => {
+                    let value = match setting(key, v) {
+                        Some(Setting::Float(f)) => toml::Value::Float(f),
+                        Some(Setting::Str(s)) => toml::Value::String(s),
+                        Some(Setting::Bool(b)) => toml::Value::Boolean(b),
+                        _ => continue,
+                    };
+                    cfg.overrides.retain(|(o, _)| o != key);
+                    cfg.overrides.push((key.to_string(), value));
+                }
+            }
+        }
+        if k_rows_touched(&self.touched) {
+            cfg.overrides.retain(|(o, _)| o != "sidebar_rows");
+            let list = rows(&self.values)
+                .into_iter()
+                .map(toml::Value::String)
+                .collect();
+            cfg.overrides
+                .push(("sidebar_rows".into(), toml::Value::Array(list)));
+        }
+        // 换了预设：配置里原有的预设项不再盖住它。
+        if self.touched.contains_key("form") {
+            cfg.overrides.retain(|(o, _)| {
+                !PRESET_KEYS.contains(&o.as_str()) || self.touched.contains_key(o)
+            });
+        }
+        cfg
+    }
+
+    /// 要写进配置的：只有动过的键；换了预设时把配置里盖着预设的那几项也写成预设的值；跟着主题换图标时另写 `[app] icon`。
+    pub fn edits(
+        &self,
+        icon_of: impl Fn(&str) -> Option<String>,
+    ) -> Vec<(&'static str, &'static str, Setting)> {
+        let mut out = Vec::new();
+        let t = |k: &str| self.touched.get(k);
+        for key in ["theme", "form"] {
+            if let Some(v) = t(key) {
+                out.push(("appearance", key, Setting::Str(v.clone())));
+            }
+        }
+        if let Some(v) = t("icon_follows_theme") {
+            out.push(("appearance", "icon_follows_theme", Setting::Bool(v == "1")));
+        }
+        const KEYS: [&str; 15] = [
+            "title_bar",
+            "panels",
+            "shadow",
+            "density",
+            "cursor_style",
+            "sidebar_position",
+            "radius",
+            "gap",
+            "terminal_padding",
+            "inactive_dim",
+            "line_height",
+            "ui_font_size",
+            "sidebar_width",
+            "ui_font",
+            "motion",
+        ];
+        for key in KEYS {
+            let reset = t("form").is_some()
+                && PRESET_KEYS.contains(&key)
+                && self.config.overrides.iter().any(|(o, _)| o == key);
+            let value = t(key).or_else(|| reset.then(|| &self.values[key]));
+            if let Some(v) = value
+                && let Some(s) = setting(key, v)
+            {
+                out.push(("appearance", key, s));
+            }
+        }
+        if k_rows_touched(&self.touched) {
+            out.push((
+                "appearance",
+                "sidebar_rows",
+                Setting::List(rows(&self.values)),
+            ));
+        }
+        if t("theme").is_some()
+            && self
+                .values
+                .get("icon_follows_theme")
+                .is_some_and(|v| v == "1")
+            && let Some(icon) = icon_of(&self.values["theme"])
+        {
+            out.push(("app", "icon", Setting::Str(icon)));
+        }
+        out
+    }
+}
+
+fn k_rows_touched(t: &Values) -> bool {
+    t.keys().any(|k| k.starts_with("row_"))
 }
 
 /// 外观页的表单。`id` 换了，外壳就清掉上一个表单里选的（换预设时用）。
@@ -367,7 +429,7 @@ pub fn form(
             ],
             values,
         ),
-        Item::Text(tr!("标题栏（重开窗口后生效）").into()),
+        Item::Text(tr!("标题栏（重启 Berth 后生效）").into()),
         chips(
             "title_bar",
             &[
@@ -377,7 +439,7 @@ pub fn form(
             ],
             values,
         ),
-        Item::Text(tr!("面板（重开窗口后生效）").into()),
+        Item::Text(tr!("面板（重启 Berth 后生效）").into()),
         chips(
             "panels",
             &[("flat", tr!("铺满")), ("floating", tr!("浮起"))],
@@ -444,7 +506,7 @@ pub fn form(
             ],
             values,
         ),
-        Item::Text(tr!("侧栏位置（重开窗口后生效）").into()),
+        Item::Text(tr!("侧栏位置（重启 Berth 后生效）").into()),
         chips(
             "sidebar_position",
             &[("left", tr!("左")), ("right", tr!("右"))],
@@ -482,23 +544,70 @@ pub fn form(
 mod tests {
     use super::*;
 
-    fn start() -> Values {
-        let cfg = AppearanceConfig::default();
-        let (r, _) = berth_theme::resolve(&cfg, None, Os::MacOs);
-        initial(&cfg, &r)
+    fn page(cfg: AppearanceConfig) -> Page {
+        Page::open(cfg, None, vec![])
+    }
+
+    fn pick(p: &mut Page, k: &str, v: &str) {
+        let mut sent = p.values.clone();
+        sent.insert(k.into(), v.into());
+        p.change(&sent, None);
+    }
+
+    fn resolved(cfg: &AppearanceConfig) -> berth_theme::Resolved {
+        berth_theme::resolve(cfg, None, Os::MacOs).0
     }
 
     #[test]
-    fn only_changed_keys_are_written() {
-        let before = start();
-        assert_eq!(before["theme"], "暮色");
-        assert_eq!(edits(&before, &before, |_| None), Vec::new());
-        let mut after = before.clone();
-        after.insert("radius".into(), "4".into());
-        after.insert("row_dir".into(), "1".into());
-        let e = edits(&before, &after, |_| None);
+    fn previewing_a_theme_matches_saving_it() {
+        let mut p = page(AppearanceConfig::default());
+        assert_eq!(p.values["form"], "flat");
+        pick(&mut p, "theme", "晚霞");
+        // 晚霞默认配浮起：预览里就是浮起，页面上也显示出来。
+        let preview = resolved(&p.draft());
+        assert_eq!(preview.form.panels, berth_theme::form::Panels::Floating);
+        assert_eq!(p.values["form"], "floating");
+        // 只写主题；照写下去的配置推出来和预览一样。
+        let e = p.edits(|_| None);
         assert_eq!(
             e,
+            vec![("appearance", "theme", Setting::Str("晚霞".into()))]
+        );
+        let saved = AppearanceConfig {
+            theme: Some("晚霞".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolved(&saved), preview);
+    }
+
+    #[test]
+    fn a_preset_keeps_settings_it_does_not_own() {
+        let cfg = AppearanceConfig {
+            overrides: vec![
+                ("cursor_style".into(), toml::Value::String("bar".into())),
+                ("motion".into(), toml::Value::Boolean(false)),
+                ("radius".into(), toml::Value::Integer(3)),
+            ],
+            ..Default::default()
+        };
+        let mut p = page(cfg);
+        pick(&mut p, "form", "floating");
+        let r = resolved(&p.draft());
+        assert_eq!(r.form.cursor_style, berth_theme::form::CursorStyle::Bar);
+        assert!(!r.form.motion);
+        // 圆角是预设管的：回到预设的值。
+        assert_eq!(r.form.radius, 12.0);
+        assert_eq!(p.values["radius"], "12");
+    }
+
+    #[test]
+    fn only_touched_keys_are_written() {
+        let mut p = page(AppearanceConfig::default());
+        assert_eq!(p.edits(|_| None), Vec::new());
+        pick(&mut p, "radius", "4");
+        pick(&mut p, "row_dir", "1");
+        assert_eq!(
+            p.edits(|_| None),
             vec![
                 ("appearance", "radius", Setting::Float(4.0)),
                 (
@@ -512,47 +621,21 @@ mod tests {
 
     #[test]
     fn changing_theme_moves_icon_when_following() {
-        let before = start();
-        let mut after = before.clone();
-        after.insert("theme".into(), "港湾".into());
-        after.insert("icon_follows_theme".into(), "1".into());
-        let e = edits(&before, &after, |t| {
-            (t == "港湾").then(|| "harbor".to_string())
-        });
+        let mut p = page(AppearanceConfig::default());
+        pick(&mut p, "icon_follows_theme", "1");
+        pick(&mut p, "theme", "港湾");
+        let e = p.edits(|t| (t == "港湾").then(|| "harbor".to_string()));
         assert!(e.contains(&("appearance", "theme", Setting::Str("港湾".into()))));
         assert!(e.contains(&("app", "icon", Setting::Str("harbor".into()))));
         assert!(e.contains(&("appearance", "icon_follows_theme", Setting::Bool(true))));
     }
 
     #[test]
-    fn preset_resets_params() {
-        let mut v = start();
-        v.insert("radius".into(), "20".into());
-        let f = apply_preset(&v, "floating");
-        assert_eq!(
-            (f["form"].as_str(), f["radius"].as_str(), f["gap"].as_str()),
-            ("floating", "12", "10")
-        );
-        assert_eq!(f["theme"], v["theme"]);
-    }
-
-    #[test]
-    fn draft_round_trips_through_resolve() {
-        let mut v = start();
-        v.insert("radius".into(), "8".into());
-        v.insert("cursor_style".into(), "bar".into());
-        let (r, w) = berth_theme::resolve(&draft(&v), None, Os::MacOs);
-        assert!(w.is_empty(), "{w:?}");
-        assert_eq!(r.form.radius, 8.0);
-        assert_eq!(r.form.cursor_style, berth_theme::form::CursorStyle::Bar);
-    }
-
-    #[test]
     fn the_form_offers_every_value() {
-        let v = start();
-        let f = form(&v, vec![], 1, Os::Windows, None);
+        let p = page(AppearanceConfig::default());
+        let f = form(&p.values, vec![], 1, Os::Windows, None);
         let d = f.defaults();
-        for k in v.keys() {
+        for k in p.values.keys() {
             assert!(d.contains_key(k), "{k}");
         }
         assert!(f.items.len() > 12);

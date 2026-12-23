@@ -56,7 +56,7 @@ All of them can be changed under `[keys]`, see below.
   elsewhere; you can also write cmd, ctrl, shift, alt plus a key, or enter, tab, f1–f12, arrow keys). Actions: new_pane, close_pane,
   new_window, copy, paste, find, copy_output, undo_close, compose, hand_off, remote, rename, split_right, split_down, collapse,
   bookmark, commands, maximize, settings. The old chord of a changed action becomes free; conflicts and typos are reported in the
-  status line. Takes effect when you reopen the window.
+  status line. Takes effect after restarting Berth.
 - **Where the config file is**: `~/.config/berth/config.toml` on macOS and Linux (under `XDG_CONFIG_HOME` if set),
   `%APPDATA%\berth\config.toml` on Windows; `BERTH_CONFIG` can point elsewhere. No restart needed: it's reread the next time a window
   gets focus, and mistakes are reported in the status line.
@@ -75,7 +75,7 @@ All of them can be changed under `[keys]`, see below.
 - **Form**: five presets (Flat, Floating, Paper, Sharp, Compact), each adjustable: title bar (system / unified / compact), panels
   (edge to edge / floating), shadow, density, corner radius, panel gap, terminal padding, dimming of unfocused splits, terminal line
   height, interface font and size, sidebar width and side, cursor, what each sidebar row shows, motion. Title bar, panels and sidebar
-  side take effect after reopening the window; the rest at once. On Windows and Linux, "unified" and "compact" are marked
+  side take effect after restarting Berth; the rest at once. On Windows and Linux, "unified" and "compact" are marked
   experimental (not yet verified on real machines).
 - **In the config file**:
 
