@@ -1,0 +1,125 @@
+//! 界面的外观（主题令牌与造型）：app 下发（`set_appearance`），nsh 的视图用 `tok` 取颜色。
+//! 取色时读一个信号：用到它的视图在换主题时自动重建。
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use nsh_core::color::Rgba;
+use nsh_core::prelude::*;
+
+/// 一个窗口的外观（spec §5）：界面令牌（0xRRGGBBAA）、造型、窗口背景、深浅。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Appearance {
+    pub ui: BTreeMap<&'static str, u32>,
+    pub form: berth_theme::Form,
+    pub backdrop: berth_theme::Backdrop,
+    pub dark: bool,
+}
+
+impl Appearance {
+    /// 从推导好的主题来。
+    pub fn of(r: &berth_theme::Resolved) -> Appearance {
+        let ui = r
+            .tokens
+            .ui
+            .iter()
+            .map(|(k, c)| (*k, (c.u32() << 8) | u32::from(c.a)))
+            .collect();
+        Appearance {
+            ui,
+            form: r.form.clone(),
+            backdrop: r.theme.backdrop.clone(),
+            dark: r.tokens.appearance == berth_theme::Appearance::Dark,
+        }
+    }
+}
+
+static APPEARANCE: Mutex<Option<Arc<Appearance>>> = Mutex::new(None);
+
+thread_local! {
+    static SIGNAL: RefCell<Option<Signal<Arc<Appearance>>>> = const { RefCell::new(None) };
+}
+
+/// 任意线程调用：换外观并重画。
+pub fn set_appearance(a: Appearance) {
+    let next = Arc::new(a);
+    let mut cur = APPEARANCE.lock().expect("appearance lock");
+    if cur.as_deref() == Some(&*next) {
+        return;
+    }
+    *cur = Some(next);
+    drop(cur);
+    super::wake_engine();
+}
+
+/// 现在的外观；app 还没下发时用默认主题（暮色 × 平铺）。
+pub(super) fn current() -> Arc<Appearance> {
+    if let Some(a) = APPEARANCE.lock().expect("appearance lock").clone() {
+        return a;
+    }
+    let (r, _) = berth_theme::resolve(
+        &berth_theme::AppearanceConfig::default(),
+        None,
+        berth_theme::Os::current(),
+    );
+    Arc::new(Appearance::of(&r))
+}
+
+/// engine 线程上：根视图建好信号后交给这里。
+pub(super) fn install(s: Signal<Arc<Appearance>>) {
+    SIGNAL.with(|c| *c.borrow_mut() = Some(s));
+}
+
+/// 读外观（在 dynamic 里读会订阅它）。
+pub(super) fn look() -> Arc<Appearance> {
+    SIGNAL
+        .with(|c| c.borrow().as_ref().map(|s| s.get()))
+        .unwrap_or_else(current)
+}
+
+fn packed(name: &str) -> u32 {
+    let a = look();
+    match a.ui.get(name) {
+        Some(v) => *v,
+        None => {
+            debug_assert!(false, "unknown token {name}");
+            a.ui.get("fg.primary").copied().unwrap_or(0x000000ff)
+        }
+    }
+}
+
+/// 一个令牌的颜色。
+pub(super) fn tok(name: &str) -> Rgba {
+    rgba(packed(name))
+}
+
+/// 一个令牌的颜色写成类名里用的 `#rrggbb`。
+pub(super) fn hex(name: &str) -> String {
+    format!("#{:06x}", packed(name) >> 8)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_token_used_in_nsh_exists() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/nsh");
+        let mut used = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let text = std::fs::read_to_string(e.path()).unwrap();
+            for call in ["tok(\"", "hex(\""] {
+                for (i, _) in text.match_indices(call) {
+                    let rest = &text[i + call.len()..];
+                    let name = &rest[..rest.find('"').unwrap()];
+                    assert!(
+                        berth_theme::UI_TOKENS.contains(&name),
+                        "{name} in {:?}",
+                        e.path()
+                    );
+                    used += 1;
+                }
+            }
+        }
+        assert!(used > 30, "{used}");
+    }
+}

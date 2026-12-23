@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 berth-i18n = { path = "../berth-i18n" }
+berth-theme = { path = "../berth-theme" }
 berth-render = { path = "../berth-render" }
 thiserror.workspace = true
 log.workspace = true

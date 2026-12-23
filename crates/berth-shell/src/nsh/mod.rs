@@ -35,10 +35,13 @@ use crate::types::{
     WindowSpec,
 };
 
+pub mod appearance;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod uiqueue;
+pub use appearance::{Appearance, set_appearance};
+use appearance::{hex, tok};
 #[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(target_os = "windows")]
@@ -274,13 +277,14 @@ pub enum Ring {
 
 impl Ring {
     /// 空闲 / 在跑不提醒（灰）；等人醒目色；完成色；出错色（S2a 计划 3 Global Constraints）。
-    fn color(self) -> Option<u32> {
+    fn token(self) -> Option<&'static str> {
         match self {
             Ring::Plain => None,
-            Ring::Idle | Ring::Working => Some(0x868e96),
-            Ring::Attention => Some(0xe8590c),
-            Ring::Done => Some(0x2f9e44),
-            Ring::Error => Some(0xe03131),
+            Ring::Idle => Some("status.idle"),
+            Ring::Working => Some("status.working"),
+            Ring::Attention => Some("status.waiting"),
+            Ring::Done => Some("status.done"),
+            Ring::Error => Some("status.error"),
         }
     }
 }
@@ -1029,6 +1033,8 @@ pub fn BerthRoot() -> impl IntoElement {
     let file_lists = signal(f0);
     let bodies = signal(b0);
     let raises = signal(review_raises());
+    let look = signal(appearance::current());
+    appearance::install(look);
     // 点了系统通知（S2b）：交给外壳的回调。
     if cfg!(target_os = "macos") {
         let _presses = spawn(async move {
@@ -1111,6 +1117,10 @@ pub fn BerthRoot() -> impl IntoElement {
             }
             if state.get() != next {
                 state.set(next);
+            }
+            let a = appearance::current();
+            if look.get() != a {
+                look.set(a);
             }
         }
     });
@@ -1197,7 +1207,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         .absolute()
         .left(px(left))
         .flex_col()
-        .bg(rgb(0xffffff));
+        .bg(tok("bg.overlay"))
+        .text_color(tok("fg.primary"));
     let panel = match form.bottom {
         true => panel.right(px(12.0)).bottom(px(12.0)),
         false => panel.top(px(40.0)).w(px(460.0)),
@@ -1243,8 +1254,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     for item in form.items {
         col = match item {
             FormItem::Text(s) => col.child(text(s)),
-            FormItem::Muted(s) => col.child(text(s).text_color(rgb(GRAY))),
-            FormItem::Danger(s) => col.child(text(s).text_color(rgb(0xe03131))),
+            FormItem::Muted(s) => col.child(text(s).text_color(tok("fg.secondary"))),
+            FormItem::Danger(s) => col.child(text(s).text_color(tok("status.error"))),
             FormItem::Input {
                 key,
                 label,
@@ -1313,7 +1324,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                             cancel();
                         }
                     });
-                col.child(text(label).text_color(rgb(GRAY))).child(field)
+                col.child(text(label).text_color(tok("fg.secondary")))
+                    .child(field)
             }
             FormItem::Area {
                 key,
@@ -1404,7 +1416,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             } => {
                 let mut row = view().child(text(format!(" {label} ")));
                 if current {
-                    row = row.bg(rgb(0xcfd8e6));
+                    row = row.bg(tok("selected"));
                 }
                 col.child(row.on_press(move |_: &()| form_submit(handle, &action)))
             }
@@ -1430,7 +1442,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                     let key = key.clone();
                     let mut b = view().child(text(format!(" {label} ")));
                     if value == current {
-                        b = b.bg(rgb(0xcfd8e6));
+                        b = b.bg(tok("selected"));
                     }
                     row = row.child(b.on_press(move |_: &()| {
                         form_pick(handle, &key, value.clone());
@@ -1441,15 +1453,19 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         };
     }
     if let Some((status, is_error)) = form.status {
-        col = col.child(text(status).text_color(rgb(if is_error { 0xe03131 } else { GRAY })));
+        col = col.child(text(status).text_color(if is_error {
+            tok("status.error")
+        } else {
+            tok("fg.secondary")
+        }));
     }
     let mut buttons = view().flex_row();
     for b in form.buttons {
         let mut label = text(format!(" [{}] ", b.label));
         if !b.enabled {
-            label = label.text_color(rgb(0xadb5bd));
+            label = label.text_color(tok("fg.tertiary"));
         } else if b.danger {
-            label = label.text_color(rgb(0xe03131));
+            label = label.text_color(tok("status.error"));
         }
         let mut el = view().child(label);
         if b.enabled {
@@ -1481,6 +1497,8 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
     view()
         .flex_1()
         .flex_row()
+        .bg(tok("bg.panel"))
+        .text_color(tok("fg.primary"))
         .child(sidebar)
         .child(view().flex_1().child(body))
         .into_element()
@@ -1530,7 +1548,8 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
                 .left(px(left))
                 .w(px(380.0))
                 .flex_col()
-                .bg(rgb(0xffffff))
+                .bg(tok("bg.overlay"))
+                .text_color(tok("fg.primary"))
                 .child(text(tr!("新建 pane：命令")))
                 .child(field)
                 .child(buttons),
@@ -1576,8 +1595,6 @@ struct ReviewSignals {
     raises: Signal<BTreeMap<u32, u64>>,
 }
 
-const GRAY: u32 = 0x868e96;
-
 /// 审查窗口里的一个文字按钮。
 fn review_button(handle: u32, label: &str, action: ReviewAction) -> AnyElement {
     view()
@@ -1612,6 +1629,9 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
                 view()
                     .flex_1()
                     .flex_col()
+                    // shortcut: 根视图不在 dynamic 里，换主题后审查窗口的底色要重开才变（换主题很少见）。
+                    .bg(tok("bg.panel"))
+                    .text_color(tok("fg.primary"))
                     .child(dynamic(move || {
                         review_header(handle, s.headers.get().get(&handle).cloned())
                     }))
@@ -1619,7 +1639,7 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
                         view()
                             .flex_1()
                             .flex_row()
-                            .child(scroll().w(px(280.0)).bg(rgb(0xf1f3f5)).child(dynamic(
+                            .child(scroll().w(px(280.0)).bg(tok("bg.sidebar")).child(dynamic(
                                 move || {
                                     review_files(
                                         handle,
@@ -1696,9 +1716,9 @@ fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
     if h.can_undo {
         row = row.child(review_button(handle, tr!("撤销回滚"), ReviewAction::Undo));
     }
-    let mut col = view().flex_col().bg(rgb(0xeeeeee)).child(row);
+    let mut col = view().flex_col().bg(tok("bg.sidebar")).child(row);
     for n in h.notes {
-        col = col.child(text(n).text_color(rgb(GRAY)));
+        col = col.child(text(n).text_color(tok("fg.secondary")));
     }
     col.into_element()
 }
@@ -1706,11 +1726,11 @@ fn review_header(handle: u32, header: Option<ReviewHeader>) -> AnyElement {
 fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
     let mut col = view().flex_col();
     if files.is_empty() {
-        col = col.child(text(tr!("（没有改动）")).text_color(rgb(GRAY)));
+        col = col.child(text(tr!("（没有改动）")).text_color(tok("fg.secondary")));
     }
     for f in files {
         if f.uncaptured {
-            col = col.child(text(f.label).text_color(rgb(0xadb5bd)));
+            col = col.child(text(f.label).text_color(tok("fg.tertiary")));
             continue;
         }
         let path = f.path.clone();
@@ -1718,7 +1738,7 @@ fn review_files(handle: u32, files: Vec<FileRow>) -> AnyElement {
             .child(text(f.label))
             .on_press(move |_: &()| review_action(handle, ReviewAction::SelectFile(path.clone())));
         if f.selected {
-            line = line.bg(rgb(0xcfd8e6));
+            line = line.bg(tok("selected"));
         }
         col = col.child(line);
     }
@@ -1757,7 +1777,7 @@ fn review_input(handle: u32, key: String, seed: String) -> AnyElement {
     });
     view()
         .flex_row()
-        .bg(rgb(0xfff9db))
+        .bg(tok("accent.soft"))
         .child(view().flex_1().child(field))
         .child(save)
         .child(view().child(text(tr!(" [取消] "))).on_press(move |_: &()| {
@@ -1777,7 +1797,7 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                 path = p.clone();
                 view()
                     .flex_row()
-                    .bg(rgb(0xe9ecef))
+                    .bg(tok("bg.raised"))
                     .child(view().flex_1().child(text(p.clone())))
                     .child(review_button(
                         handle,
@@ -1793,10 +1813,10 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
             } => {
                 let mut r = view()
                     .flex_row()
-                    .bg(rgb(0xddf4ff))
+                    .bg(tok("accent2.soft"))
                     .child(view().flex_1().child(text(header).font_family("monospace")));
                 r = if reverted {
-                    r.child(text(tr!(" 已回滚 ")).text_color(rgb(GRAY)))
+                    r.child(text(tr!(" 已回滚 ")).text_color(tok("fg.secondary")))
                 } else {
                     r.child(review_button(
                         handle,
@@ -1822,8 +1842,8 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                 let line = line_text(&turn, &old, &new, sign, &t);
                 let mut r = view().child(text(line).font_family("monospace"));
                 r = match tone {
-                    Tone::Add => r.bg(rgb(0xe6ffec)),
-                    Tone::Del => r.bg(rgb(0xffebe9)),
+                    Tone::Add => r.bg(tok("diff.added")),
+                    Tone::Del => r.bg(tok("diff.removed")),
                     Tone::Ctx | Tone::Meta => r,
                 };
                 if let Some(n) = new_line {
@@ -1855,8 +1875,8 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
                 };
                 view()
                     .flex_col()
-                    .bg(rgb(0xfff4e6))
-                    .child(text(format!("💬 {place} · {state}")).text_color(rgb(GRAY)))
+                    .bg(tok("accent.soft"))
+                    .child(text(format!("💬 {place} · {state}")).text_color(tok("fg.secondary")))
                     .child(text(t))
                     .child(
                         view()
@@ -1874,9 +1894,9 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
             BodyRow::Others => text(tr!("其他批注（行已不在当前 diff 里）")).into_element(),
             BodyRow::Snippet(s) => text(s)
                 .font_family("monospace")
-                .text_color(rgb(GRAY))
+                .text_color(tok("fg.secondary"))
                 .into_element(),
-            BodyRow::Note(s) => text(s).text_color(rgb(GRAY)).into_element(),
+            BodyRow::Note(s) => text(s).text_color(tok("fg.secondary")).into_element(),
         };
         col = col.child(el);
     }
@@ -1888,7 +1908,8 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
     let mut col = view()
         .w(px(width))
         .flex_col()
-        .bg(rgb(0xeeeeee))
+        .bg(tok("bg.sidebar"))
+        .text_color(tok("fg.primary"))
         .child(text("Berth"));
     if let Some(sb) = sidebar {
         col = col.child(
@@ -1899,7 +1920,7 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
         let mut list = scroll().flex_1();
         if let Some(items) = sb.inbox {
             if items.is_empty() {
-                list = list.child(text(tr!("  （空）")).text_color(rgb(0x868e96)));
+                list = list.child(text(tr!("  （空）")).text_color(tok("fg.secondary")));
             }
             for item in items {
                 let id = item.id;
@@ -1908,14 +1929,15 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                     .flex_col()
                     .child(text(format!("{mark}{}", item.title)));
                 if !item.body.is_empty() {
-                    line = line.child(text(format!("  {}", item.body)).text_color(rgb(0x868e96)));
+                    line = line
+                        .child(text(format!("  {}", item.body)).text_color(tok("fg.secondary")));
                 }
                 list =
                     list.child(line.on_press(move |_: &()| {
                         sidebar_action(handle, SidebarAction::OpenItem(id))
                     }));
             }
-            list = list.child(text("──────").text_color(rgb(0xadb5bd)));
+            list = list.child(text("──────").text_color(tok("stroke.strong")));
         }
         for entry in sb.entries {
             list = match entry {
@@ -1927,7 +1949,7 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                     let (new_root, forget_root) = (root.clone(), root);
                     let mut head = view()
                         .flex_row()
-                        .bg(rgb(0xdee2e6))
+                        .bg(tok("bg.raised"))
                         .child(view().flex_1().child(text(format!("▾ {name}"))))
                         .child(view().child(text(" + worktree ")).on_press(move |_: &()| {
                             sidebar_action(handle, SidebarAction::NewWorktree(new_root.clone()))
@@ -1936,18 +1958,18 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
                             sidebar_action(handle, SidebarAction::ForgetRepo(forget_root.clone()))
                         }));
                     if !warnings.is_empty() {
-                        head = head.child(text(" !").text_color(rgb(0xe8590c)));
+                        head = head.child(text(" !").text_color(tok("status.working")));
                     }
                     let mut l = list.child(head);
                     for w in warnings {
-                        l = l.child(text(format!("  ! {w}")).text_color(rgb(0xe8590c)));
+                        l = l.child(text(format!("  ! {w}")).text_color(tok("status.working")));
                     }
                     l
                 }
                 SidebarEntry::Worktree(w) => worktree_lines(handle, list, w),
                 SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent),
                 SidebarEntry::Others => {
-                    list.child(view().bg(rgb(0xdee2e6)).child(text(tr!("▾ 其他"))))
+                    list.child(view().bg(tok("bg.raised")).child(text(tr!("▾ 其他"))))
                 }
             };
         }
@@ -1963,7 +1985,7 @@ fn sidebar_view(handle: u32, width: f32, status: String, sidebar: Option<Sidebar
         );
         col = col.child(list);
         for n in sb.notices {
-            col = col.child(text(n).text_color(rgb(0xe03131)));
+            col = col.child(text(n).text_color(tok("status.error")));
         }
         if let Some(line) = sb.status_line {
             col = col.child(text(line));
@@ -1990,7 +2012,7 @@ type List = nsh_core::element::Scroll;
 fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
     let mut head = view()
         .flex_row()
-        .bg(rgb(0xe9ecef))
+        .bg(tok("bg.raised"))
         .child(view().flex_1().child(text(format!(" {}", w.title))))
         .child(side_button(
             handle,
@@ -2014,11 +2036,11 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         let mut row = view().flex_row().child(
             view()
                 .flex_1()
-                .child(text(format!("   {label}")).text_color(rgb(if failed {
-                    0xe03131
+                .child(text(format!("   {label}")).text_color(if failed {
+                    tok("status.error")
                 } else {
-                    0x1971c2
-                })))
+                    tok("accent")
+                }))
                 .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPr(url.clone()))),
         );
         if failed {
@@ -2031,9 +2053,18 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         list = list.child(row);
     }
     if let Some((line, is_error)) = w.progress {
-        let mut row = view().flex_row().child(view().flex_1().child(
-            text(format!("   {line}")).text_color(rgb(if is_error { 0xe03131 } else { GRAY })),
-        ));
+        let mut row =
+            view()
+                .flex_row()
+                .child(
+                    view()
+                        .flex_1()
+                        .child(text(format!("   {line}")).text_color(if is_error {
+                            tok("status.error")
+                        } else {
+                            tok("fg.secondary")
+                        })),
+                );
         if w.can_retry {
             row = row.child(side_button(
                 handle,
@@ -2044,13 +2075,13 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine) -> List {
         list = list.child(row);
     }
     for n in w.notes {
-        list = list.child(text(format!("   ! {n}")).text_color(rgb(GRAY)));
+        list = list.child(text(format!("   ! {n}")).text_color(tok("fg.secondary")));
     }
     if !w.pending.is_empty() {
         let mut card = view()
             .flex_col()
-            .bg(rgb(0xfff4e6))
-            .child(text(tr!("仓库要运行这些命令")).text_color(rgb(0xe8590c)));
+            .bg(tok("accent.soft"))
+            .child(text(tr!("仓库要运行这些命令")).text_color(tok("status.working")));
         let hashes: Vec<String> = w.pending.iter().map(|(_, h)| h.clone()).collect();
         for (c, _) in w.pending {
             card = card.child(text(c).font_family("monospace"));
@@ -2083,8 +2114,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
     let (select_id, close_id, review_id) = (row.id.clone(), row.id.clone(), row.id.clone());
     let unread = if row.unread { " •" } else { "" };
     let mut glyph = text(format!("{pad}{}", row.status));
-    if let Some(c) = row.ring.color() {
-        glyph = glyph.text_color(rgb(c));
+    if let Some(t) = row.ring.token() {
+        glyph = glyph.text_color(tok(t));
     }
     let mut main = view()
         .flex_1()
@@ -2092,7 +2123,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         .child(glyph)
         .child(text(format!(" {}{unread}", row.label)));
     if !row.msg.is_empty() {
-        main = main.child(text(format!("  {}", row.msg)).text_color(rgb(0x868e96)));
+        main = main.child(text(format!("  {}", row.msg)).text_color(tok("fg.secondary")));
     }
     if !row.hint.is_empty() {
         main = main.tooltip(text(row.hint.clone()));
@@ -2127,13 +2158,13 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
     }
     line = line.child(review).child(close);
     if row.selected {
-        line = line.bg(rgb(0xcfd8e6));
+        line = line.bg(tok("selected"));
     } else if row.beside {
-        line = line.bg(rgb(0xe7ecf3));
+        line = line.bg(tok("hover"));
     }
     list = list.child(line);
     if !row.tasks.is_empty() {
-        list = list.child(text(format!("{pad}   {}", row.tasks)).text_color(rgb(0x5c7cfa)));
+        list = list.child(text(format!("{pad}   {}", row.tasks)).text_color(tok("accent2")));
     }
     if !row.browser.is_empty() {
         let id = row.id.clone();
@@ -2143,11 +2174,11 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
                 .flex_row()
                 .child(
                     text(tr!("{pad}   网页 {shown} ", pad = pad, shown = shown))
-                        .text_color(rgb(0x868e96)),
+                        .text_color(tok("fg.secondary")),
                 )
                 .child(
                     view()
-                        .child(text(tr!(" 拾取 ")).text_color(rgb(0x1971c2)))
+                        .child(text(tr!(" 拾取 ")).text_color(tok("accent")))
                         .tooltip(text(tr!(
                             "在浏览器里点一个元素，把它的 HTML、样式与截图交给这个 agent"
                         )))
@@ -2163,7 +2194,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         for (port, hint) in row.ports {
             ports = ports.child(
                 view()
-                    .child(text(format!(":{port} ")).text_color(rgb(0x1971c2)))
+                    .child(text(format!(":{port} ")).text_color(tok("accent")))
                     .tooltip(text(hint))
                     .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPort(port))),
             );
@@ -2174,8 +2205,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool) -> Lis
         let id = card.id;
         let c = view()
             .flex_col()
-            .bg(rgb(0xfff4e6))
-            .child(text(card.title).text_color(rgb(0xe8590c)))
+            .bg(tok("accent.soft"))
+            .child(text(card.title).text_color(tok("status.working")))
             .child(text(card.summary));
         let mut buttons = view().flex_row();
         for (label, choice) in card.buttons {
@@ -2202,8 +2233,8 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>) -> AnyElement {
         } => {
             // 分隔条要看得见：两栏背景同色时，否则拖动了也看不出来。
             let (group, line) = match axis {
-                Axis::Horizontal => (h_resizable(), "w-px bg-neutral-500"),
-                Axis::Vertical => (v_resizable(), "h-px bg-neutral-500"),
+                Axis::Horizontal => (h_resizable(), format!("w-px bg-[{}]", hex("stroke.strong"))),
+                Axis::Vertical => (v_resizable(), format!("h-px bg-[{}]", hex("stroke.strong"))),
             };
             let at = path.clone();
             let mut group = group

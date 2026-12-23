@@ -18,6 +18,8 @@ pub struct Settings {
     /// 依次尝试的字体：用户写的在前，平台默认的在后（写错了名字也有字可画）。
     pub families: Vec<String>,
     pub theme: Theme,
+    /// 主题与造型（`[appearance]`）。
+    pub appearance: berth_theme::Resolved,
 }
 
 impl Settings {
@@ -29,6 +31,8 @@ impl Settings {
             problem: String::new(),
             families: default_families(),
             theme: Theme::default(),
+            appearance: berth_theme::resolve(&Default::default(), None, berth_theme::Os::current())
+                .0,
         }
     }
 
@@ -54,7 +58,19 @@ impl Settings {
         let config = self.config();
         // 界面语言跟着设置走（改了设置，下一次画的时候就是新的）。
         berth_i18n::configure(&config.language);
-        self.theme = theme(&config);
+        let themes = self
+            .path
+            .as_deref()
+            .and_then(|p| p.parent())
+            .map(|d| d.join("themes"));
+        let (appearance, look) = berth_theme::resolve(
+            &config.appearance,
+            themes.as_deref(),
+            berth_theme::Os::current(),
+        );
+        self.theme = theme(&config, &appearance.tokens.term);
+        self.appearance = appearance;
+        let warnings: Vec<String> = warnings.into_iter().chain(look).collect();
         self.families = config.font_family.clone();
         self.families.extend(default_families());
         for w in &warnings {
@@ -108,6 +124,7 @@ impl Settings {
         let rgb = |c: [u8; 4]| u32::from_be_bytes([0, c[0], c[1], c[2]]);
         let (t, config) = (&self.theme, self.config());
         model.set_theme(rgb(t.fg), rgb(t.bg), rgb(t.cursor));
+        berth_shell::nsh::set_appearance(berth_shell::nsh::Appearance::of(&self.appearance));
         model.set_word_chars(&config.word_chars);
         model.set_copy_on_select(config.copy_on_select);
         model.set_program_clipboard(match config.program_write {
@@ -122,9 +139,23 @@ fn default_families() -> Vec<String> {
     crate::fonts::default_families()
 }
 
-fn theme(c: &Config) -> Theme {
+/// 主题推出的终端颜色。
+fn term_theme(t: &berth_theme::TermTokens) -> Theme {
+    let px = |c: berth_theme::Rgba| [c.r, c.g, c.b, 255];
+    Theme {
+        fg: px(t.foreground),
+        bg: px(t.background),
+        cursor: px(t.cursor),
+        selection: px(t.selection),
+        ansi: t.ansi.map(px),
+        extra: Vec::new(),
+    }
+}
+
+/// 主题的终端颜色，再套上 `[colors]`（写了的优先）。
+fn theme(c: &Config, term: &berth_theme::TermTokens) -> Theme {
     let palette = (0..).zip(c.palette.iter().copied());
-    let mut t = Theme::default().overridden(c.foreground, c.background, c.cursor, palette);
+    let mut t = term_theme(term).overridden(c.foreground, c.background, c.cursor, palette);
     if let Some(v) = c.selection {
         let [_, r, g, b] = v.to_be_bytes();
         t.selection = [r, g, b, 255];
@@ -135,6 +166,46 @@ fn theme(c: &Config) -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 默认主题（暮色）推出来的终端颜色。
+    fn default_theme() -> Theme {
+        let (r, _) = berth_theme::resolve(&Default::default(), None, berth_theme::Os::current());
+        term_theme(&r.tokens.term)
+    }
+
+    fn with(text: &str) -> Settings {
+        let dir =
+            std::env::temp_dir().join(format!("berth-look-{}-{}", std::process::id(), text.len()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        std::fs::write(&file, text).unwrap();
+        let mut s = Settings::new(Some(file));
+        s.reload();
+        let _ = std::fs::remove_dir_all(&dir);
+        s
+    }
+
+    #[test]
+    fn appearance_theme_reaches_the_terminal() {
+        let s = with("[appearance]\ntheme = \"纸面\"\n");
+        let paper = berth_theme::derive(&berth_theme::find_builtin("纸面").unwrap()).0;
+        assert_eq!(s.theme.bg, term_theme(&paper.term).bg);
+        assert_ne!(s.theme.bg, default_theme().bg);
+        assert_eq!(s.appearance.theme.name, "纸面");
+        assert_eq!(s.problem, "");
+    }
+
+    #[test]
+    fn colors_still_override_the_theme() {
+        let s = with("[appearance]\ntheme = \"纸面\"\n[colors]\nbackground = '#102030'\n");
+        assert_eq!(s.theme.bg, [0x10, 0x20, 0x30, 255]);
+    }
+
+    #[test]
+    fn appearance_problems_are_shown() {
+        let s = with("[appearance]\ntheme = \"没有\"\nradius = 99\n");
+        assert!(s.problem.contains("（共 2 处）"), "{}", s.problem);
+    }
 
     #[test]
     fn the_file_is_reread_when_it_changes() {
@@ -159,7 +230,7 @@ mod tests {
         assert_eq!(s.theme.bg, [0x10, 0x20, 0x30, 255]);
         assert_eq!(s.theme.selection, [1, 2, 3, 255]);
         assert_eq!(s.theme.ansi[0], [10, 11, 12, 255]);
-        assert_eq!(s.theme.fg, Theme::default().fg);
+        assert_eq!(s.theme.fg, default_theme().fg);
         // 字号夹在范围里。
         assert_eq!(
             (s.size(3.0), s.size(500.0), s.size(-500.0)),
@@ -184,7 +255,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(s.changed());
         s.reload();
-        assert_eq!(s.theme, Theme::default());
+        assert_eq!(s.theme, default_theme());
         assert_eq!(s.config().program_write, ProgramWrite::Allow);
     }
 }

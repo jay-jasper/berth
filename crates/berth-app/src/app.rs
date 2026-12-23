@@ -3533,6 +3533,17 @@ pub fn setup(shell: &NshShellHost) {
     let mut settings = Settings::new(berth_client::config::default_path());
     settings.reload();
     set_status(&settings.problem);
+    // 升级到有主题的版本后说一次（第一次用 Berth 的有欢迎弹层，不说）。冒烟不说。
+    if !std::env::args().any(|a| a == "--smoke") && settings.problem.is_empty() {
+        let marker = paths.data_dir.join("appearance-noticed");
+        if !marker.exists() {
+            if crate::welcome::marker(&paths.data_dir).exists() {
+                set_status(tr!("界面换了新主题，可在设置 → 外观里换"));
+            }
+            let _ = std::fs::create_dir_all(&paths.data_dir);
+            let _ = std::fs::write(&marker, "");
+        }
+    }
     let app = Rc::new(App {
         shell: shell.clone(),
         paths,
