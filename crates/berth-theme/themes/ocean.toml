@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/ocean.svg 成对。
+name = "深海"
+name_en = "Ocean"
+appearance = "dark"
+pairs_with_icon = "ocean"
+
+[seeds]
+background = "#071633"
+text = "#e6f3ff"
+accent = "#00c6ff"
+accent2 = "#ffd23f"
+success = "#4dffb5"
+warning = "#ffd23f"
+danger = "#ff6b6b"

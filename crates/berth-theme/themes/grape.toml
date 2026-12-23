@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/grape.svg 成对。
+name = "葡萄"
+name_en = "Grape"
+appearance = "dark"
+pairs_with_icon = "grape"
+
+[seeds]
+background = "#1a0833"
+text = "#fdf2ff"
+accent = "#c471ed"
+accent2 = "#7ef0ff"
+success = "#7ef0ff"
+warning = "#ffd23f"
+danger = "#ff6b8a"

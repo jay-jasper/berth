@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/paper.svg 成对。
+name = "纸面"
+name_en = "Paper"
+appearance = "light"
+pairs_with_icon = "paper"
+
+[seeds]
+background = "#fdf9f3"
+text = "#2b2140"
+accent = "#e8682f"
+accent2 = "#3a1c71"
+success = "#1f9d6b"
+warning = "#b07d00"
+danger = "#e8452f"

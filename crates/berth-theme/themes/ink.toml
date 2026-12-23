@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/ink.svg 成对。
+name = "墨"
+name_en = "Ink"
+appearance = "dark"
+pairs_with_icon = "ink"
+
+[seeds]
+background = "#1c1c1e"
+text = "#f2f2f2"
+accent = "#ff9f0a"
+accent2 = "#4dffb5"
+success = "#4dffb5"
+warning = "#ffd60a"
+danger = "#ff453a"

@@ -1,0 +1,26 @@
+# Berth 原创，与 packaging/icons/dusk.svg 成对。
+name = "晚霞"
+name_en = "Afterglow"
+appearance = "dark"
+pairs_with_icon = "dusk"
+
+[seeds]
+background = "#1a0d33"
+text = "#f3eefc"
+accent = "#ff9a3c"
+accent2 = "#ff5e62"
+success = "#4dffb5"
+warning = "#ffd23f"
+danger = "#ff6b6b"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#241046", "#0f0820"]
+glows = [
+  { color = "#ff5e6260", x = 0.0, y = 1.0, radius = 0.9 },
+  { color = "#3a1c71e6", x = 1.0, y = 0.0, radius = 0.7 },
+]
+
+[terminal]
+background = "#120a24"

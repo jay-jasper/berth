@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/harbor.svg 成对。
+name = "港湾"
+name_en = "Harbor"
+appearance = "dark"
+pairs_with_icon = "harbor"
+
+[seeds]
+background = "#0f2027"
+text = "#e8f1f5"
+accent = "#4dffb5"
+accent2 = "#ff6b6b"
+success = "#4dffb5"
+warning = "#ffd23f"
+danger = "#ff6b6b"

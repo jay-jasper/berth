@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/dusk.svg 成对。
+name = "暮色"
+name_en = "Dusk"
+appearance = "dark"
+pairs_with_icon = "dusk"
+
+[seeds]
+background = "#150c2b"
+text = "#e9e3f5"
+accent = "#ff9a3c"
+accent2 = "#ff5e62"
+success = "#4dffb5"
+warning = "#ffd23f"
+danger = "#ff5e62"

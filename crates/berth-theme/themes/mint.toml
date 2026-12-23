@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/mint.svg 成对。
+name = "薄荷"
+name_en = "Mint"
+appearance = "dark"
+pairs_with_icon = "mint"
+
+[seeds]
+background = "#0d2b26"
+text = "#e6fff4"
+accent = "#a8ff78"
+accent2 = "#ff5e62"
+success = "#a8ff78"
+warning = "#ffd23f"
+danger = "#ff5e62"

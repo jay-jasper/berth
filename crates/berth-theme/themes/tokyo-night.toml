@@ -1,0 +1,35 @@
+# Tokyo Night — enkia/tokyo-night-vscode-theme, MIT（照官方的值）。
+name = "Tokyo Night"
+name_en = "Tokyo Night"
+appearance = "dark"
+
+[seeds]
+background = "#1a1b26"
+text = "#c0caf5"
+accent = "#7aa2f7"
+accent2 = "#bb9af7"
+success = "#9ece6a"
+warning = "#e0af68"
+danger = "#f7768e"
+
+[terminal]
+background = "#1a1b26"
+foreground = "#c0caf5"
+palette = [
+  "#15161e",
+  "#f7768e",
+  "#9ece6a",
+  "#e0af68",
+  "#7aa2f7",
+  "#bb9af7",
+  "#7dcfff",
+  "#a9b1d6",
+  "#414868",
+  "#f7768e",
+  "#9ece6a",
+  "#e0af68",
+  "#7aa2f7",
+  "#bb9af7",
+  "#7dcfff",
+  "#c0caf5",
+]

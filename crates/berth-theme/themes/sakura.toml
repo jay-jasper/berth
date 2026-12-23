@@ -1,0 +1,14 @@
+# Berth 原创，与 packaging/icons/sakura.svg 成对。
+name = "樱"
+name_en = "Sakura"
+appearance = "light"
+pairs_with_icon = "sakura"
+
+[seeds]
+background = "#fff5f7"
+text = "#4a1530"
+accent = "#e0306f"
+accent2 = "#3a86ff"
+success = "#1f8a5b"
+warning = "#9a6a00"
+danger = "#d62b4b"
