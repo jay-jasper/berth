@@ -1099,3 +1099,6 @@
 "左移" = "Move Left"
 "标签栏上显示它；空着就用自动的名字" = "Shown on the tab bar; leave empty for the automatic name"
 "给标签起名字" = "Name this tab"
+"查找，或 :行号" = "Find, or :line"
+"没找到" = "Not found"
+"第 {k} / {n} 处" = "{k} of {n}"

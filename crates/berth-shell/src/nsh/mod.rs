@@ -37,6 +37,7 @@ use crate::types::{
 
 pub mod appearance;
 mod chrome;
+pub mod file_find;
 mod icon_paths;
 pub mod icons;
 #[cfg(target_os = "macos")]
@@ -161,12 +162,45 @@ pub fn set_file(w: WindowHandle, f: Option<FileView>) {
         None => files.remove(&w.0),
     };
     drop(files);
+    FILE_JUMP.lock().expect("files lock").remove(&w.0);
     *FILES_GEN
         .lock()
         .expect("files lock")
         .entry(w.0)
         .or_insert(0) += 1;
     wake_engine();
+}
+
+/// 各窗口文件标签里查找 / 跳行的结果：(跳到的行下标, 说明, 上次查的字)。换了文件就清掉。
+static FILE_JUMP: Mutex<BTreeMap<u32, (usize, String, String)>> = Mutex::new(BTreeMap::new());
+
+/// engine 线程：文件标签的输入框回车了。`:行号` 跳过去；别的字找下一处。
+fn file_find(handle: u32, query: &str) {
+    let Some(f) = file_of(handle) else { return };
+    let last = FILE_JUMP.lock().expect("files lock").get(&handle).cloned();
+    let hit = match file_find::jump(query) {
+        Some(n) => Some((n.min(f.lines.len().max(1)) - 1, String::new())),
+        None => {
+            // 同一个词再按回车：从上一处往后找。
+            let after = last.as_ref().filter(|l| l.2 == query).map(|l| l.0);
+            match file_find::next_match(&f.lines, query, after) {
+                Some((i, k, n)) => Some((i, tr!("第 {k} / {n} 处", k = k, n = n).to_string())),
+                None => Some((last.map_or(0, |l| l.0), tr!("没找到").to_string())),
+            }
+        }
+    };
+    if let Some((line, note)) = hit {
+        FILE_JUMP
+            .lock()
+            .expect("files lock")
+            .insert(handle, (line, note, query.to_string()));
+        *FILES_GEN
+            .lock()
+            .expect("files lock")
+            .entry(handle)
+            .or_insert(0) += 1;
+        wake_engine();
+    }
 }
 
 fn file_of(handle: u32) -> Option<std::sync::Arc<FileView>> {
@@ -1978,7 +2012,7 @@ fn window_body(
                             .bottom(px(0.0))
                             .flex_col()
                             .bg(tok("bg.panel"))
-                            .child(file_view(f))
+                            .child(file_view(handle, f))
                             .into_element(),
                         None => view().into_element(),
                     }
@@ -2227,7 +2261,8 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
 }
 
 /// 文件标签：路径与说明，下面是带行号的只读内容（只建看得见的行）。
-fn file_view(f: std::sync::Arc<FileView>) -> AnyElement {
+fn file_view(handle: u32, f: std::sync::Arc<FileView>) -> AnyElement {
+    let jumped = FILE_JUMP.lock().expect("files lock").get(&handle).cloned();
     let mut head = view()
         .flex_row()
         .items_center()
@@ -2236,11 +2271,34 @@ fn file_view(f: std::sync::Arc<FileView>) -> AnyElement {
         .py(px(6.0))
         .border_b(px(1.0))
         .border_color(tok("stroke.subtle"))
-        .child(sidebar_view::small(f.path.clone(), "fg.secondary"));
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(sidebar_view::small(f.path.clone(), "fg.secondary")),
+        );
     if let Some(note) = &f.note {
         head = head.child(sidebar_view::small(note.clone(), "status.working"));
     }
+    if let Some((_, note, _)) = jumped.as_ref().filter(|j| !j.1.is_empty()) {
+        head = head.child(sidebar_view::small(note.clone(), "fg.tertiary"));
+    }
+    // 查找：回车找下一处；`:行号` 跳过去。
+    let field = nsh_core::element::input()
+        .w(px(200.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .rounded(px(6.0))
+        .bg(tok("bg.raised"))
+        .border(px(1.0))
+        .border_color(tok("stroke.subtle"))
+        .text_color(tok("fg.primary"))
+        .placeholder(tr!("查找，或 :行号").to_string())
+        .default_value(jumped.as_ref().map_or(String::new(), |j| j.2.clone()))
+        .on_submit(move |t: &str| file_find(handle, t));
+    head = head.child(field);
     let width = f.lines.len().to_string().len().max(3) as f32 * 8.0 + 16.0;
+    let target = jumped.as_ref().map(|j| j.0);
     let rows = f.clone();
     let mut list = virtual_list(f.lines.len(), move |at| {
         let i = at.index();
@@ -2251,6 +2309,9 @@ fn file_view(f: std::sync::Arc<FileView>) -> AnyElement {
                     .text_color(tok("fg.tertiary")),
             ),
         );
+        if target == Some(i) {
+            row = row.bg(tok("bg.raised"));
+        }
         if let Some((line, spans)) = rows.lines.get(i) {
             for &(a, b, color) in spans {
                 let piece = line.get(a as usize..b as usize).unwrap_or_default();
@@ -2263,8 +2324,9 @@ fn file_view(f: std::sync::Arc<FileView>) -> AnyElement {
         }
         row
     });
-    if let Some(n) = f.scroll_to.filter(|n| *n > 0) {
-        list = list.initial_scroll_index(n as usize - 1);
+    let start = target.or_else(|| f.scroll_to.filter(|n| *n > 0).map(|n| n as usize - 1));
+    if let Some(i) = start {
+        list = list.initial_scroll_index(i);
     }
     view()
         .flex_1()
