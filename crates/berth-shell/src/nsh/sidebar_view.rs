@@ -312,6 +312,7 @@ pub(super) fn sidebar_view(
             }
             SidebarEntry::Worktree(w) => worktree_lines(handle, list, w, cols),
             SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent, cols),
+            SidebarEntry::Folder { name, .. } => list.child(group_header(&name, Vec::new())),
             SidebarEntry::Others => list.child(group_header(tr!("其他"), Vec::new())),
         };
     }

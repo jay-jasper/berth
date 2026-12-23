@@ -836,6 +836,39 @@ impl AppModel {
         }
     }
 
+    /// 工作区与它们的标签（工作区与标签页规格）。
+    pub fn workspaces(&self) -> &[term_proto::msg::Workspace] {
+        &self.workspaces
+    }
+
+    pub fn workspace(&self, id: &str) -> Option<&term_proto::msg::Workspace> {
+        self.workspaces.iter().find(|w| w.id == id)
+    }
+
+    /// 这个 pane 在哪个工作区的哪个终端标签里。
+    pub fn tab_of_pane(
+        &self,
+        pane: &str,
+    ) -> Option<(&term_proto::msg::Workspace, &term_proto::msg::Tab)> {
+        self.workspaces.iter().find_map(|w| {
+            w.tabs.iter().find_map(|t| match &t.kind {
+                Some(term_proto::msg::tab::Kind::Terminal(l))
+                    if l.root
+                        .as_ref()
+                        .is_some_and(|r| crate::wtree::leaf_in(r, pane)) =>
+                {
+                    Some((w, t))
+                }
+                _ => None,
+            })
+        })
+    }
+
+    /// 上次开着的窗口（每个看哪个工作区的哪个标签）。
+    pub fn saved_windows(&self) -> &[term_proto::msg::WindowView] {
+        &self.saved_windows
+    }
+
     pub fn repos(&self) -> &[RepoState] {
         &self.repos
     }

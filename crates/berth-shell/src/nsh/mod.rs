@@ -408,6 +408,12 @@ pub enum SidebarEntry {
         row: SidebarRow,
         indent: bool,
     },
+    /// 目录工作区的标题（下面是它的 pane）。
+    Folder {
+        id: String,
+        path: String,
+        name: String,
+    },
     /// 「其他」组的标题。
     Others,
 }

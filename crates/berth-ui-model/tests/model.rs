@@ -861,3 +861,62 @@ fn choosing_a_sleeping_pane_wakes_it() {
     assert!(wakes(select(&mut m, "p2")).is_empty());
     assert_eq!(wakes(select(&mut m, "p1")), ["p1"]);
 }
+
+fn ws(id: &str, path: &str, tabs: Vec<(&str, &str)>) -> term_proto::msg::Workspace {
+    use term_proto::msg::{LayoutNode, Tab, WindowLayout, tab::Kind};
+    term_proto::msg::Workspace {
+        id: id.into(),
+        path: path.into(),
+        tabs: tabs
+            .into_iter()
+            .map(|(t, pane)| Tab {
+                id: t.into(),
+                kind: Some(Kind::Terminal(WindowLayout {
+                    root: Some(LayoutNode {
+                        pane: pane.into(),
+                        ..Default::default()
+                    }),
+                    focused: pane.into(),
+                })),
+                ..Default::default()
+            })
+            .collect(),
+        active: String::new(),
+        worktree: String::new(),
+    }
+}
+
+fn ws_patch(w: term_proto::msg::Workspace) -> Event {
+    Event::Patch(StatePatch {
+        epoch: 2,
+        ops: vec![StateOp {
+            op: Some(state_op::Op::UpsertWorkspace(w)),
+        }],
+    })
+}
+
+#[test]
+fn upsert_workspace_replaces_it() {
+    let mut m = connected(&["p1", "p2"]);
+    m.handle(ws_patch(ws("dir:1", "/a", vec![("t1", "p1")])));
+    m.handle(ws_patch(ws(
+        "dir:1",
+        "/a",
+        vec![("t1", "p1"), ("t2", "p2")],
+    )));
+    assert_eq!(m.workspaces().len(), 1);
+    assert_eq!(m.workspace("dir:1").unwrap().tabs.len(), 2);
+}
+
+#[test]
+fn tab_of_pane_finds_it() {
+    let mut m = connected(&["p1", "p2"]);
+    m.handle(ws_patch(ws(
+        "dir:1",
+        "/a",
+        vec![("t1", "p1"), ("t2", "p2")],
+    )));
+    let (w, t) = m.tab_of_pane("p2").unwrap();
+    assert_eq!((w.id.as_str(), t.id.as_str()), ("dir:1", "t2"));
+    assert!(m.tab_of_pane("p9").is_none());
+}

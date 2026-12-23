@@ -322,9 +322,14 @@ pub fn mark_forwarded(
 /// 侧栏自上而下的条目（S3c）：仓库 → worktree → pane，没有仓库时就是一列 pane。
 pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
     let rows = rows(model, window);
-    let grouped = !model.repos().is_empty();
-    wtree::tree(model.repos(), model.worktrees(), model.panes())
-        .into_iter()
+    let tree = wtree::tree(
+        model.repos(),
+        model.worktrees(),
+        model.panes(),
+        model.workspaces(),
+    );
+    let grouped = tree.iter().any(|n| !matches!(n, Node::Pane { .. }));
+    tree.into_iter()
         .filter_map(|n| match n {
             Node::Repo {
                 root,
@@ -372,6 +377,7 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
                         indent: grouped,
                     })
             }
+            Node::Folder { id, path, name } => Some(SidebarEntry::Folder { id, path, name }),
             Node::Others => Some(SidebarEntry::Others),
         })
         .collect()

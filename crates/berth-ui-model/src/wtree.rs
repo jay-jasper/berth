@@ -2,6 +2,7 @@
 //! 纯函数：把 daemon 给的仓库、worktree 与 pane 排成一列节点，外壳照着画。
 
 use berth_i18n::tr;
+use term_proto::msg::Workspace;
 use term_proto::msg::{RepoState, WorktreeState};
 
 use crate::model::PaneView;
@@ -71,8 +72,43 @@ pub enum Node {
     Pane {
         id: String,
     },
+    /// 目录工作区的标题（不是 worktree 的普通目录；下面是它标签里的 pane）。
+    Folder {
+        id: String,
+        path: String,
+        name: String,
+    },
     /// 「其他」组的标题。
     Others,
+}
+
+/// 树里有没有这个 pane。
+pub fn leaf_in(n: &term_proto::msg::LayoutNode, pane: &str) -> bool {
+    if n.children.is_empty() {
+        return n.pane == pane;
+    }
+    n.children.iter().any(|c| leaf_in(c, pane))
+}
+
+/// 终端标签里的 pane，按工作区里标签的顺序。
+pub fn panes_of(w: &Workspace) -> Vec<String> {
+    fn leaves(n: &term_proto::msg::LayoutNode, out: &mut Vec<String>) {
+        if n.children.is_empty() {
+            if !n.pane.is_empty() {
+                out.push(n.pane.clone());
+            }
+        }
+        n.children.iter().for_each(|c| leaves(c, out));
+    }
+    let mut out = Vec::new();
+    for t in &w.tabs {
+        if let Some(term_proto::msg::tab::Kind::Terminal(l)) = &t.kind
+            && let Some(r) = &l.root
+        {
+            leaves(r, &mut out);
+        }
+    }
+    out
 }
 
 pub fn status_text(status: &str) -> &'static str {
@@ -151,10 +187,20 @@ fn row(w: &WorktreeState) -> WorktreeRow {
     }
 }
 
-/// 侧栏的节点，自上而下。没有任何仓库时只有 pane（与分组之前一样）。
-pub fn tree(repos: &[RepoState], worktrees: &[WorktreeState], panes: &[PaneView]) -> Vec<Node> {
+/// 侧栏的节点，自上而下：仓库 → worktree → pane，再是目录工作区 → pane，最后「其他」。
+/// 没有仓库、也没有目录工作区时只有 pane（与分组之前一样）。
+pub fn tree(
+    repos: &[RepoState],
+    worktrees: &[WorktreeState],
+    panes: &[PaneView],
+    workspaces: &[Workspace],
+) -> Vec<Node> {
     let mut out = Vec::new();
-    if repos.is_empty() {
+    let folders: Vec<&Workspace> = workspaces
+        .iter()
+        .filter(|w| w.worktree.is_empty())
+        .collect();
+    if repos.is_empty() && folders.is_empty() {
         out.extend(panes.iter().map(|p| Node::Pane { id: p.id.clone() }));
         return out;
     }
@@ -179,6 +225,25 @@ pub fn tree(repos: &[RepoState], worktrees: &[WorktreeState], panes: &[PaneView]
                 placed.insert(p.id.as_str());
                 out.push(Node::Pane { id: p.id.clone() });
             }
+        }
+    }
+    for w in folders {
+        let mine: Vec<&PaneView> = panes_of(w)
+            .iter()
+            .filter_map(|id| panes.iter().find(|p| &p.id == id))
+            .filter(|p| !placed.contains(p.id.as_str()))
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        out.push(Node::Folder {
+            id: w.id.clone(),
+            path: w.path.clone(),
+            name: dir_name(&w.path),
+        });
+        for p in mine {
+            placed.insert(p.id.as_str());
+            out.push(Node::Pane { id: p.id.clone() });
         }
     }
     let others: Vec<&PaneView> = panes
@@ -252,6 +317,7 @@ mod tests {
                 Node::Repo { name, .. } => format!("R {name}"),
                 Node::Worktree(w) => format!("W {}", w.title),
                 Node::Pane { id } => format!("P {id}"),
+                Node::Folder { name, .. } => format!("F {name}"),
                 Node::Others => "O".into(),
             })
             .collect()
@@ -272,7 +338,7 @@ mod tests {
             pane("p3", ""),
             pane("p4", "c"),
         ];
-        let t = tree(&repos, &wts, &panes);
+        let t = tree(&repos, &wts, &panes, &[]);
         assert_eq!(
             shape(&t),
             [
@@ -294,13 +360,13 @@ mod tests {
     #[test]
     fn no_repos_means_a_flat_list_and_no_others_without_strays() {
         let panes = [pane("p1", ""), pane("p2", "")];
-        assert_eq!(shape(&tree(&[], &[], &panes)), ["P p1", "P p2"]);
+        assert_eq!(shape(&tree(&[], &[], &panes, &[])), ["P p1", "P p2"]);
         let repos = [repo("/r")];
         let wts = [wt("a", "/r", "main", true)];
-        let t = tree(&repos, &wts, &[pane("p1", "a")]);
+        let t = tree(&repos, &wts, &[pane("p1", "a")], &[]);
         assert!(!t.contains(&Node::Others));
         // 归属的 worktree 已经不在列表里的 pane 也进「其他」
-        let t = tree(&repos, &wts, &[pane("p9", "gone")]);
+        let t = tree(&repos, &wts, &[pane("p9", "gone")], &[]);
         assert_eq!(shape(&t)[2..], ["O", "P p9"]);
     }
 
@@ -387,5 +453,57 @@ mod tests {
             ..Default::default()
         }));
         assert!(m.repos().is_empty() && m.worktrees().is_empty());
+    }
+
+    fn folder(id: &str, path: &str, panes: &[&str]) -> Workspace {
+        use term_proto::msg::{LayoutNode, Tab, WindowLayout, tab::Kind};
+        Workspace {
+            id: id.into(),
+            path: path.into(),
+            tabs: panes
+                .iter()
+                .map(|p| Tab {
+                    id: format!("t{p}"),
+                    kind: Some(Kind::Terminal(WindowLayout {
+                        root: Some(LayoutNode {
+                            pane: (*p).into(),
+                            ..Default::default()
+                        }),
+                        focused: (*p).into(),
+                    })),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn folder_workspaces_group_their_panes() {
+        let repos = [repo("/src/berth")];
+        let wts = [wt("a", "/src/berth", "main", true)];
+        let panes = [
+            pane("p1", "a"),
+            pane("p2", ""),
+            pane("p3", ""),
+            pane("p4", ""),
+        ];
+        let ws = [
+            folder("dir:1", "/tmp/notes", &["p3", "p2"]),
+            folder("wt:a", "/src/berth", &["p1"]),
+        ];
+        let t = tree(&repos, &wts, &panes, &ws);
+        // 目录工作区在仓库后面，按工作区里的顺序；不在任何工作区的进「其他」。
+        let s = shape(&t);
+        assert_eq!(
+            (&s[..1], &s[2..]),
+            (
+                &["R berth".to_string()][..],
+                &["P p1", "F notes", "P p3", "P p2", "O", "P p4"].map(String::from)[..]
+            )
+        );
+        // 没有仓库也分组。
+        let t = tree(&[], &[], &panes[1..], &ws[..1]);
+        assert_eq!(shape(&t), ["F notes", "P p3", "P p2", "O", "P p4"]);
     }
 }
