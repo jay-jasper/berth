@@ -503,6 +503,8 @@ pub enum SidebarAction {
     Beside(String),
     /// 点了 pane 行的「休」：让它休眠。
     Rest(String),
+    /// 系统确认框的回答。
+    Confirmed(bool),
     /// 开一个文件标签（选文件框选的）。
     OpenFile(String),
     /// 标签栏：切到、关掉一个标签，新开一个终端标签。
@@ -801,6 +803,39 @@ fn form_pick(handle: u32, key: &str, value: String) {
 pub fn pick_file(w: WindowHandle, dir: Option<std::path::PathBuf>) {
     PICKS.lock().expect("pick lock").push((w.0, dir));
     wake_engine();
+}
+
+/// 任意线程：系统的确认框（macOS 是窗口的 sheet）。选了交回 `SidebarAction::Confirmed`。
+pub fn confirm(w: WindowHandle, title: String, message: String, yes: String, no: String) {
+    CONFIRMS
+        .lock()
+        .expect("confirm lock")
+        .push((w.0, title, message, yes, no));
+    wake_engine();
+}
+
+type ConfirmRequest = (u32, String, String, String, String);
+static CONFIRMS: Mutex<Vec<ConfirmRequest>> = Mutex::new(Vec::new());
+
+/// engine 线程：弹出排着的确认框。
+fn start_confirms() {
+    let asks: Vec<_> = CONFIRMS.lock().expect("confirm lock").drain(..).collect();
+    for (handle, title, message, yes, no) in asks {
+        sidebar_view::run_rooted(move || {
+            spawn(async move {
+                let answer = nsh_base::alert_dialog()
+                    .title(title)
+                    .description(message)
+                    .cancel("no", no)
+                    .action("yes", yes)
+                    .close_on_escape(true)
+                    .show()
+                    .await;
+                let yes = answer.is_ok_and(|r| r.action.as_deref() == Some("yes"));
+                sidebar_action(handle, SidebarAction::Confirmed(yes));
+            })
+        });
+    }
 }
 
 /// 等着在 engine 线程上弹出的选文件框。
@@ -1313,6 +1348,7 @@ pub fn BerthRoot() -> impl IntoElement {
                 raises.set(rs);
             }
             start_picks();
+            start_confirms();
             let fg = FILES_GEN.lock().expect("files lock").clone();
             if files.get() != fg {
                 files.set(fg);

@@ -119,6 +119,9 @@ const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 /// 窗口显示着的文件：(标签, 路径, 行, 读的时候的修改时间, 第几次读)。
 type FileShown = (String, String, u32, Option<std::time::SystemTime>, u64);
 
+/// 是 / 否的确认用系统的确认框（只在 macOS：别的平台的系统框在 nsh 里还没接好窗口）。
+const SHEETS: bool = cfg!(target_os = "macos");
+
 const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
@@ -1051,7 +1054,12 @@ impl App {
             let asks = self.asks.borrow();
             let form = views
                 .iter()
-                .find_map(|v| Some((*v, crate::ask::form(asks.get(v)?))))
+                .find_map(|v| {
+                    let ask = asks
+                        .get(v)
+                        .filter(|a| !(SHEETS && crate::ask::uses_sheet(a)))?;
+                    Some((*v, crate::ask::form(ask)))
+                })
                 // worktree 的弹层（S3c）。
                 .or_else(|| {
                     let form = crate::worktree::form_of(ui?, model.worktrees())?;
@@ -1296,6 +1304,17 @@ impl App {
     }
 
     fn ask(&self, w: WindowId, ask: Ask) {
+        // macOS：只问是 / 否的用系统的确认框（窗口的 sheet），不画表单。
+        if SHEETS && crate::ask::uses_sheet(&ask) {
+            let (title, message, yes) = crate::ask::sheet_text(&ask);
+            berth_shell::nsh::confirm(
+                handle(self.window(w)),
+                title,
+                message,
+                yes,
+                tr!("取消").to_string(),
+            );
+        }
         self.asks.borrow_mut().insert(w, ask);
         self.update_sidebar();
     }
@@ -1877,6 +1896,19 @@ impl App {
             SidebarAction::TabClose(tab) => self.close_tab(win, &tab),
             SidebarAction::TabNew => self.new_tab(w),
             SidebarAction::OpenFile(path) => self.open_file(win, path, 0),
+            // 系统确认框答了：交给这个窗口里在等它的那一栏。
+            SidebarAction::Confirmed(yes) => {
+                let views = self.splits.borrow().views(win);
+                let waiting = views.into_iter().find(|v| {
+                    self.asks
+                        .borrow()
+                        .get(v)
+                        .is_some_and(crate::ask::uses_sheet)
+                });
+                if let Some(v) = waiting {
+                    self.answer(v, yes);
+                }
+            }
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),

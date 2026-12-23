@@ -89,6 +89,34 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
     }
 }
 
+/// 只问是 / 否的（粘贴、剪贴板、链接）：macOS 上用系统的确认框（窗口的 sheet），别的表单照旧画在窗口里。
+pub fn uses_sheet(ask: &Ask) -> bool {
+    matches!(
+        ask,
+        Ask::Paste { .. } | Ask::Clipboard { .. } | Ask::Link { .. }
+    )
+}
+
+/// 系统确认框上的字：标题、正文（表单里的几段话）、「是」那个按钮。
+pub fn sheet_text(ask: &Ask) -> (String, String, String) {
+    let f = form(ask);
+    let message = f
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Text(t) | Item::Danger(t) | Item::Muted(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let yes = f
+        .buttons
+        .iter()
+        .find(|b| b.action == YES)
+        .map_or_else(|| tr!("好").to_string(), |b| b.label.clone());
+    (f.title, message, yes)
+}
+
 pub fn form(ask: &Ask) -> Form {
     if let Ask::Commands(p) = ask {
         return p.form();
@@ -585,5 +613,27 @@ mod tests {
                 .iter()
                 .any(|i| matches!(i, Item::Text(t) if t.contains("[[remote]]")))
         );
+    }
+
+    #[test]
+    fn yes_no_asks_use_the_sheet_and_forms_do_not() {
+        let paste = Ask::Paste {
+            pane: "p".into(),
+            text: "a\nb".into(),
+        };
+        let clip = Ask::Clipboard {
+            text: "x".into(),
+            primary: false,
+        };
+        let rename = Ask::Rename {
+            pane: "p".into(),
+            current: String::new(),
+        };
+        assert!(uses_sheet(&paste) && uses_sheet(&clip));
+        assert!(!uses_sheet(&rename));
+        // 系统的确认框说的就是表单的标题与正文。
+        let (title, message, yes) = sheet_text(&paste);
+        assert!(!title.is_empty() && !yes.is_empty());
+        assert!(message.contains('a'));
     }
 }
