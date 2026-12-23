@@ -49,11 +49,17 @@ pub fn user_themes(dir: Option<&Path>) -> Vec<(String, ThemeFile)> {
         .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
         .filter_map(|e| {
             let stem = e.path().file_stem()?.to_string_lossy().into_owned();
-            // shortcut: 主题文件不大，整份读；超过 256 KiB 的不当主题。
-            if e.metadata().ok()?.len() > 256 * 1024 {
+            // 跟着链接看真正的文件：只读普通文件、不超过 256 KiB（链到大文件、/dev/zero、FIFO 的都跳过）。
+            let meta = std::fs::metadata(e.path()).ok()?;
+            if !meta.is_file() || meta.len() > 256 * 1024 {
                 return None;
             }
-            let text = std::fs::read_to_string(e.path()).ok()?;
+            let mut text = String::new();
+            std::io::Read::read_to_string(
+                &mut std::io::Read::take(std::fs::File::open(e.path()).ok()?, 256 * 1024),
+                &mut text,
+            )
+            .ok()?;
             Some((stem, ThemeFile::parse(&text).ok()?.0))
         })
         .collect();
@@ -183,6 +189,9 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
                 return Err(String::new());
             };
             let n = num()?;
+            if !n.is_finite() {
+                return Err("a finite number".into());
+            }
             let clamped = n.clamp(*lo, *hi);
             match k {
                 "gap" => form.gap = clamped,
@@ -371,6 +380,31 @@ mod tests {
         assert_eq!((r.form.radius, r.form.gap), (0.0, 4.0));
         assert_eq!(r.form.sidebar_rows, ["port"]);
         assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    #[test]
+    fn nan_is_rejected() {
+        let (r, w) = resolve(
+            &cfg(None, None, &[("radius", f64::NAN.into())]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(r.form.radius, crate::form::preset("flat").unwrap().radius);
+        assert_eq!(w.len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_and_huge_files_are_skipped() {
+        let dir = std::env::temp_dir().join(format!("berth-themes-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.bin");
+        std::fs::write(&big, vec![b'#'; 300 * 1024]).unwrap();
+        std::os::unix::fs::symlink(&big, dir.join("x.toml")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", dir.join("zero.toml")).unwrap();
+        assert!(user_themes(Some(&dir)).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

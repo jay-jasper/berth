@@ -195,6 +195,7 @@ dependencies = [
  "berth-i18n",
  "berth-pty",
  "berth-session",
+ "berth-theme",
  "berthd",
  "clap",
  "libc",

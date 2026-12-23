@@ -21,14 +21,15 @@ pub fn sniff(bytes: &[u8]) -> Option<Format> {
     if head.contains("<plist") || head.contains("<!DOCTYPE plist") {
         return Some(Format::ITerm);
     }
+    // Berth 自己的主题也可能有 `palette =`：先认它。
+    if head.lines().any(|l| l.trim() == "[seeds]") {
+        return Some(Format::Berth);
+    }
     if head.contains("base00") {
         return Some(Format::Base16);
     }
     if head.contains("palette =") || head.contains("palette=") {
         return Some(Format::Ghostty);
-    }
-    if head.lines().any(|l| l.trim() == "[seeds]") {
-        return Some(Format::Berth);
     }
     if head.contains("terminal_colors") {
         return Some(Format::Warp);
@@ -65,13 +66,12 @@ fn iterm(text: &str) -> Terminal {
         };
         let key = rest[..end].trim().to_string();
         rest = &rest[end..];
-        let Some(open) = rest.find("<dict>") else {
-            continue;
-        };
-        // 这个键的值是不是紧跟着的 dict（中间只有空白）。
-        if !rest[6..open].trim().is_empty() {
+        // 值是紧跟着的 dict（中间只有空白）才是颜色；不往后找，大文件不会平方级地慢。
+        let after = rest[6..].trim_start();
+        if !after.starts_with("<dict>") {
             continue;
         }
+        let open = rest.len() - after.len();
         let Some(close) = rest.find("</dict>") else {
             break;
         };
@@ -80,7 +80,7 @@ fn iterm(text: &str) -> Terminal {
             let at = body.find(&format!("<key>{name} Component</key>"))?;
             let after = &body[at..];
             let r = after.find("<real>")? + 6;
-            let e = after.find("</real>")?;
+            let e = r + after[r..].find("</real>")?;
             let v: f32 = after[r..e].trim().parse().ok()?;
             Some((v.clamp(0.0, 1.0) * 255.0).round() as u8)
         };
@@ -156,7 +156,7 @@ fn yaml(text: &str) -> Vec<(String, String, String)> {
         let Some((k, v)) = line.trim().split_once(':') else {
             continue;
         };
-        let (k, v) = (k.trim().to_string(), v.trim().to_string());
+        let (k, v) = (k.trim().to_string(), unquote(strip_comment(v.trim())));
         if v.is_empty() {
             if indent == 0 {
                 grand = k;
@@ -165,6 +165,11 @@ fn yaml(text: &str) -> Vec<(String, String, String)> {
                 parent = k;
             }
             continue;
+        }
+        if indent == 0 {
+            // 最上层带值的键结束了前面的一节。
+            grand.clear();
+            parent.clear();
         }
         let at = match indent {
             0 => String::new(),
@@ -176,11 +181,38 @@ fn yaml(text: &str) -> Vec<(String, String, String)> {
     out
 }
 
+/// 行尾的 ` # 注释`；引号里的 `#`（颜色写成 "#rrggbb"）不算。
+fn strip_comment(v: &str) -> &str {
+    let mut quote = None;
+    let bytes = v.as_bytes();
+    for (i, c) in v.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '#') if i > 0 && bytes[i - 1] == b' ' => return v[..i].trim_end(),
+            _ => {}
+        }
+    }
+    v
+}
+
+fn unquote(v: &str) -> String {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return v[1..v.len() - 1].to_string();
+        }
+    }
+    v.to_string()
+}
+
 fn base16(text: &str) -> Terminal {
     let mut base = [None; 16];
     for (at, k, v) in yaml(text) {
-        if at.is_empty()
+        // 旧格式在最上层，新格式（tinted-theming）在 `palette:` 下面。
+        if (at.is_empty() || at == "palette")
             && let Some(n) = k.strip_prefix("base0")
+            && n.len() == 1
             && let Ok(n) = usize::from_str_radix(n, 16)
         {
             base[n] = hex(&v);
@@ -320,7 +352,7 @@ pub fn import(bytes: &[u8], fallback_name: &str) -> Result<(ThemeFile, Vec<Strin
     let named = yaml(text)
         .into_iter()
         .find(|(at, k, _)| at.is_empty() && (k == "scheme" || k == "name"))
-        .map(|(_, _, v)| v.trim_matches('"').trim().to_string())
+        .map(|(_, _, v)| v.trim().to_string())
         .filter(|n| !n.is_empty() && matches!(format, Format::Base16 | Format::Warp));
     Ok(theme_of(
         terminal,

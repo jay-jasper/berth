@@ -1499,8 +1499,9 @@ fn window_body(state: Signal<View>, layouts: Signal<Layouts>, handle: u32) -> An
     view()
         .flex_1()
         .flex_row()
-        .bg(tok("bg.panel"))
-        .text_color(tok("fg.primary"))
+        // 闭包：换主题时跟着变（根视图本身不重建）。
+        .bg(|| AdaptiveColor::from(tok("bg.panel")))
+        .text_color(|| AdaptiveColor::from(tok("fg.primary")))
         .child(sidebar)
         .child(view().flex_1().child(body))
         .into_element()
@@ -1631,9 +1632,8 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
                 view()
                     .flex_1()
                     .flex_col()
-                    // shortcut: 根视图不在 dynamic 里，换主题后审查窗口的底色要重开才变（换主题很少见）。
-                    .bg(tok("bg.panel"))
-                    .text_color(tok("fg.primary"))
+                    .bg(|| AdaptiveColor::from(tok("bg.panel")))
+                    .text_color(|| AdaptiveColor::from(tok("fg.primary")))
                     .child(dynamic(move || {
                         review_header(handle, s.headers.get().get(&handle).cloned())
                     }))
