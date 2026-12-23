@@ -20,5 +20,6 @@ pub mod settings_form;
 pub mod sidebar;
 pub mod smoke;
 pub mod splits;
+pub mod tabs;
 pub mod welcome;
 pub mod worktree;

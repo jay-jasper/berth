@@ -44,8 +44,8 @@ use term_core::graphics::ImagePlacement;
 use term_core::{Color, RenderCell, RenderGrid};
 use term_proto::frame_msg::Frame;
 use term_proto::msg::{
-    ClosePane, CommandEnvelope, ImageData, ImageFetch, RunCommand, SaveLayout, Snapshot,
-    StopDaemon, WindowLayout, command_envelope,
+    ClosePane, CommandEnvelope, ImageData, ImageFetch, RunCommand, Snapshot, StopDaemon,
+    WindowLayout, command_envelope,
 };
 
 use crate::ask::Ask;
@@ -117,6 +117,9 @@ const MIN_SPLIT_PT: f64 = 202.0;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 /// 布局停下来多久没变才存。
+/// (最后一次与 daemon 对上的分屏, 自己改了正要交或刚交的)。
+type TabKept = (Option<WindowLayout>, Option<WindowLayout>);
+
 const LAYOUT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 const FIND: ShortcutId = ShortcutId(40);
 const UNDO_CLOSE: ShortcutId = ShortcutId(41);
@@ -270,8 +273,15 @@ pub struct App {
     splits: RefCell<Splits>,
     /// 存着的布局用过了（只在第一次连上时用）。
     restored: Cell<bool>,
-    /// 上次交给 daemon 存的（或正等着交的）布局，与它变过多少次（停下来才存）。
-    layout_kept: RefCell<Vec<WindowLayout>>,
+    /// 每个窗口看哪个工作区的哪个标签（工作区与标签页规格）。
+    tabs: RefCell<crate::tabs::WindowTabs>,
+    /// 每个窗口：最后一次与 daemon 对上的标签分屏、自己改了正要交（或刚交）的。
+    tab_kept: RefCell<HashMap<WindowId, TabKept>>,
+    /// 等着按 daemon 的分屏重摆的窗口（`show_tab` 排在下一轮）。
+    relayout: RefCell<std::collections::HashSet<WindowId>>,
+    /// 上次交给 daemon 的窗口列表。
+    windows_kept: RefCell<Vec<term_proto::msg::WindowView>>,
+    /// 只改了大小的分屏变过多少次（停下来才交）。
     layout_moves: Cell<u64>,
     /// 每一栏的画布状态。
     canvases: RefCell<HashMap<WindowId, CanvasState>>,
@@ -593,8 +603,9 @@ impl App {
                 *self.snapshot.borrow_mut() = Some(snapshot.clone());
                 let empty = snapshot.panes.is_empty();
                 self.restore_layouts(&snapshot);
-                // 断线期间的改动没存上：连上后再存一次。
-                self.layout_kept.borrow_mut().clear();
+                // 断线期间的改动没交上：连上后按 daemon 的重新对一遍。
+                self.tab_kept.borrow_mut().clear();
+                self.windows_kept.borrow_mut().clear();
                 self.apply(Event::Connected(snapshot));
                 // 断线期间的 ReviewChanged 收不到：重连后每个审查窗口重新拉取。
                 self.review_all(|| ReviewInput::Reconnected);
@@ -1048,7 +1059,7 @@ impl App {
             self.form_shown.borrow_mut().insert(win, (owner, id));
             berth_shell::nsh::set_form(handle(win), form);
         }
-        self.keep_layout(&model, &splits);
+        self.sync_tabs(&model, &splits);
         if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
             println!("berth: smoke worktree tree");
         }
@@ -1151,9 +1162,17 @@ impl App {
     }
 
     fn new_pane_with(self: &Rc<App>, w: WindowId, argv: Vec<String>) {
-        let cwd = home().to_string_lossy().into_owned();
+        // 在窗口当前的工作区里开（工作区与标签页规格 5.2）；还没有就在家目录。
+        let (cwd, worktree) = {
+            let model = self.model.borrow();
+            let tabs = self.tabs.borrow();
+            tabs.current(self.window(w))
+                .and_then(|(ws, _)| model.workspace(ws))
+                .map(|ws| (ws.path.clone(), ws.worktree.clone()))
+                .unwrap_or_else(|| (home().to_string_lossy().into_owned(), String::new()))
+        };
         self.apply(Event::NewPane {
-            worktree: String::new(),
+            worktree,
             window: w,
             argv,
             cwd,
@@ -1747,11 +1766,7 @@ impl App {
             _ => self.active(win),
         };
         match action {
-            SidebarAction::Select(pane) => {
-                self.apply(Event::Select { window: w, pane });
-                // 键盘回到终端（点侧栏可能让画布失焦）。它可能在旁边一栏里，当前栏已经换了。
-                self.focus_canvas(self.active(win));
-            }
+            SidebarAction::Select(pane) => self.select_pane(win, pane),
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
@@ -2452,25 +2467,48 @@ impl App {
         self.asks.borrow_mut().remove(&v);
     }
 
-    /// 按存着的布局摆好各窗口（分屏规格 3.5）。只在第一次连上时、模型收到快照之前做。
+    /// 按上次开着的窗口摆好（工作区与标签页规格 5.3）。只在第一次连上时、模型收到快照之前做。
     fn restore_layouts(self: &Rc<App>, snapshot: &Snapshot) {
         if self.restored.replace(true) {
             return;
         }
         let known = |id: &str| snapshot.panes.iter().any(|p| p.id == id);
-        for (i, saved) in snapshot.layouts.iter().enumerate() {
-            match i {
-                0 => self.lay_out(MAIN, saved, &known),
-                _ => self.open_laid_out(saved, &known),
+        let mut first = true;
+        for v in &snapshot.windows {
+            let Some(tab) = snapshot
+                .workspaces
+                .iter()
+                .find(|w| w.id == v.workspace)
+                .and_then(|w| w.tabs.iter().find(|t| t.id == v.tab))
+            else {
+                continue;
+            };
+            let Some(saved) = crate::tabs::layout_of(tab) else {
+                continue;
+            };
+            let win = match first {
+                true => {
+                    self.lay_out(MAIN, &saved, &known);
+                    Some(MAIN)
+                }
+                false => self.open_laid_out(&saved, &known),
+            };
+            if let Some(win) = win {
+                first = false;
+                self.tabs.borrow_mut().show(win, &v.workspace, &v.tab);
             }
         }
     }
 
     /// 按 `saved` 开一个新窗口；一个还在的 pane 都没有就不开。
-    fn open_laid_out(self: &Rc<App>, saved: &WindowLayout, known: &dyn Fn(&str) -> bool) {
+    fn open_laid_out(
+        self: &Rc<App>,
+        saved: &WindowLayout,
+        known: &dyn Fn(&str) -> bool,
+    ) -> Option<WindowId> {
         let mut trial = Splits::default();
         if trial.restore(MAIN, saved, known).is_empty() {
-            return;
+            return None;
         }
         let h = self.shell.open_window(WindowSpec {
             title: window_title(),
@@ -2479,11 +2517,16 @@ impl App {
         });
         self.open_canvas(window_of(h), h);
         self.lay_out(window_of(h), saved, known);
+        Some(window_of(h))
     }
 
-    /// 把系统窗口 `win`（刚开、一栏）按 `saved` 摆好。
+    /// 把系统窗口 `win` 按 `saved` 摆好（原来的栏换掉）。
     fn lay_out(self: &Rc<App>, win: WindowId, saved: &WindowLayout, known: &dyn Fn(&str) -> bool) {
+        let before = self.splits.borrow().views(win);
         let shown = self.splits.borrow_mut().restore(win, saved, known);
+        if shown.is_empty() {
+            return;
+        }
         for (v, pane) in shown {
             // 画布建不成的那一栏收起来，别留个空洞。
             if v != win && !self.mount_view(v, win) {
@@ -2496,34 +2539,200 @@ impl App {
                 pane,
             });
         }
+        let after = self.splits.borrow().views(win);
+        for v in before.into_iter().filter(|v| !after.contains(v)) {
+            self.drop_view(win, v);
+            if self.current.get() == v {
+                self.current.set(win);
+            }
+            self.apply(Event::WindowClosed(v));
+        }
         self.apply_layout(win);
         self.focus_view(self.active(win));
     }
 
-    /// 布局、选中的 pane 变了：停下来 1 秒没再变就交给 daemon 存。
-    /// 退出时各窗口会陆续关掉，等不到这 1 秒，所以不会把布局存空。
-    fn keep_layout(&self, model: &AppModel, splits: &Splits) {
+    /// 窗口 `win` 换成看工作区 `ws` 的标签 `tab`：按 daemon 存的分屏重摆。
+    fn show_tab(self: &Rc<App>, win: WindowId, ws: &str, tab: &str) {
+        self.relayout.borrow_mut().remove(&win);
+        let saved = {
+            let model = self.model.borrow();
+            model
+                .workspace(ws)
+                .and_then(|w| w.tabs.iter().find(|t| t.id == tab))
+                .and_then(crate::tabs::layout_of)
+        };
+        self.tabs.borrow_mut().show(win, ws, tab);
+        // 改动 / 文件标签：内容区换视图（之后的任务）；这里只记下选择。
+        let Some(saved) = saved else {
+            return;
+        };
+        self.tab_kept
+            .borrow_mut()
+            .insert(win, (Some(saved.clone()), None));
+        let panes: Vec<String> = self
+            .model
+            .borrow()
+            .panes()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        self.lay_out(win, &saved, &|id| panes.iter().any(|p| p == id));
+        self.redraw_all();
+        self.update_sidebar();
+    }
+
+    /// 侧栏点了一个 pane：它在别的标签里就先切过去，再把焦点放到显示它的那一栏。
+    fn select_pane(self: &Rc<App>, win: WindowId, pane: String) {
+        let target = self
+            .model
+            .borrow()
+            .tab_of_pane(&pane)
+            .map(|(w, t)| (w.id.clone(), t.id.clone()));
+        let current = self
+            .tabs
+            .borrow()
+            .current(win)
+            .map(|(w, t)| (w.to_string(), t.to_string()));
+        if let Some((ws, tab)) = target.filter(|t| Some(t) != current.as_ref()) {
+            self.show_tab(win, &ws, &tab);
+        }
+        let views = self.splits.borrow().views(win);
+        let shown = views
+            .into_iter()
+            .find(|v| self.model.borrow().selected(*v) == Some(pane.as_str()));
+        match shown {
+            Some(v) => self.focus_view(v),
+            None => self.apply(Event::Select {
+                window: self.active(win),
+                pane,
+            }),
+        }
+        // 键盘回到终端（点侧栏可能让画布失焦）。
+        self.focus_canvas(self.active(win));
+    }
+
+    /// 窗口的分屏与 daemon 的标签对上（工作区与标签页规格 5.3）：
+    /// daemon 那边变了（别处改的、pane 关了）就按它重摆；自己改了就交过去（换了 pane 马上交，只改大小停下来再交）。
+    /// 只有一栏的窗口选了别的标签里的 pane（新开的、跳过去的）就切到那个标签。
+    fn sync_tabs(&self, model: &AppModel, splits: &Splits) {
+        use term_proto::msg::command_envelope::Command as C;
+        use term_proto::msg::{SaveWindows, TabSetLayout, WindowView};
         if !self.restored.get() || self.shutting_down.get() || model.conn() != ConnState::Connected
         {
             return;
         }
-        let now = splits.save(&|v| model.selected(v).map(str::to_owned));
-        if *self.layout_kept.borrow() == now {
-            return;
+        let leaves = |l: &WindowLayout| {
+            l.root
+                .as_ref()
+                .map(berth_ui_model::wtree::leaves)
+                .unwrap_or_default()
+        };
+        let mut wins = splits.windows();
+        wins.sort();
+        let mut views = Vec::new();
+        let mut relayout: Vec<(WindowId, String, String)> = Vec::new();
+        let mut sends: Vec<(String, WindowLayout, bool)> = Vec::new();
+        for w in wins {
+            let pane_of = |v: WindowId| model.selected(v).map(str::to_owned);
+            let Some(now) = splits.save_one(w, &pane_of) else {
+                continue;
+            };
+            let cur = self
+                .tabs
+                .borrow()
+                .current(w)
+                .map(|(a, b)| (a.to_string(), b.to_string()));
+            let of_active = model
+                .tab_of_pane(&now.focused)
+                .map(|(ws, t)| (ws.id.clone(), t.id.clone()));
+            let daemon = cur.as_ref().and_then(|(ws, t)| {
+                model
+                    .workspace(ws)?
+                    .tabs
+                    .iter()
+                    .find(|x| &x.id == t)
+                    .map(crate::tabs::layout_of)
+            });
+            let single = splits.views(w).len() == 1;
+            let adopt = match (&cur, &daemon) {
+                (None, _) => of_active.clone(),
+                // 标签没了（关掉了、最后一个 pane 走了）：跟着当前 pane 走，没有就工作区当前的标签。
+                (Some((ws, _)), None) => of_active.clone().or_else(|| {
+                    let w = model.workspace(ws)?;
+                    w.tabs.first().map(|_| (ws.clone(), w.active.clone()))
+                }),
+                (Some(c), Some(_)) if single && of_active.as_ref().is_some_and(|o| o != c) => {
+                    of_active.clone()
+                }
+                _ => None,
+            };
+            if let Some((ws, tab)) = adopt {
+                relayout.push((w, ws.clone(), tab.clone()));
+                views.push(WindowView { workspace: ws, tab });
+                continue;
+            }
+            let Some((ws, tab)) = cur else { continue };
+            views.push(WindowView {
+                workspace: ws.clone(),
+                tab: tab.clone(),
+            });
+            let Some(Some(d)) = daemon else { continue };
+            let mut kept = self.tab_kept.borrow_mut();
+            let (synced, mine) = kept.entry(w).or_insert((None, None));
+            if synced.as_ref() != Some(&d) {
+                if mine.as_ref() == Some(&d) {
+                    *synced = Some(d);
+                    continue;
+                }
+                // daemon 那边变了。
+                let differ = leaves(&d) != leaves(&now);
+                *synced = Some(d);
+                *mine = None;
+                if differ {
+                    relayout.push((w, ws, tab));
+                }
+                continue;
+            }
+            if Some(&now) != mine.as_ref() && Some(&now) != synced.as_ref() {
+                let structural = leaves(&now) != leaves(synced.as_ref().expect("set above"));
+                *mine = Some(now.clone());
+                sends.push((tab, now, structural));
+            }
         }
-        *self.layout_kept.borrow_mut() = now.clone();
-        let n = self.layout_moves.get() + 1;
-        self.layout_moves.set(n);
-        std::thread::spawn(move || {
-            std::thread::sleep(LAYOUT_SETTLE);
-            post_ui(Box::new(move || {
-                with_app(|a| {
-                    if a.layout_moves.get() == n && !a.shutting_down.get() {
-                        a.apply(Event::SaveLayout(SaveLayout { windows: now }));
-                    }
-                });
-            }));
-        });
+        for (w, ws, tab) in relayout {
+            if self.relayout.borrow_mut().insert(w) {
+                post_ui(Box::new(move || with_app(|a| a.show_tab(w, &ws, &tab))));
+            }
+        }
+        let send = |c: C| {
+            post_ui(Box::new(move || with_app(|a| a.apply(Event::Daemon(c)))));
+        };
+        for (tab, layout, structural) in sends {
+            let c = C::TabSetLayout(TabSetLayout {
+                tab,
+                layout: Some(layout),
+            });
+            if structural {
+                send(c);
+                continue;
+            }
+            let n = self.layout_moves.get() + 1;
+            self.layout_moves.set(n);
+            std::thread::spawn(move || {
+                std::thread::sleep(LAYOUT_SETTLE);
+                post_ui(Box::new(move || {
+                    with_app(|a| {
+                        if a.layout_moves.get() == n && !a.shutting_down.get() {
+                            a.apply(Event::Daemon(c));
+                        }
+                    });
+                }));
+            });
+        }
+        if *self.windows_kept.borrow() != views {
+            *self.windows_kept.borrow_mut() = views.clone();
+            send(C::SaveWindows(SaveWindows { windows: views }));
+        }
     }
 
     /// 冒烟：第一栏每画一帧看一次——分一栏；它变窄了、新的一栏也画出来了，就收起；再变宽才算通过。
@@ -2625,6 +2834,8 @@ impl App {
     /// 用户关掉了窗口 `w`：卸下画布，告诉模型（它退订不再有人看的 pane）。
     fn window_closed(self: &Rc<App>, w: WindowId) {
         let views = self.splits.borrow_mut().close_window(w);
+        self.tabs.borrow_mut().forget(w);
+        self.tab_kept.borrow_mut().remove(&w);
         self.inbox_open.borrow_mut().remove(&w);
         self.wtui.borrow_mut().remove(&w);
         self.composes.borrow_mut().remove(&w);
@@ -3726,7 +3937,10 @@ pub fn setup(shell: &NshShellHost) {
         snapshot: RefCell::new(None),
         splits: RefCell::new(Splits::default()),
         restored: Cell::new(false),
-        layout_kept: RefCell::new(Vec::new()),
+        tabs: RefCell::new(Default::default()),
+        tab_kept: RefCell::new(HashMap::new()),
+        relayout: RefCell::new(Default::default()),
+        windows_kept: RefCell::new(Vec::new()),
         layout_moves: Cell::new(0),
         canvases: RefCell::new(HashMap::new()),
         inbox_open: RefCell::new(std::collections::HashSet::new()),

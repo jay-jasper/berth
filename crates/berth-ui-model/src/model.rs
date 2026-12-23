@@ -14,10 +14,9 @@ use term_proto::msg::{
     CommandEnvelope, CommandFetch, CommandInfo, CommandWhich, FeedAnswer, FeedDecision,
     FeedRequest, FindHits, HistoryRows, ImagePlacement, KeyInput, MarkRead, MarkSeen, MouseInput,
     NamedKey, NewPane, OpenUrl, PaneActivity, PaneInput, PaneResize, PaneState, PaneStatus,
-    RepoState, Restore, SaveLayout, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, SleepPane,
-    Snapshot, StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors,
-    ToggleBookmark, UndoClose, WakePane, WorktreeState, command_envelope, delta_op, pane_input,
-    state_op,
+    RepoState, Restore, ScreenDelta, ScreenSnapshot, SetFocus, SetTitle, SleepPane, Snapshot,
+    StatePatch, StatusSource, Subscribe, TextData, TextFetch, ThemeColors, ToggleBookmark,
+    UndoClose, WakePane, WorktreeState, command_envelope, delta_op, pane_input, state_op,
 };
 
 use crate::find::{Find, Scope};
@@ -331,7 +330,8 @@ pub enum Event {
         text: String,
     },
     /// 把所有窗口的布局交给 daemon 存着。
-    SaveLayout(SaveLayout),
+    /// 原样交给 daemon 的命令（标签、窗口列表）。
+    Daemon(command_envelope::Command),
     WindowFocused(WindowId),
     /// 主题换了（`set_theme` 之后）：重新订阅，daemon 才知道程序查询颜色时该答什么。
     ThemeChanged,
@@ -2960,8 +2960,8 @@ impl AppModel {
             }
             Event::ViewKept(window) => self.stay(window, &mut fx),
             Event::Say { window, text } => self.toast_near(window, text, &mut fx),
-            Event::SaveLayout(l) => {
-                self.command(command_envelope::Command::SaveLayout(l), &mut fx);
+            Event::Daemon(c) => {
+                self.command(c, &mut fx);
             }
             Event::WindowClosed(window) => {
                 let shown = self.windows.get(&window).and_then(|w| w.selected.clone());

@@ -442,15 +442,18 @@ impl Workspaces {
             if !in_ws(p) {
                 return Err(format!("pane {p} is not in this workspace"));
             }
-            // 不能从别的标签里抢过来（别的标签还有它）。
-            let elsewhere = self.list.iter().flat_map(|w| &w.tabs).any(|t| {
-                t.id != tab
-                    && matches!(&t.kind, Some(Kind::Terminal(l)) if l.root.as_ref().is_some_and(|r| leaves(r).contains(p)))
-            });
-            if elsewhere {
-                return Err(format!("pane {p} is in another tab"));
-            }
         }
+        // 同一个工作区别的标签里的 pane：挪过来（分屏时新开的 pane、拖进来的栏），那边空了就关掉。
+        let here = match &self.list[i].tabs[j].kind {
+            Some(Kind::Terminal(l)) => l.root.as_ref().map(leaves).unwrap_or_default(),
+            _ => return Err("not a terminal tab".into()),
+        };
+        for p in new.iter().filter(|p| !here.contains(p)) {
+            self.remove_pane(p);
+        }
+        let (i, j) = self
+            .find_tab(tab)
+            .ok_or_else(|| format!("no tab {tab:?}"))?;
         let w = &mut self.list[i];
         let Some(Kind::Terminal(old)) = &mut w.tabs[j].kind else {
             return Err("not a terminal tab".into());
@@ -780,5 +783,29 @@ mod tests {
         w.add_pane("p2", &wt("w1"), "");
         w.remove_pane("p2");
         assert!(w.get("wt:w1").is_some());
+    }
+
+    #[test]
+    fn set_layout_pulls_a_pane_in_from_another_tab_of_the_workspace() {
+        let mut w = Workspaces::default();
+        w.add_pane("p1", &wt("w1"), "");
+        w.add_pane("p2", &wt("w1"), "");
+        let (t1, t2) = {
+            let ws = w.get("wt:w1").unwrap();
+            (ws.tabs[0].id.clone(), ws.tabs[1].id.clone())
+        };
+        let both = WindowLayout {
+            root: Some(LayoutNode {
+                children: vec![leaf("p1"), leaf("p2")],
+                ..Default::default()
+            }),
+            focused: "p2".into(),
+        };
+        let (_, dropped) = w.set_layout(&t1, both, |_| true).unwrap();
+        assert!(dropped.is_empty());
+        let ws = w.get("wt:w1").unwrap();
+        assert_eq!(ws.tabs.len(), 1, "p2's own tab closed");
+        assert_eq!(terminal_panes(ws, &t1), ["p1", "p2"]);
+        assert!(ws.tabs.iter().all(|t| t.id != t2));
     }
 }

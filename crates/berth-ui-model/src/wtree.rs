@@ -90,23 +90,28 @@ pub fn leaf_in(n: &term_proto::msg::LayoutNode, pane: &str) -> bool {
     n.children.iter().any(|c| leaf_in(c, pane))
 }
 
+/// 树里的 pane，从左到右、从上到下。
+pub fn leaves(n: &term_proto::msg::LayoutNode) -> Vec<String> {
+    if n.children.is_empty() {
+        return if n.pane.is_empty() {
+            Vec::new()
+        } else {
+            vec![n.pane.clone()]
+        };
+    }
+    n.children.iter().flat_map(leaves).collect()
+}
+
 /// 终端标签里的 pane，按工作区里标签的顺序。
 pub fn panes_of(w: &Workspace) -> Vec<String> {
-    fn leaves(n: &term_proto::msg::LayoutNode, out: &mut Vec<String>) {
-        if n.children.is_empty() && !n.pane.is_empty() {
-            out.push(n.pane.clone());
-        }
-        n.children.iter().for_each(|c| leaves(c, out));
-    }
-    let mut out = Vec::new();
-    for t in &w.tabs {
-        if let Some(term_proto::msg::tab::Kind::Terminal(l)) = &t.kind
-            && let Some(r) = &l.root
-        {
-            leaves(r, &mut out);
-        }
-    }
-    out
+    w.tabs
+        .iter()
+        .filter_map(|t| match &t.kind {
+            Some(term_proto::msg::tab::Kind::Terminal(l)) => l.root.as_ref(),
+            _ => None,
+        })
+        .flat_map(leaves)
+        .collect()
 }
 
 pub fn status_text(status: &str) -> &'static str {

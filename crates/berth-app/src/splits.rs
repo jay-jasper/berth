@@ -432,6 +432,19 @@ impl Splits {
             .collect()
     }
 
+    /// 一个窗口的布局（它当前标签的分屏）；没有 pane 的不算。
+    pub fn save_one(
+        &self,
+        window: WindowId,
+        pane: &dyn Fn(WindowId) -> Option<String>,
+    ) -> Option<WindowLayout> {
+        let w = self.wins.get(&window)?;
+        Some(WindowLayout {
+            root: Some(w.root.save(pane)?),
+            focused: pane(w.active).unwrap_or_default(),
+        })
+    }
+
     /// 按存着的布局摆好 `window`（刚开、一栏）。`known`：这个 pane 还在。
     /// 返回每一栏显示什么；空 = 没有一个还在，照旧一栏。
     pub fn restore(
@@ -720,5 +733,19 @@ mod tests {
             })
         );
         assert!(s.save(&|_| None).is_empty());
+    }
+
+    #[test]
+    fn save_one_round_trips_restore() {
+        let (s, _, _) = nested();
+        let name = |v: WindowId| Some(format!("p{v}"));
+        let one = s.save_one(1, &name).unwrap();
+        assert_eq!(vec![one.clone()], s.save(&name));
+        let mut t = Splits::default();
+        t.open(1);
+        let shown: std::collections::HashMap<_, _> =
+            t.restore(1, &one, &|_| true).into_iter().collect();
+        assert_eq!(t.save_one(1, &|v| shown.get(&v).cloned()), Some(one));
+        assert_eq!(s.save_one(99, &name), None);
     }
 }
