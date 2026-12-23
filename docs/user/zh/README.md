@@ -55,6 +55,50 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
 - **数据与日志**：macOS `~/Library/Application Support/Berth`，Windows `%LOCALAPPDATA%\Berth`，Linux `~/.local/share/berth`。
   daemon 的日志是里面的 `logs/berthd.log`。
 
+## 外观与主题
+
+- **换主题**：设置（`Cmd+,` / `Ctrl+Shift+,`）→「外观…」。色板里是内置的 17 套（暮色、晚霞、纸面、港湾、薄荷、深海、葡萄、墨、樱，
+  以及 Nord、Solarized、Dracula、Catppuccin、Gruvbox、Tokyo Night），点一下立刻换；「保存」写进配置，「取消」或 Esc 回到原来的样子。
+  「程序坞图标跟着主题换」开着时，换成与图标成对的主题会顺手换图标。
+- **导入别家的主题**：色板最后一块「＋ 导入…」，或命令行 `berth theme import <文件>`。认 iTerm2 的 `.itermcolors`（XML）、Ghostty、
+  base16（YAML）、Warp（YAML）与 Berth 自己的 TOML，按内容判断格式。导入的主题放在配置目录的 `themes/` 里，能手改。`berth theme ls` 列出全部。
+- **造型**：平铺、浮起、纸片、锐利、紧凑五个预设，选了还能逐项改：标题栏（系统 / 融合 / 紧凑）、面板（铺满 / 浮起）、阴影、密度、
+  圆角、面板间距、终端留白、没选中的栏变暗、终端行高、界面字号与字体、侧栏宽度与位置、光标、侧栏每行显示什么、动效。
+  标题栏、面板、侧栏位置改了要重开窗口；其余立刻生效。Windows、Linux 上「融合」「紧凑」标着实验（没有实机验收过）。
+- **写在配置里**：
+
+  ```toml
+  [appearance]
+  theme = "晚霞"          # 中文名、英文名或 themes/ 里的文件名
+  form = "floating"       # flat | floating | paper | sharp | compact
+  icon_follows_theme = true
+  radius = 12             # 0–20
+  gap = 10                # 0–16
+  terminal_padding = 8    # 0–24（浮起时至少是圆角的 0.3 倍）
+  inactive_dim = 0.25     # 0–0.6
+  line_height = 1.2       # 1.0–1.6
+  ui_font_size = 13       # 11–16
+  sidebar_width = 220     # 160–360
+  sidebar_position = "left"
+  sidebar_rows = ["latest", "port"]   # latest、port、dir
+  title_bar = "unified"   # system | unified | compact
+  cursor_style = "block"  # block | bar | underline
+  ```
+
+  超出范围的按边界值用，写错的不用；都会在状态行说。导入的主题颜色太暗看不清时会自动调亮（也会说）。
+  `[colors]` 照旧可以单独改终端的几种颜色，优先于主题。
+- **自己写主题**：`themes/我的主题.toml`，最少三种颜色：
+
+  ```toml
+  name = "我的主题"
+  [seeds]
+  background = "#1b1b1f"
+  text = "#e6e6e6"
+  accent = "#ff8a3d"
+  ```
+
+  侧栏、按钮、边框、16 色都从这三种推出来；也可以写 `[terminal]`（16 色）、`[backdrop]`（渐变、光晕、背景图）、`[overrides]`（单改某个界面颜色）。
+
 ## 功能
 
 - **pane 的名字**：侧栏显示程序设的终端标题（Claude Code 会设成任务摘要）；`Cmd+Shift+L` 或 `berth pane rename <pane> <名字>`

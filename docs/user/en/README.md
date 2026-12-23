@@ -63,6 +63,55 @@ All of them can be changed under `[keys]`, see below.
 - **Data and logs**: `~/Library/Application Support/Berth` on macOS, `%LOCALAPPDATA%\Berth` on Windows, `~/.local/share/berth` on
   Linux. The daemon's log is `logs/berthd.log` in there.
 
+## Appearance and themes
+
+- **Switching themes**: Settings (`Cmd+,` / `Ctrl+Shift+,`) → "Appearance…". The swatches hold 17 built-in themes (Dusk, Afterglow,
+  Paper, Harbor, Mint, Ocean, Grape, Ink, Sakura, plus Nord, Solarized, Dracula, Catppuccin, Gruvbox, Tokyo Night); click one and it
+  applies at once. "Save" writes the config; "Cancel" or Esc goes back. With "Dock icon follows the theme" on, a theme paired with an
+  icon set changes the icon too.
+- **Importing themes from other apps**: the last swatch "+ Import…", or `berth theme import <file>`. iTerm2 `.itermcolors` (XML),
+  Ghostty, base16 (YAML), Warp (YAML) and Berth's own TOML are recognised by content. Imported themes live in `themes/` in the config
+  directory and can be edited by hand. `berth theme ls` lists them all.
+- **Form**: five presets (Flat, Floating, Paper, Sharp, Compact), each adjustable: title bar (system / unified / compact), panels
+  (edge to edge / floating), shadow, density, corner radius, panel gap, terminal padding, dimming of unfocused splits, terminal line
+  height, interface font and size, sidebar width and side, cursor, what each sidebar row shows, motion. Title bar, panels and sidebar
+  side take effect after reopening the window; the rest at once. On Windows and Linux, "unified" and "compact" are marked
+  experimental (not yet verified on real machines).
+- **In the config file**:
+
+  ```toml
+  [appearance]
+  theme = "Afterglow"     # Chinese name, English name, or a file name in themes/
+  form = "floating"       # flat | floating | paper | sharp | compact
+  icon_follows_theme = true
+  radius = 12             # 0–20
+  gap = 10                # 0–16
+  terminal_padding = 8    # 0–24 (at least 0.3 × radius when floating)
+  inactive_dim = 0.25     # 0–0.6
+  line_height = 1.2       # 1.0–1.6
+  ui_font_size = 13       # 11–16
+  sidebar_width = 220     # 160–360
+  sidebar_position = "left"
+  sidebar_rows = ["latest", "port"]   # latest, port, dir
+  title_bar = "unified"   # system | unified | compact
+  cursor_style = "block"  # block | bar | underline
+  ```
+
+  Out-of-range values are clamped, invalid ones ignored, and both reported in the status line. Imported themes too dark to read are
+  lightened automatically (also reported). `[colors]` still overrides individual terminal colors on top of the theme.
+- **Writing your own theme**: `themes/my-theme.toml`, three colors at minimum:
+
+  ```toml
+  name = "My theme"
+  [seeds]
+  background = "#1b1b1f"
+  text = "#e6e6e6"
+  accent = "#ff8a3d"
+  ```
+
+  The sidebar, buttons, borders and the 16 colors are derived from those; you can also add `[terminal]` (16 colors), `[backdrop]`
+  (gradient, glows, background image) and `[overrides]` (a single interface color).
+
 ## Features
 
 - **Pane names**: the sidebar shows the terminal title the program sets (Claude Code sets a task summary); name a pane yourself

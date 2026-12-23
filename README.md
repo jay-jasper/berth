@@ -65,7 +65,7 @@ Berth 是一个跨平台、原生、不含 Web 栈的 AI agent 终端复用器�
 
 ## 使用
 
-安装、第一次打开、快捷键、设置、每个功能怎么用：见 [使用指南](docs/user/zh/README.md)（[English](docs/user/en/README.md)）；
+安装、第一次打开、快捷键、设置、外观与主题（17 套内置、导入别家的、高度可调的造型）、每个功能怎么用：见 [使用指南](docs/user/zh/README.md)（[English](docs/user/en/README.md)）；
 命令行参考：[docs/user/zh/cli.md](docs/user/zh/cli.md)。
 
 没有 LICENSE：许可证由项目负责人另行决定。
