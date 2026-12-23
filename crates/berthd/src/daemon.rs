@@ -873,6 +873,8 @@ impl Daemon {
     fn replaced(&mut self, old: &str, new: &str) {
         if self.state.pane(old).is_some_and(|r| !r.alive) {
             self.rename_in_layouts(old, new);
+            let change = self.state.replace_in_tabs(old, new);
+            self.commit(change);
             self.remove(old);
         }
     }

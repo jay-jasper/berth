@@ -148,6 +148,7 @@ fn an_agent_session_comes_back_after_a_reboot() {
     });
     let old = panes(&mut c).into_iter().find(|x| x.id == id).unwrap();
     assert_eq!((old.resume.as_str(), old.alive), ("claude", false));
+    let old_tab = tab_of(&p, &id).expect("restorable pane keeps its tab");
     // CLI 发来的「以后自动恢复」不算。
     restore(
         &p,
@@ -209,6 +210,11 @@ fn an_agent_session_comes_back_after_a_reboot() {
         "{in_tabs:?}"
     );
     assert!(in_tabs.contains(&new.id), "{in_tabs:?}");
+    assert_eq!(
+        tab_of(&p, &new.id).as_ref(),
+        Some(&old_tab),
+        "restored pane takes the old one's tab"
+    );
     let auto = std::fs::read_to_string(p.data_dir.join("auto_resume")).unwrap();
     assert_eq!(auto, "claude\n");
 
@@ -409,4 +415,22 @@ fn leaves(n: &term_proto::msg::LayoutNode) -> Vec<String> {
         return vec![n.pane.clone()];
     }
     n.children.iter().flat_map(leaves).collect()
+}
+
+fn tab_of(p: &Paths, pane: &str) -> Option<String> {
+    let snap = Client::connect(p, ClientKind::Cli)
+        .unwrap()
+        .snapshot()
+        .clone();
+    snap.workspaces
+        .iter()
+        .flat_map(|w| &w.tabs)
+        .find_map(|t| match &t.kind {
+            Some(term_proto::msg::tab::Kind::Terminal(l)) => l
+                .root
+                .as_ref()
+                .filter(|r| leaves(r).iter().any(|x| x == pane))
+                .map(|_| t.id.clone()),
+            _ => None,
+        })
 }

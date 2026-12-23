@@ -93,10 +93,8 @@ pub fn leaf_in(n: &term_proto::msg::LayoutNode, pane: &str) -> bool {
 /// 终端标签里的 pane，按工作区里标签的顺序。
 pub fn panes_of(w: &Workspace) -> Vec<String> {
     fn leaves(n: &term_proto::msg::LayoutNode, out: &mut Vec<String>) {
-        if n.children.is_empty() {
-            if !n.pane.is_empty() {
-                out.push(n.pane.clone());
-            }
+        if n.children.is_empty() && !n.pane.is_empty() {
+            out.push(n.pane.clone());
         }
         n.children.iter().for_each(|c| leaves(c, out));
     }

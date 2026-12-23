@@ -177,10 +177,13 @@ impl Workspaces {
                 path: path.into(),
             };
         }
+        // 在仓库里：只认仓库根之内的目录工作区（上级目录的不吞掉下面的仓库）；没有就用仓库根。
+        let root = repo_root(cwd);
         let known = self
             .list
             .iter()
             .filter(|w| w.worktree.is_empty() && within(cwd, &w.path))
+            .filter(|w| root.as_deref().is_none_or(|r| within(&w.path, r)))
             .max_by_key(|w| w.path.len());
         if let Some(w) = known {
             return Key::Folder {
@@ -188,7 +191,7 @@ impl Workspaces {
             };
         }
         Key::Folder {
-            path: repo_root(cwd).unwrap_or_else(|| cwd.to_string()),
+            path: root.unwrap_or_else(|| cwd.to_string()),
         }
     }
 
@@ -282,6 +285,46 @@ impl Workspaces {
                 changed.push(w.id.clone());
             }
         }
+        self.drop_empty();
+        changed
+    }
+
+    /// 没有标签的目录工作区去掉（worktree 的留着：侧栏还列 worktree）。调用方对 `get` 不到的 id 发 RemoveWorkspace。
+    fn drop_empty(&mut self) {
+        self.list
+            .retain(|w| !(w.worktree.is_empty() && w.tabs.is_empty()));
+    }
+
+    /// 恢复出来的 `new` 顶替 `old`：`new` 从它被放进的地方拿掉，`old` 的位置换成 `new`。`old` 不在树里就不动。
+    pub fn replace_pane(&mut self, old: &str, new: &str) -> Vec<String> {
+        fn rename(n: &mut LayoutNode, old: &str, new: &str) -> bool {
+            if n.children.is_empty() {
+                let hit = n.pane == old;
+                if hit {
+                    n.pane = new.into();
+                }
+                return hit;
+            }
+            n.children.iter_mut().any(|c| rename(c, old, new))
+        }
+        if old == new || self.workspace_of_pane(old).is_none() {
+            return Vec::new();
+        }
+        let mut changed = self.remove_pane(new);
+        for w in &mut self.list {
+            for t in &mut w.tabs {
+                if let Some(Kind::Terminal(l)) = &mut t.kind
+                    && l.root.as_mut().is_some_and(|r| rename(r, old, new))
+                {
+                    if l.focused == old {
+                        l.focused = new.into();
+                    }
+                    if !changed.contains(&w.id) {
+                        changed.push(w.id.clone());
+                    }
+                }
+            }
+        }
         changed
     }
 
@@ -344,7 +387,9 @@ impl Workspaces {
                 .map(|t| t.id.clone())
                 .unwrap_or_default();
         }
-        Ok((w.id.clone(), Vec::new()))
+        let id = w.id.clone();
+        self.drop_empty();
+        Ok((id, Vec::new()))
     }
 
     pub fn select(&mut self, ws: &str, tab: &str) -> Result<(), String> {
@@ -664,5 +709,76 @@ mod tests {
         w.add_pane("p2", &wt("w1"), &tab);
         assert_eq!(w.prune(|p| p == "p2"), vec!["wt:w1".to_string()]);
         assert_eq!(terminal_panes(w.get("wt:w1").unwrap(), &tab), ["p2"]);
+    }
+
+    #[test]
+    fn replace_pane_takes_the_old_slot() {
+        let mut w = Workspaces::default();
+        let k = Key::Folder { path: "/r".into() };
+        w.add_pane("old", &k, "");
+        let t = w.list()[0].tabs[0].id.clone();
+        w.add_pane("p2", &k, &t);
+        // 恢复出来的新 pane 先被放进了一个新标签。
+        w.add_pane("new", &k, "");
+        assert_eq!(w.list()[0].tabs.len(), 2);
+        w.replace_pane("old", "new");
+        let ws = &w.list()[0];
+        assert_eq!(ws.tabs.len(), 1);
+        let Some(Kind::Terminal(l)) = &ws.tabs[0].kind else {
+            panic!()
+        };
+        assert_eq!(leaves(l.root.as_ref().unwrap()), ["new", "p2"]);
+        // 旧的不在任何树里了：之后 remove_pane(old) 什么也不动。
+        assert!(w.remove_pane("old").is_empty());
+    }
+
+    #[test]
+    fn a_parent_folder_does_not_swallow_a_repo_below_it() {
+        let mut w = Workspaces::default();
+        let home = w.key_for(None, "/h", |_| None);
+        w.add_pane("p1", &home, "");
+        let root = |d: &str| {
+            d.starts_with("/h/code/foo")
+                .then(|| "/h/code/foo".to_string())
+        };
+        assert_eq!(
+            w.key_for(None, "/h/code/foo/src", root),
+            Key::Folder {
+                path: "/h/code/foo".into()
+            }
+        );
+        // 仓库里已有的更深的目录工作区照样认。
+        w.add_pane(
+            "p2",
+            &Key::Folder {
+                path: "/h/code/foo/docs".into(),
+            },
+            "",
+        );
+        assert_eq!(
+            w.key_for(None, "/h/code/foo/docs/x", root),
+            Key::Folder {
+                path: "/h/code/foo/docs".into()
+            }
+        );
+        // 不在仓库里：还是归最近的上级目录工作区。
+        assert_eq!(
+            w.key_for(None, "/h/notes", |_| None),
+            Key::Folder { path: "/h".into() }
+        );
+    }
+
+    #[test]
+    fn an_empty_folder_workspace_goes_away() {
+        let mut w = Workspaces::default();
+        let k = Key::Folder { path: "/a".into() };
+        w.add_pane("p1", &k, "");
+        let id = w.list()[0].id.clone();
+        assert_eq!(w.remove_pane("p1"), vec![id.clone()]);
+        assert!(w.get(&id).is_none());
+        // worktree 的留着（侧栏还列 worktree）。
+        w.add_pane("p2", &wt("w1"), "");
+        w.remove_pane("p2");
+        assert!(w.get("wt:w1").is_some());
     }
 }

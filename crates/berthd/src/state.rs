@@ -286,8 +286,12 @@ impl State {
         }
         changed
             .iter()
-            .filter_map(|id| self.workspaces.get(id).cloned())
-            .map(state_op::Op::UpsertWorkspace)
+            .map(|id| match self.workspaces.get(id) {
+                Some(w) => state_op::Op::UpsertWorkspace(w.clone()),
+                None => state_op::Op::RemoveWorkspace(term_proto::msg::RemoveWorkspace {
+                    id: id.clone(),
+                }),
+            })
             .collect()
     }
 
@@ -333,6 +337,12 @@ impl State {
             Ok(s) => self.workspaces = crate::workspaces::Workspaces::load(s),
             Err(e) => log::warn!("workspaces: {e}"),
         }
+    }
+
+    /// 恢复出来的 `new` 起来了：在标签里顶替 `old` 的位置。
+    pub fn replace_in_tabs(&mut self, old: &str, new: &str) -> Option<Change> {
+        let changed = self.workspaces.replace_pane(old, new);
+        self.workspaces_changed(changed)
     }
 
     /// 启动恢复完之后：树里已经不在的 pane 拿掉。
