@@ -53,6 +53,12 @@ pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
 /// 浏览器标签页的地址，侧栏里显示的样子：去掉协议头与结尾的斜杠。
 pub fn browser_line(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    // 去掉主机前面的用户名、令牌（`user:token@`）：只看路径之前的那一段。
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let rest = match rest[..host_end].rfind('@') {
+        Some(at) => &rest[at + 1..],
+        None => rest,
+    };
     rest.strip_suffix('/').unwrap_or(rest).to_string()
 }
 
@@ -989,5 +995,8 @@ mod tests {
         );
         assert_eq!(browser_line("http://localhost:3000/"), "localhost:3000");
         assert_eq!(browser_line(""), "");
+        // 地址里的用户名、令牌不显示（共享屏幕时会被看到）。
+        assert_eq!(browser_line("https://bob:tok3n@host.dev/x"), "host.dev/x");
+        assert_eq!(browser_line("https://host.dev/a@b"), "host.dev/a@b");
     }
 }

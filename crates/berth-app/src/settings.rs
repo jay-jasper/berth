@@ -59,7 +59,8 @@ impl Settings {
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
             .filter_map(|e| {
-                let m = e.metadata().ok()?;
+                // 跟着链接看真正的文件（读主题时也是）。
+                let m = std::fs::metadata(e.path()).ok()?;
                 Some((
                     e.file_name().to_string_lossy().into_owned(),
                     m.len(),
@@ -343,6 +344,20 @@ mod tests {
         std::fs::write(&cfg, "[appearance]\ntheme = \"mine\"\n").unwrap();
         let theme = dir.join("themes/mine.toml");
         std::fs::write(&theme, "name = \"mine\"\n").unwrap();
+        // 主题文件是链接（dotfiles 管理的）：改的是链接指着的文件。
+        #[cfg(unix)]
+        {
+            let real = dir.join("real-mine.toml");
+            std::fs::write(&real, "name = \"mine\"\n").unwrap();
+            std::fs::remove_file(&theme).unwrap();
+            std::os::unix::fs::symlink(&real, &theme).unwrap();
+            let mut s = Settings::new(Some(cfg.clone()));
+            s.reload();
+            std::fs::write(&real, "name = \"mine\"\n# longer now\n").unwrap();
+            assert!(s.changed(), "edits behind a symlink count");
+            std::fs::remove_file(&theme).unwrap();
+            std::fs::write(&theme, "name = \"mine\"\n").unwrap();
+        }
         let mut s = Settings::new(Some(cfg));
         s.reload();
         assert!(!s.changed());
