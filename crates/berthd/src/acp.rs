@@ -166,6 +166,8 @@ struct Perm {
     options: Vec<(String, String)>,
     feed: u64,
     card: usize,
+    /// 不是 agent 问的权限，是 Berth 自己拦下来问的（开终端、写文件，C5）：答了再做的那个请求（方法、参数）。
+    gate: Option<(String, Value)>,
 }
 
 /// agent 要的终端（一个普通 pane）。
@@ -189,6 +191,10 @@ pub(crate) struct Chat {
     tools: HashMap<String, usize>,
     plan: Option<usize>,
     perm: Option<Perm>,
+    /// 这次对话里开终端、写文件都允许了（用户选了「这次对话都允许」）。
+    trusted: bool,
+    /// 下一个开终端 / 写文件的请求刚被允许过一次：不再拦。
+    let_through: bool,
     terms: HashMap<String, Term>,
     ended: String,
     /// 做完了几轮。
@@ -732,6 +738,8 @@ impl Daemon {
                 tools: HashMap::new(),
                 plan: None,
                 perm: None,
+                trusted: false,
+                let_through: false,
                 terms: HashMap::new(),
                 ended: String::new(),
                 turns: 0,
@@ -1146,6 +1154,11 @@ impl Daemon {
         };
         let conn = chat.conn.clone();
         let cwd = chat.cwd.clone();
+        // 开终端、写文件：这次对话第一次先问用户（C5）。agent 自己的 `request_permission` 不一定会问。
+        let gated = matches!(method, "terminal/create" | "fs/write_text_file");
+        if gated && !chat.trusted && !std::mem::take(&mut chat.let_through) {
+            return self.acp_gate(pane, id, method, params);
+        }
         let result: Result<Value, String> = match method {
             "session/request_permission" => return self.acp_permission(pane, id, params),
             "fs/read_text_file" => (|| {
@@ -1308,6 +1321,83 @@ impl Daemon {
             options: options.into_iter().map(|o| (o.0, o.1)).collect(),
             feed,
             card,
+            gate: None,
+        });
+        chat.draw_input();
+        self.acp_signal(pane, "Permission", json!({ "title": title }));
+        self.chat_flush(pane);
+    }
+
+    /// Berth 自己拦下 agent 的开终端 / 写文件，问用户（与 agent 的权限请求用同一张卡片、同一个 Feed）。
+    fn acp_gate(&mut self, pane: &str, id: Value, method: &str, params: Value) {
+        let what = match method {
+            "terminal/create" => {
+                let mut cmd = vec![params["command"].as_str().unwrap_or("").to_string()];
+                cmd.extend(
+                    params["args"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|a| a.as_str().map(str::to_string)),
+                );
+                tr!("运行命令：{cmd}", cmd = cmd.join(" "))
+            }
+            _ => tr!(
+                "写文件：{path}",
+                path = params["path"].as_str().unwrap_or("")
+            ),
+        };
+        // 标题进卡片、Feed：去掉控制字符，压成一行。
+        let title: String = what
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(300)
+            .collect();
+        let Some(chat) = self.chats.get_mut(pane) else {
+            return;
+        };
+        // 上一个还没答：照 agent 权限请求的做法，先当取消答掉（拦下的请求回一个错）。
+        if let Some(old) = chat.perm.take() {
+            match &old.gate {
+                Some(_) => chat.conn.respond(&old.id, Err(tr!("用户没有允许").into())),
+                None => chat.conn.respond(
+                    &old.id,
+                    Ok(json!({ "outcome": { "outcome": "cancelled" } })),
+                ),
+            }
+            chat.touch(old.card, |c| {
+                c.status = "cancelled".into();
+                c.feed = 0;
+            });
+            if let Some(f) = self.feeds.take(old.feed) {
+                self.feed_close_quiet(vec![f], "withdrawn");
+            }
+        }
+        let chat = self.chats.get_mut(pane).expect("checked above");
+        let options = [
+            ("allow_always", tr!("这次对话都允许")),
+            ("allow_once", tr!("允许一次")),
+            ("reject_once", tr!("拒绝")),
+        ];
+        let names: Vec<&str> = options.iter().map(|o| o.1).collect();
+        let card = chat.card(
+            ChatCardKind::Permission,
+            &title,
+            &names.join(" / "),
+            "pending",
+        );
+        let feed = self.acp_feed(pane, &title);
+        let chat = self.chats.get_mut(pane).expect("checked above");
+        chat.touch(card, |c| c.feed = feed);
+        chat.perm = Some(Perm {
+            id,
+            options: options
+                .iter()
+                .map(|o| (o.0.to_string(), o.0.to_string()))
+                .collect(),
+            feed,
+            card,
+            gate: Some((method.to_string(), params)),
         });
         chat.draw_input();
         self.acp_signal(pane, "Permission", json!({ "title": title }));
@@ -1347,6 +1437,39 @@ impl Daemon {
         let Some(p) = chat.perm.take_if(|p| p.feed == feed) else {
             return;
         };
+        // Berth 自己拦下的（开终端、写文件）：允许就接着做那个请求，不然回一个错。
+        if let Some((method, params)) = p.gate {
+            let allowed = matches!(
+                decision,
+                Some(FeedDecision::Allow | FeedDecision::AllowAlways)
+            );
+            if decision == Some(FeedDecision::AllowAlways) {
+                chat.trusted = true;
+            }
+            let word = if allowed { "allowed" } else { "rejected" };
+            chat.touch(p.card, |c| {
+                c.status = word.into();
+                c.feed = 0;
+            });
+            let said = if allowed {
+                tr!("已允许")
+            } else {
+                tr!("已拒绝")
+            };
+            chat.put("\x1b[2m", &format!("\n  → {said}"));
+            chat.draw_input();
+            match allowed {
+                true => {
+                    chat.let_through = true;
+                    let generation = chat.generation;
+                    self.acp_request(pane, generation, p.id, &method, params);
+                }
+                false => chat.conn.respond(&p.id, Err(tr!("用户没有允许").into())),
+            }
+            self.acp_signal(pane, "Answered", json!({}));
+            self.chat_flush(pane);
+            return;
+        }
         let pick = |kinds: &[&str]| {
             kinds
                 .iter()

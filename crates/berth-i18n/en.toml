@@ -1108,3 +1108,8 @@
 "已保存" = "Saved"
 "程序要开网页时先问我（不是我点的链接）" = "Ask before a program opens a web page (not links I click)"
 "这个 pane 里的程序要打开这个地址。" = "A program in this pane wants to open this address."
+"允许一次" = "Allow once"
+"写文件：{path}" = "Write file: {path}"
+"用户没有允许" = "The user did not allow it"
+"运行命令：{cmd}" = "Run command: {cmd}"
+"这次对话都允许" = "Allow for this conversation"

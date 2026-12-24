@@ -170,10 +170,22 @@ fn a_chat_runs_a_turn_with_files_permission_and_a_terminal() {
     .to_string();
 
     // 一轮：话、想法、计划、工具调用；读写文件，越界的被拒。
-    let out = ok(berth(
-        &p,
-        &["chat", "send", &pane, "--text", "hello", "--wait"],
-    ));
+    // 第一次写文件：Berth 先问（C5），没答之前不写；选「这次对话都允许」，后面开终端、写文件不再问。
+    let o = berth(&p, &["chat", "send", &pane, "--text", "hello"]);
+    assert!(o.status.success(), "{o:?}");
+    let mut gate = 0;
+    wait_for("write gate", 10, || {
+        let v: Value = serde_json::from_str(&ok(berth(&p, &["feed", "ls", "--json"]))).unwrap();
+        gate = v["requests"][0]["id"].as_u64().unwrap_or(0);
+        gate != 0
+    });
+    assert!(
+        !dir.join("out.txt").exists(),
+        "written before the user answered"
+    );
+    ok(berth(&p, &["feed", "answer", &gate.to_string(), "always"]));
+    wait_for("hello turn", 10, || status(&p, &pane) == "done");
+    let out = String::new();
     let all = cards(&p, &pane);
     let text_of = |kind: &str| -> Vec<String> {
         all.iter()
@@ -214,7 +226,7 @@ fn a_chat_runs_a_turn_with_files_permission_and_a_terminal() {
     });
     let perm = cards(&p, &pane)
         .into_iter()
-        .find(|c| c["kind"] == "permission")
+        .find(|c| c["kind"] == "permission" && c["title"] == "Edit a.rs")
         .unwrap();
     assert_eq!(perm["title"], "Edit a.rs");
     assert_eq!(perm["status"], "allowed");
