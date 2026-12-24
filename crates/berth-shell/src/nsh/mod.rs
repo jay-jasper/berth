@@ -619,6 +619,14 @@ pub enum SidebarEntry {
     },
     /// 「其他」组的标题。
     Others,
+    /// 「其他机器」组的标题。
+    HostsTitle,
+    /// 别的机器（ADE F5）：名字、一行说明、有没有在等你的。点它打开那台机器的窗口。
+    Host {
+        name: String,
+        line: String,
+        waiting: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -710,6 +718,8 @@ pub enum SidebarAction {
     /// 仓库「更多」菜单的「一题多做…」「比较一题多做…」（主 checkout 根）。
     TryStart(String),
     TryCompare(String),
+    /// 侧栏里点了一台别的机器：打开它的窗口。
+    OpenHost(String),
     /// worktree「更多」菜单里选的放手程度：(工作区, 档位)。
     SetLevel(String, u32),
     /// 「添加仓库…」

@@ -5,6 +5,7 @@ pub mod client;
 pub mod commands;
 pub mod config;
 pub mod crash;
+pub mod hosts;
 pub mod ids;
 pub mod issue;
 pub mod launch;

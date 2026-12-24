@@ -372,6 +372,36 @@ pub(super) fn sidebar_view(
             SidebarEntry::Pane { row, indent } => pane_lines(handle, list, row, indent, cols),
             SidebarEntry::Folder { name, .. } => list.child(group_header(&name, Vec::new())),
             SidebarEntry::Others => list.child(group_header(tr!("其他"), Vec::new())),
+            SidebarEntry::HostsTitle => list.child(group_header(tr!("其他机器"), Vec::new())),
+            SidebarEntry::Host {
+                name,
+                line,
+                waiting,
+            } => {
+                let open = name.clone();
+                list.child(
+                    view()
+                        .flex_col()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(tok("hover")))
+                        .focusable(true)
+                        .label(tr!("打开 {name} 的窗口", name = name).to_string())
+                        .on_press(move |_: &()| {
+                            sidebar_action(handle, SidebarAction::OpenHost(open.clone()))
+                        })
+                        .child(text(name).text_size(px(12.5)).text_color(tok("fg.primary")))
+                        .child(small(
+                            line,
+                            if waiting {
+                                "status.waiting"
+                            } else {
+                                "fg.tertiary"
+                            },
+                        )),
+                )
+            }
         };
     }
     col = col.child(list);

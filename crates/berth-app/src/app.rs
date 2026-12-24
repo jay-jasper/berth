@@ -347,6 +347,8 @@ pub struct App {
     palettes: Cell<u64>,
     /// 比现在新的版本（`[update] check` 打开时才会有）。
     update: RefCell<Option<String>>,
+    /// 别的机器（ADE F5）：名字 → 现在怎样（只在本机窗口里看）。
+    hosts: RefCell<std::collections::BTreeMap<String, HostState>>,
     /// 自动更新走到哪一步了（C1）。
     auto_update: RefCell<AutoUpdate>,
     gpu: Rc<GpuContext>,
@@ -1394,6 +1396,31 @@ impl App {
             let wtui = self.wtui.borrow();
             let ui = wtui.get(&win);
             let mut entries = sidebar::entries(&model, active);
+            // 本机窗口：配置里的远端各占一行，在最下面。
+            if self.remote.is_none() && !self.hosts.borrow().is_empty() {
+                entries.push(berth_shell::nsh::SidebarEntry::HostsTitle);
+                for (name, st) in self.hosts.borrow().iter() {
+                    let (line, waiting) = match st {
+                        HostState::Connecting => (tr!("正在连…").to_string(), false),
+                        HostState::Down(e) => (tr!("连不上：{e}", e = e).to_string(), false),
+                        HostState::Up(s) => (
+                            tr!(
+                                "{panes} 个 pane · {working} 个在做 · {waiting} 个在等你",
+                                panes = s.panes,
+                                working = s.working,
+                                waiting = s.waiting
+                            )
+                            .to_string(),
+                            s.waiting > 0,
+                        ),
+                    };
+                    entries.push(berth_shell::nsh::SidebarEntry::Host {
+                        name: sidebar::clean(name),
+                        line,
+                        waiting,
+                    });
+                }
+            }
             let header = sidebar::header(&model, active).map(|mut h| {
                 if let Some((ws, tab)) = self.tabs.borrow().current(win) {
                     h.tabs = sidebar::tab_chips(&model, ws);
@@ -2136,6 +2163,47 @@ impl App {
         }
     }
 
+    /// 本机窗口：配置里的每台远端在后台连着，摘要变了就更新侧栏（ADE F5）。连不上的隔 30 秒再试。
+    fn watch_hosts(&self) {
+        let remotes = self.settings.borrow().remotes();
+        for r in remotes {
+            let (name, argv) = (r.name.clone(), r.argv());
+            self.hosts
+                .borrow_mut()
+                .insert(name.clone(), HostState::Connecting);
+            std::thread::spawn(move || {
+                let post = |name: String, st: HostState| {
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            let changed = a.hosts.borrow_mut().insert(name, st.clone()) != Some(st);
+                            if changed {
+                                a.update_sidebar();
+                            }
+                        })
+                    }));
+                };
+                loop {
+                    match DaemonAt::Remote(argv.clone()).client(term_proto::msg::ClientKind::Cli) {
+                        Ok(mut c) => loop {
+                            let summary = berth_client::hosts::summarize(c.snapshot());
+                            post(name.clone(), HostState::Up(summary));
+                            let epoch = c.snapshot().epoch;
+                            match c.wait(std::time::Duration::from_secs(30), |s| s.epoch != epoch) {
+                                Ok(()) | Err(berth_client::client::ClientError::Timeout) => {}
+                                Err(e) => {
+                                    post(name.clone(), HostState::Down(e.to_string()));
+                                    break;
+                                }
+                            }
+                        },
+                        Err(e) => post(name.clone(), HostState::Down(e.to_string())),
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                }
+            });
+        }
+    }
+
     /// 启动时：刚换上的新版本连着起不来就换回旧的；活过 30 秒报平安。
     fn update_on_start(&self) {
         use berth_client::update_install::{OnStart, healthy, on_start, roll_back};
@@ -2767,6 +2835,7 @@ impl App {
                 self.ask(w, Ask::TryStart { repo, agents });
             }
             SidebarAction::TryCompare(repo) => self.try_compare(w, repo, None),
+            SidebarAction::OpenHost(name) => open_remote(&name),
             SidebarAction::SetLevel(workspace, level) => {
                 let at = self.daemon_at();
                 std::thread::spawn(move || {
@@ -5263,6 +5332,14 @@ fn context_block(text: &str, lang: &str) -> String {
     format!("\n{fence}{lang}\n{body}\n{fence}{note}\n")
 }
 
+/// 一台别的机器现在怎样（ADE F5）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HostState {
+    Connecting,
+    Up(berth_client::hosts::Summary),
+    Down(String),
+}
+
 /// 自动更新的进度（C1）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum AutoUpdate {
@@ -5721,6 +5798,7 @@ pub fn setup(shell: &NshShellHost) {
         away: Cell::new(false),
         palettes: Cell::new(0),
         update: RefCell::new(None),
+        hosts: RefCell::new(Default::default()),
         auto_update: RefCell::new(AutoUpdate::Idle),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
@@ -5825,6 +5903,7 @@ pub fn setup(shell: &NshShellHost) {
     app.blur_backdrop();
     if app.remote.is_none() {
         app.update_on_start();
+        app.watch_hosts();
     }
     std::thread::spawn(|| {
         loop {

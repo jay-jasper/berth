@@ -1248,3 +1248,7 @@
 "放手程度只能是 careful、normal、free" = "The level must be careful, normal or free"
 "放手：开终端也不问，仓库命令不等批准" = "Free: terminals open without asking, repository commands run without approval"
 "谨慎：开终端、写文件、仓库命令都先问" = "Careful: ask before terminals, file writes and repository commands"
+"{panes} 个 pane · {working} 个在做 · {waiting} 个在等你" = "{panes} panes · {working} working · {waiting} waiting for you"
+"其他机器" = "Other machines"
+"打开 {name} 的窗口" = "Open the window for {name}"
+"正在连…" = "Connecting…"
