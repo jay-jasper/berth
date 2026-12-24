@@ -1575,6 +1575,17 @@ impl App {
                     reveal: None,
                 },
             ),
+            // 程序（不是用户点的）要开的：设置里开了「先问我」就问（C5；默认照旧直接开）。
+            Verdict::Open if !clicked && self.settings.borrow().config().confirm_program_opens => {
+                self.ask(
+                    w,
+                    Ask::Link {
+                        uri,
+                        why: tr!("这个 pane 里的程序要打开这个地址。"),
+                        reveal: None,
+                    },
+                )
+            }
             Verdict::Open => {
                 // 鼠标事件正借着画布表：下一轮再打开。
                 post_ui(Box::new(move || {

@@ -52,6 +52,8 @@ pub struct Config {
     pub app_icon: String,
     /// 窗口每天去 GitHub 查一次有没有新版本（默认关：Berth 自己不联网）。
     pub update_check: bool,
+    /// 程序（不是用户点的）要开网页时先问（`[links] confirm_program_opens`，默认关：照旧直接开）。
+    pub confirm_program_opens: bool,
     /// `berth browser` 用哪个浏览器（Chromium 系的可执行文件）；空 = 自己找。
     pub browser_path: String,
     /// Chat pane 起哪个 ACP agent（命令与参数）。
@@ -278,6 +280,7 @@ impl Default for Config {
             app_icon: String::new(),
             commands: Vec::new(),
             update_check: false,
+            confirm_program_opens: false,
             browser_path: String::new(),
             chat_agent: vec!["gemini".into(), "--acp".into()],
             language: "auto".into(),
@@ -684,6 +687,9 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .into();
         }
         "update.check" => c.update_check = v.as_bool().ok_or(switch_err())?,
+        "links.confirm_program_opens" => {
+            c.confirm_program_opens = v.as_bool().ok_or(switch_err())?;
+        }
         "app.language" => {
             c.language = v
                 .as_str()
@@ -897,6 +903,7 @@ mod tests {
                 app_icon: "harbor".into(),
                 commands: Vec::new(),
                 update_check: true,
+                confirm_program_opens: false,
                 browser_path: chrome.replace("\\\\", "\\"),
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
                 language: "en".into(),
@@ -1068,5 +1075,13 @@ mod tests {
             assert_eq!(run(shell), "installed daemon proxy --stdio\n", "{shell}");
         }
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn program_opens_can_ask_first() {
+        let (c, w) = parse("[links]\nconfirm_program_opens = true\n");
+        assert!(w.is_empty(), "{w:?}");
+        assert!(c.unwrap().confirm_program_opens);
+        assert!(!Config::default().confirm_program_opens, "off by default");
     }
 }

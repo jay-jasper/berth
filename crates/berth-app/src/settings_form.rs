@@ -128,6 +128,11 @@ pub fn form(c: &Config, status: Option<String>, typed: Option<&Submit>) -> Form 
             tr!("每天查一次有没有新版本"),
             c.update_check,
         ),
+        toggle(
+            "confirm_program_opens",
+            tr!("程序要开网页时先问我（不是我点的链接）"),
+            c.confirm_program_opens,
+        ),
     ];
     let items = match typed {
         None => items,
@@ -306,6 +311,11 @@ fn all(s: &Submit) -> Result<Vec<(&'static str, &'static str, Setting)>, String>
             Setting::Str(s.text("browser").trim().into()),
         ),
         ("update", "check", Setting::Bool(s.on("update_check"))),
+        (
+            "links",
+            "confirm_program_opens",
+            Setting::Bool(s.on("confirm_program_opens")),
+        ),
     ])
 }
 
@@ -373,5 +383,28 @@ mod tests {
         let e = switch_edits(&c, &s).unwrap();
         assert_eq!(e.len(), 1, "{e:?}");
         assert_eq!(e[0].1, "check");
+    }
+
+    #[test]
+    fn the_program_opens_switch_is_written_under_links() {
+        let c = berth_client::config::Config::default();
+        let mut v = form(&c, None, None).defaults();
+        v.insert("confirm_program_opens".into(), "1".into());
+        let e = switch_edits(
+            &c,
+            &Submit {
+                action: CHANGE.into(),
+                values: v,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            e,
+            vec![(
+                "links",
+                "confirm_program_opens",
+                berth_client::config::Setting::Bool(true)
+            )]
+        );
     }
 }

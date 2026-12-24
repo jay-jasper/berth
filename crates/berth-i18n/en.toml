@@ -1106,3 +1106,5 @@
 "点一个框，再按想要的组合键；Backspace 回到默认。重启 Berth 后生效。" = "Click a box, then press the shortcut you want; Backspace restores the default. Takes effect after restarting Berth."
 "默认" = "Default"
 "已保存" = "Saved"
+"程序要开网页时先问我（不是我点的链接）" = "Ask before a program opens a web page (not links I click)"
+"这个 pane 里的程序要打开这个地址。" = "A program in this pane wants to open this address."
