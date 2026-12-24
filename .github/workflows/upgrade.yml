@@ -1,0 +1,38 @@
+name: upgrade
+
+# 升级测试（C3）：编出旧版本（old_ref）与当前的 berth、berthd、berth-pty，旧 daemon 开 pane、换新 daemon，pane 都在；再降级看是否干净。
+# 只手动触发：gh workflow run upgrade --ref main -f old_ref=<旧的提交或标签>
+on:
+  workflow_dispatch:
+    inputs:
+      old_ref:
+        description: 旧版本（提交、标签）；发布后改成上一个发布版
+        default: "HEAD~10"
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config libfontconfig1-dev libfreetype-dev
+      - name: Build current
+        run: cargo build --release --locked -p berth-cli -p berthd -p berth-pty
+      - name: Build old
+        run: |
+          git worktree add ../old "${{ inputs.old_ref }}"
+          cd ../old
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-old" cargo build --release -p berth-cli -p berthd -p berth-pty
+      - name: Upgrade and downgrade
+        run: scripts/upgrade-test.sh target-old/release target/release

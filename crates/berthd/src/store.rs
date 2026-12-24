@@ -6,13 +6,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::state::{DurablePane, Persist};
 
-const SCHEMA_VERSION: i64 = 1;
+/// 数据库结构的版本：每次改结构加一，在 `MIGRATIONS` 里加上从上一个版本升上来的那一步。
+/// 1：早先的库（各列是零散补上的）；2：补齐各列、去掉旧的 layouts 表、有 workspaces 表。
+pub const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("database schema {0} is newer than this berthd supports ({SCHEMA_VERSION})")]
+    #[error(
+        "the database was written by a newer Berth (schema {0}; this berthd knows up to {SCHEMA_VERSION}): \
+         upgrade Berth, or set BERTH_DATA_DIR to another directory to start fresh"
+    )]
     Newer(i64),
     #[error("corrupt database: {0}")]
     Corrupt(String),
@@ -70,71 +75,8 @@ impl Store {
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             CREATE TABLE IF NOT EXISTS panes (
-                 id TEXT PRIMARY KEY,
-                 holder TEXT NOT NULL,
-                 argv TEXT NOT NULL,
-                 cwd TEXT NOT NULL,
-                 created_unix_ms INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS closed_panes (
-                 id TEXT PRIMARY KEY,
-                 holder TEXT NOT NULL,
-                 argv TEXT NOT NULL,
-                 cwd TEXT NOT NULL,
-                 created_unix_ms INTEGER NOT NULL,
-                 until_ms INTEGER NOT NULL,
-                 seq INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS pane_extra (
-                 id TEXT PRIMARY KEY,
-                 dir TEXT NOT NULL DEFAULT '',
-                 agent TEXT NOT NULL DEFAULT '',
-                 session TEXT NOT NULL DEFAULT '',
-                 exited INTEGER NOT NULL DEFAULT 0,
-                 title TEXT NOT NULL DEFAULT ''
-             );
-             DROP TABLE IF EXISTS layouts;
-             CREATE TABLE IF NOT EXISTS workspaces (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
-             CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
-             CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
-             CREATE TABLE IF NOT EXISTS worktrees (
-                 repo TEXT NOT NULL,
-                 path TEXT NOT NULL,
-                 status TEXT NOT NULL,
-                 comment TEXT NOT NULL,
-                 by_berth INTEGER NOT NULL,
-                 created_ms INTEGER NOT NULL,
-                 stage TEXT NOT NULL,
-                 no_setup INTEGER NOT NULL DEFAULT 0,
-                 PRIMARY KEY (repo, path)
-             );",
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
-        // 早先建的 worktrees 表没有 no_setup 列：补上。
-        let has_no_setup = conn
-            .prepare("SELECT 1 FROM pragma_table_info('worktrees') WHERE name = 'no_setup'")?
-            .exists([])?;
-        if !has_no_setup {
-            conn.execute_batch(
-                "ALTER TABLE worktrees ADD COLUMN no_setup INTEGER NOT NULL DEFAULT 0;",
-            )?;
-        }
-        // 早先建的 pane_extra 没有这两列（S6c 终审）。
-        for (col, decl) in [
-            ("exited", "INTEGER NOT NULL DEFAULT 0"),
-            ("title", "TEXT NOT NULL DEFAULT ''"),
-            ("resting", "INTEGER NOT NULL DEFAULT 0"),
-        ] {
-            let has = conn
-                .prepare(&format!(
-                    "SELECT 1 FROM pragma_table_info('pane_extra') WHERE name = '{col}'"
-                ))?
-                .exists([])?;
-            if !has {
-                conn.execute_batch(&format!("ALTER TABLE pane_extra ADD COLUMN {col} {decl};"))?;
-            }
-        }
         let version: Option<String> = conn
             .query_row(
                 "SELECT value FROM meta WHERE key = 'schema_version'",
@@ -143,7 +85,9 @@ impl Store {
             )
             .optional()?;
         match version {
+            // 新库：直接建成当前的样子。
             None => {
+                current_schema(&conn)?;
                 conn.execute(
                     "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
                     params![SCHEMA_VERSION.to_string()],
@@ -156,6 +100,7 @@ impl Store {
                 if v > SCHEMA_VERSION {
                     return Err(StoreError::Newer(v));
                 }
+                migrate(&conn, v)?;
             }
         }
         Ok(Store { conn })
@@ -460,4 +405,95 @@ pub struct WorktreeMeta {
     pub stage: String,
     /// 新建时要求不运行 setup（重试时仍然有效）。
     pub no_setup: bool,
+}
+
+/// 当前的结构（新库直接建成这样；从 1 升上来的那一步也用它补齐）。每一句都能重复执行。
+fn current_schema(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS panes (
+             id TEXT PRIMARY KEY,
+             holder TEXT NOT NULL,
+             argv TEXT NOT NULL,
+             cwd TEXT NOT NULL,
+             created_unix_ms INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS closed_panes (
+             id TEXT PRIMARY KEY,
+             holder TEXT NOT NULL,
+             argv TEXT NOT NULL,
+             cwd TEXT NOT NULL,
+             created_unix_ms INTEGER NOT NULL,
+             until_ms INTEGER NOT NULL,
+             seq INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS pane_extra (
+             id TEXT PRIMARY KEY,
+             dir TEXT NOT NULL DEFAULT '',
+             agent TEXT NOT NULL DEFAULT '',
+             session TEXT NOT NULL DEFAULT '',
+             exited INTEGER NOT NULL DEFAULT 0,
+             title TEXT NOT NULL DEFAULT ''
+         );
+         DROP TABLE IF EXISTS layouts;
+         CREATE TABLE IF NOT EXISTS workspaces (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS repos (root TEXT PRIMARY KEY);
+         CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, data BLOB NOT NULL);
+         CREATE TABLE IF NOT EXISTS worktrees (
+             repo TEXT NOT NULL,
+             path TEXT NOT NULL,
+             status TEXT NOT NULL,
+             comment TEXT NOT NULL,
+             by_berth INTEGER NOT NULL,
+             created_ms INTEGER NOT NULL,
+             stage TEXT NOT NULL,
+             no_setup INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (repo, path)
+         );",
+    )?;
+    // 早先建的 worktrees 表没有 no_setup 列：补上。
+    let has_no_setup = conn
+        .prepare("SELECT 1 FROM pragma_table_info('worktrees') WHERE name = 'no_setup'")?
+        .exists([])?;
+    if !has_no_setup {
+        conn.execute_batch(
+            "ALTER TABLE worktrees ADD COLUMN no_setup INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    // 早先建的 pane_extra 没有这两列（S6c 终审）。
+    for (col, decl) in [
+        ("exited", "INTEGER NOT NULL DEFAULT 0"),
+        ("title", "TEXT NOT NULL DEFAULT ''"),
+        ("resting", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let has = conn
+            .prepare(&format!(
+                "SELECT 1 FROM pragma_table_info('pane_extra') WHERE name = '{col}'"
+            ))?
+            .exists([])?;
+        if !has {
+            conn.execute_batch(&format!("ALTER TABLE pane_extra ADD COLUMN {col} {decl};"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 从 `from` 一步一步升到 `SCHEMA_VERSION`：每一步在一个事务里做完，连同改版本号。
+fn migrate(conn: &Connection, from: i64) -> Result<(), StoreError> {
+    for v in from..SCHEMA_VERSION {
+        let tx = conn.unchecked_transaction()?;
+        // 以后每次改结构在这里加一个分支（v => 从 v 升到 v + 1）。
+        #[allow(clippy::single_match)]
+        match v {
+            // 1 → 2：补齐各表各列（早先零散补的）、去掉旧的 layouts 表。
+            1 => current_schema(&tx)?,
+            _ => {}
+        }
+        tx.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
+            params![(v + 1).to_string()],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
 }

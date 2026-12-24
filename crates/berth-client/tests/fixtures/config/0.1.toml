@@ -1,0 +1,50 @@
+# Berth 0.1 的一份典型配置（C3）：以后的版本读它不能出新的警告、值不能变。每个发布版加一份，旧的不要删。
+[app]
+language = "en"
+icon = "harbor"
+
+[font]
+family = ["JetBrains Mono", "PingFang SC"]
+size = 14
+
+[colors]
+foreground = "#d0d0d0"
+background = "#1c1c1c"
+
+[terminal]
+scrollback_mib = 64
+word_chars = "-_./"
+
+[clipboard]
+program_write = "ask"
+copy_on_select = false
+
+[pane]
+undo_close_secs = 10
+
+[agent]
+sleep_after_hours = 8
+
+[update]
+check = true
+
+[links]
+confirm_program_opens = false
+
+[keys]
+new_tab = "mod+shift+u"
+close_tab = "mod+shift+j"
+
+[appearance]
+theme = "暮色"
+form = "flat"
+radius = 6
+cursor_blink = true
+
+[[remote]]
+name = "dev"
+ssh = "me@devbox"
+
+[[commands]]
+name = "test"
+run = "cargo test"

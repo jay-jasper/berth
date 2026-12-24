@@ -159,3 +159,62 @@ fn saved_command_lines_are_redacted() {
     assert!(!has(&raw) && !has(&wal), "token reached the disk");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 早先的库（版本 1：worktrees 没有 no_setup、pane_extra 少几列、还有 layouts 表）：新代码打开后升到当前版本，数据都在。
+#[test]
+fn an_old_database_is_migrated_step_by_step() {
+    let dir = std::env::temp_dir().join(format!("berth-store-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("berthd.sqlite3");
+    {
+        let c = rusqlite::Connection::open(&db).unwrap();
+        c.execute_batch(
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version', '1');
+             CREATE TABLE panes (id TEXT PRIMARY KEY, holder TEXT NOT NULL, argv TEXT NOT NULL, cwd TEXT NOT NULL, created_unix_ms INTEGER NOT NULL);
+             INSERT INTO panes VALUES ('p1', 'h1', 'zsh', '/home', 5);
+             CREATE TABLE pane_extra (id TEXT PRIMARY KEY, agent TEXT NOT NULL DEFAULT '', session TEXT NOT NULL DEFAULT '');
+             CREATE TABLE layouts (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL);
+             INSERT INTO layouts VALUES (1, x'00');
+             CREATE TABLE worktrees (repo TEXT NOT NULL, path TEXT NOT NULL, status TEXT NOT NULL, comment TEXT NOT NULL,
+                 by_berth INTEGER NOT NULL, created_ms INTEGER NOT NULL, stage TEXT NOT NULL, PRIMARY KEY (repo, path));
+             INSERT INTO worktrees VALUES ('/r', '/r/w', 'todo', '', 1, 7, 'ready');",
+        )
+        .unwrap();
+    }
+    let s = berthd::store::Store::open(&db).unwrap();
+    assert_eq!(s.load().unwrap().len(), 1, "panes kept");
+    drop(s);
+    let c = rusqlite::Connection::open(&db).unwrap();
+    let version: String = c
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(version, berthd::store::SCHEMA_VERSION.to_string());
+    let has = |table: &str, col: &str| {
+        c.prepare(&format!(
+            "SELECT 1 FROM pragma_table_info('{table}') WHERE name = '{col}'"
+        ))
+        .unwrap()
+        .exists([])
+        .unwrap()
+    };
+    assert!(
+        has("worktrees", "no_setup") && has("pane_extra", "resting") && has("pane_extra", "title")
+    );
+    let layouts: bool = c
+        .prepare("SELECT 1 FROM sqlite_master WHERE name = 'layouts'")
+        .unwrap()
+        .exists([])
+        .unwrap();
+    assert!(!layouts, "old layouts table dropped");
+    let wt: i64 = c
+        .query_row("SELECT created_ms FROM worktrees", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(wt, 7);
+    let _ = std::fs::remove_dir_all(&dir);
+}

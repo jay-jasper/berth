@@ -1,0 +1,38 @@
+name: soak
+
+# 长跑测试（C3）：隔离的 daemon、几个一直输出的 pane、不停地关了又撤销、改尺寸、抓屏幕、定时重启 daemon；
+# 每分钟量内存、打开的文件、线程，后半段在涨就失败。只手动触发：gh workflow run soak --ref main -f minutes=60
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 跑多少分钟
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config libfontconfig1-dev libfreetype-dev lsof
+      - name: Build
+        run: cargo build --release --locked -p berth-cli -p berthd -p berth-pty -p berth-soak
+      - name: Soak
+        run: target/release/berth-soak --bin target/release --minutes "${{ inputs.minutes }}" --out soak-${{ matrix.os }}.csv
+      - name: Samples
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: soak-${{ matrix.os }}
+          path: soak-${{ matrix.os }}.csv
+          if-no-files-found: ignore
