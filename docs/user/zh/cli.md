@@ -21,6 +21,7 @@ Commands:
   feed          Feed：列出与回答 agent 的权限、计划、提问请求
   agent         agent 的状态
   browser       外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
+  issue         从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
   prompt        提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
   chat          Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
   task          编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
@@ -776,6 +777,50 @@ Options:
       --pane <PANE>  哪个 pane 的标签页（缺省是运行它的 pane）
       --snapshot     做完附一份新的快照
       --json         
+  -h, --help         Print help
+```
+
+## `berth issue`
+
+```text
+从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
+
+Usage: berth issue <COMMAND>
+
+Commands:
+  ls     列出开着的 issue（用这台机器上的 gh）
+  start  建 worktree（分支 issue-<编号>-…）、在里面起 agent（-- 后面的命令，缺省 claude），等它空闲把 issue 交给它；打印路径与 pane
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth issue ls`
+
+```text
+列出开着的 issue（用这台机器上的 gh）
+
+Usage: berth issue ls [OPTIONS]
+
+Options:
+      --repo <REPO>  仓库里的任意目录（缺省：当前目录）
+  -h, --help         Print help
+```
+
+## `berth issue start`
+
+```text
+建 worktree（分支 issue-<编号>-…）、在里面起 agent（-- 后面的命令，缺省 claude），等它空闲把 issue 交给它；打印路径与 pane
+
+Usage: berth issue start [OPTIONS] <NUMBER> [-- <ARGV>...]
+
+Arguments:
+  <NUMBER>   
+  [ARGV]...  
+
+Options:
+      --repo <REPO>  
   -h, --help         Print help
 ```
 

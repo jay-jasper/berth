@@ -186,6 +186,8 @@ struct Draft {
     attached: Vec<Attachment>,
     /// (一句话, 是不是错误)。
     status: (String, bool),
+    /// 插进来的提示词留下的参数名：发送前要填（自己贴的模板里的 `{{…}}` 不算）。
+    params: Vec<String>,
 }
 
 impl Draft {
@@ -198,15 +200,29 @@ impl Draft {
 
     /// 占位换成路径。还有没传完、没传成的：为什么不能发。
     fn expanded(&self) -> Result<String, &'static str> {
-        let mut text = self.text.clone();
+        let mut with = Vec::new();
         for a in self.attached() {
             match &a.upload {
-                Upload::Done(with) => text = text.replace(&a.token, with),
+                Upload::Done(w) => with.push((a.token.as_str(), w.as_str())),
                 Upload::Running => return Err(still_running()),
                 Upload::Failed => return Err(tr!("有图片没附上：先去掉它")),
             }
         }
-        Ok(text)
+        // 一次换完：先换进去的内容里碰巧有别的占位的字样，不再被换。
+        let mut out = String::new();
+        let mut rest = self.text.as_str();
+        loop {
+            let next = with
+                .iter()
+                .filter_map(|(t, w)| rest.find(t).map(|at| (at, *t, *w)))
+                .min_by_key(|x| x.0);
+            let Some((at, token, w)) = next else { break };
+            out.push_str(&rest[..at]);
+            out.push_str(w);
+            rest = &rest[at + token.len()..];
+        }
+        out.push_str(rest);
+        Ok(out)
     }
 }
 
@@ -459,7 +475,10 @@ impl Compose {
                 if d.text.trim().is_empty() {
                     return out;
                 }
-                let left = unfilled(&d.text);
+                let left: Vec<String> = unfilled(&d.text)
+                    .into_iter()
+                    .filter(|n| d.params.contains(n))
+                    .collect();
                 if !left.is_empty() {
                     d.status = (tr!("还有没填的：{names}", names = left.join(", ")), true);
                     out.push(Output::Redraw);
@@ -589,7 +608,10 @@ impl Compose {
         let insert = match &pick {
             Pick::File(path) if path.contains(char::is_whitespace) => format!("@\"{path}\" "),
             Pick::File(path) => format!("@{path} "),
-            Pick::Prompt(p) => p.body.clone(),
+            Pick::Prompt(p) => {
+                d.params.extend(unfilled(&p.body));
+                p.body.clone()
+            }
             Pick::Context(kind) => {
                 d.attached.push(Attachment {
                     token: token.clone(),
@@ -687,6 +709,7 @@ impl Compose {
                 if d.text == typed {
                     (d.text, d.caret) = (String::new(), 0);
                     d.attached.clear();
+                    d.params.clear();
                     if here {
                         return self.close(out);
                     }
@@ -782,6 +805,14 @@ mod tests {
             "{out:?}"
         );
         assert!(c.view().unwrap().status.0.contains("what"));
+        // 自己贴的模板（Jinja / Vue 的 {{ x }}）照常能发：只看提示词插进来留下的。
+        let mut c2 = open("b");
+        typed(&mut c2, "fix {{ user.name }} and {{ title }}");
+        assert!(
+            c2.handle(Input::Send)
+                .iter()
+                .any(|o| matches!(o, Output::Send { .. }))
+        );
         // 句子中间的 `/` 不是命令（路径、分数）。
         typed(&mut c, "see a/re");
         assert!(c.view().unwrap().picks.is_empty());

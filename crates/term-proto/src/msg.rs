@@ -901,7 +901,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
     )]
     pub req: Option<request::Req>,
 }
@@ -956,6 +956,9 @@ pub mod request {
         /// 提示词库：全局与这个 pane 所在仓库的（ADE F1）。
         #[prost(message, tag = "25")]
         Prompts(super::PromptsRequest),
+        /// GitHub issue：列出开着的，或者看一个（ADE F2）。
+        #[prost(message, tag = "26")]
+        Issues(super::IssuesRequest),
     }
 }
 
@@ -965,7 +968,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1007,14 +1010,50 @@ pub mod response {
         Chat(super::ChatReply),
         #[prost(message, tag = "26")]
         Prompts(super::PromptsReply),
+        #[prost(message, tag = "27")]
+        Issues(super::IssuesReply),
     }
 }
 
-/// 列出提示词：`pane` 定仓库（空 = 只要全局的）。
+/// 列出提示词：`pane` 定仓库（空 = 只要全局的）；`dir` 是仓库里的任意目录（`pane` 空时用）。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct PromptsRequest {
     #[prost(string, tag = "1")]
     pub pane: String,
+    #[prost(string, tag = "2")]
+    pub dir: String,
+}
+
+/// `dir`：仓库里的任意目录；`number` 为 0 = 列出开着的，否则看这一个（带正文与最近的评论）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct IssuesRequest {
+    #[prost(string, tag = "1")]
+    pub dir: String,
+    #[prost(uint64, tag = "2")]
+    pub number: u64,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct IssuesReply {
+    #[prost(message, repeated, tag = "1")]
+    pub issues: Vec<IssueInfo>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct IssueInfo {
+    #[prost(uint64, tag = "1")]
+    pub number: u64,
+    #[prost(string, tag = "2")]
+    pub title: String,
+    #[prost(string, tag = "3")]
+    pub body: String,
+    #[prost(string, repeated, tag = "4")]
+    pub labels: Vec<String>,
+    #[prost(string, tag = "5")]
+    pub url: String,
+    /// 最近几条评论：「作者: 内容」。
+    #[prost(string, repeated, tag = "6")]
+    pub comments: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

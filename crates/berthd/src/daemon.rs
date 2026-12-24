@@ -3619,6 +3619,12 @@ impl Daemon {
                 // 全局的，再加这个 pane 所在仓库的（同名仓库的优先）。
                 let mut dirs: Vec<PathBuf> =
                     berth_client::prompts::global_dir().into_iter().collect();
+                if p.pane.is_empty()
+                    && !p.dir.is_empty()
+                    && let Some(root) = crate::state::repo_root(&p.dir)
+                {
+                    dirs.push(berth_client::prompts::repo_dir(std::path::Path::new(&root)));
+                }
                 if !p.pane.is_empty() {
                     match self.find(&p.pane) {
                         Ok(id) => {
@@ -3655,6 +3661,35 @@ impl Daemon {
                         })
                         .collect();
                     let resp = response::Resp::Prompts(term_proto::msg::PromptsReply { items });
+                    let f: Cont = Box::new(move |d: &mut Daemon| {
+                        d.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id,
+                                resp: Some(resp),
+                            }),
+                        );
+                    });
+                    let _ = tx.send(ToDaemon::Continue(f));
+                });
+                return;
+            }
+            Some(request::Req::Issues(i)) => {
+                // gh 在 daemon 这台机器上跑（不占 daemon 线程）。
+                let tx = self.tx.clone();
+                let req_id = req.req_id;
+                std::thread::spawn(move || {
+                    let resp = match crate::prs::issues(std::path::Path::new(&i.dir), i.number) {
+                        Ok(issues) => {
+                            response::Resp::Issues(term_proto::msg::IssuesReply { issues })
+                        }
+                        Err(message) => response::Resp::Error(Rejected {
+                            cmd_id: req_id,
+                            reason: Reason::Internal as i32,
+                            message,
+                            epoch: 0,
+                        }),
+                    };
                     let f: Cont = Box::new(move |d: &mut Daemon| {
                         d.send(
                             conn,

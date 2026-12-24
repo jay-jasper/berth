@@ -13,6 +13,7 @@ mod feed;
 mod help;
 mod hook;
 mod inbox;
+mod issue;
 mod layout;
 mod open;
 mod prompt;

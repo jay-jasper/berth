@@ -58,6 +58,8 @@ pub struct Config {
     pub browser_path: String,
     /// Chat pane 起哪个 ACP agent（命令与参数）。
     pub chat_agent: Vec<String>,
+    /// 从 issue 开工时在 worktree 里起的 agent（`[issue] agent`，ADE F2）。
+    pub issue_agent: Vec<String>,
     /// 界面语言：`auto`（跟系统）、`zh`、`en`。
     pub language: String,
     /// 改过的快捷键：(动作, 组合键)，如 ("new_pane", "cmd+shift+n")。组合键由窗口解析（改了要重开窗口）。
@@ -283,6 +285,7 @@ impl Default for Config {
             confirm_program_opens: false,
             browser_path: String::new(),
             chat_agent: vec!["gemini".into(), "--acp".into()],
+            issue_agent: vec!["claude".into()],
             language: "auto".into(),
             keys: Vec::new(),
             appearance: berth_theme::AppearanceConfig::default(),
@@ -702,6 +705,11 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
                 .ok_or(tr!("要写成一串字符串，第一个是程序"))?;
         }
+        "issue.agent" => {
+            c.issue_agent = strings(v)
+                .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
+                .ok_or(tr!("要写成一串字符串，第一个是程序"))?;
+        }
         "browser.path" => {
             c.browser_path = v
                 .as_str()
@@ -865,6 +873,8 @@ mod tests {
             path = "/opt/chrome"
             [chat]
             agent = ["my-acp", "--stdio"]
+            [issue]
+            agent = ["codex"]
             [keys]
             new_pane = "cmd+shift+n"
             [appearance]
@@ -906,6 +916,7 @@ mod tests {
                 confirm_program_opens: false,
                 browser_path: chrome.replace("\\\\", "\\"),
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
+                issue_agent: vec!["codex".into()],
                 language: "en".into(),
                 keys: vec![("new_pane".into(), "cmd+shift+n".into())],
                 appearance: berth_theme::AppearanceConfig {

@@ -190,6 +190,84 @@ pub(crate) fn run_captured(
     Ok((status, whole.then(|| take(&out)), take(&err)))
 }
 
+/// GitHub issue（ADE F2）：`number` 为 0 列出开着的（最多 50 个），否则看这一个（正文、最近 5 条评论）。
+/// 外来的字：去掉控制字符，正文最多 32 KiB、每条评论最多 4 KiB。
+pub(crate) fn issues(dir: &Path, number: u64) -> Result<Vec<term_proto::msg::IssueInfo>, String> {
+    if !dir.is_absolute() {
+        return Err(berth_i18n::tr!("要给绝对路径").into());
+    }
+    let gh = locate_gh().ok_or_else(|| berth_i18n::tr!("没有找到 gh（GitHub CLI）").to_string())?;
+    let n = number.to_string();
+    let args: Vec<&str> = match number {
+        0 => vec![
+            "issue",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            "50",
+            "--json",
+            "number,title,labels,url",
+        ],
+        _ => vec![
+            "issue",
+            "view",
+            &n,
+            "--json",
+            "number,title,body,labels,url,comments",
+        ],
+    };
+    let (ok, out, err) =
+        run_gh(&gh, dir, &args).ok_or_else(|| berth_i18n::tr!("gh 没有回答").to_string())?;
+    if !ok {
+        return Err(String::from_utf8_lossy(&err)
+            .trim()
+            .chars()
+            .take(500)
+            .collect());
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out).map_err(|e| e.to_string())?;
+    let clean = |s: &str, max: usize| -> String {
+        s.chars()
+            .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+            .take(max)
+            .collect()
+    };
+    let one = |v: &serde_json::Value| term_proto::msg::IssueInfo {
+        number: v["number"].as_u64().unwrap_or(0),
+        title: clean(v["title"].as_str().unwrap_or(""), 300).replace('\n', " "),
+        body: clean(v["body"].as_str().unwrap_or(""), 32 * 1024),
+        labels: v["labels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|l| l["name"].as_str().map(|n| clean(n, 60)))
+            .collect(),
+        url: clean(v["url"].as_str().unwrap_or(""), 300),
+        comments: {
+            let all: Vec<String> = v["comments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| {
+                    let who = c["author"]["login"].as_str().unwrap_or("?");
+                    format!(
+                        "{}: {}",
+                        clean(who, 60),
+                        clean(c["body"].as_str().unwrap_or(""), 4096)
+                    )
+                })
+                .collect();
+            let skip = all.len().saturating_sub(5);
+            all.into_iter().skip(skip).collect()
+        },
+    };
+    Ok(match &v {
+        serde_json::Value::Array(a) => a.iter().map(one).collect(),
+        single => vec![one(single)],
+    })
+}
+
 /// 有 `gh` 并且能用 github.com。
 fn ready_gh() -> Option<PathBuf> {
     let gh = locate_gh()?;

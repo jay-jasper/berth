@@ -114,6 +114,11 @@ pub enum Cmd {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// 从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
+    Issue {
+        #[command(subcommand)]
+        action: IssueCmd,
+    },
     /// 提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
     Prompt {
         #[command(subcommand)]
@@ -431,6 +436,24 @@ pub enum ChatCmd {
     },
     /// 取消这一轮
     Cancel { pane: String },
+}
+
+#[derive(Subcommand)]
+pub enum IssueCmd {
+    /// 列出开着的 issue（用这台机器上的 gh）
+    Ls {
+        /// 仓库里的任意目录（缺省：当前目录）
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// 建 worktree（分支 issue-<编号>-…）、在里面起 agent（-- 后面的命令，缺省 claude），等它空闲把 issue 交给它；打印路径与 pane
+    Start {
+        number: u64,
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(last = true)]
+        argv: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]

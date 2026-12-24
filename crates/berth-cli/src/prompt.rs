@@ -11,6 +11,7 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn list(paths: &Paths, pane: &str) -> Result<Vec<PromptItem>, Fail> {
     let req = request::Req::Prompts(PromptsRequest {
+        dir: String::new(),
         pane: pane.to_string(),
     });
     match connect(paths)?.request(req, TIMEOUT)? {
@@ -25,15 +26,14 @@ fn filled(paths: &Paths, pane: &str, name: &str, set: &[String]) -> Result<Strin
         .into_iter()
         .find(|p| p.name == name)
         .ok_or_else(|| Fail::new(tr!("没有叫 {name} 的提示词", name = name)))?;
-    let mut text = item.body;
+    let mut pairs = Vec::new();
     for s in set {
         let (k, v) = s
             .split_once('=')
             .ok_or_else(|| Fail::usage(tr!("--set 要写成 名字=值：{s}", s = s)))?;
-        for pattern in [format!("{{{{{k}}}}}"), format!("{{{{ {k} }}}}")] {
-            text = text.replace(&pattern, v);
-        }
+        pairs.push((k.trim().to_string(), v.to_string()));
     }
+    let text = berth_client::prompts::fill(&item.body, &pairs);
     let left = berth_client::prompts::unfilled(&text);
     if !left.is_empty() {
         return Err(Fail::usage(tr!(

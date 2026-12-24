@@ -986,7 +986,36 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             "Request.Prompts",
             Frame::Request(Request {
                 req_id: 30,
-                req: Some(request::Req::Prompts(PromptsRequest { pane: s("p1") })),
+                req: Some(request::Req::Prompts(PromptsRequest {
+                    pane: s("p1"),
+                    dir: s("/repo"),
+                })),
+            }),
+        ),
+        (
+            "Request.Issues",
+            Frame::Request(Request {
+                req_id: 31,
+                req: Some(request::Req::Issues(IssuesRequest {
+                    dir: s("/repo"),
+                    number: 7,
+                })),
+            }),
+        ),
+        (
+            "Response.Issues",
+            Frame::Response(Response {
+                req_id: 31,
+                resp: Some(response::Resp::Issues(IssuesReply {
+                    issues: vec![IssueInfo {
+                        number: 7,
+                        title: s("Crash"),
+                        body: s("Steps"),
+                        labels: vec![s("bug")],
+                        url: s("https://github.com/o/r/issues/7"),
+                        comments: vec![s("bob: same")],
+                    }],
+                })),
             }),
         ),
         (

@@ -336,7 +336,11 @@ pub(super) fn sidebar_view(
                 let (new_root, forget_root) = (root.clone(), root);
                 let more = icon_button(Icon::More, tr!("更多"), move || {
                     let forget = forget_root.clone();
+                    let issue = forget_root.clone();
                     show_menu(vec![
+                        MenuItem::new(tr!("从 issue 开工…")).on_select(move || {
+                            sidebar_action(handle, SidebarAction::IssueStart(issue.clone()))
+                        }),
                         MenuItem::new(tr!("不再显示这个仓库"))
                             .destructive(true)
                             .on_select(move || {

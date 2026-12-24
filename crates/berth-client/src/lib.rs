@@ -6,6 +6,7 @@ pub mod commands;
 pub mod config;
 pub mod crash;
 pub mod ids;
+pub mod issue;
 pub mod launch;
 pub mod paths;
 pub mod pipe;

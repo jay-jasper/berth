@@ -21,6 +21,7 @@ Commands:
   feed          Feed: list and answer agents' permission, plan and question requests
   agent         Agent status
   browser       External browser (Chromium-based, dedicated profile): one tab per pane for agents to open, read, click and fill web pages
+  issue         Start from a GitHub issue: list open ones; create a worktree, start an agent and hand it the issue
   prompt        Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
   chat          Chat panes (ACP): start an ACP agent (gemini --acp by default), talk to it, read its cards
   task          Orchestration: hand tasks to agents in other panes and collect results (the coordinating pane is woken when they finish)
@@ -776,6 +777,50 @@ Options:
       --pane <PANE>  Whose tab (default: the pane it runs in)
       --snapshot     Append a fresh snapshot afterwards
       --json         
+  -h, --help         Print help
+```
+
+## `berth issue`
+
+```text
+Start from a GitHub issue: list open ones; create a worktree, start an agent and hand it the issue
+
+Usage: berth issue <COMMAND>
+
+Commands:
+  ls     List open issues (uses gh on this machine)
+  start  Create a worktree (branch issue-<number>-…), start an agent in it (the command after --, claude by default) and hand it the issue once idle; prints the path and the pane
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth issue ls`
+
+```text
+List open issues (uses gh on this machine)
+
+Usage: berth issue ls [OPTIONS]
+
+Options:
+      --repo <REPO>  Any directory in the repository (default: the current directory)
+  -h, --help         Print help
+```
+
+## `berth issue start`
+
+```text
+Create a worktree (branch issue-<number>-…), start an agent in it (the command after --, claude by default) and hand it the issue once idle; prints the path and the pane
+
+Usage: berth issue start [OPTIONS] <NUMBER> [-- <ARGV>...]
+
+Arguments:
+  <NUMBER>   
+  [ARGV]...  
+
+Options:
+      --repo <REPO>  
   -h, --help         Print help
 ```
 

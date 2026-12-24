@@ -1183,6 +1183,50 @@ impl App {
         });
     }
 
+    /// 「从 issue 开工…」：取开着的 issue，弹出来选。
+    fn issue_list(self: &Rc<App>, w: WindowId, repo: String) {
+        set_status(tr!("正在取 issue…"));
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| berth_client::issue::list(&mut c, &repo));
+            post_ui(Box::new(move || {
+                with_app(|a| match got {
+                    Ok(list) => {
+                        set_status("");
+                        let issues = list
+                            .into_iter()
+                            .map(|i| (i.number, i.title, i.labels.join(", ")))
+                            .collect();
+                        a.ask(w, Ask::Issues { repo, issues });
+                    }
+                    Err(e) => set_status(&tr!("取不到 issue：{e}", e = e)),
+                })
+            }));
+        });
+    }
+
+    /// 选好了 issue：建 worktree、起 agent、交给它（后台做，状态行说进展）。
+    fn issue_start(&self, repo: String, number: u64) {
+        set_status(&tr!("正在为 #{n} 建 worktree、起 agent…", n = number));
+        let argv = self.settings.borrow().config().issue_agent.clone();
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| berth_client::issue::start(&mut c, &repo, number, argv));
+            post_ui(Box::new(move || match got {
+                Ok((path, _)) => {
+                    set_status(&tr!("#{n} 交给 agent 了：{path}", n = number, path = path))
+                }
+                Err(e) => set_status(&tr!("从 #{n} 开工失败：{e}", n = number, e = e)),
+            }));
+        });
+    }
+
     /// Chat 卡片视图的「发送」「停下」：一次请求，失败了在状态行说。
     fn chat_op(self: &Rc<App>, op: term_proto::msg::chat_request::Op) {
         use term_proto::msg::{ChatRequest, request};
@@ -1626,6 +1670,7 @@ impl App {
                 | Ask::RenameTab { .. }
                 | Ask::Commands(_)
                 | Ask::Welcome { .. }
+                | Ask::Issues { .. }
                 | Ask::Appearance(_)
                 | Ask::Keys(..)
                 | Ask::Remotes(_)
@@ -2572,6 +2617,7 @@ impl App {
             SidebarAction::AddRepo => self.wt_input(win, WtInput::OpenAddRepo),
             SidebarAction::ForgetRepo(root) => self.wt_input(win, WtInput::ForgetRepo { root }),
             SidebarAction::NewWorktree(repo) => self.wt_input(win, WtInput::OpenNew { repo }),
+            SidebarAction::IssueStart(repo) => self.issue_list(w, repo),
             SidebarAction::WorktreeStatus(id) => self.wt_input(win, WtInput::OpenStatus { id }),
             SidebarAction::WorktreeRemove(id) => self.wt_input(win, WtInput::OpenRemove { id }),
             SidebarAction::WorktreeRetry(id) => self.wt_input(win, WtInput::Retry { id }),
@@ -2597,6 +2643,21 @@ impl App {
             SidebarAction::Form(submit) if submit.action.starts_with(crate::prefs::PAGE) => {
                 let page = submit.action[crate::prefs::PAGE.len()..].to_string();
                 self.open_pref_page(w, &page);
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Issues { .. })) =>
+            {
+                let picked = self
+                    .asks
+                    .borrow()
+                    .get(&w)
+                    .and_then(|a| crate::ask::issue_choice(a, &submit));
+                if let Some((repo, number)) = picked {
+                    self.issue_start(repo, number);
+                }
+                if picked_or_cancel(&submit) || submit.action.starts_with("issue:") {
+                    self.answer(w, false);
+                }
             }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Remote { .. })) =>
@@ -4964,8 +5025,14 @@ fn context_block(text: &str, lang: &str) -> String {
         body.truncate(cut);
         note = format!("\n{}", tr!("（太长，只放了开头 64 KiB）"));
     }
-    // 正文里有 ``` 时用更长的围栏。
-    let fence = if body.contains("```") { "````" } else { "```" };
+    // 围栏比正文里最长的一串反引号还长一个。
+    let mut longest = 0;
+    let mut run = 0;
+    for c in body.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest.max(2) + 1);
     format!("\n{fence}{lang}\n{body}\n{fence}{note}\n")
 }
 

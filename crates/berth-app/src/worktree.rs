@@ -327,7 +327,10 @@ pub fn spawn_request(
 
 /// 提示词库（全局与这个 pane 所在仓库的）；取不到时是空的。
 pub fn list_prompts(at: &DaemonAt, pane: String) -> Vec<berth_ui_model::compose::PromptPick> {
-    let req = request::Req::Prompts(term_proto::msg::PromptsRequest { pane });
+    let req = request::Req::Prompts(term_proto::msg::PromptsRequest {
+        pane,
+        dir: String::new(),
+    });
     let reply = at
         .client(ClientKind::App)
         .ok()

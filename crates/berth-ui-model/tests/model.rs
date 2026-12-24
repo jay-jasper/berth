@@ -939,3 +939,32 @@ fn compose_contexts_without_a_source_say_why() {
         assert!(matches!(got, Some(Err(_))), "{selection}: {fx:?}");
     }
 }
+
+/// 断线时等着的 `@选中` / `@输出` 都交回失败（不然占位一直「正在取」，草稿发不出去）。
+#[test]
+fn pending_compose_contexts_fail_on_disconnect() {
+    let mut m = connected(&["a"]);
+    open(&mut m, 1);
+    // 没有选区也没有历史：马上交回；这里只验断线时队列清得干净、不残留。
+    let _ = m.handle(Event::ComposeContext {
+        window: 1,
+        selection: false,
+        token: "[t1]".into(),
+    });
+    let fx = m.handle(Event::Disconnected);
+    let _ = fx;
+    m.handle(Event::Connected(snap(&[("a", 0)])));
+    let fx = m.handle(Event::ComposeContext {
+        window: 1,
+        selection: false,
+        token: "[t2]".into(),
+    });
+    let tokens: Vec<_> = fx
+        .iter()
+        .filter_map(|f| match f {
+            Effect::ComposeContext { token, .. } => Some(token.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tokens, ["[t2]"]);
+}

@@ -1385,11 +1385,16 @@ impl AppModel {
         fx: &mut Vec<Effect>,
     ) {
         // 还在排队的同一种复制换成新的；发出去了的那个等它的答复。
-        if let Some(waiting) = self
-            .texts
-            .iter_mut()
-            .skip(1)
-            .find(|(_, win, p, _)| (*win, *p) == (w, primary))
+        // Compose 要的各自等答复，不被复制换掉，也不换掉别人。
+        let compose = matches!(label, Some(Label::Compose(_)));
+        if let Some(waiting) =
+            self.texts
+                .iter_mut()
+                .skip(1)
+                .filter(|_| !compose)
+                .find(|(_, win, p, l)| {
+                    (*win, *p) == (w, primary) && !matches!(l, Some(Label::Compose(_)))
+                })
         {
             (waiting.0, waiting.3) = (fetch, label);
             return;
@@ -2977,7 +2982,24 @@ impl AppModel {
             Event::Connected(s) => self.on_connected(s, &mut fx),
             Event::Disconnected => {
                 self.conn = ConnState::Disconnected;
-                self.texts.clear();
+                // 等着的 Compose 上下文：交回失败（不然占位一直「正在取」）。
+                let why = tr!("和 daemon 的连接断了，再选一次");
+                let compose: Vec<(WindowId, String)> = self
+                    .texts
+                    .drain(..)
+                    .filter_map(|(_, w, _, label)| match label {
+                        Some(Label::Compose(t)) => Some((w, t)),
+                        _ => None,
+                    })
+                    .chain(self.compose_tokens.drain(..))
+                    .collect();
+                for (window, token) in compose {
+                    fx.push(Effect::ComposeContext {
+                        window,
+                        token,
+                        result: Err(why.into()),
+                    });
+                }
                 self.finding.clear();
                 self.pending_close.clear();
                 self.pending_undo.clear();

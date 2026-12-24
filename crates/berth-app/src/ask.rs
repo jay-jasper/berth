@@ -34,6 +34,11 @@ pub enum Ask {
     Appearance(Box<crate::appearance_page::Page>),
     /// 首次启动的欢迎：现在配置里的语言。
     Welcome { language: String },
+    /// 从 issue 开工（ADE F2）：仓库根，开着的 issue（编号, 标题, 标签）。
+    Issues {
+        repo: String,
+        issues: Vec<(u64, String, String)>,
+    },
     /// 自动更新（C1）：下载这个版本（`ready` = 已经下好，问要不要重启并换上）。
     Update {
         version: String,
@@ -56,6 +61,15 @@ pub const RENAME: &str = "rename";
 /// 改名表单交上来的名字：点了「改名」或在输入框里回车时是 Some（空 = 清掉）。
 pub fn rename_choice(s: &Submit) -> Option<String> {
     (s.action == RENAME).then(|| s.text("name").trim().to_string())
+}
+
+/// issue 表单上点了哪一个：(仓库根, 编号)。
+pub fn issue_choice(ask: &Ask, s: &Submit) -> Option<(String, u64)> {
+    let Ask::Issues { repo, issues } = ask else {
+        return None;
+    };
+    let i: usize = s.action.strip_prefix("issue:")?.parse().ok()?;
+    issues.get(i).map(|x| (repo.clone(), x.0))
 }
 
 /// 远端表单上一台机器的按钮动作。
@@ -191,6 +205,41 @@ pub fn form(ask: &Ask) -> Form {
             bottom: false,
         };
     }
+    if let Ask::Issues { issues, .. } = ask {
+        let mut items = vec![Item::Muted(
+            tr!("选一个 issue：建 worktree，在里面起 agent（配置的 [issue] agent，缺省 claude），等它空闲把 issue 交给它。").into(),
+        )];
+        if issues.is_empty() {
+            items.push(Item::Text(tr!("没有开着的 issue").into()));
+        }
+        for (i, (n, title, labels)) in issues.iter().enumerate() {
+            let label = match labels.is_empty() {
+                true => format!("#{n}  {}", sidebar::clean(title)),
+                false => format!(
+                    "#{n}  {}  [{}]",
+                    sidebar::clean(title),
+                    sidebar::clean(labels)
+                ),
+            };
+            items.push(Item::Pick {
+                label,
+                action: format!("issue:{i}"),
+                current: false,
+            });
+        }
+        return Form {
+            id: "issues".into(),
+            title: tr!("从 issue 开工").into(),
+            items,
+            status: None,
+            buttons: vec![Button::new(tr!("取消"), CANCEL)],
+            submit: String::new(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
+        };
+    }
     if let Ask::Remote { names } = ask {
         let items = match names.is_empty() {
             true => vec![
@@ -276,6 +325,7 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::RenameTab { .. }
         | Ask::Commands(_)
         | Ask::Welcome { .. }
+        | Ask::Issues { .. }
         | Ask::Appearance(_)
         | Ask::Keys(..)
         | Ask::Remotes(_)

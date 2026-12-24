@@ -32,18 +32,16 @@ pub fn load(dirs: &[PathBuf]) -> Vec<Prompt> {
         let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
+        // 目录里东西再多也只看前面一些（不把几十万个文件都读进来）。
         let mut files: Vec<PathBuf> = entries
             .flatten()
+            .take(MAX_PROMPTS * 5)
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|e| e == "md"))
             .collect();
         files.sort();
         for f in files.into_iter().take(MAX_PROMPTS) {
-            let ok =
-                std::fs::metadata(&f).is_ok_and(|m| m.is_file() && m.len() as usize <= MAX_BYTES);
-            let Some(text) = ok.then(|| std::fs::read_to_string(&f).ok()).flatten() else {
-                continue;
-            };
+            let Some(text) = read_plain(&f) else { continue };
             let stem = f
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -57,7 +55,65 @@ pub fn load(dirs: &[PathBuf]) -> Vec<Prompt> {
     by_name.into_values().take(MAX_PROMPTS).collect()
 }
 
+/// 读一个普通文件（不顺着链接：仓库里的提示词是别人写的，可能指向私钥）；太大的不读。
+fn read_plain(f: &Path) -> Option<String> {
+    use std::io::Read;
+    let link = std::fs::symlink_metadata(f).ok()?;
+    if !link.file_type().is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(f).ok()?;
+    let meta = file.metadata().ok()?;
+    // 打开的就是刚才看的那个（中间没被换成链接、管道）。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (meta.dev(), meta.ino()) != (link.dev(), link.ino()) {
+            return None;
+        }
+    }
+    if !meta.is_file() || meta.len() as usize > MAX_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() <= MAX_BYTES).then_some(text)
+}
+
+/// 去掉改变书写方向的字符（会把一段话藏在别处）。
+fn no_bidi(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect()
+}
+
+/// 一次把 `{{名字}}`（名字两边可以有空格）换成给的值；值里再有 `{{…}}` 不再换。
+pub fn fill(text: &str, set: &[(String, String)]) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{{") {
+        out.push_str(&rest[..at]);
+        let inner = &rest[at + 2..];
+        let Some(end) = inner.find("}}") else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        let name = inner[..end].trim();
+        match set.iter().find(|(k, _)| k == name) {
+            Some((_, v)) => out.push_str(v),
+            None => out.push_str(&rest[at..at + 2 + end + 2]),
+        }
+        rest = &inner[end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn parse(stem: &str, text: &str) -> Prompt {
+    let owned = no_bidi(text);
+    let text = owned.as_str();
     let one_line = |s: &str| -> String {
         s.chars()
             .filter(|c| !c.is_control())
@@ -137,6 +193,27 @@ mod tests {
         assert_eq!(got[0].body, "Fix it.");
         assert_eq!(got[1].body, "Repo review.");
         assert!(load(&[dir("missing").join("nope")]).is_empty());
+    }
+
+    /// 仓库里的提示词是别人写的：指向别处的链接（比如私钥）不读。
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_not_followed() {
+        let d = dir("link");
+        let secret = dir("secret").join("id_key");
+        std::fs::write(&secret, "PRIVATE").unwrap();
+        std::os::unix::fs::symlink(&secret, d.join("review.md")).unwrap();
+        assert!(load(&[d]).is_empty());
+    }
+
+    #[test]
+    fn parameters_are_filled_in_one_pass() {
+        let text = "a {{x}} b {{  y }} c {{x}}";
+        let set = [
+            ("x".to_string(), "{{y}}".to_string()),
+            ("y".to_string(), "Y".to_string()),
+        ];
+        assert_eq!(fill(text, &set), "a {{y}} b Y c {{y}}");
     }
 
     #[test]
