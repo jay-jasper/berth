@@ -155,10 +155,11 @@ fn measure(pid: u32) -> (f64, f64, f64) {
 }
 
 /// 一直输出的 pane：彩色、中日韩、时间戳。
-const OUTPUT: &str = "i=0; while :; do printf '\\033[3%dm%06d 长跑 soak output line %s\\033[0m\\n' $((i%7)) $i \"$(date +%s)\"; i=$((i+1)); sleep 0.05; done";
+const OUTPUT: &str = "i=0; while :; do printf '\\033[3%dm%06d 长跑 soak output line %s\\033[0m\\n' $((i%7)) $i \"$(date +%s)\"; i=$((i+1)); sleep 0.002; done";
 
-/// 开头（与每次重启 daemon 之后）这么多分钟不算：pane 还在起、历史还在填。
-const WARMUP_MINUTES: f64 = 5.0;
+/// 开头（与每次重启 daemon 之后）这么多分钟不算：pane 还在起、历史还在填
+/// （输出很快，持有进程 4 MiB 的环形缓冲与 1 MiB 的滚动历史几分钟就满）。
+const WARMUP_MINUTES: f64 = 8.0;
 /// 能拿来判断的采样至少要跨这么多分钟。
 const MIN_SPAN_MINUTES: f64 = 10.0;
 

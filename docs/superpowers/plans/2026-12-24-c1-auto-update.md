@@ -31,8 +31,8 @@
 6. **界面与命令行**：侧栏的更新提示加「下载更新」→ 进度 →「重启并更新」；`berth update --install`。
 7. **回退**：换上后记 `updates/pending.json`；新版本 30 秒内崩溃两次（启动时看到两次没报平安的记录）就换回
    `updates/previous`，并告诉用户。活过 30 秒报平安、删记录。Windows 不回退（MSI 降级要另外设置），说明里写。
-8. **发版流程**：release.yml 生成未签名的 `latest.json` 与 macOS 的 `Berth.app.tar.gz` 挂在草稿上；docs/release.md 写
-   「在本机 `berth-sign sign` 后把 `.sig` 传上去再发布」。
+8. **发版流程**：release.yml 产出 macOS 的 `berth-<版本>-macos-aarch64.app.tar.gz` 挂在草稿上；清单**在本机**对着核对过的文件生成、
+   签名后连同 `.sig` 传上去再发布（docs/12 第 5 节；审查：不签 CI 给的清单）。
 
 ## Review Focus
 

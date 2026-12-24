@@ -89,19 +89,38 @@ pub fn on_start(data_dir: &Path, current: &str, now: u64) -> OnStart {
         let _ = std::fs::remove_file(pending_file(data_dir));
         return OnStart::NotInstalled(p.to);
     }
-    // 前两次启动都没活过 30 秒（没报平安），而且就在最近：算起不来。
+    // 前两次启动都没活过 30 秒（没报平安）、就在最近，并且这期间留下了崩溃记录：算起不来。
+    // 只是很快退出（用户点了退出）没有崩溃记录，不算。
     let recent: Vec<u64> = p
         .launches
         .iter()
         .copied()
         .filter(|t| now.saturating_sub(*t) < 600)
         .collect();
-    if recent.len() >= 2 && p.previous.exists() {
+    if recent.len() >= 2 && p.previous.exists() && crashed_since(data_dir, recent[0]) {
+        // 换回去之后不再给这个版本（不然换回去、又更新、又起不来，一直转）。
+        let _ = std::fs::write(data_dir.join("updates").join("skip"), &p.to);
         return OnStart::RollBack(p);
     }
     p.launches.push(now);
     let _ = p.save(data_dir);
     OnStart::Watching
+}
+
+/// 应用的崩溃记录（panic 时写的）在 `since`（Unix 秒）之后写过。
+fn crashed_since(data_dir: &Path, since: u64) -> bool {
+    let log = crate::crash::logs_dir(data_dir).join("crash-berth-app.log");
+    std::fs::metadata(log)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|t| t.as_secs() >= since)
+}
+
+/// 这个版本在这台机器上起不来、换回去过：不再提供。
+pub fn skipped(data_dir: &Path, version: &str) -> bool {
+    std::fs::read_to_string(data_dir.join("updates").join("skip"))
+        .is_ok_and(|v| v.trim() == version)
 }
 
 /// 新版本活过了 30 秒：删掉记录（旧的留在 `updates/previous`，下次更新时覆盖）。
@@ -126,9 +145,17 @@ pub fn install(
 ) -> Result<Installed, String> {
     let updates = data_dir.join("updates");
     std::fs::create_dir_all(&updates).map_err(|e| e.to_string())?;
+    // 下好之后可能放了很久：换之前再核对一遍。
+    crate::update_manifest::check_file(pkg, asset.size, &asset.sha256)?;
     match asset.kind.as_str() {
         "app-tar" if cfg!(target_os = "macos") => {
             let old = current_bundle().ok_or("not running from a .app bundle")?;
+            // 换不了的位置（从下载目录直接打开的被系统挪到只读的地方、装在没有写权限的目录）：
+            // 先说，不要退出了才发现换不上。
+            if old.to_string_lossy().contains("/AppTranslocation/") {
+                return Err("move Berth to the Applications folder first, then update".into());
+            }
+            writable(old.parent().ok_or("no parent folder")?)?;
             let new_dir = updates.join("new");
             let _ = std::fs::remove_dir_all(&new_dir);
             std::fs::create_dir_all(&new_dir).map_err(|e| e.to_string())?;
@@ -140,6 +167,14 @@ pub fn install(
             Ok(Installed::QuitNow)
         }
         "msi" if cfg!(windows) => {
+            // 记一笔：装没装上，下次启动时看得出来（没有旧版本可换回）。
+            Pending {
+                from: crate::update::CURRENT.to_string(),
+                to: version.to_string(),
+                ..Default::default()
+            }
+            .save(data_dir)
+            .map_err(|e| e.to_string())?;
             let mut cmd = std::process::Command::new("msiexec");
             cmd.args(["/i", &s(pkg), "/passive", "/norestart"]);
             cmd.spawn().map_err(|e| e.to_string())?;
@@ -149,6 +184,7 @@ pub fn install(
             let target = std::env::var_os("APPIMAGE")
                 .map(PathBuf::from)
                 .ok_or("not running from an AppImage")?;
+            writable(target.parent().ok_or("no parent folder")?)?;
             let previous = updates.join("previous.AppImage");
             let staged = PathBuf::from(format!("{}.new", target.display()));
             std::fs::copy(pkg, &staged).map_err(|e| e.to_string())?;
@@ -161,8 +197,8 @@ pub fn install(
             swap_after_exit(&target, &staged, &previous, data_dir, version, false)?;
             Ok(Installed::QuitNow)
         }
-        "deb" => Ok(Installed::Manual(format!("sudo apt install {}", s(pkg)))),
-        "rpm" => Ok(Installed::Manual(format!("sudo dnf install {}", s(pkg)))),
+        "deb" => Ok(Installed::Manual(format!("sudo apt install '{}'", s(pkg)))),
+        "rpm" => Ok(Installed::Manual(format!("sudo dnf install '{}'", s(pkg)))),
         other => Err(format!("cannot install a {other:?} package here")),
     }
 }
@@ -177,6 +213,19 @@ pub fn roll_back(p: &Pending, data_dir: &Path) -> Result<(), String> {
         });
     let _ = std::fs::remove_file(pending_file(data_dir));
     spawn_swap(&p.target, &p.previous, &broken, cfg!(target_os = "macos"))
+}
+
+/// 能在这个目录里建、删文件（换应用要挪动它里面的东西）。
+fn writable(dir: &Path) -> Result<(), String> {
+    let probe = dir.join(format!(".berth-update-{}", std::process::id()));
+    std::fs::write(&probe, b"")
+        .and_then(|()| std::fs::remove_file(&probe))
+        .map_err(|e| {
+            format!(
+                "{} is not writable ({e}): update by hand from the download page",
+                dir.display()
+            )
+        })
 }
 
 fn s(p: &Path) -> String {
@@ -251,13 +300,15 @@ fn swap_after_exit(
 pub(crate) const SWAP_SCRIPT: &str = r#"
 pid=$1; target=$2; new=$3; aside=$4; reopen=$5
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+reopen_it() { if [ "$reopen" = app ]; then open "$target"; elif [ "$reopen" = exe ]; then "$target" >/dev/null 2>&1 & fi; }
 rm -rf "$aside"
+# 哪一步失败都把原来的打开（用户不会一退出就没了应用）。
 if mv "$target" "$aside"; then
-  if ! mv "$new" "$target"; then mv "$aside" "$target"; exit 1; fi
+  if ! mv "$new" "$target"; then mv "$aside" "$target"; reopen_it; exit 1; fi
 else
-  exit 1
+  reopen_it; exit 1
 fi
-if [ "$reopen" = app ]; then open "$target"; else "$target" >/dev/null 2>&1 & fi
+reopen_it
 "#;
 
 #[cfg(unix)]
@@ -318,7 +369,18 @@ mod tests {
         .unwrap();
         assert_eq!(on_start(&d, "1.1.0", 1000), OnStart::Watching);
         assert_eq!(on_start(&d, "1.1.0", 1010), OnStart::Watching);
-        assert!(matches!(on_start(&d, "1.1.0", 1020), OnStart::RollBack(_)));
+        // 只是很快退出了两次（没有崩溃记录）：不换回去。
+        assert_eq!(on_start(&d, "1.1.0", 1020), OnStart::Watching);
+        // 有崩溃记录（比这几次启动都晚）：换回去，并记住不再给这个版本。
+        let logs = d.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("crash-berth-app.log"), "panic").unwrap();
+        let p = match on_start(&d, "1.1.0", 1030) {
+            OnStart::RollBack(p) => p,
+            other => panic!("{other:?}"),
+        };
+        assert!(skipped(&d, "1.1.0") && !skipped(&d, "1.2.0"));
+        let _ = p;
         // 报了平安的：不再看。
         healthy(&d);
         assert_eq!(on_start(&d, "1.1.0", 1030), OnStart::Nothing);

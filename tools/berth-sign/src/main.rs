@@ -1,8 +1,10 @@
 //! 发版时在负责人本机签自动更新的清单（C1）。私钥从不进仓库、不进 CI。
 //!
 //! berth-sign keygen <私钥文件>                 生成密钥（私钥写进文件，只给自己读写），打印公钥（写进 release/update-key.pub）
-//! berth-sign manifest <版本> <地址前缀> <文件…>  按发布的文件生成 latest.json（打到标准输出）
-//! berth-sign sign <私钥文件> <latest.json>      写 latest.json.sig；用仓库里的公钥验一遍
+//! berth-sign manifest <版本> <地址前缀> <文件…>  按本机下载、核对过的发布文件生成 latest.json（打到标准输出）
+//! berth-sign sign <私钥文件> <latest.json>      列出要签的内容、等你输入 yes，写 latest.json.sig；用仓库里的公钥验一遍
+//!
+//! 不要签 CI 生成的清单：清单里的哈希就是你担保的东西，要在本机对着自己核对过的文件生成（docs/12 第 5 节）。
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -66,6 +68,26 @@ fn load_key(file: &Path) -> Result<SigningKey, String> {
 fn sign(key: &Path, manifest: &Path) -> Result<(), String> {
     let key = load_key(key)?;
     let json = std::fs::read(manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    // 签之前把要担保的东西摆出来，等人确认。
+    let m = berth_client::update_manifest::parse_unsigned(&json)?;
+    eprintln!("version {}", m.version);
+    for a in &m.assets {
+        eprintln!(
+            "  {} {} {} {} bytes sha256 {}",
+            a.platform, a.arch, a.kind, a.size, a.sha256
+        );
+        for u in &a.urls {
+            eprintln!("    {u}");
+        }
+    }
+    eprint!("sign this manifest? type yes: ");
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if answer.trim() != "yes" {
+        return Err("not signed".into());
+    }
     let sig = hex(&key.sign(&json).to_bytes());
     // 自己验一遍（清单写错了这里就会说）；仓库里的公钥对不上也说。
     verify(&json, &sig, &key.verifying_key().to_bytes())?;

@@ -75,6 +75,11 @@ pub fn verify(json: &[u8], sig_hex: &str, key: &[u8; 32]) -> Result<Manifest, St
     parse(json)
 }
 
+/// 不验签地读清单（只给签名工具在签之前列内容用）。
+pub fn parse_unsigned(json: &[u8]) -> Result<Manifest, String> {
+    parse(json)
+}
+
 fn parse(json: &[u8]) -> Result<Manifest, String> {
     let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
     let text = |v: &serde_json::Value, k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -230,8 +235,10 @@ pub fn download(asset: &Asset, dir: &std::path::Path) -> Result<std::path::PathB
             }
         }
         if let Err(e) = check_file(&part, asset.size, &asset.sha256) {
+            // 这个地址给的不对：删掉，试下一个。
             let _ = std::fs::remove_file(&part);
-            return Err(e);
+            last = e;
+            continue;
         }
         std::fs::rename(&part, &done).map_err(|e| e.to_string())?;
         return Ok(done);

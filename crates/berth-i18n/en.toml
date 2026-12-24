@@ -1154,3 +1154,4 @@
 "这个版本没有配置自动更新：新版本在 {page}" = "Automatic updates aren't set up for this build: new versions are at {page}"
 "重启并更新" = "Restart and Update"
 "重启并更新到 {version}？" = "Restart and update to {version}?"
+"{v} 在这台机器上起不来，已经换回现在的版本" = "{v} failed to start on this machine; switched back to the current version"

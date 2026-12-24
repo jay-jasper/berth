@@ -107,11 +107,16 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
 - **试跑（2026-12-20）**：版本 0.1.0 跑通（第二次加了 aarch64 远端包，arm runner 可用），两个包都产出，Linux 包在 runner 上自检通过；草稿建好后已删掉，没有留 tag。
   第一次试跑在建草稿时报过一次 `HTTP 403: Resource not accessible by integration`（token 确实有 `contents: write`），
   原样再跑就过了，原因没查明；那次触发后 main 上又推了提交，可能有关。再遇到就重跑 `publish`。
-- **自动更新（C1，2026-12-24）**：草稿上多了 `berth-<版本>-macos-aarch64.app.tar.gz` 与**未签名**的 `latest.json`。
-  发布前负责人在本机签名（私钥只在本机）：
+- **自动更新（C1，2026-12-24）**：草稿上多了 `berth-<版本>-macos-aarch64.app.tar.gz`。清单 `latest.json` **不在 CI 里生成**：
+  签名担保的是清单里的哈希，CI 或 Release 被人动过时，签 CI 给的清单等于替别人担保。负责人在本机（私钥只在本机）：
   1. 第一次：`cargo run -p berth-sign -- keygen ~/berth-update.key`，把打印的公钥写进 `release/update-key.pub` 提交；
-     私钥另外备份好（丢了只能换公钥，旧版本就收不到之后的更新了）。
-  2. 每次发版：`gh release download v<版本> -p latest.json`，`cargo run -p berth-sign -- sign ~/berth-update.key latest.json`，
-     `gh release upload v<版本> latest.json.sig`，再在 GitHub 上点发布。
+     私钥另外备份好（丢了只能换公钥，旧版本就收不到之后的更新了）。**有 Developer ID 证书之前不要放公钥**：
+     ad-hoc 签名的包没有团队可核对，应用换版本前的签名核对就只剩哈希这一道。
+  2. 每次发版：`gh release download v<版本> -p '*.app.tar.gz' -D rel`；解开核对 `codesign -dv --verbose=2 Berth.app`
+     的 TeamIdentifier 是自己的、`spctl -a -vv Berth.app` 显示已公证；然后
+     `cargo run -p berth-sign -- manifest <版本> https://github.com/jay-jasper/berth/releases/download/v<版本> rel/* > latest.json`、
+     `cargo run -p berth-sign -- sign ~/berth-update.key latest.json`（会列出版本、每个包的大小与哈希，输入 yes 才签）、
+     `gh release upload v<版本> latest.json latest.json.sig`，再在 GitHub 上点发布。
   没有 `release/update-key.pub` 里的公钥的版本不提供自动更新（菜单「检查更新」只给出下载页）。
+  新版本连着起不来（有崩溃记录）会换回旧的、不再提供那个版本；Windows 的 MSI 不换回，只在下次启动时说没装上。
 - **还没有**：Intel Mac、Windows 安装包、Linux 桌面安装包、图标。

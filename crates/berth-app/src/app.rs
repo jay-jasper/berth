@@ -1847,10 +1847,20 @@ impl App {
                     return;
                 }
                 set_status(tr!("正在检查更新…"));
+                let dir = self.paths.data_dir.clone();
                 std::thread::spawn(move || {
                     let got = berth_client::update_manifest::fetch_signed();
                     post_ui(Box::new(move || {
                         with_app(|a| match got {
+                            // 在这台机器上起不来、换回去过的版本：不再给。
+                            Ok(Some(m))
+                                if berth_client::update_install::skipped(&dir, &m.version) =>
+                            {
+                                set_status(&tr!(
+                                    "{v} 在这台机器上起不来，已经换回现在的版本",
+                                    v = m.version
+                                ))
+                            }
                             Ok(Some(m)) if m.asset_here().is_some() => {
                                 *a.auto_update.borrow_mut() = AutoUpdate::Available(m);
                                 a.update_step(w);
