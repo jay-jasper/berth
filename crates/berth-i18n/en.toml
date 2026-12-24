@@ -1239,3 +1239,7 @@
 "这个仓库里有几组，选一组比较：" = "This repository has several sets of attempts; pick one to compare:"
 "这个仓库里还没有一题多做" = "No attempts in this repository yet"
 "采用 {agent}" = "Adopt {agent}"
+"{who} 有没提交的改动（{files}），什么都没删；要连它一起删加 --force" = "{who} has uncommitted changes ({files}); nothing was removed. Add --force to remove it anyway"
+"分支 {branch} 已经有 worktree：{path}" = "Branch {branch} already has a worktree: {path}"
+"在 Berth 的 pane 外面运行它（pane 里的程序不能删别的 worktree）" = "Run this outside a Berth pane (programs in a pane can't remove other worktrees)"
+"已经有叫 {name} 的一组了：换个名字，或先采用 / 删掉旧的" = "Attempts named {name} already exist: pick another name, or adopt or remove the old ones first"

@@ -11,7 +11,7 @@ use term_proto::msg::{
 
 use crate::client::Client;
 use crate::issue::{
-    Ready, TIMEOUT, failed, new_pane, new_task, send_task, unexpected, wait_ready,
+    NewWorktree, Ready, TIMEOUT, failed, new_pane, new_task, send_task, unexpected, wait_ready,
     worktree_with_agent, wt_req,
 };
 
@@ -72,9 +72,8 @@ pub struct Status {
     pub path: String,
     /// 派活的状态（`DispatchState`），没派过是 Unknown。
     pub state: DispatchState,
-    pub files: usize,
-    pub insertions: u64,
-    pub deletions: u64,
+    /// 相对起点（文件数, 加, 减）；不知道起点、取不到：None。
+    pub diff: Option<(usize, u64, u64)>,
 }
 
 fn run_of(name: &str) -> String {
@@ -100,6 +99,13 @@ pub fn start(
     if text.trim().is_empty() {
         return Err(tr!("要写需求").into());
     }
+    // 这个名字已经有一组（哪怕只剩一份）：不接着用旧的、带着上次改动的 worktree。
+    if !members(c, dir, &name, from_pane)?.is_empty() {
+        return Err(tr!(
+            "已经有叫 {name} 的一组了：换个名字，或先采用 / 删掉旧的",
+            name = name
+        ));
+    }
     let mut made = Vec::new();
     let mut base = String::new();
     let mut seen = std::collections::HashSet::new();
@@ -118,8 +124,18 @@ pub fn start(
         let branch = format!("try-{name}-{who}");
         // 第一个用默认分支；后面的都从第一个的起点提交开始（中间默认分支动了也一样）。
         let comment = |b: &str| format!("try:{name} {who} base={b}");
-        let (w, pane) =
-            worktree_with_agent(c, dir, &branch, &base, &comment(&base), argv, from_pane)?;
+        let (w, pane) = worktree_with_agent(
+            c,
+            dir,
+            &NewWorktree {
+                branch: &branch,
+                base: &base,
+                comment: &comment(&base),
+                reuse: false,
+            },
+            argv,
+            from_pane,
+        )?;
         if base.is_empty() {
             base = w.head.clone();
             let note = wt_req(
@@ -162,7 +178,6 @@ pub fn start(
 
 /// 这一组里的几份（按备注找）。
 pub fn members(c: &mut Client, dir: &str, name: &str, from_pane: &str) -> Result<Vec<Try>, String> {
-    let prefix = format!("try:{} ", slug(name));
     let list = wt_req(
         worktree_request::Op::List(WorktreeList {
             repo: dir.to_string(),
@@ -173,23 +188,41 @@ pub fn members(c: &mut Client, dir: &str, name: &str, from_pane: &str) -> Result
         response::Resp::Worktree(r) => r.worktrees,
         _ => return Err(unexpected()),
     };
-    Ok(all
-        .into_iter()
+    Ok(pick(&all, name))
+}
+
+/// 从全部 worktree 里挑出这一组：分支是 `try-<名字>-<agent>`、不是主 checkout；备注写了别的组名的不算
+/// （`try-a-b-c` 可能是组 a 的 b-c，也可能是组 a-b 的 c）。起点提交从备注里读（没有：空）。
+fn pick(all: &[WorktreeState], name: &str) -> Vec<Try> {
+    let name = slug(name);
+    let branch_prefix = format!("try-{name}-");
+    let comment_prefix = format!("try:{name} ");
+    all.iter()
+        .filter(|w| !w.main)
         .filter_map(|w| {
-            let rest = w.comment.strip_prefix(&prefix)?.to_string();
-            let mut words = rest.split_whitespace();
-            let agent = words.next()?.to_string();
-            let base = words
-                .find_map(|x| x.strip_prefix("base="))
-                .unwrap_or("")
-                .to_string();
-            Some(Try {
+            let agent = w.branch.strip_prefix(&branch_prefix)?.to_string();
+            let base = match w.comment.strip_prefix(&comment_prefix) {
+                Some(rest) => {
+                    let mut words = rest.split_whitespace();
+                    // 备注里的 agent 要与分支对得上。
+                    if words.next() != Some(agent.as_str()) {
+                        return None;
+                    }
+                    words
+                        .find_map(|x| x.strip_prefix("base="))
+                        .unwrap_or("")
+                        .to_string()
+                }
+                None if w.comment.starts_with("try:") => return None,
+                None => String::new(),
+            };
+            (!agent.is_empty()).then(|| Try {
                 agent,
-                worktree: w,
+                worktree: w.clone(),
                 base,
             })
         })
-        .collect())
+        .collect()
 }
 
 /// 这个仓库里有哪几组（按备注里的名字，排好、去重）。
@@ -245,13 +278,13 @@ pub fn status(
             stat_only: true,
             ..Default::default()
         });
-        let (files, insertions, deletions) = match c.request(diff, TIMEOUT) {
-            Ok(response::Resp::Diff(d)) => (
+        let diff = match c.request(diff, TIMEOUT) {
+            Ok(response::Resp::Diff(d)) if !t.base.is_empty() => Some((
                 d.files.len(),
                 d.files.iter().map(|f| u64::from(f.insertions)).sum(),
                 d.files.iter().map(|f| u64::from(f.deletions)).sum(),
-            ),
-            _ => (0, 0, 0),
+            )),
+            _ => None,
         };
         // 这份的 pane 是哪个：worktree 里的 pane 之一收过这件活。
         let panes: Vec<String> = c
@@ -272,9 +305,7 @@ pub fn status(
             branch: t.worktree.branch,
             path: t.worktree.path,
             state,
-            files,
-            insertions,
-            deletions,
+            diff,
         });
     }
     Ok(out)
@@ -304,18 +335,28 @@ pub fn check(
             .all(|(_, p)| s.panes.iter().any(|x| x.id == *p && !x.alive))
     };
     let _ = c.wait(deadline.saturating_duration_since(Instant::now()), done);
-    let snap = c.snapshot();
-    Ok(running
-        .into_iter()
+    let snap = c.snapshot().clone();
+    let out = running
+        .iter()
         .map(|(who, p)| {
             let code = snap
                 .panes
                 .iter()
-                .find(|x| x.id == p && !x.alive)
+                .find(|x| x.id == *p && !x.alive)
                 .and_then(|x| x.exit_code);
-            (who, code)
+            (who.clone(), code)
         })
-        .collect())
+        .collect();
+    // 检查用的 pane 用完就关（没跑完的也关）。
+    for (_, p) in running {
+        let _ = c.command(term_proto::msg::command_envelope::Command::ClosePane(
+            term_proto::msg::ClosePane {
+                pane: p,
+                ..Default::default()
+            },
+        ));
+    }
+    Ok(out)
 }
 
 /// 采用 `keep` 那份：别的 worktree 删掉连同分支（有没保存的改动就停下，什么都不删）。返回留下的分支。
@@ -335,6 +376,28 @@ pub fn adopt(
         .worktree
         .branch
         .clone();
+    // 先全部检查一遍：有没提交的改动就一个都不删（不删到一半停下）。
+    if !force {
+        for t in tries.iter().filter(|t| t.agent != keep) {
+            let check = wt_req(
+                worktree_request::Op::RemoveCheck(term_proto::msg::WorktreeRemoveCheck {
+                    id: t.worktree.id.clone(),
+                }),
+                from_pane,
+            );
+            match c.request(check, TIMEOUT).map_err(failed)? {
+                response::Resp::Worktree(r) if !r.dirty.is_empty() => {
+                    return Err(tr!(
+                        "{who} 有没提交的改动（{files}），什么都没删；要连它一起删加 --force",
+                        who = t.agent,
+                        files = r.dirty.join(", ")
+                    ));
+                }
+                response::Resp::Worktree(_) => {}
+                _ => return Err(unexpected()),
+            }
+        }
+    }
     for t in tries.iter().filter(|t| t.agent != keep) {
         let req = wt_req(
             worktree_request::Op::Remove(WorktreeRemove {
@@ -355,6 +418,40 @@ pub fn adopt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wt(branch: &str, comment: &str, main: bool) -> WorktreeState {
+        WorktreeState {
+            branch: branch.into(),
+            comment: comment.into(),
+            main,
+            ..Default::default()
+        }
+    }
+
+    /// 成员按分支名认（备注只用来分开名字相近的两组）；主 checkout、备注冒充的都不算。
+    #[test]
+    fn members_are_recognised_by_branch() {
+        let all = vec![
+            wt("try-fix-alpha", "try:fix alpha base=abc", false),
+            wt("try-fix-beta", "", false),
+            wt("feature-x", "try:fix gamma base=abc", false),
+            wt("main", "try:fix delta", true),
+            wt("try-fix-b-c", "try:fix-b c base=abc", false),
+        ];
+        let got: Vec<(String, String)> = pick(&all, "fix")
+            .into_iter()
+            .map(|t| (t.agent, t.base))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("alpha".to_string(), "abc".to_string()),
+                ("beta".to_string(), String::new())
+            ]
+        );
+        let other: Vec<String> = pick(&all, "fix-b").into_iter().map(|t| t.agent).collect();
+        assert_eq!(other, ["c"]);
+    }
 
     #[test]
     fn names_come_from_the_command() {

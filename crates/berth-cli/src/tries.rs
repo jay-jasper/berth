@@ -69,15 +69,13 @@ pub fn run(paths: &Paths, cmd: TryCmd) -> Result<(), Fail> {
                 return Err(Fail::new(tr!("没有叫 {name} 的一组", name = name)));
             }
             for s in all {
-                println!(
-                    "{}\t{}\t{}\t+{} -{}\t{}",
-                    s.agent,
-                    state_word(s.state),
-                    tr!("{n} 个文件", n = s.files),
-                    s.insertions,
-                    s.deletions,
-                    s.branch
-                );
+                let diff = match s.diff {
+                    Some((files, ins, del)) => {
+                        format!("{}\t+{ins} -{del}", tr!("{n} 个文件", n = files))
+                    }
+                    None => "?\t?".into(),
+                };
+                println!("{}\t{}\t{diff}\t{}", s.agent, state_word(s.state), s.branch);
             }
         }
         TryCmd::Check {
@@ -105,6 +103,12 @@ pub fn run(paths: &Paths, cmd: TryCmd) -> Result<(), Fail> {
             force,
             repo,
         } => {
+            // daemon 不让 pane 里的程序删别的 worktree：先说清楚，别删到一半。
+            if !from().is_empty() {
+                return Err(Fail::new(tr!(
+                    "在 Berth 的 pane 外面运行它（pane 里的程序不能删别的 worktree）"
+                )));
+            }
             let dir = crate::worktree::repo_dir(repo)?;
             let branch = tries::adopt(&mut connect(paths)?, &dir, &name, &agent, force, &from())
                 .map_err(Fail::new)?;

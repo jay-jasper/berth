@@ -140,9 +140,12 @@ pub fn start(
     let (w, pane) = worktree_with_agent(
         c,
         dir,
-        &branch(number, &issue.title),
-        "",
-        &format!("#{} {}", issue.number, issue.title),
+        &NewWorktree {
+            branch: &branch(number, &issue.title),
+            base: "",
+            comment: &format!("#{} {}", issue.number, issue.title),
+            reuse: true,
+        },
         argv,
         from_pane,
     )?;
@@ -176,16 +179,28 @@ pub(crate) fn wt_req(op: worktree_request::Op, from_pane: &str) -> request::Req 
 }
 
 /// 建 worktree（`base` 空 = 默认分支），备注记上 `comment`，在里面起 `argv`：返回 worktree 与 pane。
+/// 要建的 worktree：分支、起点（空 = 默认分支）、备注；`reuse`：这个分支已经有 worktree 时接着用。
+pub(crate) struct NewWorktree<'a> {
+    pub branch: &'a str,
+    pub base: &'a str,
+    pub comment: &'a str,
+    pub reuse: bool,
+}
+
 pub(crate) fn worktree_with_agent(
     c: &mut Client,
     dir: &str,
-    branch: &str,
-    base: &str,
-    comment: &str,
+    new: &NewWorktree,
     argv: Vec<String>,
     from_pane: &str,
 ) -> Result<(term_proto::msg::WorktreeState, String), String> {
-    // 这个分支已经有 worktree（上次做到一半）：接着用它。
+    let NewWorktree {
+        branch,
+        base,
+        comment,
+        reuse,
+    } = *new;
+    // 这个分支已经有 worktree（上次做到一半）：`reuse` 时接着用它，否则不碰别人的。
     let list = wt_req(
         worktree_request::Op::List(term_proto::msg::WorktreeList {
             repo: dir.to_string(),
@@ -197,6 +212,13 @@ pub(crate) fn worktree_with_agent(
         _ => None,
     };
     let w = match existing {
+        Some(w) if !reuse => {
+            return Err(tr!(
+                "分支 {branch} 已经有 worktree：{path}",
+                branch = branch,
+                path = w.path
+            ));
+        }
         Some(w) => Box::new(w),
         None => {
             let new = wt_req(

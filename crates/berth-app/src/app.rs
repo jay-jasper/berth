@@ -1275,14 +1275,18 @@ impl App {
                     let rows = berth_client::tries::status(&mut c, &repo, &name, "")?
                         .into_iter()
                         .map(|s| {
-                            let line = tr!(
-                                "{files} 个文件  +{ins} -{del}  {branch}",
-                                files = s.files,
-                                ins = s.insertions,
-                                del = s.deletions,
-                                branch = s.branch
-                            );
-                            (s.agent, line.to_string())
+                            let line = match s.diff {
+                                Some((files, ins, del)) => tr!(
+                                    "{files} 个文件  +{ins} -{del}  {branch}",
+                                    files = files,
+                                    ins = ins,
+                                    del = del,
+                                    branch = s.branch
+                                )
+                                .to_string(),
+                                None => format!("?  {}", s.branch),
+                            };
+                            (s.agent, line)
                         })
                         .collect();
                     Ok((name, rows, Vec::new()))
@@ -1336,16 +1340,8 @@ impl App {
     }
 
     /// 采用第 `i` 份：别的删掉（有没提交的改动就停下说）。
-    fn try_adopt(self: &Rc<App>, repo: String, name: String, i: usize) {
+    fn try_adopt(self: &Rc<App>, repo: String, name: String, agent: String) {
         let at = self.daemon_at();
-        let agent = {
-            let asks = self.asks.borrow();
-            asks.values().find_map(|a| match a {
-                Ask::TryCompare { rows, .. } => rows.get(i).map(|r| r.0.clone()),
-                _ => None,
-            })
-        };
-        let Some(agent) = agent else { return };
         std::thread::spawn(move || {
             let got = at
                 .client(term_proto::msg::ClientKind::Cli)
@@ -2838,8 +2834,15 @@ impl App {
                 } else if let Some(i) = index("try-review:") {
                     self.try_review(w, &repo, &name, i);
                 } else if let Some(i) = index("try-adopt:") {
+                    // 先从这个窗口的表单里拿到是哪个 agent，再关表单。
+                    let agent = match self.asks.borrow().get(&w) {
+                        Some(Ask::TryCompare { rows, .. }) => rows.get(i).map(|r| r.0.clone()),
+                        _ => None,
+                    };
                     self.answer(w, false);
-                    self.try_adopt(repo, name, i);
+                    if let Some(agent) = agent {
+                        self.try_adopt(repo, name, agent);
+                    }
                 } else if picked_or_cancel(&submit) {
                     self.answer(w, false);
                 }
