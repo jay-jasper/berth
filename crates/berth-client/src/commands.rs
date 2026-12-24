@@ -268,6 +268,40 @@ impl Command {
         argv
     }
 
+    /// Windows 上给 `cmd /C` 的一行：每个 `{{名字}}` 换成加了引号的值（`values` 按 `args` 的次序）。
+    /// `cmd` 没有位置参数：值里有引号、百分号、换行（会跳出引号、展开变量）的不收。
+    pub fn cmd_line(&self, values: Vec<String>) -> Result<String, String> {
+        if let Some(bad) = values.iter().find(|v| {
+            v.chars()
+                .any(|c| matches!(c, '"' | '%' | '\r' | '\n' | '\0'))
+        }) {
+            return Err(tr!(
+                "这个值在 Windows 的 cmd 里不能安全地传：{bad}（不能有引号、百分号、换行）",
+                bad = bad
+            ));
+        }
+        let mut out = String::new();
+        let mut rest = self.run.as_str();
+        while let Some(at) = rest.find("{{") {
+            out.push_str(&rest[..at]);
+            let inner = &rest[at + 2..];
+            match inner.find("}}").map(|end| (end, inner[..end].trim())) {
+                Some((end, name)) if is_name(name) => {
+                    let i = self.args.iter().position(|a| a.name == name);
+                    let v = i.and_then(|i| values.get(i)).cloned().unwrap_or_default();
+                    out.push_str(&format!("\"{v}\""));
+                    rest = &inner[end + 2..];
+                }
+                _ => {
+                    out.push_str("{{");
+                    rest = inner;
+                }
+            }
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
     /// 给用户看、批准时算哈希的全文：命令与每个参数的规定。
     pub fn full_text(&self) -> String {
         let mut out = self.run.clone();
@@ -287,6 +321,20 @@ impl Command {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_command_lines_quote_each_value() {
+        let c = cmd("cargo test -p {{crate}} {{filter}}");
+        assert_eq!(
+            c.cmd_line(vec!["berthd".into(), "a b&c".into()]).unwrap(),
+            "cargo test -p \"berthd\" \"a b&c\""
+        );
+        // 引号、百分号、换行：在 cmd 里会跳出引号或展开变量，不收。
+        for bad in ["a\"b", "%PATH%", "a\nb"] {
+            assert!(c.cmd_line(vec!["x".into(), bad.into()]).is_err(), "{bad:?}");
+        }
+        assert_eq!(cmd("echo hi").cmd_line(Vec::new()).unwrap(), "echo hi");
+    }
+
     use super::*;
 
     fn list(toml: &str) -> (Vec<Command>, Vec<String>) {

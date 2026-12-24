@@ -295,11 +295,12 @@ mod file {
     }
 }
 
+/// Windows：图片直接传（`t=d`）照常；按文件、临时文件传的不读。
+// shortcut: Windows 上不读程序指的文件（设备名、`\\.\` 路径、重解析点要另外防）；有人要时再做。待 Windows 实机验收。
 #[cfg(not(unix))]
 mod file {
-    /// Windows 上图片整个没打开（见 `Daemon::refresh_images`），走不到这里。
     pub fn read(_: &[u8], _: u32, _: u32, _: bool) -> Result<Vec<u8>, String> {
-        Err("not supported on this platform".into())
+        Err("reading image files is not supported on this platform".into())
     }
 }
 

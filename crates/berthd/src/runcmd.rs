@@ -198,14 +198,9 @@ fn argv(c: &Command, values: Vec<String>) -> Result<Vec<String>, Fail> {
     Ok(c.argv(&std::env::var("SHELL").unwrap_or_default(), values))
 }
 
-/// shortcut: `cmd` 没有位置参数这回事，带参数的命令在 Windows 上先不支持；Windows 桌面验收时再做。
+/// Windows：`cmd /C`，值加引号放进命令行（见 `Command::cmd_line`）。待 Windows 实机验收。
 #[cfg(not(unix))]
-fn argv(c: &Command, _values: Vec<String>) -> Result<Vec<String>, Fail> {
-    match c.args.is_empty() {
-        true => Ok(vec!["cmd".into(), "/C".into(), c.run.clone()]),
-        false => Err((
-            Reason::Unsupported,
-            tr!("带参数的命令在 Windows 上还不支持").into(),
-        )),
-    }
+fn argv(c: &Command, values: Vec<String>) -> Result<Vec<String>, Fail> {
+    let line = c.cmd_line(values).map_err(|e| (Reason::Invalid, e))?;
+    Ok(vec!["cmd".into(), "/C".into(), line])
 }

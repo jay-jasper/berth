@@ -2,10 +2,9 @@
 //! `--remote-debugging-pipe`：不开端口，别的程序连不上），用 CDP 控制。每个 pane 一个标签页。
 //!
 //! 每个操作在自己的线程上顺序调 CDP（`Cdp::call` 等应答），不占 daemon 线程；结果用 `ToDaemon::Continue` 送回。
-//! POSIX 上浏览器从 fd 3 读命令、往 fd 4 写应答与事件，每条 JSON 以 NUL 结尾。
-//! shortcut: Windows 要用 `--remote-debugging-io-pipes` 传句柄，没做；在 Windows 上报「不支持」。
-// Windows 上拉不起浏览器（见上），CDP 那一半用不到。
-#![cfg_attr(not(unix), allow(dead_code))]
+//! POSIX 上浏览器从 fd 3 读命令、往 fd 4 写应答与事件，每条 JSON 以 NUL 结尾；
+//! Windows 上用 `--remote-debugging-io-pipes=<读句柄>,<写句柄>` 传两条匿名管道（待 Windows 实机验收）。
+#![cfg_attr(not(any(unix, windows)), allow(dead_code))]
 
 use berth_i18n::tr;
 use std::collections::{HashMap, VecDeque};
@@ -1048,6 +1047,22 @@ fn find_browser(configured: &str) -> OpResult<PathBuf> {
                 candidates.push(h.join("Applications").join(&rel));
             }
         }
+    } else if cfg!(windows) {
+        let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(|v| std::env::var_os(v).map(PathBuf::from))
+            .collect();
+        let rels = [
+            r"Google\Chrome\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"Chromium\Application\chrome.exe",
+            r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        ];
+        for root in &roots {
+            for rel in rels {
+                candidates.push(root.join(rel));
+            }
+        }
     } else {
         let names = [
             "google-chrome",
@@ -1075,9 +1090,78 @@ fn find_browser(configured: &str) -> OpResult<PathBuf> {
         })
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn launch(_exe: &Path, _data_dir: &Path) -> OpResult<Arc<Cdp>> {
-    Err(tr!("这个平台上还不支持 berth browser（Windows 要另一种管道，还没做）").into())
+    Err(tr!("这个平台上还不支持 berth browser").into())
+}
+
+/// Windows：两条匿名管道，浏览器那一端可以继承，用 `--remote-debugging-io-pipes` 告诉它句柄的值。
+// shortcut: 两个句柄可继承的那一小会儿，daemon 同时起的别的进程也会继承到（与 macOS 建管道的空当同类）；
+// 没有清理上一个 daemon 留下的浏览器（Chromium 在 Windows 上用命名互斥量，不是锁文件）。
+#[cfg(windows)]
+fn launch(exe: &Path, data_dir: &Path) -> OpResult<Arc<Cdp>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+    let profile = data_dir.join("browser-profile");
+    std::fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+    // (读端, 写端)；`child_reads`：读端给浏览器（写端不继承），否则写端给浏览器。
+    let pipe = |child_reads: bool| -> OpResult<(OwnedHandle, OwnedHandle)> {
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: std::ptr::null_mut(),
+            bInheritHandle: 1,
+        };
+        let (mut r, mut w): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: 两个输出指针有效；成功后句柄归我们所有。
+        if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string().into());
+        }
+        // SAFETY: 刚建的句柄。
+        let (r, w) = unsafe {
+            (
+                OwnedHandle::from_raw_handle(r as RawHandle),
+                OwnedHandle::from_raw_handle(w as RawHandle),
+            )
+        };
+        // 我们这一端不让子进程继承（拿到就能绕开批准直接发 CDP）。
+        let ours = if child_reads { &w } else { &r };
+        // SAFETY: 有效的句柄。
+        unsafe { SetHandleInformation(ours.as_raw_handle() as HANDLE, HANDLE_FLAG_INHERIT, 0) };
+        Ok((r, w))
+    };
+    // 命令：我们写 cmd_w，浏览器读 cmd_r；应答：浏览器写 resp_w，我们读 resp_r。
+    let (cmd_r, cmd_w) = pipe(true)?;
+    let (resp_r, resp_w) = pipe(false)?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(format!(
+        "--remote-debugging-io-pipes={},{}",
+        cmd_r.as_raw_handle() as usize,
+        resp_w.as_raw_handle() as usize
+    ))
+    .arg(format!("--user-data-dir={}", profile.display()))
+    .args([
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-default-apps",
+        "about:blank",
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    // 不弹控制台窗口。
+    .creation_flags(0x0800_0000);
+    if std::env::var_os("BERTH_BROWSER_HEADLESS").is_some() {
+        cmd.arg("--headless=new");
+    }
+    let spawned = cmd.spawn();
+    // 浏览器那一端它已经继承了，这里关掉自己的那份。
+    drop((cmd_r, resp_w));
+    let child = spawned.map_err(|e| tr!("拉不起浏览器 {exe}：{e}", exe = exe.display(), e = e))?;
+    let (writer, reader) = (std::fs::File::from(cmd_w), std::fs::File::from(resp_r));
+    start(child, writer, reader)
 }
 
 /// 上一个 daemon 没来得及关的浏览器（daemon 被强行结束时，浏览器不跟着退）：profile 里的 `SingletonLock`
@@ -1236,6 +1320,12 @@ fn launch(exe: &Path, data_dir: &Path) -> OpResult<Arc<Cdp>> {
             std::fs::File::from_raw_fd(resp_r),
         )
     };
+    start(child, writer, reader)
+}
+
+/// 浏览器起来了：开读线程，问一次版本（第一次启动建 profile 要一会儿）。起不来就别留着它。
+#[cfg(any(unix, windows))]
+fn start(child: Child, writer: std::fs::File, reader: std::fs::File) -> OpResult<Arc<Cdp>> {
     let cdp = Arc::new(Cdp {
         child: Mutex::new(child),
         writer: Mutex::new(writer),

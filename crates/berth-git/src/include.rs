@@ -366,8 +366,54 @@ mod cow {
         Ok(())
     }
 
-    /// shortcut: Windows 的 ReFS 块克隆没有做，一律跳过；有人用 Dev Drive 时再做。
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    /// Windows：逐个文件块克隆（ReFS、Dev Drive）。NTFS 上第一个文件就不行：什么都不留。待 Windows 实机验收。
+    #[cfg(windows)]
+    pub fn clone_tree(src: &Path, to: &Path) -> Result<(), Error> {
+        let mut staging = to.as_os_str().to_owned();
+        staging.push(".berth-cloning");
+        let staging = std::path::PathBuf::from(staging);
+        let _ = std::fs::remove_dir_all(&staging);
+        std::fs::create_dir(&staging)?;
+        let mut tried = false;
+        let done =
+            walk(src, &staging, &mut tried).and_then(|()| Ok(std::fs::rename(&staging, to)?));
+        if done.is_err() {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        done
+    }
+
+    #[cfg(windows)]
+    fn walk(src: &Path, to: &Path, tried: &mut bool) -> Result<(), Error> {
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            let (from, dest) = (entry.path(), to.join(entry.file_name()));
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                std::fs::create_dir(&dest)?;
+                walk(&from, &dest, tried)?;
+            } else if kind.is_file() {
+                if let Err(e) = super::refs::clone_file(&from, &dest) {
+                    // 第一个文件就不行（NTFS、跨卷）：不支持；做过几个之后才失败：是真的出错了。
+                    return Err(match super::refs::unsupported(&e) && !*tried {
+                        true => Error::Unsupported,
+                        false => Error::Io(e),
+                    });
+                }
+                *tried = true;
+            } else {
+                // 符号链接：建它要特权，克隆不了就当不支持（交给调用方用别的办法）。
+                return Err(if *tried {
+                    Error::Io(std::io::Error::other("symlink in a cloned tree"))
+                } else {
+                    Error::Unsupported
+                });
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     pub fn clone_tree(_src: &Path, _to: &Path) -> Result<(), Error> {
         Err(Error::Unsupported)
     }
@@ -398,4 +444,120 @@ fn link_dir(src: &Path, to: &Path) -> std::io::Result<()> {
 #[cfg(not(any(unix, windows)))]
 fn link_dir(_src: &Path, _to: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other(tr!("这个平台不支持链接")))
+}
+
+/// ReFS 的块克隆（`FSCTL_DUPLICATE_EXTENTS_TO_FILE`）。
+#[cfg(windows)]
+mod refs {
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    const FSCTL_DUPLICATE_EXTENTS_TO_FILE: u32 = 0x0009_8344;
+    const FSCTL_GET_INTEGRITY_INFORMATION: u32 = 0x0009_027C;
+    const FILE_SUPPORTS_BLOCK_REFCOUNTING: u32 = 0x0800_0000;
+    /// 一次最多克隆这么多（要小于 4 GiB、是簇的整数倍）。
+    const CHUNK: u64 = 1 << 30;
+
+    #[repr(C)]
+    struct Duplicate {
+        file: HANDLE,
+        source_offset: i64,
+        target_offset: i64,
+        byte_count: i64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Integrity {
+        checksum_algorithm: u16,
+        reserved: u16,
+        flags: u32,
+        checksum_chunk_size: u32,
+        cluster_size: u32,
+    }
+
+    pub fn unsupported(e: &std::io::Error) -> bool {
+        // ERROR_INVALID_FUNCTION、ERROR_NOT_SAME_DEVICE、ERROR_NOT_SUPPORTED。
+        e.kind() == std::io::ErrorKind::Unsupported || matches!(e.raw_os_error(), Some(1 | 17 | 50))
+    }
+
+    pub fn clone_file(from: &Path, to: &Path) -> std::io::Result<()> {
+        let input = std::fs::File::open(from)?;
+        let h = input.as_raw_handle() as HANDLE;
+        let mut flags = 0u32;
+        // SAFETY: 句柄有效；不要的输出给空指针、长度 0。
+        let ok = unsafe {
+            GetVolumeInformationByHandleW(
+                h,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut flags,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if ok == 0 || flags & FILE_SUPPORTS_BLOCK_REFCOUNTING == 0 {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        let len = input.metadata()?.len();
+        let output = std::fs::File::create(to)?;
+        if len > 0 {
+            let mut info = Integrity::default();
+            let mut got = 0u32;
+            // SAFETY: 输出缓冲与长度描述同一个结构体。
+            let ok = unsafe {
+                DeviceIoControl(
+                    h,
+                    FSCTL_GET_INTEGRITY_INFORMATION,
+                    std::ptr::null(),
+                    0,
+                    &mut info as *mut _ as *mut core::ffi::c_void,
+                    size_of::<Integrity>() as u32,
+                    &mut got,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let cluster = u64::from(info.cluster_size.max(4096));
+            output.set_len(len)?;
+            // 最后一段按簇向上取整（目标已经设好长度，超出文件尾的部分不算）。
+            let total = len.div_ceil(cluster) * cluster;
+            let mut at = 0u64;
+            while at < total {
+                let n = (total - at).min(CHUNK);
+                let d = Duplicate {
+                    file: h,
+                    source_offset: at as i64,
+                    target_offset: at as i64,
+                    byte_count: n as i64,
+                };
+                // SAFETY: 输入缓冲与长度描述同一个结构体；两个句柄都有效。
+                let ok = unsafe {
+                    DeviceIoControl(
+                        output.as_raw_handle() as HANDLE,
+                        FSCTL_DUPLICATE_EXTENTS_TO_FILE,
+                        &d as *const _ as *const core::ffi::c_void,
+                        size_of::<Duplicate>() as u32,
+                        std::ptr::null_mut(),
+                        0,
+                        &mut got,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                at += n;
+            }
+        }
+        output.set_permissions(input.metadata()?.permissions())?;
+        Ok(())
+    }
 }

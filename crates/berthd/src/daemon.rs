@@ -4408,7 +4408,7 @@ impl Daemon {
     /// 图片该不该开着：有能画图的客户端连着、并且知道单元格多大。状态变了就开关，关的时候图都清掉。
     /// Windows 上不开：ConPTY 会不会把图片命令原样送过来还没有验证过。
     fn refresh_images(&mut self) {
-        let wanted = cfg!(unix) && !self.image_conns.is_empty();
+        let wanted = !self.image_conns.is_empty();
         let (cell, files) = (self.cell, self.image_files);
         let mut changed = Vec::new();
         for (id, rt) in &mut self.panes {

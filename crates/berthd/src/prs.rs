@@ -125,6 +125,9 @@ pub(crate) fn run_captured(
         cmd.creation_flags(0x0800_0000);
     }
     let mut child = cmd.spawn().map_err(RunError::Start)?;
+    // Windows：gh 与它起的子进程放进一个 Job，这里返回时（读完、超时）一起结束。
+    #[cfg(windows)]
+    let _job = job::for_child(&child);
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
             let _ = stdin.write_all(&input);
@@ -173,7 +176,6 @@ pub(crate) fn run_captured(
                         libc::kill(-pid, libc::SIGKILL);
                     }
                 }
-                // shortcut: Windows 上只结束 gh 自己（没有用 Job 对象），它起的子进程可能留下；读输出有时限，不会卡住。
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
@@ -546,5 +548,49 @@ mod tests {
             Asked::Failed
         );
         assert_eq!(clean("a\u{202e}b\u{200b}c\u{7}"), "abc");
+    }
+}
+
+/// 一个「句柄关了就结束里面所有进程」的 Job（Windows）。待 Windows 实机验收。
+// shortcut: 进程起来之后才放进 Job，中间有极短的空当它起的子进程不在里面；要严格时用 CREATE_SUSPENDED 起再恢复。
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+
+    /// 建一个 Job，把 `child` 放进去；失败了（比如它已经在别的不许嵌套的 Job 里）：None，照旧只结束它自己。
+    pub fn for_child(child: &std::process::Child) -> Option<OwnedHandle> {
+        // SAFETY: 无名 Job、默认安全属性；成功后句柄归我们所有。
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return None;
+        }
+        // SAFETY: 上面刚建的句柄。
+        let job = unsafe { OwnedHandle::from_raw_handle(job as RawHandle) };
+        // SAFETY: 全零是合法初值；指针与长度描述同一个结构体。
+        let ok = unsafe {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job.as_raw_handle() as HANDLE,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        // SAFETY: 两个句柄都有效（子进程的由 Child 持有）。
+        let ok = ok != 0
+            && unsafe {
+                AssignProcessToJobObject(
+                    job.as_raw_handle() as HANDLE,
+                    child.as_raw_handle() as HANDLE,
+                )
+            } != 0;
+        ok.then_some(job)
     }
 }
