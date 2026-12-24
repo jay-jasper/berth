@@ -1,6 +1,6 @@
 # C4 功能补全：设计
 
-状态：待批准（2026-12-23）。上游：`2026-12-22-commercial-readiness-plan.md` 的 C4。代码里有 19 处 `shortcut:` 记着已知的简化。
+状态：已批准（2026-12-24）。上游：`2026-12-22-commercial-readiness-plan.md` 的 C4。代码里有 19 处 `shortcut:` 记着已知的简化。
 
 ## 为什么
 

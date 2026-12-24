@@ -1,6 +1,6 @@
 # C3 长跑与升级测试：设计
 
-状态：待批准（2026-12-23）。上游：`2026-12-22-commercial-readiness-plan.md` 的 C3（崩溃诊断与 `berth doctor` 已经做了）。
+状态：已批准（2026-12-24）。上游：`2026-12-22-commercial-readiness-plan.md` 的 C3（崩溃诊断与 `berth doctor` 已经做了）。
 
 ## 为什么
 
