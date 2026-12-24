@@ -1563,9 +1563,12 @@ impl Daemon {
     fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
         let mut browser = Vec::new();
         let mut chat = Vec::new();
+        let mut elicits = Vec::new();
         for p in &pendings {
             if p.parsed.event == crate::browser::FEED_EVENT {
                 browser.push(p.id);
+            } else if p.parsed.event == crate::acp::ELICIT_EVENT {
+                elicits.push((p.pane.clone(), p.id));
             } else if p.parsed.event == crate::acp::FEED_EVENT {
                 chat.push((p.pane.clone(), p.id));
             } else if self.conns.contains_key(&p.conn) {
@@ -1579,6 +1582,9 @@ impl Daemon {
         }
         for (pane, id) in chat {
             self.acp_answered(&pane, id, None);
+        }
+        for (pane, id) in elicits {
+            self.acp_elicited(&pane, id, None, &[]);
         }
     }
 
@@ -2414,6 +2420,14 @@ impl Daemon {
                 return Flow::Continue;
             }
             match self.feeds.take(a.id) {
+                Some(p) if p.parsed.event == crate::acp::ELICIT_EVENT => {
+                    let decision =
+                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                    let (pane, id) = (p.pane.clone(), p.id);
+                    self.feed_close_quiet(vec![p], "answered");
+                    self.acp_elicited(&pane, id, Some(decision), &a.answers);
+                    self.ack(conn, cmd_id, pane);
+                }
                 Some(p) if p.parsed.event == crate::acp::FEED_EVENT => {
                     let decision =
                         FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);

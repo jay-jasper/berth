@@ -23,6 +23,26 @@ use crate::daemon::{Cont, Daemon, ToDaemon};
 
 /// 权限请求挂的 Feed 请求（`Parsed.event`）。
 pub(crate) const FEED_EVENT: &str = "berth-acp";
+/// agent 用 `elicitation/create` 问用户要东西（C4）：Feed 里是一条提问。
+pub(crate) const ELICIT_EVENT: &str = "berth-acp-elicit";
+
+/// 表单里的一个字段：怎么问、答了怎么变回 JSON。
+#[derive(Clone, Debug, PartialEq)]
+enum Field {
+    /// 选一个：(显示的字, 回给 agent 的值)。
+    Choice(Vec<(String, Value)>),
+    Bool,
+    Text,
+    Int,
+    Num,
+}
+
+/// 一个还没答的表单：请求的编号、(字段名, 问题, 字段)、卡片。
+struct Elicit {
+    id: Value,
+    fields: Vec<(String, String, Field)>,
+    card: usize,
+}
 /// 一张卡片最多多长（字符），多的截掉开头。
 const CARD_TEXT: usize = 64 * 1024;
 /// 一个 Chat 最多留多少张卡片。
@@ -189,6 +209,8 @@ pub(crate) struct Chat {
     load_session: bool,
     /// 接着的是这个终端 pane 的会话：接上了把它关掉。
     from: String,
+    /// 还没答的表单（Feed 编号 → 表单）。
+    elicits: HashMap<u64, Elicit>,
     cwd: PathBuf,
     cards: Vec<ChatCard>,
     seq: u64,
@@ -831,6 +853,7 @@ impl Daemon {
                 argv: argv.clone(),
                 load_session: false,
                 from: from.clone(),
+                elicits: HashMap::new(),
                 cwd: cwd.clone(),
                 cards: Vec::new(),
                 seq: 0,
@@ -876,7 +899,12 @@ impl Daemon {
         std::thread::spawn(move || {
             let caps = json!({
                 "protocolVersion": 1,
-                "clientCapabilities": { "fs": { "readTextFile": true, "writeTextFile": true }, "terminal": true },
+                "clientCapabilities": {
+                    "fs": { "readTextFile": true, "writeTextFile": true },
+                    "terminal": true,
+                    // 只有表单：不替 agent 打开地址（要凭据的流程它得另想办法）。
+                    "elicitation": { "form": {} }
+                },
                 "clientInfo": { "name": "berth", "version": env!("CARGO_PKG_VERSION") }
             });
             let session = conn
@@ -1285,6 +1313,7 @@ impl Daemon {
         }
         let result: Result<Value, String> = match method {
             "session/request_permission" => return self.acp_permission(pane, id, params),
+            "elicitation/create" => return self.acp_elicit(pane, id, params),
             "fs/read_text_file" => (|| {
                 let path = inside(&cwd, params["path"].as_str().unwrap_or(""))?;
                 let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -1533,6 +1562,121 @@ impl Daemon {
     }
 
     /// 权限请求的 Feed 请求（不超时：用户可以晚点在 Chat 窗口里答）。
+    /// agent 问用户要东西（表单）：每个字段一问，放进 Feed；看不懂的表单直接回 decline。
+    fn acp_elicit(&mut self, pane: &str, id: Value, params: Value) {
+        let Some(chat) = self.chats.get_mut(pane) else {
+            return;
+        };
+        let fields = match params["mode"].as_str().unwrap_or("form") {
+            "form" => form_fields(&params["requestedSchema"]),
+            _ => None,
+        };
+        let message = one_line(params["message"].as_str().unwrap_or(""), 300);
+        let Some(fields) = fields.filter(|f| !f.is_empty()) else {
+            chat.conn.respond(&id, Ok(json!({ "action": "decline" })));
+            chat.card(
+                ChatCardKind::Note,
+                tr!("agent 要填一张看不懂的表单，没有答"),
+                &message,
+                "",
+            );
+            self.chat_flush(pane);
+            return;
+        };
+        let asked: Vec<String> = fields.iter().map(|f| f.1.clone()).collect();
+        let card = chat.card(
+            ChatCardKind::Note,
+            tr!("agent 问你（在收件箱里答，或 berth feed answer）"),
+            &format!("{message}\n{}", asked.join(" · ")),
+            "pending",
+        );
+        let questions = fields
+            .iter()
+            .map(|(_, q, f)| term_proto::msg::FeedQuestion {
+                question: q.clone(),
+                header: String::new(),
+                options: match f {
+                    Field::Choice(c) => c
+                        .iter()
+                        .map(|(label, _)| term_proto::msg::FeedOption {
+                            label: label.clone(),
+                            description: String::new(),
+                        })
+                        .collect(),
+                    Field::Bool => ["yes", "no"]
+                        .map(|l| term_proto::msg::FeedOption {
+                            label: l.into(),
+                            description: String::new(),
+                        })
+                        .to_vec(),
+                    _ => Vec::new(),
+                },
+                multi: false,
+            })
+            .collect();
+        let parsed = crate::feed::Parsed {
+            event: ELICIT_EVENT.into(),
+            kind: term_proto::msg::FeedKind::Question,
+            tool: "Chat".into(),
+            tool_name: ELICIT_EVENT.into(),
+            summary: message,
+            questions,
+            tool_input: Value::Null,
+            suggestion: None,
+        };
+        let request = self.feeds.open(0, 0, pane, "acp", parsed, 0);
+        let feed = request.id;
+        let change = self.state.feed(vec![request], Vec::new());
+        self.commit(change);
+        if let Some(chat) = self.chats.get_mut(pane) {
+            chat.elicits.insert(feed, Elicit { id, fields, card });
+        }
+        self.chat_flush(pane);
+    }
+
+    /// 用户答了表单（Feed）：允许 = 按表单回 accept；拒绝 = decline；撤了（None）= cancel。
+    pub(crate) fn acp_elicited(
+        &mut self,
+        pane: &str,
+        feed: u64,
+        decision: Option<term_proto::msg::FeedDecision>,
+        answers: &[term_proto::msg::FeedAnswer],
+    ) {
+        use term_proto::msg::FeedDecision;
+        let Some(chat) = self.chats.get_mut(pane) else {
+            return;
+        };
+        let Some(e) = chat.elicits.remove(&feed) else {
+            return;
+        };
+        let (answer, word) = match decision {
+            None => (json!({ "action": "cancel" }), "cancelled"),
+            Some(FeedDecision::Deny) => (json!({ "action": "decline" }), "declined"),
+            Some(_) => {
+                let mut content = serde_json::Map::new();
+                for (key, question, field) in &e.fields {
+                    let Some(label) = answers
+                        .iter()
+                        .find(|a| a.question == *question || a.question == *key)
+                        .and_then(|a| a.labels.first())
+                    else {
+                        continue;
+                    };
+                    if let Some(v) = field_value(field, label) {
+                        content.insert(key.clone(), v);
+                    }
+                }
+                (
+                    json!({ "action": "accept", "content": content }),
+                    "answered",
+                )
+            }
+        };
+        chat.conn.respond(&e.id, Ok(answer));
+        chat.touch(e.card, |c| c.status = word.into());
+        self.chat_flush(pane);
+    }
+
     fn acp_feed(&mut self, pane: &str, title: &str) -> u64 {
         let parsed = crate::feed::Parsed {
             event: FEED_EVENT.into(),
@@ -1870,5 +2014,112 @@ mod acp_kind_tests {
             Some("codex")
         );
         assert_eq!(super::acp_kind(&v(&["gemini", "--experimental-acp"])), None);
+    }
+}
+
+/// 表单（受限的 JSON Schema：一层 object，字段是字符串、数、整数、是否、枚举）变成要问的字段；
+/// 有看不懂的（嵌套、数组）：None。最多 20 个字段。
+fn form_fields(schema: &Value) -> Option<Vec<(String, String, Field)>> {
+    let props = schema["properties"].as_object()?;
+    if props.len() > 20 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for (key, p) in props {
+        let question = one_line(p["title"].as_str().unwrap_or(key), 120);
+        let choices: Option<Vec<(String, Value)>> = if let Some(one) = p["oneOf"].as_array() {
+            Some(
+                one.iter()
+                    .map(|o| {
+                        let v = o.get("const").cloned().unwrap_or(Value::Null);
+                        let label = o["title"]
+                            .as_str()
+                            .map(str::to_string)
+                            .unwrap_or_else(|| v.as_str().map_or(v.to_string(), str::to_string));
+                        (one_line(&label, 80), v)
+                    })
+                    .collect(),
+            )
+        } else {
+            p["enum"].as_array().map(|e| {
+                e.iter()
+                    .map(|v| {
+                        (
+                            one_line(&v.as_str().map_or(v.to_string(), str::to_string), 80),
+                            v.clone(),
+                        )
+                    })
+                    .collect()
+            })
+        };
+        let field = match (choices, p["type"].as_str()) {
+            (Some(c), _) if !c.is_empty() && c.len() <= 50 => Field::Choice(c),
+            (Some(_), _) => return None,
+            (None, Some("string")) => Field::Text,
+            (None, Some("integer")) => Field::Int,
+            (None, Some("number")) => Field::Num,
+            (None, Some("boolean")) => Field::Bool,
+            _ => return None,
+        };
+        out.push((key.clone(), question, field));
+    }
+    Some(out)
+}
+
+/// 用户的回答（一个字）变回这个字段的值；对不上的：None（不填这个字段）。
+fn field_value(field: &Field, label: &str) -> Option<Value> {
+    match field {
+        Field::Choice(c) => c
+            .iter()
+            .find(|(l, v)| l == label || v.as_str() == Some(label))
+            .map(|(_, v)| v.clone()),
+        Field::Bool => match label.to_ascii_lowercase().as_str() {
+            "yes" | "true" | "是" => Some(Value::Bool(true)),
+            "no" | "false" | "否" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        Field::Text => Some(Value::String(label.chars().take(10_000).collect())),
+        Field::Int => label.trim().parse::<i64>().ok().map(Value::from),
+        Field::Num => label
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number),
+    }
+}
+
+/// agent 给的一句话：去掉控制字符，压成一行，最多 `max` 个字。
+fn one_line(s: &str, max: usize) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(max)
+        .collect()
+}
+
+#[cfg(test)]
+mod form_tests {
+    use super::{Field, field_value, form_fields};
+    use serde_json::json;
+
+    #[test]
+    fn forms_become_questions_and_answers_become_values() {
+        let f = form_fields(&json!({"type": "object", "properties": {
+            "s": {"type": "string", "oneOf": [{"const": "a", "title": "A"}]},
+            "e": {"type": "string", "enum": ["x", "y"]},
+            "b": {"type": "boolean", "title": "OK?"},
+            "n": {"type": "number"}
+        }}))
+        .unwrap();
+        let keys: Vec<_> = f.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(keys, ["b", "e", "n", "s"]);
+        assert_eq!(f[0].1, "OK?");
+        assert_eq!(field_value(&f[3].2, "A"), Some(json!("a")));
+        assert_eq!(field_value(&f[1].2, "y"), Some(json!("y")));
+        assert_eq!(field_value(&Field::Bool, "no"), Some(json!(false)));
+        assert_eq!(field_value(&Field::Int, "x"), None);
+        assert_eq!(field_value(&f[2].2, "2.5"), Some(json!(2.5)));
+        // 嵌套的看不懂。
+        assert!(form_fields(&json!({"properties": {"o": {"type": "object"}}})).is_none());
     }
 }
