@@ -786,11 +786,12 @@ Chat panes (ACP): start an ACP agent (gemini --acp by default), talk to it, read
 Usage: berth chat <COMMAND>
 
 Commands:
-  new     Open a Chat pane and print its id; without a command, [chat] agent from config.toml is used
-  send    Say something (queued if the turn is still running)
-  read    Print the cards
-  cancel  Cancel this turn
-  help    Print this message or the help of the given subcommand(s)
+  new       Open a Chat pane and print its id; without a command, [chat] agent from config.toml is used
+  continue  Continue this Chat's session in a terminal (the agent must support session/load); prints the new terminal pane and closes the Chat
+  send      Say something (queued if the turn is still running)
+  read      Print the cards
+  cancel    Cancel this turn
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -809,7 +810,22 @@ Arguments:
 Options:
       --cwd <CWD>      
       --title <TITLE>  
+      --from <FROM>    Continue the agent session of this terminal pane (the agent must support session/load), then close it
   -h, --help           Print help
+```
+
+## `berth chat continue`
+
+```text
+Continue this Chat's session in a terminal (the agent must support session/load); prints the new terminal pane and closes the Chat
+
+Usage: berth chat continue <PANE>
+
+Arguments:
+  <PANE>  
+
+Options:
+  -h, --help  Print help
 ```
 
 ## `berth chat send`

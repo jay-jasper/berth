@@ -2341,6 +2341,9 @@ impl App {
             SidebarAction::ChatCancel(pane) => {
                 self.chat_op(term_proto::msg::chat_request::Op::Cancel(pane))
             }
+            SidebarAction::ChatContinue(pane) => {
+                self.chat_op(term_proto::msg::chat_request::Op::Continue(pane))
+            }
             SidebarAction::Review(pane) => self.open_review(win, pane),
             SidebarAction::PickElement(pane) => self.pick_element(w, pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。

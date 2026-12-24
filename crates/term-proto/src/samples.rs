@@ -463,6 +463,30 @@ fn v1() -> Vec<(&'static str, Frame)> {
                         cwd: s("/repo"),
                         argv: vec![s("gemini"), s("--acp")],
                         title: s("chat"),
+                        from_pane: String::new(),
+                    })),
+                })),
+            }),
+        ),
+        (
+            "Request.ChatContinue",
+            Frame::Request(Request {
+                req_id: 13,
+                req: Some(request::Req::Chat(ChatRequest {
+                    op: Some(chat_request::Op::Continue(s("c1"))),
+                })),
+            }),
+        ),
+        (
+            "Request.ChatFrom",
+            Frame::Request(Request {
+                req_id: 14,
+                req: Some(request::Req::Chat(ChatRequest {
+                    op: Some(chat_request::Op::New(ChatNew {
+                        cwd: s("/repo"),
+                        argv: vec![s("claude-code-acp")],
+                        title: String::new(),
+                        from_pane: s("p1"),
                     })),
                 })),
             }),

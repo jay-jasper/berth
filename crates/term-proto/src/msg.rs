@@ -1243,7 +1243,7 @@ pub struct BrowserReply {
 /// ACP 卡片流（P4 M）。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct ChatRequest {
-    #[prost(oneof = "chat_request::Op", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "chat_request::Op", tags = "1, 2, 3, 4, 5")]
     pub op: Option<chat_request::Op>,
 }
 
@@ -1259,6 +1259,9 @@ pub mod chat_request {
         /// 取消这一轮（`session/cancel`）。
         #[prost(string, tag = "4")]
         Cancel(String),
+        /// 在终端里接着这个 Chat 的会话（C4）：回答里的 `pane` 是新的终端 pane。
+        #[prost(string, tag = "5")]
+        Continue(String),
     }
 }
 
@@ -1271,6 +1274,9 @@ pub struct ChatNew {
     pub argv: Vec<String>,
     #[prost(string, tag = "3")]
     pub title: String,
+    /// 接着这个终端 pane 里 agent 的会话（`session/load`），接上了把它关掉（C4）。空 = 新会话。
+    #[prost(string, tag = "4")]
+    pub from_pane: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

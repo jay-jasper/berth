@@ -82,7 +82,12 @@ fn print(c: &ChatCard, json: bool) {
 
 pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
     match cmd {
-        ChatCmd::New { cwd, title, argv } => {
+        ChatCmd::New {
+            cwd,
+            title,
+            from,
+            argv,
+        } => {
             let cwd = match cwd {
                 Some(c) => c,
                 None => std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?,
@@ -94,8 +99,13 @@ pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
                     cwd: cwd.display().to_string(),
                     argv,
                     title: title.unwrap_or_default(),
+                    from_pane: from.unwrap_or_default(),
                 }),
             )?;
+            println!("{}", r.pane);
+        }
+        ChatCmd::Continue { pane } => {
+            let r = ask(paths, Op::Continue(pane))?;
             println!("{}", r.pane);
         }
         ChatCmd::Send { pane, text, wait } => {

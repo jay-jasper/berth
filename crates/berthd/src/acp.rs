@@ -183,6 +183,12 @@ pub(crate) struct Chat {
     conn: Arc<Conn>,
     generation: u64,
     session: String,
+    /// agent 的命令行（认它是哪家，交接时用）。
+    argv: Vec<String>,
+    /// agent 说自己支持 `session/load`（会话能在 Chat 与终端之间交接）。
+    load_session: bool,
+    /// 接着的是这个终端 pane 的会话：接上了把它关掉。
+    from: String,
     cwd: PathBuf,
     cards: Vec<ChatCard>,
     seq: u64,
@@ -583,6 +589,19 @@ impl Daemon {
                     turns: chat.turns,
                 })
             }
+            Some(Op::Continue(p)) => {
+                let pane = match self.chat_pane(&p) {
+                    Ok(p) => p,
+                    Err(e) => return self.reject(req_id, Reason::NotFound, e),
+                };
+                match self.chat_continue(&pane) {
+                    Ok(term) => reply(ChatReply {
+                        pane: term,
+                        ..Default::default()
+                    }),
+                    Err(e) => self.reject(req_id, Reason::Invalid, e),
+                }
+            }
             Some(Op::Cancel(p)) => {
                 let pane = match self.chat_pane(&p) {
                     Ok(p) => p,
@@ -601,6 +620,41 @@ impl Daemon {
         }
     }
 
+    /// 在终端里接着这个 Chat 的会话：起一个终端 pane（同一个目录、同一个标签），
+    /// 等提示符出来打接回会话的那一行（`claude --resume …`），把 Chat 关掉。返回新 pane。
+    fn chat_continue(&mut self, pane: &str) -> Result<String, String> {
+        let chat = &self.chats[pane];
+        if chat.session.is_empty() {
+            return Err(tr!("还没连上 agent").into());
+        }
+        if !chat.load_session {
+            return Err(tr!("这个 agent 不支持接着会话（session/load）").into());
+        }
+        let extra = crate::store::Extra {
+            agent: acp_kind(&chat.argv).unwrap_or_default().to_string(),
+            session: chat.session.clone(),
+            ..Default::default()
+        };
+        let line = extra
+            .resume_line()
+            .ok_or_else(|| tr!("不知道这个 agent 的命令行怎么接着会话"))?;
+        let np = term_proto::msg::NewPane {
+            cwd: chat.cwd.display().to_string(),
+            cols: u32::from(chat.cols.max(20)),
+            rows: u32::from(chat.rows.max(5)),
+            tab: self.state.workspaces.tab_of(pane).unwrap_or_default(),
+            ..Default::default()
+        };
+        let id = self
+            .new_pane(0, 0, np)
+            .ok_or_else(|| tr!("起不来终端 pane"))?;
+        // 新 pane 记着这个会话：它退出了也能恢复。
+        self.extras.insert(id.clone(), extra);
+        self.type_later(&id, Some(line));
+        self.close_pane_now(pane, crate::daemon::DEFAULT_GRACE);
+        Ok(id)
+    }
+
     fn chat_pane(&self, pane: &str) -> Result<String, String> {
         let id = self.find(pane).map_err(|(_, m)| m)?;
         match self.chats.contains_key(&id) {
@@ -617,6 +671,21 @@ impl Daemon {
         };
         let Some((prog, args)) = argv.split_first() else {
             return Err(tr!("没有给 agent 的命令（config.toml 的 [chat] agent）").into());
+        };
+        // 接着一个终端 pane 里的会话：那个 pane 报过会话，而且是同一家 agent。
+        let (from, load) = match n.from_pane.as_str() {
+            "" => (String::new(), None),
+            p => {
+                let id = self.find(p).map_err(|(_, m)| m)?;
+                let extra = self.extras.get(&id).cloned().unwrap_or_default();
+                if !crate::daemon::valid_session(&extra.session) {
+                    return Err(tr!("{p} 里没有能接着的 agent 会话", p = p));
+                }
+                if acp_kind(&argv) != Some(extra.agent.as_str()) {
+                    return Err(tr!("{p} 里的 agent 与这个 Chat 的不是同一家", p = p));
+                }
+                (id, Some(extra.session))
+            }
         };
         let cwd = Path::new(&n.cwd)
             .canonicalize()
@@ -759,6 +828,9 @@ impl Daemon {
                 conn: conn.clone(),
                 generation,
                 session: String::new(),
+                argv: argv.clone(),
+                load_session: false,
+                from: from.clone(),
                 cwd: cwd.clone(),
                 cards: Vec::new(),
                 seq: 0,
@@ -809,18 +881,32 @@ impl Daemon {
             });
             let session = conn
                 .call("initialize", caps, Some(HANDSHAKE))
-                .and_then(|_| {
-                    conn.call(
-                        "session/new",
-                        json!({ "cwd": cwd.display().to_string(), "mcpServers": [] }),
-                        Some(HANDSHAKE),
-                    )
-                })
-                .and_then(|r| {
-                    r["sessionId"]
-                        .as_str()
-                        .map(str::to_string)
-                        .ok_or_else(|| tr!("session/new 没有给 sessionId").into())
+                .and_then(|init| {
+                    let can_load = init["agentCapabilities"]["loadSession"].as_bool() == Some(true);
+                    let dir = cwd.display().to_string();
+                    match load {
+                        // 接着终端里的会话：agent 重放历史（session/update），回答没有新的编号。
+                        Some(s) if can_load => conn
+                            .call(
+                                "session/load",
+                                json!({ "sessionId": s, "cwd": dir, "mcpServers": [] }),
+                                Some(HANDSHAKE),
+                            )
+                            .map(|_| (s, true)),
+                        Some(_) => Err(tr!("这个 agent 不支持接着会话（session/load）").into()),
+                        None => conn
+                            .call(
+                                "session/new",
+                                json!({ "cwd": dir, "mcpServers": [] }),
+                                Some(HANDSHAKE),
+                            )
+                            .and_then(|r| {
+                                r["sessionId"]
+                                    .as_str()
+                                    .map(|s| (s.to_string(), can_load))
+                                    .ok_or_else(|| tr!("session/new 没有给 sessionId").into())
+                            }),
+                    }
                 });
             let f: Cont = Box::new(move |d: &mut Daemon| d.acp_ready(&pane, generation, session));
             let _ = tx.send(ToDaemon::Continue(f));
@@ -960,14 +1046,20 @@ impl Daemon {
         );
     }
 
-    fn acp_ready(&mut self, pane: &str, generation: u64, session: Result<String, String>) {
+    fn acp_ready(&mut self, pane: &str, generation: u64, session: Result<(String, bool), String>) {
         let Some(chat) = self.chat_of(pane, generation) else {
             return;
         };
         match session {
-            Ok(s) => {
+            Ok((s, can_load)) => {
                 chat.session = s;
+                chat.load_session = can_load;
+                // 接着的是终端 pane 的会话：同一个会话不能两边同时在跑，关掉那边。
+                let from = std::mem::take(&mut chat.from);
                 chat.draw_input();
+                if !from.is_empty() {
+                    self.close_pane_now(&from, crate::daemon::DEFAULT_GRACE);
+                }
                 self.acp_signal(pane, "PromptEnd", json!({}));
                 self.chat_next(pane);
             }
@@ -1746,5 +1838,37 @@ mod gate_text_tests {
         assert!(t.chars().count() <= 400);
         // 看不见的方向符号去掉。
         assert!(!gate_text("a\u{202e}b\u{200b}c").contains(['\u{202e}', '\u{200b}']));
+    }
+}
+
+/// ACP agent 的命令行是哪一家的（与终端里的 agent 同名：`claude`、`codex`）；认不出：None。
+/// 看每个参数的文件名（`npx @zed-industries/claude-code-acp` 也认得）。
+fn acp_kind(argv: &[String]) -> Option<&'static str> {
+    argv.iter().find_map(|a| {
+        let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
+        if name.starts_with("claude-code-acp") || name.starts_with("claude-agent-acp") {
+            Some("claude")
+        } else if name.starts_with("codex-acp") {
+            Some("codex")
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg(test)]
+mod acp_kind_tests {
+    #[test]
+    fn agents_are_told_apart_by_their_command() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::acp_kind(&v(&["npx", "@zed-industries/claude-code-acp"])),
+            Some("claude")
+        );
+        assert_eq!(
+            super::acp_kind(&v(&["/usr/local/bin/codex-acp"])),
+            Some("codex")
+        );
+        assert_eq!(super::acp_kind(&v(&["gemini", "--experimental-acp"])), None);
     }
 }

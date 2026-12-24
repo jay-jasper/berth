@@ -395,9 +395,14 @@ pub enum ChatCmd {
         cwd: Option<PathBuf>,
         #[arg(long)]
         title: Option<String>,
+        /// 接着这个终端 pane 里 agent 的会话（agent 要支持 session/load），接上了把它关掉
+        #[arg(long)]
+        from: Option<String>,
         #[arg(last = true)]
         argv: Vec<String>,
     },
+    /// 在终端里接着这个 Chat 的会话（agent 要支持 session/load），打印新的终端 pane；Chat 关掉
+    Continue { pane: String },
     /// 说一句话（这一轮还在进行就排着）
     Send {
         pane: String,

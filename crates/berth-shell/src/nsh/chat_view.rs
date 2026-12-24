@@ -160,7 +160,7 @@ fn card(handle: u32, pane: &str, index: usize, c: &ChatCardView) -> AnyElement {
         ChatKind::Permission => {
             col = col
                 .border(px(1.0))
-                .border_color(tok("status.attention"))
+                .border_color(tok("status.waiting"))
                 .rounded(px(8.0))
                 .child(label(format!("? {}", c.title), "fg.primary"));
             if !c.text.is_empty() {
@@ -270,6 +270,14 @@ pub(super) fn chat_view(handle: u32, chat: Arc<ChatView>) -> AnyElement {
         .px(px(8.0))
         .py(px(6.0))
         .child(field);
+    if chat.ended.is_empty() && !chat.busy {
+        let pane = chat.pane.clone();
+        bottom = bottom.child(super::sidebar_view::text_button(
+            tr!("在终端里继续").to_string(),
+            false,
+            move || sidebar_action(handle, SidebarAction::ChatContinue(pane.clone())),
+        ));
+    }
     if chat.busy {
         let pane = chat.pane.clone();
         bottom = bottom.child(super::sidebar_view::text_button(

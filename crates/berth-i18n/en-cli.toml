@@ -165,3 +165,5 @@
 "新开一个终端标签（不给命令就是 shell），或 --review 开一个改动标签；打印标签 id 与 pane id" = "Open a terminal tab (a shell without a command), or a changes tab with --review; prints the tab id and pane id"
 "标签：一个工作区里的终端、改动、文件标签（在 pane 里运行时只能动它所在的工作区）" = "Tabs: terminal, changes and file tabs of a workspace (inside a pane only its own workspace)"
 "给标签起名字（\"\" 清掉，回到自动的名字）" = "Name a tab (\"\" clears it, back to the automatic name)"
+"在终端里接着这个 Chat 的会话（agent 要支持 session/load），打印新的终端 pane；Chat 关掉" = "Continue this Chat's session in a terminal (the agent must support session/load); prints the new terminal pane and closes the Chat"
+"接着这个终端 pane 里 agent 的会话（agent 要支持 session/load），接上了把它关掉" = "Continue the agent session of this terminal pane (the agent must support session/load), then close it"

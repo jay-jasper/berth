@@ -701,6 +701,8 @@ pub enum SidebarAction {
     },
     /// Chat 卡片视图的「停下」。
     ChatCancel(String),
+    /// Chat 卡片视图的「在终端里继续」。
+    ChatContinue(String),
     /// 「添加仓库…」
     AddRepo,
     /// 仓库标题上的「移除」（主 checkout 根）。

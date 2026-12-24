@@ -786,11 +786,12 @@ Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），�
 Usage: berth chat <COMMAND>
 
 Commands:
-  new     开一个 Chat pane，打印它的编号；命令不写就用 config.toml 的 [chat] agent
-  send    说一句话（这一轮还在进行就排着）
-  read    打印卡片
-  cancel  取消这一轮
-  help    Print this message or the help of the given subcommand(s)
+  new       开一个 Chat pane，打印它的编号；命令不写就用 config.toml 的 [chat] agent
+  continue  在终端里接着这个 Chat 的会话（agent 要支持 session/load），打印新的终端 pane；Chat 关掉
+  send      说一句话（这一轮还在进行就排着）
+  read      打印卡片
+  cancel    取消这一轮
+  help      Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -809,7 +810,22 @@ Arguments:
 Options:
       --cwd <CWD>      
       --title <TITLE>  
+      --from <FROM>    接着这个终端 pane 里 agent 的会话（agent 要支持 session/load），接上了把它关掉
   -h, --help           Print help
+```
+
+## `berth chat continue`
+
+```text
+在终端里接着这个 Chat 的会话（agent 要支持 session/load），打印新的终端 pane；Chat 关掉
+
+Usage: berth chat continue <PANE>
+
+Arguments:
+  <PANE>  
+
+Options:
+  -h, --help  Print help
 ```
 
 ## `berth chat send`
