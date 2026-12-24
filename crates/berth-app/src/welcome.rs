@@ -95,8 +95,15 @@ pub fn choice(current_language: &str, s: &Submit) -> (Option<String>, bool) {
 /// 和窗口同目录的命令行程序 `berth`。
 pub fn berth_cli() -> PathBuf {
     let name = if cfg!(windows) { "berth.exe" } else { "berth" };
+    // 解开符号链接只在 macOS / Linux 上要；Windows 上解出来是 \\?\C:\… 的写法，放进 pane 的命令行不一定认。
     std::env::current_exe()
-        .and_then(|e| e.canonicalize())
+        .and_then(|e| {
+            if cfg!(windows) {
+                Ok(e)
+            } else {
+                e.canonicalize()
+            }
+        })
         .map(|e| e.with_file_name(name))
         .unwrap_or_else(|_| PathBuf::from(name))
 }
