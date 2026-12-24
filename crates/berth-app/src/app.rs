@@ -370,6 +370,9 @@ pub struct App {
     smoke_tick: Cell<bool>,
     /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
     shutting_down: Cell<bool>,
+    /// 远端窗口里刚查过 DNS 的地址（再进 `open_link` 时不再查）与其中解析到本机的。
+    resolved: RefCell<HashSet<String>>,
+    local_names: RefCell<HashSet<String>>,
     /// 上次显示的连接错误（同样的错误不重复刷新状态行）。
     last_error: RefCell<String>,
     /// 这个进程连的远端（S6e：`--remote NAME`）；None = 本机。一个进程只连一个 daemon。
@@ -406,8 +409,40 @@ pub fn remote_arg() -> Option<String> {
     args.get(i + 1).cloned()
 }
 
+/// 地址里要查 DNS 的名字（不是字面的 IP、不是已经认得的本机名字）；小写、去掉末尾的点。
+fn dns_name(uri: &str) -> Option<String> {
+    let (scheme, rest) = uri.split_once("://")?;
+    if scheme.eq_ignore_ascii_case("file") || local_address(uri) {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    if host.starts_with('[') {
+        return None;
+    }
+    let host = host
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let literal = host.parse::<std::net::Ipv4Addr>().is_ok();
+    (!host.is_empty() && !literal).then_some(host)
+}
+
+/// 这个名字解析出来是本机（环回、未指定的地址）：`localtest.me`、`127.0.0.1.nip.io` 一类。解析不了算不是。
+fn resolves_here(host: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    (host, 80).to_socket_addrs().is_ok_and(|mut addrs| {
+        addrs.any(|a| {
+            let ip = a.ip();
+            ip.is_loopback() || ip.is_unspecified()
+        })
+    })
+}
+
 /// 地址指向「这台机器自己」：远端窗口里这样的地址在本机打开是错的（S6e）。
-/// shortcut: 解析到本机的域名（`localtest.me`、`*.nip.io`）认不出（要查 DNS）。
+/// 名字解析到本机的另外查（[`resolves_here`]，要查 DNS，不在界面线程上做）。
 fn local_address(uri: &str) -> bool {
     let Some((scheme, rest)) = uri.split_once("://") else {
         return false;
@@ -1559,8 +1594,34 @@ impl App {
             set_status(tr!("这是远端机器上的文件，本机打不开"));
             return;
         }
+        // 远端窗口里的名字：先在后台查 DNS，解析到本机的当成本机地址（不卡界面；查到最多 2 秒）。
+        if self.remote.is_some()
+            && let Some(host) = dns_name(&uri)
+            && !self.resolved.borrow().contains(&uri)
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(resolves_here(&host));
+            });
+            std::thread::spawn(move || {
+                let here = rx
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap_or(false);
+                post_ui(Box::new(move || {
+                    with_app(|a| {
+                        if here {
+                            a.local_names.borrow_mut().insert(uri.clone());
+                        }
+                        a.resolved.borrow_mut().insert(uri.clone());
+                        a.open_link(w, uri.clone(), clicked, alt);
+                        a.resolved.borrow_mut().remove(&uri);
+                    })
+                }));
+            });
+            return;
+        }
         if let Some(r) = &self.remote
-            && local_address(&uri)
+            && (local_address(&uri) || self.local_names.borrow_mut().remove(&uri))
         {
             let name = sidebar::clean(&r.name);
             set_status(&tr!(
@@ -5025,6 +5086,8 @@ pub fn setup(shell: &NshShellHost) {
         smoke_created: Cell::new(false),
         welcome_asked: Cell::new(false),
         shutting_down: Cell::new(false),
+        resolved: RefCell::new(HashSet::new()),
+        local_names: RefCell::new(HashSet::new()),
         last_error: RefCell::new(String::new()),
         remote: remote_arg().map(|name| RemoteTarget { name }),
         forwards: RefCell::new(crate::forward::Forwards::default()),
@@ -5196,7 +5259,7 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::local_address;
+    use super::{dns_name, local_address, resolves_here};
 
     #[test]
     fn addresses_of_this_machine_are_told_apart() {
@@ -5233,6 +5296,23 @@ mod tests {
         ] {
             assert!(!local_address(no), "{no}");
         }
+    }
+
+    /// 名字要查 DNS 才知道是不是本机（C4）：只挑出名字，字面地址不查。
+    #[test]
+    fn names_are_resolved_to_tell_this_machine_apart() {
+        assert_eq!(dns_name("http://devbox:8080/x").as_deref(), Some("devbox"));
+        assert_eq!(
+            dns_name("https://Foo.nip.io./").as_deref(),
+            Some("foo.nip.io")
+        );
+        assert_eq!(dns_name("http://127.0.0.1/"), None);
+        assert_eq!(dns_name("http://[::1]/"), None);
+        assert_eq!(dns_name("http://localhost/"), None);
+        assert_eq!(dns_name("mailto:a@b"), None);
+        // localhost 在 hosts 文件里（不用联网）：解析出来是本机。
+        assert!(resolves_here("localhost"));
+        assert!(!resolves_here("no-such-host.invalid"));
     }
 
     /// `[keys]`：改过的生效、默认的那个让出来；写错的、撞了的说出来。
