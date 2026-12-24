@@ -518,9 +518,11 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
         "capture-pane" | "capturep" => {
             let o = Opts::parse(args, "tSEb")?;
             let mut c = connect(paths)?;
-            let id = ctx.target(o.value('t'), &c.snapshot().panes.clone())?;
-            // shortcut: 只有当前屏幕（-S / -E 要的历史行不给）；Claude 要读历史时再接 scrollback。
-            let text = c.capture(&id, 0)?;
+            let panes = c.snapshot().panes.clone();
+            let id = ctx.target(o.value('t'), &panes)?;
+            let rows = panes.iter().find(|p| p.id == id).map_or(0, |p| p.rows);
+            let text = c.capture(&id, history_lines(o.value('S'), rows))?;
+            let text = end_at(text, o.value('E'), o.value('S'), rows);
             if o.has('p') {
                 println!("{text}");
             }
@@ -617,8 +619,68 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
     }
 }
 
+/// `capture-pane -S`：负数 = 往历史里多取这么多行，`-` = 历史的开头；不给或非负 = 只要屏幕（0）。
+/// 返回给 daemon 的「最后多少行」（0 = 当前屏幕）。
+fn history_lines(start: Option<&str>, rows: u32) -> u32 {
+    match start {
+        Some("-") => u32::MAX,
+        Some(s) => match s.parse::<i64>() {
+            Ok(n) if n < 0 => rows.saturating_add(u32::try_from(-n).unwrap_or(u32::MAX)),
+            _ => 0,
+        },
+        None => 0,
+    }
+}
+
+/// `-S` 非负（从屏幕第几行开始）与 `-E`（到屏幕第几行，负数在历史里）：按行号裁。行号以屏幕第一行为 0。
+// shortcut: 抓回来的文本去掉了末尾空行，屏幕没满时 -E 指向空行的部分自然没有；够 agent teams 用。
+fn end_at(text: String, end: Option<&str>, start: Option<&str>, rows: u32) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    // 第一行在 tmux 行号里是几：只要屏幕时是 0，带历史时是 -(历史行数)。
+    let history = lines.len() as i64 - i64::from(rows).min(lines.len() as i64);
+    let first = if history_lines(start, rows) == 0 {
+        0
+    } else {
+        -history
+    };
+    let from = match start.and_then(|s| s.parse::<i64>().ok()) {
+        Some(n) => n,
+        None => first,
+    };
+    let to = match end {
+        Some("-") | None => i64::MAX,
+        Some(e) => e.parse::<i64>().unwrap_or(i64::MAX),
+    };
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let n = first + *i as i64;
+            n >= from && n <= to
+        })
+        .map(|(_, l)| *l)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capture_ranges_follow_tmux_line_numbers() {
+        use super::{end_at, history_lines};
+        assert_eq!(history_lines(None, 30), 0);
+        assert_eq!(history_lines(Some("0"), 30), 0);
+        assert_eq!(history_lines(Some("-100"), 30), 130);
+        assert_eq!(history_lines(Some("-"), 30), u32::MAX);
+        // 屏幕 3 行（c d e），历史 2 行（a b）。
+        let t = || "a\nb\nc\nd\ne".to_string();
+        assert_eq!(end_at(t(), None, Some("-2"), 3), "a\nb\nc\nd\ne");
+        assert_eq!(end_at(t(), Some("-1"), Some("-2"), 3), "a\nb");
+        assert_eq!(end_at(t(), Some("0"), Some("-1"), 3), "b\nc");
+        assert_eq!(end_at("c\nd\ne".into(), Some("1"), Some("1"), 3), "d");
+        assert_eq!(end_at("c\nd\ne".into(), None, None, 3), "c\nd\ne");
+    }
+
     use super::*;
 
     fn strings(v: &[&str]) -> Vec<String> {

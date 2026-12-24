@@ -192,7 +192,9 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
 /// 等 daemon 推来下一个状态变化（最多 1 秒，兜底再问一次）。连接断了就当等过了（下一次问会重连、报错）。
 pub fn until_change(c: &mut berth_client::client::Client) {
     let epoch = c.snapshot().epoch;
-    if c.wait(Duration::from_secs(1), |s| s.epoch != epoch).is_err() {
+    if c.wait(Duration::from_secs(1), |s| s.epoch != epoch)
+        .is_err()
+    {
         // 超时是正常的（没有变化）；断了的话别空转。
         std::thread::sleep(Duration::from_millis(50));
     }

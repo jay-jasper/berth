@@ -30,6 +30,12 @@ tmux send-keys -t "$new" -l 'ping-from-leader'
 tmux send-keys -t "$new" Enter
 until_screen "$new" 'ping-from-leader'; echo "PING=$?"
 echo "CAP<<"; tmux capture-pane -p -t "$new"; echo ">>"
+h=$(tmux split-window -d -P -F '#{pane_id}' 'seq 1 200; echo seq-done; cat')
+until_screen "$h" seq-done
+echo "SCREEN_HAS_5=$(tmux capture-pane -p -t "$h" | grep -cx 5)"
+echo "HIST_HAS_5=$(tmux capture-pane -p -S -300 -t "$h" | grep -cx 5)"
+echo "ALL_HAS_1=$(tmux capture-pane -p -S - -t "$h" | grep -cx 1)"
+tmux kill-pane -t "$h"
 echo "COUNT=$(tmux list-panes -F '#{pane_id}' | wc -l | tr -d ' ')"
 tmux respawn-pane -t "$new" 'echo nope'; echo "RESPAWN_BUSY=$?"
 tmux respawn-pane -k -t "$new" 'echo respawned-ok; cat'; echo "RESPAWN=$?"
@@ -127,6 +133,10 @@ fn agent_teams_turn_teammates_into_panes() {
     assert!(text.contains(&format!("tp={new}")), "{text}");
     assert_eq!(get("PING"), "0", "{text}");
     assert_eq!(get("COUNT"), "2", "{text}");
+    // capture-pane -S：负数往历史里取，「-」从历史的开头。
+    assert_eq!(get("SCREEN_HAS_5"), "0", "{text}");
+    assert_eq!(get("HIST_HAS_5"), "1", "{text}");
+    assert_eq!(get("ALL_HAS_1"), "1", "{text}");
     assert_ne!(get("RESPAWN_BUSY"), "0", "{text}");
     assert_eq!(get("RESPAWN"), "0", "{text}");
     assert_eq!(get("AGAIN"), "0", "{text}");
