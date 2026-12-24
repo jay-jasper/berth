@@ -86,6 +86,20 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         let data = paths.data_dir.clone();
         std::thread::spawn(move || crate::attached::purge(&data, std::time::SystemTime::now()));
     }
+    // 没开 linger 的提示：用户开了之后（每 5 分钟查一次）就不再告诉新连上的客户端。
+    if !crate::procs::linger_warning_cached().is_empty() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(300));
+                if crate::procs::linger_warning().is_none() {
+                    let clear = Box::new(|d: &mut Daemon| d.warnings.clear());
+                    let _ = tx.send(crate::daemon::ToDaemon::Continue(clear));
+                    break;
+                }
+            }
+        });
+    }
     // git 工作线程（S3a）与它的定期维护。
     let git = crate::gitwork::spawn(paths.data_dir.clone(), tx.clone());
     {
@@ -162,7 +176,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         waking: Default::default(),
         port_scan: Default::default(),
         prs: Default::default(),
-        warnings: crate::procs::linger_warning().into_iter().collect(),
+        warnings: crate::procs::linger_warning_cached(),
         paths,
         store,
         holder_src,

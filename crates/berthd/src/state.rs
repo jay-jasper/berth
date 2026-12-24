@@ -192,12 +192,32 @@ pub struct State {
     closed_from: BTreeMap<String, String>,
     tab_alias: BTreeMap<String, String>,
     /// 目录 → 它所在仓库的根（往上找 `.git` 每次都要读几层目录；网络盘上慢，记下来）。
-    /// shortcut: 之后才 `git init` 的目录要等 daemon 重启（或记满 1024 条清掉）才认成仓库。
-    repo_roots: BTreeMap<String, Option<String>>,
+    /// 「不是仓库」只信 30 秒：之后才 `git init` 的目录过一会儿就认出来。
+    repo_roots: BTreeMap<String, (Option<String>, std::time::Instant)>,
     /// 工作区改过、还没存盘。
     ws_dirty: bool,
     ring: VecDeque<StatePatch>,
     ring_cap: usize,
+}
+
+/// 「不是仓库」的结论记多久。
+const NOT_A_REPO_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 查 `cwd` 所在仓库的根，记下来；「不是仓库」过了 [`NOT_A_REPO_FOR`] 再查一次。
+fn cached_root(
+    cache: &mut BTreeMap<String, (Option<String>, std::time::Instant)>,
+    cwd: &str,
+    find: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let now = std::time::Instant::now();
+    match cache.get(cwd) {
+        Some((Some(root), _)) => return Some(root.clone()),
+        Some((None, at)) if now.duration_since(*at) < NOT_A_REPO_FOR => return None,
+        _ => {}
+    }
+    let root = find(cwd);
+    cache.insert(cwd.to_string(), (root.clone(), now));
+    root
 }
 
 impl State {
@@ -388,11 +408,7 @@ impl State {
                 if self.repo_roots.len() > 1024 {
                     self.repo_roots.clear();
                 }
-                let root = self
-                    .repo_roots
-                    .entry(rec.cwd.clone())
-                    .or_insert_with(|| repo_root(&rec.cwd))
-                    .clone();
+                let root = cached_root(&mut self.repo_roots, &rec.cwd, repo_root);
                 self.workspaces.key_for(
                     worktree.as_ref().map(|(i, p)| (i.as_str(), p.as_str())),
                     &rec.cwd,
@@ -608,5 +624,32 @@ fn repo_root(cwd: &str) -> Option<String> {
             return Some(dir.display().to_string());
         }
         dir = dir.parent()?;
+    }
+}
+
+#[cfg(test)]
+mod root_cache_tests {
+    use std::collections::BTreeMap;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_directory_that_becomes_a_repo_is_noticed() {
+        let mut cache = BTreeMap::new();
+        assert_eq!(super::cached_root(&mut cache, "/w", |_| None), None);
+        // 刚查过：不再去读目录。
+        assert_eq!(
+            super::cached_root(&mut cache, "/w", |_| panic!("cached")),
+            None
+        );
+        // 过了一会儿（之后 git init 了）：再查一次。
+        cache.get_mut("/w").unwrap().1 = Instant::now() - Duration::from_secs(31);
+        assert_eq!(
+            super::cached_root(&mut cache, "/w", |_| Some("/w".into())),
+            Some("/w".into())
+        );
+        assert_eq!(
+            super::cached_root(&mut cache, "/w", |_| panic!("cached")),
+            Some("/w".into())
+        );
     }
 }

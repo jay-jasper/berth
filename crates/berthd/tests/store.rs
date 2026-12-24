@@ -218,3 +218,17 @@ fn an_old_database_is_migrated_step_by_step() {
     assert_eq!(wt, 7);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 换了进程的 pane：存储里「程序自己退出过」撤掉，重启后照样当作可恢复（C4）。
+#[test]
+fn the_exited_mark_can_be_cleared() {
+    let dir = std::env::temp_dir().join(format!("berth-store-exited-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = berthd::store::Store::open(&dir.join("berthd.sqlite3")).unwrap();
+    s.set_exited("p1", true).unwrap();
+    assert!(s.extras().unwrap()["p1"].exited);
+    s.set_exited("p1", false).unwrap();
+    assert!(!s.extras().unwrap()["p1"].exited);
+    let _ = std::fs::remove_dir_all(&dir);
+}

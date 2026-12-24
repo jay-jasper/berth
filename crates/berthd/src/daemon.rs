@@ -2795,9 +2795,12 @@ impl Daemon {
         if let Some(rt) = self.panes.get_mut(id) {
             rt.io = None;
         }
-        // shortcut: 存储里的「程序自己退出过」不撤，重启后这个 pane 不当作可恢复；要恢复 teammate 时再撤。
+        // 「程序自己退出过」撤掉（内存里与存储里）：重启后它照样当作可恢复。
         if let Some(e) = self.extras.get_mut(id) {
             e.exited = false;
+        }
+        if let Err(e) = self.store.set_exited(id, false) {
+            log::error!("persist: {e}");
         }
         let _ = self.spawn_pane(conn, cmd_id, id.to_string(), np, keep);
     }
@@ -3265,7 +3268,7 @@ impl Daemon {
                 // 让它休眠的也不算：daemon 重启之后还能恢复。
                 let sleeping = self.panes.get(id).is_some_and(|rt| rt.sleeping);
                 if !sleeping {
-                    if let Err(e) = self.store.set_exited(id) {
+                    if let Err(e) = self.store.set_exited(id, true) {
                         log::error!("persist: {e}");
                     }
                     self.extras.entry(id.to_string()).or_default().exited = true;

@@ -209,12 +209,12 @@ impl Store {
         Ok(())
     }
 
-    /// pane 里的程序退出了：它不是「进程不在了、可以恢复」的那种。
-    pub fn set_exited(&self, id: &str) -> Result<(), StoreError> {
+    /// pane 里的程序退出了：它不是「进程不在了、可以恢复」的那种。换了进程时撤掉（`false`）。
+    pub fn set_exited(&self, id: &str, exited: bool) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO pane_extra (id, exited) VALUES (?1, 1)
-             ON CONFLICT(id) DO UPDATE SET exited = 1",
-            params![id],
+            "INSERT INTO pane_extra (id, exited) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET exited = excluded.exited",
+            params![id, i64::from(exited)],
         )?;
         Ok(())
     }

@@ -38,7 +38,6 @@ pub fn parent_pid(pid: u32) -> Option<u32> {
 /// Linux 上 systemd 没给这个用户开 linger：用户全部退出登录后，daemon 与 pane 会被清掉（S6e 规格 5.1）。
 /// 远端机器上尤其要紧；查不到（没有 loginctl）就不说。
 /// 最多等 2 秒（logind、D-Bus 卡住时不拖住 daemon 启动）。
-/// shortcut: 只在 daemon 起来时查一次，用户开了 linger 后要等 daemon 重启提示才消失。
 #[cfg(target_os = "linux")]
 pub fn linger_warning() -> Option<String> {
     let uid = rustix::process::getuid().as_raw().to_string();
@@ -64,6 +63,14 @@ pub fn linger_warning() -> Option<String> {
 #[cfg(not(target_os = "linux"))]
 pub fn linger_warning() -> Option<String> {
     None
+}
+
+/// daemon 起来时查的那一次（之后由后台每 5 分钟再查）。
+pub fn linger_warning_cached() -> Vec<String> {
+    static FIRST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    FIRST
+        .get_or_init(|| linger_warning().into_iter().collect())
+        .clone()
 }
 
 /// 全部进程的父进程，一次读出来（S6d：扫端口时要问很多个）。只有 Windows 这样做划算：别的平台为 None，逐个问。
