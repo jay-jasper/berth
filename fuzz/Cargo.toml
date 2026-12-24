@@ -2,6 +2,7 @@
 #   cargo +nightly fuzz run parser   -- -max_total_time=600
 #   cargo +nightly fuzz run terminal -- -max_total_time=600
 #   cargo +nightly fuzz run fastpath -- -max_total_time=600
+#   协议与输入（C5）：proto_frame、holder_frame、config、hook、links
 [package]
 name = "berth-fuzz"
 version = "0.0.0"
@@ -14,6 +15,11 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 term-core = { path = "../crates/term-core" }
+term-proto = { path = "../crates/term-proto" }
+berth-pty = { path = "../crates/berth-pty" }
+berth-client = { path = "../crates/berth-client" }
+berthd = { path = "../crates/berthd" }
+berth-ui-model = { path = "../crates/berth-ui-model" }
 
 [[bin]]
 name = "parser"
@@ -32,6 +38,41 @@ bench = false
 [[bin]]
 name = "fastpath"
 path = "fuzz_targets/fastpath.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proto_frame"
+path = "fuzz_targets/proto_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "holder_frame"
+path = "fuzz_targets/holder_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook"
+path = "fuzz_targets/hook.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "links"
+path = "fuzz_targets/links.rs"
 test = false
 doc = false
 bench = false

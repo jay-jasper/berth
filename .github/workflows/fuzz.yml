@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [parser, terminal, fastpath]
+        target: [parser, terminal, fastpath, proto_frame, holder_frame, config, hook, links]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
