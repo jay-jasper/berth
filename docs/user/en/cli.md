@@ -21,6 +21,7 @@ Commands:
   feed          Feed: list and answer agents' permission, plan and question requests
   agent         Agent status
   browser       External browser (Chromium-based, dedicated profile): one tab per pane for agents to open, read, click and fill web pages
+  prompt        Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
   chat          Chat panes (ACP): start an ACP agent (gemini --acp by default), talk to it, read its cards
   task          Orchestration: hand tasks to agents in other panes and collect results (the coordinating pane is woken when they finish)
   layout        Layout templates: save a window's splits and what runs in each, then open them in another directory
@@ -775,6 +776,67 @@ Options:
       --pane <PANE>  Whose tab (default: the pane it runs in)
       --snapshot     Append a fresh snapshot afterwards
       --json         
+  -h, --help         Print help
+```
+
+## `berth prompt`
+
+```text
+Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
+
+Usage: berth prompt <COMMAND>
+
+Commands:
+  ls    List prompts (with --pane, include that pane's repository)
+  show  Print a prompt; --set name=value fills a parameter
+  send  Fill in the parameters and hand the prompt to the pane's agent (not sent while any are missing)
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth prompt ls`
+
+```text
+List prompts (with --pane, include that pane's repository)
+
+Usage: berth prompt ls [OPTIONS]
+
+Options:
+      --pane <PANE>  
+  -h, --help         Print help
+```
+
+## `berth prompt show`
+
+```text
+Print a prompt; --set name=value fills a parameter
+
+Usage: berth prompt show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --pane <PANE>  
+      --set <SET>    
+  -h, --help         Print help
+```
+
+## `berth prompt send`
+
+```text
+Fill in the parameters and hand the prompt to the pane's agent (not sent while any are missing)
+
+Usage: berth prompt send [OPTIONS] --pane <PANE> <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --pane <PANE>  
+      --set <SET>    
   -h, --help         Print help
 ```
 

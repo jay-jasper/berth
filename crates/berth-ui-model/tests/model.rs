@@ -920,3 +920,22 @@ fn tab_of_pane_finds_it() {
     assert_eq!((w.id.as_str(), t.id.as_str()), ("dir:1", "t2"));
     assert!(m.tab_of_pane("p9").is_none());
 }
+
+/// Compose 的 `@选中` / `@输出`（ADE F1）：没有选区、没有命令标记时直接交回原因，不挂着。
+#[test]
+fn compose_contexts_without_a_source_say_why() {
+    let mut m = connected(&["a"]);
+    open(&mut m, 1);
+    for selection in [true, false] {
+        let fx = m.handle(Event::ComposeContext {
+            window: 1,
+            selection,
+            token: "[t]".into(),
+        });
+        let got = fx.iter().find_map(|f| match f {
+            Effect::ComposeContext { token, result, .. } if token == "[t]" => Some(result.clone()),
+            _ => None,
+        });
+        assert!(matches!(got, Some(Err(_))), "{selection}: {fx:?}");
+    }
+}

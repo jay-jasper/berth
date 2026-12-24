@@ -983,6 +983,26 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
     // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
     vec![
         (
+            "Request.Prompts",
+            Frame::Request(Request {
+                req_id: 30,
+                req: Some(request::Req::Prompts(PromptsRequest { pane: s("p1") })),
+            }),
+        ),
+        (
+            "Response.Prompts",
+            Frame::Response(Response {
+                req_id: 30,
+                resp: Some(response::Resp::Prompts(PromptsReply {
+                    items: vec![PromptItem {
+                        name: s("review"),
+                        description: s("Review a change"),
+                        body: s("Review {{what}}."),
+                    }],
+                })),
+            }),
+        ),
+        (
             "Command.StopDaemon",
             command(command_envelope::Command::StopDaemon(StopDaemon {})),
         ),

@@ -21,6 +21,7 @@ Commands:
   feed          Feed：列出与回答 agent 的权限、计划、提问请求
   agent         agent 的状态
   browser       外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
+  prompt        提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
   chat          Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
   task          编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
   layout        布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
@@ -775,6 +776,67 @@ Options:
       --pane <PANE>  哪个 pane 的标签页（缺省是运行它的 pane）
       --snapshot     做完附一份新的快照
       --json         
+  -h, --help         Print help
+```
+
+## `berth prompt`
+
+```text
+提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
+
+Usage: berth prompt <COMMAND>
+
+Commands:
+  ls    列出（带 --pane 时加上那个 pane 所在仓库的）
+  show  打印一个提示词的正文；--set 名字=值 填参数
+  send  填好参数，交给 pane 里的 agent（参数没填完不送）
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth prompt ls`
+
+```text
+列出（带 --pane 时加上那个 pane 所在仓库的）
+
+Usage: berth prompt ls [OPTIONS]
+
+Options:
+      --pane <PANE>  
+  -h, --help         Print help
+```
+
+## `berth prompt show`
+
+```text
+打印一个提示词的正文；--set 名字=值 填参数
+
+Usage: berth prompt show [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --pane <PANE>  
+      --set <SET>    
+  -h, --help         Print help
+```
+
+## `berth prompt send`
+
+```text
+填好参数，交给 pane 里的 agent（参数没填完不送）
+
+Usage: berth prompt send [OPTIONS] --pane <PANE> <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --pane <PANE>  
+      --set <SET>    
   -h, --help         Print help
 ```
 

@@ -901,7 +901,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
     )]
     pub req: Option<request::Req>,
 }
@@ -953,6 +953,9 @@ pub mod request {
         /// ACP 卡片流：开一个 Chat pane、发话、读卡片、取消（P4 M）。
         #[prost(message, tag = "24")]
         Chat(super::ChatRequest),
+        /// 提示词库：全局与这个 pane 所在仓库的（ADE F1）。
+        #[prost(message, tag = "25")]
+        Prompts(super::PromptsRequest),
     }
 }
 
@@ -962,7 +965,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1002,7 +1005,32 @@ pub mod response {
         Browser(super::BrowserReply),
         #[prost(message, tag = "25")]
         Chat(super::ChatReply),
+        #[prost(message, tag = "26")]
+        Prompts(super::PromptsReply),
     }
+}
+
+/// 列出提示词：`pane` 定仓库（空 = 只要全局的）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PromptsRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PromptsReply {
+    #[prost(message, repeated, tag = "1")]
+    pub items: Vec<PromptItem>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PromptItem {
+    #[prost(string, tag = "1")]
+    pub name: String,
+    #[prost(string, tag = "2")]
+    pub description: String,
+    #[prost(string, tag = "3")]
+    pub body: String,
 }
 
 /// 交给 agent 一段文字（当作粘贴）。前台是 shell、没检测到 agent、没开括号粘贴、agent 正等用户回答时拒绝。

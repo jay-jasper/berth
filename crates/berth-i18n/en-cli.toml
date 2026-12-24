@@ -167,3 +167,7 @@
 "给标签起名字（\"\" 清掉，回到自动的名字）" = "Name a tab (\"\" clears it, back to the automatic name)"
 "在终端里接着这个 Chat 的会话（agent 要支持 session/load），打印新的终端 pane；Chat 关掉" = "Continue this Chat's session in a terminal (the agent must support session/load); prints the new terminal pane and closes the Chat"
 "接着这个终端 pane 里 agent 的会话（agent 要支持 session/load），接上了把它关掉" = "Continue the agent session of this terminal pane (the agent must support session/load), then close it"
+"列出（带 --pane 时加上那个 pane 所在仓库的）" = "List prompts (with --pane, include that pane's repository)"
+"填好参数，交给 pane 里的 agent（参数没填完不送）" = "Fill in the parameters and hand the prompt to the pane's agent (not sent while any are missing)"
+"打印一个提示词的正文；--set 名字=值 填参数" = "Print a prompt; --set name=value fills a parameter"
+"提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md" = "Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/"

@@ -438,9 +438,13 @@ pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View, lo
     }
     let (status, bad) = v.status;
     let hint = match mac {
-        true => tr!("Cmd+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的"),
+        true => tr!(
+            "Cmd+回车 发送，回车换行；行首 / 插入存好的提示词；@ 引用文件、改动、选中的字、上一条命令的输出；可以贴图、拖文件；空着时按 ↑ 找回发过的"
+        ),
         false => {
-            tr!("Ctrl+回车 发送，回车换行；@ 引用文件；可以贴图、拖文件；空着时按 ↑ 找回发过的")
+            tr!(
+                "Ctrl+回车 发送，回车换行；行首 / 插入存好的提示词；@ 引用文件、改动、选中的字、上一条命令的输出；可以贴图、拖文件；空着时按 ↑ 找回发过的"
+            )
         }
     };
     Form {

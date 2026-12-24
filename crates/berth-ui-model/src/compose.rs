@@ -61,6 +61,75 @@ pub enum Input {
         pane: String,
         paths: Vec<String>,
     },
+    /// 提示词名单到了（ADE F1）。
+    Prompts {
+        pane: String,
+        items: Vec<PromptPick>,
+    },
+}
+
+/// 提示词库里的一条。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptPick {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+}
+
+/// `@` 能带上的上下文（ADE F1）：插占位，外面取到了再换进去。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Context {
+    /// 上一轮的改动。
+    Diff,
+    /// 终端里选中的字。
+    Selection,
+    /// 上一个命令的输出。
+    Output,
+}
+
+impl Context {
+    const ALL: [Context; 3] = [Context::Diff, Context::Selection, Context::Output];
+
+    /// (候选里显示的, 名字, 英文别名)。
+    fn words(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Context::Diff => (tr!("@改动 上一轮的改动"), tr!("改动"), "diff"),
+            Context::Selection => (tr!("@选中 终端里选中的字"), tr!("选中"), "selection"),
+            Context::Output => (tr!("@输出 上一个命令的输出"), tr!("输出"), "output"),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Context::Diff => tr!("上一轮的改动"),
+            Context::Selection => tr!("终端里选中的字"),
+            Context::Output => tr!("上一个命令的输出"),
+        }
+    }
+
+    fn matches(self, query: &str) -> bool {
+        let (_, name, alias) = self.words();
+        let q = query.to_lowercase();
+        name.to_lowercase().starts_with(&q) || alias.starts_with(&q)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Pick {
+    File(String),
+    Context(Context),
+    Prompt(PromptPick),
+}
+
+impl Pick {
+    fn label(&self) -> String {
+        match self {
+            Pick::File(p) => format!("@{p}"),
+            Pick::Context(c) => c.words().0.to_string(),
+            Pick::Prompt(p) if p.description.is_empty() => format!("/{}", p.name),
+            Pick::Prompt(p) => format!("/{}  {}", p.name, p.description),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +140,14 @@ pub enum Output {
     },
     /// 取这个 pane 的文件名单。
     Files(String),
+    /// 取提示词名单（全局与这个 pane 所在仓库的）。
+    Prompts(String),
+    /// 取这个上下文，取到了用 `Input::Attached { token, .. }` 交回。
+    Context {
+        pane: String,
+        kind: Context,
+        token: String,
+    },
     /// 弹层的内容变了。
     Redraw,
     /// 关掉了：键盘还给终端。
@@ -159,10 +236,33 @@ pub struct Compose {
     start: (String, usize),
     /// 名单是哪个 pane 的；None = 还没要过。
     files: Option<(String, Vec<String>)>,
-    picks: Vec<String>,
+    prompts: Option<(String, Vec<PromptPick>)>,
+    picks: Vec<Pick>,
+    /// 插过几个上下文的占位（占位不重复）。
+    contexts: u64,
     current: usize,
     /// 用户按 Esc 收起了候选：这个 `@` 从第几个字节开始。
     dismissed: Option<usize>,
+}
+
+/// 还没填的 `{{名字}}`（提示词插进来留下的）。
+fn unfilled(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{{") {
+        let inner = &rest[at + 2..];
+        let Some(end) = inner.find("}}") else { break };
+        let name = inner[..end].trim();
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        {
+            out.push(name.to_string());
+        }
+        rest = &inner[end + 2..];
+    }
+    out
 }
 
 fn utf16_to_byte(text: &str, at: usize) -> usize {
@@ -189,6 +289,15 @@ fn mention(text: &str, caret: usize) -> Option<(usize, &str)> {
         && !query.contains(|c: char| c.is_whitespace() || c == '"')
         && query.chars().count() <= MAX_QUERY;
     ok.then_some((at, query))
+}
+
+/// 光标前面正在打的 `/…`：只在一行的开头（不是路径、分数）。(从哪个字节开始, 后面的字)。
+fn slash(text: &str, caret: usize) -> Option<(usize, &str)> {
+    let head = text.get(..caret)?;
+    let line = head.rfind('\n').map_or(0, |i| i + 1);
+    let rest = head[line..].strip_prefix('/')?;
+    let ok = !rest.contains(char::is_whitespace) && rest.chars().count() <= MAX_QUERY;
+    ok.then_some((line, rest))
 }
 
 /// 越小越靠前；None = 不匹配。`query` 已经是小写。
@@ -266,6 +375,7 @@ impl Compose {
             Input::Open(pane) => {
                 self.pane = Some(pane);
                 self.files = None;
+                self.prompts = None;
                 self.dismissed = None;
                 self.remount();
                 self.complete(&mut out);
@@ -327,7 +437,13 @@ impl Compose {
                     self.close(&mut out);
                 } else {
                     let d = self.draft();
-                    let at = d.and_then(|d| Some(mention(&d.text, d.caret)?.0));
+                    let at = d.and_then(|d| {
+                        Some(
+                            slash(&d.text, d.caret)
+                                .or_else(|| mention(&d.text, d.caret))?
+                                .0,
+                        )
+                    });
                     self.dismissed = at;
                     self.picks.clear();
                     out.push(Output::Redraw);
@@ -341,6 +457,12 @@ impl Compose {
                     return out;
                 };
                 if d.text.trim().is_empty() {
+                    return out;
+                }
+                let left = unfilled(&d.text);
+                if !left.is_empty() {
+                    d.status = (tr!("还有没填的：{names}", names = left.join(", ")), true);
+                    out.push(Output::Redraw);
                     return out;
                 }
                 let text = match d.expanded() {
@@ -409,6 +531,13 @@ impl Compose {
                     out.push(Output::Redraw);
                 }
             }
+            Input::Prompts { pane, items } => {
+                if self.prompts.as_ref().is_some_and(|p| p.0 == pane) {
+                    self.prompts = Some((pane, items));
+                    self.complete(&mut out);
+                    out.push(Output::Redraw);
+                }
+            }
         }
         out
     }
@@ -443,16 +572,37 @@ impl Compose {
     }
 
     fn pick(&mut self, n: usize, out: &mut Vec<Output>) {
-        let Some(path) = self.picks.get(n).cloned() else {
+        let Some(pick) = self.picks.get(n).cloned() else {
             return;
         };
+        let Some(pane) = self.pane.clone() else {
+            return;
+        };
+        self.contexts += 1;
+        let token = format!("[{}#{}]", tr!("上下文"), self.contexts);
         let Some(d) = self.draft() else { return };
-        let Some((at, _)) = mention(&d.text, d.caret) else {
-            return;
+        let start = match &pick {
+            Pick::Prompt(_) => slash(&d.text, d.caret).map(|s| s.0),
+            _ => mention(&d.text, d.caret).map(|m| m.0),
         };
-        let insert = match path.contains(char::is_whitespace) {
-            true => format!("@\"{path}\" "),
-            false => format!("@{path} "),
+        let Some(at) = start else { return };
+        let insert = match &pick {
+            Pick::File(path) if path.contains(char::is_whitespace) => format!("@\"{path}\" "),
+            Pick::File(path) => format!("@{path} "),
+            Pick::Prompt(p) => p.body.clone(),
+            Pick::Context(kind) => {
+                d.attached.push(Attachment {
+                    token: token.clone(),
+                    label: tr!("{what}（正在取）", what = kind.label()),
+                    upload: Upload::Running,
+                });
+                out.push(Output::Context {
+                    pane,
+                    kind: *kind,
+                    token: token.clone(),
+                });
+                format!("{token} ")
+            }
         };
         let text = format!("{}{insert}{}", &d.text[..at], &d.text[d.caret..]);
         self.reset(text, at + insert.len());
@@ -469,6 +619,29 @@ impl Compose {
         let Some(d) = self.drafts.get(&pane) else {
             return;
         };
+        // 行首的 `/…`：提示词。
+        if let Some((at, query)) = slash(&d.text, d.caret) {
+            if self.dismissed == Some(at) {
+                return;
+            }
+            match &self.prompts {
+                Some((_, items)) => {
+                    let q = query.to_lowercase();
+                    self.picks = items
+                        .iter()
+                        .filter(|p| p.name.to_lowercase().contains(&q))
+                        .take(MAX_PICKS)
+                        .cloned()
+                        .map(Pick::Prompt)
+                        .collect();
+                }
+                None => {
+                    self.prompts = Some((pane.clone(), Vec::new()));
+                    out.push(Output::Prompts(pane));
+                }
+            }
+            return;
+        }
         let Some((at, query)) = mention(&d.text, d.caret) else {
             self.dismissed = None;
             return;
@@ -476,13 +649,21 @@ impl Compose {
         if self.dismissed == Some(at) {
             return;
         }
+        // 先列对得上的上下文，再列文件。
+        let mut picks: Vec<Pick> = Context::ALL
+            .into_iter()
+            .filter(|c| c.matches(query))
+            .map(Pick::Context)
+            .collect();
         match &self.files {
-            Some((_, paths)) => self.picks = matches(paths, query),
+            Some((_, paths)) => picks.extend(matches(paths, query).into_iter().map(Pick::File)),
             None => {
                 self.files = Some((pane.clone(), Vec::new()));
                 out.push(Output::Files(pane));
             }
         }
+        picks.truncate(MAX_PICKS);
+        self.picks = picks;
     }
 
     fn sent(&mut self, pane: &str, result: Result<(), String>, out: &mut Vec<Output>) {
@@ -525,7 +706,7 @@ impl Compose {
             rev: self.rev,
             text,
             caret,
-            picks: self.picks.clone(),
+            picks: self.picks.iter().map(Pick::label).collect(),
             current: self.current,
             arrows: !self.picks.is_empty() || (idle && has_history),
             attached: d
@@ -572,6 +753,83 @@ mod tests {
 
     fn start(c: &Compose) -> String {
         c.view().unwrap().text
+    }
+
+    fn prompt(name: &str, body: &str) -> PromptPick {
+        PromptPick {
+            name: name.into(),
+            description: String::new(),
+            body: body.into(),
+        }
+    }
+
+    /// `/` 在行首：列提示词（先要一次名单），选中换成正文；还有没填的 `{{…}}` 不发。
+    #[test]
+    fn a_slash_inserts_a_saved_prompt() {
+        let mut c = open("a");
+        let out = typed(&mut c, "/re");
+        assert!(out.contains(&Output::Prompts("a".into())), "{out:?}");
+        c.handle(Input::Prompts {
+            pane: "a".into(),
+            items: vec![prompt("review", "Review {{what}}."), prompt("hello", "Hi")],
+        });
+        assert_eq!(c.view().unwrap().picks, ["/review"]);
+        c.handle(Input::Accept);
+        assert_eq!(start(&c), "Review {{what}}.");
+        let out = c.handle(Input::Send);
+        assert!(
+            !out.iter().any(|o| matches!(o, Output::Send { .. })),
+            "{out:?}"
+        );
+        assert!(c.view().unwrap().status.0.contains("what"));
+        // 句子中间的 `/` 不是命令（路径、分数）。
+        typed(&mut c, "see a/re");
+        assert!(c.view().unwrap().picks.is_empty());
+    }
+
+    /// `@` 先列上下文（上一轮的改动、选中的字、上一个命令的输出），选中插占位、交给外面去取，取到了发送时换进去。
+    #[test]
+    fn an_at_context_is_fetched_and_expanded() {
+        let mut c = open("a");
+        typed(&mut c, "look @di");
+        c.handle(Input::Files {
+            pane: "a".into(),
+            paths: vec!["src/dig.rs".into()],
+        });
+        let picks = c.view().unwrap().picks;
+        assert_eq!(picks[0], tr!("@改动 上一轮的改动"));
+        assert_eq!(picks[1], "@src/dig.rs");
+        let out = c.handle(Input::Accept);
+        let token = out
+            .iter()
+            .find_map(|o| match o {
+                Output::Context {
+                    pane,
+                    kind: Context::Diff,
+                    token,
+                } if pane == "a" => Some(token.clone()),
+                _ => None,
+            })
+            .expect("asks for the diff");
+        assert!(start(&c).starts_with("look ") && start(&c).contains(&token));
+        // 还没取到：不发。
+        assert!(
+            !c.handle(Input::Send)
+                .iter()
+                .any(|o| matches!(o, Output::Send { .. }))
+        );
+        c.handle(Input::Attached {
+            token: token.clone(),
+            result: Ok(("```diff\n+x\n```".into(), tr!("上一轮的改动").into())),
+        });
+        let out = c.handle(Input::Send);
+        assert!(
+            out.contains(&Output::Send {
+                pane: "a".into(),
+                text: "look ```diff\n+x\n``` ".into(),
+            }),
+            "{out:?}"
+        );
     }
 
     #[test]
@@ -736,10 +994,10 @@ mod tests {
         assert_eq!(
             picks,
             [
-                "a/b/mod.rs",
-                "src/model.rs",
-                "docs/my model.md",
-                "src/main_old.rs"
+                "@a/b/mod.rs",
+                "@src/model.rs",
+                "@docs/my model.md",
+                "@src/main_old.rs"
             ]
         );
         assert!(c.view().unwrap().arrows);

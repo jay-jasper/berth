@@ -325,6 +325,46 @@ pub fn spawn_request(
     std::thread::spawn(move || deliver(request_once(&at, req)));
 }
 
+/// 提示词库（全局与这个 pane 所在仓库的）；取不到时是空的。
+pub fn list_prompts(at: &DaemonAt, pane: String) -> Vec<berth_ui_model::compose::PromptPick> {
+    let req = request::Req::Prompts(term_proto::msg::PromptsRequest { pane });
+    let reply = at
+        .client(ClientKind::App)
+        .ok()
+        .and_then(|mut c| c.request(req, PROMPT_TIMEOUT).ok());
+    match reply {
+        Some(response::Resp::Prompts(r)) => r
+            .items
+            .into_iter()
+            .map(|p| berth_ui_model::compose::PromptPick {
+                name: p.name,
+                description: p.description,
+                body: p.body,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 这个 pane 上一轮的改动（统一 diff）；没有改动、取不到：Err 是给用户看的原因。
+pub fn last_turn_diff(at: &DaemonAt, pane: String) -> Result<String, String> {
+    use term_proto::msg::{DiffRequest, diff_request};
+    let mut c = at.client(ClientKind::App).map_err(|e| error_text(&e))?;
+    let req = request::Req::Diff(DiffRequest {
+        pane,
+        base: Some(diff_request::Base::LatestTurn(true)),
+        ..Default::default()
+    });
+    match c.request(req, std::time::Duration::from_secs(30)) {
+        Ok(response::Resp::Diff(d)) if d.patch.trim().is_empty() => {
+            Err(tr!("上一轮没有改动").into())
+        }
+        Ok(response::Resp::Diff(d)) => Ok(d.patch),
+        Ok(_) => Err(tr!("意外的响应").into()),
+        Err(e) => Err(error_text(&e)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

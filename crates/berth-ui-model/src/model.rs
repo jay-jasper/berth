@@ -74,6 +74,8 @@ const UNDO_KEYS: &str = if cfg!(target_os = "macos") {
 enum Label {
     /// 复制一条命令的输出：提示里怎么叫它。
     Output(String),
+    /// Compose 的 `@选中` / `@输出`：取到了交回这个占位（ADE F1）。
+    Compose(String),
     /// 交给 agent。
     HandOff(Box<HandOff>),
 }
@@ -121,12 +123,17 @@ pub enum CommandKey {
     Sticky,
     /// 打开查找时问能只在哪条命令里找（不是用户按的键）。
     FindScope,
+    /// Compose 的 `@输出`：要上一条命令的输出（不是用户按的键）。
+    ComposeOutput,
 }
 
 impl CommandKey {
     /// 用户按的键：没答之前别的键不算。
     fn pressed(self) -> bool {
-        !matches!(self, CommandKey::Sticky | CommandKey::FindScope)
+        !matches!(
+            self,
+            CommandKey::Sticky | CommandKey::FindScope | CommandKey::ComposeOutput
+        )
     }
 }
 
@@ -429,6 +436,12 @@ pub enum Event {
         window: WindowId,
         key: CommandKey,
     },
+    /// Compose 要终端里选中的字（`selection`）或上一条命令的输出，取到了用 `Effect::ComposeContext` 交回 `token`（ADE F1）。
+    ComposeContext {
+        window: WindowId,
+        selection: bool,
+        token: String,
+    },
     /// 要找的命令找到了（或者没有）。
     CommandFound(CommandInfo),
     /// 竖直滚轮走了一格。`lines`：这一格算几行（触控板 1，鼠标滚轮 3）；`local`：用户要它归窗口（按着 Shift）。
@@ -534,6 +547,12 @@ pub enum Effect {
         target: String,
         text: String,
         note: String,
+    },
+    /// Compose 要的上下文取到了（或者为什么没有）。
+    ComposeContext {
+        window: WindowId,
+        token: String,
+        result: Result<String, String>,
     },
     /// 选区的文本写进系统剪贴板；`primary`：写进 Linux 的主选区。`truncated`：太长，只有开头。
     SetClipboard {
@@ -686,6 +705,8 @@ pub struct AppModel {
     /// 一条文本最多 8 MiB，按住 Cmd+C 一串发出去会把连接的队列撑满。
     /// 复制的是一条命令的输出时，最后是那条命令的叫法。
     texts: VecDeque<(TextFetch, WindowId, bool, Option<Label>)>,
+    /// 等着上一条命令的 Compose 占位（按问的顺序）。
+    compose_tokens: VecDeque<(WindowId, String)>,
     /// 选完就写主选区（Linux 的惯例）。
     primary: bool,
     /// 选完就复制到剪贴板（用户的设置）。
@@ -829,6 +850,7 @@ impl AppModel {
             finding: VecDeque::new(),
             recent: Vec::new(),
             texts: VecDeque::new(),
+            compose_tokens: VecDeque::new(),
             primary: false,
             copy_on_select: false,
             word_chars: crate::selection::WORD_CHARS.into(),
@@ -1388,6 +1410,17 @@ impl AppModel {
         if let Some((next, ..)) = self.texts.front() {
             fx.push(Effect::Send(Frame::TextFetch(next.clone())));
         }
+        if let Some(Label::Compose(token)) = label {
+            let result = match asked.pane == t.pane && !t.text.is_empty() {
+                true => Ok(t.text),
+                false => Err(tr!("那段字已经不在了").into()),
+            };
+            return fx.push(Effect::ComposeContext {
+                window,
+                token,
+                result,
+            });
+        }
         if let Some(Label::HandOff(h)) = label {
             // 人已经去看别的 pane 了：不把窗口拽走。
             if self.selected(window) != Some(asked.pane.as_str()) || asked.pane != t.pane {
@@ -1429,6 +1462,55 @@ impl AppModel {
                 primary,
                 truncated: t.truncated,
             });
+        }
+    }
+
+    /// Compose 的 `@选中` / `@输出`：问 daemon 要那段字；没有来源时马上交回原因。
+    fn compose_context(
+        &mut self,
+        w: WindowId,
+        selection: bool,
+        token: String,
+        fx: &mut Vec<Effect>,
+    ) {
+        let fail = |token: String, why: &str, fx: &mut Vec<Effect>| {
+            fx.push(Effect::ComposeContext {
+                window: w,
+                token,
+                result: Err(why.to_string()),
+            })
+        };
+        if selection {
+            let found = self
+                .windows
+                .get(&w)
+                .and_then(|win| Some((win.selected.clone()?, win.selection.as_ref()?)))
+                .and_then(|(pane, s)| Some((pane, s.epoch, s.span()?)));
+            let Some((pane, epoch, span)) = found else {
+                return fail(token, tr!("终端里没有选中的字"), fx);
+            };
+            let fetch = TextFetch {
+                pane,
+                epoch,
+                start_row: span.start.0,
+                start_col: u32::from(span.start.1),
+                end_row: span.end.0,
+                end_col: u32::from(span.end.1),
+                block: span.block,
+            };
+            return self.ask_text(fetch, w, false, Some(Label::Compose(token)), fx);
+        }
+        let before = self.finding.len();
+        self.compose_tokens.push_back((w, token.clone()));
+        self.find_command(w, CommandKey::ComposeOutput, fx);
+        // 没问出去（没连上、没有历史）：别挂着。
+        if self.finding.len() == before {
+            self.compose_tokens.retain(|(_, t)| *t != token);
+            fail(
+                token,
+                tr!("找不到上一条命令的输出（要 shell 集成的命令标记）"),
+                fx,
+            );
         }
     }
 
@@ -1490,12 +1572,13 @@ impl AppModel {
                 CommandWhich::Above,
                 reseek.flatten().unwrap_or(range.end + rows),
             ),
-            CommandKey::CopyOutput | CommandKey::HandOff | CommandKey::FindScope => {
-                match self.current_row(w) {
-                    Some(row) => (CommandWhich::At, row),
-                    None => (CommandWhich::Last, 0),
-                }
-            }
+            CommandKey::CopyOutput
+            | CommandKey::HandOff
+            | CommandKey::FindScope
+            | CommandKey::ComposeOutput => match self.current_row(w) {
+                Some(row) => (CommandWhich::At, row),
+                None => (CommandWhich::Last, 0),
+            },
         };
         fx.push(Effect::Send(Frame::CommandFetch(CommandFetch {
             pane: pane.clone(),
@@ -1512,6 +1595,32 @@ impl AppModel {
         };
         if key == CommandKey::Sticky {
             return self.on_sticky(w, &pane, asked, c, fx);
+        }
+        if key == CommandKey::ComposeOutput {
+            let Some((win, token)) = self.compose_tokens.pop_front() else {
+                return;
+            };
+            let col = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
+            let fetch = c
+                .output
+                .filter(|_| c.mark.is_some() && c.pane == pane)
+                .map(|o| TextFetch {
+                    pane: pane.clone(),
+                    epoch: c.epoch,
+                    start_row: o.start_row,
+                    start_col: u32::from(col(o.start_col)),
+                    end_row: o.end_row,
+                    end_col: u32::from(col(o.end_col)),
+                    block: false,
+                });
+            return match fetch {
+                Some(f) => self.ask_text(f, win, false, Some(Label::Compose(token)), fx),
+                None => fx.push(Effect::ComposeContext {
+                    window: win,
+                    token,
+                    result: Err(tr!("找不到上一条命令的输出（要 shell 集成的命令标记）").into()),
+                }),
+            };
         }
         self.ask_scope(w, fx);
         // 按键挡住过的顶上那条，现在问。
@@ -3116,6 +3225,11 @@ impl AppModel {
             Event::Copy(window) => self.copy(window, false, &mut fx),
             Event::SelectionText(t) => self.on_text(t, &mut fx),
             Event::Command { window, key } => self.find_command(window, key, &mut fx),
+            Event::ComposeContext {
+                window,
+                selection,
+                token,
+            } => self.compose_context(window, selection, token, &mut fx),
             Event::CommandFound(c) => self.on_command(c, &mut fx),
             Event::FindOpen(window) => self.find_open(window, &mut fx),
             // 列着的时候先回到原文，再关一次才关掉查找。

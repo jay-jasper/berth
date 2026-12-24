@@ -114,6 +114,11 @@ pub enum Cmd {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// 提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
+    Prompt {
+        #[command(subcommand)]
+        action: PromptCmd,
+    },
     /// Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
     Chat {
         #[command(subcommand)]
@@ -426,6 +431,31 @@ pub enum ChatCmd {
     },
     /// 取消这一轮
     Cancel { pane: String },
+}
+
+#[derive(Subcommand)]
+pub enum PromptCmd {
+    /// 列出（带 --pane 时加上那个 pane 所在仓库的）
+    Ls {
+        #[arg(long)]
+        pane: Option<String>,
+    },
+    /// 打印一个提示词的正文；--set 名字=值 填参数
+    Show {
+        name: String,
+        #[arg(long)]
+        pane: Option<String>,
+        #[arg(long)]
+        set: Vec<String>,
+    },
+    /// 填好参数，交给 pane 里的 agent（参数没填完不送）
+    Send {
+        name: String,
+        #[arg(long)]
+        pane: String,
+        #[arg(long)]
+        set: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]

@@ -3615,6 +3615,59 @@ impl Daemon {
                 Ok(id) => response::Resp::Explain(self.explain(id)),
                 Err((reason, message)) => self.reject(req.req_id, reason, message),
             },
+            Some(request::Req::Prompts(p)) => {
+                // 全局的，再加这个 pane 所在仓库的（同名仓库的优先）。
+                let mut dirs: Vec<PathBuf> =
+                    berth_client::prompts::global_dir().into_iter().collect();
+                if !p.pane.is_empty() {
+                    match self.find(&p.pane) {
+                        Ok(id) => {
+                            let dir = self.pane_dir(&id, None);
+                            if let Some(root) = crate::state::repo_root(&dir.to_string_lossy()) {
+                                dirs.push(berth_client::prompts::repo_dir(std::path::Path::new(
+                                    &root,
+                                )));
+                            }
+                        }
+                        Err((reason, message)) => {
+                            let r = self.reject(req.req_id, reason, message);
+                            self.send(
+                                conn,
+                                Frame::Response(Response {
+                                    req_id: req.req_id,
+                                    resp: Some(r),
+                                }),
+                            );
+                            return;
+                        }
+                    }
+                }
+                // 读文件不占 daemon 线程。
+                let tx = self.tx.clone();
+                let req_id = req.req_id;
+                std::thread::spawn(move || {
+                    let items = berth_client::prompts::load(&dirs)
+                        .into_iter()
+                        .map(|p| term_proto::msg::PromptItem {
+                            name: p.name,
+                            description: p.description,
+                            body: p.body,
+                        })
+                        .collect();
+                    let resp = response::Resp::Prompts(term_proto::msg::PromptsReply { items });
+                    let f: Cont = Box::new(move |d: &mut Daemon| {
+                        d.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id,
+                                resp: Some(resp),
+                            }),
+                        );
+                    });
+                    let _ = tx.send(ToDaemon::Continue(f));
+                });
+                return;
+            }
             Some(request::Req::Files(f)) => match self.find(&f.pane) {
                 Ok(id) => {
                     self.list_files(conn, req.req_id, self.pane_dir(&id, None));

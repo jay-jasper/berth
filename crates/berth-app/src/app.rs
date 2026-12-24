@@ -981,6 +981,22 @@ impl App {
                     self.compose(window, fill);
                 }
                 Effect::OpenLink { window, url } => self.open_link(window, url, false, false),
+                Effect::ComposeContext {
+                    window,
+                    token,
+                    result,
+                } => {
+                    let label = |text: &str, what: &str| {
+                        tr!("{what}（{n} 行）", what = what, n = text.lines().count()).to_string()
+                    };
+                    // 占位里放的是给 agent 看的一段，太长的截断并说明。
+                    let what = tr!("终端里的一段字");
+                    let result = result.map(|t| (context_block(&t, "text"), label(&t, what)));
+                    self.compose(
+                        window,
+                        berth_ui_model::compose::Input::Attached { token, result },
+                    );
+                }
                 Effect::SetClipboard {
                     window,
                     text,
@@ -3051,6 +3067,40 @@ impl App {
                         }));
                     });
                 }
+                Output::Prompts(pane) => {
+                    std::thread::spawn(move || {
+                        let items = crate::worktree::list_prompts(&paths, pane.clone());
+                        post_ui(Box::new(move || {
+                            with_app(|a| a.compose(w, Input::Prompts { pane, items }));
+                        }));
+                    });
+                }
+                Output::Context { pane, kind, token } => {
+                    use berth_ui_model::compose::Context;
+                    match kind {
+                        Context::Diff => {
+                            std::thread::spawn(move || {
+                                let result =
+                                    crate::worktree::last_turn_diff(&paths, pane).map(|patch| {
+                                        let label = tr!(
+                                            "上一轮的改动（{n} 行）",
+                                            n = patch.lines().count()
+                                        )
+                                        .to_string();
+                                        (context_block(&patch, "diff"), label)
+                                    });
+                                post_ui(Box::new(move || {
+                                    with_app(|a| a.compose(w, Input::Attached { token, result }));
+                                }));
+                            });
+                        }
+                        Context::Selection | Context::Output => self.apply(Event::ComposeContext {
+                            window: self.active(w),
+                            selection: kind == Context::Selection,
+                            token,
+                        }),
+                    }
+                }
                 Output::Redraw => self.update_sidebar(),
                 Output::Closed => self.focus_canvas(self.active(w)),
             }
@@ -4899,6 +4949,24 @@ fn insert(
         return Ok(());
     }
     table.insert(chord, id)
+}
+
+/// Compose 里 `@上下文` 换进去的那一段：围栏代码块，最多 64 KiB（再长截断并说明）。
+fn context_block(text: &str, lang: &str) -> String {
+    const MAX: usize = 64 * 1024;
+    let mut body: String = text.trim_end().to_string();
+    let mut note = String::new();
+    if body.len() > MAX {
+        let mut cut = MAX;
+        while !body.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        body.truncate(cut);
+        note = format!("\n{}", tr!("（太长，只放了开头 64 KiB）"));
+    }
+    // 正文里有 ``` 时用更长的围栏。
+    let fence = if body.contains("```") { "````" } else { "```" };
+    format!("\n{fence}{lang}\n{body}\n{fence}{note}\n")
 }
 
 /// 自动更新的进度（C1）。

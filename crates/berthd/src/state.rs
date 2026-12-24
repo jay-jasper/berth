@@ -617,7 +617,7 @@ impl State {
 const WS_MAGIC: &[u8] = b"BWS1";
 
 /// cwd 所在的 git 仓库根（往上找 `.git`）；不在仓库里是 None。
-fn repo_root(cwd: &str) -> Option<String> {
+pub(crate) fn repo_root(cwd: &str) -> Option<String> {
     let mut dir = std::path::Path::new(cwd);
     loop {
         if dir.join(".git").exists() {

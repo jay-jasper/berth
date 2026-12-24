@@ -15,6 +15,7 @@ mod hook;
 mod inbox;
 mod layout;
 mod open;
+mod prompt;
 mod remote;
 mod review;
 mod run;
