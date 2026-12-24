@@ -36,6 +36,13 @@ for line in sys.stdin:
     elif method == "session/prompt":
         if not caps:
             say("no-form-capability")
+        elif p["prompt"][0]["text"] == "twice":
+            # 第一张还没答又来一张：第二张直接被谢绝。
+            send({"jsonrpc": "2.0", "id": 901, "method": "elicitation/create", "params": {
+                  "sessionId": "s1", "mode": "form", "message": "one", "requestedSchema": SCHEMA}})
+            send({"jsonrpc": "2.0", "id": 902, "method": "elicitation/create", "params": {
+                  "sessionId": "s1", "mode": "form", "message": "two", "requestedSchema": SCHEMA}})
+            pending[902] = i
         else:
             send({"jsonrpc": "2.0", "id": 900, "method": "elicitation/create", "params": {
                   "sessionId": "s1", "mode": "form", "message": "How should I refactor?", "requestedSchema": SCHEMA}})
@@ -158,6 +165,19 @@ fn a_declined_form_says_decline() {
     let id = found.unwrap().0.to_string();
     ok(berth(&p, &["feed", "answer", &id, "deny"]));
     wait_for("decline", 20, || {
+        ok(berth(&p, &["chat", "read", &pane])).contains(r#"got:{"action": "decline"}"#)
+    });
+}
+
+#[test]
+fn only_one_form_waits_at_a_time() {
+    if !has_python() {
+        return;
+    }
+    let (d, pane) = start("twice");
+    let p = d.paths.clone();
+    ok(berth(&p, &["chat", "send", &pane, "--text", "twice"]));
+    wait_for("the second form declined", 20, || {
         ok(berth(&p, &["chat", "read", &pane])).contains(r#"got:{"action": "decline"}"#)
     });
 }

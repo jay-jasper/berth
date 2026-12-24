@@ -88,6 +88,29 @@ fn line(argv: &[&str]) -> String {
     String::from_utf16(&build_command_line(&os(argv))).unwrap()
 }
 
+/// `cmd … /C <一行>`：那一行原样放在一对引号里（cmd 自己按它的规矩解析，`/S` 只去掉这一对），
+/// 不按 MSVC 的规矩把里面的引号转成 `\"`（那样传给程序的值会带着字面的引号、被空格拆开）。
+#[test]
+fn a_cmd_payload_is_passed_raw() {
+    assert_eq!(
+        line(&[
+            "cmd",
+            "/D",
+            "/V:OFF",
+            "/S",
+            "/C",
+            r#"cargo test -p "a b" "x""#
+        ]),
+        r#"cmd /D /V:OFF /S /C "cargo test -p "a b" "x"""#
+    );
+    assert_eq!(
+        line(&[r"C:\Windows\System32\CMD.EXE", "/c", "echo hi"]),
+        r#"C:\Windows\System32\CMD.EXE /c "echo hi""#
+    );
+    // 别的程序照旧。
+    assert_eq!(line(&["git", "/C", r#"a "b""#]), r#"git /C "a \"b\"""#);
+}
+
 #[test]
 fn windows_command_line_quoting() {
     assert_eq!(

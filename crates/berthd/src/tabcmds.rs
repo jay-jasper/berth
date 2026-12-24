@@ -10,7 +10,7 @@ impl Daemon {
     /// 在 pane 里运行的命令只许动它所在工作区的标签。
     /// 从 pane 里来的标签命令只许动它所在工作区的标签。pane 按对端进程认（客户端填的 `from_pane` 不信：
     /// 那是从环境变量 `BERTH_PANE_ID` 来的，pane 里的程序 unset 一下就没了）。
-    fn tab_scope(&self, conn: u64, ws: &str) -> Result<(), String> {
+    pub(crate) fn tab_scope(&self, conn: u64, ws: &str) -> Result<(), String> {
         // 与批准仓库命令同一个判断（父进程链、环境、控制终端）；查不到请求方的不信。
         let pane = match self.caller(conn) {
             crate::worktrees::Caller::Pane(p) => p,

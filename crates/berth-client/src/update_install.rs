@@ -118,7 +118,12 @@ pub fn current_bundle() -> Option<PathBuf> {
 }
 
 /// 换上新版本。`pkg`：下好、校验过的包；`version`：它的版本。
-pub fn install(pkg: &Path, asset: &Asset, data_dir: &Path, version: &str) -> Result<Installed, String> {
+pub fn install(
+    pkg: &Path,
+    asset: &Asset,
+    data_dir: &Path,
+    version: &str,
+) -> Result<Installed, String> {
     let updates = data_dir.join("updates");
     std::fs::create_dir_all(&updates).map_err(|e| e.to_string())?;
     match asset.kind.as_str() {
@@ -164,10 +169,12 @@ pub fn install(pkg: &Path, asset: &Asset, data_dir: &Path, version: &str) -> Res
 
 /// 换回旧版本（[`OnStart::RollBack`]）：退出后把 `previous` 放回 `target`，坏的新版本挪到 `updates/broken`。
 pub fn roll_back(p: &Pending, data_dir: &Path) -> Result<(), String> {
-    let broken = data_dir.join("updates").join(match cfg!(target_os = "macos") {
-        true => "broken.app",
-        false => "broken",
-    });
+    let broken = data_dir
+        .join("updates")
+        .join(match cfg!(target_os = "macos") {
+            true => "broken.app",
+            false => "broken",
+        });
     let _ = std::fs::remove_file(pending_file(data_dir));
     spawn_swap(&p.target, &p.previous, &broken, cfg!(target_os = "macos"))
 }
@@ -184,7 +191,10 @@ fn run(prog: &str, args: &[&str]) -> Result<String, String> {
     match out.status.success() {
         true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()
             + &String::from_utf8_lossy(&out.stderr)),
-        false => Err(format!("{prog}: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        false => Err(format!(
+            "{prog}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
     }
 }
 
@@ -208,7 +218,9 @@ fn same_signer(old: &Path, new: &Path) -> Result<(), String> {
             .filter(|t| t != "not set")
     };
     match (team(old), team(new)) {
-        (Some(a), b) if Some(&a) != b.as_ref() => Err("the new app is signed by someone else".into()),
+        (Some(a), b) if Some(&a) != b.as_ref() => {
+            Err("the new app is signed by someone else".into())
+        }
         _ => Ok(()),
     }
 }
@@ -235,6 +247,7 @@ fn swap_after_exit(
 }
 
 /// 等本进程退出：`target` 挪到 `aside`，`new` 放到 `target`，打开它；中途失败把 `aside` 放回去。
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const SWAP_SCRIPT: &str = r#"
 pid=$1; target=$2; new=$3; aside=$4; reopen=$5
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
@@ -253,7 +266,16 @@ fn spawn_swap(target: &Path, new: &Path, aside: &Path, reopen_app: bool) -> Resu
     let pid = std::process::id().to_string();
     let reopen = if reopen_app { "app" } else { "exe" };
     std::process::Command::new("/bin/sh")
-        .args(["-c", SWAP_SCRIPT, "berth-update", &pid, &s(target), &s(new), &s(aside), reopen])
+        .args([
+            "-c",
+            SWAP_SCRIPT,
+            "berth-update",
+            &pid,
+            &s(target),
+            &s(new),
+            &s(aside),
+            reopen,
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -311,7 +333,10 @@ mod tests {
         }
         .save(&d)
         .unwrap();
-        assert_eq!(on_start(&d, "1.0.0", 5), OnStart::NotInstalled("1.1.0".into()));
+        assert_eq!(
+            on_start(&d, "1.0.0", 5),
+            OnStart::NotInstalled("1.1.0".into())
+        );
         assert_eq!(on_start(&d, "1.0.0", 6), OnStart::Nothing);
     }
 
@@ -323,12 +348,24 @@ mod tests {
         let (target, new, aside) = (d.join("app"), d.join("new"), d.join("aside"));
         std::fs::write(&target, "old").unwrap();
         std::fs::write(&new, "new").unwrap();
-        let mut waiter = std::process::Command::new("sleep").arg("0.5").spawn().unwrap();
+        let mut waiter = std::process::Command::new("sleep")
+            .arg("0.5")
+            .spawn()
+            .unwrap();
         let pid = waiter.id().to_string();
         // 收掉它（不然成了僵尸，`kill -0` 一直说它还在）。
         std::thread::spawn(move || waiter.wait());
         let st = std::process::Command::new("/bin/sh")
-            .args(["-c", SWAP_SCRIPT, "t", &pid, &s(&target), &s(&new), &s(&aside), "none"])
+            .args([
+                "-c",
+                SWAP_SCRIPT,
+                "t",
+                &pid,
+                &s(&target),
+                &s(&new),
+                &s(&aside),
+                "none",
+            ])
             .status()
             .unwrap();
         assert!(st.success());
@@ -336,7 +373,16 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&aside).unwrap(), "old");
         // 新的不在：放回旧的、失败。
         let st = std::process::Command::new("/bin/sh")
-            .args(["-c", SWAP_SCRIPT, "t", "999999", &s(&target), &s(&d.join("missing")), &s(&aside), "none"])
+            .args([
+                "-c",
+                SWAP_SCRIPT,
+                "t",
+                "999999",
+                &s(&target),
+                &s(&d.join("missing")),
+                &s(&aside),
+                "none",
+            ])
             .status()
             .unwrap();
         assert!(!st.success());

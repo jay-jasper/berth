@@ -271,12 +271,18 @@ impl Command {
     /// Windows 上给 `cmd /C` 的一行：每个 `{{名字}}` 换成加了引号的值（`values` 按 `args` 的次序）。
     /// `cmd` 没有位置参数：值里有引号、百分号、换行（会跳出引号、展开变量）的不收。
     pub fn cmd_line(&self, values: Vec<String>) -> Result<String, String> {
+        if !self.args.is_empty() && self.run.contains('"') {
+            return Err(
+                tr!("带参数的命令在 Windows 上，模板里不能自己写双引号（值会自动加上）").into(),
+            );
+        }
         if let Some(bad) = values.iter().find(|v| {
-            v.chars()
-                .any(|c| matches!(c, '"' | '%' | '\r' | '\n' | '\0'))
+            v.ends_with('\\')
+                || v.chars()
+                    .any(|c| matches!(c, '"' | '%' | '!' | '^' | '\r' | '\n' | '\0'))
         }) {
             return Err(tr!(
-                "这个值在 Windows 的 cmd 里不能安全地传：{bad}（不能有引号、百分号、换行）",
+                "这个值在 Windows 的 cmd 里不能安全地传：{bad}（不能有引号、百分号、!、^、换行，不能以反斜杠结尾）",
                 bad = bad
             ));
         }
@@ -328,11 +334,17 @@ mod tests {
             c.cmd_line(vec!["berthd".into(), "a b&c".into()]).unwrap(),
             "cargo test -p \"berthd\" \"a b&c\""
         );
-        // 引号、百分号、换行：在 cmd 里会跳出引号或展开变量，不收。
-        for bad in ["a\"b", "%PATH%", "a\nb"] {
+        // 引号、百分号、换行、`!`、`^`、结尾的反斜杠：在 cmd 里会跳出引号、展开变量或吃掉后面的引号，不收。
+        for bad in ["a\"b", "%PATH%", "a\nb", "!x!", "a^b", "dir\\"] {
             assert!(c.cmd_line(vec!["x".into(), bad.into()]).is_err(), "{bad:?}");
         }
         assert_eq!(cmd("echo hi").cmd_line(Vec::new()).unwrap(), "echo hi");
+        // 模板里自己写了引号（按 sh 的规矩检查过，cmd 的规矩不一样）：带参数的不收。
+        assert!(
+            cmd("echo 'it\"s' {{x}}")
+                .cmd_line(vec!["a".into()])
+                .is_err()
+        );
     }
 
     use super::*;

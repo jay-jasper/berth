@@ -264,7 +264,7 @@ pub fn resolve<'a>(
 fn shell_argv(cmds: &[String]) -> Vec<String> {
     let joined = cmds.join(" && ");
     if cfg!(windows) {
-        vec!["cmd".into(), "/C".into(), joined]
+        vec!["cmd".into(), "/D".into(), "/S".into(), "/C".into(), joined]
     } else {
         vec!["/bin/sh".into(), "-c".into(), joined]
     }

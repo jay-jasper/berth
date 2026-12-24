@@ -113,12 +113,39 @@ impl Cdp {
                 }
             }
         }
+        self.gone();
+    }
+
+    /// 浏览器没了：等着的调用、拾取都马上知道，下一次操作重新拉起。
+    fn gone(&self) {
         self.alive.store(false, Ordering::SeqCst);
         for (_, tx) in lock(&self.waiting).drain() {
             let _ = tx.send(Err(tr!("浏览器关了").into()));
         }
         // 等着拾取的：发送端丢了，那边立刻知道。
         lock(&self.picks).clear();
+    }
+
+    /// 浏览器进程退出了就当它没了：应答管道的写端可能还被别的子进程继承着（Windows 上建管道到拉起之间），
+    /// 读线程等不到读完。
+    fn watch_exit(self: &Arc<Self>) {
+        let cdp = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("berthd-browser-watch".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let Some(c) = cdp.upgrade() else { return };
+                    if !c.alive.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let exited = matches!(lock(&c.child).try_wait(), Ok(Some(_)));
+                    if exited {
+                        c.gone();
+                        return;
+                    }
+                }
+            });
     }
 
     fn dispatch(&self, v: Value) {
@@ -1335,6 +1362,7 @@ fn start(child: Child, writer: std::fs::File, reader: std::fs::File) -> OpResult
         picks: Mutex::new(HashMap::new()),
         alive: AtomicBool::new(true),
     });
+    cdp.watch_exit();
     let r = cdp.clone();
     let started = std::thread::Builder::new()
         .name("berthd-browser".into())

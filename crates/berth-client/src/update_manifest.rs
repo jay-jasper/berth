@@ -121,7 +121,8 @@ pub fn newer(a: &str, b: &str) -> bool {
 }
 
 /// 清单所在：GitHub Releases 最新一版的附件（以后加镜像时改成列表）。
-pub const MANIFEST_URL: &str = "https://github.com/jay-jasper/berth/releases/latest/download/latest.json";
+pub const MANIFEST_URL: &str =
+    "https://github.com/jay-jasper/berth/releases/latest/download/latest.json";
 
 /// 跑一次 `curl`（只走 https，跳转也只跟 https）。Windows 上不闪控制台窗口。
 fn curl(args: &[&str]) -> std::io::Result<std::process::Output> {
@@ -144,7 +145,8 @@ pub fn fetch_signed() -> Result<Option<Manifest>, String> {
     };
     let get = |url: &str| -> Result<Vec<u8>, String> {
         let max = MAX_MANIFEST.to_string();
-        let out = curl(&["--max-time", "20", "--max-filesize", &max, url]).map_err(|e| e.to_string())?;
+        let out =
+            curl(&["--max-time", "20", "--max-filesize", &max, url]).map_err(|e| e.to_string())?;
         match out.status.success() {
             true => Ok(out.stdout),
             false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
@@ -206,7 +208,17 @@ pub fn download(asset: &Asset, dir: &std::path::Path) -> Result<std::path::PathB
         let part = dir.join(format!("{name}.part"));
         let part_s = part.to_string_lossy().into_owned();
         let size = asset.size.to_string();
-        match curl(&["-C", "-", "--max-time", "3600", "--max-filesize", &size, "-o", &part_s, url]) {
+        match curl(&[
+            "-C",
+            "-",
+            "--max-time",
+            "3600",
+            "--max-filesize",
+            &size,
+            "-o",
+            &part_s,
+            url,
+        ]) {
             Ok(o) if o.status.success() => {}
             Ok(o) => {
                 last = String::from_utf8_lossy(&o.stderr).trim().to_string();
@@ -297,7 +309,10 @@ mod tests {
         assert!(check_file(&f, 6, sha).is_err());
         assert!(check_file(&f, 5, &"0".repeat(64)).is_err());
         // 地址最后一段才是文件名；怪字符不要。
-        assert_eq!(file_name("https://h/x/berth-1-macos-aarch64.app.tar.gz?a=1").as_deref(), Some("berth-1-macos-aarch64.app.tar.gz"));
+        assert_eq!(
+            file_name("https://h/x/berth-1-macos-aarch64.app.tar.gz?a=1").as_deref(),
+            Some("berth-1-macos-aarch64.app.tar.gz")
+        );
         assert_eq!(file_name("https://h/x/..").as_deref(), None);
         assert_eq!(file_name("https://h/x/a%2Fb").as_deref(), None);
         let _ = std::fs::remove_dir_all(&dir);

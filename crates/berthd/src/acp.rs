@@ -558,13 +558,21 @@ impl Daemon {
     pub(crate) fn on_chat(&mut self, conn: u64, req_id: u64, c: ChatRequest) -> response::Resp {
         let reply = |r: ChatReply| response::Resp::Chat(r);
         match c.op {
-            Some(Op::New(n)) => match self.chat_new(n) {
-                Ok(pane) => reply(ChatReply {
-                    pane,
-                    ..Default::default()
-                }),
-                Err(e) => self.reject(req_id, Reason::SpawnFailed, e),
-            },
+            Some(Op::New(n)) => {
+                // 接着别的 pane 的会话（会关掉它）：在 pane 里只能动自己工作区的。
+                if !n.from_pane.is_empty()
+                    && let Err(e) = self.pane_scope(conn, &n.from_pane)
+                {
+                    return self.reject(req_id, Reason::Invalid, e);
+                }
+                match self.chat_new(n) {
+                    Ok(pane) => reply(ChatReply {
+                        pane,
+                        ..Default::default()
+                    }),
+                    Err(e) => self.reject(req_id, Reason::SpawnFailed, e),
+                }
+            }
             Some(Op::Send(s)) => {
                 let pane = match self.chat_pane(&s.pane) {
                     Ok(p) => p,
@@ -616,6 +624,9 @@ impl Daemon {
                     Ok(p) => p,
                     Err(e) => return self.reject(req_id, Reason::NotFound, e),
                 };
+                if let Err(e) = self.pane_scope(conn, &pane) {
+                    return self.reject(req_id, Reason::Invalid, e);
+                }
                 match self.chat_continue(&pane) {
                     Ok(term) => reply(ChatReply {
                         pane: term,
@@ -652,6 +663,10 @@ impl Daemon {
         if !chat.load_session {
             return Err(tr!("这个 agent 不支持接着会话（session/load）").into());
         }
+        // 这一轮还没做完：交接会把它打断。
+        if chat.busy {
+            return Err(tr!("agent 正在做这一轮：等它做完，或先停下").into());
+        }
         let extra = crate::store::Extra {
             agent: acp_kind(&chat.argv).unwrap_or_default().to_string(),
             session: chat.session.clone(),
@@ -675,6 +690,18 @@ impl Daemon {
         self.type_later(&id, Some(line));
         self.close_pane_now(pane, crate::daemon::DEFAULT_GRACE);
         Ok(id)
+    }
+
+    /// 在 pane 里发的请求只能动自己所在工作区的 pane（与标签命令同一个判断）。
+    fn pane_scope(&self, conn: u64, pane: &str) -> Result<(), String> {
+        let id = self.find(pane).map_err(|(_, m)| m)?;
+        let ws = self
+            .state
+            .workspaces
+            .workspace_of_pane(&id)
+            .map(|w| w.id.clone())
+            .unwrap_or_default();
+        self.tab_scope(conn, &ws)
     }
 
     fn chat_pane(&self, pane: &str) -> Result<String, String> {
@@ -1567,6 +1594,11 @@ impl Daemon {
         let Some(chat) = self.chats.get_mut(pane) else {
             return;
         };
+        // 一次只等一张：上一张还没答又来的直接谢绝（不让 agent 一直塞提问）。
+        if !chat.elicits.is_empty() {
+            chat.conn.respond(&id, Ok(json!({ "action": "decline" })));
+            return;
+        }
         let fields = match params["mode"].as_str().unwrap_or("form") {
             "form" => form_fields(&params["requestedSchema"]),
             _ => None,

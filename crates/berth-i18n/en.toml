@@ -1135,4 +1135,6 @@
 "agent 要填一张看不懂的表单，没有答" = "The agent sent a form Berth can't show; declined"
 "agent 问你（在收件箱里答，或 berth feed answer）" = "The agent asks you (answer in the inbox, or with berth feed answer)"
 "源码：{src}\n" = "Source: {src}\n"
-"这个值在 Windows 的 cmd 里不能安全地传：{bad}（不能有引号、百分号、换行）" = "This value can't be passed safely through cmd on Windows: {bad} (no quotes, percent signs or line breaks)"
+"带参数的命令在 Windows 上，模板里不能自己写双引号（值会自动加上）" = "On Windows, a command with arguments can't contain double quotes in its template (values are quoted for you)"
+"这个值在 Windows 的 cmd 里不能安全地传：{bad}（不能有引号、百分号、!、^、换行，不能以反斜杠结尾）" = "This value can't be passed safely through cmd on Windows: {bad} (no quotes, %, !, ^ or line breaks, and it can't end with a backslash)"
+"agent 正在做这一轮：等它做完，或先停下" = "The agent is mid-turn: wait for it to finish, or stop it first"

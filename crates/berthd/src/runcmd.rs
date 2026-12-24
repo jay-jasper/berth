@@ -202,5 +202,13 @@ fn argv(c: &Command, values: Vec<String>) -> Result<Vec<String>, Fail> {
 #[cfg(not(unix))]
 fn argv(c: &Command, values: Vec<String>) -> Result<Vec<String>, Fail> {
     let line = c.cmd_line(values).map_err(|e| (Reason::Invalid, e))?;
-    Ok(vec!["cmd".into(), "/C".into(), line])
+    // /D：不跑 AutoRun；/V:OFF：不做 `!变量!` 展开；/S：只去掉外面那一对引号（berth-pty 原样放进去）。
+    Ok(vec![
+        "cmd".into(),
+        "/D".into(),
+        "/V:OFF".into(),
+        "/S".into(),
+        "/C".into(),
+        line,
+    ])
 }

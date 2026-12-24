@@ -393,12 +393,14 @@ mod cow {
                 std::fs::create_dir(&dest)?;
                 walk(&from, &dest, tried)?;
             } else if kind.is_file() {
-                if let Err(e) = super::refs::clone_file(&from, &dest) {
-                    // 第一个文件就不行（NTFS、跨卷）：不支持；做过几个之后才失败：是真的出错了。
-                    return Err(match super::refs::unsupported(&e) && !*tried {
-                        true => Error::Unsupported,
-                        false => Error::Io(e),
-                    });
+                if super::refs::clone_file(&from, &dest).is_err() {
+                    // 第一个文件就不行（NTFS、跨卷、哪里对不上）：当不支持，什么都不留；
+                    // 已经克隆成了一些、个别文件不行：这一个照普通的复制。
+                    if !*tried {
+                        return Err(Error::Unsupported);
+                    }
+                    let _ = std::fs::remove_file(&dest);
+                    std::fs::copy(&from, &dest)?;
                 }
                 *tried = true;
             } else {
@@ -457,6 +459,9 @@ mod refs {
 
     const FSCTL_DUPLICATE_EXTENTS_TO_FILE: u32 = 0x0009_8344;
     const FSCTL_GET_INTEGRITY_INFORMATION: u32 = 0x0009_027C;
+    const FSCTL_SET_INTEGRITY_INFORMATION: u32 = 0x0009_C280;
+    const FSCTL_SET_SPARSE: u32 = 0x0009_00C4;
+    const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0200;
     const FILE_SUPPORTS_BLOCK_REFCOUNTING: u32 = 0x0800_0000;
     /// 一次最多克隆这么多（要小于 4 GiB、是簇的整数倍）。
     const CHUNK: u64 = 1 << 30;
@@ -477,11 +482,6 @@ mod refs {
         flags: u32,
         checksum_chunk_size: u32,
         cluster_size: u32,
-    }
-
-    pub fn unsupported(e: &std::io::Error) -> bool {
-        // ERROR_INVALID_FUNCTION、ERROR_NOT_SAME_DEVICE、ERROR_NOT_SUPPORTED。
-        e.kind() == std::io::ErrorKind::Unsupported || matches!(e.raw_os_error(), Some(1 | 17 | 50))
     }
 
     pub fn clone_file(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -526,6 +526,44 @@ mod refs {
                 return Err(std::io::Error::last_os_error());
             }
             let cluster = u64::from(info.cluster_size.max(4096));
+            let out = output.as_raw_handle() as HANDLE;
+            // 目标要与源一样：稀疏文件、完整性流的设置（不一样时块克隆会失败）。
+            use std::os::windows::fs::MetadataExt;
+            if input.metadata()?.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE != 0 {
+                // SAFETY: 没有输入输出缓冲；句柄有效。
+                let ok = unsafe {
+                    DeviceIoControl(
+                        out,
+                        FSCTL_SET_SPARSE,
+                        std::ptr::null(),
+                        0,
+                        std::ptr::null_mut(),
+                        0,
+                        &mut got,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            let set = [u32::from(info.checksum_algorithm), info.flags];
+            // SAFETY: 输入缓冲是 FSCTL_SET_INTEGRITY_INFORMATION_BUFFER 的样子（算法 u16 + 保留 u16、标志 u32）。
+            let ok = unsafe {
+                DeviceIoControl(
+                    out,
+                    FSCTL_SET_INTEGRITY_INFORMATION,
+                    set.as_ptr() as *const core::ffi::c_void,
+                    8,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut got,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             output.set_len(len)?;
             // 最后一段按簇向上取整（目标已经设好长度，超出文件尾的部分不算）。
             let total = len.div_ceil(cluster) * cluster;
