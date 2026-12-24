@@ -45,6 +45,9 @@ ignore = true
 ignore = [
   # 只是「没人维护了」，不是漏洞。换成 harfbuzz 的 harfrust 是单独的一件事（字形排版，berth-render）。
   { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; migration to harfrust tracked separately" },
+  # 只影响 AVX-512 后端（4.x 要在 nightly 上加 --cfg curve25519_dalek_backend="unstable_avx512" 才会用到）；
+  # 我们在 stable 上编译、不设这个 cfg，用的是 serial / AVX2。4.x 没有修好的版本；ed25519-dalek 换到 3.x 时去掉。
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only (nightly + explicit cfg); stable builds use serial/simd" },
 ]
 
 # 依赖只从 crates.io 与 nsh 的仓库来。
