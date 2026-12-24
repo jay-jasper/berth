@@ -36,6 +36,17 @@ use std::process::ExitCode;
 use berth_client::paths::Paths;
 
 fn main() -> ExitCode {
+    // 子命令多了以后，clap 在调试版里建解析器要的栈超过 Windows 主线程的 1 MiB：放到栈大一点的线程里跑。
+    std::thread::Builder::new()
+        .name("berth".into())
+        .stack_size(8 << 20)
+        .spawn(real_main)
+        .expect("spawn main thread")
+        .join()
+        .unwrap_or(ExitCode::FAILURE)
+}
+
+fn real_main() -> ExitCode {
     // 帮助与报错用哪种语言：先定下来，再让 clap 解析（它要用翻译过的说明）。
     berth_client::config::init_language();
     let matches = help::translate(<cli::Cli as clap::CommandFactory>::command()).get_matches();
