@@ -70,7 +70,7 @@ async function refresh() {
   for (const f of s.feed) {
     const c = el("div", "card");
     c.append(el("div", "waiting", f.summary || f.tool), el("div", "muted", "pane " + f.pane));
-    for (const [label, d] of [["允许", "allow"], ["总是允许", "always"], ["拒绝", "deny"]]) {
+    for (const [label, d] of [["允许这一次", "allow"], ["拒绝", "deny"]]) {
       const b = el("button", null, label); b.onclick = () => answer(f.id, d); c.append(b);
     }
     feed.append(c);

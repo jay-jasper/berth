@@ -176,12 +176,20 @@ impl Daemon {
         decision: &str,
         device: &str,
     ) -> Result<(), String> {
+        // 网页上只能这一次允许或拒绝：「总是允许」会放宽以后的权限，要在电脑前做。
         let decision = match decision {
             "allow" => FeedDecision::Allow,
-            "always" => FeedDecision::AllowAlways,
             "deny" => FeedDecision::Deny,
-            _ => return Err(tr!("只能是 allow、always、deny").into()),
+            _ => return Err(tr!("只能是 allow、deny").into()),
         };
+        // agent 要填的表单（elicitation）在网页上答不了。
+        if self
+            .feeds
+            .get(id)
+            .is_some_and(|p| p.parsed.event == crate::acp::ELICIT_EVENT)
+        {
+            return Err(tr!("这是要填的表单：到电脑上答").into());
+        }
         let a = AnswerFeed {
             id,
             decision: decision as i32,
@@ -190,7 +198,6 @@ impl Daemon {
         let pane = self.answer_feed(&a).map_err(|(_, m)| m)?;
         let word = match decision {
             FeedDecision::Allow => "allow",
-            FeedDecision::AllowAlways => "always",
             _ => "deny",
         };
         self.web_notice(

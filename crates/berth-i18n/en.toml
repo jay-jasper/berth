@@ -1255,7 +1255,6 @@
 "{device} 发给 agent：{text}" = "{device} sent to the agent: {text}"
 "{device} 回答了请求 #{id}：{word}" = "{device} answered request #{id}: {word}"
 "{n} 台设备" = "{n} devices"
-"只能是 allow、always、deny" = "Must be allow, always or deny"
 "在手机上打开 https://{listen}（核对证书指纹 {fp}），5 分钟内输入这个配对码" = "On your phone, open https://{listen} (check the certificate fingerprint {fp}) and enter this pairing code within 5 minutes"
 "没有这台设备：{id}" = "No such device: {id}"
 "要写成 \"地址:端口\"" = "Must be \"address:port\""
@@ -1265,3 +1264,5 @@
 "远程控制没开：在配置里写 [remote_control] listen = \"地址:端口\"（只写你信得过的网卡的地址），再重启 daemon" = "Remote control is off: set [remote_control] listen = \"address:port\" in the config (only an address on a network you trust), then restart the daemon"
 "远程控制没起来：{e}" = "Remote control didn't start: {e}"
 "配对、吊销设备要在你自己的终端里运行，或在 Berth 窗口里点" = "Pair or revoke devices from your own terminal or the Berth window"
+"只能是 allow、deny" = "Must be allow or deny"
+"这是要填的表单：到电脑上答" = "This is a form to fill in: answer it at the computer"

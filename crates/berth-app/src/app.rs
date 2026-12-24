@@ -1415,7 +1415,7 @@ impl App {
                         ),
                     };
                     entries.push(berth_shell::nsh::SidebarEntry::Host {
-                        name: sidebar::clean(name),
+                        name: name.clone(),
                         line,
                         waiting,
                     });
@@ -2182,6 +2182,7 @@ impl App {
                         })
                     }));
                 };
+                let mut wait = 30u64;
                 loop {
                     match DaemonAt::Remote(argv.clone()).client(term_proto::msg::ClientKind::Cli) {
                         Ok(mut c) => loop {
@@ -2196,9 +2197,16 @@ impl App {
                                 }
                             }
                         },
-                        Err(e) => post(name.clone(), HostState::Down(e.to_string())),
+                        Err(e) => {
+                            post(name.clone(), HostState::Down(e.to_string()));
+                            // 登录不上、主机密钥不对：再试也没用，还可能被服务器当成攻击封掉。
+                            if !crate::conn::worth_retrying(&e) {
+                                return;
+                            }
+                            wait = (wait * 2).min(600);
+                        }
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    std::thread::sleep(std::time::Duration::from_secs(wait));
                 }
             });
         }

@@ -26,7 +26,14 @@ const PAGE: &str = include_str!("page.html");
 struct Shared {
     devices: Arc<Mutex<Devices>>,
     tx: UnboundedSender<ToDaemon>,
+    /// 配置里写的监听地址：`Host` 头要对得上（挡 DNS 重绑）。
+    listen: SocketAddr,
+    /// 允许从这台机器自己配对（只给测试：`BERTH_WEBCTL_ALLOW_LOCAL`，只有起 daemon 的人能设）。
+    allow_local: bool,
 }
+
+/// 同时最多几条连接（局域网里的人开一堆连接耗光 daemon 的文件描述符）。
+const MAX_CONNS: usize = 32;
 
 /// 起服务：绑定 `addr`（绑不上直接报错），返回证书指纹。要在 tokio 运行时里调。
 pub fn start(
@@ -58,24 +65,45 @@ pub fn start(
         .set_nonblocking(true)
         .map_err(|e| e.to_string())?;
     let listener = tokio::net::TcpListener::from_std(std_listener).map_err(|e| e.to_string())?;
-    let shared = Arc::new(Shared { devices, tx });
+    let shared = Arc::new(Shared {
+        devices,
+        tx,
+        listen: addr,
+        allow_local: std::env::var_os("BERTH_WEBCTL_ALLOW_LOCAL").is_some(),
+    });
+    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNS));
     tokio::spawn(async move {
         loop {
-            let Ok((tcp, _)) = listener.accept().await else {
-                continue;
+            // 满了就等有连接结束再收（不再开新的任务）。
+            let Ok(permit) = slots.clone().acquire_owned().await else {
+                return;
             };
+            let (tcp, peer) = match listener.accept().await {
+                Ok(x) => x,
+                // 文件描述符用完之类：歇一下，不空转。
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+            };
+            // 从这台机器自己连来的（loopback、本机的地址）：pane 里的程序，不让它配对。
+            let local =
+                peer.ip().is_loopback() || tcp.local_addr().is_ok_and(|l| l.ip() == peer.ip());
             let (acceptor, shared) = (acceptor.clone(), shared.clone());
             tokio::spawn(async move {
-                // 握手、整个连接都有时限（不让半开的连接一直占着）。
+                let _permit = permit;
+                // 握手、读请求头、整个连接都有时限（不让半开、慢吞吞的连接一直占着）。
                 let Ok(Ok(tls)) =
                     tokio::time::timeout(Duration::from_secs(10), acceptor.accept(tcp)).await
                 else {
                     return;
                 };
-                let service = service_fn(move |req| handle(req, shared.clone()));
+                let service = service_fn(move |req| handle(req, shared.clone(), local));
                 let conn = hyper::server::conn::http1::Builder::new()
+                    .timer(hyper_util::rt::TokioTimer::new())
+                    .header_read_timeout(Duration::from_secs(10))
                     .serve_connection(TokioIo::new(tls), service);
-                let _ = tokio::time::timeout(Duration::from_secs(600), conn).await;
+                let _ = tokio::time::timeout(Duration::from_secs(300), conn).await;
             });
         }
     });
@@ -134,9 +162,19 @@ async fn on_daemon<T: Send + 'static>(
 async fn handle(
     req: Request<Incoming>,
     shared: Arc<Shared>,
+    local: bool,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
+    // `Host` 要是配置的地址（换了名字指过来的：DNS 重绑，不理）。
+    let host_ok = req
+        .headers()
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| h == shared.listen.to_string() || h == shared.listen.ip().to_string());
+    if !host_ok {
+        return Ok(error(StatusCode::MISDIRECTED_REQUEST, "wrong host"));
+    }
     if method == Method::GET && path == "/" {
         return Ok(Response::builder()
             .header("content-type", "text/html; charset=utf-8")
@@ -151,6 +189,9 @@ async fn handle(
         && req.headers().get("x-berth").and_then(|v| v.to_str().ok()) != Some("1")
     {
         return Ok(error(StatusCode::FORBIDDEN, "missing X-Berth header"));
+    }
+    if method == Method::POST && path == "/pair" && local && !shared.allow_local {
+        return Ok(error(StatusCode::FORBIDDEN, "pair from another device"));
     }
     if method == Method::POST && path == "/pair" {
         let Some(v) = json_body(req).await else {
