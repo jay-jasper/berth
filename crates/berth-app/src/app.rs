@@ -1417,7 +1417,11 @@ impl App {
                         ),
                     };
                     let panes = match st {
-                        HostState::Up(s) => s.list.clone(),
+                        HostState::Up(s) => s
+                            .rows
+                            .iter()
+                            .map(|r| (r.id.clone(), r.label.clone()))
+                            .collect(),
                         _ => Vec::new(),
                     };
                     entries.push(berth_shell::nsh::SidebarEntry::Host {
