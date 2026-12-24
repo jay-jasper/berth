@@ -1121,7 +1121,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1247,7 +1247,7 @@ checksum = "7faf4684e58845f735514afb09ff7404ab7c26faf9f4d84dbc783a691256ee07"
 dependencies = [
  "io-lifetimes 2.0.4",
  "rustix",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1441,7 +1441,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2070,7 +2070,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "174362052ac8354d7e0c8be593872c476f204f83e6c4987d9ba760a3d801de26"
 dependencies = [
  "io-lifetimes 3.0.2",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2480,7 +2480,7 @@ dependencies = [
 [[package]]
 name = "nsh-base"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "chrono",
  "html5ever",
@@ -2499,7 +2499,7 @@ dependencies = [
 [[package]]
 name = "nsh-core"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -2529,7 +2529,7 @@ dependencies = [
 [[package]]
 name = "nsh-engine"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -2547,7 +2547,7 @@ dependencies = [
 [[package]]
 name = "nsh-macros"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -2560,7 +2560,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-apple"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "block2",
  "cc",
@@ -2586,7 +2586,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-linux"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "crossbeam-channel",
  "gtk4",
@@ -2605,7 +2605,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-macos"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "block2",
  "crossbeam-channel",
@@ -2634,7 +2634,7 @@ dependencies = [
 [[package]]
 name = "nsh-platform-windows"
 version = "0.11.0"
-source = "git+https://github.com/longbridge/nsh?rev=920721b3afed13641dd154535c29b28cf9d06587#920721b3afed13641dd154535c29b28cf9d06587"
+source = "git+https://github.com/longbridge/nsh?rev=76eabc8fbe8343b3bd567d0904ea44ba489aa438#76eabc8fbe8343b3bd567d0904ea44ba489aa438"
 dependencies = [
  "cc",
  "crossbeam-channel",
@@ -3382,7 +3382,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4460,7 +4460,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4705,7 +4705,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "18e241e21bf0690cf99541caedf959c02c24f36f0bafec8f142ed4e6505ba774"
 dependencies = [
  "bitflags 2.13.2",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
