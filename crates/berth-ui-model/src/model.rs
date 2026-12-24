@@ -236,6 +236,8 @@ pub struct PaneView {
     pub tasks: String,
     /// 它的浏览器标签页现在的地址；空 = 没开过。
     pub browser: String,
+    /// 是 Chat pane（窗口里显示卡片视图）。
+    pub chat: bool,
     created: u64,
 }
 
@@ -282,6 +284,7 @@ impl PaneView {
             asleep: p.asleep,
             tasks: p.tasks.clone(),
             browser: p.browser.clone(),
+            chat: p.chat,
             ports: p
                 .ports
                 .iter()

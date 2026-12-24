@@ -36,6 +36,7 @@ use crate::types::{
 };
 
 pub mod appearance;
+pub mod chat_view;
 mod chrome;
 pub mod file_find;
 mod icon_paths;
@@ -693,6 +694,13 @@ pub enum SidebarAction {
     OpenItem(u64),
     /// 点了 Feed 卡片上的按钮。
     AnswerFeed(u64, FeedChoice),
+    /// Chat 卡片视图的输入框回车了：发给这个 Chat 的 agent。
+    ChatSend {
+        pane: String,
+        text: String,
+    },
+    /// Chat 卡片视图的「停下」。
+    ChatCancel(String),
     /// 「添加仓库…」
     AddRepo,
     /// 仓库标题上的「移除」（主 checkout 根）。
@@ -1417,12 +1425,14 @@ pub fn BerthRoot() -> impl IntoElement {
     let bodies = signal(b0);
     let raises = signal(review_raises());
     let files = signal(FILES_GEN.lock().expect("files lock").clone());
+    let chats = signal(*chat_view::CHATS_GEN.lock().expect("chats lock"));
     let rs = ReviewSignals {
         headers,
         file_lists,
         bodies,
         raises,
         files,
+        chats,
     };
     let look = signal(appearance::current());
     appearance::install(look);
@@ -1527,6 +1537,10 @@ pub fn BerthRoot() -> impl IntoElement {
             let fg = FILES_GEN.lock().expect("files lock").clone();
             if files.get() != fg {
                 files.set(fg);
+            }
+            let cg = *chat_view::CHATS_GEN.lock().expect("chats lock");
+            if chats.get() != cg {
+                chats.set(cg);
             }
             if state.get() != next {
                 state.set(next);
@@ -2246,7 +2260,7 @@ fn window_body(
         }
     });
     let body = dynamic(move || match layouts.get().get(&handle) {
-        Some(l) => tree(handle, &l.tree, Vec::new()),
+        Some(l) => tree(handle, &l.tree, Vec::new(), review.chats),
         None => text("starting…").into_element(),
     });
     // 只看这个窗口的：别的窗口换文件不重建这里（滚动位置不丢）。
@@ -2481,6 +2495,8 @@ struct ReviewSignals {
     raises: Signal<BTreeMap<u32, u64>>,
     /// 每个窗口的文件标签换过几次（内容在 `FILES`）。
     files: Signal<BTreeMap<u32, u64>>,
+    /// Chat 卡片视图换过几次（内容在 `chat_view`）。
+    chats: Signal<u64>,
 }
 
 /// 审查窗口里的一个文字按钮。
@@ -2934,20 +2950,40 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
 type List = nsh_core::element::Scroll;
 
 /// `path`：从根往下第几个孩子，拖完分隔条时说明是哪一层。
-fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>) -> AnyElement {
+fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) -> AnyElement {
     match node {
         // 画布四周留白（外观的 terminal_padding），颜色同终端背景；浮起时它让画布离卡片的圆角足够远。
-        LayoutTree::Leaf(slot) => view()
-            .flex_1()
-            .flex_col()
-            .p(|| px(appearance::look().form.terminal_padding))
-            .bg(|| AdaptiveColor::from(appearance::term_bg()))
-            .child(
-                native(SURFACE_COMPONENT)
-                    .prop("slot", serde_json::json!(slot.0))
-                    .flex_1(),
-            )
-            .into_element(),
+        // 显示 Chat 的槽位：卡片视图盖在画布上面（画布留着，换回终端不用重建）。
+        LayoutTree::Leaf(slot) => {
+            let id = slot.0;
+            view()
+                .flex_1()
+                .flex_col()
+                .relative()
+                .p(|| px(appearance::look().form.terminal_padding))
+                .bg(|| AdaptiveColor::from(appearance::term_bg()))
+                .child(
+                    native(SURFACE_COMPONENT)
+                        .prop("slot", serde_json::json!(id))
+                        .flex_1(),
+                )
+                .child(dynamic(move || {
+                    chats.get();
+                    match chat_view::chat_of(id) {
+                        Some(c) => view()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex_col()
+                            .child(chat_view::chat_view(handle, c))
+                            .into_element(),
+                        None => view().into_element(),
+                    }
+                }))
+                .into_element()
+        }
         LayoutTree::Split {
             axis,
             children,
@@ -2972,7 +3008,7 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>) -> AnyElement {
                     Some(s) => resizable_panel().size(px(*s)),
                     None => resizable_panel(),
                 };
-                group = group.child(panel.child(tree(handle, child, path)));
+                group = group.child(panel.child(tree(handle, child, path, chats)));
             }
             group.into_element()
         }

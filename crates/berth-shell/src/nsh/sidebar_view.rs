@@ -420,7 +420,7 @@ fn chip(label: String, fg: &'static str, bg: &'static str) -> AnyElement {
         .into_element()
 }
 
-fn text_button(label: String, primary: bool, action: impl Fn() + 'static) -> AnyElement {
+pub(super) fn text_button(label: String, primary: bool, action: impl Fn() + 'static) -> AnyElement {
     let (bg, fg) = if primary {
         ("accent", "fg.on_accent")
     } else {

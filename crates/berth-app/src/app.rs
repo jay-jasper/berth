@@ -370,6 +370,8 @@ pub struct App {
     smoke_tick: Cell<bool>,
     /// 冒烟收尾中：daemon 是我们自己停的，不再重连（否则会把它重新拉起来，留下一个 daemon）。
     shutting_down: Cell<bool>,
+    /// 窗口里显示着的 Chat pane 的卡片（C4）。
+    chats: RefCell<crate::chat_panes::Caches>,
     /// 远端窗口里刚查过 DNS 的地址（再进 `open_link` 时不再查）与其中解析到本机的。
     resolved: RefCell<HashSet<String>>,
     local_names: RefCell<HashSet<String>>,
@@ -900,6 +902,11 @@ impl App {
             ScreenFrameIn::Snapshot(s) => &s.pane,
             ScreenFrameIn::Delta(d) => &d.pane,
         };
+        // Chat pane 来了新的屏幕：卡片变了，再问一次。
+        if self.chats.borrow().contains_key(pane.as_str()) {
+            let pane = pane.clone();
+            post_ui(Box::new(move || with_app(|a| a.ask_chat(pane))));
+        }
         let model = self.model.borrow();
         let mut canvases = self.canvases.borrow_mut();
         for (w, c) in canvases.iter_mut() {
@@ -1071,7 +1078,116 @@ impl App {
         }
     }
 
+    /// 各画布显示的是 Chat pane 的：盖上卡片视图（第一次先问卡片）；不是的：拿掉。不再显示的 Chat 忘掉。
+    fn sync_chats(self: &Rc<App>) {
+        let shown: Vec<(WindowId, Option<String>)> = {
+            let model = self.model.borrow();
+            self.canvases
+                .borrow()
+                .keys()
+                .map(|w| {
+                    let chat = model
+                        .selected(*w)
+                        .filter(|p| model.panes().iter().any(|v| v.id == *p && v.chat))
+                        .map(str::to_string);
+                    (*w, chat)
+                })
+                .collect()
+        };
+        let mut ask = Vec::new();
+        {
+            let mut chats = self.chats.borrow_mut();
+            chats.retain(|p, _| shown.iter().any(|(_, c)| c.as_deref() == Some(p.as_str())));
+            for (w, chat) in &shown {
+                let view = chat.as_ref().map(|p| {
+                    let cache = chats.entry(p.clone()).or_insert_with(|| {
+                        ask.push(p.clone());
+                        Default::default()
+                    });
+                    cache.view(p)
+                });
+                berth_shell::nsh::chat_view::set_chat(slot(*w).0, view);
+            }
+        }
+        for p in ask {
+            self.ask_chat(p);
+        }
+    }
+
+    /// 问 daemon 这个 Chat 上次之后变了的卡片（同一时间只问一个；问的时候又变了，回来再问）。
+    fn ask_chat(self: &Rc<App>, pane: String) {
+        use term_proto::msg::{ChatRead, ChatRequest, chat_request::Op, request, response};
+        let after = {
+            let mut chats = self.chats.borrow_mut();
+            let Some(c) = chats.get_mut(&pane) else {
+                return;
+            };
+            if c.asking {
+                c.again = true;
+                return;
+            }
+            c.asking = true;
+            c.after()
+        };
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let req = request::Req::Chat(ChatRequest {
+                op: Some(Op::Read(ChatRead {
+                    pane: pane.clone(),
+                    after,
+                })),
+            });
+            let got = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .ok()
+                .and_then(|mut c| c.request(req, std::time::Duration::from_secs(10)).ok());
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    let again = {
+                        let mut chats = a.chats.borrow_mut();
+                        let Some(c) = chats.get_mut(&pane) else {
+                            return;
+                        };
+                        c.asking = false;
+                        if let Some(response::Resp::Chat(r)) = got {
+                            c.merge(r);
+                        }
+                        std::mem::take(&mut c.again)
+                    };
+                    a.sync_chats();
+                    if again {
+                        a.ask_chat(pane);
+                    }
+                })
+            }));
+        });
+    }
+
+    /// Chat 卡片视图的「发送」「停下」：一次请求，失败了在状态行说。
+    fn chat_op(self: &Rc<App>, op: term_proto::msg::chat_request::Op) {
+        use term_proto::msg::{ChatRequest, request};
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let req = request::Req::Chat(ChatRequest { op: Some(op) });
+            let result = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| {
+                    c.request(req, std::time::Duration::from_secs(10))
+                        .map_err(|e| match e {
+                            berth_client::client::ClientError::Rejected { message, .. } => message,
+                            other => other.to_string(),
+                        })
+                });
+            if let Err(e) = result {
+                post_ui(Box::new(move || set_status(&e)));
+            }
+        });
+    }
+
     fn update_sidebar(&self) {
+        // 选中的 pane 可能换成了 / 换掉了 Chat（借着的东西放下之后再看）。
+        post_ui(Box::new(|| with_app(|a| a.sync_chats())));
         let model = self.model.borrow();
         let splits = self.splits.borrow();
         for win in splits.windows() {
@@ -2219,6 +2335,12 @@ impl App {
             SidebarAction::Close(pane) => self.apply(Event::ClosePane(pane)),
             SidebarAction::Beside(pane) => self.split(w, Axis::Horizontal, Some(pane)),
             SidebarAction::Rest(pane) => self.apply(Event::Sleep { window: w, pane }),
+            SidebarAction::ChatSend { pane, text } => self.chat_op(
+                term_proto::msg::chat_request::Op::Send(term_proto::msg::ChatSend { pane, text }),
+            ),
+            SidebarAction::ChatCancel(pane) => {
+                self.chat_op(term_proto::msg::chat_request::Op::Cancel(pane))
+            }
             SidebarAction::Review(pane) => self.open_review(win, pane),
             SidebarAction::PickElement(pane) => self.pick_element(w, pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
@@ -5092,6 +5214,7 @@ pub fn setup(shell: &NshShellHost) {
         smoke_created: Cell::new(false),
         welcome_asked: Cell::new(false),
         shutting_down: Cell::new(false),
+        chats: RefCell::new(Default::default()),
         resolved: RefCell::new(HashSet::new()),
         local_names: RefCell::new(HashSet::new()),
         last_error: RefCell::new(String::new()),
