@@ -149,13 +149,31 @@ pub fn build_env(requested: Vec<(OsString, OsString)>, pane_id: &str) -> Vec<(Os
     env
 }
 
+/// 记下的命令里的 `berth`（比如侧栏里打开的别的机器的 pane）已经不在了（应用换了位置、升级）：换成和 daemon
+/// 同目录的那份。别的命令不动。
+fn own_berth(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let name = if cfg!(windows) { "berth.exe" } else { "berth" };
+    let gone = argv.first().map(Path::new).is_some_and(|p| {
+        p.is_absolute() && p.file_name().is_some_and(|n| n == name) && !p.exists()
+    });
+    if gone
+        && let Some(mine) = std::env::current_exe()
+            .ok()
+            .map(|e| e.with_file_name(name))
+            .filter(|p| p.exists())
+    {
+        argv[0] = mine.into();
+    }
+    argv
+}
+
 /// 安装持有进程副本并拉起它（阻塞：调用方放进 `spawn_blocking`）。
 pub fn spawn(paths: &Paths, pane_id: &str, holder_src: &Path, s: PaneSpawn) -> Result<(), String> {
     let exe = holder_exe::install(holder_src, &paths.data_dir)
         .map_err(|e| format!("install {}: {e}", holder_src.display()))?;
     let socket = paths.holder_socket(pane_id).map_err(|e| e.to_string())?;
     let spec = SpawnSpec {
-        argv: s.argv,
+        argv: own_berth(s.argv),
         cwd: s.cwd,
         env: s.env,
         cols: s.cols.max(1),
@@ -496,5 +514,24 @@ mod tests {
         held.clear();
         let left = backlog.lock();
         assert_eq!((left.bytes, left.limit), (0, MAX_BACKLOG));
+    }
+}
+
+#[cfg(test)]
+mod own_berth_tests {
+    use super::own_berth;
+
+    /// 记下的 berth 不在了：换成 daemon 同目录的（测试里那份不一定有，就看没变）；别的命令不动。
+    #[test]
+    fn a_missing_berth_is_replaced_and_others_stay() {
+        let name = if cfg!(windows) { "berth.exe" } else { "berth" };
+        let gone = std::env::temp_dir().join("berth-no-such-dir").join(name);
+        let got = own_berth(vec![gone.clone().into(), "attach".into()]);
+        let mine = std::env::current_exe().unwrap().with_file_name(name);
+        let want = if mine.exists() { mine } else { gone };
+        assert_eq!(got[0], want.into_os_string());
+        assert_eq!(got[1], "attach");
+        let sh = std::ffi::OsString::from("/no/such/sh");
+        assert_eq!(own_berth(vec![sh.clone()])[0], sh);
     }
 }

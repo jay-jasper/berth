@@ -51,6 +51,12 @@ pub enum Ask {
         rows: Vec<(String, String)>,
         groups: Vec<String>,
     },
+    /// 配对一台手机（ADE F6）：地址、证书指纹、配对码。
+    Pairing {
+        listen: String,
+        fingerprint: String,
+        code: String,
+    },
     /// 自动更新（C1）：下载这个版本（`ready` = 已经下好，问要不要重启并换上）。
     Update {
         version: String,
@@ -435,6 +441,36 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Settings(..) => {
             unreachable!("built above")
         }
+        Ask::Pairing {
+            listen,
+            fingerprint,
+            code,
+        } => {
+            let mut items = vec![Item::Text(
+                tr!("用手机扫这个码（和这台电脑在同一个网络里），5 分钟内有效、只能用一次：")
+                    .into(),
+            )];
+            // 扫码打开网页，配对码在 # 后面（不发给服务器，网页自己填上）。
+            if let Ok(qr) = qrcode::QrCode::new(format!("https://{listen}/#code={code}")) {
+                use qrcode::render::unicode::Dense1x2;
+                items.push(Item::Mono(
+                    qr.render::<Dense1x2>()
+                        .dark_color(Dense1x2::Light)
+                        .light_color(Dense1x2::Dark)
+                        .build(),
+                ));
+            }
+            items.push(Item::Text(tr!(
+                "或打开 https://{listen}，输入 {code}",
+                listen = listen,
+                code = code
+            )));
+            items.push(Item::Muted(tr!(
+                "先核对浏览器里的证书指纹：{fp}",
+                fp = fingerprint
+            )));
+            (tr!("配对新设备").into(), items, tr!("好"), false)
+        }
         Ask::Update {
             version,
             notes,
@@ -681,6 +717,31 @@ fn preview(text: &str) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
+
+    /// 配对框：二维码（等宽）、地址与配对码、要核对的指纹。
+    #[test]
+    fn pairing_shows_a_qr_code_and_the_fingerprint() {
+        let f = form(&Ask::Pairing {
+            listen: "192.168.1.5:7420".into(),
+            fingerprint: "AB:CD".into(),
+            code: "123456".into(),
+        });
+        assert!(
+            f.items
+                .iter()
+                .any(|i| matches!(i, Item::Mono(q) if q.contains('█')))
+        );
+        assert!(
+            f.items
+                .iter()
+                .any(|i| matches!(i, Item::Text(t) if t.contains("123456")))
+        );
+        assert!(
+            f.items
+                .iter()
+                .any(|i| matches!(i, Item::Muted(t) if t.contains("AB:CD")))
+        );
+    }
     #[test]
     fn the_rename_form_starts_from_the_given_name() {
         let f = form(&Ask::Rename {

@@ -1611,7 +1611,11 @@ impl Daemon {
             let conf = d.wt.confs.get(&w.repo).cloned().unwrap_or_default();
             let archive = conf.archive_commands();
             let repo_id = d.repo_id(&w.repo);
-            let unapproved = d.approvals().pending(&repo_id, &archive).len();
+            let unapproved = if d.state.workspaces.level_of_worktree(&w.id) >= 2 {
+                0
+            } else {
+                d.approvals().pending(&repo_id, &archive).len()
+            };
             let panes: Vec<String> = d
                 .state
                 .panes()
@@ -1659,7 +1663,9 @@ impl Daemon {
         let conf = self.wt.confs.get(&w.repo).cloned().unwrap_or_default();
         let archive = conf.archive_commands();
         let repo_id = self.repo_id(&w.repo);
-        let approved = self.approvals().pending(&repo_id, &archive).is_empty();
+        // 放手的工作区：仓库命令这一次不等批准（不写进批准记录）。
+        let free = self.state.workspaces.level_of_worktree(&w.id) >= 2;
+        let approved = free || self.approvals().pending(&repo_id, &archive).is_empty();
         if !archive.is_empty() && !approved && !rm.force {
             return self.wt_reply(
                 conn,
@@ -1670,7 +1676,11 @@ impl Daemon {
             );
         }
         // 窗口里确认过的强制删除：没批准的 archive 比用户看到的多了，就不按那次确认跳过它们。
-        let unapproved = self.approvals().pending(&repo_id, &archive).len();
+        let unapproved = if free {
+            0
+        } else {
+            self.approvals().pending(&repo_id, &archive).len()
+        };
         if rm.confirmed && rm.force && unapproved > rm.seen_unapproved as usize {
             return self.wt_reply(
                 conn,

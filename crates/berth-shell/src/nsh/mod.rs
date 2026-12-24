@@ -621,14 +621,44 @@ pub enum SidebarEntry {
     Others,
     /// 「其他机器」组的标题。
     HostsTitle,
+    /// 有别的机器时，本机那一组的标题。
+    LocalTitle,
     /// 别的机器（ADE F5）：名字、一行说明、有没有在等你的。点它打开那台机器的窗口。
     Host {
         name: String,
         line: String,
         waiting: bool,
-        /// 它的 pane：(id, 标题)，「更多」菜单里点一个在本机的分屏里打开。
-        panes: Vec<(String, String)>,
+        /// 它的 pane（按工作区排好），点一个在本机的分屏里打开。
+        rows: Vec<HostRow>,
+        /// 在等回答的请求。
+        requests: Vec<HostRequest>,
     },
+}
+
+/// 别的机器上的一个 pane（侧栏里列在那台机器下面）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRow {
+    pub id: String,
+    pub label: String,
+    /// 工作区（目录名）；换了才画一行小标题。
+    pub group: String,
+    pub look: HostLook,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostLook {
+    Idle,
+    Working,
+    Waiting,
+}
+
+/// 别的机器上一个在等回答的请求。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRequest {
+    pub id: u64,
+    pub summary: String,
+    /// 要填的表单：侧栏里答不了。
+    pub form: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -726,6 +756,8 @@ pub enum SidebarAction {
     OpenHostPane(String, String),
     /// 别的机器的「更多」菜单里的「重新连」。
     ReconnectHosts,
+    /// 侧栏里答别的机器上的请求：(机器, 请求 id, 允许这一次 / 拒绝)。
+    AnswerHostFeed(String, u64, bool),
     /// worktree「更多」菜单里选的放手程度：(工作区, 档位)。
     SetLevel(String, u32),
     /// 「添加仓库…」
@@ -1742,6 +1774,12 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             FormItem::Text(s) => col.child(text(s)),
             FormItem::Muted(s) => col.child(text(s).text_color(tok("fg.secondary"))),
             FormItem::Danger(s) => col.child(text(s).text_color(tok("status.error"))),
+            FormItem::Mono(s) => col.child(
+                text(s)
+                    .font_family("monospace")
+                    .text_size(px(10.0))
+                    .line_height(px(10.0)),
+            ),
             FormItem::Input {
                 key,
                 label,

@@ -120,12 +120,26 @@ impl Daemon {
                     Reason::Invalid,
                     tr!("改放手程度要在你自己的终端里运行，或在 Berth 窗口里点（pane 里的程序不能给自己放宽）").into(),
                 )),
-                Ok(()) => self
-                    .state
-                    .workspaces
-                    .set_level(&l.workspace, l.level)
-                    .map(|ws| (vec![ws], String::new()))
-                    .map_err(|e| (Reason::NotFound, e)),
+                Ok(()) => {
+                    // 还没开过 pane 的 worktree 也能先定档位：工作区现在建。
+                    if self.state.workspaces.get(&l.workspace).is_none()
+                        && let Some(w) = l
+                            .workspace
+                            .strip_prefix("wt:")
+                            .and_then(|id| self.state.worktrees().find(|w| w.id == id))
+                    {
+                        let key = crate::workspaces::Key::Worktree {
+                            id: w.id.clone(),
+                            path: w.path.clone(),
+                        };
+                        self.state.workspaces.ensure_key(&key);
+                    }
+                    self.state
+                        .workspaces
+                        .set_level(&l.workspace, l.level)
+                        .map(|ws| (vec![ws], String::new()))
+                        .map_err(|e| (Reason::NotFound, e))
+                }
             },
             Command::TabRename(t) => match self.ws_of_tab(&t.tab) {
                 None => Err((Reason::NotFound, format!("no tab {:?}", t.tab))),

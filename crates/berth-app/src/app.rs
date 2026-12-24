@@ -141,6 +141,8 @@ const NEXT_TAB: ShortcutId = ShortcutId(62);
 const PREV_TAB: ShortcutId = ShortcutId(63);
 /// 菜单「检查更新…」（C1）。
 const CHECK_UPDATE: ShortcutId = ShortcutId(74);
+/// 菜单「配对新设备…」（ADE F6）。
+const PAIR_DEVICE: ShortcutId = ShortcutId(75);
 const TAB_N: [ShortcutId; 9] = [
     ShortcutId(64),
     ShortcutId(65),
@@ -1400,6 +1402,7 @@ impl App {
             let mut entries = sidebar::entries(&model, active);
             // 本机窗口：配置里的远端各占一行，在最下面。
             if self.remote.is_none() && !self.hosts.borrow().is_empty() {
+                entries.insert(0, berth_shell::nsh::SidebarEntry::LocalTitle);
                 entries.push(berth_shell::nsh::SidebarEntry::HostsTitle);
                 for (name, st) in self.hosts.borrow().iter() {
                     let (line, waiting) = match st {
@@ -1416,19 +1419,16 @@ impl App {
                             s.waiting > 0,
                         ),
                     };
-                    let panes = match st {
-                        HostState::Up(s) => s
-                            .rows
-                            .iter()
-                            .map(|r| (r.id.clone(), r.label.clone()))
-                            .collect(),
-                        _ => Vec::new(),
+                    let (rows, requests) = match st {
+                        HostState::Up(s) => host_lines(s),
+                        _ => (Vec::new(), Vec::new()),
                     };
                     entries.push(berth_shell::nsh::SidebarEntry::Host {
                         name: name.clone(),
                         line,
                         waiting,
-                        panes,
+                        rows,
+                        requests,
                     });
                 }
             }
@@ -1849,7 +1849,8 @@ impl App {
                 | Ask::Appearance(_)
                 | Ask::Keys(..)
                 | Ask::Remotes(_)
-                | Ask::Settings(..),
+                | Ask::Settings(..)
+                | Ask::Pairing { .. },
             ) => {}
             Some(Ask::Update { ready, .. }) => self.update_go(w, ready),
             Some(Ask::Link { uri, reveal, .. }) => {
@@ -2279,6 +2280,45 @@ impl App {
     }
 
     /// 配置里打开了的话，每天查一次新版本。远端窗口不查：本机的那个会查。
+    /// 「配对新设备…」：向本机 daemon 要一个配对码，弹出二维码（ADE F6）。远程控制没开就说怎么开。
+    fn pair_device(&self, w: WindowId) {
+        if self.remote.is_some() {
+            return set_status(tr!("配对设备要在本机的窗口里做"));
+        }
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = crate::review::request_once(
+                &at,
+                term_proto::msg::request::Req::RemoteControl(
+                    term_proto::msg::RemoteControlRequest {
+                        pair: true,
+                        ..Default::default()
+                    },
+                ),
+            );
+            post_ui(Box::new(move || {
+                with_app(|a| match got {
+                    Ok(term_proto::msg::response::Resp::RemoteControl(r))
+                        if !r.listen.is_empty() =>
+                    {
+                        a.ask(
+                            w,
+                            Ask::Pairing {
+                                listen: r.listen,
+                                fingerprint: r.fingerprint,
+                                code: r.code,
+                            },
+                        )
+                    }
+                    Ok(_) => set_status(tr!(
+                        "远程控制没开：在配置里写 [remote_control] listen = \"地址:端口\"（只写你信得过的网卡的地址），再重启 daemon"
+                    )),
+                    Err(e) => set_status(&e),
+                })
+            }));
+        });
+    }
+
     fn check_update(&self) {
         if self.remote.is_some() {
             return;
@@ -2899,6 +2939,48 @@ impl App {
             SidebarAction::OpenHostPane(host, pane) => {
                 let berth = crate::welcome::berth_cli().to_string_lossy().into_owned();
                 self.new_pane_with(w, berth_client::hosts::attach_argv(&berth, &host, &pane));
+            }
+            // 侧栏里答别的机器上的请求：连那台机器的 daemon，像在它的窗口里点一样（那边照样核对、记日志）。
+            SidebarAction::AnswerHostFeed(host, id, allow) => {
+                let Some(argv) = self
+                    .watched
+                    .borrow()
+                    .iter()
+                    .find(|(n, _)| *n == host)
+                    .map(|(_, a)| a.clone())
+                else {
+                    return;
+                };
+                std::thread::spawn(move || {
+                    use term_proto::msg::FeedDecision;
+                    let cmd = term_proto::msg::command_envelope::Command::AnswerFeed(
+                        term_proto::msg::AnswerFeed {
+                            id,
+                            decision: if allow {
+                                FeedDecision::Allow
+                            } else {
+                                FeedDecision::Deny
+                            } as i32,
+                            ..Default::default()
+                        },
+                    );
+                    let got = DaemonAt::Remote(argv)
+                        .client(term_proto::msg::ClientKind::App)
+                        .map_err(|e| e.to_string())
+                        .and_then(|mut c| c.command(cmd).map_err(|e| e.to_string()));
+                    let refused = match got {
+                        Ok(r) => match r.reply {
+                            Some(term_proto::msg::command_reply::Reply::Rejected(x)) => {
+                                Some(x.message)
+                            }
+                            _ => None,
+                        },
+                        Err(e) => Some(e),
+                    };
+                    if let Some(why) = refused {
+                        post_ui(Box::new(move || set_status(&why)));
+                    }
+                });
             }
             SidebarAction::SetLevel(workspace, level) => {
                 let at = self.daemon_at();
@@ -5397,6 +5479,41 @@ fn context_block(text: &str, lang: &str) -> String {
 }
 
 /// 一台别的机器现在怎样（ADE F5）。
+/// 侧栏里一台别的机器下面的行：它的 pane 与在等回答的请求。
+fn host_lines(
+    s: &berth_client::hosts::Summary,
+) -> (
+    Vec<berth_shell::nsh::HostRow>,
+    Vec<berth_shell::nsh::HostRequest>,
+) {
+    use berth_client::hosts::PaneLook;
+    use berth_shell::nsh::{HostLook, HostRequest, HostRow};
+    let rows = s
+        .rows
+        .iter()
+        .map(|r| HostRow {
+            id: r.id.clone(),
+            label: r.label.clone(),
+            group: r.workspace.clone(),
+            look: match r.state {
+                PaneLook::Idle => HostLook::Idle,
+                PaneLook::Working => HostLook::Working,
+                PaneLook::Waiting => HostLook::Waiting,
+            },
+        })
+        .collect();
+    let requests = s
+        .feed
+        .iter()
+        .map(|f| HostRequest {
+            id: f.id,
+            summary: f.summary.clone(),
+            form: f.form,
+        })
+        .collect();
+    (rows, requests)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum HostState {
     Connecting,
@@ -5436,6 +5553,7 @@ fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::
         E::Separator,
         item(tr!("设置…"), SETTINGS),
         item(tr!("检查更新…"), CHECK_UPDATE),
+        item(tr!("配对新设备…"), PAIR_DEVICE),
     ];
     if mac {
         app.extend([
@@ -5546,6 +5664,8 @@ fn run_shortcut(a: &Rc<App>, id: ShortcutId, w: WindowId) {
         a.open_prefs();
     } else if id == CHECK_UPDATE {
         a.update_step(w);
+    } else if id == PAIR_DEVICE {
+        a.pair_device(w);
     } else if id == RENAME {
         let model = a.model.borrow();
         let picked = model.selected(w).and_then(|id| {

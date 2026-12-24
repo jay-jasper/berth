@@ -23,6 +23,7 @@ berth-client = { path = "../berth-client" }
 berth-theme = { path = "../berth-theme" }
 toml.workspace = true
 berth-ui-model = { path = "../berth-ui-model" }
+qrcode = { version = "0.14", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

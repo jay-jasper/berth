@@ -217,6 +217,11 @@ impl Workspaces {
         }
     }
 
+    /// 没有就建一个空的工作区（定档位用）。
+    pub fn ensure_key(&mut self, key: &Key) {
+        self.ensure(key);
+    }
+
     fn ensure(&mut self, key: &Key) -> usize {
         let id = ws_id(key);
         if let Some(i) = self.list.iter().position(|w| w.id == id) {
@@ -312,10 +317,11 @@ impl Workspaces {
         changed
     }
 
-    /// 没有标签的目录工作区去掉（worktree 的留着：侧栏还列 worktree）。调用方对 `get` 不到的 id 发 RemoveWorkspace。
+    /// 没有标签的目录工作区去掉（worktree 的留着：侧栏还列 worktree；改过放手程度的也留着：那个目录里的 Chat 还要用）。
+    /// 调用方对 `get` 不到的 id 发 RemoveWorkspace。
     fn drop_empty(&mut self) {
         self.list
-            .retain(|w| !(w.worktree.is_empty() && w.tabs.is_empty()));
+            .retain(|w| !(w.worktree.is_empty() && w.tabs.is_empty() && w.level == 0));
     }
 
     /// 恢复出来的 `new` 顶替 `old`：`new` 从它被放进的地方拿掉，`old` 的位置换成 `new`。`old` 不在树里就不动。
@@ -807,6 +813,23 @@ mod tests {
         w.add_pane("p2", &wt("w1"), &tab);
         assert_eq!(w.prune(|p| p == "p2"), vec!["wt:w1".to_string()]);
         assert_eq!(terminal_panes(w.get("wt:w1").unwrap(), &tab), ["p2"]);
+    }
+
+    /// 目录工作区的放手程度不因为最后一个 pane 关了（或重启时 pane 都不在了）就丢：只开了 Chat 的目录也记得。
+    #[test]
+    fn a_folder_keeps_its_level_without_tabs() {
+        let mut w = Workspaces::default();
+        let k = Key::Folder { path: "/r".into() };
+        w.add_pane("p1", &k, "");
+        let id = w.list()[0].id.clone();
+        w.set_level(&id, 1).unwrap();
+        w.remove_pane("p1");
+        assert_eq!(w.get(&id).map(|x| x.level), Some(1));
+        // 谨慎的空目录照旧去掉。
+        w.set_level(&id, 0).unwrap();
+        w.add_pane("p2", &k, "");
+        w.remove_pane("p2");
+        assert!(w.get(&id).is_none());
     }
 
     #[test]

@@ -373,77 +373,14 @@ pub(super) fn sidebar_view(
             SidebarEntry::Folder { name, .. } => list.child(group_header(&name, Vec::new())),
             SidebarEntry::Others => list.child(group_header(tr!("其他"), Vec::new())),
             SidebarEntry::HostsTitle => list.child(group_header(tr!("其他机器"), Vec::new())),
+            SidebarEntry::LocalTitle => list.child(group_header(tr!("本机"), Vec::new())),
             SidebarEntry::Host {
                 name,
                 line,
                 waiting,
-                panes,
-            } => {
-                let open = name.clone();
-                let host = name.clone();
-                let more =
-                    icon_button(Icon::More, tr!("更多"), move || {
-                        let mut items = Vec::new();
-                        for (id, label) in &panes {
-                            let (host, id) = (host.clone(), id.clone());
-                            items.push(
-                                MenuItem::new(tr!("在这里打开：{pane}", pane = label)).on_select(
-                                    move || {
-                                        sidebar_action(
-                                            handle,
-                                            SidebarAction::OpenHostPane(host.clone(), id.clone()),
-                                        )
-                                    },
-                                ),
-                            );
-                        }
-                        if items.is_empty() {
-                            items.push(MenuItem::new(tr!("那边没有 pane")).disabled(true));
-                        }
-                        items.push(MenuItem::separator());
-                        items.push(MenuItem::new(tr!("重新连")).on_select(move || {
-                            sidebar_action(handle, SidebarAction::ReconnectHosts)
-                        }));
-                        show_menu(items);
-                    });
-                list.child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .child(
-                            view().flex_1().child(
-                                view()
-                                    .flex_col()
-                                    .px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded(px(6.0))
-                                    .hover(|s| s.bg(tok("hover")))
-                                    .focusable(true)
-                                    .label(tr!("打开 {name} 的窗口", name = name).to_string())
-                                    .on_press(move |_: &()| {
-                                        sidebar_action(
-                                            handle,
-                                            SidebarAction::OpenHost(open.clone()),
-                                        )
-                                    })
-                                    .child(
-                                        text(name)
-                                            .text_size(px(12.5))
-                                            .text_color(tok("fg.primary")),
-                                    )
-                                    .child(small(
-                                        line,
-                                        if waiting {
-                                            "status.waiting"
-                                        } else {
-                                            "fg.tertiary"
-                                        },
-                                    )),
-                            ),
-                        )
-                        .child(more),
-                )
-            }
+                rows,
+                requests,
+            } => host_lines(handle, list, name, line, waiting, rows, requests),
         };
     }
     col = col.child(list);
@@ -518,6 +455,140 @@ pub(super) fn text_button(label: String, primary: bool, action: impl Fn() + 'sta
         .child(text(label).text_size(px(11.5)).text_color(tok(fg)))
         .on_press(move |_: &()| action())
         .into_element()
+}
+
+/// 别的机器（ADE F5）：标题行（点它打开那台机器的窗口），下面按工作区列出它的 pane（点一个在本机的分屏里打开），
+/// 再下面是在等回答的请求（这里直接答；表单要到那台机器的窗口）。
+fn host_lines(
+    handle: u32,
+    mut list: List,
+    name: String,
+    line: String,
+    waiting: bool,
+    rows: Vec<super::HostRow>,
+    requests: Vec<super::HostRequest>,
+) -> List {
+    let open = name.clone();
+    let more = icon_button(Icon::More, tr!("更多"), move || {
+        show_menu(vec![MenuItem::new(tr!("重新连")).on_select(move || {
+            sidebar_action(handle, SidebarAction::ReconnectHosts)
+        })]);
+    });
+    list = list.child(
+        view()
+            .flex_row()
+            .items_center()
+            .child(
+                view().flex_1().child(
+                    view()
+                        .flex_col()
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .hover(|s| s.bg(tok("hover")))
+                        .focusable(true)
+                        .label(tr!("打开 {name} 的窗口", name = name).to_string())
+                        .on_press(move |_: &()| {
+                            sidebar_action(handle, SidebarAction::OpenHost(open.clone()))
+                        })
+                        .child(
+                            text(name.clone())
+                                .text_size(px(12.5))
+                                .text_color(tok("fg.primary")),
+                        )
+                        .child(small(
+                            line,
+                            if waiting {
+                                "status.waiting"
+                            } else {
+                                "fg.tertiary"
+                            },
+                        )),
+                ),
+            )
+            .child(more),
+    );
+    let mut group = String::new();
+    for r in rows {
+        if r.group != group {
+            group = r.group.clone();
+            if !group.is_empty() {
+                list = list.child(
+                    view()
+                        .pl(px(20.0))
+                        .pt(px(2.0))
+                        .child(small(group.clone(), "fg.tertiary")),
+                );
+            }
+        }
+        let (host, id) = (name.clone(), r.id.clone());
+        let tone = match r.look {
+            super::HostLook::Working => "status.working",
+            super::HostLook::Waiting => "status.waiting",
+            super::HostLook::Idle => "fg.tertiary",
+        };
+        list = list.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .pl(px(20.0))
+                .pr(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .hover(|s| s.bg(tok("hover")))
+                .focusable(true)
+                .label(tr!("在这里打开：{pane}", pane = r.label).to_string())
+                .on_press(move |_: &()| {
+                    sidebar_action(
+                        handle,
+                        SidebarAction::OpenHostPane(host.clone(), id.clone()),
+                    )
+                })
+                .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(tok(tone)))
+                .child(
+                    text(r.label)
+                        .text_size(px(12.0))
+                        .text_color(tok("fg.secondary")),
+                ),
+        );
+    }
+    for q in requests {
+        let mut buttons = view().flex_row().gap(px(6.0)).pt(px(4.0));
+        if q.form {
+            let host = name.clone();
+            buttons = buttons.child(text_button(
+                tr!("到那台机器的窗口里答").to_string(),
+                false,
+                move || sidebar_action(handle, SidebarAction::OpenHost(host.clone())),
+            ));
+        } else {
+            let (h1, h2, id) = (name.clone(), name.clone(), q.id);
+            buttons = buttons
+                .child(text_button(
+                    tr!("允许这一次").to_string(),
+                    true,
+                    move || {
+                        sidebar_action(handle, SidebarAction::AnswerHostFeed(h1.clone(), id, true))
+                    },
+                ))
+                .child(text_button(tr!("拒绝").to_string(), false, move || {
+                    sidebar_action(handle, SidebarAction::AnswerHostFeed(h2.clone(), id, false))
+                }));
+        }
+        list = list.child(
+            view()
+                .ml(px(20.0))
+                .mr(px(8.0))
+                .my(px(2.0))
+                .p(px(8.0))
+                .rounded(px(8.0))
+                .bg(tok("hover"))
+                .child(small(q.summary, "status.waiting"))
+                .child(buttons),
+        );
+    }
+    list
 }
 
 fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> List {

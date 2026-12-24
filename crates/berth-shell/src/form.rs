@@ -10,6 +10,8 @@ pub enum Item {
     Muted(String),
     /// 红色的警告。
     Danger(String),
+    /// 等宽、行距紧的字（终端里画的二维码之类）。
+    Mono(String),
     /// 单行输入框。
     Input {
         key: String,
@@ -269,7 +271,11 @@ impl Form {
                     out.insert(key.clone(), initial.clone());
                     out.insert(CARET.into(), caret.to_string());
                 }
-                Item::Text(_) | Item::Muted(_) | Item::Danger(_) | Item::Pick { .. } => {}
+                Item::Text(_)
+                | Item::Muted(_)
+                | Item::Danger(_)
+                | Item::Mono(_)
+                | Item::Pick { .. } => {}
             }
         }
         out

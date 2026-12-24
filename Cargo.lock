@@ -233,6 +233,7 @@ dependencies = [
  "libc",
  "log",
  "png",
+ "qrcode",
  "term-core",
  "term-proto",
  "tokio",

@@ -473,6 +473,54 @@ fn archive_gates_removal() {
     assert!(path.parent().unwrap().join("archived.out").exists());
 }
 
+/// 放手的工作区（ADE F4）：archive 命令不等批准就跑（不写进批准记录）。
+#[test]
+fn a_hands_off_worktree_runs_archive_without_approval() {
+    let p = paths("wt4f");
+    let _c = Cleanup(p.clone());
+    let root = repo("4f");
+    std::fs::write(
+        root.join("berth.toml"),
+        "[worktree]\narchive = [\"echo archived > ../free.out\"]\n",
+    )
+    .unwrap();
+    let path = PathBuf::from(
+        ok(berth(
+            &p,
+            &[
+                "worktree",
+                "new",
+                "--branch",
+                "f",
+                "--repo",
+                s(&root),
+                "--wait",
+            ],
+        ))
+        .trim(),
+    );
+    let wts: serde_json::Value = serde_json::from_str(&ok(berth(
+        &p,
+        &["worktree", "ls", "--json", "--repo", s(&root)],
+    )))
+    .unwrap();
+    let id = wts["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["branch"] == "f")
+        .and_then(|w| w["id"].as_str())
+        .unwrap()
+        .to_string();
+    ok(berth(
+        &p,
+        &["workspace", "level", &format!("wt:{id}"), "free"],
+    ));
+    ok(berth(&p, &["worktree", "rm", "f"]));
+    assert!(!path.exists());
+    assert!(path.parent().unwrap().join("free.out").exists());
+}
+
 #[test]
 fn external_worktrees_repos_and_diff() {
     let p = paths("wt5");
