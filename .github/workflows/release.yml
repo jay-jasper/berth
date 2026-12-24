@@ -43,6 +43,10 @@ jobs:
           fi
       - name: Shell scripts
         run: shellcheck scripts/*.sh
+      # 发版前查依赖：许可证、禁用的 crate、来源与安全公告（C5）。有公告就拦，确实不影响的在 deny.toml 里写明。
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
 
   macos:
     needs: [check, linux-remote]

@@ -135,6 +135,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      # 许可证、禁用的 crate、来源，还有安全公告（RustSec）：都查（C5）。
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check bans licenses
+          command: check

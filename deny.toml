@@ -39,3 +39,16 @@ confidence-threshold = 0.9
 [licenses.private]
 # 我们自己的 crate（不发到 crates.io）：许可证由仓库根的 LICENSE 定。
 ignore = true
+
+# 依赖的安全公告（RustSec）：有公告就拦；确实不影响的写进 ignore 并说明原因（C5）。
+[advisories]
+ignore = [
+  # 只是「没人维护了」，不是漏洞。换成 harfbuzz 的 harfrust 是单独的一件事（字形排版，berth-render）。
+  { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; migration to harfrust tracked separately" },
+]
+
+# 依赖只从 crates.io 与 nsh 的仓库来。
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = ["https://github.com/longbridge/nsh"]
