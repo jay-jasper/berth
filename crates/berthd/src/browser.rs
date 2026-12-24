@@ -843,12 +843,77 @@ fn pick(cdp: &Arc<Cdp>, tab: &Tab) -> OpResult<(String, Vec<u8>)> {
             decode_base64(r["data"].as_str()?)
         })
         .unwrap_or_default();
-    Ok((assemble(&url, &html, &css), png))
+    // 源码位置：框架的开发模式在元素上留的（找不到就不写）。
+    let source = cdp
+        .call(s, "DOM.resolveNode", json!({ "backendNodeId": node }))
+        .ok()
+        .and_then(|r| r["object"]["objectId"].as_str().map(str::to_string))
+        .and_then(|object| {
+            cdp.call(
+                s,
+                "Runtime.callFunctionOn",
+                json!({ "objectId": object, "functionDeclaration": SOURCE_JS, "returnByValue": true }),
+            )
+            .ok()
+        })
+        .and_then(|r| source_of(&r["result"]["value"]));
+    Ok((assemble(&url, &html, &css, source.as_deref()), png))
 }
 
-/// 拾取到的元素写成给 agent 的批注：地址、HTML 片段（截断）、不是默认值的几项样式。
-/// shortcut: 没有接 source map（源码位置），框架的开发模式自带源码位置时再加。
-pub(crate) fn assemble(url: &str, html: &str, css: &[(String, String)]) -> String {
+/// 在拾到的元素与它的祖先上找框架开发模式留的源码位置：React（18 及以前的 `_debugSource`；
+/// 19 只有组件名）、Vue（`__file`）、Svelte（`__svelte_meta`）、构建插件加的 `data-inspector-*` / `data-source-*`。
+// shortcut: 不解 source map；React 19 只给组件名。要行号时用框架的开发插件（会加 data 属性）。
+const SOURCE_JS: &str = r#"function () {
+  let component = null;
+  for (let el = this, depth = 0; el && depth < 40; el = el.parentElement, depth++) {
+    const d = el.dataset || {};
+    const file = d.inspectorRelativePath || d.sourceFile || d.sourcePath;
+    if (file) return { file, line: +(d.inspectorLine || d.sourceLine) || 0, column: +(d.inspectorColumn || d.sourceColumn) || 0, via: "data" };
+    const sv = el.__svelte_meta && el.__svelte_meta.loc;
+    if (sv && sv.file) return { file: sv.file, line: sv.line || 0, column: (sv.column || 0) + 1, via: "svelte" };
+    const vc = el.__vueParentComponent;
+    if (vc && vc.type && vc.type.__file) return { file: vc.type.__file, line: 0, column: 0, via: "vue" };
+    if (el.__vue__ && el.__vue__.$options && el.__vue__.$options.__file) return { file: el.__vue__.$options.__file, line: 0, column: 0, via: "vue" };
+    const key = Object.keys(el).find(k => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$"));
+    if (key) {
+      for (let f = el[key]; f; f = f.return) {
+        const s = f._debugSource;
+        if (s && s.fileName) return { file: s.fileName, line: s.lineNumber || 0, column: s.columnNumber || 0, via: "react" };
+        const t = f.type;
+        if (!component && typeof t === "function" && (t.displayName || t.name)) component = t.displayName || t.name;
+      }
+    }
+  }
+  return component ? { component, via: "react" } : null;
+}"#;
+
+/// 页面给的源码位置写成一行：`文件:行:列（框架）`，或只有组件名。页面不可信：去掉控制字符、截短。
+fn source_of(v: &Value) -> Option<String> {
+    let clean = |s: &str, max: usize| -> String {
+        s.chars().filter(|c| !c.is_control()).take(max).collect()
+    };
+    let via = clean(v["via"].as_str().unwrap_or(""), 20);
+    if let Some(file) = v["file"].as_str().filter(|f| !f.is_empty()) {
+        let mut out = clean(file, 300);
+        if let Some(line) = v["line"].as_u64().filter(|l| *l > 0) {
+            out.push_str(&format!(":{line}"));
+            if let Some(col) = v["column"].as_u64().filter(|c| *c > 0) {
+                out.push_str(&format!(":{col}"));
+            }
+        }
+        return Some(format!("{out}（{via}）"));
+    }
+    let component = v["component"].as_str().filter(|c| !c.is_empty())?;
+    Some(format!("{}（{via}）", clean(component, 80)))
+}
+
+/// 拾取到的元素写成给 agent 的批注：源码位置（有的话）、地址、HTML 片段（截断）、不是默认值的几项样式。
+pub(crate) fn assemble(
+    url: &str,
+    html: &str,
+    css: &[(String, String)],
+    source: Option<&str>,
+) -> String {
     let cut = html.chars().count() > PICKED_HTML;
     let mut html: String = html.chars().take(PICKED_HTML).collect();
     if cut {
@@ -859,11 +924,15 @@ pub(crate) fn assemble(url: &str, html: &str, css: &[(String, String)]) -> Strin
         .filter(|(n, v)| interesting(n, v))
         .map(|(n, v)| format!("{n}: {v}"))
         .collect();
-    let mut out = tr!(
+    let mut out = match source {
+        Some(src) => tr!("源码：{src}\n", src = src).to_string(),
+        None => String::new(),
+    };
+    out.push_str(&tr!(
         "网页元素（{url}）：\n```html\n{html}\n```\n",
         url = url,
         html = html
-    );
+    ));
     if !styles.is_empty() {
         out.push_str(&tr!("样式：\n{v}\n", v = styles.join("\n")));
     }
@@ -1381,7 +1450,7 @@ mod tests {
             ("color".to_string(), "rgb(255, 0, 0)".to_string()),
             ("cursor".to_string(), "pointer".to_string()),
         ];
-        let note = assemble("http://x/", "<button class=\"go\">Go</button>", &css);
+        let note = assemble("http://x/", "<button class=\"go\">Go</button>", &css, None);
         assert_eq!(
             note,
             "网页元素（http://x/）：\n```html\n<button class=\"go\">Go</button>\n```\n样式：\ndisplay: flex\ncolor: rgb(255, 0, 0)\n"
@@ -1395,7 +1464,18 @@ mod tests {
             "{shown}"
         );
         let long = "x".repeat(PICKED_HTML + 10);
-        assert!(assemble("u", &long, &[]).contains("截断了"));
+        assert!(assemble("u", &long, &[], None).contains("截断了"));
+        // 框架的开发模式给了源码位置：写在最前面（页面给的，洗过、截短）。
+        let src = source_of(
+            &json!({"file": "/repo/src/App.tsx\u{1b}[31m", "line": 12, "column": 5, "via": "react"}),
+        );
+        assert_eq!(src.as_deref(), Some("/repo/src/App.tsx[31m:12:5（react）"));
+        assert_eq!(
+            source_of(&json!({"component": "Card", "via": "react"})).as_deref(),
+            Some("Card（react）")
+        );
+        assert_eq!(source_of(&Value::Null), None);
+        assert!(assemble("u", "<b/>", &[], src.as_deref()).starts_with("源码：/repo/src/App.tsx"));
         assert_eq!(decode_base64("aGk=").unwrap(), b"hi");
     }
 }

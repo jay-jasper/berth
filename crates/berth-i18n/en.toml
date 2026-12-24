@@ -1135,3 +1135,4 @@
 "这个 agent 不支持接着会话（session/load）" = "This agent can't continue sessions (session/load)"
 "agent 要填一张看不懂的表单，没有答" = "The agent sent a form Berth can't show; declined"
 "agent 问你（在收件箱里答，或 berth feed answer）" = "The agent asks you (answer in the inbox, or with berth feed answer)"
+"源码：{src}\n" = "Source: {src}\n"
