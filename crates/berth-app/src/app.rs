@@ -1227,6 +1227,145 @@ impl App {
         });
     }
 
+    /// 一题多做：后台开始，状态行说进展。
+    fn try_start(&self, repo: String, name: String, text: String, agents: Vec<Vec<String>>) {
+        set_status(&tr!(
+            "正在为「{name}」起 {n} 个 agent…",
+            name = name,
+            n = agents.len()
+        ));
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| {
+                    berth_client::tries::start(&mut c, &repo, &name, &text, agents, "")
+                });
+            post_ui(Box::new(move || match got {
+                Ok(made) => set_status(&tr!(
+                    "「{name}」交给了 {n} 个 agent；做完用仓库菜单的「比较一题多做…」",
+                    name = name,
+                    n = made.len()
+                )),
+                Err(e) => set_status(&tr!("一题多做没开起来：{e}", e = e)),
+            }));
+        });
+    }
+
+    /// 比较一组（`name` 没给：先看有几组，不止一组就让人选）。
+    fn try_compare(self: &Rc<App>, w: WindowId, repo: String, name: Option<String>) {
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| {
+                    let name = match name {
+                        Some(n) => n,
+                        None => {
+                            let groups = berth_client::tries::groups(&mut c, &repo, "")?;
+                            match groups.len() {
+                                0 => return Err(tr!("这个仓库里还没有一题多做").into()),
+                                1 => groups[0].clone(),
+                                _ => return Ok((String::new(), Vec::new(), groups)),
+                            }
+                        }
+                    };
+                    let rows = berth_client::tries::status(&mut c, &repo, &name, "")?
+                        .into_iter()
+                        .map(|s| {
+                            let line = tr!(
+                                "{files} 个文件  +{ins} -{del}  {branch}",
+                                files = s.files,
+                                ins = s.insertions,
+                                del = s.deletions,
+                                branch = s.branch
+                            );
+                            (s.agent, line.to_string())
+                        })
+                        .collect();
+                    Ok((name, rows, Vec::new()))
+                });
+            post_ui(Box::new(move || {
+                with_app(|a| match got {
+                    Ok((name, rows, groups)) => a.ask(
+                        w,
+                        Ask::TryCompare {
+                            repo,
+                            name,
+                            rows,
+                            groups,
+                        },
+                    ),
+                    Err(e) => set_status(&tr!("比较不了：{e}", e = e)),
+                })
+            }));
+        });
+    }
+
+    /// 打开第 `i` 份的审查窗口（它的 worktree 里的 pane）。
+    fn try_review(self: &Rc<App>, w: WindowId, repo: &str, name: &str, i: usize) {
+        let Some(Ask::TryCompare { rows, .. }) = self.asks.borrow().get(&w).cloned() else {
+            return;
+        };
+        let Some(agent) = rows.get(i).map(|r| r.0.clone()) else {
+            return;
+        };
+        let branch = format!("try-{}-{agent}", berth_client::tries::slug(name));
+        let _ = repo;
+        let pane = {
+            let model = self.model.borrow();
+            let wt = model
+                .worktrees()
+                .iter()
+                .find(|x| x.branch == branch)
+                .map(|x| x.id.clone());
+            wt.and_then(|id| {
+                model
+                    .panes()
+                    .iter()
+                    .find(|p| p.worktree == id)
+                    .map(|p| p.id.clone())
+            })
+        };
+        match pane {
+            Some(p) => self.open_review(self.window(w), p),
+            None => set_status(&tr!("{agent} 的 pane 已经不在了", agent = agent)),
+        }
+    }
+
+    /// 采用第 `i` 份：别的删掉（有没提交的改动就停下说）。
+    fn try_adopt(self: &Rc<App>, repo: String, name: String, i: usize) {
+        let at = self.daemon_at();
+        let agent = {
+            let asks = self.asks.borrow();
+            asks.values().find_map(|a| match a {
+                Ask::TryCompare { rows, .. } => rows.get(i).map(|r| r.0.clone()),
+                _ => None,
+            })
+        };
+        let Some(agent) = agent else { return };
+        std::thread::spawn(move || {
+            let got = at
+                .client(term_proto::msg::ClientKind::Cli)
+                .map_err(|e| e.to_string())
+                .and_then(|mut c| {
+                    berth_client::tries::adopt(&mut c, &repo, &name, &agent, false, "")
+                });
+            post_ui(Box::new(move || match got {
+                Ok(branch) => set_status(&tr!(
+                    "留下了 {branch}，别的删掉了；合并到你的分支：git merge {branch}",
+                    branch = branch
+                )),
+                Err(e) => set_status(&tr!(
+                    "没采用：{e}（要连没提交的改动一起删，用 berth try adopt --force）",
+                    e = e
+                )),
+            }));
+        });
+    }
+
     /// Chat 卡片视图的「发送」「停下」：一次请求，失败了在状态行说。
     fn chat_op(self: &Rc<App>, op: term_proto::msg::chat_request::Op) {
         use term_proto::msg::{ChatRequest, request};
@@ -1671,6 +1810,8 @@ impl App {
                 | Ask::Commands(_)
                 | Ask::Welcome { .. }
                 | Ask::Issues { .. }
+                | Ask::TryStart { .. }
+                | Ask::TryCompare { .. }
                 | Ask::Appearance(_)
                 | Ask::Keys(..)
                 | Ask::Remotes(_)
@@ -2618,6 +2759,18 @@ impl App {
             SidebarAction::ForgetRepo(root) => self.wt_input(win, WtInput::ForgetRepo { root }),
             SidebarAction::NewWorktree(repo) => self.wt_input(win, WtInput::OpenNew { repo }),
             SidebarAction::IssueStart(repo) => self.issue_list(w, repo),
+            SidebarAction::TryStart(repo) => {
+                let agents = self
+                    .settings
+                    .borrow()
+                    .config()
+                    .try_agents
+                    .iter()
+                    .map(|a| (berth_client::tries::agent_name(a), a.clone()))
+                    .collect();
+                self.ask(w, Ask::TryStart { repo, agents });
+            }
+            SidebarAction::TryCompare(repo) => self.try_compare(w, repo, None),
             SidebarAction::WorktreeStatus(id) => self.wt_input(win, WtInput::OpenStatus { id }),
             SidebarAction::WorktreeRemove(id) => self.wt_input(win, WtInput::OpenRemove { id }),
             SidebarAction::WorktreeRetry(id) => self.wt_input(win, WtInput::Retry { id }),
@@ -2643,6 +2796,53 @@ impl App {
             SidebarAction::Form(submit) if submit.action.starts_with(crate::prefs::PAGE) => {
                 let page = submit.action[crate::prefs::PAGE.len()..].to_string();
                 self.open_pref_page(w, &page);
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::TryStart { .. })) =>
+            {
+                if submit.action == crate::ask::YES {
+                    let Some(Ask::TryStart { repo, agents }) = self.asks.borrow().get(&w).cloned()
+                    else {
+                        return;
+                    };
+                    let picked: Vec<Vec<String>> = agents
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| submit.on(&format!("agent{i}")))
+                        .map(|(_, a)| a.1.clone())
+                        .collect();
+                    self.try_start(repo, submit.text("name"), submit.text("text"), picked);
+                }
+                if picked_or_cancel(&submit) || submit.action == crate::ask::YES {
+                    self.answer(w, false);
+                }
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::TryCompare { .. })) =>
+            {
+                let Some(Ask::TryCompare {
+                    repo, name, groups, ..
+                }) = self.asks.borrow().get(&w).cloned()
+                else {
+                    return;
+                };
+                let index = |prefix: &str| {
+                    submit
+                        .action
+                        .strip_prefix(prefix)
+                        .and_then(|i| i.parse::<usize>().ok())
+                };
+                if let Some(g) = index("try-group:").and_then(|i| groups.get(i).cloned()) {
+                    self.answer(w, false);
+                    self.try_compare(w, repo, Some(g));
+                } else if let Some(i) = index("try-review:") {
+                    self.try_review(w, &repo, &name, i);
+                } else if let Some(i) = index("try-adopt:") {
+                    self.answer(w, false);
+                    self.try_adopt(repo, name, i);
+                } else if picked_or_cancel(&submit) {
+                    self.answer(w, false);
+                }
             }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Issues { .. })) =>

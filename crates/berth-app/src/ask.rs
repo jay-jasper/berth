@@ -39,6 +39,18 @@ pub enum Ask {
         repo: String,
         issues: Vec<(u64, String, String)>,
     },
+    /// 一题多做（ADE F3）：仓库根、可选的 agent（名字, 命令）。
+    TryStart {
+        repo: String,
+        agents: Vec<(String, Vec<String>)>,
+    },
+    /// 比较一组：仓库根、组名、每份（agent, 一行说明）。`groups`：组不止一个时先选组。
+    TryCompare {
+        repo: String,
+        name: String,
+        rows: Vec<(String, String)>,
+        groups: Vec<String>,
+    },
     /// 自动更新（C1）：下载这个版本（`ready` = 已经下好，问要不要重启并换上）。
     Update {
         version: String,
@@ -205,6 +217,95 @@ pub fn form(ask: &Ask) -> Form {
             bottom: false,
         };
     }
+    if let Ask::TryStart { agents, .. } = ask {
+        let mut items = vec![
+            Item::Input {
+                key: "name".into(),
+                label: tr!("名字（字母、数字，拿来起分支名 try-<名字>-<agent>）").into(),
+                initial: String::new(),
+            },
+            Item::Area {
+                key: "text".into(),
+                initial: String::new(),
+                caret: 0,
+                paths: false,
+            },
+            Item::Muted(
+                tr!("同一个需求交给勾选的 agent，各在自己的 worktree 里做（最多 5 个）：").into(),
+            ),
+        ];
+        for (i, (name, argv)) in agents.iter().enumerate() {
+            items.push(Item::Toggle {
+                key: format!("agent{i}"),
+                label: format!("{name}  ({})", argv.join(" ")),
+                on: i < 2,
+            });
+        }
+        return Form {
+            id: "try-start".into(),
+            title: tr!("一题多做").into(),
+            items,
+            status: None,
+            buttons: vec![
+                Button::new(tr!("取消"), CANCEL),
+                Button::new(tr!("开始"), YES),
+            ],
+            submit: String::new(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
+        };
+    }
+    if let Ask::TryCompare {
+        name, rows, groups, ..
+    } = ask
+    {
+        let mut items = Vec::new();
+        let mut buttons = vec![Button::new(tr!("关闭"), CANCEL)];
+        if !groups.is_empty() {
+            items.push(Item::Muted(tr!("这个仓库里有几组，选一组比较：").into()));
+            for (i, g) in groups.iter().enumerate() {
+                items.push(Item::Pick {
+                    label: sidebar::clean(g),
+                    action: format!("try-group:{i}"),
+                    current: false,
+                });
+            }
+        } else {
+            items.push(Item::Muted(
+                tr!("每份：派活的状态、相对起点改了几个文件、加减几行。「看改动」打开审查窗口；「采用」留下这份、删掉别的（有没提交的改动会停下）。").into(),
+            ));
+            for (i, (agent, line)) in rows.iter().enumerate() {
+                items.push(Item::Text(format!(
+                    "{}  ·  {}",
+                    sidebar::clean(agent),
+                    line
+                )));
+                items.push(Item::Pick {
+                    label: tr!("看 {agent} 的改动", agent = sidebar::clean(agent)),
+                    action: format!("try-review:{i}"),
+                    current: false,
+                });
+                buttons.push(Button::new(
+                    &tr!("采用 {agent}", agent = sidebar::clean(agent)),
+                    &format!("try-adopt:{i}"),
+                ));
+            }
+        }
+        return Form {
+            id: "try-compare".into(),
+            title: tr!("比较：{name}", name = sidebar::clean(name)),
+            items,
+            status: None,
+            buttons,
+            submit: String::new(),
+            submit_shift: String::new(),
+            change: String::new(),
+            keys: Vec::new(),
+            bottom: false,
+        };
+    }
     if let Ask::Issues { issues, .. } = ask {
         let mut items = vec![Item::Muted(
             tr!("选一个 issue：建 worktree，在里面起 agent（配置的 [issue] agent，缺省 claude），等它空闲把 issue 交给它。").into(),
@@ -326,6 +427,8 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Commands(_)
         | Ask::Welcome { .. }
         | Ask::Issues { .. }
+        | Ask::TryStart { .. }
+        | Ask::TryCompare { .. }
         | Ask::Appearance(_)
         | Ask::Keys(..)
         | Ask::Remotes(_)

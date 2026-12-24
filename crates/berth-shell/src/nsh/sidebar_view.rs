@@ -337,7 +337,14 @@ pub(super) fn sidebar_view(
                 let more = icon_button(Icon::More, tr!("更多"), move || {
                     let forget = forget_root.clone();
                     let issue = forget_root.clone();
+                    let (try_new, try_cmp) = (forget_root.clone(), forget_root.clone());
                     show_menu(vec![
+                        MenuItem::new(tr!("一题多做…")).on_select(move || {
+                            sidebar_action(handle, SidebarAction::TryStart(try_new.clone()))
+                        }),
+                        MenuItem::new(tr!("比较一题多做…")).on_select(move || {
+                            sidebar_action(handle, SidebarAction::TryCompare(try_cmp.clone()))
+                        }),
                         MenuItem::new(tr!("从 issue 开工…")).on_select(move || {
                             sidebar_action(handle, SidebarAction::IssueStart(issue.clone()))
                         }),

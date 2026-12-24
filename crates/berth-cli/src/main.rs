@@ -26,6 +26,7 @@ mod tab;
 mod task;
 mod theme;
 mod tmux;
+mod tries;
 mod tty;
 mod worktree;
 

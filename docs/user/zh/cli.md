@@ -22,6 +22,7 @@ Commands:
   agent         agent 的状态
   browser       外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
   issue         从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
+  try           一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
   prompt        提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
   chat          Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
   task          编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
@@ -820,6 +821,90 @@ Arguments:
   [ARGV]...  
 
 Options:
+      --repo <REPO>  
+  -h, --help         Print help
+```
+
+## `berth try`
+
+```text
+一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
+
+Usage: berth try <COMMAND>
+
+Commands:
+  start  开始：每个 agent 一个 worktree（分支 try-<名字>-<agent>），同一个需求派给每个；打印 agent、路径、pane
+  ls     比较：每份的派活状态、改了几个文件、加减几行
+  check  在每份里跑同一个检查命令（-- 后面），打印每份的结果
+  adopt  采用一份：别的 worktree 连同分支删掉（有没提交的改动就停下，--force 照删）；打印留下的分支与合并的命令
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth try start`
+
+```text
+开始：每个 agent 一个 worktree（分支 try-<名字>-<agent>），同一个需求派给每个；打印 agent、路径、pane
+
+Usage: berth try start [OPTIONS] --text <TEXT> <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --text <TEXT>     
+      --agent <AGENTS>  agent 的命令（可重复；一串参数用 JSON 写，如 '["codex","--full-auto"]'）；不写用配置的 [try] agents
+      --repo <REPO>     
+  -h, --help            Print help
+```
+
+## `berth try ls`
+
+```text
+比较：每份的派活状态、改了几个文件、加减几行
+
+Usage: berth try ls [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --repo <REPO>  
+  -h, --help         Print help
+```
+
+## `berth try check`
+
+```text
+在每份里跑同一个检查命令（-- 后面），打印每份的结果
+
+Usage: berth try check [OPTIONS] <NAME> -- <ARGV>...
+
+Arguments:
+  <NAME>     
+  <ARGV>...  
+
+Options:
+      --repo <REPO>        
+      --timeout <TIMEOUT>  最多等多少秒 [default: 600]
+  -h, --help               Print help
+```
+
+## `berth try adopt`
+
+```text
+采用一份：别的 worktree 连同分支删掉（有没提交的改动就停下，--force 照删）；打印留下的分支与合并的命令
+
+Usage: berth try adopt [OPTIONS] <NAME> <AGENT>
+
+Arguments:
+  <NAME>   
+  <AGENT>  
+
+Options:
+      --force        
       --repo <REPO>  
   -h, --help         Print help
 ```

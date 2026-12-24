@@ -119,6 +119,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: IssueCmd,
     },
+    /// 一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
+    Try {
+        #[command(subcommand)]
+        action: TryCmd,
+    },
     /// 提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
     Prompt {
         #[command(subcommand)]
@@ -453,6 +458,47 @@ pub enum IssueCmd {
         repo: Option<String>,
         #[arg(last = true)]
         argv: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum TryCmd {
+    /// 开始：每个 agent 一个 worktree（分支 try-<名字>-<agent>），同一个需求派给每个；打印 agent、路径、pane
+    Start {
+        name: String,
+        #[arg(long)]
+        text: String,
+        /// agent 的命令（可重复；一串参数用 JSON 写，如 '["codex","--full-auto"]'）；不写用配置的 [try] agents
+        #[arg(long = "agent")]
+        agents: Vec<String>,
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// 比较：每份的派活状态、改了几个文件、加减几行
+    Ls {
+        name: String,
+        #[arg(long)]
+        repo: Option<String>,
+    },
+    /// 在每份里跑同一个检查命令（-- 后面），打印每份的结果
+    Check {
+        name: String,
+        #[arg(long)]
+        repo: Option<String>,
+        /// 最多等多少秒
+        #[arg(long, default_value_t = 600)]
+        timeout: u64,
+        #[arg(last = true, required = true)]
+        argv: Vec<String>,
+    },
+    /// 采用一份：别的 worktree 连同分支删掉（有没提交的改动就停下，--force 照删）；打印留下的分支与合并的命令
+    Adopt {
+        name: String,
+        agent: String,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        repo: Option<String>,
     },
 }
 

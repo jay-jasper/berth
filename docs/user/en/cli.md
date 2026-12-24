@@ -22,6 +22,7 @@ Commands:
   agent         Agent status
   browser       External browser (Chromium-based, dedicated profile): one tab per pane for agents to open, read, click and fill web pages
   issue         Start from a GitHub issue: list open ones; create a worktree, start an agent and hand it the issue
+  try           Several attempts: hand one request to several agents, each in its own worktree; compare, check and adopt one
   prompt        Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
   chat          Chat panes (ACP): start an ACP agent (gemini --acp by default), talk to it, read its cards
   task          Orchestration: hand tasks to agents in other panes and collect results (the coordinating pane is woken when they finish)
@@ -820,6 +821,90 @@ Arguments:
   [ARGV]...  
 
 Options:
+      --repo <REPO>  
+  -h, --help         Print help
+```
+
+## `berth try`
+
+```text
+Several attempts: hand one request to several agents, each in its own worktree; compare, check and adopt one
+
+Usage: berth try <COMMAND>
+
+Commands:
+  start  Start: one worktree per agent (branch try-<name>-<agent>), the same request sent to each; prints agent, path and pane
+  ls     Compare: each attempt's status, files changed and lines added and removed
+  check  Run the same check command (after --) in every attempt and print each result
+  adopt  Adopt one: remove the other worktrees and their branches (stops on uncommitted changes unless --force); prints the kept branch and the merge command
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth try start`
+
+```text
+Start: one worktree per agent (branch try-<name>-<agent>), the same request sent to each; prints agent, path and pane
+
+Usage: berth try start [OPTIONS] --text <TEXT> <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --text <TEXT>     
+      --agent <AGENTS>  An agent's command (repeatable; give several arguments as JSON, like '["codex","--full-auto"]'); without it, the config's [try] agents are used
+      --repo <REPO>     
+  -h, --help            Print help
+```
+
+## `berth try ls`
+
+```text
+Compare: each attempt's status, files changed and lines added and removed
+
+Usage: berth try ls [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --repo <REPO>  
+  -h, --help         Print help
+```
+
+## `berth try check`
+
+```text
+Run the same check command (after --) in every attempt and print each result
+
+Usage: berth try check [OPTIONS] <NAME> -- <ARGV>...
+
+Arguments:
+  <NAME>     
+  <ARGV>...  
+
+Options:
+      --repo <REPO>        
+      --timeout <TIMEOUT>  How many seconds to wait at most [default: 600]
+  -h, --help               Print help
+```
+
+## `berth try adopt`
+
+```text
+Adopt one: remove the other worktrees and their branches (stops on uncommitted changes unless --force); prints the kept branch and the merge command
+
+Usage: berth try adopt [OPTIONS] <NAME> <AGENT>
+
+Arguments:
+  <NAME>   
+  <AGENT>  
+
+Options:
+      --force        
       --repo <REPO>  
   -h, --help         Print help
 ```

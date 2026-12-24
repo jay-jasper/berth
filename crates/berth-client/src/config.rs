@@ -60,6 +60,8 @@ pub struct Config {
     pub chat_agent: Vec<String>,
     /// 从 issue 开工时在 worktree 里起的 agent（`[issue] agent`，ADE F2）。
     pub issue_agent: Vec<String>,
+    /// 一题多做可选的 agent（`[try] agents`，每个是命令与参数，ADE F3）。
+    pub try_agents: Vec<Vec<String>>,
     /// 界面语言：`auto`（跟系统）、`zh`、`en`。
     pub language: String,
     /// 改过的快捷键：(动作, 组合键)，如 ("new_pane", "cmd+shift+n")。组合键由窗口解析（改了要重开窗口）。
@@ -286,6 +288,11 @@ impl Default for Config {
             browser_path: String::new(),
             chat_agent: vec!["gemini".into(), "--acp".into()],
             issue_agent: vec!["claude".into()],
+            try_agents: vec![
+                vec!["claude".into()],
+                vec!["codex".into()],
+                vec!["gemini".into()],
+            ],
             language: "auto".into(),
             keys: Vec::new(),
             appearance: berth_theme::AppearanceConfig::default(),
@@ -705,6 +712,17 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
                 .ok_or(tr!("要写成一串字符串，第一个是程序"))?;
         }
+        "try.agents" => {
+            c.try_agents = v
+                .as_array()
+                .and_then(|a| a.iter().map(strings).collect::<Option<Vec<_>>>())
+                .filter(|a| {
+                    a.iter().all(|x| x.first().is_some_and(|p| !p.is_empty())) && a.len() <= 10
+                })
+                .ok_or(tr!(
+                    "要写成几串字符串（每串是一个 agent 的命令），最多 10 个"
+                ))?;
+        }
         "issue.agent" => {
             c.issue_agent = strings(v)
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
@@ -875,6 +893,8 @@ mod tests {
             agent = ["my-acp", "--stdio"]
             [issue]
             agent = ["codex"]
+            [try]
+            agents = [["claude"], ["aider", "--yes"]]
             [keys]
             new_pane = "cmd+shift+n"
             [appearance]
@@ -917,6 +937,7 @@ mod tests {
                 browser_path: chrome.replace("\\\\", "\\"),
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
                 issue_agent: vec!["codex".into()],
+                try_agents: vec![vec!["claude".into()], vec!["aider".into(), "--yes".into()]],
                 language: "en".into(),
                 keys: vec![("new_pane".into(), "cmd+shift+n".into())],
                 appearance: berth_theme::AppearanceConfig {

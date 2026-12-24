@@ -11,6 +11,7 @@ pub mod launch;
 pub mod paths;
 pub mod pipe;
 pub mod prompts;
+pub mod tries;
 pub mod update;
 pub mod update_install;
 pub mod update_manifest;

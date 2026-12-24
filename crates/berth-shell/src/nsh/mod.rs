@@ -705,6 +705,9 @@ pub enum SidebarAction {
     ChatContinue(String),
     /// 仓库「更多」菜单的「从 issue 开工…」（主 checkout 根）。
     IssueStart(String),
+    /// 仓库「更多」菜单的「一题多做…」「比较一题多做…」（主 checkout 根）。
+    TryStart(String),
+    TryCompare(String),
     /// 「添加仓库…」
     AddRepo,
     /// 仓库标题上的「移除」（主 checkout 根）。
