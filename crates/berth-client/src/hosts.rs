@@ -45,10 +45,18 @@ pub fn summarize(s: &Snapshot) -> Summary {
                 } else {
                     p.title.clone()
                 };
-                (p.id.clone(), label)
+                // 标题是远端程序设的：截短，别撑坏菜单。
+                (p.id.clone(), label.chars().take(60).collect())
             })
             .collect(),
     }
+}
+
+/// 在本机 pane 里打开别的机器上的 pane 要跑的命令（F5）。
+pub fn attach_argv(berth: &str, host: &str, pane: &str) -> Vec<String> {
+    [berth, "attach", "--remote", host, "--force", "--", pane]
+        .map(String::from)
+        .to_vec()
 }
 
 #[cfg(test)]
@@ -81,6 +89,32 @@ mod tests {
         };
         let got = summarize(&s);
         assert_eq!((got.panes, got.working, got.waiting), (3, 1, 2));
+    }
+
+    /// 本机 pane 里跑的命令：pane id 来自远端，放在 `--` 后面（`--force` 之类的 id 不会被当成选项）；
+    /// 断线后旧连接可能还占着那个 pane：点「在这里打开」就是要接管。
+    #[test]
+    fn attach_argv_takes_over_and_keeps_ids_out_of_options() {
+        assert_eq!(
+            attach_argv("berth", "box", "--force"),
+            [
+                "berth", "attach", "--remote", "box", "--force", "--", "--force"
+            ]
+        );
+    }
+
+    #[test]
+    fn long_titles_are_cut() {
+        let s = Snapshot {
+            panes: vec![PaneState {
+                id: "a".into(),
+                title: "x".repeat(500),
+                alive: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(summarize(&s).list[0].1.chars().count(), 60);
     }
 
     /// 侧栏的菜单列出活着的 pane：标题，没有就用程序名。

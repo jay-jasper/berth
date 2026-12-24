@@ -2188,7 +2188,6 @@ impl App {
         *self.watched.borrow_mut() = want.clone();
         let gen_now = GENERATION.fetch_add(1, SeqCst) + 1;
         self.hosts.borrow_mut().clear();
-        self.update_sidebar();
         for (name, argv) in want {
             self.hosts
                 .borrow_mut()
@@ -2243,6 +2242,7 @@ impl App {
                 }
             });
         }
+        self.update_sidebar();
     }
 
     /// 启动时：刚换上的新版本连着起不来就换回旧的；活过 30 秒报平安。
@@ -2883,10 +2883,7 @@ impl App {
             // 本机 pane 里跑 `berth attach --remote`：分屏、标签就能混放不同机器的 pane，进程仍在那台机器上。
             SidebarAction::OpenHostPane(host, pane) => {
                 let berth = crate::welcome::berth_cli().to_string_lossy().into_owned();
-                self.new_pane_with(
-                    w,
-                    vec![berth, "attach".into(), "--remote".into(), host, pane],
-                );
+                self.new_pane_with(w, berth_client::hosts::attach_argv(&berth, &host, &pane));
             }
             SidebarAction::SetLevel(workspace, level) => {
                 let at = self.daemon_at();

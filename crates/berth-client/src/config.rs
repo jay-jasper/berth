@@ -717,8 +717,16 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
         }
         "remote_control.listen" => {
             let s = v.as_str().ok_or(tr!("要写成 \"地址:端口\""))?;
-            if !s.is_empty() && s.parse::<std::net::SocketAddr>().is_err() {
-                return Err(tr!("要写成 \"地址:端口\""));
+            match s.parse::<std::net::SocketAddr>() {
+                _ if s.is_empty() => {}
+                // 0.0.0.0 / :: 会在每块网卡上听（包括咖啡馆的 Wi-Fi），手机也没法用它打开：要写一块网卡的地址。
+                Ok(a) if a.ip().is_unspecified() => {
+                    return Err(tr!(
+                        "要写一块网卡的地址（比如 192.168.1.5:7420），不能是 0.0.0.0"
+                    ));
+                }
+                Ok(_) => {}
+                Err(_) => return Err(tr!("要写成 \"地址:端口\"")),
             }
             c.remote_control_listen = s.to_string();
         }
@@ -1128,5 +1136,16 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         assert!(c.unwrap().confirm_program_opens);
         assert!(!Config::default().confirm_program_opens, "off by default");
+    }
+
+    /// 远程控制不能听在所有网卡上（0.0.0.0、::）：要写一块网卡的地址。
+    #[test]
+    fn remote_control_needs_one_address() {
+        let (c, w) = parse("[remote_control]\nlisten = \"0.0.0.0:7420\"\n");
+        assert_eq!(c.unwrap().remote_control_listen, "");
+        assert_eq!(w.len(), 1, "{w:?}");
+        let (c, w) = parse("[remote_control]\nlisten = \"192.168.1.5:7420\"\n");
+        assert_eq!(c.unwrap().remote_control_listen, "192.168.1.5:7420");
+        assert!(w.is_empty(), "{w:?}");
     }
 }
