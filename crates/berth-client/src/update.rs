@@ -13,7 +13,7 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const DAY: u64 = 24 * 3600;
 
 /// `v0.2.0` → `[0, 2, 0]`。别的写法（预发布、乱写的）不认。
-fn numbers(v: &str) -> Option<[u32; 3]> {
+pub(crate) fn numbers(v: &str) -> Option<[u32; 3]> {
     let mut parts = v.strip_prefix('v').unwrap_or(v).split('.');
     let mut next = || parts.next()?.parse().ok();
     let out = [next()?, next()?, next()?];

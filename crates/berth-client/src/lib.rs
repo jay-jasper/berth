@@ -10,3 +10,4 @@ pub mod launch;
 pub mod paths;
 pub mod pipe;
 pub mod update;
+pub mod update_manifest;

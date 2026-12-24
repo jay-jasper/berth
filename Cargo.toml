@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/berth-rec", "tools/berth-soak", "tools/gen-unicode"]
+members = ["crates/*", "tools/berth-rec", "tools/berth-sign", "tools/berth-soak", "tools/gen-unicode"]
 # 独立的工程，不进工作区：对照工具依赖别人的终端内核，模糊测试要 nightly。
 exclude = ["tools/oracle", "fuzz"]
 
@@ -37,6 +37,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 embed-resource = "3"
 sha2 = "0.11"
+ed25519-dalek = "2"
 toml = "0.8"
 toml_edit = "0.25"
 futures-channel = "0.3"

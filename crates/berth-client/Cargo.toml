@@ -19,6 +19,8 @@ toml.workspace = true
 berth-theme = { path = "../berth-theme" }
 toml_edit.workspace = true
 serde_json.workspace = true
+ed25519-dalek.workspace = true
+sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process", "fs", "event"] }
