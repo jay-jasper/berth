@@ -120,6 +120,113 @@ pub fn newer(a: &str, b: &str) -> bool {
     }
 }
 
+/// 清单所在：GitHub Releases 最新一版的附件（以后加镜像时改成列表）。
+pub const MANIFEST_URL: &str = "https://github.com/jay-jasper/berth/releases/latest/download/latest.json";
+
+/// 跑一次 `curl`（只走 https，跳转也只跟 https）。Windows 上不闪控制台窗口。
+fn curl(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https"])
+        .args(args)
+        .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.output()
+}
+
+/// 取清单与签名、验签。没配公钥：Ok(None)（不提供自动更新）；不比现在的新：Ok(None)。
+pub fn fetch_signed() -> Result<Option<Manifest>, String> {
+    let Some(key) = public_key() else {
+        return Ok(None);
+    };
+    let get = |url: &str| -> Result<Vec<u8>, String> {
+        let max = MAX_MANIFEST.to_string();
+        let out = curl(&["--max-time", "20", "--max-filesize", &max, url]).map_err(|e| e.to_string())?;
+        match out.status.success() {
+            true => Ok(out.stdout),
+            false => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+        }
+    };
+    let json = get(MANIFEST_URL)?;
+    let sig = get(&format!("{MANIFEST_URL}.sig"))?;
+    let m = verify(&json, &String::from_utf8_lossy(&sig), &key)?;
+    Ok(newer(&m.version, crate::update::CURRENT).then_some(m))
+}
+
+/// 地址最后一段（去掉 `?…`、`#…`）当文件名；只收字母、数字、`.`、`-`、`_`，不收 `.`、`..`。
+pub fn file_name(url: &str) -> Option<String> {
+    let last = url.split(['?', '#']).next()?.rsplit('/').next()?;
+    let ok = !last.is_empty()
+        && last != "."
+        && last != ".."
+        && last
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    ok.then(|| last.to_string())
+}
+
+/// 文件的大小与 SHA-256 对得上。
+pub fn check_file(path: &std::path::Path, size: u64, sha256: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    if len != size {
+        return Err(format!("size {len}, expected {size}"));
+    }
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    match hex(&h.finalize()) == sha256 {
+        true => Ok(()),
+        false => Err("SHA-256 does not match".into()),
+    }
+}
+
+/// 下到 `dir` 里（断了下次接着下）：按顺序试每个地址，大小与 SHA-256 对得上才改成正式的名字。
+/// 对不上的删掉（下次从头下）。返回下好的文件。
+pub fn download(asset: &Asset, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut last = String::from("no usable url");
+    for url in &asset.urls {
+        let Some(name) = file_name(url) else { continue };
+        let done = dir.join(&name);
+        if check_file(&done, asset.size, &asset.sha256).is_ok() {
+            return Ok(done);
+        }
+        let part = dir.join(format!("{name}.part"));
+        let part_s = part.to_string_lossy().into_owned();
+        let size = asset.size.to_string();
+        match curl(&["-C", "-", "--max-time", "3600", "--max-filesize", &size, "-o", &part_s, url]) {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                last = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                continue;
+            }
+            Err(e) => {
+                last = e.to_string();
+                continue;
+            }
+        }
+        if let Err(e) = check_file(&part, asset.size, &asset.sha256) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        std::fs::rename(&part, &done).map_err(|e| e.to_string())?;
+        return Ok(done);
+    }
+    Err(last)
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -176,6 +283,24 @@ mod tests {
         let k = key(1).verifying_key().to_bytes();
         assert_eq!(parse_key(&format!("# c\n{}\n", hex(&k))), Some(k));
         assert_eq!(parse_key("not hex"), None);
+    }
+
+    #[test]
+    fn a_download_must_match_its_size_and_hash() {
+        let dir = std::env::temp_dir().join(format!("berth-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("pkg.part");
+        std::fs::write(&f, b"hello").unwrap();
+        let sha = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        assert!(check_file(&f, 5, sha).is_ok());
+        assert!(check_file(&f, 6, sha).is_err());
+        assert!(check_file(&f, 5, &"0".repeat(64)).is_err());
+        // 地址最后一段才是文件名；怪字符不要。
+        assert_eq!(file_name("https://h/x/berth-1-macos-aarch64.app.tar.gz?a=1").as_deref(), Some("berth-1-macos-aarch64.app.tar.gz"));
+        assert_eq!(file_name("https://h/x/..").as_deref(), None);
+        assert_eq!(file_name("https://h/x/a%2Fb").as_deref(), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
