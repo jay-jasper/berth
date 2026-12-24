@@ -21,6 +21,7 @@ pub mod ports;
 pub mod procs;
 mod prs;
 pub mod recover;
+pub mod redact;
 pub mod repoconf;
 pub mod review;
 mod reviewops;

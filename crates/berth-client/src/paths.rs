@@ -79,9 +79,15 @@ impl Paths {
         self.run_dir.join("berthd.lock")
     }
 
-    /// 建好两个目录。Unix 上运行目录是 0700（`socket_in` 会校验）。
+    /// 建好两个目录。Unix 上两个都是 0700：运行目录 `socket_in` 会校验；数据目录里有数据库、日志、
+    /// 屏幕检查点，别的用户不该读到（已有的也收紧）。
     pub fn ensure(&self) -> io::Result<()> {
         std::fs::create_dir_all(&self.data_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.data_dir, std::fs::Permissions::from_mode(0o700))?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -129,5 +135,25 @@ fn default_data_dir() -> PathBuf {
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home().join(".local/share"))
             .join("berth")
+    }
+}
+
+#[cfg(all(test, unix))]
+mod perm_tests {
+    #[test]
+    fn the_data_dir_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("berth-paths-perm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let p = super::Paths {
+            run_dir: base.join("r"),
+            data_dir: base.join("d"),
+        };
+        std::fs::create_dir_all(&p.data_dir).unwrap();
+        std::fs::set_permissions(&p.data_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.ensure().unwrap();
+        let mode = std::fs::metadata(&p.data_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{mode:o}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

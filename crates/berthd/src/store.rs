@@ -52,6 +52,22 @@ pub struct Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Store, StoreError> {
         let conn = Connection::open(path)?;
+        // 只给自己读写（里面有命令行、目录）。SQLite 建 -wal / -shm 时照主文件的权限，所以收紧主文件就够了；
+        // 已有的 -wal / -shm 也收紧。
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let private = std::fs::Permissions::from_mode(0o600);
+            for ext in ["", "-wal", "-shm"] {
+                let file = std::path::PathBuf::from(format!("{}{ext}", path.display()));
+                // 改不了（只读的盘、别人的文件）不拦着打开：记一笔。
+                if file.exists()
+                    && let Err(e) = std::fs::set_permissions(&file, private.clone())
+                {
+                    log::warn!("{}: {e}", file.display());
+                }
+            }
+        }
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -158,7 +174,8 @@ impl Store {
                     params![
                         d.id,
                         d.holder,
-                        d.argv.join("\0"),
+                        // 存盘的这份去敏（令牌、密码换成 ‹redacted›）：恢复只用程序名与会话号。
+                        crate::redact::argv(&d.argv).join("\0"),
                         d.cwd,
                         d.created_unix_ms as i64
                     ],

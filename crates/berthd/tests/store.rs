@@ -116,3 +116,46 @@ fn resume_details_follow_their_pane() {
     assert!(s.extras().unwrap().is_empty());
     let _ = std::fs::remove_file(&dir);
 }
+
+/// 数据库只给自己读写（里面有命令行、目录）：新建的、已有的都是 0600。
+#[cfg(unix)]
+#[test]
+fn the_database_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("berth-store-perm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("berthd.sqlite3");
+    std::fs::write(&db, "").unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let _ = std::fs::remove_file(&db);
+    let _s = berthd::store::Store::open(&db).unwrap();
+    let mode = std::fs::metadata(&db).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "{mode:o}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 存进数据库的命令行去敏：令牌不落盘。
+#[test]
+fn saved_command_lines_are_redacted() {
+    let dir = std::env::temp_dir().join(format!("berth-store-redact-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("berthd.sqlite3");
+    let mut s = berthd::store::Store::open(&db).unwrap();
+    let pane = berthd::state::DurablePane {
+        id: "p1".into(),
+        holder: "h".into(),
+        argv: vec!["tool".into(), "--token=abc123".into()],
+        cwd: "/".into(),
+        created_unix_ms: 1,
+        closed_until_ms: 0,
+    };
+    s.apply(&berthd::state::Persist::Save(pane)).unwrap();
+    drop(s);
+    let raw = std::fs::read(&db).unwrap();
+    let wal = std::fs::read(dir.join("berthd.sqlite3-wal")).unwrap_or_default();
+    let has = |b: &[u8]| b.windows(6).any(|w| w == b"abc123");
+    assert!(!has(&raw) && !has(&wal), "token reached the disk");
+    let _ = std::fs::remove_dir_all(&dir);
+}
