@@ -180,6 +180,16 @@ impl Settings {
         model.set_theme(rgb(t.fg), rgb(t.bg), rgb(t.cursor));
         let mut look = berth_shell::nsh::Appearance::of(&self.appearance);
         look.term_bg = rgb(t.bg);
+        // 平铺要知道一格多大（按原图：模糊过的可能缩小了）。
+        // shortcut: 每次套用设置都读一次文件（壁纸几 MB）；套用很少发生，慢了再按路径缓存。
+        if let berth_theme::Backdrop::Image {
+            path,
+            fit: berth_theme::Fit::Tile,
+            ..
+        } = &look.backdrop
+        {
+            look.tile = crate::backdrop_blur::size(path);
+        }
         // 背景图要模糊：模糊好的才换上（没好之前先用原图，`App::blur_backdrop` 在后台做）。
         if let berth_theme::Backdrop::Image { path, blur, .. } = &mut look.backdrop
             && let Some((src, r, out)) = &self.blurred

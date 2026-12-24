@@ -83,12 +83,51 @@ pub(super) fn backdrop_layers() -> Vec<AnyElement> {
             }
         }
         Backdrop::Image {
+            path,
+            fit: Fit::Tile,
+            opacity,
+            ..
+        } if a.tile.is_some() => {
+            // nsh 没有平铺：从左上角起排一格一格的原尺寸图，外面裁掉。
+            let (w, h, cols, rows) = tile_grid(a.tile.unwrap_or((1, 1)));
+            let path = path.display().to_string();
+            let tiles = (0..cols * rows).map(|_| {
+                image(path.clone())
+                    .w(px(w))
+                    .h(px(h))
+                    .flex_shrink_0()
+                    .object_fit(nsh_core::ResizeMode::Stretch)
+                    .into_element()
+            });
+            out.push(
+                view()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .overflow_hidden()
+                    .opacity(opacity.clamp(0.0, 1.0))
+                    .child(
+                        view()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .w(px(w * cols as f32))
+                            .flex_row()
+                            .flex_wrap()
+                            .children(tiles.collect::<Vec<_>>()),
+                    )
+                    .into_element(),
+            );
+        }
+        Backdrop::Image {
             path, fit, opacity, ..
         } => {
             let mode = match fit {
                 Fit::Fill => nsh_core::ResizeMode::Cover,
                 Fit::Fit => nsh_core::ResizeMode::Contain,
-                // shortcut: nsh 没有平铺，按原尺寸居中；要平铺时自己画格子。
+                // 读不出尺寸的平铺图：按原尺寸居中。
                 Fit::Tile => nsh_core::ResizeMode::Center,
             };
             out.push(
@@ -106,4 +145,41 @@ pub(super) fn backdrop_layers() -> Vec<AnyElement> {
         }
     }
     out
+}
+
+/// 平铺：一格多大（逻辑像素）、几列几行，盖住最大的屏幕（7680×4320）。很小的图放大，份数不超过 4096。
+fn tile_grid((w, h): (u32, u32)) -> (f32, f32, usize, usize) {
+    const SCREEN: (f32, f32) = (7680.0, 4320.0);
+    const MAX: f32 = 4096.0;
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let copies = |k: f32| (SCREEN.0 / (w * k)).ceil() * (SCREEN.1 / (h * k)).ceil();
+    let mut k = (copies(1.0) / MAX).sqrt().max(1.0).floor();
+    while copies(k) > MAX {
+        k += 1.0;
+    }
+    let (w, h) = (w * k, h * k);
+    (
+        w,
+        h,
+        (SCREEN.0 / w).ceil() as usize,
+        (SCREEN.1 / h).ceil() as usize,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tile_grid;
+
+    #[test]
+    fn tiles_cover_the_largest_screen_without_too_many_copies() {
+        // 普通的图：原尺寸，盖住 7680×4320。
+        let (w, h, cols, rows) = tile_grid((512, 256));
+        assert_eq!((w, h), (512.0, 256.0));
+        assert!(cols as f32 * w >= 7680.0 && rows as f32 * h >= 4320.0);
+        // 很小的图：放大到份数不超过上限，照样盖满。
+        let (w, h, cols, rows) = tile_grid((2, 2));
+        assert!(cols * rows <= 4096, "{cols}x{rows}");
+        assert!(cols as f32 * w >= 7680.0 && rows as f32 * h >= 4320.0);
+        assert!((w / h - 1.0).abs() < 1e-3, "keeps the shape");
+    }
 }

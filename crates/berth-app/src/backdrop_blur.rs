@@ -51,6 +51,22 @@ pub fn blurred(path: &Path, blur: f32, cache: &Path) -> Result<PathBuf, String> 
 }
 
 /// 读 PNG 或 JPEG（看文件头），成 RGBA。
+/// 图的原尺寸，只读文件头（PNG、JPEG）。读不出来是 `None`。
+pub fn size(path: &Path) -> Option<(u32, u32)> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.starts_with(&[0xff, 0xd8]) {
+        let mut d = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes));
+        d.decode_headers().ok()?;
+        let info = d.info()?;
+        return Some((u32::from(info.width), u32::from(info.height)));
+    }
+    let info = png::Decoder::new(std::io::Cursor::new(&bytes))
+        .read_info()
+        .ok()?;
+    let i = info.info();
+    Some((i.width, i.height))
+}
+
 fn decode(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if bytes.starts_with(&[0xff, 0xd8]) {
@@ -196,6 +212,17 @@ mod tests {
     fn read_rgba(path: &Path) -> (u32, u32, Vec<u8>) {
         let (w, h, px) = decode(path).unwrap();
         (w, h, px)
+    }
+
+    #[test]
+    fn the_size_is_read_from_the_header() {
+        let d = dir("size");
+        let src = d.join("a.png");
+        dot_png(&src, 7, 5);
+        assert_eq!(size(&src), Some((7, 5)));
+        std::fs::write(d.join("bad.png"), b"nope").unwrap();
+        assert_eq!(size(&d.join("bad.png")), None);
+        assert_eq!(size(&d.join("missing.png")), None);
     }
 
     #[test]

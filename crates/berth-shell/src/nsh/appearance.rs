@@ -17,6 +17,8 @@ pub struct Appearance {
     pub dark: bool,
     /// 终端的背景色（0xRRGGBB，含 `[colors]` 改过的）：画布四周留白用它，看起来是一块。
     pub term_bg: u32,
+    /// 平铺背景图的原尺寸（像素）；读不出来是 `None`（按原尺寸居中画一张）。由界面读好填上。
+    pub tile: Option<(u32, u32)>,
 }
 
 impl Appearance {
@@ -43,6 +45,7 @@ impl Appearance {
             backdrop: r.theme.backdrop.clone(),
             dark: r.tokens.appearance == berth_theme::Appearance::Dark,
             term_bg: r.tokens.term.background.u32(),
+            tile: None,
         }
     }
 }

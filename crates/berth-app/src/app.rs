@@ -798,9 +798,10 @@ impl App {
                         let decoded = decoded
                             .inspect_err(|e| log::warn!("image {handle}: {e}"))
                             .ok();
-                        done(decoded.and_then(|d| {
-                            berth_render::images::prepare(&device, &queue, &d)
-                        }));
+                        done(
+                            decoded
+                                .and_then(|d| berth_render::images::prepare(&device, &queue, &d)),
+                        );
                     });
                 if let Err(e) = spawned {
                     log::warn!("image {handle}: {e}");
