@@ -1217,7 +1217,7 @@ impl App {
             let got = at
                 .client(term_proto::msg::ClientKind::Cli)
                 .map_err(|e| e.to_string())
-                .and_then(|mut c| berth_client::issue::start(&mut c, &repo, number, argv));
+                .and_then(|mut c| berth_client::issue::start(&mut c, &repo, number, argv, ""));
             post_ui(Box::new(move || match got {
                 Ok((path, _)) => {
                     set_status(&tr!("#{n} 交给 agent 了：{path}", n = number, path = path))

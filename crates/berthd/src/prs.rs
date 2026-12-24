@@ -228,7 +228,8 @@ pub(crate) fn issues(dir: &Path, number: u64) -> Result<Vec<term_proto::msg::Iss
     }
     let v: serde_json::Value = serde_json::from_slice(&out).map_err(|e| e.to_string())?;
     let clean = |s: &str, max: usize| -> String {
-        s.chars()
+        berth_client::prompts::no_bidi(s)
+            .chars()
             .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
             .take(max)
             .collect()

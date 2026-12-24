@@ -83,7 +83,7 @@ fn read_plain(f: &Path) -> Option<String> {
 }
 
 /// 去掉改变书写方向的字符（会把一段话藏在别处）。
-fn no_bidi(s: &str) -> String {
+pub fn no_bidi(s: &str) -> String {
     s.chars()
         .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         .collect()

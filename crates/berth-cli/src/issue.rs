@@ -25,13 +25,20 @@ pub fn run(paths: &Paths, cmd: IssueCmd) -> Result<(), Fail> {
         }
         IssueCmd::Start { number, repo, argv } => {
             let dir = crate::worktree::repo_dir(repo)?;
-            // 不写命令就用 claude。
+            // 不写命令就用配置的 [issue] agent（缺省 claude）。
             let argv = match argv.is_empty() {
-                true => vec!["claude".to_string()],
+                true => {
+                    let path = berth_client::config::default_path();
+                    path.and_then(|p| berth_client::config::load(&p).0)
+                        .map(|c| c.issue_agent)
+                        .unwrap_or_else(|| vec!["claude".to_string()])
+                }
                 false => argv,
             };
-            let (path, pane) = berth_client::issue::start(&mut connect(paths)?, &dir, number, argv)
-                .map_err(Fail::new)?;
+            let from = std::env::var("BERTH_PANE_ID").unwrap_or_default();
+            let (path, pane) =
+                berth_client::issue::start(&mut connect(paths)?, &dir, number, argv, &from)
+                    .map_err(Fail::new)?;
             println!("{path}\n{pane}");
         }
     }
