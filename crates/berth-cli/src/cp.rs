@@ -549,10 +549,18 @@ mod tests {
         let two_days_ago =
             std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
         for d in [&old, &other, &holding] {
-            std::fs::File::open(d)
-                .unwrap()
-                .set_modified(two_days_ago)
-                .unwrap();
+            // Windows 上打开目录要 FILE_FLAG_BACKUP_SEMANTICS，改时间要写权限。
+            #[cfg(windows)]
+            let f = {
+                use std::os::windows::fs::OpenOptionsExt;
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(0x0200_0000)
+                    .open(d)
+            };
+            #[cfg(not(windows))]
+            let f = std::fs::File::open(d);
+            f.unwrap().set_modified(two_days_ago).unwrap();
         }
         sweep(&dir);
         assert!(!old.exists() && fresh.exists() && other.exists());
