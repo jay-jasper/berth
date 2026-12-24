@@ -132,6 +132,8 @@ fn script(s: &str) -> String {
 fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
     // 先在本机打包成文件、确认 tar 成功了再发：边打包边发时，tar 报错（有文件读不了）之前远端已经把旧的换掉了。
     let staging = Staging::new(&std::env::temp_dir())?;
+    #[cfg(unix)]
+    let _interrupts = Interrupts::defer();
     let packed = staging.0.join("upload.tar.gz");
     let mut tar = Command::new("tar");
     // macOS 的 tar 不带 `._*` 的附加属性文件与扩展属性（远端的 GNU tar 认不得，会报警告）。
@@ -192,13 +194,64 @@ fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
     Ok(())
 }
 
-/// 本机这一侧的临时目录：丢弃时删掉。
-// shortcut: Ctrl-C 时 Drop 不跑，会留下 `.berth-cp-*`（两次改名之间被打断时旧的目标也在里面）；有人碰到再接 SIGINT。
+/// 本机这一侧的临时目录：丢弃时删掉。Ctrl-C 时也删：复制期间 `berth` 自己不因 SIGINT 退出
+/// （ssh 子进程照样收到、退出），走正常的出错路径，Drop 照常跑。万一还是留下了（被 kill -9），下次复制时清掉一天以前的。
 struct Staging(PathBuf);
+
+/// 删掉 `dir` 下一天以前的 `.berth-cp-*`（上次被打断留下的）。
+fn sweep(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let day = std::time::Duration::from_secs(86_400);
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > day);
+        if old && e.file_name().to_string_lossy().starts_with(".berth-cp-") {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+/// 复制期间：Ctrl-C、终止信号不直接杀掉 `berth`（记下来），让清理照常做完；之后照常退出。
+#[cfg(unix)]
+struct Interrupts;
+
+#[cfg(unix)]
+static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+impl Interrupts {
+    fn defer() -> Interrupts {
+        extern "C" fn on_signal(_: libc::c_int) {
+            INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: sigaction 清零后填写；处理函数只写一个原子变量（async-signal-safe）。
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = on_signal as *const () as libc::sighandler_t;
+                action.sa_flags = libc::SA_RESTART;
+                libc::sigemptyset(&mut action.sa_mask);
+                libc::sigaction(sig, &action, std::ptr::null_mut());
+            }
+        }
+        Interrupts
+    }
+
+    fn hit() -> bool {
+        INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 impl Staging {
     /// 在 `dir` 下建一个新的 `.berth-cp-<pid>-<随机>`（不复用上次崩溃留下的）。
     fn new(dir: &Path) -> Result<Staging, Fail> {
+        sweep(dir);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
@@ -249,6 +302,9 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
         }
     }
     let staging = Staging::new(&dir)?;
+    // Ctrl-C：ssh、tar 照样被打断退出，`berth` 自己走完下面的出错路径，临时目录照常删掉。
+    #[cfg(unix)]
+    let _interrupts = Interrupts::defer();
     let (new, old) = (staging.0.join("new"), staging.0.join("old"));
     std::fs::create_dir(&new)
         .and_then(|()| std::fs::create_dir(&old))
@@ -291,6 +347,10 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
         .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?;
     let _ = writer.join();
     let said = said.join().unwrap_or_default();
+    #[cfg(unix)]
+    if Interrupts::hit() {
+        return Err(Fail::new(tr!("被打断了，没有复制")));
+    }
     if !status.success() {
         return Err(Fail::new(tr!(
             "复制失败：{trim}",
@@ -354,6 +414,30 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_leftovers_are_swept_and_fresh_ones_kept() {
+        let dir = std::env::temp_dir().join(format!("berth-cp-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join(".berth-cp-1-aa");
+        let fresh = dir.join(".berth-cp-2-bb");
+        let other = dir.join("keep-me");
+        for d in [&old, &fresh, &other] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let two_days_ago =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+        for d in [&old, &other] {
+            std::fs::File::open(d)
+                .unwrap()
+                .set_modified(two_days_ago)
+                .unwrap();
+        }
+        sweep(&dir);
+        assert!(!old.exists() && fresh.exists() && other.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_scripts_survive_the_remote_shell() {

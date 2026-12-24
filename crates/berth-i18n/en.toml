@@ -1117,3 +1117,4 @@
 "查不到回答方的进程（它可能已经退出了）" = "Can't identify the answering process (it may have exited)"
 "查不到请求方的进程（它可能已经退出了）" = "Can't identify the requesting process (it may have exited)"
 "查不到请求方的进程（它可能已经退出了）：不能批准" = "Can't identify the requesting process (it may have exited): not approving"
+"被打断了，没有复制" = "Interrupted; nothing copied"
