@@ -136,7 +136,8 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                 return Err(Fail::usage(tr!("要给 task 编号")));
             }
             let deadline = timeout.map(|s| Instant::now() + Duration::from_secs(s));
-            // shortcut: 每 300 毫秒问一次；daemon 那边没有挂起的等待请求。要等的人多了再改成推送。
+            // 一直连着收 daemon 的状态推送：有变化（活做完、pane 状态变了）就再问一次，没有就等着。
+            let mut watch = crate::commands::connect(paths)?;
             loop {
                 let r = ask(
                     paths,
@@ -181,9 +182,18 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                         msg: tr!("等到时限了，还没做完").into(),
                     });
                 }
-                std::thread::sleep(Duration::from_millis(300));
+                until_change(&mut watch);
             }
         }
     }
     Ok(())
+}
+
+/// 等 daemon 推来下一个状态变化（最多 1 秒，兜底再问一次）。连接断了就当等过了（下一次问会重连、报错）。
+pub fn until_change(c: &mut berth_client::client::Client) {
+    let epoch = c.snapshot().epoch;
+    if c.wait(Duration::from_secs(1), |s| s.epoch != epoch).is_err() {
+        // 超时是正常的（没有变化）；断了的话别空转。
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
