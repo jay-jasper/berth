@@ -62,6 +62,8 @@ pub struct Config {
     pub issue_agent: Vec<String>,
     /// 一题多做可选的 agent（`[try] agents`，每个是命令与参数，ADE F3）。
     pub try_agents: Vec<Vec<String>>,
+    /// 远程控制网页监听的地址（`[remote_control] listen`，ADE F6）；空 = 关。
+    pub remote_control_listen: String,
     /// 界面语言：`auto`（跟系统）、`zh`、`en`。
     pub language: String,
     /// 改过的快捷键：(动作, 组合键)，如 ("new_pane", "cmd+shift+n")。组合键由窗口解析（改了要重开窗口）。
@@ -293,6 +295,7 @@ impl Default for Config {
                 vec!["codex".into()],
                 vec!["gemini".into()],
             ],
+            remote_control_listen: String::new(),
             language: "auto".into(),
             keys: Vec::new(),
             appearance: berth_theme::AppearanceConfig::default(),
@@ -712,6 +715,13 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|a| a.first().is_some_and(|p| !p.is_empty()))
                 .ok_or(tr!("要写成一串字符串，第一个是程序"))?;
         }
+        "remote_control.listen" => {
+            let s = v.as_str().ok_or(tr!("要写成 \"地址:端口\""))?;
+            if !s.is_empty() && s.parse::<std::net::SocketAddr>().is_err() {
+                return Err(tr!("要写成 \"地址:端口\""));
+            }
+            c.remote_control_listen = s.to_string();
+        }
         "try.agents" => {
             c.try_agents = v
                 .as_array()
@@ -895,6 +905,8 @@ mod tests {
             agent = ["codex"]
             [try]
             agents = [["claude"], ["aider", "--yes"]]
+            [remote_control]
+            listen = "192.168.1.5:7420"
             [keys]
             new_pane = "cmd+shift+n"
             [appearance]
@@ -938,6 +950,7 @@ mod tests {
                 chat_agent: vec!["my-acp".into(), "--stdio".into()],
                 issue_agent: vec!["codex".into()],
                 try_agents: vec![vec!["claude".into()], vec!["aider".into(), "--yes".into()]],
+                remote_control_listen: "192.168.1.5:7420".into(),
                 language: "en".into(),
                 keys: vec![("new_pane".into(), "cmd+shift+n".into())],
                 appearance: berth_theme::AppearanceConfig {

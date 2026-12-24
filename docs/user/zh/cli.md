@@ -10,40 +10,41 @@ Berth：终端与 agent 的工作台
 Usage: berth <COMMAND>
 
 Commands:
-  daemon        管理本机 daemon
-  attach        在当前终端里使用一个 pane（连按两次脱离键脱离）
-  hook          agent 的 hook 调用：上报事件（从 stdin 或最后一个参数读事件 JSON）；总是成功
-  diff          看改动：默认是最近一轮期间工作区的变化（S3a）
-  worktree      worktree：新建、列出、设状态、删除、批准仓库命令（S3c）
-  repo          Berth 记住的仓库
-  review        审查：批注、发给 agent、按块回滚（S3b）
-  turns         列出一个 pane 的回合
-  feed          Feed：列出与回答 agent 的权限、计划、提问请求
-  agent         agent 的状态
-  browser       外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
-  issue         从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
-  try           一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
-  prompt        提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
-  chat          Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
-  task          编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
-  layout        布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
-  run           跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
-  update        查 GitHub 上有没有更新的版本（只查，不下载）
-  tab           标签：一个工作区里的终端、改动、文件标签（在 pane 里运行时只能动它所在的工作区）
-  workspace     工作区：worktree 或普通目录，各有自己的一排标签
-  theme         界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
-  doctor        诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
-  skill         给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
-  inbox         收件箱：列出（新到旧）；子命令标记已读 / 未读
-  notify        往收件箱加一条通知（--pane 缺省取 $BERTH_PANE_ID）
-  open          用 Berth 打开链接（pane 里的 BROWSER 指向它）；没有 Berth 窗口时只开 http(s)
-  claude-teams  以 agent teams 模式启动 Claude Code：每个 teammate 开成一个 Berth pane（只能在 Berth 的 pane 里运行）
-  ls            列出 pane
-  pane          管理 pane
-  cp            在本机与远端之间复制文件或目录：berth cp ./a dev:~/x，berth cp dev:~/log ./
-  forward       把远端的端口转到本机：berth forward dev 3000[:8080]（前台运行，Ctrl-C 结束）
-  remote        远端机器（配置里的 [[remote]]）
-  help          Print this message or the help of the given subcommand(s)
+  daemon          管理本机 daemon
+  attach          在当前终端里使用一个 pane（连按两次脱离键脱离）
+  hook            agent 的 hook 调用：上报事件（从 stdin 或最后一个参数读事件 JSON）；总是成功
+  diff            看改动：默认是最近一轮期间工作区的变化（S3a）
+  worktree        worktree：新建、列出、设状态、删除、批准仓库命令（S3c）
+  repo            Berth 记住的仓库
+  review          审查：批注、发给 agent、按块回滚（S3b）
+  turns           列出一个 pane 的回合
+  feed            Feed：列出与回答 agent 的权限、计划、提问请求
+  agent           agent 的状态
+  browser         外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
+  issue           从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
+  remote-control  局域网网页远程控制：状态、配对新设备、列出与吊销设备（要先在配置里写 [remote_control] listen）
+  try             一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
+  prompt          提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
+  chat            Chat pane（ACP 卡片流）：起一个 ACP agent（默认 gemini --acp），和它说话、看卡片
+  task            编排：把活派给别的 pane 里的 agent，收回执（做完了叫醒派活的 pane）
+  layout          布局模板：把一个窗口的分栏和每一栏跑什么存下来，到别的目录一键摆出来
+  run             跑一条快捷命令（berth.toml 或 config.toml 的 [[commands]]）：berth run 名字 参数=值…；不写名字就列出来
+  update          查 GitHub 上有没有更新的版本（只查，不下载）
+  tab             标签：一个工作区里的终端、改动、文件标签（在 pane 里运行时只能动它所在的工作区）
+  workspace       工作区：worktree 或普通目录，各有自己的一排标签
+  theme           界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
+  doctor          诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
+  skill           给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
+  inbox           收件箱：列出（新到旧）；子命令标记已读 / 未读
+  notify          往收件箱加一条通知（--pane 缺省取 $BERTH_PANE_ID）
+  open            用 Berth 打开链接（pane 里的 BROWSER 指向它）；没有 Berth 窗口时只开 http(s)
+  claude-teams    以 agent teams 模式启动 Claude Code：每个 teammate 开成一个 Berth pane（只能在 Berth 的 pane 里运行）
+  ls              列出 pane
+  pane            管理 pane
+  cp              在本机与远端之间复制文件或目录：berth cp ./a dev:~/x，berth cp dev:~/log ./
+  forward         把远端的端口转到本机：berth forward dev 3000[:8080]（前台运行，Ctrl-C 结束）
+  remote          远端机器（配置里的 [[remote]]）
+  help            Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
@@ -823,6 +824,71 @@ Arguments:
 Options:
       --repo <REPO>  
   -h, --help         Print help
+```
+
+## `berth remote-control`
+
+```text
+局域网网页远程控制：状态、配对新设备、列出与吊销设备（要先在配置里写 [remote_control] listen）
+
+Usage: berth remote-control <COMMAND>
+
+Commands:
+  status   地址与证书指纹
+  pair     打印一个 6 位配对码（5 分钟、一次有效）
+  devices  列出配过对的设备
+  revoke   吊销一台设备
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control status`
+
+```text
+地址与证书指纹
+
+Usage: berth remote-control status
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control pair`
+
+```text
+打印一个 6 位配对码（5 分钟、一次有效）
+
+Usage: berth remote-control pair
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control devices`
+
+```text
+列出配过对的设备
+
+Usage: berth remote-control devices
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control revoke`
+
+```text
+吊销一台设备
+
+Usage: berth remote-control revoke <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+  -h, --help  Print help
 ```
 
 ## `berth try`

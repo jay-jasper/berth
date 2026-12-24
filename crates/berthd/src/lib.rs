@@ -35,6 +35,7 @@ pub mod store;
 mod tabcmds;
 pub(crate) mod tasks;
 pub mod turns;
+pub(crate) mod webctl;
 pub mod workspaces;
 mod worktrees;
 

@@ -10,40 +10,41 @@ Berth: a terminal and workbench for coding agents
 Usage: berth <COMMAND>
 
 Commands:
-  daemon        Manage the local daemon
-  attach        Use a pane in the current terminal (press the detach key twice to detach)
-  hook          Called from agent hooks: report an event (event JSON from stdin or the last argument); always succeeds
-  diff          Show changes: by default, how the working tree changed during the latest turn
-  worktree      Worktrees: create, list, set status, remove, approve repository commands
-  repo          Repositories Berth remembers
-  review        Review: annotate, send to the agent, revert by hunk
-  turns         List the turns of a pane
-  feed          Feed: list and answer agents' permission, plan and question requests
-  agent         Agent status
-  browser       External browser (Chromium-based, dedicated profile): one tab per pane for agents to open, read, click and fill web pages
-  issue         Start from a GitHub issue: list open ones; create a worktree, start an agent and hand it the issue
-  try           Several attempts: hand one request to several agents, each in its own worktree; compare, check and adopt one
-  prompt        Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
-  chat          Chat panes (ACP): start an ACP agent (gemini --acp by default), talk to it, read its cards
-  task          Orchestration: hand tasks to agents in other panes and collect results (the coordinating pane is woken when they finish)
-  layout        Layout templates: save a window's splits and what runs in each, then open them in another directory
-  run           Run a quick command ([[commands]] in berth.toml or config.toml): berth run name arg=value…; lists them without a name
-  update        Check GitHub for a newer version (check only, no download)
-  tab           Tabs: terminal, changes and file tabs of a workspace (inside a pane only its own workspace)
-  workspace     Workspaces: worktrees or plain directories, each with its own row of tabs
-  theme         Interface themes: list them, or import theme files from other apps (iTerm2, Ghostty, base16, Warp)
-  doctor        Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
-  skill         Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
-  inbox         Inbox: list (newest first); subcommands mark read / unread
-  notify        Add a notification to the inbox (--pane defaults to $BERTH_PANE_ID)
-  open          Open a link with Berth (BROWSER in panes points here); without a Berth window only http(s) is opened
-  claude-teams  Start Claude Code in agent teams mode: each teammate opens as a Berth pane (only inside a Berth pane)
-  ls            List panes
-  pane          Manage panes
-  cp            Copy files or directories between this machine and a remote: berth cp ./a dev:~/x, berth cp dev:~/log ./
-  forward       Forward a remote port to this machine: berth forward dev 3000[:8080] (runs in the foreground, Ctrl-C to stop)
-  remote        Remote machine ([[remote]] in the config)
-  help          Print this message or the help of the given subcommand(s)
+  daemon          Manage the local daemon
+  attach          Use a pane in the current terminal (press the detach key twice to detach)
+  hook            Called from agent hooks: report an event (event JSON from stdin or the last argument); always succeeds
+  diff            Show changes: by default, how the working tree changed during the latest turn
+  worktree        Worktrees: create, list, set status, remove, approve repository commands
+  repo            Repositories Berth remembers
+  review          Review: annotate, send to the agent, revert by hunk
+  turns           List the turns of a pane
+  feed            Feed: list and answer agents' permission, plan and question requests
+  agent           Agent status
+  browser         External browser (Chromium-based, dedicated profile): one tab per pane for agents to open, read, click and fill web pages
+  issue           Start from a GitHub issue: list open ones; create a worktree, start an agent and hand it the issue
+  remote-control  Web remote control on your local network: status, pair a device, list and revoke devices (set [remote_control] listen in the config first)
+  try             Several attempts: hand one request to several agents, each in its own worktree; compare, check and adopt one
+  prompt          Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
+  chat            Chat panes (ACP): start an ACP agent (gemini --acp by default), talk to it, read its cards
+  task            Orchestration: hand tasks to agents in other panes and collect results (the coordinating pane is woken when they finish)
+  layout          Layout templates: save a window's splits and what runs in each, then open them in another directory
+  run             Run a quick command ([[commands]] in berth.toml or config.toml): berth run name arg=value…; lists them without a name
+  update          Check GitHub for a newer version (check only, no download)
+  tab             Tabs: terminal, changes and file tabs of a workspace (inside a pane only its own workspace)
+  workspace       Workspaces: worktrees or plain directories, each with its own row of tabs
+  theme           Interface themes: list them, or import theme files from other apps (iTerm2, Ghostty, base16, Warp)
+  doctor          Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
+  skill           Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
+  inbox           Inbox: list (newest first); subcommands mark read / unread
+  notify          Add a notification to the inbox (--pane defaults to $BERTH_PANE_ID)
+  open            Open a link with Berth (BROWSER in panes points here); without a Berth window only http(s) is opened
+  claude-teams    Start Claude Code in agent teams mode: each teammate opens as a Berth pane (only inside a Berth pane)
+  ls              List panes
+  pane            Manage panes
+  cp              Copy files or directories between this machine and a remote: berth cp ./a dev:~/x, berth cp dev:~/log ./
+  forward         Forward a remote port to this machine: berth forward dev 3000[:8080] (runs in the foreground, Ctrl-C to stop)
+  remote          Remote machine ([[remote]] in the config)
+  help            Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help     Print help
@@ -823,6 +824,71 @@ Arguments:
 Options:
       --repo <REPO>  
   -h, --help         Print help
+```
+
+## `berth remote-control`
+
+```text
+Web remote control on your local network: status, pair a device, list and revoke devices (set [remote_control] listen in the config first)
+
+Usage: berth remote-control <COMMAND>
+
+Commands:
+  status   Address and certificate fingerprint
+  pair     Print a 6-digit pairing code (valid once, for 5 minutes)
+  devices  List paired devices
+  revoke   Revoke a device
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control status`
+
+```text
+Address and certificate fingerprint
+
+Usage: berth remote-control status
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control pair`
+
+```text
+Print a 6-digit pairing code (valid once, for 5 minutes)
+
+Usage: berth remote-control pair
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control devices`
+
+```text
+List paired devices
+
+Usage: berth remote-control devices
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth remote-control revoke`
+
+```text
+Revoke a device
+
+Usage: berth remote-control revoke <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+  -h, --help  Print help
 ```
 
 ## `berth try`

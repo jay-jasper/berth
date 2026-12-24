@@ -1002,6 +1002,32 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.RemoteControl",
+            Frame::Request(Request {
+                req_id: 32,
+                req: Some(request::Req::RemoteControl(RemoteControlRequest {
+                    pair: true,
+                    revoke: s("d1"),
+                })),
+            }),
+        ),
+        (
+            "Response.RemoteControl",
+            Frame::Response(Response {
+                req_id: 32,
+                resp: Some(response::Resp::RemoteControl(RemoteControlReply {
+                    listen: s("192.168.1.5:7420"),
+                    fingerprint: s("AB:CD"),
+                    code: s("123456"),
+                    devices: vec![RemoteDevice {
+                        id: s("d1"),
+                        name: s("phone"),
+                        created_unix: 1,
+                    }],
+                })),
+            }),
+        ),
+        (
             "Request.Issues",
             Frame::Request(Request {
                 req_id: 31,

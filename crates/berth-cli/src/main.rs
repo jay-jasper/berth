@@ -18,6 +18,7 @@ mod layout;
 mod open;
 mod prompt;
 mod remote;
+mod remote_control;
 mod review;
 mod run;
 mod shim;

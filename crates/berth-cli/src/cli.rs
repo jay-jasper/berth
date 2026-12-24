@@ -119,6 +119,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: IssueCmd,
     },
+    /// 局域网网页远程控制：状态、配对新设备、列出与吊销设备（要先在配置里写 [remote_control] listen）
+    RemoteControl {
+        #[command(subcommand)]
+        action: RemoteControlCmd,
+    },
     /// 一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
     Try {
         #[command(subcommand)]
@@ -459,6 +464,18 @@ pub enum IssueCmd {
         #[arg(last = true)]
         argv: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub enum RemoteControlCmd {
+    /// 地址与证书指纹
+    Status,
+    /// 打印一个 6 位配对码（5 分钟、一次有效）
+    Pair,
+    /// 列出配过对的设备
+    Devices,
+    /// 吊销一台设备
+    Revoke { id: String },
 }
 
 #[derive(Subcommand)]

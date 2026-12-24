@@ -462,6 +462,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         Cmd::Prompt { action } => crate::prompt::run(paths, action),
         Cmd::Issue { action } => crate::issue::run(paths, action),
         Cmd::Try { action } => crate::tries::run(paths, action),
+        Cmd::RemoteControl { action } => crate::remote_control::run(paths, action),
         Cmd::Browser {
             action,
             pane,

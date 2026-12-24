@@ -177,6 +177,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         port_scan: Default::default(),
         prs: Default::default(),
         warnings: crate::procs::linger_warning_cached(),
+        webctl: None,
         paths,
         store,
         holder_src,
@@ -232,6 +233,8 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     })
     .await
     .map_err(|e| DaemonError::Crashed(e.to_string()))?;
+    let mut daemon = daemon;
+    daemon.webctl_start();
     let mut actor = tokio::spawn(daemon.run(rx));
     let mut conns = tokio::task::JoinSet::new();
     let mut next_conn = 1u64;

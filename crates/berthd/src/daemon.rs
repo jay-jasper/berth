@@ -510,6 +510,12 @@ pub(crate) struct Daemon {
     pub(crate) prs: crate::prs::PrPoll,
     /// 握手时告诉每个客户端的事（S6e：没开 linger）。
     pub(crate) warnings: Vec<String>,
+    /// 局域网网页远程控制（ADE F6）：(监听地址, 证书指纹, 设备)；没开是 None。
+    pub(crate) webctl: Option<(
+        String,
+        String,
+        std::sync::Arc<std::sync::Mutex<crate::webctl::auth::Devices>>,
+    )>,
     pub(crate) paths: Paths,
     pub(crate) store: Store,
     pub(crate) holder_src: Result<PathBuf, String>,
@@ -1559,6 +1565,64 @@ impl Daemon {
             || self.panes.get(pane).is_some_and(|rt| rt.attach.is_some())
     }
 
+    /// 回答一个 Feed 请求（窗口、命令行、远程控制网页共用；调用方先查过谁能答）。返回它的 pane。
+    pub(crate) fn answer_feed(&mut self, a: &AnswerFeed) -> Result<String, (Reason, String)> {
+        match self.feeds.take(a.id) {
+            Some(p) if p.parsed.event == crate::acp::ELICIT_EVENT => {
+                let decision =
+                    FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                let (pane, id) = (p.pane.clone(), p.id);
+                self.feed_close_quiet(vec![p], "answered");
+                self.acp_elicited(&pane, id, Some(decision), &a.answers);
+                Ok(pane)
+            }
+            Some(p) if p.parsed.event == crate::acp::FEED_EVENT => {
+                let decision =
+                    FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                let (pane, id) = (p.pane.clone(), p.id);
+                self.feed_close_quiet(vec![p], "answered");
+                self.acp_answered(&pane, id, Some(decision));
+                Ok(pane)
+            }
+            Some(p) if p.parsed.event == crate::browser::FEED_EVENT => {
+                let decision =
+                    FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                let allowed = matches!(decision, FeedDecision::Allow | FeedDecision::AllowAlways);
+                let pane = p.pane.clone();
+                let id = p.id;
+                self.feed_close_quiet(vec![p], if allowed { "allow" } else { "deny" });
+                self.browser_answered(id, allowed);
+                Ok(pane)
+            }
+            Some(p) => {
+                let decision =
+                    FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
+                let output = crate::feed::output(&p.parsed, decision, &a.answers, &a.message);
+                let word = match decision {
+                    FeedDecision::Allow => "allow",
+                    FeedDecision::AllowAlways => "always",
+                    _ => "deny",
+                };
+                let pane = p.pane.clone();
+                self.ack_with(p.conn, p.cmd_id, String::new(), output);
+                let answered = AgentInput::Answered {
+                    tool: p.parsed.tool_name.clone(),
+                    input: p.parsed.tool_input.clone(),
+                };
+                self.agent_signal(&pane, answered);
+                self.feed_close_quiet(vec![p], word);
+                // 回答了就是看过了。
+                let changes = self.inbox.mark_pane(&pane, true);
+                self.inbox_commit(changes);
+                Ok(pane)
+            }
+            None => Err((
+                Reason::NotFound,
+                tr!("Feed 请求 {id} 已经回答过或已撤回", id = a.id),
+            )),
+        }
+    }
+
     /// 关掉挂起的请求：挂着的 hook 连接还在就回「无决定」，再收起卡片。
     fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
         let mut browser = Vec::new();
@@ -1671,7 +1735,7 @@ impl Daemon {
         self.commit(change);
     }
 
-    fn inbox_push(&mut self, item: crate::inbox::NewItem) {
+    pub(crate) fn inbox_push(&mut self, item: crate::inbox::NewItem) {
         let changes = self.inbox.push(item, Instant::now(), now_unix_ms());
         // `push` 产生的 Upsert 只有新建的那一条：按规则决定要不要通知（规格 5.7）。
         let added = changes.iter().find_map(|c| match c {
@@ -2419,65 +2483,9 @@ impl Daemon {
                 self.send(conn, rejected(cmd_id, Reason::Invalid, reason, epoch));
                 return Flow::Continue;
             }
-            match self.feeds.take(a.id) {
-                Some(p) if p.parsed.event == crate::acp::ELICIT_EVENT => {
-                    let decision =
-                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
-                    let (pane, id) = (p.pane.clone(), p.id);
-                    self.feed_close_quiet(vec![p], "answered");
-                    self.acp_elicited(&pane, id, Some(decision), &a.answers);
-                    self.ack(conn, cmd_id, pane);
-                }
-                Some(p) if p.parsed.event == crate::acp::FEED_EVENT => {
-                    let decision =
-                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
-                    let (pane, id) = (p.pane.clone(), p.id);
-                    self.feed_close_quiet(vec![p], "answered");
-                    self.acp_answered(&pane, id, Some(decision));
-                    self.ack(conn, cmd_id, pane);
-                }
-                Some(p) if p.parsed.event == crate::browser::FEED_EVENT => {
-                    let decision =
-                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
-                    let allowed =
-                        matches!(decision, FeedDecision::Allow | FeedDecision::AllowAlways);
-                    let pane = p.pane.clone();
-                    let id = p.id;
-                    self.feed_close_quiet(vec![p], if allowed { "allow" } else { "deny" });
-                    self.browser_answered(id, allowed);
-                    self.ack(conn, cmd_id, pane);
-                }
-                Some(p) => {
-                    let decision =
-                        FeedDecision::try_from(a.decision).unwrap_or(FeedDecision::Unspecified);
-                    let output = crate::feed::output(&p.parsed, decision, &a.answers, &a.message);
-                    let word = match decision {
-                        FeedDecision::Allow => "allow",
-                        FeedDecision::AllowAlways => "always",
-                        _ => "deny",
-                    };
-                    let pane = p.pane.clone();
-                    self.ack_with(p.conn, p.cmd_id, String::new(), output);
-                    let answered = AgentInput::Answered {
-                        tool: p.parsed.tool_name.clone(),
-                        input: p.parsed.tool_input.clone(),
-                    };
-                    self.agent_signal(&pane, answered);
-                    self.feed_close_quiet(vec![p], word);
-                    // 回答了就是看过了。
-                    let changes = self.inbox.mark_pane(&pane, true);
-                    self.inbox_commit(changes);
-                    self.ack(conn, cmd_id, pane);
-                }
-                None => self.send(
-                    conn,
-                    rejected(
-                        cmd_id,
-                        Reason::NotFound,
-                        tr!("Feed 请求 {id} 已经回答过或已撤回", id = a.id),
-                        epoch,
-                    ),
-                ),
+            match self.answer_feed(&a) {
+                Ok(pane) => self.ack(conn, cmd_id, pane),
+                Err((reason, msg)) => self.send(conn, rejected(cmd_id, reason, msg, epoch)),
             }
             return Flow::Continue;
         }
@@ -3676,6 +3684,7 @@ impl Daemon {
                 });
                 return;
             }
+            Some(request::Req::RemoteControl(r)) => self.on_remote_control(conn, req.req_id, r),
             Some(request::Req::Issues(i)) => {
                 // gh 在 daemon 这台机器上跑（不占 daemon 线程）。
                 let tx = self.tx.clone();
@@ -3935,6 +3944,11 @@ impl Daemon {
     }
 
     /// Compose 框（S5d）：检查与写入在这一步里做完，中间状态不会变。agent 正在干活时也发：它自己会排队或插进这一轮。
+    /// 远程控制网页的「补一句话」：与 Compose 同一个检查与写入。
+    pub(crate) fn prompt_for_web(&mut self, p: &term_proto::msg::PromptRequest) -> response::Resp {
+        self.on_prompt(0, p)
+    }
+
     fn on_prompt(&mut self, req_id: u64, p: &term_proto::msg::PromptRequest) -> response::Resp {
         if p.text.len() > MAX_PROMPT {
             return self.reject(req_id, Reason::Invalid, tr!("文字太长（最多 256 KiB）"));

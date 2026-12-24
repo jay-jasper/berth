@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Berth</title>
+<style>
+  :root { color-scheme: light dark; font-family: -apple-system, system-ui, sans-serif; }
+  body { margin: 0 auto; max-width: 640px; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  h2 { font-size: 14px; margin: 20px 0 8px; opacity: .7; }
+  .card { border: 1px solid #8884; border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+  .muted { opacity: .6; font-size: 12px; }
+  .waiting { color: #d08700; }
+  button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #8886; margin: 4px 6px 0 0; }
+  input, textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #8886; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 240px; overflow: auto; background: #8881; padding: 8px; border-radius: 8px; }
+  #err { color: #c33; }
+</style>
+</head>
+<body>
+<h1>Berth</h1>
+<p id="err"></p>
+<div id="pair" hidden>
+  <p>在电脑上运行 <code>berth remote-control pair</code>（或在设置里点「配对新设备」），把 6 位配对码填在这里。先核对浏览器显示的证书指纹与电脑上的一样。</p>
+  <input id="code" inputmode="numeric" maxlength="6" placeholder="配对码">
+  <input id="name" placeholder="这台设备叫什么（比如：我的手机）" style="margin-top:8px">
+  <button id="pairbtn">配对</button>
+</div>
+<div id="main" hidden>
+  <h2>在等你回答</h2>
+  <div id="feed"></div>
+  <h2>pane</h2>
+  <div id="panes"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "X-Berth": "1", "content-type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { show(false); throw new Error(""); }
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+function show(paired) { $("pair").hidden = paired; $("main").hidden = !paired; }
+$("pairbtn").onclick = async () => {
+  try {
+    await api("/pair", { code: $("code").value.trim(), name: $("name").value.trim() });
+    $("err").textContent = ""; show(true); refresh();
+  } catch (e) { $("err").textContent = e.message ? "配对没成：" + e.message : ""; }
+};
+async function answer(id, decision) {
+  try { await api("/api/feed/" + id, { decision }); refresh(); } catch (e) { $("err").textContent = e.message; }
+}
+async function say(pane, input) {
+  const text = input.value.trim(); if (!text) return;
+  try { await api("/api/pane/" + encodeURIComponent(pane) + "/say", { text }); input.value = ""; } catch (e) { $("err").textContent = e.message; }
+}
+async function tail(pane, pre) {
+  try { const j = await api("/api/pane/" + encodeURIComponent(pane) + "/tail"); pre.textContent = j.text; pre.hidden = false; } catch (e) { $("err").textContent = e.message; }
+}
+async function refresh() {
+  let s;
+  try { s = await api("/api/state"); show(true); $("err").textContent = ""; } catch (e) { if (e.message) $("err").textContent = e.message; return; }
+  const feed = $("feed"); feed.replaceChildren();
+  if (!s.feed.length) feed.append(el("p", "muted", "没有"));
+  for (const f of s.feed) {
+    const c = el("div", "card");
+    c.append(el("div", "waiting", f.summary || f.tool), el("div", "muted", "pane " + f.pane));
+    for (const [label, d] of [["允许", "allow"], ["总是允许", "always"], ["拒绝", "deny"]]) {
+      const b = el("button", null, label); b.onclick = () => answer(f.id, d); c.append(b);
+    }
+    feed.append(c);
+  }
+  const panes = $("panes"); panes.replaceChildren();
+  for (const p of s.panes) {
+    const c = el("div", "card");
+    c.append(el("div", p.state === "waiting" ? "waiting" : null, p.name), el("div", "muted", p.state || ""));
+    const pre = el("pre"); pre.hidden = true;
+    const look = el("button", null, "看最近的输出"); look.onclick = () => tail(p.id, pre);
+    const input = el("textarea"); input.rows = 2; input.placeholder = "和 agent 说…";
+    const send = el("button", null, "发送"); send.onclick = () => say(p.id, input);
+    c.append(look, pre, input, send);
+    panes.append(c);
+  }
+}
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

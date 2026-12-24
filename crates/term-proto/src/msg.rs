@@ -915,7 +915,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27"
     )]
     pub req: Option<request::Req>,
 }
@@ -973,6 +973,9 @@ pub mod request {
         /// GitHub issue：列出开着的，或者看一个（ADE F2）。
         #[prost(message, tag = "26")]
         Issues(super::IssuesRequest),
+        /// 局域网网页远程控制：状态、配对码、吊销（ADE F6）。
+        #[prost(message, tag = "27")]
+        RemoteControl(super::RemoteControlRequest),
     }
 }
 
@@ -982,7 +985,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1026,7 +1029,41 @@ pub mod response {
         Prompts(super::PromptsReply),
         #[prost(message, tag = "27")]
         Issues(super::IssuesReply),
+        #[prost(message, tag = "28")]
+        RemoteControl(super::RemoteControlReply),
     }
+}
+
+/// 远程控制：`pair` 要一个新的配对码，`revoke` 吊销一台设备；都不给 = 只看状态。配对、吊销不收 pane 里发的。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoteControlRequest {
+    #[prost(bool, tag = "1")]
+    pub pair: bool,
+    #[prost(string, tag = "2")]
+    pub revoke: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoteControlReply {
+    /// 监听的地址；空 = 没开。
+    #[prost(string, tag = "1")]
+    pub listen: String,
+    #[prost(string, tag = "2")]
+    pub fingerprint: String,
+    #[prost(string, tag = "3")]
+    pub code: String,
+    #[prost(message, repeated, tag = "4")]
+    pub devices: Vec<RemoteDevice>,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct RemoteDevice {
+    #[prost(string, tag = "1")]
+    pub id: String,
+    #[prost(string, tag = "2")]
+    pub name: String,
+    #[prost(uint64, tag = "3")]
+    pub created_unix: u64,
 }
 
 /// 列出提示词：`pane` 定仓库（空 = 只要全局的）；`dir` 是仓库里的任意目录（`pane` 空时用）。

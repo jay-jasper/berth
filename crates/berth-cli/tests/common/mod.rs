@@ -108,6 +108,12 @@ pub fn start_daemon_with(name: &str, extra: &[(&str, &str)]) -> Daemon {
     start_at(paths(name), extra)
 }
 
+/// 在给定的目录起 daemon（先在里面放好配置之类的文件）。
+#[allow(dead_code)]
+pub fn start_daemon_at(p: Paths, extra: &[(&str, &str)]) -> Daemon {
+    start_at(p, extra)
+}
+
 /// 用原来的目录再起一个 daemon（不清数据：测重启）。
 #[allow(dead_code)]
 pub fn restart_daemon(p: &Paths) -> Daemon {
