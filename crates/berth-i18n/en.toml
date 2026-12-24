@@ -1113,3 +1113,7 @@
 "用户没有允许" = "The user did not allow it"
 "运行命令：{cmd}" = "Run command: {cmd}"
 "这次对话都允许" = "Allow for this conversation"
+"不能在这个 Chat 开的终端里回答它的请求" = "Requests from this Chat can't be answered from a terminal it opened"
+"查不到回答方的进程（它可能已经退出了）" = "Can't identify the answering process (it may have exited)"
+"查不到请求方的进程（它可能已经退出了）" = "Can't identify the requesting process (it may have exited)"
+"查不到请求方的进程（它可能已经退出了）：不能批准" = "Can't identify the requesting process (it may have exited): not approving"

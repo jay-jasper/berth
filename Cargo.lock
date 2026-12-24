@@ -376,6 +376,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "berth-soak"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "berth-theme"
 version = "0.1.0"
 dependencies = [

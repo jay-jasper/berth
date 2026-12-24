@@ -86,7 +86,9 @@ impl Paths {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.data_dir, std::fs::Permissions::from_mode(0o700))?;
+            // 改不了（别人的目录、只读的盘）不拦着启动。
+            let _ =
+                std::fs::set_permissions(&self.data_dir, std::fs::Permissions::from_mode(0o700));
         }
         #[cfg(unix)]
         {

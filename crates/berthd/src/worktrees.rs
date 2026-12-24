@@ -372,6 +372,7 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
 /// 再是窗口、用户自己的终端；没有终端的脚本要 daemon 设了 `BERTH_APPROVE_WITHOUT_TTY` 才行。
 fn approve_decision(app: bool, caller: &Caller, without_tty: bool) -> Result<(), String> {
     match caller {
+        Caller::Unknown => Err(tr!("查不到请求方的进程（它可能已经退出了）：不能批准").into()),
         Caller::Pane(_) => Err(tr!(
             "在 Berth 的 pane 里不能批准仓库命令（agent 也在 pane 里）：在 Berth 窗口里批准，或到别的终端里运行"
         )
@@ -392,8 +393,10 @@ pub(crate) enum Caller {
     Pane(String),
     /// 一个有控制终端、不属于任何 pane 的进程：用户自己在终端里敲的。
     Terminal,
-    /// 查不到进程，或没有控制终端（脚本、守护进程、窗口）。
+    /// 查得到进程、没有控制终端、不在任何 pane 里（脚本、守护进程、窗口）。
     Detached,
+    /// 查不到请求方：没有对端 pid，或那个进程已经没了（连上之后就退出、交给子进程接着发的）。谁也不信。
+    Unknown,
 }
 
 /// daemon 里仓库与 worktree 的运行时数据。
@@ -720,13 +723,17 @@ impl Daemon {
     /// 2. 父进程链通到某个 pane 的根进程；
     /// 3. （Linux）daemon 自己读到它的环境里有 `BERTH_PANE_ID`；
     /// 4. 它的控制终端是某个 pane 的终端——`( cmd & )` 之类被过继给 init 的后台进程（审查 I1）。
-    fn caller(&self, conn: u64) -> Caller {
+    pub(crate) fn caller(&self, conn: u64) -> Caller {
         if let Some(pane) = self.wt.claimed.get(&conn) {
             return Caller::Pane(pane.clone());
         }
         let Some(&pid) = self.peer_pids.get(&conn) else {
-            return Caller::Detached;
+            return Caller::Unknown;
         };
+        // 连上的那个进程已经没了：查不到它是谁（pane 里的程序连上之后退出、让子进程接着发，就能躲开下面的判断）。
+        if crate::procs::parent_pid(pid).is_none() {
+            return Caller::Unknown;
+        }
         let roots: HashMap<u32, String> = self
             .panes
             .iter()
@@ -2049,5 +2056,7 @@ mod approve_tests {
         assert!(approve_decision(false, &Caller::Terminal, false).is_ok());
         assert!(approve_decision(false, &Caller::Detached, false).is_err());
         assert!(approve_decision(false, &Caller::Detached, true).is_ok());
+        // 查不到请求方（连上之后就退出了的进程）：谁也不信，自称窗口也不行。
+        assert!(approve_decision(true, &Caller::Unknown, true).is_err());
     }
 }
