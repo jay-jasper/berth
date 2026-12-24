@@ -435,7 +435,13 @@ fn resolves_here(host: &str) -> bool {
     use std::net::ToSocketAddrs;
     (host, 80).to_socket_addrs().is_ok_and(|mut addrs| {
         addrs.any(|a| {
-            let ip = a.ip();
+            // `::ffff:127.0.0.1` 这样的映射地址也算。
+            let ip = match a.ip() {
+                std::net::IpAddr::V6(v6) => v6
+                    .to_ipv4_mapped()
+                    .map_or(std::net::IpAddr::V6(v6), std::net::IpAddr::V4),
+                v4 => v4,
+            };
             ip.is_loopback() || ip.is_unspecified()
         })
     })

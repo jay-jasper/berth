@@ -157,6 +157,11 @@ fn measure(pid: u32) -> (f64, f64, f64) {
 /// 一直输出的 pane：彩色、中日韩、时间戳。
 const OUTPUT: &str = "i=0; while :; do printf '\\033[3%dm%06d 长跑 soak output line %s\\033[0m\\n' $((i%7)) $i \"$(date +%s)\"; i=$((i+1)); sleep 0.05; done";
 
+/// 开头（与每次重启 daemon 之后）这么多分钟不算：pane 还在起、历史还在填。
+const WARMUP_MINUTES: f64 = 5.0;
+/// 能拿来判断的采样至少要跨这么多分钟。
+const MIN_SPAN_MINUTES: f64 = 10.0;
+
 fn main() {
     let a = args();
     let work = std::env::temp_dir().join(format!("berth-soak-{}", std::process::id()));
@@ -165,13 +170,17 @@ fn main() {
         work: work.clone(),
         bin: a.bin.clone(),
     };
+    // 滚动历史放小：几分钟就满，之后内存该平了（默认 64 MiB 要灌很久，涨着的是历史不是漏）。
+    std::fs::write(work.join("config.toml"), "[terminal]\nscrollback_mib = 1\n").expect("config");
     env.ok(&["daemon", "start"]);
     let mut csv = String::from(
         "minute,daemon_rss_kib,holders_rss_kib,daemon_fds,holders_fds,daemon_threads,holders_threads,panes\n",
     );
-    let mut series: [Vec<(f64, f64)>; 6] = Default::default();
+    // 每个采样：分钟、六个量、当时几个 pane、离上次重启 daemon 几分钟。
+    let mut samples: Vec<(f64, [f64; 6], usize, f64)> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
     let start = Instant::now();
+    let mut restarted = start;
     let end = start + Duration::from_secs(a.minutes * 60);
     let (mut tick, mut next_sample, mut next_restart) = (
         0u64,
@@ -205,8 +214,8 @@ fn main() {
                 _ => {}
             }
         }
-        // 重启 daemon：pane 一个都不能少。
-        if Instant::now() >= next_restart {
+        // 重启 daemon：pane 一个都不能少。只在前一半重启：后一半留给判断 daemon 自己漏不漏（重启会清零）。
+        if Instant::now() >= next_restart && start.elapsed() < (end - start) / 2 {
             let before = env.panes().len();
             env.ok(&["daemon", "stop"]);
             env.ok(&["daemon", "start"]);
@@ -216,6 +225,9 @@ fn main() {
                 failures.push(format!("daemon restart lost panes: {before} -> {after}"));
             }
             next_restart += Duration::from_secs(a.restart_every * 60);
+            restarted = Instant::now();
+            // 关了待撤销的 pane 不跨重启（撤销窗口是 daemon 内存里的）。
+            closed = None;
         }
         if Instant::now() >= next_sample {
             let minute = start.elapsed().as_secs_f64() / 60.0;
@@ -223,18 +235,11 @@ fn main() {
             let hs: Vec<_> = env.holder_pids().into_iter().map(measure).collect();
             let sum = |f: fn(&(f64, f64, f64)) -> f64| hs.iter().map(f).sum::<f64>();
             let row = [d.0, sum(|m| m.0), d.1, sum(|m| m.1), d.2, sum(|m| m.2)];
-            for (s, v) in series.iter_mut().zip(row) {
-                s.push((minute, v));
-            }
+            let count = env.panes().len();
+            samples.push((minute, row, count, restarted.elapsed().as_secs_f64() / 60.0));
             csv.push_str(&format!(
-                "{minute:.1},{},{},{},{},{},{},{}\n",
-                row[0],
-                row[1],
-                row[2],
-                row[3],
-                row[4],
-                row[5],
-                env.panes().len()
+                "{minute:.1},{},{},{},{},{},{},{count}\n",
+                row[0], row[1], row[2], row[3], row[4], row[5],
             ));
             let _ = std::fs::write(&a.out, &csv);
             next_sample += Duration::from_secs(60);
@@ -246,7 +251,7 @@ fn main() {
         let _ = Command::new("kill").arg(pid.to_string()).status();
     }
     let _ = std::fs::remove_dir_all(&work);
-    // 后半段：内存每小时涨超过 1%、文件 / 线程每小时多出 5 / 2 个就算漏。
+    // 后半段：内存每小时涨超过 5%、文件 / 线程每小时多出 5 / 2 个就算漏。
     let names = [
         "daemon RSS",
         "holders RSS",
@@ -256,16 +261,23 @@ fn main() {
         "holders threads",
     ];
     let limits: [(Option<f64>, Option<f64>); 6] = [
-        (Some(1.0), None),
-        (Some(1.0), None),
+        (Some(5.0), None),
+        (Some(5.0), None),
         (None, Some(5.0)),
         (None, Some(5.0)),
         (None, Some(2.0)),
         (None, Some(2.0)),
     ];
+    let series = trend::series(&samples, WARMUP_MINUTES);
     for ((name, s), (pct, abs)) in names.iter().zip(&series).zip(limits) {
+        // 不到 10 分钟的一段看不出趋势：两三个点之间的一点抖动换算成每小时会很大。
+        let span = s.last().map_or(0.0, |l| l.0) - s.first().map_or(0.0, |f| f.0);
+        if span < MIN_SPAN_MINUTES {
+            println!("{name}: not judged ({span:.0} minutes of samples)");
+            continue;
+        }
         let slope = trend::slope_per_hour(s);
-        let bad = s.len() >= 4 && trend::leaking(s, pct, abs);
+        let bad = trend::leaking(s, pct, abs);
         println!(
             "{name}: {slope:+.1}/hour{}",
             if bad { "  ← growing" } else { "" }

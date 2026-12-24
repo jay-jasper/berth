@@ -132,7 +132,6 @@ fn script(s: &str) -> String {
 fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
     // 先在本机打包成文件、确认 tar 成功了再发：边打包边发时，tar 报错（有文件读不了）之前远端已经把旧的换掉了。
     let staging = Staging::new(&std::env::temp_dir())?;
-    #[cfg(unix)]
     let _interrupts = Interrupts::defer();
     let packed = staging.0.join("upload.tar.gz");
     let mut tar = Command::new("tar");
@@ -159,7 +158,12 @@ fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
         }
         tar.arg("-C").arg(parent).arg(Path::new(".").join(name));
     }
-    if !tar.status().map_err(spawn_error("tar"))?.success() {
+    let mut packing = tar.spawn().map_err(spawn_error("tar"))?;
+    if Interrupts::hit()
+        || !Interrupts::wait(&mut packing)
+            .map_err(spawn_error("tar"))?
+            .success()
+    {
         return Err(Fail::new(tr!(
             "本机打包失败（见上面 tar 的输出），远端没动"
         )));
@@ -181,10 +185,16 @@ fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
         stdin.write_all(header.as_bytes())?;
         io::copy(&mut packed, &mut stdin).map(drop)
     });
-    let out = child
-        .wait_with_output()
-        .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?;
+    let out = {
+        let _watch = Watch::new(child.id());
+        child
+            .wait_with_output()
+            .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?
+    };
     let _ = writer.join();
+    if Interrupts::hit() {
+        return Err(Fail::new(tr!("被打断了，没有复制")));
+    }
     if !out.status.success() {
         return Err(Fail::new(tr!(
             "复制失败：{trim}",
@@ -194,8 +204,8 @@ fn upload(target: &str, sources: &[PathBuf], dest: &str) -> Result<(), Fail> {
     Ok(())
 }
 
-/// 本机这一侧的临时目录：丢弃时删掉。Ctrl-C 时也删：复制期间 `berth` 自己不因 SIGINT 退出
-/// （ssh 子进程照样收到、退出），走正常的出错路径，Drop 照常跑。万一还是留下了（被 kill -9），下次复制时清掉一天以前的。
+/// 本机这一侧的临时目录：丢弃时删掉。被打断时也删（见 [`Interrupts`]）。万一还是留下了（被 kill -9），
+/// 下次复制时清掉一天以前的（原来的目标还在里面的不删）。
 struct Staging(PathBuf);
 
 /// 删掉 `dir` 下一天以前的 `.berth-cp-*`（上次被打断留下的）。
@@ -211,27 +221,56 @@ fn sweep(dir: &Path) {
             .ok()
             .and_then(|t| t.elapsed().ok())
             .is_some_and(|age| age > day);
-        if old && e.file_name().to_string_lossy().starts_with(".berth-cp-") {
-            let _ = std::fs::remove_dir_all(e.path());
+        if !(old && e.file_name().to_string_lossy().starts_with(".berth-cp-")) {
+            continue;
         }
+        // 两次改名之间被打断时，原来的目标还在 old/ 里：不删，说一声在哪。
+        let kept = std::fs::read_dir(e.path().join("old")).is_ok_and(|mut d| d.next().is_some());
+        if kept {
+            eprintln!(
+                "{}",
+                tr!(
+                    "上次被打断的复制留下了原来的文件：{path}",
+                    path = e.path().join("old").display()
+                )
+            );
+            continue;
+        }
+        let _ = std::fs::remove_dir_all(e.path());
     }
 }
 
-/// 复制期间：Ctrl-C、终止信号不直接杀掉 `berth`（记下来），让清理照常做完；之后照常退出。
-#[cfg(unix)]
+/// 复制期间：Ctrl-C、终止信号不直接杀掉 `berth`，而是转给正在跑的 ssh、tar（让它们退出），
+/// `berth` 走正常的出错路径把临时目录删掉、报「被打断了」。丢弃时恢复默认的处理。
 struct Interrupts;
 
 #[cfg(unix)]
 static INTERRUPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 正在跑的子进程（0 = 空位）：信号来了转给它们。
+#[cfg(unix)]
+static CHILDREN: [std::sync::atomic::AtomicI32; 4] =
+    [const { std::sync::atomic::AtomicI32::new(0) }; 4];
 
 #[cfg(unix)]
+const SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+
 impl Interrupts {
+    #[cfg(unix)]
     fn defer() -> Interrupts {
         extern "C" fn on_signal(_: libc::c_int) {
-            INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            use std::sync::atomic::Ordering::Relaxed;
+            INTERRUPTED.store(true, Relaxed);
+            for c in &CHILDREN {
+                let pid = c.load(Relaxed);
+                if pid > 0 {
+                    // SAFETY: kill 是 async-signal-safe 的。
+                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                }
+            }
         }
-        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            // SAFETY: sigaction 清零后填写；处理函数只写一个原子变量（async-signal-safe）。
+        INTERRUPTED.store(false, std::sync::atomic::Ordering::Relaxed);
+        for sig in SIGNALS {
+            // SAFETY: sigaction 清零后填写；处理函数只碰原子变量、调 kill（都是 async-signal-safe）。
             unsafe {
                 let mut action: libc::sigaction = std::mem::zeroed();
                 action.sa_sigaction = on_signal as *const () as libc::sighandler_t;
@@ -243,8 +282,66 @@ impl Interrupts {
         Interrupts
     }
 
+    #[cfg(not(unix))]
+    fn defer() -> Interrupts {
+        Interrupts
+    }
+
+    /// 等这个子进程退出；期间来了信号就转给它。
+    fn wait(child: &mut std::process::Child) -> io::Result<std::process::ExitStatus> {
+        let _watch = Watch::new(child.id());
+        child.wait()
+    }
+
     fn hit() -> bool {
-        INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed)
+        #[cfg(unix)]
+        return INTERRUPTED.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(unix))]
+        false
+    }
+}
+
+impl Drop for Interrupts {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        for sig in SIGNALS {
+            // SAFETY: 换回默认的处理。
+            unsafe { libc::signal(sig, libc::SIG_DFL) };
+        }
+    }
+}
+
+/// 子进程登记在 [`CHILDREN`] 里的这段时间（丢弃时撤掉）。
+struct Watch(#[cfg(unix)] Option<usize>);
+
+impl Watch {
+    #[allow(unused_variables)]
+    fn new(pid: u32) -> Watch {
+        #[cfg(unix)]
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let pid = i32::try_from(pid).unwrap_or(0);
+            let slot = CHILDREN
+                .iter()
+                .position(|c| c.compare_exchange(0, pid, Relaxed, Relaxed).is_ok());
+            // 登记之前信号已经来了：马上转过去。
+            if INTERRUPTED.load(Relaxed) && pid > 0 {
+                // SAFETY: 给自己的子进程发信号。
+                unsafe { libc::kill(pid, libc::SIGTERM) };
+            }
+            Watch(slot)
+        }
+        #[cfg(not(unix))]
+        Watch()
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(i) = self.0 {
+            CHILDREN[i].store(0, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -303,7 +400,6 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
     }
     let staging = Staging::new(&dir)?;
     // Ctrl-C：ssh、tar 照样被打断退出，`berth` 自己走完下面的出错路径，临时目录照常删掉。
-    #[cfg(unix)]
     let _interrupts = Interrupts::defer();
     let (new, old) = (staging.0.join("new"), staging.0.join("old"));
     std::fs::create_dir(&new)
@@ -334,20 +430,22 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
         let _ = io::Read::read_to_end(&mut stderr, &mut buf);
         buf
     });
-    let unpacked = Command::new("tar")
+    let ssh_watch = Watch::new(child.id());
+    let mut unpacking = Command::new("tar")
         .arg("-xozf")
         .arg("-")
         .arg("-C")
         .arg(&new)
         .stdin(child.stdout.take().expect("piped stdout"))
-        .status()
+        .spawn()
         .map_err(spawn_error("tar"))?;
+    let unpacked = Interrupts::wait(&mut unpacking).map_err(spawn_error("tar"))?;
     let status = child
         .wait()
         .map_err(|e| Fail::new(tr!("ssh：{e}", e = e)))?;
+    drop(ssh_watch);
     let _ = writer.join();
     let said = said.join().unwrap_or_default();
-    #[cfg(unix)]
     if Interrupts::hit() {
         return Err(Fail::new(tr!("被打断了，没有复制")));
     }
@@ -415,6 +513,25 @@ fn download(target: &str, paths: &[String], dest: &Path) -> Result<(), Fail> {
 mod tests {
     use super::*;
 
+    /// 复制期间来了终止信号：转给正在跑的子进程，berth 自己不死、知道被打断了。
+    #[cfg(unix)]
+    #[test]
+    fn a_termination_signal_is_passed_to_the_running_child() {
+        let interrupts = Interrupts::defer();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            // SAFETY: 给自己发 SIGTERM（处理函数已经装好）。
+            unsafe { libc::raise(libc::SIGTERM) };
+        });
+        let t = std::time::Instant::now();
+        let status = Interrupts::wait(&mut child).unwrap();
+        assert!(!status.success());
+        assert!(t.elapsed() < std::time::Duration::from_secs(10));
+        assert!(Interrupts::hit());
+        drop(interrupts);
+    }
+
     #[test]
     fn old_leftovers_are_swept_and_fresh_ones_kept() {
         let dir = std::env::temp_dir().join(format!("berth-cp-sweep-{}", std::process::id()));
@@ -423,12 +540,15 @@ mod tests {
         let old = dir.join(".berth-cp-1-aa");
         let fresh = dir.join(".berth-cp-2-bb");
         let other = dir.join("keep-me");
-        for d in [&old, &fresh, &other] {
+        let holding = dir.join(".berth-cp-3-cc");
+        for d in [&old, &fresh, &other, &holding] {
             std::fs::create_dir(d).unwrap();
         }
+        // 两次改名之间被打断：原来的目标在 old/ 里。
+        std::fs::create_dir_all(holding.join("old/0")).unwrap();
         let two_days_ago =
             std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
-        for d in [&old, &other] {
+        for d in [&old, &other, &holding] {
             std::fs::File::open(d)
                 .unwrap()
                 .set_modified(two_days_ago)
@@ -436,6 +556,7 @@ mod tests {
         }
         sweep(&dir);
         assert!(!old.exists() && fresh.exists() && other.exists());
+        assert!(holding.join("old/0").exists(), "the user's original stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -6,9 +6,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::state::{DurablePane, Persist};
 
-/// 数据库结构的版本：每次改结构加一，在 `MIGRATIONS` 里加上从上一个版本升上来的那一步。
-/// 1：早先的库（各列是零散补上的）；2：补齐各列、去掉旧的 layouts 表、有 workspaces 表。
-pub const SCHEMA_VERSION: i64 = 2;
+/// 数据库结构的版本。能重复执行的改动（加表、加列、去掉不用的表）放在 `current_schema` 里，每次打开都跑，
+/// 不用加版本号（旧版本的 berthd 照样打得开）；不能重复执行的（改列的意思、搬数据）才加一，
+/// 在 `migrate` 里加一步。
+pub const SCHEMA_VERSION: i64 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -84,10 +85,9 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
+        current_schema(&conn)?;
         match version {
-            // 新库：直接建成当前的样子。
             None => {
-                current_schema(&conn)?;
                 conn.execute(
                     "INSERT INTO meta (key, value) VALUES ('schema_version', ?1)",
                     params![SCHEMA_VERSION.to_string()],
@@ -407,7 +407,7 @@ pub struct WorktreeMeta {
     pub no_setup: bool,
 }
 
-/// 当前的结构（新库直接建成这样；从 1 升上来的那一步也用它补齐）。每一句都能重复执行。
+/// 当前的结构：每次打开都跑，每一句都能重复执行（新库建成这样，早先的库补齐列、去掉旧的 layouts 表）。
 fn current_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -482,13 +482,7 @@ fn current_schema(conn: &Connection) -> Result<(), StoreError> {
 fn migrate(conn: &Connection, from: i64) -> Result<(), StoreError> {
     for v in from..SCHEMA_VERSION {
         let tx = conn.unchecked_transaction()?;
-        // 以后每次改结构在这里加一个分支（v => 从 v 升到 v + 1）。
-        #[allow(clippy::single_match)]
-        match v {
-            // 1 → 2：补齐各表各列（早先零散补的）、去掉旧的 layouts 表。
-            1 => current_schema(&tx)?,
-            _ => {}
-        }
+        step(&tx, v)?;
         tx.execute(
             "UPDATE meta SET value = ?1 WHERE key = 'schema_version'",
             params![(v + 1).to_string()],
@@ -496,4 +490,9 @@ fn migrate(conn: &Connection, from: i64) -> Result<(), StoreError> {
         tx.commit()?;
     }
     Ok(())
+}
+
+/// 从 `v` 升到 `v + 1` 的那一步（不能重复执行的改动）。现在还没有。
+fn step(_tx: &Connection, v: i64) -> Result<(), StoreError> {
+    Err(StoreError::Corrupt(format!("no migration from schema {v}")))
 }

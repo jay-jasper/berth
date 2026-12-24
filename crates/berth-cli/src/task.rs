@@ -137,7 +137,7 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
             }
             let deadline = timeout.map(|s| Instant::now() + Duration::from_secs(s));
             // 一直连着收 daemon 的状态推送：有变化（活做完、pane 状态变了）就再问一次，没有就等着。
-            let mut watch = crate::commands::connect(paths)?;
+            let mut watch = Watch::new(paths)?;
             loop {
                 let r = ask(
                     paths,
@@ -182,20 +182,49 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                         msg: tr!("等到时限了，还没做完").into(),
                     });
                 }
-                until_change(&mut watch);
+                watch.until_change();
             }
         }
     }
     Ok(())
 }
 
-/// 等 daemon 推来下一个状态变化（最多 1 秒，兜底再问一次）。连接断了就当等过了（下一次问会重连、报错）。
-pub fn until_change(c: &mut berth_client::client::Client) {
-    let epoch = c.snapshot().epoch;
-    if c.wait(Duration::from_secs(1), |s| s.epoch != epoch)
-        .is_err()
-    {
-        // 超时是正常的（没有变化）；断了的话别空转。
-        std::thread::sleep(Duration::from_millis(50));
+/// 收 daemon 状态推送的一条连接，用来等「有变化了再问」。
+pub struct Watch<'a> {
+    paths: &'a berth_client::paths::Paths,
+    conn: Option<berth_client::client::Client>,
+    last: Instant,
+}
+
+impl<'a> Watch<'a> {
+    pub fn new(paths: &'a berth_client::paths::Paths) -> Result<Watch<'a>, Fail> {
+        Ok(Watch {
+            paths,
+            conn: Some(crate::commands::connect(paths)?),
+            last: Instant::now(),
+        })
+    }
+
+    /// 等下一个状态变化（最多 1 秒，兜底再问一次）。两次之间至少隔 250 毫秒：标题一直在变的 pane
+    /// 不会让人一秒问几十次。连接断了（daemon 重启）隔 300 毫秒重连。
+    pub fn until_change(&mut self) {
+        match &mut self.conn {
+            Some(c) => {
+                let epoch = c.snapshot().epoch;
+                match c.wait(Duration::from_secs(1), |s| s.epoch != epoch) {
+                    Ok(()) | Err(berth_client::client::ClientError::Timeout) => {}
+                    Err(_) => {
+                        self.conn = None;
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                }
+            }
+            None => {
+                std::thread::sleep(Duration::from_millis(300));
+                self.conn = crate::commands::connect(self.paths).ok();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250).saturating_sub(self.last.elapsed()));
+        self.last = Instant::now();
     }
 }

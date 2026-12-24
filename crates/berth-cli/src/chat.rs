@@ -112,9 +112,9 @@ pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
             }
             // 等到：握完了手、排着的都送了、这一轮做完了（轮数比发之前多）。一直连着收状态推送，有变化就再问。
             let mut after = before.seq;
-            let mut watch = crate::commands::connect(paths)?;
+            let mut watch = crate::task::Watch::new(paths)?;
             loop {
-                crate::task::until_change(&mut watch);
+                watch.until_change();
                 let r = read(paths, &pane, after)?;
                 for c in &r.cards {
                     print(c, false);
