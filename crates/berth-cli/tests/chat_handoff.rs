@@ -103,7 +103,8 @@ fn a_chat_continues_in_a_terminal() {
     // Chat 关了；新的终端 pane 起来了，打了接回会话的那一行。
     wait_for("chat closed", 20, || !alive(&p, &chat));
     wait_for("terminal up", 20, || alive(&p, &term));
-    wait_for("resume line typed", 30, || {
+    // 有 shell 集成的 bash / zsh：daemon 等提示符最多 30 秒再打（CI 上可能等满）。
+    wait_for("resume line typed", 60, || {
         ok(berth(&p, &["pane", "capture", &term])).contains(&format!("claude --resume {SESSION}"))
     });
 }
