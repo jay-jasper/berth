@@ -200,7 +200,7 @@ fn card(handle: u32, pane: &str, index: usize, c: &ChatCardView) -> AnyElement {
 pub(super) fn chat_view(handle: u32, chat: Arc<ChatView>) -> AnyElement {
     let n = chat.cards.len();
     let rows = chat.clone();
-    let list = virtual_list(n, move |at| {
+    let list = nsh_core::element::list(n, move |at| {
         let i = at.index();
         match rows.cards.get(i) {
             Some(c) => card(handle, &rows.pane, i, c),

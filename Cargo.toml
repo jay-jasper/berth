@@ -17,10 +17,10 @@ unsafe_op_in_unsafe_fn = "deny"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
-nsh-core = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
-nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
-nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "920721b3afed13641dd154535c29b28cf9d06587", default-features = false }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "920721b3afed13641dd154535c29b28cf9d06587", default-features = false }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "920721b3afed13641dd154535c29b28cf9d06587", default-features = false }
+nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "920721b3afed13641dd154535c29b28cf9d06587", default-features = false }
 wgpu = { version = "29", default-features = false, features = ["std", "wgsl", "metal", "dx12", "vulkan", "gles"] }
 pollster = "0.4"
 thiserror = "2.0.21"
@@ -32,7 +32,7 @@ clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 log = "0.4"
-nsh-base = { git = "https://github.com/longbridge/nsh", rev = "d2a7621b2669779fa199b635d02fcfdb51129dae", default-features = false }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "920721b3afed13641dd154535c29b28cf9d06587", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 embed-resource = "3"

@@ -1030,15 +1030,13 @@ fn start_picks() {
     for (handle, dir) in picks {
         sidebar_view::run_rooted(move || {
             spawn(async move {
-                let mut dialog = nsh_core::file_dialog::OpenDialog::files();
+                let mut dialog = nsh_core::file_dialog::FileDialog::new();
                 if let Some(d) = dir {
                     dialog = dialog.directory(d);
                 }
-                let picked = nsh_core::element::pick_paths(dialog).await;
+                let picked = dialog.open_file().await;
                 PICKING.lock().expect("pick lock").remove(&handle);
-                if let Ok(Some(paths)) = picked
-                    && let Some(p) = paths.into_iter().next()
-                {
+                if let Ok(Some(p)) = picked {
                     sidebar_action(handle, SidebarAction::OpenFile(p.display().to_string()));
                 }
             })
@@ -2633,7 +2631,7 @@ fn file_view(handle: u32, f: std::sync::Arc<FileView>) -> AnyElement {
     let width = f.lines.len().to_string().len().max(3) as f32 * 8.0 + 16.0;
     let target = jumped.as_ref().map(|j| j.0);
     let rows = f.clone();
-    let mut list = virtual_list(f.lines.len(), move |at| {
+    let mut list = nsh_core::element::list(f.lines.len(), move |at| {
         let i = at.index();
         let mut row = view().flex_row().px(px(4.0)).child(
             view().w(px(width)).flex_none().child(
