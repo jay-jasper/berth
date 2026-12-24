@@ -245,6 +245,7 @@ name = "berth-cli"
 version = "0.1.0"
 dependencies = [
  "berth-client",
+ "berth-git",
  "berth-i18n",
  "berth-pty",
  "berth-session",

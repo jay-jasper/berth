@@ -1505,6 +1505,10 @@ impl AppModel {
             };
             return self.ask_text(fetch, w, false, Some(Label::Compose(token)), fx);
         }
+        // 用户按的上一个查找（跳到上一条命令、复制输出……）还没答：说「稍等」，不是「找不到」。
+        if self.finding.iter().any(|f| f.3.pressed()) {
+            return fail(token, tr!("还在找上一条命令，稍等再试"), fx);
+        }
         let before = self.finding.len();
         self.compose_tokens.push_back((w, token.clone()));
         self.find_command(w, CommandKey::ComposeOutput, fx);

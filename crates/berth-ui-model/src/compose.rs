@@ -61,10 +61,10 @@ pub enum Input {
         pane: String,
         paths: Vec<String>,
     },
-    /// 提示词名单到了（ADE F1）。
+    /// 提示词名单到了（ADE F1）；None = 没拿到，下次再要。
     Prompts {
         pane: String,
-        items: Vec<PromptPick>,
+        items: Option<Vec<PromptPick>>,
     },
 }
 
@@ -552,9 +552,14 @@ impl Compose {
             }
             Input::Prompts { pane, items } => {
                 if self.prompts.as_ref().is_some_and(|p| p.0 == pane) {
-                    self.prompts = Some((pane, items));
-                    self.complete(&mut out);
-                    out.push(Output::Redraw);
+                    match items {
+                        Some(items) => {
+                            self.prompts = Some((pane, items));
+                            self.complete(&mut out);
+                            out.push(Output::Redraw);
+                        }
+                        None => self.prompts = None,
+                    }
                 }
             }
         }
@@ -786,6 +791,18 @@ mod tests {
         }
     }
 
+    /// 名单没拿到（daemon 忙、断线）：不记成空的，再打字时重新要。
+    #[test]
+    fn a_failed_prompt_list_is_asked_for_again() {
+        let mut c = open("a");
+        assert!(typed(&mut c, "/r").contains(&Output::Prompts("a".into())));
+        c.handle(Input::Prompts {
+            pane: "a".into(),
+            items: None,
+        });
+        assert!(typed(&mut c, "/re").contains(&Output::Prompts("a".into())));
+    }
+
     /// `/` 在行首：列提示词（先要一次名单），选中换成正文；还有没填的 `{{…}}` 不发。
     #[test]
     fn a_slash_inserts_a_saved_prompt() {
@@ -794,7 +811,10 @@ mod tests {
         assert!(out.contains(&Output::Prompts("a".into())), "{out:?}");
         c.handle(Input::Prompts {
             pane: "a".into(),
-            items: vec![prompt("review", "Review {{what}}."), prompt("hello", "Hi")],
+            items: Some(vec![
+                prompt("review", "Review {{what}}."),
+                prompt("hello", "Hi"),
+            ]),
         });
         assert_eq!(c.view().unwrap().picks, ["/review"]);
         c.handle(Input::Accept);

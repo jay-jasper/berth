@@ -157,7 +157,14 @@ pub fn run(
     let (cols, rows) = tty::size().unwrap_or((80, 24));
     let mut session = client.attach(pane, cols, rows, force)?;
     let raw = RawMode::enter().map_err(|e| Fail::new(tr!("终端：{e}", e = e)))?;
-    let writer = session.writer();
+    let remote_mode = remote.is_some();
+    // 别的机器上的 pane 断线后会重连：连上后换成新连接的写端。
+    let writer = Arc::new(Mutex::new(session.writer()));
+    let send = |w: &Arc<Mutex<berth_client::client::AttachWriter>>, bytes: &[u8]| {
+        w.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send_input(bytes)
+    };
 
     // 输入线程：转发按键；识别「1 秒内连按两次脱离键」。挂起的是那次按键的原样字节。
     let pending: Arc<Mutex<Pending>> = Arc::new(Mutex::new(None));
@@ -201,7 +208,8 @@ pub fn run(
                         }
                     }
                 }
-                if !out.is_empty() && writer.send_input(&out).is_err() {
+                // 远端：断线期间的按键丢掉，等重连（脱离键照常认）。
+                if !out.is_empty() && send(&writer, &out).is_err() && !remote_mode {
                     return;
                 }
                 if detach {
@@ -225,7 +233,7 @@ pub fn run(
             if p.as_ref().is_some_and(|(t, _)| t.elapsed() >= DOUBLE_PRESS)
                 && let Some((_, raw)) = p.take()
             {
-                let _ = writer.send_input(&raw);
+                let _ = send(&writer, &raw);
             }
         }
         if RawMode::signalled() {
@@ -234,7 +242,7 @@ pub fn run(
         if detaching.is_none() {
             match detach_rx.try_recv() {
                 Ok(()) => {
-                    let _ = writer.detach();
+                    let _ = writer.lock().unwrap_or_else(|e| e.into_inner()).detach();
                     detaching = Some(Instant::now());
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => {}
@@ -247,7 +255,10 @@ pub fn run(
             {
                 size = now;
                 local.resize(now.0, now.1);
-                let _ = writer.resize(now.0, now.1);
+                let _ = writer
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .resize(now.0, now.1);
             }
         }
         match session.recv_timeout(TICK) {
@@ -265,11 +276,54 @@ pub fn run(
                 };
             }
             Ok(Some(AttachEvent::Closed)) | Err(_) => {
-                break if detaching.is_some() {
-                    End::Detached
-                } else {
-                    End::DaemonGone
+                if detaching.is_some() {
+                    break End::Detached;
+                }
+                let Some(name) = remote else {
+                    break End::DaemonGone;
                 };
+                let _ = write!(
+                    stdout,
+                    "\r\n[{}]\r\n",
+                    tr!(
+                        "和 {name} 的连接断了，重连中…（连按两次脱离键放弃）",
+                        name = name
+                    )
+                );
+                let _ = stdout.flush();
+                // 隔一会儿再试；用户连按两次脱离键、收到终止信号、pane 没了就不试了。
+                let mut wait = Duration::from_secs(1);
+                let mut gave_up = false;
+                let again = loop {
+                    let until = Instant::now() + wait;
+                    while Instant::now() < until {
+                        if RawMode::signalled() || detach_rx.try_recv().is_ok() {
+                            gave_up = true;
+                            break;
+                        }
+                        std::thread::sleep(TICK);
+                    }
+                    if gave_up {
+                        break None;
+                    }
+                    let tried = crate::remote::connect(name, term_proto::msg::ClientKind::Attach)
+                        .and_then(|c| Ok(c.attach(pane, size.0, size.1, true)?));
+                    match tried {
+                        Ok(s) => break Some(s),
+                        // 连上了但 pane 没了（退出了、被关了）：不再试。
+                        Err(f) if f.code == 4 => break None,
+                        Err(_) => wait = (wait * 2).min(Duration::from_secs(30)),
+                    }
+                };
+                match again {
+                    Some(s) => {
+                        session = s;
+                        *writer.lock().unwrap_or_else(|e| e.into_inner()) = session.writer();
+                        local = Terminal::new(size.0, size.1);
+                    }
+                    None if gave_up => break End::Detached,
+                    None => break End::DaemonGone,
+                }
             }
             Ok(None) => {
                 if detaching.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) {

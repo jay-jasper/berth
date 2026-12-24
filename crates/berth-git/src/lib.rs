@@ -8,6 +8,7 @@ mod hunk;
 mod include;
 mod shadow;
 mod snapshot;
+pub mod testdirs;
 mod turns;
 mod worktree;
 mod worktrees;

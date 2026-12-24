@@ -45,10 +45,22 @@ pub fn agent_name(argv: &[String]) -> String {
         let last = last.trim_matches(|c| c == '\'' || c == '"');
         slug(last.split('.').next().unwrap_or(last))
     };
+    // 选项（-x）与变量赋值（X=1）不是名字。
+    let plain = |w: &&str| !w.is_empty() && !w.starts_with('-') && !w.contains('=');
+    // `env X=1 claude …`：跳过 env 与赋值。
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let skip = match argv.first() {
+        Some(a) if base(a) == "env" => 1 + argv[1..].iter().take_while(|w| w.contains('=')).count(),
+        _ => 0,
+    };
+    let argv = &argv[skip.min(argv.len())..];
     let first = argv.first().map(|a| base(a)).unwrap_or_default();
     if matches!(first.as_str(), "sh" | "bash" | "zsh")
-        && argv.get(1).map(String::as_str) == Some("-c")
-        && let Some(word) = argv.get(2).and_then(|s| s.split_whitespace().last())
+        && argv.get(1) == Some(&"-c")
+        && let Some(word) = argv.get(2).and_then(|s| {
+            s.split(|c: char| c.is_whitespace() || c == ';')
+                .rfind(plain)
+        })
     {
         return base(word);
     }
@@ -465,6 +477,14 @@ mod tests {
             agent_name(&v(&["/bin/sh", "-c", "exec perl '/t/alpha.pl'"])),
             "alpha"
         );
+        // env 与变量赋值跳过；sh -c 里取最后一个不是选项的词。
+        assert_eq!(agent_name(&v(&["env", "X=1", "claude", "-c"])), "claude");
+        assert_eq!(agent_name(&v(&["/usr/bin/env", "claude"])), "claude");
+        assert_eq!(
+            agent_name(&v(&["sh", "-c", "exec claude --resume x=1"])),
+            "claude"
+        );
+        assert_eq!(agent_name(&v(&["sh", "-c", "aider;"])), "aider");
         assert_eq!(slug("Fix the Login bug!"), "fix-the-login-bug");
     }
 }

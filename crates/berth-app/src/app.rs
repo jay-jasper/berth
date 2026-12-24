@@ -2238,7 +2238,13 @@ impl App {
                             wait = (wait * 2).min(600);
                         }
                     }
-                    std::thread::sleep(std::time::Duration::from_secs(wait));
+                    // 一秒一秒地等：配置改了（代号变了）就早点停。
+                    for _ in 0..wait {
+                        if !current() {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                    }
                 }
             });
         }
@@ -2880,6 +2886,11 @@ impl App {
             }
             SidebarAction::TryCompare(repo) => self.try_compare(w, repo, None),
             SidebarAction::OpenHost(name) => open_remote(&name),
+            // 「重新连」：比如修好了 ssh 密钥（连不上又不值得再试的，后台已经停了）。
+            SidebarAction::ReconnectHosts => {
+                self.watched.borrow_mut().clear();
+                self.watch_hosts();
+            }
             // 本机 pane 里跑 `berth attach --remote`：分屏、标签就能混放不同机器的 pane，进程仍在那台机器上。
             SidebarAction::OpenHostPane(host, pane) => {
                 let berth = crate::welcome::berth_cli().to_string_lossy().into_owned();

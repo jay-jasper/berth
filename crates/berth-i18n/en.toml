@@ -1270,3 +1270,6 @@
 "在这里打开：{pane}" = "Open here: {pane}"
 "那边没有 pane" = "No panes there"
 "要写一块网卡的地址（比如 192.168.1.5:7420），不能是 0.0.0.0" = "Must be the address of one network interface (such as 192.168.1.5:7420), not 0.0.0.0"
+"还在找上一条命令，稍等再试" = "Still finding the last command; try again in a moment"
+"和 {name} 的连接断了，重连中…（连按两次脱离键放弃）" = "Lost the connection to {name}; reconnecting… (press the detach key twice to give up)"
+"重新连" = "Reconnect"

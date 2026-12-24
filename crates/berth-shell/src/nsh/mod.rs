@@ -724,6 +724,8 @@ pub enum SidebarAction {
     OpenHost(String),
     /// 别的机器的「更多」菜单里选了一个 pane：(机器, pane id)，在本机当前的分屏里打开（F5）。
     OpenHostPane(String, String),
+    /// 别的机器的「更多」菜单里的「重新连」。
+    ReconnectHosts,
     /// worktree「更多」菜单里选的放手程度：(工作区, 档位)。
     SetLevel(String, u32),
     /// 「添加仓库…」

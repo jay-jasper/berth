@@ -16,6 +16,7 @@ fn plain(p: &Path) -> PathBuf {
 }
 
 fn tmp(name: &str) -> PathBuf {
+    berth_git::testdirs::sweep_old();
     let d = std::env::temp_dir().join(format!(
         "bturn{}-{}-{name}",
         std::process::id(),

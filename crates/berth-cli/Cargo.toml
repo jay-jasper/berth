@@ -24,6 +24,7 @@ toml.workspace = true
 qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
+berth-git = { path = "../berth-git" }
 berthd = { path = "../berthd" }
 berth-session = { path = "../berth-session" }
 berth-pty = { path = "../berth-pty" }

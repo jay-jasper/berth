@@ -11,6 +11,7 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 
 /// 一个干净的临时目录（规范路径）。
 pub fn tmp(name: &str) -> PathBuf {
+    berth_git::testdirs::sweep_old();
     let d = std::env::temp_dir().join(format!(
         "bgit{}-{}-{name}",
         std::process::id(),

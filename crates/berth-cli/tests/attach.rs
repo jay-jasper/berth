@@ -136,28 +136,57 @@ fn attach_to_missing_pane_exits_4() {
     assert_eq!(o.status.code(), Some(4));
 }
 
+/// 本机的配置里写一台叫 box 的远端：传输就是在本机跑 `far` 那个 daemon 的 proxy。
+fn near_with_remote(tag: &str, far: &berthd::paths::Paths) -> berthd::paths::Paths {
+    let near = paths(tag);
+    std::fs::create_dir_all(&near.data_dir).unwrap();
+    let q = |s: String| format!("{s:?}");
+    std::fs::write(
+        near.data_dir.join("config.toml"),
+        format!(
+            "[[remote]]\nname = \"box\"\ncommand = [\"env\", {}, {}, {}, {}, {}, \"daemon\", \"proxy\", \"--stdio\"]\n",
+            q(format!("BERTH_RUN_DIR={}", far.run_dir.display())),
+            q(format!("BERTH_DATA_DIR={}", far.data_dir.display())),
+            q(format!("BERTH_PTY_EXE={}", holder_exe().display())),
+            q(format!("BERTHD_EXE={}", berthd_exe().display())),
+            q(env!("CARGO_BIN_EXE_berth").to_string()),
+        ),
+    )
+    .unwrap();
+    near
+}
+
 /// F5：attach 别的机器上的 pane（经配置里 [[remote]] 的传输；测试里传输就是本机跑 proxy）。
 #[test]
 fn attach_to_a_pane_on_another_machine() {
     let far = start_daemon("afar");
     let id = new_pane(&far.paths, "echo ready; read x; echo \"got:$x\"; sleep 30");
-    let near = paths("anear");
-    std::fs::create_dir_all(&near.data_dir).unwrap();
-    let q = |p: &std::path::Path| format!("{:?}", p.display().to_string());
-    std::fs::write(
-        near.data_dir.join("config.toml"),
-        format!(
-            "[[remote]]\nname = \"box\"\ncommand = [\"env\", {}, {}, {}, \"daemon\", \"proxy\", \"--stdio\"]\n",
-            q(std::path::Path::new(&format!("BERTH_RUN_DIR={}", far.paths.run_dir.display()))),
-            q(std::path::Path::new(&format!("BERTH_DATA_DIR={}", far.paths.data_dir.display()))),
-            q(std::path::Path::new(env!("CARGO_BIN_EXE_berth"))),
-        ),
-    )
-    .unwrap();
+    let near = near_with_remote("anear", &far.paths);
     let mut a = attach_args(&near, &["attach", "--remote", "box", &id]);
     a.wait_for("ready");
     a.send(b"hi\r");
     a.wait_for("got:hi");
+    a.send(&[0x1c, 0x1c]);
+    assert_eq!(a.exit_code(), 0);
+}
+
+/// 连接断了（远端 daemon 重启、网断）：自己重连，接着用。
+#[test]
+fn a_remote_attach_reconnects() {
+    let mut far = start_daemon("arfar");
+    let id = new_pane(&far.paths, "echo ready; read x; echo \"got:$x\"; sleep 60");
+    let near = near_with_remote("arnear", &far.paths);
+    let mut a = attach_args(&near, &["attach", "--remote", "box", &id]);
+    a.wait_for("ready");
+    far.kill();
+    a.wait_for("重连");
+    ok(berth(&far.paths, &["daemon", "start"]));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !a.text().contains("got:hi") {
+        assert!(Instant::now() < deadline, "{:?}", a.text());
+        a.send(b"hi\r");
+        std::thread::sleep(Duration::from_millis(1000));
+    }
     a.send(&[0x1c, 0x1c]);
     assert_eq!(a.exit_code(), 0);
 }

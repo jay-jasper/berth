@@ -381,26 +381,31 @@ pub(super) fn sidebar_view(
             } => {
                 let open = name.clone();
                 let host = name.clone();
-                let more = icon_button(Icon::More, tr!("更多"), move || {
-                    let mut items = Vec::new();
-                    for (id, label) in &panes {
-                        let (host, id) = (host.clone(), id.clone());
-                        items.push(
-                            MenuItem::new(tr!("在这里打开：{pane}", pane = label)).on_select(
-                                move || {
-                                    sidebar_action(
-                                        handle,
-                                        SidebarAction::OpenHostPane(host.clone(), id.clone()),
-                                    )
-                                },
-                            ),
-                        );
-                    }
-                    if items.is_empty() {
-                        items.push(MenuItem::new(tr!("那边没有 pane")).disabled(true));
-                    }
-                    show_menu(items);
-                });
+                let more =
+                    icon_button(Icon::More, tr!("更多"), move || {
+                        let mut items = Vec::new();
+                        for (id, label) in &panes {
+                            let (host, id) = (host.clone(), id.clone());
+                            items.push(
+                                MenuItem::new(tr!("在这里打开：{pane}", pane = label)).on_select(
+                                    move || {
+                                        sidebar_action(
+                                            handle,
+                                            SidebarAction::OpenHostPane(host.clone(), id.clone()),
+                                        )
+                                    },
+                                ),
+                            );
+                        }
+                        if items.is_empty() {
+                            items.push(MenuItem::new(tr!("那边没有 pane")).disabled(true));
+                        }
+                        items.push(MenuItem::separator());
+                        items.push(MenuItem::new(tr!("重新连")).on_select(move || {
+                            sidebar_action(handle, SidebarAction::ReconnectHosts)
+                        }));
+                        show_menu(items);
+                    });
                 list.child(
                     view()
                         .flex_row()

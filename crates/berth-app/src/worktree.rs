@@ -325,8 +325,11 @@ pub fn spawn_request(
     std::thread::spawn(move || deliver(request_once(&at, req)));
 }
 
-/// 提示词库（全局与这个 pane 所在仓库的）；取不到时是空的。
-pub fn list_prompts(at: &DaemonAt, pane: String) -> Vec<berth_ui_model::compose::PromptPick> {
+/// 提示词库（全局与这个 pane 所在仓库的）；取不到是 None。
+pub fn list_prompts(
+    at: &DaemonAt,
+    pane: String,
+) -> Option<Vec<berth_ui_model::compose::PromptPick>> {
     let req = request::Req::Prompts(term_proto::msg::PromptsRequest {
         pane,
         dir: String::new(),
@@ -336,16 +339,17 @@ pub fn list_prompts(at: &DaemonAt, pane: String) -> Vec<berth_ui_model::compose:
         .ok()
         .and_then(|mut c| c.request(req, PROMPT_TIMEOUT).ok());
     match reply {
-        Some(response::Resp::Prompts(r)) => r
-            .items
-            .into_iter()
-            .map(|p| berth_ui_model::compose::PromptPick {
-                name: p.name,
-                description: p.description,
-                body: p.body,
-            })
-            .collect(),
-        _ => Vec::new(),
+        Some(response::Resp::Prompts(r)) => Some(
+            r.items
+                .into_iter()
+                .map(|p| berth_ui_model::compose::PromptPick {
+                    name: p.name,
+                    description: p.description,
+                    body: p.body,
+                })
+                .collect(),
+        ),
+        _ => None,
     }
 }
 

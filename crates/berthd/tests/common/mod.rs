@@ -14,6 +14,7 @@ use term_proto::msg::{
 };
 
 pub fn paths(name: &str) -> Paths {
+    berth_git::testdirs::sweep_old();
     // 短路径：macOS 的 Unix socket 路径上限 104 字节。
     let base = std::env::temp_dir().join(format!("bd{}{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
