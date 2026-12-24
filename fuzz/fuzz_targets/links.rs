@@ -8,7 +8,10 @@ fuzz_target!(|data: &[u8]| {
     let uri = String::from_utf8_lossy(data);
     if let Verdict::Open = judge(&uri) {
         let lower = uri.to_ascii_lowercase();
-        assert!(lower.starts_with("http://") || lower.starts_with("https://"), "{uri:?}");
+        assert!(
+            lower.starts_with("http://") || lower.starts_with("https://"),
+            "{uri:?}"
+        );
         assert!(!uri.chars().any(char::is_control), "{uri:?}");
     }
 });
