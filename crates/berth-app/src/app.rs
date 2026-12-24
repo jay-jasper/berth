@@ -15,7 +15,7 @@ use berth_client::client::apply_patch;
 use berth_client::paths::Paths;
 use berth_render::batch::{Decor, PreeditOverlay};
 use berth_render::gpu::{GpuContext, GpuError, GpuOptions};
-use berth_render::images::{DecodedImage, ImageTextures};
+use berth_render::images::{ImageTextures, Prepared};
 use berth_render::renderer::{Renderer, RendererConfig};
 use berth_render::sink::{FrameError, FrameSink, SkipReason};
 use berth_session::latency::{ECHO_WINDOW, KeyToPresent, LatencyStats};
@@ -781,6 +781,8 @@ impl App {
             Got::Done(raw) => {
                 let generation = self.generation.get();
                 let max = self.gpu.device.limits().max_texture_dimension_2d;
+                // 解码、生成 mipmap、上传都在这个线程上：大图不卡界面。
+                let (device, queue) = (self.gpu.device.clone(), self.gpu.queue.clone());
                 let handle = raw.handle;
                 // 不管成不成都要有结果：否则它一直占着一个名额，两次之后再也不取图了。
                 let done = move |image| {
@@ -793,11 +795,12 @@ impl App {
                     .spawn(move || {
                         let decoded = std::panic::catch_unwind(|| crate::images::decode(raw, max))
                             .unwrap_or_else(|_| Err("decoder panicked".into()));
-                        done(
-                            decoded
-                                .inspect_err(|e| log::warn!("image {handle}: {e}"))
-                                .ok(),
-                        );
+                        let decoded = decoded
+                            .inspect_err(|e| log::warn!("image {handle}: {e}"))
+                            .ok();
+                        done(decoded.and_then(|d| {
+                            berth_render::images::prepare(&device, &queue, &d)
+                        }));
                     });
                 if let Err(e) = spawned {
                     log::warn!("image {handle}: {e}");
@@ -807,7 +810,7 @@ impl App {
         }
     }
 
-    fn image_decoded(&self, generation: u64, handle: u64, image: Option<DecodedImage>) {
+    fn image_decoded(&self, generation: u64, handle: u64, image: Option<Prepared>) {
         if generation != self.generation.get() {
             return; // 上一条连接的图
         }
@@ -815,7 +818,7 @@ impl App {
         let visible = self.visible_images();
         self.textures
             .borrow_mut()
-            .insert(&self.gpu, handle, image.as_ref(), &visible);
+            .insert_prepared(handle, image, &visible);
         self.redraw_all();
     }
 

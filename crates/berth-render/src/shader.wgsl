@@ -48,6 +48,9 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs(i: VsOut) -> @location(0) vec4<f32> {
+    // 导数要在分支之前取（统一的控制流）：缩小的图按它选 mipmap 层。
+    let duv_dx = dpdx(i.uv);
+    let duv_dy = dpdy(i.uv);
     var rgb = i.color.rgb;
     if (g.srgb == 1u) {
         rgb = to_linear(rgb);
@@ -59,7 +62,7 @@ fn fs(i: VsOut) -> @location(0) vec4<f32> {
         let a = textureSampleLevel(gray_atlas, samp, i.uv, 0.0).r * i.color.a;
         return vec4<f32>(rgb * a, a);
     }
-    var c = textureSampleLevel(color_atlas, samp, i.uv, 0.0);
+    var c = textureSampleGrad(color_atlas, samp, i.uv, duv_dx, duv_dy);
     if (g.srgb == 1u && c.a > 0.0) {
         c = vec4<f32>(to_linear(c.rgb / c.a) * c.a, c.a);
     }

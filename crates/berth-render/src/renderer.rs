@@ -468,6 +468,7 @@ impl Renderer {
             label: Some("berth image"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         let bind_group = bind_group(device, &bgl, &uniform, &atlas, atlas.color_view(), &sampler);

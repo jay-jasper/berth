@@ -550,8 +550,8 @@ fn images_are_clipped_cropped_and_stacked() {
 #[test]
 fn the_texture_budget_evicts_only_what_is_out_of_sight() {
     let Some(gpu) = gpu() else { return };
-    // 放得下两张 4×4。
-    let mut textures = ImageTextures::new(2 * 64);
+    // 放得下两张 4×4（连同 mipmap：64 + 16 + 4 字节）。
+    let mut textures = ImageTextures::new(2 * 84);
     let img = image(4, 4, &[RED; 16]);
     let visible = HashSet::from([1, 3]);
     textures.insert(&gpu, 1, Some(&img), &visible);
@@ -691,4 +691,27 @@ fn search_hits_are_highlighted_and_the_current_one_stands_out() {
     let f = draw_decor(&gpu, &mut r, b"  ", decor, false);
     let at = |x: u32| f.pixel(x * 8 + 4, 5);
     assert_eq!([at(0), at(1)], [t.selection, t.fg]);
+}
+
+/// 大幅缩小的图用 mipmap：每三行一行白的条纹缩成三分之一，看到的是灰的，不是只采到黑行。
+#[test]
+fn shrunk_images_are_filtered_not_aliased() {
+    let Some(gpu) = gpu() else { return };
+    let mut textures = ImageTextures::new(MIB);
+    let none = HashSet::new();
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    let pixels: Vec<_> = (0..24 * 48)
+        .map(|i| if (i / 24) % 3 == 0 { WHITE } else { BLACK })
+        .collect();
+    textures.insert(&gpu, 1, Some(&image(24, 48, &pixels)), &none);
+    // 一格（8×16）画 24×48：横竖都缩成三分之一。
+    let f = draw_images(
+        &gpu,
+        b"",
+        &mut textures,
+        &[place(1, (0, 0), (1.0, 1.0), (24, 48), 0)],
+    );
+    let red = f.pixel(4, 8)[0];
+    assert!((40..=200).contains(&red), "got {red}");
 }

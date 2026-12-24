@@ -89,8 +89,7 @@ impl ImageTextures {
         });
     }
 
-    /// 放进一张解码好的图（`None` = 解不开）。超了总量先丢最久没画的；`visible` 里的不丢，
-    /// 否则丢了又取、取了又丢。
+    /// 放进一张解码好的图（`None` = 解不开）。在这个线程上传；界面上用 [`prepare`] 在解码线程传好再 [`Self::insert_prepared`]。
     pub fn insert(
         &mut self,
         gpu: &GpuContext,
@@ -98,21 +97,24 @@ impl ImageTextures {
         image: Option<&DecodedImage>,
         visible: &HashSet<u64>,
     ) {
+        let prepared = image.and_then(|i| prepare(&gpu.device, &gpu.queue, i));
+        self.insert_prepared(handle, prepared, visible);
+    }
+
+    /// 放进一张传好的图（`None` = 不能用）。超了总量先丢最久没画的；`visible` 里的不丢，
+    /// 否则丢了又取、取了又丢。
+    pub fn insert_prepared(
+        &mut self,
+        handle: u64,
+        image: Option<Prepared>,
+        visible: &HashSet<u64>,
+    ) {
         self.remove(handle);
         let Some(image) = image else {
             self.slots.insert(handle, Slot::Bad);
             return;
         };
-        let bytes = u64::from(image.width) * u64::from(image.height) * 4;
-        let max = gpu.device.limits().max_texture_dimension_2d;
-        if image.width == 0
-            || image.height == 0
-            || image.width.max(image.height) > max
-            || image.rgba.len() as u64 != bytes
-        {
-            self.slots.insert(handle, Slot::Bad);
-            return;
-        }
+        let bytes = image.bytes;
         while self.bytes + bytes > self.limit {
             let oldest = self
                 .slots
@@ -134,7 +136,7 @@ impl ImageTextures {
         self.slots.insert(
             handle,
             Slot::Texture {
-                view: upload(gpu, image),
+                view: image.view,
                 source: image.source,
                 texel: (
                     image.source.0 as f32 / image.width as f32,
@@ -160,35 +162,108 @@ impl ImageTextures {
     }
 }
 
-// shortcut: 在 UI 线程上传、没有缩小用的 mipmap；最大的图（64 MiB）会顿一下，大幅缩小时有锯齿。
-// 有人在意时把上传挪到解码线程、生成 mipmap。
-fn upload(gpu: &GpuContext, image: &DecodedImage) -> wgpu::TextureView {
+/// 每一层缩一半（向下取整，至少 1）的 mipmap：2×2 平均（预乘 alpha 下平均是对的）。不含第 0 层。
+pub fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut out: Vec<(u32, u32, Vec<u8>)> = Vec::new();
+    let (mut w, mut h) = (width, height);
+    while w > 1 || h > 1 {
+        let prev: &[u8] = out.last().map_or(rgba, |l| &l.2);
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = Vec::with_capacity(nw as usize * nh as usize * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                let mut sum = [0u32; 4];
+                let mut count = 0;
+                for sy in (y * 2)..(y * 2 + 2).min(h) {
+                    for sx in (x * 2)..(x * 2 + 2).min(w) {
+                        let at = (sy as usize * w as usize + sx as usize) * 4;
+                        for (s, v) in sum.iter_mut().zip(&prev[at..at + 4]) {
+                            *s += u32::from(*v);
+                        }
+                        count += 1;
+                    }
+                }
+                next.extend(sum.map(|s| ((s + count / 2) / count) as u8));
+            }
+        }
+        out.push((nw, nh, next));
+        (w, h) = (nw, nh);
+    }
+    out
+}
+
+/// 建好、传好的纹理（可以在解码线程上做：wgpu 的设备与队列可以跨线程用）。
+pub struct Prepared {
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+    source: (u32, u32),
+    bytes: u64,
+}
+
+/// 核对、生成 mipmap、上传。`None` = 这张图不能用（尺寸不对、超过设备上限）。
+pub fn prepare(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    image: &DecodedImage,
+) -> Option<Prepared> {
+    let base = u64::from(image.width) * u64::from(image.height) * 4;
+    let max = device.limits().max_texture_dimension_2d;
+    if image.width == 0
+        || image.height == 0
+        || image.width.max(image.height) > max
+        || image.rgba.len() as u64 != base
+    {
+        return None;
+    }
+    let mips = mip_chain(image.width, image.height, &image.rgba);
     let size = wgpu::Extent3d {
         width: image.width,
         height: image.height,
         depth_or_array_layers: 1,
     };
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("berth image"),
         size,
-        mip_level_count: 1,
+        mip_level_count: 1 + mips.len() as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    gpu.queue.write_texture(
-        texture.as_image_copy(),
-        &image.rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(image.width * 4),
-            rows_per_image: None,
-        },
-        size,
-    );
-    texture.create_view(&Default::default())
+    let levels = std::iter::once((image.width, image.height, image.rgba.as_slice()))
+        .chain(mips.iter().map(|(w, h, p)| (*w, *h, p.as_slice())));
+    let mut bytes = 0;
+    for (level, (w, h, pixels)) in levels.enumerate() {
+        bytes += pixels.len() as u64;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    Some(Prepared {
+        view: texture.create_view(&Default::default()),
+        width: image.width,
+        height: image.height,
+        source: image.source,
+        bytes,
+    })
 }
 
 /// 一次 draw：`count` 个实例，用哪张图的纹理（`None` = 字形图集）。
