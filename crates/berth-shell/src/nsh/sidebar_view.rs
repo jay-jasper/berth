@@ -377,29 +377,66 @@ pub(super) fn sidebar_view(
                 name,
                 line,
                 waiting,
+                panes,
             } => {
                 let open = name.clone();
+                let host = name.clone();
+                let more = icon_button(Icon::More, tr!("更多"), move || {
+                    let mut items = Vec::new();
+                    for (id, label) in &panes {
+                        let (host, id) = (host.clone(), id.clone());
+                        items.push(
+                            MenuItem::new(tr!("在这里打开：{pane}", pane = label)).on_select(
+                                move || {
+                                    sidebar_action(
+                                        handle,
+                                        SidebarAction::OpenHostPane(host.clone(), id.clone()),
+                                    )
+                                },
+                            ),
+                        );
+                    }
+                    if items.is_empty() {
+                        items.push(MenuItem::new(tr!("那边没有 pane")).disabled(true));
+                    }
+                    show_menu(items);
+                });
                 list.child(
                     view()
-                        .flex_col()
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
-                        .hover(|s| s.bg(tok("hover")))
-                        .focusable(true)
-                        .label(tr!("打开 {name} 的窗口", name = name).to_string())
-                        .on_press(move |_: &()| {
-                            sidebar_action(handle, SidebarAction::OpenHost(open.clone()))
-                        })
-                        .child(text(name).text_size(px(12.5)).text_color(tok("fg.primary")))
-                        .child(small(
-                            line,
-                            if waiting {
-                                "status.waiting"
-                            } else {
-                                "fg.tertiary"
-                            },
-                        )),
+                        .flex_row()
+                        .items_center()
+                        .child(
+                            view().flex_1().child(
+                                view()
+                                    .flex_col()
+                                    .px(px(10.0))
+                                    .py(px(4.0))
+                                    .rounded(px(6.0))
+                                    .hover(|s| s.bg(tok("hover")))
+                                    .focusable(true)
+                                    .label(tr!("打开 {name} 的窗口", name = name).to_string())
+                                    .on_press(move |_: &()| {
+                                        sidebar_action(
+                                            handle,
+                                            SidebarAction::OpenHost(open.clone()),
+                                        )
+                                    })
+                                    .child(
+                                        text(name)
+                                            .text_size(px(12.5))
+                                            .text_color(tok("fg.primary")),
+                                    )
+                                    .child(small(
+                                        line,
+                                        if waiting {
+                                            "status.waiting"
+                                        } else {
+                                            "fg.tertiary"
+                                        },
+                                    )),
+                            ),
+                        )
+                        .child(more),
                 )
             }
         };

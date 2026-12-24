@@ -87,6 +87,9 @@ async function refresh() {
     panes.append(c);
   }
 }
+// 扫码打开的：配对码在 # 后面。填上就从地址栏里去掉。
+const m = location.hash.match(/^#code=(\d{6})$/);
+if (m) { $("code").value = m[1]; history.replaceState(null, "", location.pathname); }
 refresh();
 setInterval(refresh, 5000);
 </script>

@@ -128,6 +128,7 @@ Arguments:
 Options:
       --force                    Take over a pane attached elsewhere
       --detach-key <DETACH_KEY>  Detach key, like ^\ (default) or ^X; press it twice within 1 second to detach [default: ^\]
+      --remote <REMOTE>          A pane on another machine: the name of a [[remote]] in the config
   -h, --help                     Print help
 ```
 

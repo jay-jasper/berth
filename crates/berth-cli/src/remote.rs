@@ -51,6 +51,32 @@ pub fn ssh_target(name: &str, what: &str) -> Result<Option<String>, Fail> {
     }
 }
 
+/// 连配置里叫 `name` 的远端上的 daemon（ssh 或 command 都行；F5）。
+pub fn connect(
+    name: &str,
+    kind: term_proto::msg::ClientKind,
+) -> Result<berth_client::client::Client, Fail> {
+    let path = config::default_path().ok_or_else(|| Fail::new(tr!("找不到配置文件的位置")))?;
+    let cfg = config::load(&path)
+        .0
+        .ok_or_else(|| Fail::new(tr!("读不了配置 {path}", path = path.display())))?;
+    let remote = cfg
+        .remotes
+        .into_iter()
+        .find(|r| r.name == name)
+        .ok_or_else(|| Fail::new(tr!("配置里没有叫 {name} 的远端（[[remote]]）", name = name)))?;
+    let argv = remote.argv();
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    berth_client::client::Client::connect_command(
+        cmd,
+        kind,
+        None,
+        std::time::Duration::from_secs(20),
+    )
+    .map_err(|e| Fail::unreachable(e.to_string()))
+}
+
 fn require_ssh(name: &str, what: &str) -> Result<String, Fail> {
     ssh_target(name, what)?
         .ok_or_else(|| Fail::new(tr!("配置里没有叫 {name} 的远端（[[remote]]）", name = name)))

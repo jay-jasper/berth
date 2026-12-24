@@ -143,8 +143,17 @@ enum End {
 }
 
 /// 返回退出码。attach 之前的错误（找不到 pane、正被别人 attach……）以 `Fail` 返回。
-pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail> {
-    let client = connect(paths)?;
+pub fn run(
+    paths: &Paths,
+    remote: Option<&str>,
+    pane: &str,
+    force: bool,
+    key: u8,
+) -> Result<i32, Fail> {
+    let client = match remote {
+        Some(name) => crate::remote::connect(name, term_proto::msg::ClientKind::Attach)?,
+        None => connect(paths)?,
+    };
     let (cols, rows) = tty::size().unwrap_or((80, 24));
     let mut session = client.attach(pane, cols, rows, force)?;
     let raw = RawMode::enter().map_err(|e| Fail::new(tr!("终端：{e}", e = e)))?;
@@ -277,6 +286,13 @@ pub fn run(paths: &Paths, pane: &str, force: bool, key: u8) -> Result<i32, Fail>
         End::Detached => (tr!("已脱离 {pane}", pane = pane), 0),
         End::PaneExited => (tr!("pane {pane} 已退出", pane = pane), 0),
         End::TakenOver => (tr!("被另一个 attach 接管").to_string(), 0),
+        End::DaemonGone if remote.is_some() => (
+            tr!(
+                "和 {name} 的连接断了，pane 仍在那边运行；在侧栏里点它重新打开",
+                name = remote.unwrap_or_default()
+            ),
+            1,
+        ),
         End::DaemonGone => (tr!("daemon 连接已断开，pane 仍在运行").to_string(), 1),
         End::Signal => (tr!("收到终止信号，已脱离 {pane}", pane = pane), 1),
     };

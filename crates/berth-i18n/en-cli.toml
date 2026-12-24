@@ -187,3 +187,4 @@
 "地址与证书指纹" = "Address and certificate fingerprint"
 "局域网网页远程控制：状态、配对新设备、列出与吊销设备（要先在配置里写 [remote_control] listen）" = "Web remote control on your local network: status, pair a device, list and revoke devices (set [remote_control] listen in the config first)"
 "打印一个 6 位配对码（5 分钟、一次有效）" = "Print a 6-digit pairing code (valid once, for 5 minutes)"
+"别的机器上的 pane：配置里 [[remote]] 的 name" = "A pane on another machine: the name of a [[remote]] in the config"

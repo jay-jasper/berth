@@ -349,6 +349,8 @@ pub struct App {
     update: RefCell<Option<String>>,
     /// 别的机器（ADE F5）：名字 → 现在怎样（只在本机窗口里看）。
     hosts: RefCell<std::collections::BTreeMap<String, HostState>>,
+    /// 正在后台连着的远端（名字与传输命令）：配置改了才重来。
+    watched: RefCell<Vec<(String, Vec<String>)>>,
     /// 自动更新走到哪一步了（C1）。
     auto_update: RefCell<AutoUpdate>,
     gpu: Rc<GpuContext>,
@@ -1414,10 +1416,15 @@ impl App {
                             s.waiting > 0,
                         ),
                     };
+                    let panes = match st {
+                        HostState::Up(s) => s.list.clone(),
+                        _ => Vec::new(),
+                    };
                     entries.push(berth_shell::nsh::SidebarEntry::Host {
                         name: name.clone(),
                         line,
                         waiting,
+                        panes,
                     });
                 }
             }
@@ -2164,16 +2171,38 @@ impl App {
     }
 
     /// 本机窗口：配置里的每台远端在后台连着，摘要变了就更新侧栏（ADE F5）。连不上的隔 30 秒再试。
+    /// 配置里的远端改了（加、删、改写法）就重来：旧的线程看到代号变了自己停下。
     fn watch_hosts(&self) {
-        let remotes = self.settings.borrow().remotes();
-        for r in remotes {
-            let (name, argv) = (r.name.clone(), r.argv());
+        static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        use std::sync::atomic::Ordering::SeqCst;
+        let want: Vec<(String, Vec<String>)> = self
+            .settings
+            .borrow()
+            .remotes()
+            .into_iter()
+            .map(|r| (r.name.clone(), r.argv()))
+            .collect();
+        if *self.watched.borrow() == want {
+            return;
+        }
+        *self.watched.borrow_mut() = want.clone();
+        let gen_now = GENERATION.fetch_add(1, SeqCst) + 1;
+        self.hosts.borrow_mut().clear();
+        self.update_sidebar();
+        for (name, argv) in want {
             self.hosts
                 .borrow_mut()
                 .insert(name.clone(), HostState::Connecting);
             std::thread::spawn(move || {
+                let current = || GENERATION.load(SeqCst) == gen_now;
                 let post = |name: String, st: HostState| {
+                    if !current() {
+                        return;
+                    }
                     post_ui(Box::new(move || {
+                        if GENERATION.load(SeqCst) != gen_now {
+                            return;
+                        }
                         with_app(|a| {
                             let changed = a.hosts.borrow_mut().insert(name, st.clone()) != Some(st);
                             if changed {
@@ -2183,20 +2212,24 @@ impl App {
                     }));
                 };
                 let mut wait = 30u64;
-                loop {
+                while current() {
                     match DaemonAt::Remote(argv.clone()).client(term_proto::msg::ClientKind::Cli) {
-                        Ok(mut c) => loop {
-                            let summary = berth_client::hosts::summarize(c.snapshot());
-                            post(name.clone(), HostState::Up(summary));
-                            let epoch = c.snapshot().epoch;
-                            match c.wait(std::time::Duration::from_secs(30), |s| s.epoch != epoch) {
-                                Ok(()) | Err(berth_client::client::ClientError::Timeout) => {}
-                                Err(e) => {
-                                    post(name.clone(), HostState::Down(e.to_string()));
-                                    break;
+                        Ok(mut c) => {
+                            while current() {
+                                let summary = berth_client::hosts::summarize(c.snapshot());
+                                post(name.clone(), HostState::Up(summary));
+                                let epoch = c.snapshot().epoch;
+                                match c
+                                    .wait(std::time::Duration::from_secs(30), |s| s.epoch != epoch)
+                                {
+                                    Ok(()) | Err(berth_client::client::ClientError::Timeout) => {}
+                                    Err(e) => {
+                                        post(name.clone(), HostState::Down(e.to_string()));
+                                        break;
+                                    }
                                 }
                             }
-                        },
+                        }
                         Err(e) => {
                             post(name.clone(), HostState::Down(e.to_string()));
                             // 登录不上、主机密钥不对：再试也没用，还可能被服务器当成攻击封掉。
@@ -2629,6 +2662,9 @@ impl App {
         self.apply(Event::ThemeChanged);
         self.redraw_all();
         self.check_update();
+        if self.remote.is_none() {
+            self.watch_hosts();
+        }
     }
 
     fn zoom(&self, w: WindowId, by: Option<f32>) {
@@ -2844,6 +2880,14 @@ impl App {
             }
             SidebarAction::TryCompare(repo) => self.try_compare(w, repo, None),
             SidebarAction::OpenHost(name) => open_remote(&name),
+            // 本机 pane 里跑 `berth attach --remote`：分屏、标签就能混放不同机器的 pane，进程仍在那台机器上。
+            SidebarAction::OpenHostPane(host, pane) => {
+                let berth = crate::welcome::berth_cli().to_string_lossy().into_owned();
+                self.new_pane_with(
+                    w,
+                    vec![berth, "attach".into(), "--remote".into(), host, pane],
+                );
+            }
             SidebarAction::SetLevel(workspace, level) => {
                 let at = self.daemon_at();
                 std::thread::spawn(move || {
@@ -5807,6 +5851,7 @@ pub fn setup(shell: &NshShellHost) {
         palettes: Cell::new(0),
         update: RefCell::new(None),
         hosts: RefCell::new(Default::default()),
+        watched: RefCell::new(Vec::new()),
         auto_update: RefCell::new(AutoUpdate::Idle),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),

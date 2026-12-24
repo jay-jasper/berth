@@ -27,6 +27,9 @@ pub enum Cmd {
         /// 脱离键，形如 ^\（默认）或 ^X；1 秒内连按两次脱离
         #[arg(long, default_value = "^\\")]
         detach_key: String,
+        /// 别的机器上的 pane：配置里 [[remote]] 的 name
+        #[arg(long)]
+        remote: Option<String>,
     },
     /// agent 的 hook 调用：上报事件（从 stdin 或最后一个参数读事件 JSON）；总是成功
     Hook {

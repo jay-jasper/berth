@@ -92,13 +92,18 @@ pub fn choice(current_language: &str, s: &Submit) -> (Option<String>, bool) {
     (lang, s.on("skill"))
 }
 
-/// 和窗口同目录的 `berth`：`berth skill install`。返回给用户看的一句话。
-pub fn install_skill() -> String {
+/// 和窗口同目录的命令行程序 `berth`。
+pub fn berth_cli() -> PathBuf {
     let name = if cfg!(windows) { "berth.exe" } else { "berth" };
-    let exe = std::env::current_exe()
+    std::env::current_exe()
         .and_then(|e| e.canonicalize())
         .map(|e| e.with_file_name(name))
-        .unwrap_or_else(|_| PathBuf::from(name));
+        .unwrap_or_else(|_| PathBuf::from(name))
+}
+
+/// 和窗口同目录的 `berth`：`berth skill install`。返回给用户看的一句话。
+pub fn install_skill() -> String {
+    let exe = berth_cli();
     let mut cmd = std::process::Command::new(&exe);
     cmd.args(["skill", "install"])
         .stdin(std::process::Stdio::null());

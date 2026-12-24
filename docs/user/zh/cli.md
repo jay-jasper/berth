@@ -128,6 +128,7 @@ Arguments:
 Options:
       --force                    接管正在被别人 attach 的 pane
       --detach-key <DETACH_KEY>  脱离键，形如 ^\（默认）或 ^X；1 秒内连按两次脱离 [default: ^\]
+      --remote <REMOTE>          别的机器上的 pane：配置里 [[remote]] 的 name
   -h, --help                     Print help
 ```
 

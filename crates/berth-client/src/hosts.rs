@@ -11,6 +11,8 @@ pub struct Summary {
     pub working: usize,
     /// 在等你：挂起的 Feed 请求，加上卡住、出错的 agent。
     pub waiting: usize,
+    /// 活着的 pane：(id, 标题或程序名)。侧栏菜单里点一个，在本机的分屏里打开它（F5）。
+    pub list: Vec<(String, String)>,
 }
 
 pub fn summarize(s: &Snapshot) -> Summary {
@@ -32,6 +34,20 @@ pub fn summarize(s: &Snapshot) -> Summary {
                 .iter()
                 .filter(|p| matches!(state(p), AgentState::Blocked | AgentState::Error))
                 .count(),
+        list: alive
+            .iter()
+            .map(|p| {
+                let label = if p.title.is_empty() {
+                    p.argv
+                        .first()
+                        .map(|a| a.rsplit(['/', '\\']).next().unwrap_or(a).to_string())
+                        .unwrap_or_else(|| p.id.clone())
+                } else {
+                    p.title.clone()
+                };
+                (p.id.clone(), label)
+            })
+            .collect(),
     }
 }
 
@@ -63,13 +79,39 @@ mod tests {
             feed: vec![FeedRequest::default()],
             ..Default::default()
         };
+        let got = summarize(&s);
+        assert_eq!((got.panes, got.working, got.waiting), (3, 1, 2));
+    }
+
+    /// 侧栏的菜单列出活着的 pane：标题，没有就用程序名。
+    #[test]
+    fn live_panes_are_listed_by_title() {
+        let s = Snapshot {
+            panes: vec![
+                PaneState {
+                    id: "a".into(),
+                    title: "build".into(),
+                    argv: vec!["sh".into()],
+                    alive: true,
+                    ..Default::default()
+                },
+                PaneState {
+                    id: "b".into(),
+                    argv: vec!["/usr/bin/claude".into(), "-c".into()],
+                    alive: true,
+                    ..Default::default()
+                },
+                PaneState {
+                    id: "c".into(),
+                    alive: false,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
         assert_eq!(
-            summarize(&s),
-            Summary {
-                panes: 3,
-                working: 1,
-                waiting: 2
-            }
+            summarize(&s).list,
+            vec![("a".into(), "build".into()), ("b".into(), "claude".into())]
         );
     }
 }

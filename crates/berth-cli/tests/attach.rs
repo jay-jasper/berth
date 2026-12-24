@@ -46,14 +46,16 @@ impl Attached {
 }
 
 fn attach(p: &berthd::paths::Paths, pane: &str) -> Attached {
+    attach_args(p, &["attach", pane])
+}
+
+fn attach_args(p: &berthd::paths::Paths, args: &[&str]) -> Attached {
     let mut env = SpawnSpec::current_env();
     env.extend(envs(p).into_iter().map(|(k, v)| (OsString::from(k), v)));
     let pty = Pty::spawn(&SpawnSpec {
-        argv: vec![
-            env!("CARGO_BIN_EXE_berth").into(),
-            "attach".into(),
-            pane.into(),
-        ],
+        argv: std::iter::once(OsString::from(env!("CARGO_BIN_EXE_berth")))
+            .chain(args.iter().map(OsString::from))
+            .collect(),
         cwd: std::env::temp_dir(),
         env,
         cols: 80,
@@ -132,4 +134,30 @@ fn attach_to_missing_pane_exits_4() {
     let d = start_daemon("amiss");
     let o = berth(&d.paths, &["attach", "nosuch"]);
     assert_eq!(o.status.code(), Some(4));
+}
+
+/// F5：attach 别的机器上的 pane（经配置里 [[remote]] 的传输；测试里传输就是本机跑 proxy）。
+#[test]
+fn attach_to_a_pane_on_another_machine() {
+    let far = start_daemon("afar");
+    let id = new_pane(&far.paths, "echo ready; read x; echo \"got:$x\"; sleep 30");
+    let near = paths("anear");
+    std::fs::create_dir_all(&near.data_dir).unwrap();
+    let q = |p: &std::path::Path| format!("{:?}", p.display().to_string());
+    std::fs::write(
+        near.data_dir.join("config.toml"),
+        format!(
+            "[[remote]]\nname = \"box\"\ncommand = [\"env\", {}, {}, {}, \"daemon\", \"proxy\", \"--stdio\"]\n",
+            q(std::path::Path::new(&format!("BERTH_RUN_DIR={}", far.paths.run_dir.display()))),
+            q(std::path::Path::new(&format!("BERTH_DATA_DIR={}", far.paths.data_dir.display()))),
+            q(std::path::Path::new(env!("CARGO_BIN_EXE_berth"))),
+        ),
+    )
+    .unwrap();
+    let mut a = attach_args(&near, &["attach", "--remote", "box", &id]);
+    a.wait_for("ready");
+    a.send(b"hi\r");
+    a.wait_for("got:hi");
+    a.send(&[0x1c, 0x1c]);
+    assert_eq!(a.exit_code(), 0);
 }

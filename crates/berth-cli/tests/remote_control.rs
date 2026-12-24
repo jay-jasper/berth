@@ -162,9 +162,10 @@ fn pairing_from_this_machine_is_refused() {
         assert!(Instant::now() < deadline, "server never came up");
         std::thread::sleep(Duration::from_millis(200));
     }
-    let code = ok(berth(&p, &["remote-control", "pair"]))
-        .trim()
-        .to_string();
+    let out = berth(&p, &["remote-control", "pair"]);
+    // 扫码配对：stderr 里有二维码。
+    assert!(String::from_utf8_lossy(&out.stderr).contains('█'));
+    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let body = format!(r#"{{"code":"{code}","name":"x"}}"#);
     let (status, _) = curl(
         &format!("{base}/pair"),

@@ -21,6 +21,7 @@ term-core = { path = "../term-core" }
 clap.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 berthd = { path = "../berthd" }

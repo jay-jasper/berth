@@ -73,10 +73,11 @@ fn real_main() -> ExitCode {
         pane,
         force,
         detach_key,
+        remote,
     } = &cli.cmd
     {
         let result = attach::parse_detach_key(detach_key)
-            .and_then(|key| attach::run(&paths, pane, *force, key));
+            .and_then(|key| attach::run(&paths, remote.as_deref(), pane, *force, key));
         return match result {
             Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
             Err(f) => {

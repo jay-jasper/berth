@@ -150,6 +150,10 @@ async fn on_daemon<T: Send + 'static>(
 ) -> Option<T> {
     let (tx, rx) = oneshot::channel();
     let cont: Cont = Box::new(move |d: &mut Daemon| {
+        // 网页那边已经超时报错了：不再做（不然手机显示失败、事情却办了）。
+        if tx.is_closed() {
+            return;
+        }
         let _ = tx.send(f(d));
     });
     shared.tx.send(ToDaemon::Continue(cont)).ok()?;

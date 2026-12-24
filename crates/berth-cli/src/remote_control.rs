@@ -45,6 +45,16 @@ pub fn run(paths: &Paths, cmd: RemoteControlCmd) -> Result<(), Fail> {
                 return Err(off());
             }
             println!("{}", r.code);
+            // 扫码打开网页，配对码在 # 后面（不发给服务器，网页自己填上）。
+            if let Ok(qr) = qrcode::QrCode::new(format!("https://{}/#code={}", r.listen, r.code)) {
+                use qrcode::render::unicode::Dense1x2;
+                let image = qr
+                    .render::<Dense1x2>()
+                    .dark_color(Dense1x2::Light)
+                    .light_color(Dense1x2::Dark)
+                    .build();
+                eprintln!("{image}");
+            }
             eprintln!(
                 "{}",
                 tr!(

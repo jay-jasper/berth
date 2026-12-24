@@ -626,6 +626,8 @@ pub enum SidebarEntry {
         name: String,
         line: String,
         waiting: bool,
+        /// 它的 pane：(id, 标题)，「更多」菜单里点一个在本机的分屏里打开。
+        panes: Vec<(String, String)>,
     },
 }
 
@@ -720,6 +722,8 @@ pub enum SidebarAction {
     TryCompare(String),
     /// 侧栏里点了一台别的机器：打开它的窗口。
     OpenHost(String),
+    /// 别的机器的「更多」菜单里选了一个 pane：(机器, pane id)，在本机当前的分屏里打开（F5）。
+    OpenHostPane(String, String),
     /// worktree「更多」菜单里选的放手程度：(工作区, 档位)。
     SetLevel(String, u32),
     /// 「添加仓库…」
