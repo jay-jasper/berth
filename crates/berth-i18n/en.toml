@@ -1243,3 +1243,8 @@
 "分支 {branch} 已经有 worktree：{path}" = "Branch {branch} already has a worktree: {path}"
 "在 Berth 的 pane 外面运行它（pane 里的程序不能删别的 worktree）" = "Run this outside a Berth pane (programs in a pane can't remove other worktrees)"
 "已经有叫 {name} 的一组了：换个名字，或先采用 / 删掉旧的" = "Attempts named {name} already exist: pick another name, or adopt or remove the old ones first"
+"常规：Chat 写文件不再问" = "Normal: Chat writes files without asking"
+"改放手程度要在你自己的终端里运行，或在 Berth 窗口里点（pane 里的程序不能给自己放宽）" = "Change the autonomy level from your own terminal or the Berth window (programs in a pane can't loosen it for themselves)"
+"放手程度只能是 careful、normal、free" = "The level must be careful, normal or free"
+"放手：开终端也不问，仓库命令不等批准" = "Free: terminals open without asking, repository commands run without approval"
+"谨慎：开终端、写文件、仓库命令都先问" = "Careful: ask before terminals, file writes and repository commands"

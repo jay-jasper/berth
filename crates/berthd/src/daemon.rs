@@ -2559,6 +2559,7 @@ impl Daemon {
             | Command::TabMove(_)
             | Command::TabSetLayout(_)
             | Command::TabRename(_)
+            | Command::SetWorkspaceLevel(_)
             | Command::SaveWindows(_)
             | Command::Restore(_) => unreachable!(),
         };
@@ -2645,6 +2646,7 @@ impl Daemon {
             | Command::TabMove(_)
             | Command::TabSetLayout(_)
             | Command::TabRename(_)
+            | Command::SetWorkspaceLevel(_)
             | Command::SaveWindows(_)
             | Command::Restore(_) => unreachable!(),
         }

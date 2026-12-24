@@ -232,6 +232,7 @@ impl Workspaces {
             path,
             tabs: Vec::new(),
             active: String::new(),
+            level: 0,
         });
         self.list.len() - 1
     }
@@ -478,6 +479,33 @@ impl Workspaces {
         let t = w.tabs.remove(j);
         w.tabs.insert(index.min(w.tabs.len()), t);
         Ok(w.id.clone())
+    }
+
+    /// 改放手程度（0 谨慎、1 常规、2 放手）。
+    pub fn set_level(&mut self, ws: &str, level: u32) -> Result<String, String> {
+        if level > 2 {
+            return Err(format!("no level {level}"));
+        }
+        let w = self
+            .list
+            .iter_mut()
+            .find(|w| w.id == ws)
+            .ok_or_else(|| format!("no workspace {ws:?}"))?;
+        w.level = level;
+        Ok(w.id.clone())
+    }
+
+    /// 这个 pane 所在工作区的放手程度（不在哪个工作区：谨慎）。
+    pub fn level_of_pane(&self, pane: &str) -> u32 {
+        self.workspace_of_pane(pane).map_or(0, |w| w.level)
+    }
+
+    /// 这个 worktree 的工作区的放手程度。
+    pub fn level_of_worktree(&self, id: &str) -> u32 {
+        self.list
+            .iter()
+            .find(|w| w.worktree == id)
+            .map_or(0, |w| w.level)
     }
 
     pub fn rename(&mut self, tab: &str, title: &str) -> Result<String, String> {

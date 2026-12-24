@@ -983,6 +983,15 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
     // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
     vec![
         (
+            "Command.SetWorkspaceLevel",
+            command(command_envelope::Command::SetWorkspaceLevel(
+                SetWorkspaceLevel {
+                    workspace: s("wt:1"),
+                    level: 2,
+                },
+            )),
+        ),
+        (
             "Request.Prompts",
             Frame::Request(Request {
                 req_id: 30,
@@ -2168,6 +2177,8 @@ fn sample_workspace() -> Workspace {
         id: s("wt:w1"),
         worktree: s("w1"),
         path: s("/r/w1"),
+        // 新字段：缺省值不上线，旧样本的字节不变。
+        level: 0,
         tabs: vec![
             Tab {
                 id: s("t1"),

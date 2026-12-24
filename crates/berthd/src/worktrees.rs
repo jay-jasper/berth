@@ -1199,7 +1199,14 @@ impl Daemon {
         }
         let cmds = self.new_commands(&w);
         let repo_id = self.repo_id(&w.repo);
-        let pending = self.approvals().pending(&repo_id, &cmds);
+        let mut pending = self.approvals().pending(&repo_id, &cmds);
+        // 放手的工作区：仓库命令不再等批准（记进批准记录，之后改了照样再问）。
+        if !pending.is_empty() && self.state.workspaces.level_of_worktree(id) >= 2 {
+            match self.approvals().approve(&repo_id, &pending) {
+                Ok(()) => pending.clear(),
+                Err(e) => log::error!("approve: {e}"),
+            }
+        }
         let waiting = !pending.is_empty();
         let rt = self.wt.rt.entry(id.to_string()).or_default();
         rt.pending = pending;

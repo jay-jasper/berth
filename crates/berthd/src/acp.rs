@@ -1334,7 +1334,16 @@ impl Daemon {
         let conn = chat.conn.clone();
         let cwd = chat.cwd.clone();
         // 开终端、写文件：这次对话第一次先问用户（C5）。agent 自己的 `request_permission` 不一定会问。
-        let gated = matches!(method, "terminal/create" | "fs/write_text_file");
+        // 工作区的放手程度（ADE F4）：常规不再问写文件，放手开终端也不问（越出目录的照样拒绝）。
+        let level = self.state.workspaces.level_of_pane(pane);
+        let Some(chat) = self.chat_of(pane, generation) else {
+            return;
+        };
+        let gated = match method {
+            "fs/write_text_file" => level < 1,
+            "terminal/create" => level < 2,
+            _ => false,
+        };
         if gated && !chat.trusted && !std::mem::take(&mut chat.let_through) {
             return self.acp_gate(pane, id, method, params);
         }

@@ -865,6 +865,7 @@ fn choosing_a_sleeping_pane_wakes_it() {
 fn ws(id: &str, path: &str, tabs: Vec<(&str, &str)>) -> term_proto::msg::Workspace {
     use term_proto::msg::{LayoutNode, Tab, WindowLayout, tab::Kind};
     term_proto::msg::Workspace {
+        level: 0,
         id: id.into(),
         path: path.into(),
         tabs: tabs

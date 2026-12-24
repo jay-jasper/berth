@@ -893,4 +893,6 @@ pub enum WorkspaceCmd {
         #[arg(long)]
         json: bool,
     },
+    /// 改放手程度：careful（谨慎，缺省）、normal（常规：Chat 写文件不再问）、free（放手：开终端也不问、仓库命令不等批准）。pane 里不能改
+    Level { workspace: String, level: String },
 }

@@ -232,14 +232,42 @@ pub fn run(paths: &Paths, action: TabCmd) -> Result<(), Fail> {
     Ok(())
 }
 
+/// 放手程度的名字（命令行认中英两种写法）。
+fn level_name(level: u32) -> &'static str {
+    match level {
+        1 => "normal",
+        2 => "free",
+        _ => "careful",
+    }
+}
+
+fn parse_level(s: &str) -> Option<u32> {
+    match s {
+        "careful" | "谨慎" | "0" => Some(0),
+        "normal" | "常规" | "1" => Some(1),
+        "free" | "放手" | "2" => Some(2),
+        _ => None,
+    }
+}
+
 pub fn workspaces(paths: &Paths, action: WorkspaceCmd) -> Result<(), Fail> {
-    let c = connect(paths)?;
-    let WorkspaceCmd::Ls { json } = action;
+    let mut c = connect(paths)?;
+    let json = match action {
+        WorkspaceCmd::Ls { json } => json,
+        WorkspaceCmd::Level { workspace, level } => {
+            let level = parse_level(&level)
+                .ok_or_else(|| Fail::usage(tr!("放手程度只能是 careful、normal、free")))?;
+            reply(c.command(Command::SetWorkspaceLevel(
+                term_proto::msg::SetWorkspaceLevel { workspace, level },
+            ))?)?;
+            return Ok(());
+        }
+    };
     let all = &c.snapshot().workspaces;
     if json {
         let v: Vec<serde_json::Value> = all
             .iter()
-            .map(|w| serde_json::json!({ "id": w.id, "worktree": w.worktree, "path": w.path, "tabs": w.tabs.len(), "active": w.active }))
+            .map(|w| serde_json::json!({ "id": w.id, "worktree": w.worktree, "path": w.path, "tabs": w.tabs.len(), "active": w.active, "level": level_name(w.level) }))
             .collect();
         println!("{}", serde_json::Value::Array(v));
     } else {
@@ -250,10 +278,11 @@ pub fn workspaces(paths: &Paths, action: WorkspaceCmd) -> Result<(), Fail> {
                 "worktree"
             };
             println!(
-                "{}  {kind}  {}  {}",
+                "{}  {kind}  {}  {}  {}",
                 w.id,
                 w.path,
-                tr!("{n} 个标签", n = w.tabs.len())
+                tr!("{n} 个标签", n = w.tabs.len()),
+                level_name(w.level)
             );
         }
     }

@@ -1374,8 +1374,9 @@ Options:
 Usage: berth workspace <COMMAND>
 
 Commands:
-  ls    列出全部工作区
-  help  Print this message or the help of the given subcommand(s)
+  ls     列出全部工作区
+  level  改放手程度：careful（谨慎，缺省）、normal（常规：Chat 写文件不再问）、free（放手：开终端也不问、仓库命令不等批准）。pane 里不能改
+  help   Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -1390,6 +1391,21 @@ Usage: berth workspace ls [OPTIONS]
 
 Options:
       --json  
+  -h, --help  Print help
+```
+
+## `berth workspace level`
+
+```text
+改放手程度：careful（谨慎，缺省）、normal（常规：Chat 写文件不再问）、free（放手：开终端也不问、仓库命令不等批准）。pane 里不能改
+
+Usage: berth workspace level <WORKSPACE> <LEVEL>
+
+Arguments:
+  <WORKSPACE>  
+  <LEVEL>      
+
+Options:
   -h, --help  Print help
 ```
 

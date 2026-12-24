@@ -1374,8 +1374,9 @@ Workspaces: worktrees or plain directories, each with its own row of tabs
 Usage: berth workspace <COMMAND>
 
 Commands:
-  ls    List all workspaces
-  help  Print this message or the help of the given subcommand(s)
+  ls     List all workspaces
+  level  Change the autonomy level: careful (default), normal (Chat writes files without asking), free (terminals open without asking, repository commands run without approval). Not allowed from inside a pane
+  help   Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -1390,6 +1391,21 @@ Usage: berth workspace ls [OPTIONS]
 
 Options:
       --json  
+  -h, --help  Print help
+```
+
+## `berth workspace level`
+
+```text
+Change the autonomy level: careful (default), normal (Chat writes files without asking), free (terminals open without asking, repository commands run without approval). Not allowed from inside a pane
+
+Usage: berth workspace level <WORKSPACE> <LEVEL>
+
+Arguments:
+  <WORKSPACE>  
+  <LEVEL>      
+
+Options:
   -h, --help  Print help
 ```
 

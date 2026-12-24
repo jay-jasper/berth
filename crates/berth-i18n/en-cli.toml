@@ -181,3 +181,4 @@
 "最多等多少秒" = "How many seconds to wait at most"
 "比较：每份的派活状态、改了几个文件、加减几行" = "Compare: each attempt's status, files changed and lines added and removed"
 "采用一份：别的 worktree 连同分支删掉（有没提交的改动就停下，--force 照删）；打印留下的分支与合并的命令" = "Adopt one: remove the other worktrees and their branches (stops on uncommitted changes unless --force); prints the kept branch and the merge command"
+"改放手程度：careful（谨慎，缺省）、normal（常规：Chat 写文件不再问）、free（放手：开终端也不问、仓库命令不等批准）。pane 里不能改" = "Change the autonomy level: careful (default), normal (Chat writes files without asking), free (terminals open without asking, repository commands run without approval). Not allowed from inside a pane"

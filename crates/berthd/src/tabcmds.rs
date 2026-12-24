@@ -114,6 +114,19 @@ impl Daemon {
                         .map_err(|e| (Reason::NotFound, e)),
                 },
             },
+            // 放手程度只由人改（窗口或自己的终端），pane 里的 agent 不能给自己放宽（ADE F4）。
+            Command::SetWorkspaceLevel(l) => match self.may_approve(conn) {
+                Err(_) => Err((
+                    Reason::Invalid,
+                    tr!("改放手程度要在你自己的终端里运行，或在 Berth 窗口里点（pane 里的程序不能给自己放宽）").into(),
+                )),
+                Ok(()) => self
+                    .state
+                    .workspaces
+                    .set_level(&l.workspace, l.level)
+                    .map(|ws| (vec![ws], String::new()))
+                    .map_err(|e| (Reason::NotFound, e)),
+            },
             Command::TabRename(t) => match self.ws_of_tab(&t.tab) {
                 None => Err((Reason::NotFound, format!("no tab {:?}", t.tab))),
                 Some(ws) => match self.tab_scope(conn, &ws) {

@@ -428,6 +428,11 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
                 warnings,
             }),
             Node::Worktree(w) => Some(SidebarEntry::Worktree(WorktreeLine {
+                level: model
+                    .workspaces()
+                    .iter()
+                    .find(|x| x.worktree == w.id)
+                    .map_or(0, |x| x.level),
                 branch: clean(&w.branch),
                 status: w.status_label.to_string(),
                 comment: clean(&w.comment),

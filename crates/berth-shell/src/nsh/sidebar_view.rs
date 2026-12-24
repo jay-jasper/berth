@@ -453,24 +453,38 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> 
     let id = w.id.clone();
     let (pane_id, status_id, remove_id) = (id.clone(), id.clone(), id.clone());
     let main = w.main;
-    let more = icon_button(Icon::More, tr!("更多"), move || {
-        let (s, r) = (status_id.clone(), remove_id.clone());
-        let mut items =
-            vec![MenuItem::new(tr!("设状态与备注…")).on_select(move || {
+    let level = w.level;
+    let more =
+        icon_button(Icon::More, tr!("更多"), move || {
+            let (s, r) = (status_id.clone(), remove_id.clone());
+            let ws = format!("wt:{s}");
+            let mut items = vec![MenuItem::new(tr!("设状态与备注…")).on_select(move || {
                 sidebar_action(handle, SidebarAction::WorktreeStatus(s.clone()))
             })];
-        if !main {
+            // 放手程度：这个 worktree 的工作区里，Berth 自己拦下来问的那几处问不问。
             items.push(MenuItem::separator());
-            items.push(
-                MenuItem::new(tr!("删除 worktree…"))
-                    .destructive(true)
-                    .on_select(move || {
-                        sidebar_action(handle, SidebarAction::WorktreeRemove(r.clone()))
-                    }),
-            );
-        }
-        show_menu(items);
-    });
+            for (n, label) in [
+                (0, tr!("谨慎：开终端、写文件、仓库命令都先问")),
+                (1, tr!("常规：Chat 写文件不再问")),
+                (2, tr!("放手：开终端也不问，仓库命令不等批准")),
+            ] {
+                let ws = ws.clone();
+                items.push(MenuItem::new(label).checked(level == n).on_select(move || {
+                    sidebar_action(handle, SidebarAction::SetLevel(ws.clone(), n))
+                }));
+            }
+            if !main {
+                items.push(MenuItem::separator());
+                items.push(
+                    MenuItem::new(tr!("删除 worktree…"))
+                        .destructive(true)
+                        .on_select(move || {
+                            sidebar_action(handle, SidebarAction::WorktreeRemove(r.clone()))
+                        }),
+                );
+            }
+            show_menu(items);
+        });
     let branch = if w.branch.is_empty() {
         w.title.clone()
     } else {

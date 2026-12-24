@@ -38,6 +38,7 @@ Command 33 len
 Command 34 len
 Command 35 len
 Command 36 len
+Command 37 len
 Command.10 1 len
 Command.10 2 len
 Command.10 3 varint
@@ -136,6 +137,8 @@ Command.35 2 len
 Command.36 1 len
 Command.36.1 1 len
 Command.36.1 2 len
+Command.37 1 len
+Command.37 2 varint
 CommandFetch 1 len
 CommandFetch 2 varint
 CommandFetch 3 varint

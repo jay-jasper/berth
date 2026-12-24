@@ -534,6 +534,8 @@ pub struct WorktreeLine {
     pub branch: String,
     pub status: String,
     pub comment: String,
+    /// 它的工作区的放手程度（0 谨慎、1 常规、2 放手，ADE F4）。
+    pub level: u32,
 }
 
 /// 内容区顶栏（界面改版 spec §6）：当前 pane 的信息。
@@ -708,6 +710,8 @@ pub enum SidebarAction {
     /// 仓库「更多」菜单的「一题多做…」「比较一题多做…」（主 checkout 根）。
     TryStart(String),
     TryCompare(String),
+    /// worktree「更多」菜单里选的放手程度：(工作区, 档位)。
+    SetLevel(String, u32),
     /// 「添加仓库…」
     AddRepo,
     /// 仓库标题上的「移除」（主 checkout 根）。

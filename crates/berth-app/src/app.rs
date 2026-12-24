@@ -2767,6 +2767,30 @@ impl App {
                 self.ask(w, Ask::TryStart { repo, agents });
             }
             SidebarAction::TryCompare(repo) => self.try_compare(w, repo, None),
+            SidebarAction::SetLevel(workspace, level) => {
+                let at = self.daemon_at();
+                std::thread::spawn(move || {
+                    let cmd = term_proto::msg::command_envelope::Command::SetWorkspaceLevel(
+                        term_proto::msg::SetWorkspaceLevel { workspace, level },
+                    );
+                    let got = at
+                        .client(term_proto::msg::ClientKind::App)
+                        .map_err(|e| e.to_string())
+                        .and_then(|mut c| c.command(cmd).map_err(|e| e.to_string()));
+                    let refused = match got {
+                        Ok(r) => match r.reply {
+                            Some(term_proto::msg::command_reply::Reply::Rejected(x)) => {
+                                Some(x.message)
+                            }
+                            _ => None,
+                        },
+                        Err(e) => Some(e),
+                    };
+                    if let Some(why) = refused {
+                        post_ui(Box::new(move || set_status(&why)));
+                    }
+                });
+            }
             SidebarAction::WorktreeStatus(id) => self.wt_input(win, WtInput::OpenStatus { id }),
             SidebarAction::WorktreeRemove(id) => self.wt_input(win, WtInput::OpenRemove { id }),
             SidebarAction::WorktreeRetry(id) => self.wt_input(win, WtInput::Retry { id }),

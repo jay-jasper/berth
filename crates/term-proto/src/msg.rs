@@ -274,6 +274,18 @@ pub struct Workspace {
     /// 最后一次切到的标签。
     #[prost(string, tag = "5")]
     pub active: String,
+    /// 放手程度（ADE F4）：0 谨慎（缺省）、1 常规、2 放手。
+    #[prost(uint32, tag = "6")]
+    pub level: u32,
+}
+
+/// 改一个工作区的放手程度；pane 里的程序不能改（与批准仓库命令同一个判断）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct SetWorkspaceLevel {
+    #[prost(string, tag = "1")]
+    pub workspace: String,
+    #[prost(uint32, tag = "2")]
+    pub level: u32,
 }
 
 /// 一个窗口在看哪个工作区的哪个标签。
@@ -467,7 +479,7 @@ pub struct CommandEnvelope {
     /// `None`：未知的（更新版本的）命令，daemon 回 `Rejected { Unsupported }`。
     #[prost(
         oneof = "command_envelope::Command",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37"
     )]
     pub command: Option<command_envelope::Command>,
 }
@@ -538,6 +550,8 @@ pub mod command_envelope {
         TabRename(super::TabRename),
         #[prost(message, tag = "36")]
         SaveWindows(super::SaveWindows),
+        #[prost(message, tag = "37")]
+        SetWorkspaceLevel(super::SetWorkspaceLevel),
     }
 }
 
