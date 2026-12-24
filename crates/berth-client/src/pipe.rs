@@ -26,6 +26,33 @@ pub enum Pipe {
     },
 }
 
+/// 等 stderr 有东西读（或读到头）；`keep` 只剩这个线程拿着时（Pipe 丢了）返回 false。
+#[cfg(unix)]
+fn readable_or_gone(err: &std::process::ChildStderr, keep: &Arc<Mutex<Vec<u8>>>) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let wait = Timespec {
+        tv_sec: 0,
+        tv_nsec: 250_000_000,
+    };
+    loop {
+        if Arc::strong_count(keep) == 1 {
+            return false;
+        }
+        let mut fds = [PollFd::new(err, PollFlags::IN)];
+        match poll(&mut fds, Some(&wait)) {
+            Ok(0) => continue,
+            Err(rustix::io::Errno::INTR) => continue,
+            // 有东西、读到头、出错：交给 read 去说。
+            _ => return true,
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn readable_or_gone(_: &std::process::ChildStderr, _: &Arc<Mutex<Vec<u8>>>) -> bool {
+    true
+}
+
 impl Pipe {
     /// 起好的子进程（stdin、stdout、stderr 都要是管道）。
     pub(crate) fn child(mut child: Child) -> std::io::Result<Pipe> {
@@ -37,10 +64,13 @@ impl Pipe {
         if let Some(mut err) = child.stderr.take() {
             let keep = stderr.clone();
             std::thread::spawn(move || {
-                // shortcut: 传输命令的子进程（ssh 的 ControlPersist 主进程）一直占着 stderr 时这个线程不结束；
-                // 每次连接最多留一个，等真的碰到再处理。
                 let mut chunk = [0u8; 1024];
-                while let Ok(n) = err.read(&mut chunk) {
+                // 传输命令的子进程（ssh 的 ControlPersist 主进程）可能一直占着 stderr：
+                // 每次最多等 250 毫秒，Pipe 已经丢了（只剩这个线程拿着）就不读了。
+                // shortcut: Windows 上照旧阻塞地读（每条连接最多留一个线程），碰到再换成重叠 I/O。
+                while readable_or_gone(&err, &keep)
+                    && let Ok(n) = err.read(&mut chunk)
+                {
                     if n == 0 {
                         break;
                     }
@@ -163,6 +193,37 @@ impl Drop for Pipe {
             }
             let _ = child.kill();
             let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stderr_tests {
+    use super::Pipe;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// 传输命令退出了、它留下的后台进程（ssh 的 ControlPersist 主进程）还占着 stderr：Pipe 丢了之后读线程也要结束。
+    #[test]
+    fn the_stderr_reader_ends_when_the_pipe_is_gone() {
+        let child = Command::new("sh")
+            .args(["-c", "sleep 20 & echo started >&2; exit 0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pipe = Pipe::child(child).unwrap();
+        let Pipe::Child { stderr, .. } = &pipe else {
+            unreachable!()
+        };
+        let weak = std::sync::Arc::downgrade(stderr);
+        pipe.settle(Duration::from_secs(1));
+        drop(pipe);
+        let t = Instant::now();
+        while weak.upgrade().is_some() {
+            assert!(t.elapsed() < Duration::from_secs(5), "reader still running");
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
