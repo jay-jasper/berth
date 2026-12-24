@@ -563,18 +563,28 @@ fn host_lines(
                 move || sidebar_action(handle, SidebarAction::OpenHost(host.clone())),
             ));
         } else {
-            let (h1, h2, id) = (name.clone(), name.clone(), q.id);
+            let answer = |allow: bool| {
+                let (host, id, pane, full) = (name.clone(), q.id, q.pane.clone(), q.full.clone());
+                move || {
+                    sidebar_action(
+                        handle,
+                        SidebarAction::AnswerHostFeed {
+                            host: host.clone(),
+                            id,
+                            pane: pane.clone(),
+                            full: full.clone(),
+                            allow,
+                        },
+                    )
+                }
+            };
             buttons = buttons
                 .child(text_button(
                     tr!("允许这一次").to_string(),
                     true,
-                    move || {
-                        sidebar_action(handle, SidebarAction::AnswerHostFeed(h1.clone(), id, true))
-                    },
+                    answer(true),
                 ))
-                .child(text_button(tr!("拒绝").to_string(), false, move || {
-                    sidebar_action(handle, SidebarAction::AnswerHostFeed(h2.clone(), id, false))
-                }));
+                .child(text_button(tr!("拒绝").to_string(), false, answer(false)));
         }
         list = list.child(
             view()
@@ -584,6 +594,7 @@ fn host_lines(
                 .p(px(8.0))
                 .rounded(px(8.0))
                 .bg(tok("hover"))
+                .child(small(q.pane_label, "fg.tertiary"))
                 .child(small(q.summary, "status.waiting"))
                 .child(buttons),
         );

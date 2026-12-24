@@ -656,7 +656,12 @@ pub enum HostLook {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostRequest {
     pub id: u64,
+    /// 哪个 pane 在问：id 与标题。
+    pub pane: String,
+    pub pane_label: String,
     pub summary: String,
+    /// 完整的一句话：答之前核对请求没换。
+    pub full: String,
     /// 要填的表单：侧栏里答不了。
     pub form: bool,
 }
@@ -756,8 +761,14 @@ pub enum SidebarAction {
     OpenHostPane(String, String),
     /// 别的机器的「更多」菜单里的「重新连」。
     ReconnectHosts,
-    /// 侧栏里答别的机器上的请求：(机器, 请求 id, 允许这一次 / 拒绝)。
-    AnswerHostFeed(String, u64, bool),
+    /// 侧栏里答别的机器上的请求：机器、请求 id、核对用的 pane 与完整说明、允许这一次还是拒绝。
+    AnswerHostFeed {
+        host: String,
+        id: u64,
+        pane: String,
+        full: String,
+        allow: bool,
+    },
     /// worktree「更多」菜单里选的放手程度：(工作区, 档位)。
     SetLevel(String, u32),
     /// 「添加仓库…」

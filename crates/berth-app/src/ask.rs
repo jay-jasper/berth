@@ -56,6 +56,8 @@ pub enum Ask {
         listen: String,
         fingerprint: String,
         code: String,
+        /// 主题是深色的（字是浅色）：二维码的深浅要反过来画，手机才扫得出。
+        dark: bool,
     },
     /// 自动更新（C1）：下载这个版本（`ready` = 已经下好，问要不要重启并换上）。
     Update {
@@ -445,6 +447,7 @@ pub fn form(ask: &Ask) -> Form {
             listen,
             fingerprint,
             code,
+            dark,
         } => {
             let mut items = vec![Item::Text(
                 tr!("用手机扫这个码（和这台电脑在同一个网络里），5 分钟内有效、只能用一次：")
@@ -453,10 +456,15 @@ pub fn form(ask: &Ask) -> Form {
             // 扫码打开网页，配对码在 # 后面（不发给服务器，网页自己填上）。
             if let Ok(qr) = qrcode::QrCode::new(format!("https://{listen}/#code={code}")) {
                 use qrcode::render::unicode::Dense1x2;
+                // 「█」是字的颜色：浅色主题里字是深色，正好画深色的格子；深色主题反过来。
+                let (on, off) = match dark {
+                    true => (Dense1x2::Light, Dense1x2::Dark),
+                    false => (Dense1x2::Dark, Dense1x2::Light),
+                };
                 items.push(Item::Mono(
                     qr.render::<Dense1x2>()
-                        .dark_color(Dense1x2::Light)
-                        .light_color(Dense1x2::Dark)
+                        .dark_color(on)
+                        .light_color(off)
                         .build(),
                 ));
             }
@@ -725,6 +733,7 @@ mod tests {
             listen: "192.168.1.5:7420".into(),
             fingerprint: "AB:CD".into(),
             code: "123456".into(),
+            dark: true,
         });
         assert!(
             f.items

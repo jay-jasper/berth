@@ -2307,6 +2307,8 @@ impl App {
                                 listen: r.listen,
                                 fingerprint: r.fingerprint,
                                 code: r.code,
+                                dark: a.settings.borrow().appearance.tokens.appearance
+                                    == berth_theme::Appearance::Dark,
                             },
                         )
                     }
@@ -2941,7 +2943,13 @@ impl App {
                 self.new_pane_with(w, berth_client::hosts::attach_argv(&berth, &host, &pane));
             }
             // 侧栏里答别的机器上的请求：连那台机器的 daemon，像在它的窗口里点一样（那边照样核对、记日志）。
-            SidebarAction::AnswerHostFeed(host, id, allow) => {
+            SidebarAction::AnswerHostFeed {
+                host,
+                id,
+                pane,
+                full,
+                allow,
+            } => {
                 let Some(argv) = self
                     .watched
                     .borrow()
@@ -2964,10 +2972,25 @@ impl App {
                             ..Default::default()
                         },
                     );
+                    // 编号在那边 daemon 重启后会从头来：先核对还是不是看到的那一个（同一个 pane、同一句话）。
                     let got = DaemonAt::Remote(argv)
                         .client(term_proto::msg::ClientKind::App)
                         .map_err(|e| e.to_string())
-                        .and_then(|mut c| c.command(cmd).map_err(|e| e.to_string()));
+                        .and_then(|mut c| {
+                            let same = c.snapshot().feed.iter().any(|f| {
+                                let said = if f.summary.is_empty() {
+                                    &f.tool
+                                } else {
+                                    &f.summary
+                                };
+                                f.id == id && f.pane == pane && *said == full
+                            });
+                            if !same {
+                                return Err(tr!("那个请求已经答过、撤回或换了：看看侧栏里现在的")
+                                    .to_string());
+                            }
+                            c.command(cmd).map_err(|e| e.to_string())
+                        });
                     let refused = match got {
                         Ok(r) => match r.reply {
                             Some(term_proto::msg::command_reply::Reply::Rejected(x)) => {
@@ -5507,7 +5530,10 @@ fn host_lines(
         .iter()
         .map(|f| HostRequest {
             id: f.id,
+            pane: f.pane.clone(),
+            pane_label: f.pane_label.clone(),
             summary: f.summary.clone(),
+            full: f.full.clone(),
             form: f.form,
         })
         .collect();

@@ -154,7 +154,10 @@ pub fn build_env(requested: Vec<(OsString, OsString)>, pane_id: &str) -> Vec<(Os
 fn own_berth(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     let name = if cfg!(windows) { "berth.exe" } else { "berth" };
     let gone = argv.first().map(Path::new).is_some_and(|p| {
-        p.is_absolute() && p.file_name().is_some_and(|n| n == name) && !p.exists()
+        p.is_absolute()
+            && p.file_name()
+                .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+            && !p.exists()
     });
     if gone
         && let Some(mine) = std::env::current_exe()

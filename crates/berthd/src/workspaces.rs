@@ -498,7 +498,10 @@ impl Workspaces {
             .find(|w| w.id == ws)
             .ok_or_else(|| format!("no workspace {ws:?}"))?;
         w.level = level;
-        Ok(w.id.clone())
+        let id = w.id.clone();
+        // 改回谨慎的空目录工作区不再留着。
+        self.drop_empty();
+        Ok(id)
     }
 
     /// 这个 pane 所在工作区的放手程度（不在哪个工作区：谨慎）。

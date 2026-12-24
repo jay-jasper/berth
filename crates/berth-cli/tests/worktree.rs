@@ -473,9 +473,10 @@ fn archive_gates_removal() {
     assert!(path.parent().unwrap().join("archived.out").exists());
 }
 
-/// 放手的工作区（ADE F4）：archive 命令不等批准就跑（不写进批准记录）。
+/// 放手的 worktree（ADE F4）删除时 archive 命令照样要批准：命令是删除时从仓库的 berth.toml 读的，
+/// 拉下来的新内容不能借放手不声不响地跑。还没开过 pane 的 worktree 也能定档位。
 #[test]
-fn a_hands_off_worktree_runs_archive_without_approval() {
+fn a_hands_off_worktree_still_needs_archive_approval() {
     let p = paths("wt4f");
     let _c = Cleanup(p.clone());
     let root = repo("4f");
@@ -516,9 +517,10 @@ fn a_hands_off_worktree_runs_archive_without_approval() {
         &p,
         &["workspace", "level", &format!("wt:{id}"), "free"],
     ));
-    ok(berth(&p, &["worktree", "rm", "f"]));
-    assert!(!path.exists());
-    assert!(path.parent().unwrap().join("free.out").exists());
+    let o = berth(&p, &["worktree", "rm", "f"]);
+    assert_eq!(o.status.code(), Some(3), "{o:?}");
+    assert!(path.exists());
+    assert!(!path.parent().unwrap().join("free.out").exists());
 }
 
 #[test]
