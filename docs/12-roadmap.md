@@ -107,4 +107,11 @@ P0 拆为两段（[规格](superpowers/specs/2026-12-06-berth-plan-and-p0a-spike
 - **试跑（2026-12-20）**：版本 0.1.0 跑通（第二次加了 aarch64 远端包，arm runner 可用），两个包都产出，Linux 包在 runner 上自检通过；草稿建好后已删掉，没有留 tag。
   第一次试跑在建草稿时报过一次 `HTTP 403: Resource not accessible by integration`（token 确实有 `contents: write`），
   原样再跑就过了，原因没查明；那次触发后 main 上又推了提交，可能有关。再遇到就重跑 `publish`。
-- **还没有**：Intel Mac、Windows 安装包、Linux 桌面安装包、图标、自动更新。
+- **自动更新（C1，2026-12-24）**：草稿上多了 `berth-<版本>-macos-aarch64.app.tar.gz` 与**未签名**的 `latest.json`。
+  发布前负责人在本机签名（私钥只在本机）：
+  1. 第一次：`cargo run -p berth-sign -- keygen ~/berth-update.key`，把打印的公钥写进 `release/update-key.pub` 提交；
+     私钥另外备份好（丢了只能换公钥，旧版本就收不到之后的更新了）。
+  2. 每次发版：`gh release download v<版本> -p latest.json`，`cargo run -p berth-sign -- sign ~/berth-update.key latest.json`，
+     `gh release upload v<版本> latest.json.sig`，再在 GitHub 上点发布。
+  没有 `release/update-key.pub` 里的公钥的版本不提供自动更新（菜单「检查更新」只给出下载页）。
+- **还没有**：Intel Mac、Windows 安装包、Linux 桌面安装包、图标。

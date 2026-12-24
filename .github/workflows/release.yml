@@ -113,7 +113,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: target/out/*.dmg
+          path: |
+            target/out/*.dmg
+            target/out/*.app.tar.gz
           if-no-files-found: error
 
   linux-remote:
@@ -161,7 +163,7 @@ jobs:
   publish:
     needs: [macos, linux-remote]
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
@@ -169,6 +171,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: actions/checkout@v7
+        with:
+          path: src
+      - name: Update manifest (unsigned)
+        # 自动更新的清单（C1）：负责人在本机用 berth-sign 签名、把 latest.json.sig 传上来之后再发布（docs/12 第 5 节）。
+        run: |
+          (cd src && cargo build --release --locked -p berth-sign)
+          src/target/release/berth-sign manifest "$VERSION" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION" dist/* > latest.json
+          mv latest.json dist/latest.json
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS

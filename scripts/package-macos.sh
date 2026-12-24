@@ -40,6 +40,9 @@ codesign --verify --deep --strict --verbose=2 "$app"
 
 arch=$(lipo -archs "$app/Contents/MacOS/berth-app" | tr ' ' '-')
 mkdir -p "$out"
+# 自动更新用的包（C1）：签好的 .app 打成 tar.gz；架构写成应用自己认的名字（arm64 → aarch64）。
+update_arch=$(printf '%s' "$arch" | sed 's/arm64/aarch64/')
+tar -czf "$out/berth-$version-macos-$update_arch.app.tar.gz" -C "$(dirname "$app")" "$(basename "$app")"
 dmg="$out/Berth-$version-$arch.dmg"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

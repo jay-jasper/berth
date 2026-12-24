@@ -139,6 +139,8 @@ const CLOSE_TAB: ShortcutId = ShortcutId(61);
 const OPEN_FILE: ShortcutId = ShortcutId(73);
 const NEXT_TAB: ShortcutId = ShortcutId(62);
 const PREV_TAB: ShortcutId = ShortcutId(63);
+/// 菜单「检查更新…」（C1）。
+const CHECK_UPDATE: ShortcutId = ShortcutId(74);
 const TAB_N: [ShortcutId; 9] = [
     ShortcutId(64),
     ShortcutId(65),
@@ -345,6 +347,8 @@ pub struct App {
     palettes: Cell<u64>,
     /// 比现在新的版本（`[update] check` 打开时才会有）。
     update: RefCell<Option<String>>,
+    /// 自动更新走到哪一步了（C1）。
+    auto_update: RefCell<AutoUpdate>,
     gpu: Rc<GpuContext>,
     /// 等用户确认的事（粘贴、剪贴板、链接），每一栏一件。
     asks: RefCell<HashMap<WindowId, Ask>>,
@@ -1611,6 +1615,7 @@ impl App {
                 | Ask::Remotes(_)
                 | Ask::Settings(..),
             ) => {}
+            Some(Ask::Update { ready, .. }) => self.update_go(w, ready),
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
                     Some(path) => c.reveal(path),
@@ -1826,6 +1831,123 @@ impl App {
                 },
             ),
             Verdict::Refuse(why) => set_status(&tr!("没有打开链接：{why}", why = why)),
+        }
+    }
+
+    /// 菜单「检查更新…」：按现在走到的那一步，查、问要不要下载、问要不要换上。
+    fn update_step(self: &Rc<App>, w: WindowId) {
+        let state = self.auto_update.borrow().clone();
+        match state {
+            AutoUpdate::Idle => {
+                if berth_client::update_manifest::public_key().is_none() {
+                    set_status(&tr!(
+                        "这个版本没有配置自动更新：新版本在 {page}",
+                        page = berth_client::update::PAGE
+                    ));
+                    return;
+                }
+                set_status(tr!("正在检查更新…"));
+                std::thread::spawn(move || {
+                    let got = berth_client::update_manifest::fetch_signed();
+                    post_ui(Box::new(move || {
+                        with_app(|a| match got {
+                            Ok(Some(m)) if m.asset_here().is_some() => {
+                                *a.auto_update.borrow_mut() = AutoUpdate::Available(m);
+                                a.update_step(w);
+                            }
+                            Ok(Some(m)) => set_status(&tr!(
+                                "有新版本 {v}，但没有这个平台的自动更新包：{page}",
+                                v = m.version,
+                                page = berth_client::update::PAGE
+                            )),
+                            Ok(None) => set_status(tr!("已经是最新的了")),
+                            Err(e) => set_status(&tr!("检查更新失败：{e}", e = e)),
+                        })
+                    }));
+                });
+            }
+            AutoUpdate::Available(m) => self.ask(
+                w,
+                Ask::Update {
+                    version: m.version.clone(),
+                    notes: m.notes.clone(),
+                    ready: false,
+                },
+            ),
+            AutoUpdate::Downloading(v) => set_status(&tr!("正在下载 {v}…", v = v)),
+            AutoUpdate::Ready(m, _) => self.ask(
+                w,
+                Ask::Update {
+                    version: m.version.clone(),
+                    notes: m.notes.clone(),
+                    ready: true,
+                },
+            ),
+        }
+    }
+
+    /// 用户同意了：下载（`ready` 为假），或者换上并退出。
+    fn update_go(self: &Rc<App>, w: WindowId, ready: bool) {
+        let state = self.auto_update.borrow().clone();
+        let updates = self.paths.data_dir.join("updates");
+        match (state, ready) {
+            (AutoUpdate::Available(m), false) => {
+                let Some(asset) = m.asset_here().cloned() else {
+                    return;
+                };
+                *self.auto_update.borrow_mut() = AutoUpdate::Downloading(m.version.clone());
+                set_status(&tr!("正在下载 {v}…", v = m.version));
+                std::thread::spawn(move || {
+                    let got = berth_client::update_manifest::download(&asset, &updates);
+                    post_ui(Box::new(move || {
+                        with_app(|a| match got {
+                            Ok(path) => {
+                                *a.auto_update.borrow_mut() = AutoUpdate::Ready(m, path);
+                                a.update_step(w);
+                            }
+                            Err(e) => {
+                                *a.auto_update.borrow_mut() = AutoUpdate::Available(m);
+                                set_status(&tr!("下载更新失败：{e}", e = e));
+                            }
+                        })
+                    }));
+                });
+            }
+            (AutoUpdate::Ready(m, path), true) => {
+                let Some(asset) = m.asset_here() else { return };
+                use berth_client::update_install::{Installed, install};
+                match install(&path, asset, &self.paths.data_dir, &m.version) {
+                    Ok(Installed::QuitNow) => berth_shell::nsh::quit_app(),
+                    Ok(Installed::Manual(cmd)) => {
+                        set_status(&tr!("用包管理器装上：{cmd}", cmd = cmd))
+                    }
+                    Err(e) => set_status(&tr!("换不上新版本：{e}", e = e)),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 启动时：刚换上的新版本连着起不来就换回旧的；活过 30 秒报平安。
+    fn update_on_start(&self) {
+        use berth_client::update_install::{OnStart, healthy, on_start, roll_back};
+        let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs());
+        let dir = self.paths.data_dir.clone();
+        match on_start(&dir, berth_client::update::CURRENT, now) {
+            OnStart::Nothing => {}
+            OnStart::Watching => {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    healthy(&dir);
+                });
+            }
+            OnStart::RollBack(p) => match roll_back(&p, &dir) {
+                Ok(()) => berth_shell::nsh::quit_app(),
+                Err(e) => log::error!("update: rolling back to {}: {e}", p.from),
+            },
+            OnStart::NotInstalled(v) => {
+                set_status(&tr!("更新到 {v} 没有装上，还是现在的版本", v = v));
+            }
         }
     }
 
@@ -4769,6 +4891,18 @@ fn insert(
     table.insert(chord, id)
 }
 
+/// 自动更新的进度（C1）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum AutoUpdate {
+    #[default]
+    Idle,
+    /// 有签过名的新版本、这台机器有它的包。
+    Available(berth_client::update_manifest::Manifest),
+    Downloading(String),
+    /// 下好、校验过了。
+    Ready(berth_client::update_manifest::Manifest, std::path::PathBuf),
+}
+
 /// 系统菜单栏（工作区与标签页规格 5.9）。菜单项就是快捷键的动作，显示的键从快捷键表取（`[keys]` 改了跟着变）。
 /// 键只在 macOS 的菜单上显示：别的平台菜单的加速键会和快捷键表各触发一次。
 fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::MenuSpec> {
@@ -4788,6 +4922,7 @@ fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::
         E::Role(Role::About),
         E::Separator,
         item(tr!("设置…"), SETTINGS),
+        item(tr!("检查更新…"), CHECK_UPDATE),
     ];
     if mac {
         app.extend([
@@ -4896,6 +5031,8 @@ fn run_shortcut(a: &Rc<App>, id: ShortcutId, w: WindowId) {
         a.ask(w, Ask::Remote { names });
     } else if id == SETTINGS {
         a.open_prefs();
+    } else if id == CHECK_UPDATE {
+        a.update_step(w);
     } else if id == RENAME {
         let model = a.model.borrow();
         let picked = model.selected(w).and_then(|id| {
@@ -5212,6 +5349,7 @@ pub fn setup(shell: &NshShellHost) {
         away: Cell::new(false),
         palettes: Cell::new(0),
         update: RefCell::new(None),
+        auto_update: RefCell::new(AutoUpdate::Idle),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
         smoke_created: Cell::new(false),
@@ -5313,6 +5451,9 @@ pub fn setup(shell: &NshShellHost) {
     dock_icon(&app.settings.borrow().app_icon());
     app.connect();
     app.blur_backdrop();
+    if app.remote.is_none() {
+        app.update_on_start();
+    }
     std::thread::spawn(|| {
         loop {
             // 先重读配置：关掉之后窗口可能一直没再得到焦点，不能照旧的去联网。

@@ -34,6 +34,12 @@ pub enum Ask {
     Appearance(Box<crate::appearance_page::Page>),
     /// 首次启动的欢迎：现在配置里的语言。
     Welcome { language: String },
+    /// 自动更新（C1）：下载这个版本（`ready` = 已经下好，问要不要重启并换上）。
+    Update {
+        version: String,
+        notes: String,
+        ready: bool,
+    },
     /// 设置的快捷键页：`[keys]` 现在写的、上一次保存的结果。
     Keys(Vec<(String, String)>, Option<String>),
     /// 设置的远端页：配置里的远端。
@@ -95,7 +101,7 @@ pub fn restore_choice(ask: &Ask, s: &Submit) -> Option<(Vec<String>, Vec<String>
 pub fn uses_sheet(ask: &Ask) -> bool {
     matches!(
         ask,
-        Ask::Paste { .. } | Ask::Clipboard { .. } | Ask::Link { .. }
+        Ask::Paste { .. } | Ask::Clipboard { .. } | Ask::Link { .. } | Ask::Update { .. }
     )
 }
 
@@ -275,6 +281,34 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Remotes(_)
         | Ask::Settings(..) => {
             unreachable!("built above")
+        }
+        Ask::Update {
+            version,
+            notes,
+            ready,
+        } => {
+            let mut items = Vec::new();
+            if !notes.is_empty() {
+                items.push(Item::Text(notes.chars().take(600).collect()));
+            }
+            items.push(Item::Muted(
+                tr!("换版本时 pane 不会丢：daemon 由新版本接手。新版本起不来会自动换回现在的。")
+                    .into(),
+            ));
+            match ready {
+                true => (
+                    tr!("重启并更新到 {version}？", version = version),
+                    items,
+                    tr!("重启并更新"),
+                    false,
+                ),
+                false => (
+                    tr!("下载 Berth {version}？", version = version),
+                    items,
+                    tr!("下载"),
+                    false,
+                ),
+            }
         }
         Ask::Link { uri, why, reveal } => {
             let items = vec![

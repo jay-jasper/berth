@@ -991,6 +991,14 @@ type ConfirmRequest = (u32, u64, String, String, String, String);
 static CONFIRMS: Mutex<Vec<ConfirmRequest>> = Mutex::new(Vec::new());
 
 /// engine 线程：弹出排着的确认框。
+/// 任意线程：退出应用（换版本时：换的事交给了等它退出的脚本）。daemon 与 pane 照常运行。
+pub fn quit_app() {
+    QUIT.store(true, std::sync::atomic::Ordering::Relaxed);
+    wake_engine();
+}
+
+static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn start_confirms() {
     let asks: Vec<_> = CONFIRMS.lock().expect("confirm lock").drain(..).collect();
     for (handle, token, title, message, yes, no) in asks {
@@ -1536,6 +1544,9 @@ pub fn BerthRoot() -> impl IntoElement {
             }
             start_picks();
             start_confirms();
+            if QUIT.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                nsh_core::element::desktop::quit();
+            }
             let fg = FILES_GEN.lock().expect("files lock").clone();
             if files.get() != fg {
                 files.set(fg);
