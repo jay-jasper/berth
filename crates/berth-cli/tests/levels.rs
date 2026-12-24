@@ -112,3 +112,87 @@ fn a_hands_off_workspace_lets_the_agent_write_without_asking() {
     });
     assert_eq!(std::fs::read_to_string(dir.join("out.txt")).unwrap(), "hi");
 }
+
+/// 窗口菜单改的是 worktree 的工作区（wt:<id>）：worktree 里开的 Chat 要归到它下面，档位才管得到它。
+#[test]
+fn a_chat_in_a_worktree_follows_the_worktree_level() {
+    if !std::process::Command::new("python3")
+        .arg("-c")
+        .arg("pass")
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return;
+    }
+    let d = start_daemon_with("levels-wt", &[("BERTH_APPROVE_WITHOUT_TTY", "1")]);
+    let p = d.paths.clone();
+    let base = std::env::temp_dir().join(format!("blevelswt{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("repo")).unwrap();
+    let base = base.canonicalize().unwrap();
+    let repo = base.join("repo");
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "init"]);
+    let path = ok(berth(
+        &p,
+        &[
+            "worktree",
+            "new",
+            "--branch",
+            "wt1",
+            "--repo",
+            repo.to_str().unwrap(),
+        ],
+    ))
+    .trim()
+    .to_string();
+    let wts: Value = serde_json::from_str(&ok(berth(
+        &p,
+        &["worktree", "ls", "--json", "--repo", repo.to_str().unwrap()],
+    )))
+    .unwrap();
+    let id = wts["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["branch"] == "wt1")
+        .and_then(|w| w["id"].as_str())
+        .unwrap()
+        .to_string();
+    std::fs::write(base.join("agent.py"), AGENT).unwrap();
+    let chat = ok(berth(
+        &p,
+        &[
+            "chat",
+            "new",
+            "--cwd",
+            &path,
+            "--",
+            "python3",
+            base.join("agent.py").to_str().unwrap(),
+        ],
+    ))
+    .trim()
+    .to_string();
+    ok(berth(
+        &p,
+        &["workspace", "level", &format!("wt:{id}"), "free"],
+    ));
+    ok(berth(&p, &["chat", "send", &chat, "--text", "go"]));
+    wait_for("written without asking", 20, || {
+        ok(berth(&p, &["chat", "read", &chat])).contains("write:ok")
+    });
+}

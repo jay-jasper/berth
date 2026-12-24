@@ -867,6 +867,8 @@ impl Daemon {
         rec.alive = true;
         rec.chat = true;
         rec.now_in = cwd.display().to_string();
+        // 在 worktree 里开的 Chat 归到那个 worktree（工作区 wt:<id>：它的放手程度管得到这个 Chat）。
+        rec.worktree = self.worktree_of_dir(&cwd.display().to_string());
         let rt = crate::daemon::chat_rt(generation, pid);
         self.panes.insert(id.clone(), rt);
         let change = self.state.upsert(rec);
@@ -1344,6 +1346,10 @@ impl Daemon {
             "terminal/create" => level < 2,
             _ => false,
         };
+        // 不用拦的请求：把上一次「允许一次」作废（档位中途改过，不让它留到下一个要拦的请求）。
+        if !gated {
+            chat.let_through = false;
+        }
         if gated && !chat.trusted && !std::mem::take(&mut chat.let_through) {
             return self.acp_gate(pane, id, method, params);
         }

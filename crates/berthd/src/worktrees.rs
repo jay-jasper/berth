@@ -1200,12 +1200,9 @@ impl Daemon {
         let cmds = self.new_commands(&w);
         let repo_id = self.repo_id(&w.repo);
         let mut pending = self.approvals().pending(&repo_id, &cmds);
-        // 放手的工作区：仓库命令不再等批准（记进批准记录，之后改了照样再问）。
+        // 放手的工作区：仓库命令这一次不等批准就跑；不写进批准记录（别的 worktree、档位改回之后照样问）。
         if !pending.is_empty() && self.state.workspaces.level_of_worktree(id) >= 2 {
-            match self.approvals().approve(&repo_id, &pending) {
-                Ok(()) => pending.clear(),
-                Err(e) => log::error!("approve: {e}"),
-            }
+            pending.clear();
         }
         let waiting = !pending.is_empty();
         let rt = self.wt.rt.entry(id.to_string()).or_default();
@@ -1784,6 +1781,14 @@ impl Daemon {
     /// 删除结束（成功或被拒）：解除「正在删除」，回复请求方。
     fn wt_remove_done(&mut self, conn: u64, req_id: u64, id: &str, r: Result<WorktreeReply, Fail>) {
         self.wt.removing.remove(id);
+        // 删掉了：它的放手程度不留给之后同一路径新建的 worktree（id 按仓库与路径算，会一样）。
+        if r.is_ok() && self.state.workspaces.level_of_worktree(id) != 0 {
+            let ws = format!("wt:{id}");
+            if self.state.workspaces.set_level(&ws, 0).is_ok() {
+                let change = self.state.workspaces_changed(vec![ws]);
+                self.commit(change);
+            }
+        }
         self.wt_reply(conn, req_id, r);
     }
 
