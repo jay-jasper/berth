@@ -131,21 +131,23 @@ fn tab_open_file_with_line() {
 fn agents_cannot_touch_other_workspaces() {
     let d = start_daemon("tabscope");
     let p = &d.paths;
-    let (pane_a, _) = pane_in(p, &dir("c1"), &sleep_cmd(30));
     let (_, ws_b) = pane_in(p, &dir("c2"), &sleep_cmd(30));
     let tab_b = tabs(p, &ws_b)[0]["id"].as_str().unwrap().to_string();
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_berth"))
-        .args(["tab", "close", &tab_b])
-        .envs(envs(p))
-        .env("BERTH_PANE_ID", &pane_a)
-        .output()
-        .unwrap();
-    assert!(!o.status.success());
-    assert!(
-        String::from_utf8_lossy(&o.stderr).contains("工作区"),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
+    // 真的在 pane 里运行（daemon 按进程认 pane），把出错信息写进文件看。
+    let out = dir("c1").join("err.txt");
+    let berth_bin = env!("CARGO_BIN_EXE_berth");
+    let script = format!(
+        "'{berth_bin}' tab close {tab_b} 2> '{}'; sleep 30",
+        out.display()
     );
+    let _ = pane_in(p, &dir("c1"), &script);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !std::fs::read_to_string(&out).is_ok_and(|t| !t.is_empty()) {
+        assert!(Instant::now() < deadline, "no error written");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let err = std::fs::read_to_string(&out).unwrap();
+    assert!(err.contains("工作区") || err.contains("workspace"), "{err}");
     assert_eq!(tabs(p, &ws_b).len(), 1);
 }
 
@@ -209,4 +211,24 @@ fn only_windows_change_splits() {
         ),
         "{r:?}"
     );
+}
+
+/// 范围不靠环境变量：pane 里 unset BERTH_PANE_ID 也出不了自己的工作区（daemon 按进程认 pane）。
+#[test]
+fn unsetting_the_pane_id_does_not_escape_the_scope() {
+    let d = start_daemon("tabscope2");
+    let p = &d.paths;
+    let (_, ws_b) = pane_in(p, &dir("e2"), &sleep_cmd(30));
+    let tab_b = tabs(p, &ws_b)[0]["id"].as_str().unwrap().to_string();
+    let berth_bin = env!("CARGO_BIN_EXE_berth");
+    let script = format!("env -u BERTH_PANE_ID '{berth_bin}' tab close {tab_b}; sleep 30");
+    let _ = pane_in(p, &dir("e1"), &script);
+    std::thread::sleep(Duration::from_secs(2));
+    let all = json(berth(p, &["workspace", "ls", "--json"]));
+    let still = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w["id"] == ws_b.as_str() && w["tabs"] == 1);
+    assert!(still, "the other workspace's tab is still there: {all}");
 }

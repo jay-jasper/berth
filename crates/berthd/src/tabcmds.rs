@@ -8,14 +8,16 @@ use crate::daemon::{Daemon, rejected};
 
 impl Daemon {
     /// 在 pane 里运行的命令只许动它所在工作区的标签。
-    fn tab_scope(&self, from_pane: &str, ws: &str) -> Result<(), String> {
-        if from_pane.is_empty() {
+    /// 从 pane 里来的标签命令只许动它所在工作区的标签。pane 按对端进程认（客户端填的 `from_pane` 不信：
+    /// 那是从环境变量 `BERTH_PANE_ID` 来的，pane 里的程序 unset 一下就没了）。
+    fn tab_scope(&self, conn: u64, ws: &str) -> Result<(), String> {
+        let Some(pane) = self.caller_pane(conn) else {
             return Ok(());
-        }
+        };
         let own = self
             .state
             .workspaces
-            .workspace_of_pane(from_pane)
+            .workspace_of_pane(&pane)
             .map(|w| w.id.clone());
         match own {
             Some(own) if own == ws => Ok(()),
@@ -50,7 +52,7 @@ impl Daemon {
             }
             Command::TabNew(t) => {
                 let tab = t.tab.clone().unwrap_or_default();
-                match (&tab.kind, self.tab_scope(&t.from_pane, &t.workspace)) {
+                match (&tab.kind, self.tab_scope(conn, &t.workspace)) {
                     (_, Err(why)) => Err((Reason::Invalid, why)),
                     (Some(Kind::Terminal(_)), _) => {
                         Err((Reason::Invalid, tr!("终端标签用 NewPane 开").into()))
@@ -72,7 +74,7 @@ impl Daemon {
             }
             Command::TabClose(t) => match self.ws_of_tab(&t.tab) {
                 None => Err((Reason::NotFound, format!("no tab {:?}", t.tab))),
-                Some(ws) => match self.tab_scope(&t.from_pane, &ws) {
+                Some(ws) => match self.tab_scope(conn, &ws) {
                     Err(why) => Err((Reason::Invalid, why)),
                     Ok(()) => match self.state.workspaces.close_tab(&t.tab) {
                         Ok((ws, panes)) => {
@@ -86,7 +88,7 @@ impl Daemon {
                     },
                 },
             },
-            Command::TabSelect(t) => match self.tab_scope(&t.from_pane, &t.workspace) {
+            Command::TabSelect(t) => match self.tab_scope(conn, &t.workspace) {
                 Err(why) => Err((Reason::Invalid, why)),
                 Ok(()) => self
                     .state
@@ -97,7 +99,7 @@ impl Daemon {
             },
             Command::TabMove(t) => match self.ws_of_tab(&t.tab) {
                 None => Err((Reason::NotFound, format!("no tab {:?}", t.tab))),
-                Some(ws) => match self.tab_scope(&t.from_pane, &ws) {
+                Some(ws) => match self.tab_scope(conn, &ws) {
                     Err(why) => Err((Reason::Invalid, why)),
                     Ok(()) => self
                         .state
@@ -109,7 +111,7 @@ impl Daemon {
             },
             Command::TabRename(t) => match self.ws_of_tab(&t.tab) {
                 None => Err((Reason::NotFound, format!("no tab {:?}", t.tab))),
-                Some(ws) => match self.tab_scope(&t.from_pane, &ws) {
+                Some(ws) => match self.tab_scope(conn, &ws) {
                     Err(why) => Err((Reason::Invalid, why)),
                     Ok(()) => self
                         .state

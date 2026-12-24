@@ -368,6 +368,23 @@ fn run_shell(cmds: &[String], cwd: &Path, timeout: Duration) -> (bool, String) {
     }
 }
 
+/// 能不能批准仓库命令：先看是不是从 pane 里来的（自称窗口也不算：「窗口」是连接自己报的，pane 里的 agent 也能这么报）；
+/// 再是窗口、用户自己的终端；没有终端的脚本要 daemon 设了 `BERTH_APPROVE_WITHOUT_TTY` 才行。
+fn approve_decision(app: bool, caller: &Caller, without_tty: bool) -> Result<(), String> {
+    match caller {
+        Caller::Pane(_) => Err(tr!(
+            "在 Berth 的 pane 里不能批准仓库命令（agent 也在 pane 里）：在 Berth 窗口里批准，或到别的终端里运行"
+        )
+        .into()),
+        _ if app => Ok(()),
+        Caller::Detached if !without_tty => Err(tr!(
+            "批准仓库命令要在你自己的终端里运行，或在 Berth 窗口里点（脚本 / CI：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）"
+        )
+        .into()),
+        _ => Ok(()),
+    }
+}
+
 /// 请求方是谁（规格 5.6、5.7 的限制用）。这是防误伤的护栏，不是对抗同用户恶意进程的安全边界。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Caller {
@@ -1406,20 +1423,9 @@ impl Daemon {
 
     /// 这个请求方能不能批准仓库命令：窗口；或用户自己在终端里敲的命令行。
     pub(crate) fn may_approve(&self, conn: u64) -> Result<(), Fail> {
-        if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
-            return Ok(());
-        }
-        match self.caller(conn) {
-            Caller::Pane(_) => Err(conflict(tr!(
-                "在 Berth 的 pane 里不能批准仓库命令（agent 也在 pane 里）：在 Berth 窗口里批准，或到别的终端里运行"
-            ))),
-            Caller::Detached if std::env::var_os(APPROVE_WITHOUT_TTY).is_none() => {
-                Err(conflict(tr!(
-                    "批准仓库命令要在你自己的终端里运行，或在 Berth 窗口里点（脚本 / CI：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）"
-                )))
-            }
-            _ => Ok(()),
-        }
+        let app = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
+        let env = std::env::var_os(APPROVE_WITHOUT_TTY).is_some();
+        approve_decision(app, &self.caller(conn), env).map_err(conflict)
     }
 
     fn wt_approve(&mut self, conn: u64, req_id: u64, a: WorktreeApprove) {
@@ -2025,5 +2031,23 @@ mod tests {
         assert!(!ok);
         std::thread::sleep(Duration::from_millis(2500));
         assert!(!marker.exists(), "the background child was killed too");
+    }
+}
+
+#[cfg(test)]
+mod approve_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_inside_a_pane_cannot_approve() {
+        // 自称窗口、其实在 pane 里（agent 冒充窗口）：不许批。
+        assert!(approve_decision(true, &Caller::Pane("p1".into()), false).is_err());
+        assert!(
+            approve_decision(true, &Caller::Detached, false).is_ok(),
+            "the real window"
+        );
+        assert!(approve_decision(false, &Caller::Terminal, false).is_ok());
+        assert!(approve_decision(false, &Caller::Detached, false).is_err());
+        assert!(approve_decision(false, &Caller::Detached, true).is_ok());
     }
 }
