@@ -6209,6 +6209,7 @@ fn block_decor(
             continues: b.continues,
             current: b.current,
             exit: b.exit,
+            duration_ms: b.duration_ms,
         })
         .collect()
 }

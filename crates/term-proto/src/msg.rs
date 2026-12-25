@@ -2268,6 +2268,9 @@ pub struct CommandMark {
     pub exit: Option<i32>,
     #[prost(bool, tag = "3")]
     pub running: bool,
+    /// 跑了多久（毫秒）；缺省 = 还没结束或不知道。
+    #[prost(uint64, optional, tag = "4")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

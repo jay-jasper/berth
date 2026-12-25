@@ -882,6 +882,8 @@ fn command_mark() -> CommandMark {
         id: 12,
         exit: Some(-1),
         running: true,
+        // 后加的字段：旧样本不带（字节不变）。
+        duration_ms: None,
     }
 }
 

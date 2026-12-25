@@ -126,6 +126,7 @@ fn command_mark(c: term_core::commands::CommandMark) -> CommandMark {
         id: c.id,
         exit: c.exit,
         running: c.running,
+        duration_ms: c.duration_ms,
     }
 }
 
@@ -336,6 +337,7 @@ pub fn command_info(pane: &str, term: &Terminal, fetch: &CommandFetch) -> Comman
             id: c.id,
             exit: c.exit,
             running: c.running,
+            duration_ms: None,
         });
         out.row = c.row;
         out.text = c.text;

@@ -122,6 +122,8 @@ pub struct BlockSpan {
     pub current: bool,
     /// 退出码（结束了的）。
     pub exit: Option<i32>,
+    /// 跑了多久（毫秒，结束了的）。
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1578,10 +1580,11 @@ impl AppModel {
             Some(e) if !matches!(e, 0 | 130 | 141) => BlockState::Failed,
             _ => BlockState::Done,
         };
-        let mut starts: Vec<(u16, BlockState, bool, Option<i32>)> = (0..grid.rows)
+        type Start = (u16, BlockState, bool, term_proto::msg::CommandMark);
+        let mut starts: Vec<Start> = (0..grid.rows)
             .filter_map(|y| {
                 m.command(top + u64::from(y))
-                    .map(|c| (y, state(c), false, c.exit))
+                    .map(|c| (y, state(c), false, c))
             })
             .collect();
         if starts.first().is_none_or(|s| s.0 > 0) {
@@ -1590,7 +1593,7 @@ impl AppModel {
                 .take_while(|r| *r >= range.first)
                 .find_map(|r| m.command(r));
             if let Some(c) = above {
-                starts.insert(0, (0, state(c), true, c.exit));
+                starts.insert(0, (0, state(c), true, c));
             }
         }
         let ends: Vec<u16> = starts
@@ -1602,13 +1605,14 @@ impl AppModel {
         starts
             .into_iter()
             .zip(ends)
-            .map(|((top, state, continues, exit), end)| BlockSpan {
+            .map(|((top, state, continues, c), end)| BlockSpan {
                 top,
                 end,
                 state,
                 continues,
                 current: !continues && current == Some(top),
-                exit,
+                exit: c.exit,
+                duration_ms: c.duration_ms,
             })
             .collect()
     }

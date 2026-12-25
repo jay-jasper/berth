@@ -50,6 +50,18 @@ pub struct BlockDecor {
     pub current: bool,
     /// 失败时的退出码：画在提示符那一行的最右边（那里空着才画）。
     pub exit: Option<i32>,
+    /// 跑了多久（毫秒）：一秒以上、或失败了，和退出码一起写在最右边。
+    pub duration_ms: Option<u64>,
+}
+
+/// 用时的写法：`850ms`、`3.2s`、`2m 5s`、`1h 3m`。
+pub fn duration_label(ms: u64) -> String {
+    match ms {
+        0..=999 => format!("{ms}ms"),
+        1000..=59_999 => format!("{:.1}s", ms as f64 / 1000.0),
+        60_000..=3_599_999 => format!("{}m {}s", ms / 60_000, ms % 60_000 / 1000),
+        _ => format!("{}h {}m", ms / 3_600_000, ms % 3_600_000 / 60_000),
+    }
 }
 
 /// `a` 往 `b` 靠 `k`（0–1）。
@@ -460,9 +472,21 @@ pub fn build_instances_decor(
         if let Some(color) = bar {
             out.push(solid(0.0, top, 2.0 * thick, end - top, color));
         }
-        // 失败的退出码：提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
-        if let (Some(code), true, false) = (b.exit, b.failed, b.continues) {
-            let label = format!("✕ {code}");
+        // 块头：失败的退出码、用时（一秒以上的），写在提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
+        let code = b.exit.filter(|_| b.failed).map(|c| format!("✕ {c}"));
+        let took = b
+            .duration_ms
+            .filter(|ms| *ms >= 1000 || b.failed)
+            .map(duration_label);
+        let label = match (code, took) {
+            (Some(c), Some(t)) => Some(format!("{c} · {t}")),
+            (c, t) => c.or(t),
+        };
+        if let (Some(label), false) = (label, b.continues) {
+            let color = match b.failed {
+                true => theme.ansi[9],
+                false => toward(theme.fg, theme.bg, 0.45),
+            };
             let len = label.chars().count() as u16;
             let from = grid.cols.saturating_sub(len + 1);
             let blank = (from..grid.cols).all(|x| {
@@ -484,7 +508,7 @@ pub fn build_instances_decor(
                             g.height as f32,
                         ],
                         uv: g.uv,
-                        color: theme.ansi[9],
+                        color,
                         kind: if g.color { KIND_COLOR } else { KIND_GRAY },
                     });
                 }

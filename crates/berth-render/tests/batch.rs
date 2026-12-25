@@ -494,3 +494,34 @@ fn a_failed_block_shows_its_exit_code_at_the_right() {
     // 右边有字（比如右边的提示符）：不画退出码，只有那两个字自己。
     assert_eq!(glyphs_at_right(&no_cursor(grid(b"$ x       ok", 12, 2))), 2);
 }
+
+/// 用时的写法；成功的一秒以上才写。
+#[test]
+fn durations_read_naturally() {
+    use berth_render::batch::{BlockDecor, duration_label};
+    assert_eq!(duration_label(850), "850ms");
+    assert_eq!(duration_label(3200), "3.2s");
+    assert_eq!(duration_label(125_000), "2m 5s");
+    assert_eq!(duration_label(3_780_000), "1h 3m");
+    let glyphs = |ms| {
+        let b = BlockDecor {
+            top: 0,
+            end: 2,
+            duration_ms: Some(ms),
+            ..Default::default()
+        };
+        build_decor(
+            &no_cursor(grid(b"$ x", 20, 2)),
+            Decor {
+                blocks: vec![b],
+                ..Default::default()
+            },
+        )
+        .iter()
+        .filter(|i| i.kind != KIND_SOLID)
+        .count()
+    };
+    // "$ x" 两个字形；快的不写用时，慢的写（"3.2s" 四个）。
+    assert_eq!(glyphs(400), 2);
+    assert_eq!(glyphs(3200), 6);
+}

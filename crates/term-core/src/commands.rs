@@ -21,6 +21,8 @@ pub struct CommandMark {
     pub exit: Option<i32>,
     /// 正在跑（按了回车、还没结束）。
     pub running: bool,
+    /// 跑了多久（毫秒；结束了才有）。
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,6 +34,9 @@ pub struct Command {
     /// 输出从哪里到哪里；还在跑时没有终点，没有报过「开始执行」的两个都没有。
     pub start: Option<Point>,
     pub end: Option<Point>,
+    /// 开始执行的时候；结束时算出用了多久。
+    pub started_at: Option<std::time::Instant>,
+    pub duration_ms: Option<u64>,
 }
 
 /// 找哪条命令。行是绝对行号。
@@ -116,6 +121,7 @@ impl Commands {
         } else {
             c.running = true;
             c.start = Some(at);
+            c.started_at = Some(std::time::Instant::now());
             self.text += text.len();
             c.text = text;
         }
@@ -135,6 +141,9 @@ impl Commands {
         };
         c.exit = exit;
         c.running = false;
+        c.duration_ms = c
+            .started_at
+            .map(|t| u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX));
         // 起点在终点后面：中间清过屏、乱报的。
         c.end = c.start.filter(|s| *s <= at).map(|_| at);
         if c.end.is_none() {
@@ -163,6 +172,7 @@ impl Commands {
             id,
             exit: c.exit,
             running: c.running,
+            duration_ms: c.duration_ms,
         })
     }
 
@@ -237,4 +247,20 @@ pub(crate) fn command_line(params: &str) -> String {
         .chars()
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
         .collect()
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::*;
+
+    /// 结束时记下跑了多久；还在跑的没有。
+    #[test]
+    fn a_finished_command_has_a_duration() {
+        let mut c = Commands::default();
+        let id = c.prompt(0);
+        c.start((1, 0), "sleep 0".into());
+        assert_eq!(c.mark(id).unwrap().duration_ms, None);
+        c.finish((2, 0), Some(0));
+        assert!(c.mark(id).unwrap().duration_ms.is_some());
+    }
 }

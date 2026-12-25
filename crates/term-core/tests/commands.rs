@@ -61,12 +61,15 @@ fn marks_follow_their_rows_into_history_and_back() {
     let before = t.finished_commands();
     feed(&mut t, &prompt(Some(1)));
     // 提示符已经进了历史才结束：问得到是哪条。
+    let got = t.finished_since(before);
+    // 用时跟着真的时间走：照它比。
     let done = CommandMark {
         id,
         exit: Some(1),
         running: false,
+        duration_ms: got.first().and_then(|c| c.duration_ms),
     };
-    assert_eq!(t.finished_since(before), [done]);
+    assert_eq!(got, [done]);
     assert_eq!(t.history_row(0).unwrap().command, Some(done));
     // 窗口变高取回来：还在那一行，绝对行号不变。
     t.resize(20, 12);
