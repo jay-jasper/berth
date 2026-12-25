@@ -2286,14 +2286,23 @@ fn blocks_span_from_prompt_to_prompt_and_right_click_selects_one() {
     while let Some(c) = r.answer_command() {
         fx.extend(c);
     }
-    let typed = r.sent.iter().find_map(|f| match f {
-        Frame::PaneInput(p) => match &p.event {
-            Some(term_proto::msg::pane_input::Event::Text(t)) => Some(t.clone()),
+    use term_proto::msg::pane_input::Event as In;
+    let sent: Vec<In> = r
+        .sent
+        .iter()
+        .filter_map(|f| match f {
+            Frame::PaneInput(p) => p.event.clone(),
             _ => None,
-        },
-        _ => None,
-    });
-    assert_eq!(typed.as_deref(), Some("bad\r"));
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            In::Text("\u{5}\u{15}".into()),
+            In::Paste("bad".into()),
+            In::Text("\r".into())
+        ]
+    );
 }
 
 // ---- 现代输入框（终端像 Mac 的 spec B4） ----

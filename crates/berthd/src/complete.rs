@@ -180,8 +180,22 @@ pub fn complete(text: &str, caret: usize, cwd: &Path) -> (usize, Vec<String>) {
     (from, files(prefix, cwd))
 }
 
-/// `$PATH` 里能执行的、常用的 shell 内建命令。
+/// `$PATH` 里能执行的、常用的 shell 内建命令（30 秒内用上次扫的：每按一次 Tab 都扫 `$PATH` 太慢）。
 fn commands() -> Vec<String> {
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Vec<String>)>> =
+        std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = cache.as_ref()
+        && at.elapsed() < std::time::Duration::from_secs(30)
+    {
+        return list.clone();
+    }
+    let list = scan_commands();
+    *cache = Some((std::time::Instant::now(), list.clone()));
+    list
+}
+
+fn scan_commands() -> Vec<String> {
     let mut out: Vec<String> = [
         "cd", "export", "source", "alias", "unset", "exit", "history",
     ]
@@ -264,7 +278,8 @@ fn home() -> PathBuf {
 
 /// 本地分支与远端分支（远端的去掉 `origin/HEAD`）。
 fn git_branches(cwd: &Path) -> Vec<String> {
-    let out = std::process::Command::new("git")
+    // 最多等 2 秒（网络盘、超大仓库）：补全不能卡住。
+    let child = std::process::Command::new("git")
         .args([
             "for-each-ref",
             "--format=%(refname:short)",
@@ -273,9 +288,22 @@ fn git_branches(cwd: &Path) -> Vec<String> {
         ])
         .current_dir(cwd)
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .output();
-    match out {
+        .spawn();
+    let Ok(mut child) = child else {
+        return Vec::new();
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while matches!(child.try_wait(), Ok(None)) {
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Vec::new();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    match child.wait_with_output() {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .lines()
             .filter(|l| !l.ends_with("/HEAD"))

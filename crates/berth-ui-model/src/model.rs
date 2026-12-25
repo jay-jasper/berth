@@ -1814,8 +1814,10 @@ impl AppModel {
             }
             let label = command_label(&c.text);
             if key == CommandKey::Rerun {
-                // 照原样打一遍再回车（shell 在等输入时才有用；在跑东西时就交给那个程序，和用户自己打一样）。
-                self.send_input(w, pane_input::Event::Text(format!("{}\r", c.text)), fx);
+                // 和输入框一样：清掉 shell 行上的字（Ctrl+E、Ctrl+U），整段粘贴（多行也是一条命令），再回车。
+                self.send_input(w, pane_input::Event::Text("\u{5}\u{15}".into()), fx);
+                self.send_input(w, pane_input::Event::Paste(c.text), fx);
+                self.send_input(w, pane_input::Event::Text("\r".into()), fx);
                 return;
             }
             fx.push(Effect::SetClipboard {
