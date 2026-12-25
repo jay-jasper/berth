@@ -3133,6 +3133,29 @@ impl App {
             SidebarAction::OpenPort(port) => open_port(w, "localhost", port),
             SidebarAction::New => self.new_tab(w),
             SidebarAction::NewWithCommand => self.ask_new_pane(w),
+            SidebarAction::TabDrop { tab, onto, after } => {
+                let ws = self
+                    .model
+                    .borrow()
+                    .workspaces()
+                    .iter()
+                    .find(|ws| {
+                        ws.tabs.iter().any(|t| t.id == tab) && ws.tabs.iter().any(|t| t.id == onto)
+                    })
+                    .cloned();
+                if let Some(index) = ws.and_then(|ws| crate::tabs::dropped(&ws, &tab, &onto, after))
+                {
+                    self.apply(Event::Daemon(
+                        term_proto::msg::command_envelope::Command::TabMove(
+                            term_proto::msg::TabMove {
+                                tab,
+                                index,
+                                from_pane: String::new(),
+                            },
+                        ),
+                    ));
+                }
+            }
             SidebarAction::CanvasMenu(id) => {
                 let target = self.menu_target.take().unwrap_or_else(|| self.active(w));
                 self.block_menu_chosen(target, id);

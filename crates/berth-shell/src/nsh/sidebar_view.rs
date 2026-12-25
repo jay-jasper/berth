@@ -1007,6 +1007,9 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
 }
 
 /// 标签栏（工作区与标签页规格 5.5）：每个标签一个，当前的高亮；右边新开。中键关掉，悬停出关闭按钮。
+/// 正在拖的标签（拖放带着的值）。
+struct DraggedTab(String);
+
 /// `full`：铺满一排（各个标签平分宽度、字居中、悬停才出关闭）；不是就是挤在标题行里的一串。
 fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> AnyElement {
     use super::TabIcon;
@@ -1017,6 +1020,7 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> 
     for t in tabs {
         let current = t.id == active;
         let (select, close, menu_tab) = (t.id.clone(), t.id.clone(), t.id.clone());
+        let (drag_tab, drop_onto) = (t.id.clone(), t.id.clone());
         let is_file = t.icon == TabIcon::File;
         let lead = match &t.icon {
             TabIcon::Terminal { agent, ring } => agent_badge(agent, *ring),
@@ -1037,7 +1041,21 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> 
             .on_press(move |_: &()| {
                 sidebar_action(handle, SidebarAction::TabSelect(select.clone()))
             })
-            // 右键：挪位置、改名、关闭、关闭其他、复制路径（文件标签）。拖动排序 nsh 还没有，用左移 / 右移。
+            // 拖动换顺序：拖着一个标签，落在另一个的左半边放到它前面、右半边放到后面。
+            .drag_value(nsh_core::drag::DragValue::new(DraggedTab(drag_tab)))
+            .on_drop(move |e: &nsh_core::drag::DragEvent| {
+                if let Some(DraggedTab(tab)) = e.value.downcast_ref::<DraggedTab>() {
+                    sidebar_action(
+                        handle,
+                        SidebarAction::TabDrop {
+                            tab: tab.clone(),
+                            onto: drop_onto.clone(),
+                            after: e.position.x.0 > e.size.width.0 / 2.0,
+                        },
+                    );
+                }
+            })
+            // 右键：挪位置（拖动也行）、改名、关闭、关闭其他、复制路径（文件标签）。
             .on_context_menu(move |_: &nsh_core::element::ContextMenuEvent| {
                 use super::TabWhat as W;
                 let item = |label: &str, what: W| {

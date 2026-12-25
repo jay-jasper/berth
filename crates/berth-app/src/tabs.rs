@@ -105,6 +105,23 @@ pub fn moved(ws: &Workspace, tab: &str, by: isize) -> Option<u32> {
     (0..ws.tabs.len() as isize).contains(&i).then_some(i as u32)
 }
 
+/// 把 `tab` 拖到 `onto` 上松手：`after` = 落在它的右半边（放到它后面），否则放到前面。
+/// 给 `TabMove` 的位置（daemon 先拿掉它再插到这里）；没动、找不到：None。
+pub fn dropped(ws: &Workspace, tab: &str, onto: &str, after: bool) -> Option<u32> {
+    if tab == onto {
+        return None;
+    }
+    let from = ws.tabs.iter().position(|t| t.id == tab)?;
+    let rest: Vec<&str> = ws
+        .tabs
+        .iter()
+        .filter(|t| t.id != tab)
+        .map(|t| t.id.as_str())
+        .collect();
+    let at = rest.iter().position(|t| *t == onto)? + usize::from(after);
+    (at != from).then_some(at as u32)
+}
+
 /// 除了 `tab` 以外的标签（「关闭其他」）。
 pub fn others(ws: &Workspace, tab: &str) -> Vec<String> {
     ws.tabs
@@ -125,6 +142,26 @@ pub fn after_close(ws: &Workspace, closed: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// 拖到别的标签上：左半边放到它前面，右半边放到后面；拖到自己身上、放回原处：不动。
+    #[test]
+    fn dropping_a_tab_moves_it_before_or_after() {
+        let ws = Workspace {
+            tabs: ["a", "b", "c", "d"]
+                .iter()
+                .map(|id| term_proto::msg::Tab {
+                    id: id.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(dropped(&ws, "a", "c", true), Some(2)); // b c a d
+        assert_eq!(dropped(&ws, "a", "c", false), Some(1)); // b a c d
+        assert_eq!(dropped(&ws, "d", "a", false), Some(0)); // d a b c
+        assert_eq!(dropped(&ws, "b", "a", true), None); // 原处
+        assert_eq!(dropped(&ws, "b", "b", true), None);
+    }
     use super::*;
     use term_proto::msg::{FileTab, LayoutNode};
 

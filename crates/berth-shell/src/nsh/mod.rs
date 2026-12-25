@@ -783,6 +783,12 @@ pub enum SidebarAction {
     NewWithCommand,
     /// 终端画布的右键菜单里选了第几项（`popup_canvas_menu` 给的编号）。
     CanvasMenu(u32),
+    /// 把标签 `tab` 拖到标签 `onto` 上松手：`after` = 落在右半边（放到它后面）。
+    TabDrop {
+        tab: String,
+        onto: String,
+        after: bool,
+    },
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
     NewCommand(String),
     /// 新建弹层被取消（Escape、「取消」）：调用方把键盘焦点还给终端画布。
