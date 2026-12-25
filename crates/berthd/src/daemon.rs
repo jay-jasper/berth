@@ -511,6 +511,8 @@ pub(crate) struct Daemon {
     /// 握手时告诉每个客户端的事（S6e：没开 linger）。
     pub(crate) warnings: Vec<String>,
     /// 局域网网页远程控制（ADE F6）：(监听地址, 证书指纹, 设备)；没开是 None。
+    /// 这台机器上执行过的命令（现代输入框的建议与 ⌃R 搜索）。
+    pub(crate) history: crate::shell_history::History,
     pub(crate) webctl: Option<(
         String,
         String,
@@ -3190,13 +3192,15 @@ impl Daemon {
             rt.prompted = p;
         }
         if ended {
-            let text = self
+            let last = self
                 .panes
                 .get(id)
                 .and_then(|rt| rt.term.as_ref())
-                .and_then(|t| t.term.find_command(term_core::commands::Which::Last))
-                .map(|f| f.text)
-                .unwrap_or_default();
+                .and_then(|t| t.term.find_command(term_core::commands::Which::Last));
+            let exit = last.as_ref().and_then(|f| f.exit);
+            let text = last.map(|f| f.text).unwrap_or_default();
+            let cwd = self.pane_dir(id, None).to_string_lossy().into_owned();
+            self.history.record(&text, &cwd, exit);
             if crate::prs::touches_pr(&text) {
                 let wt = self
                     .state
@@ -3685,6 +3689,41 @@ impl Daemon {
                 return;
             }
             Some(request::Req::RemoteControl(r)) => self.on_remote_control(conn, req.req_id, r),
+            Some(request::Req::History(h)) => {
+                let limit = (h.limit as usize).clamp(1, 2000);
+                response::Resp::History(term_proto::msg::HistoryReply {
+                    entries: self.history.search(&h.query, limit),
+                })
+            }
+            Some(request::Req::Complete(c)) => {
+                let dir = match self.find(&c.pane) {
+                    Ok(id) => self.pane_dir(&id, None),
+                    Err(_) => std::env::var_os("HOME")
+                        .map(PathBuf::from)
+                        .unwrap_or_default(),
+                };
+                // 读目录、跑 git 不占 daemon 线程。
+                let tx = self.tx.clone();
+                let req_id = req.req_id;
+                std::thread::spawn(move || {
+                    let (from, items) = crate::complete::complete(&c.text, c.caret as usize, &dir);
+                    let resp = response::Resp::Complete(term_proto::msg::CompleteReply {
+                        from: u32::try_from(from).unwrap_or(0),
+                        items,
+                    });
+                    let f: Cont = Box::new(move |d: &mut Daemon| {
+                        d.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id,
+                                resp: Some(resp),
+                            }),
+                        );
+                    });
+                    let _ = tx.send(ToDaemon::Continue(f));
+                });
+                return;
+            }
             Some(request::Req::Issues(i)) => {
                 // gh 在 daemon 这台机器上跑（不占 daemon 线程）。
                 let tx = self.tx.clone();

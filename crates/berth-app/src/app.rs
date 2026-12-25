@@ -366,6 +366,10 @@ pub struct App {
     asks: RefCell<HashMap<WindowId, Ask>>,
     /// 各系统窗口的 Compose 框（S5d）：跟着当前栏的 pane 走。
     composes: RefCell<HashMap<WindowId, berth_ui_model::compose::Compose>>,
+    /// 现代输入框：每个 pane 一个（草稿、历史、候选）。
+    shells: RefCell<HashMap<String, berth_ui_model::shell_input::ShellInput>>,
+    /// 各窗口上一次看到的「shell 在等输入」：变了才重画表单。
+    shell_ready: RefCell<HashMap<WindowId, bool>>,
     /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
     form_shown: RefCell<HashMap<WindowId, (WindowId, String)>>,
     /// 问过要不要恢复的 pane（S6c）：这次运行不再问。
@@ -1108,6 +1112,20 @@ impl App {
         if lost {
             self.lost();
         }
+        // shell 进 / 出提示符：现代输入框出来、收起。
+        let changed = {
+            let splits = self.splits.borrow();
+            let model = self.model.borrow();
+            let mut seen = self.shell_ready.borrow_mut();
+            splits.windows().into_iter().fold(false, |acc, win| {
+                let active = splits.active(win).unwrap_or(win);
+                let ready = model.prompt_ready(active);
+                acc | (seen.insert(win, ready) != Some(ready))
+            })
+        };
+        if changed {
+            self.update_sidebar();
+        }
     }
 
     /// 各画布显示的是 Chat pane 的：盖上卡片视图（第一次先问卡片）；不是的：拿掉。不再显示的 Chat 忘掉。
@@ -1511,6 +1529,20 @@ impl App {
                         active,
                         crate::ask::compose_form(&pane, &name, c.view()?, self.remote.is_none()),
                     ))
+                })
+                // 现代输入框：别的弹层都没有、shell 在等输入时（终端像 Mac 的 spec B4）。
+                .or_else(|| {
+                    if !self.settings.borrow().input_editor() || !model.prompt_ready(active) {
+                        return None;
+                    }
+                    let pane = model.selected(active)?.to_string();
+                    let mut shells = self.shells.borrow_mut();
+                    let fresh = !shells.contains_key(&pane);
+                    let s = shells.entry(pane.clone()).or_default();
+                    if fresh {
+                        self.load_shell_history(pane.clone());
+                    }
+                    Some((active, crate::ask::shell_form(&pane, s.view())))
                 });
             let (owner, form) = form.map_or((active, None), |(v, f)| (v, Some(f)));
             let id = form.as_ref().map_or(String::new(), |f| f.id.clone());
@@ -1902,7 +1934,8 @@ impl App {
                 | Ask::Keys(..)
                 | Ask::Remotes(..)
                 | Ask::RemoteCtl(..)
-                | Ask::Settings(..),
+                | Ask::Settings(..)
+                | Ask::History { .. },
             ) => {}
             // 设置窗口里配对完：回到远程控制页（不然窗口空了）。
             Some(Ask::Pairing { .. }) if berth_shell::nsh::is_prefs_window(handle(w)) => {
@@ -3402,6 +3435,11 @@ impl App {
             }
             SidebarAction::ImportTheme { name, bytes } => self.import_theme(w, &name, &bytes),
             SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::History { .. })) =>
+            {
+                self.history_submit(w, &submit);
+            }
+            SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Welcome { .. })) =>
             {
                 self.welcome_submit(w, &submit);
@@ -3478,6 +3516,29 @@ impl App {
                 }
             }
             SidebarAction::Form(submit) if self.find_shown(w) => self.find_input(w, &submit),
+            SidebarAction::Form(submit) if self.shell_shown(win).is_some() => {
+                let pane = self.shell_shown(win).unwrap_or_default();
+                if let Some(i) = submit
+                    .action
+                    .strip_prefix(crate::ask::SH_PICK)
+                    .and_then(|i| i.parse::<usize>().ok())
+                {
+                    // 点了一个候选：挑中它再填上。
+                    let n = self
+                        .shells
+                        .borrow()
+                        .get(&pane)
+                        .map_or(0, |s| s.view().current);
+                    for _ in 0..(i + 8 - n % 8) % 8 {
+                        self.shell(w, &pane, berth_ui_model::shell_input::Input::Down);
+                    }
+                    self.shell(w, &pane, berth_ui_model::shell_input::Input::Tab);
+                } else if submit.action == crate::ask::SH_SEARCH {
+                    self.open_history_search(w, pane, String::new());
+                } else if let Some(input) = crate::ask::shell_input(&submit) {
+                    self.shell(w, &pane, input);
+                }
+            }
             SidebarAction::Form(submit) if self.compose_shown(win) => {
                 if let Some(input) = crate::ask::compose_input(&submit) {
                     self.compose(win, input);
@@ -3790,6 +3851,205 @@ impl App {
     }
 
     /// 系统窗口 `w` 现在的弹层是不是 Compose 框。
+    /// 窗口 `w` 现在显示的是现代输入框：它是哪个 pane 的。
+    fn shell_shown(&self, w: WindowId) -> Option<String> {
+        let shown = self.form_shown.borrow();
+        shown
+            .get(&w)
+            .and_then(|(_, id)| id.strip_prefix("shell-").map(str::to_string))
+    }
+
+    /// ⌃R：问 daemon 搜历史，把搜到的显示出来（打字时再搜）。
+    fn open_history_search(&self, w: WindowId, pane: String, query: String) {
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = crate::review::request_once(
+                &at,
+                term_proto::msg::request::Req::History(term_proto::msg::HistoryRequest {
+                    query: query.clone(),
+                    limit: 40,
+                }),
+            );
+            let entries = match got {
+                Ok(term_proto::msg::response::Resp::History(h)) => h.entries,
+                _ => Vec::new(),
+            };
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    // 打字更快时：只认最后一次的。
+                    let current = match a.asks.borrow().get(&w) {
+                        Some(Ask::History { query: q, .. }) => Some(q.clone()),
+                        _ => None,
+                    };
+                    if current.is_none_or(|q| q == query) || query.is_empty() {
+                        a.ask(
+                            w,
+                            Ask::History {
+                                pane,
+                                query,
+                                entries,
+                            },
+                        );
+                    }
+                })
+            }));
+        });
+    }
+
+    /// ⌃R 搜历史的表单：打字、挑一条。
+    fn history_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
+        let Some(Ask::History {
+            pane,
+            query,
+            entries,
+        }) = self.asks.borrow().get(&w).cloned()
+        else {
+            return;
+        };
+        let action = submit.action.as_str();
+        if action == berth_shell::form::CANCEL {
+            return self.answer(w, false);
+        }
+        if action == crate::ask::HIST_TYPE {
+            let q = submit.text("q");
+            if q != query {
+                self.asks.borrow_mut().insert(
+                    w,
+                    Ask::History {
+                        pane: pane.clone(),
+                        query: q.clone(),
+                        entries,
+                    },
+                );
+                self.open_history_search(w, pane, q);
+            }
+            return;
+        }
+        if let Some(i) = action
+            .strip_prefix(crate::ask::HIST_PICK)
+            .and_then(|i| i.parse::<usize>().ok())
+        {
+            let Some(e) = entries.get(i) else { return };
+            let text = e.text.clone();
+            self.answer(w, false);
+            self.shell(w, &pane, berth_ui_model::shell_input::Input::Fill(text));
+        }
+    }
+
+    /// 取这台机器上执行过的命令，交给这个 pane 的输入框（自动建议、↑）。
+    fn load_shell_history(&self, pane: String) {
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got = crate::review::request_once(
+                &at,
+                term_proto::msg::request::Req::History(term_proto::msg::HistoryRequest {
+                    query: String::new(),
+                    limit: 1000,
+                }),
+            );
+            if let Ok(term_proto::msg::response::Resp::History(h)) = got {
+                let texts = h.entries.into_iter().map(|e| e.text).collect();
+                post_ui(Box::new(move || {
+                    with_app(|a| {
+                        if let Some(s) = a.shells.borrow_mut().get_mut(&pane) {
+                            s.handle(berth_ui_model::shell_input::Input::History(texts));
+                        }
+                    })
+                }));
+            }
+        });
+    }
+
+    /// 把一个输入交给 pane 的现代输入框，落地它的输出（窗口 `w` 里）。
+    fn shell(self: &Rc<App>, w: WindowId, pane: &str, input: berth_ui_model::shell_input::Input) {
+        use berth_ui_model::shell_input::Output;
+        let outputs = match self.shells.borrow_mut().get_mut(pane) {
+            Some(s) => s.handle(input),
+            None => return,
+        };
+        let view = self.active(w);
+        for o in outputs {
+            match o {
+                Output::Run(text) => {
+                    // 先清掉 shell 行编辑里可能有的字（Ctrl+U），整段粘贴（多行也是一条），再回车。
+                    if !text.is_empty() {
+                        self.apply(Event::Text {
+                            window: view,
+                            text: "\u{15}".into(),
+                        });
+                        self.apply(Event::Paste {
+                            window: view,
+                            pane: pane.to_string(),
+                            text,
+                            confirmed: true,
+                        });
+                    }
+                    self.apply(Event::Text {
+                        window: view,
+                        text: "\r".into(),
+                    });
+                }
+                Output::Complete { text, caret } => {
+                    let at = self.daemon_at();
+                    let pane = pane.to_string();
+                    std::thread::spawn(move || {
+                        let asked = text[..caret.min(text.len())].to_string();
+                        let got = crate::review::request_once(
+                            &at,
+                            term_proto::msg::request::Req::Complete(
+                                term_proto::msg::CompleteRequest {
+                                    pane: pane.clone(),
+                                    text,
+                                    caret: u32::try_from(caret).unwrap_or(0),
+                                },
+                            ),
+                        );
+                        if let Ok(term_proto::msg::response::Resp::Complete(c)) = got {
+                            post_ui(Box::new(move || {
+                                with_app(|a| {
+                                    let input = berth_ui_model::shell_input::Input::Completions {
+                                        asked,
+                                        from: c.from as usize,
+                                        items: c.items,
+                                    };
+                                    a.shell(w, &pane, input);
+                                })
+                            }));
+                        }
+                    });
+                }
+                Output::AskAgent(q) => self.ask_agent_for_command(w, pane.to_string(), q),
+                Output::Redraw => self.update_sidebar(),
+            }
+        }
+    }
+
+    /// 输入框里 `#` 开头的一句话：在这台机器上非交互地问一次 agent，它写的命令填回输入框（不执行）。
+    /// 只发那句话和 pane 的目录，不带终端内容；60 秒没答就算了。
+    fn ask_agent_for_command(self: &Rc<App>, w: WindowId, pane: String, ask: String) {
+        let configured = self.settings.borrow().config().ai_agent;
+        let cwd = self
+            .model
+            .borrow()
+            .panes()
+            .iter()
+            .find(|p| p.id == pane)
+            .map(|p| p.cwd.clone())
+            .unwrap_or_default();
+        std::thread::spawn(move || {
+            let result = write_command_with_agent(&configured, &ask, &cwd);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    a.shell(
+                        w,
+                        &pane,
+                        berth_ui_model::shell_input::Input::Written(result),
+                    )
+                })
+            }));
+        });
+    }
+
     fn compose_shown(&self, w: WindowId) -> bool {
         let shown = self.form_shown.borrow();
         shown
@@ -5826,6 +6086,91 @@ enum AutoUpdate {
     Ready(berth_client::update_manifest::Manifest, std::path::PathBuf),
 }
 
+/// 让 agent 写一条命令：配置里的（那句话接在最后），没配就找装着的 claude（`-p`）、codex（`exec`）、gemini（`-p`）。
+/// 回来的去掉代码块的围栏，取第一行非空的。
+fn write_command_with_agent(configured: &[String], ask: &str, cwd: &str) -> Result<String, String> {
+    if ask.trim().is_empty() {
+        return Err(tr!("# 后面写一句你想做什么").into());
+    }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".into());
+    let os = std::env::consts::OS;
+    let prompt = format!(
+        "Write one shell command for {shell} on {os} that does this: {ask}\nCurrent directory: {cwd}\nReply with only the command, on one line, no explanation, no code fences."
+    );
+    let on_path = |name: &str| {
+        std::env::var_os("PATH")
+            .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+    };
+    let mut argv: Vec<String> = match configured {
+        [] => {
+            if on_path("claude") {
+                vec!["claude".into(), "-p".into()]
+            } else if on_path("codex") {
+                vec!["codex".into(), "exec".into()]
+            } else if on_path("gemini") {
+                vec!["gemini".into(), "-p".into()]
+            } else {
+                return Err(tr!("没找到 claude、codex、gemini：在设置的 Agent 页写一个").into());
+            }
+        }
+        c => c.to_vec(),
+    };
+    argv.push(prompt);
+    let mut cmd = std::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if std::path::Path::new(cwd).is_dir() {
+        cmd.current_dir(cwd);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| tr!("起不了 {cmd}：{e}", cmd = argv[0], e = e))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() > deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(tr!("agent 60 秒没回答").into());
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("```"))
+        .map(|l| l.trim_matches('`').to_string());
+    match line {
+        Some(l) if out.status.success() => Ok(l),
+        _ => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let why = err.lines().last().unwrap_or("").trim();
+            Err(tr!("agent 没写出命令：{why}", why = why))
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod agent_command_tests {
+    /// 配置的 agent：那句话接在最后；回来的去掉代码块围栏、取第一行；失败的说出来。
+    #[test]
+    fn the_agent_writes_one_line() {
+        let fake = |script: &str| vec!["sh".to_string(), "-c".into(), script.into()];
+        let got =
+            super::write_command_with_agent(&fake("printf '```\\nls -la\\n```\\n'"), "list", "/");
+        assert_eq!(got.as_deref(), Ok("ls -la"));
+        assert!(super::write_command_with_agent(&fake("echo boom >&2; exit 3"), "x", "/").is_err());
+        assert!(super::write_command_with_agent(&fake("echo hi"), "  ", "/").is_err());
+    }
+}
+
 /// 模型的命令块 → 画法。
 fn block_decor(
     blocks: &[berth_ui_model::model::BlockSpan],
@@ -6307,6 +6652,8 @@ pub fn setup(shell: &NshShellHost) {
         smoke_tick: Cell::new(false),
         asks: RefCell::new(HashMap::new()),
         composes: RefCell::new(HashMap::new()),
+        shells: RefCell::new(HashMap::new()),
+        shell_ready: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),
         restore_asked: RefCell::new(Default::default()),

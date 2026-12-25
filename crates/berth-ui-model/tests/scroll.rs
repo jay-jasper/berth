@@ -2295,3 +2295,25 @@ fn blocks_span_from_prompt_to_prompt_and_right_click_selects_one() {
     });
     assert_eq!(typed.as_deref(), Some("bad\r"));
 }
+
+// ---- 现代输入框（终端像 Mac 的 spec B4） ----
+
+/// 提示符出来、shell 开着括号粘贴：在等输入；命令在跑、跑完还没出新提示符、没开括号粘贴：不是。
+#[test]
+fn prompt_ready_follows_marks_and_bracketed_paste() {
+    let mut r = Rig::new(40, 8, 1 << 20);
+    r.write("\x1b]133;A\x07$ ");
+    assert!(!r.model.prompt_ready(W), "no bracketed paste yet");
+    r.write("\x1b[?2004h");
+    assert!(r.model.prompt_ready(W));
+    // 多行的提示符：标记在上一行，光标在下一行。
+    r.write("\r\n> ");
+    assert!(r.model.prompt_ready(W));
+    // 回车执行：shell 关掉括号粘贴、发 C。
+    r.write("\x1b[?2004l\x1b]133;C\x07\r\nworking\r\n");
+    assert!(!r.model.prompt_ready(W));
+    r.write("\x1b]133;D;0\x07");
+    assert!(!r.model.prompt_ready(W));
+    r.write("\x1b]133;A\x07$ \x1b[?2004h");
+    assert!(r.model.prompt_ready(W));
+}

@@ -34,6 +34,10 @@ pub struct Config {
     pub image_files: bool,
     /// 命令块的样子（块之间的线、失败的红条、选中的底色）；关掉就是普通终端的画法。
     pub blocks: bool,
+    /// 现代输入框：shell 在等输入时 pane 底下出现 Berth 的输入框。
+    pub input_editor: bool,
+    /// 输入框里 `#` 开头时写命令的 agent（命令与参数，一句话接在最后）；空 = 找装着的 claude / codex / gemini。
+    pub ai_agent: Vec<String>,
     /// 双击选词时，除了字母数字还算词的一部分的字符。
     pub word_chars: String,
     pub program_write: ProgramWrite,
@@ -298,6 +302,8 @@ impl Default for Config {
             scrollback_mib: 16,
             image_files: false,
             blocks: true,
+            input_editor: true,
+            ai_agent: Vec::new(),
             word_chars: DEFAULT_WORD_CHARS.into(),
             program_write: ProgramWrite::default(),
             copy_on_select: false,
@@ -759,6 +765,10 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
         }
         "terminal.image_files" => c.image_files = v.as_bool().ok_or(switch_err())?,
         "terminal.blocks" => c.blocks = v.as_bool().ok_or(switch_err())?,
+        "terminal.input_editor" => c.input_editor = v.as_bool().ok_or(switch_err())?,
+        "terminal.ai_agent" => {
+            c.ai_agent = strings(v).ok_or(tr!("要写成一串字符串，第一个是程序"))?;
+        }
         "terminal.word_chars" => {
             c.word_chars = v.as_str().ok_or(tr!("要一串字符"))?.to_string();
         }
@@ -1042,6 +1052,8 @@ mod tests {
                 scrollback_mib: 0,
                 image_files: true,
                 blocks: true,
+                input_editor: true,
+                ai_agent: Vec::new(),
                 word_chars: "-_".into(),
                 program_write: ProgramWrite::Ask,
                 copy_on_select: true,

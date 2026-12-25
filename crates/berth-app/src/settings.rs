@@ -193,6 +193,11 @@ impl Settings {
         self.config.clone().unwrap_or_else(Config::cautious)
     }
 
+    /// 用不用现代输入框。
+    pub fn input_editor(&self) -> bool {
+        self.config.as_ref().is_none_or(|c| c.input_editor)
+    }
+
     /// 画不画命令块（每一帧都问：不复制整份配置）。
     pub fn blocks(&self) -> bool {
         self.config.as_ref().is_none_or(|c| c.blocks)

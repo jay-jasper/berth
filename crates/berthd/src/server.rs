@@ -178,6 +178,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         prs: Default::default(),
         warnings: crate::procs::linger_warning_cached(),
         webctl: None,
+        history: crate::shell_history::History::load(&paths.data_dir),
         paths,
         store,
         holder_src,

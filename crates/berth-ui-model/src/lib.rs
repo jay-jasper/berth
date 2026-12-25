@@ -12,5 +12,6 @@ pub mod mirror;
 pub mod model;
 pub mod review;
 pub mod selection;
+pub mod shell_input;
 pub mod wtree;
 pub mod wtui;

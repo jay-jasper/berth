@@ -1002,6 +1002,51 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.Complete",
+            Frame::Request(Request {
+                req_id: 33,
+                req: Some(request::Req::Complete(CompleteRequest {
+                    pane: s("p1"),
+                    text: s("git che"),
+                    caret: 7,
+                })),
+            }),
+        ),
+        (
+            "Response.Complete",
+            Frame::Response(Response {
+                req_id: 33,
+                resp: Some(response::Resp::Complete(CompleteReply {
+                    from: 4,
+                    items: vec![s("checkout ")],
+                })),
+            }),
+        ),
+        (
+            "Request.History",
+            Frame::Request(Request {
+                req_id: 34,
+                req: Some(request::Req::History(HistoryRequest {
+                    query: s("git"),
+                    limit: 50,
+                })),
+            }),
+        ),
+        (
+            "Response.History",
+            Frame::Response(Response {
+                req_id: 34,
+                resp: Some(response::Resp::History(HistoryReply {
+                    entries: vec![HistoryEntry {
+                        text: s("git status"),
+                        cwd: s("/w"),
+                        time_unix: 1,
+                        exit: 0,
+                    }],
+                })),
+            }),
+        ),
+        (
             "Request.RemoteControl",
             Frame::Request(Request {
                 req_id: 32,

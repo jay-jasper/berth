@@ -917,7 +917,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29"
     )]
     pub req: Option<request::Req>,
 }
@@ -978,6 +978,12 @@ pub mod request {
         /// 局域网网页远程控制：状态、配对码、吊销（ADE F6）。
         #[prost(message, tag = "27")]
         RemoteControl(super::RemoteControlRequest),
+        /// 现代输入框的补全（终端像 Mac 的 spec B5）。
+        #[prost(message, tag = "28")]
+        Complete(super::CompleteRequest),
+        /// 这台机器上执行过的命令（自动建议、⌃R 搜索）。
+        #[prost(message, tag = "29")]
+        History(super::HistoryRequest),
     }
 }
 
@@ -987,7 +993,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1033,7 +1039,59 @@ pub mod response {
         Issues(super::IssuesReply),
         #[prost(message, tag = "28")]
         RemoteControl(super::RemoteControlReply),
+        #[prost(message, tag = "29")]
+        Complete(super::CompleteReply),
+        #[prost(message, tag = "30")]
+        History(super::HistoryReply),
     }
+}
+
+/// 补全：pane（在它的当前目录里补文件）、框里的字、光标（字节位置）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CompleteRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub text: String,
+    #[prost(uint32, tag = "3")]
+    pub caret: u32,
+}
+
+/// 候选替换从 `from`（字节位置）到光标的那一段。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CompleteReply {
+    #[prost(uint32, tag = "1")]
+    pub from: u32,
+    #[prost(string, repeated, tag = "2")]
+    pub items: Vec<String>,
+}
+
+/// 历史：`query` 空 = 最近的；不空 = 模糊搜索。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct HistoryRequest {
+    #[prost(string, tag = "1")]
+    pub query: String,
+    #[prost(uint32, tag = "2")]
+    pub limit: u32,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct HistoryReply {
+    #[prost(message, repeated, tag = "1")]
+    pub entries: Vec<HistoryEntry>,
+}
+
+/// 执行过的一条命令：字、在哪个目录、什么时候（Unix 秒）、退出码（不知道是 -1）。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct HistoryEntry {
+    #[prost(string, tag = "1")]
+    pub text: String,
+    #[prost(string, tag = "2")]
+    pub cwd: String,
+    #[prost(uint64, tag = "3")]
+    pub time_unix: u64,
+    #[prost(sint32, tag = "4")]
+    pub exit: i32,
 }
 
 /// 远程控制：`pair` 要一个新的配对码，`revoke` 吊销一台设备；都不给 = 只看状态。配对、吊销不收 pane 里发的。

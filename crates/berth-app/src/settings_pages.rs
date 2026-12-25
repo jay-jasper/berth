@@ -237,6 +237,16 @@ pub fn sections(page: &str, c: &Config) -> Vec<Section> {
                         bool_str(c.shell_integration),
                     ),
                     field(
+                        "input_editor",
+                        ("terminal", "input_editor"),
+                        t!("现代输入框"),
+                        t!(
+                            "shell 在等输入时，pane 底下出现输入框：点哪里光标到哪里、能选中、多行（Shift+回车）、↑ 翻历史、Tab 补全、灰字建议按 → 接受、# 开头让 agent 写命令"
+                        ),
+                        Kind::Toggle,
+                        bool_str(c.input_editor),
+                    ),
+                    field(
                         "blocks",
                         ("terminal", "blocks"),
                         t!("命令块"),
@@ -276,6 +286,16 @@ pub fn sections(page: &str, c: &Config) -> Vec<Section> {
                         t!("命令与参数，空格隔开"),
                         Kind::Words,
                         c.issue_agent.join(" "),
+                    ),
+                    field(
+                        "ai_agent",
+                        ("terminal", "ai_agent"),
+                        t!("输入框里写命令的 agent"),
+                        t!(
+                            "输入框里 # 开头写一句话时用它（命令与参数，那句话接在最后）；空着 = 找装着的 claude / codex / gemini"
+                        ),
+                        Kind::Words,
+                        c.ai_agent.join(" "),
                     ),
                     field(
                         "try_agents",

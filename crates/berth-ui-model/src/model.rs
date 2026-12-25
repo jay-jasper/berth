@@ -1613,6 +1613,27 @@ impl AppModel {
             .collect()
     }
 
+    /// shell 在等输入（现代输入框出来的时候，终端像 Mac 的 spec B4）：光标所在行或上面几行（多行的提示符）
+    /// 最近的命令标记是一个还没开始跑的提示符，且 shell 开着括号粘贴（zsh、bash、fish 在提示符时开、跑命令时关），
+    /// 程序没要鼠标（全屏程序），没在往上翻看。
+    pub fn prompt_ready(&self, w: WindowId) -> bool {
+        let Some(m) = self.mirror(w) else {
+            return false;
+        };
+        let (Some(grid), Some(range)) = (m.grid(), m.history()) else {
+            return false;
+        };
+        if self.scrolled(w) || m.mouse() > 0 || !m.bracketed_paste() {
+            return false;
+        }
+        let Some((_, cy)) = grid.cursor else {
+            return false;
+        };
+        let at = range.end + u64::from(cy);
+        let mark = (at.saturating_sub(6)..=at).rev().find_map(|r| m.command(r));
+        mark.is_some_and(|c| !c.running && c.exit.is_none())
+    }
+
     /// 右键点在画面第 `y` 行：选中那一行所在的命令块（之后的复制、交给 agent 都对它）。没有命令标记：false。
     pub fn select_block(&mut self, w: WindowId, y: i32, fx: &mut Vec<Effect>) -> bool {
         let Some(m) = self.mirror(w) else {

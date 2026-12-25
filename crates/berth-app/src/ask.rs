@@ -75,6 +75,12 @@ pub enum Ask {
         Option<String>,
         String,
     ),
+    /// ⌃R 搜历史（终端像 Mac 的 spec B6）：哪个 pane 的输入框、搜的字、搜到的。
+    History {
+        pane: String,
+        query: String,
+        entries: Vec<term_proto::msg::HistoryEntry>,
+    },
     /// 设置窗口的数据页（`settings_pages`）：打开时的配置；上一次保存的问题与那次填的；哪一页、搜的字。
     Settings(
         Box<berth_client::config::Config>,
@@ -210,6 +216,9 @@ pub fn form(ask: &Ask) -> Form {
         };
         f.items.splice(0..0, tabs);
         return f;
+    }
+    if let Ask::History { query, entries, .. } = ask {
+        return history_form(query, entries);
     }
     if let Ask::Rename { current, .. } | Ask::RenameTab { current, .. } = ask {
         let tab = matches!(ask, Ask::RenameTab { .. });
@@ -459,6 +468,7 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Keys(..)
         | Ask::Remotes(..)
         | Ask::RemoteCtl(..)
+        | Ask::History { .. }
         | Ask::Settings(..) => {
             unreachable!("built above")
         }
@@ -681,6 +691,145 @@ pub fn compose_form(pane: &str, name: &str, v: berth_ui_model::compose::View, lo
         keys,
         bottom: true,
     }
+}
+
+pub const SH_SEARCH: &str = "shell.search";
+pub const HIST_TYPE: &str = "history.type";
+/// `history.pick:<第几个>`。
+pub const HIST_PICK: &str = "history.pick:";
+
+/// ⌃R：搜这台机器上执行过的命令（所有 pane 的），挑一条填进输入框。
+pub fn history_form(query: &str, entries: &[term_proto::msg::HistoryEntry]) -> Form {
+    let mut items = vec![Item::Input {
+        key: "q".into(),
+        label: tr!("搜执行过的命令").into(),
+        initial: query.to_string(),
+    }];
+    if entries.is_empty() {
+        items.push(Item::Muted(tr!("没有找到").into()));
+    }
+    for (i, e) in entries.iter().enumerate() {
+        let failed = e.exit > 0 && e.exit != 130;
+        items.push(Item::Pick {
+            label: match failed {
+                true => format!("{}   ✕ {}", sidebar::clean(&e.text), e.exit),
+                false => sidebar::clean(&e.text),
+            },
+            action: format!("{HIST_PICK}{i}"),
+            current: i == 0,
+        });
+        if !e.cwd.is_empty() {
+            items.push(Item::Muted(sidebar::clean(&e.cwd)));
+        }
+    }
+    Form {
+        id: "history".into(),
+        title: tr!("执行过的命令").into(),
+        items,
+        status: None,
+        buttons: vec![Button::new(tr!("取消"), CANCEL)],
+        submit: format!("{HIST_PICK}0"),
+        submit_shift: String::new(),
+        change: HIST_TYPE.into(),
+        keys: Vec::new(),
+        bottom: false,
+    }
+}
+
+pub const SH_SEND: &str = "shell.send";
+pub const SH_UP: &str = "shell.up";
+pub const SH_DOWN: &str = "shell.down";
+pub const SH_TAB: &str = "shell.tab";
+pub const SH_GHOST: &str = "shell.ghost";
+pub const SH_TYPE: &str = "shell.type";
+/// `shell.pick:<第几个>`：点了一个候选。
+pub const SH_PICK: &str = "shell.pick:";
+
+/// 现代输入框（终端像 Mac 的 spec B4–B6）：贴着 pane 底下。回车执行、Shift+回车换行、↑↓ 历史 / 候选、
+/// Tab 补全、→ 接受灰色建议、Esc 清空。
+pub fn shell_form(pane: &str, v: berth_ui_model::shell_input::View) -> Form {
+    let mut items: Vec<Item> = Vec::new();
+    for (i, p) in v.picks.iter().enumerate() {
+        items.push(Item::Pick {
+            label: sidebar::clean(p),
+            action: format!("{SH_PICK}{i}"),
+            current: i == v.current,
+        });
+    }
+    items.push(Item::Area {
+        key: format!("shell-{}", v.rev),
+        initial: v.text,
+        caret: v.caret,
+        paths: false,
+    });
+    let key = |stroke: &str, action: &str| (stroke.to_string(), action.to_string());
+    let mut keys = vec![
+        key("enter", SH_SEND),
+        key("tab", SH_TAB),
+        key("escape", CANCEL),
+        key("ctrl+r", SH_SEARCH),
+    ];
+    if v.arrows {
+        keys.extend([key("up", SH_UP), key("down", SH_DOWN)]);
+    }
+    if !v.ghost.is_empty() {
+        keys.push(key("right", SH_GHOST));
+    }
+    let status = match (v.status.0.is_empty(), v.ghost.is_empty()) {
+        (false, _) => v.status,
+        (true, false) => (
+            tr!("→ 接受：{rest}", rest = sidebar::clean(&v.ghost)),
+            false,
+        ),
+        (true, true) => (
+            tr!("回车执行，Shift+回车换行；↑ 历史，⌃R 搜历史，Tab 补全，# 开头让 agent 写命令")
+                .into(),
+            false,
+        ),
+    };
+    Form {
+        id: format!("shell-{pane}"),
+        title: String::new(),
+        items,
+        status: Some(status),
+        buttons: Vec::new(),
+        submit: String::new(),
+        submit_shift: String::new(),
+        change: SH_TYPE.into(),
+        keys,
+        bottom: true,
+    }
+}
+
+/// 表单的一个动作对现代输入框意味着什么。
+pub fn shell_input(s: &Submit) -> Option<berth_ui_model::shell_input::Input> {
+    use berth_ui_model::shell_input::Input;
+    Some(match s.action.as_str() {
+        SH_SEND => Input::Send,
+        SH_UP => Input::Up,
+        SH_DOWN => Input::Down,
+        SH_TAB => Input::Tab,
+        SH_GHOST => Input::AcceptGhost,
+        CANCEL => Input::Escape,
+        SH_TYPE => {
+            let (rev, text) = s
+                .values
+                .iter()
+                .filter_map(|(k, v)| Some((k.strip_prefix("shell-")?, v)))
+                .next()?;
+            let caret = s
+                .values
+                .get(CARET)
+                .and_then(|c| c.parse().ok())
+                .unwrap_or(text.encode_utf16().count());
+            Input::Typed {
+                rev: rev.parse().ok()?,
+                text: text.clone(),
+                caret,
+            }
+        }
+        _ => return None,
+    })
 }
 
 /// 表单的一个动作对 Compose 框意味着什么。
