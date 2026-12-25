@@ -345,9 +345,11 @@ pub(super) fn sidebar_view(
                         MenuItem::new(tr!("比较一题多做…")).on_select(move || {
                             sidebar_action(handle, SidebarAction::TryCompare(try_cmp.clone()))
                         }),
-                        MenuItem::new(tr!("从 issue 开工…")).on_select(move || {
-                            sidebar_action(handle, SidebarAction::IssueStart(issue.clone()))
-                        }),
+                        MenuItem::new(tr!("从 issue 开工…"))
+                            .symbol("exclamationmark.circle")
+                            .on_select(move || {
+                                sidebar_action(handle, SidebarAction::IssueStart(issue.clone()))
+                            }),
                         MenuItem::new(tr!("不再显示这个仓库"))
                             .destructive(true)
                             .on_select(move || {
@@ -473,9 +475,11 @@ fn host_lines(
 ) -> List {
     let open = name.clone();
     let more = icon_button(Icon::More, tr!("更多"), move || {
-        show_menu(vec![MenuItem::new(tr!("重新连")).on_select(move || {
-            sidebar_action(handle, SidebarAction::ReconnectHosts)
-        })]);
+        show_menu(vec![
+            MenuItem::new(tr!("重新连"))
+                .symbol("arrow.clockwise")
+                .on_select(move || sidebar_action(handle, SidebarAction::ReconnectHosts)),
+        ]);
     });
     list = list.child(
         view()
@@ -611,37 +615,43 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> 
     let (pane_id, status_id, remove_id) = (id.clone(), id.clone(), id.clone());
     let main = w.main;
     let level = w.level;
-    let more =
-        icon_button(Icon::More, tr!("更多"), move || {
-            let (s, r) = (status_id.clone(), remove_id.clone());
-            let ws = format!("wt:{s}");
-            let mut items = vec![MenuItem::new(tr!("设状态与备注…")).on_select(move || {
-                sidebar_action(handle, SidebarAction::WorktreeStatus(s.clone()))
-            })];
-            // 放手程度：这个 worktree 的工作区里，Berth 自己拦下来问的那几处问不问。
-            items.push(MenuItem::separator());
-            for (n, label) in [
-                (0, tr!("谨慎：开终端、写文件、仓库命令都先问")),
-                (1, tr!("常规：Chat 写文件不再问")),
-                (2, tr!("放手：开终端也不问，仓库命令不等批准")),
-            ] {
-                let ws = ws.clone();
-                items.push(MenuItem::new(label).checked(level == n).on_select(move || {
+    let more = icon_button(Icon::More, tr!("更多"), move || {
+        let (s, r) = (status_id.clone(), remove_id.clone());
+        let ws = format!("wt:{s}");
+        let mut items = vec![
+            MenuItem::new(tr!("设状态与备注…"))
+                .symbol("tag")
+                .on_select(move || {
+                    sidebar_action(handle, SidebarAction::WorktreeStatus(s.clone()))
+                }),
+        ];
+        // 放手程度：这个 worktree 的工作区里，Berth 自己拦下来问的那几处问不问。
+        items.push(MenuItem::separator());
+        for (n, label) in [
+            (0, tr!("谨慎：开终端、写文件、仓库命令都先问")),
+            (1, tr!("常规：Chat 写文件不再问")),
+            (2, tr!("放手：开终端也不问，仓库命令不等批准")),
+        ] {
+            let ws = ws.clone();
+            items.push(
+                MenuItem::new(label).checked(level == n).on_select(move || {
                     sidebar_action(handle, SidebarAction::SetLevel(ws.clone(), n))
-                }));
-            }
-            if !main {
-                items.push(MenuItem::separator());
-                items.push(
-                    MenuItem::new(tr!("删除 worktree…"))
-                        .destructive(true)
-                        .on_select(move || {
-                            sidebar_action(handle, SidebarAction::WorktreeRemove(r.clone()))
-                        }),
-                );
-            }
-            show_menu(items);
-        });
+                }),
+            );
+        }
+        if !main {
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(tr!("删除 worktree…"))
+                    .symbol("trash")
+                    .destructive(true)
+                    .on_select(move || {
+                        sidebar_action(handle, SidebarAction::WorktreeRemove(r.clone()))
+                    }),
+            );
+        }
+        show_menu(items);
+    });
     let branch = if w.branch.is_empty() {
         w.title.clone()
     } else {
@@ -852,28 +862,33 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
     }
     let (rv, cl, rn, pk) = (id.clone(), id.clone(), id.clone(), id.clone());
     let browser = !row.browser.is_empty();
-    acts =
-        acts.child(icon_button(Icon::More, tr!("更多"), move || {
-            let (rv, cl, rn, pk) = (rv.clone(), cl.clone(), rn.clone(), pk.clone());
-            let mut items = vec![
-                MenuItem::new(tr!("看改动"))
-                    .on_select(move || sidebar_action(handle, SidebarAction::Review(rv.clone()))),
-                MenuItem::new(tr!("改名…"))
-                    .on_select(move || sidebar_action(handle, SidebarAction::Rename(rn.clone()))),
-            ];
-            if browser {
-                items.push(MenuItem::new(tr!("拾取网页元素")).on_select(move || {
-                    sidebar_action(handle, SidebarAction::PickElement(pk.clone()))
-                }));
-            }
-            items.push(MenuItem::separator());
+    acts = acts.child(icon_button(Icon::More, tr!("更多"), move || {
+        let (rv, cl, rn, pk) = (rv.clone(), cl.clone(), rn.clone(), pk.clone());
+        let mut items = vec![
+            MenuItem::new(tr!("看改动"))
+                .on_select(move || sidebar_action(handle, SidebarAction::Review(rv.clone()))),
+            MenuItem::new(tr!("改名…"))
+                .symbol("pencil")
+                .on_select(move || sidebar_action(handle, SidebarAction::Rename(rn.clone()))),
+        ];
+        if browser {
             items.push(
-                MenuItem::new(tr!("关闭"))
-                    .destructive(true)
-                    .on_select(move || sidebar_action(handle, SidebarAction::Close(cl.clone()))),
+                MenuItem::new(tr!("拾取网页元素"))
+                    .symbol("cursorarrow.click")
+                    .on_select(move || {
+                        sidebar_action(handle, SidebarAction::PickElement(pk.clone()))
+                    }),
             );
-            show_menu(items);
-        }));
+        }
+        items.push(MenuItem::separator());
+        items.push(
+            MenuItem::new(tr!("关闭"))
+                .symbol("xmark")
+                .destructive(true)
+                .on_select(move || sidebar_action(handle, SidebarAction::Close(cl.clone()))),
+        );
+        show_menu(items);
+    }));
     first = first.child(acts);
     let mut body = view()
         .flex_1()

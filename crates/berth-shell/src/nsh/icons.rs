@@ -34,9 +34,12 @@ pub enum Icon {
     Open,
     Eye,
     Bookmark,
+    Keyboard,
+    Server,
+    Palette,
 }
 
-pub const ALL: [Icon; 26] = [
+pub const ALL: [Icon; 29] = [
     Icon::Plus,
     Icon::More,
     Icon::Settings,
@@ -63,6 +66,9 @@ pub const ALL: [Icon; 26] = [
     Icon::Open,
     Icon::Eye,
     Icon::Bookmark,
+    Icon::Keyboard,
+    Icon::Server,
+    Icon::Palette,
 ];
 
 impl Icon {
@@ -95,6 +101,9 @@ impl Icon {
             Icon::Open => "external-link",
             Icon::Eye => "eye",
             Icon::Bookmark => "bookmark",
+            Icon::Keyboard => "keyboard",
+            Icon::Server => "server",
+            Icon::Palette => "palette",
         }
     }
 

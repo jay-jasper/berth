@@ -270,8 +270,10 @@ mod tests {
     }
 
     fn with(text: &str) -> Settings {
-        let dir =
-            std::env::temp_dir().join(format!("berth-look-{}-{}", std::process::id(), text.len()));
+        // 每个测试自己的目录（并行跑的测试按长度起名会撞上）。
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("berth-look-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config.toml");
         std::fs::write(&file, text).unwrap();

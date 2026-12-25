@@ -148,6 +148,15 @@ static PREFS_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// 设置窗口要提到前面的次数（变了就聚焦）。
 static PREFS_RAISE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// 任意线程：这是不是设置窗口（那里改了就存，没有「取消 / 保存」）。
+pub fn is_prefs_window(w: WindowHandle) -> bool {
+    PREFS_WINDOW
+        .lock()
+        .expect("prefs lock")
+        .as_ref()
+        .is_some_and(|(h, _)| *h == w.0)
+}
+
 /// 任意线程：设置窗口有焦点吗。
 pub fn prefs_focused() -> bool {
     PREFS_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)
@@ -188,6 +197,8 @@ fn prefs_window(
     window()
         .id(format!("p{handle}"))
         .title(title)
+        // 设置窗口：没有最小化、缩放，Esc 关，不进程序坞（macOS 偏好设置的窗口）。
+        .kind(nsh_core::desktop::WindowKind::Dialog)
         .on_open_change(move |e| {
             if !e.open {
                 window_closed(handle);
@@ -213,7 +224,7 @@ fn prefs_window(
                     .bg(|| AdaptiveColor::from(tok("bg.panel")))
                     .text_color(|| AdaptiveColor::from(tok("fg.primary")))
                     .into_element(),
-                dynamic(move || form_for(&forms.get(), handle)),
+                dynamic(move || prefs_form_for(&forms.get(), handle)),
             ]
         })
         .into_element()
@@ -1721,9 +1732,57 @@ fn popup_for(popups: &BTreeMap<u32, String>, handle: u32) -> AnyElement {
 
 fn form_for(forms: &Forms, handle: u32) -> AnyElement {
     match forms.get(&handle) {
-        Some((form, picks)) => form_popup(handle, form.clone(), picks.clone()),
+        Some((form, picks)) => form_popup(handle, form.clone(), picks.clone(), false),
         None => view().into_element(),
     }
+}
+
+/// 设置窗口里的表单：偏好设置的样子（原生风格 spec §3）。
+fn prefs_form_for(forms: &Forms, handle: u32) -> AnyElement {
+    match forms.get(&handle) {
+        Some((form, picks)) => form_popup(handle, form.clone(), picks.clone(), true),
+        None => view().into_element(),
+    }
+}
+
+/// 设置的分页（`page:<id>`）的图标。
+fn page_icon(action: &str) -> icons::Icon {
+    match action.trim_start_matches("page:") {
+        "appearance" => icons::Icon::Palette,
+        "keys" => icons::Icon::Keyboard,
+        "remotes" => icons::Icon::Server,
+        _ => icons::Icon::Settings,
+    }
+}
+
+/// 偏好设置顶上那一排页签：图标在上、字在下，选中的有底色（macOS 偏好设置的工具栏）。
+fn prefs_toolbar(handle: u32, pages: Vec<(String, String, bool)>) -> AnyElement {
+    let m = metrics();
+    let mut row = view().flex_row().justify_center().gap(px(4.0)).pb(px(8.0));
+    for (label, action, current) in pages {
+        let icon = page_icon(&action);
+        let mut b = view()
+            .flex_col()
+            .items_center()
+            .gap(px(2.0))
+            .px(px(10.0))
+            .py(px(4.0))
+            .min_w(px(64.0))
+            .rounded(px(m.button_radius))
+            .hover(|s| s.bg(tok("hover")))
+            .label(label.clone())
+            .child(icons::icon(
+                icon,
+                20.0,
+                if current { "accent" } else { "fg.secondary" },
+            ))
+            .child(text(label).text_size(px(fs_small())));
+        if current {
+            b = b.bg(tok("selected"));
+        }
+        row = row.child(b.on_press(move |_: &()| form_submit(handle, &action)));
+    }
+    row.into_element()
 }
 
 /// Shift 是不是按着。macOS 上正在编辑的框不报按键，直接问系统；别处用按键事件里记下的。
@@ -1738,7 +1797,7 @@ fn shift_held(tracked: bool) -> bool {
 }
 
 /// 表单弹层：和新建 pane 的弹层同一个位置。输入框的文字存在 `FORM_TEXTS` 里，表单重画时找回。
-fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyElement {
+fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: bool) -> AnyElement {
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
@@ -1759,13 +1818,24 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         .bg(tok("bg.overlay"))
         .text_color(tok("fg.primary"))
         .text_size(px(look.form.ui_font_size));
-    let panel = match form.bottom {
-        true => panel
+    let panel = match (prefs, form.bottom) {
+        // 设置窗口：铺满窗口，不是浮着的卡片。
+        (true, _) => view()
+            .flex_col()
+            .gap(px(10.0))
+            .px(px(20.0))
+            .pt(px(10.0))
+            .pb(px(14.0))
+            .w_full()
+            .h_full()
+            .text_color(tok("fg.primary"))
+            .text_size(px(look.form.ui_font_size)),
+        (false, true) => panel
             .absolute()
             .left(px(left))
             .right(px(12.0))
             .bottom(px(12.0)),
-        false => panel.w(px(480.0)).max_w(px(520.0)),
+        (false, false) => panel.w(px(480.0)).max_w(px(520.0)),
     };
     // 有多行输入框的才收文件；拖到弹层的哪里都行。
     let area_ref = nsh_core::element::element_ref();
@@ -1782,13 +1852,45 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         None => panel,
     };
     // 项目多的（外观页）：中间那段能滚，对话框占窗口高度的 82%。
-    let tall = form.items.len() > 12;
-    let panel = if tall { panel.h(relative(0.82)) } else { panel };
-    let head = panel.child(
-        text(form.title.clone())
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(look.form.ui_font_size + 1.0)),
-    );
+    let tall = prefs || form.items.len() > 12;
+    let panel = if tall && !prefs {
+        panel.h(relative(0.82))
+    } else {
+        panel
+    };
+    // 设置窗口：分页成了顶上的页签，标题在窗口的标题栏里。
+    let pages: Vec<(String, String, bool)> = form
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            FormItem::Pick {
+                label,
+                action,
+                current,
+            } if prefs && action.starts_with("page:") => {
+                Some((label.clone(), action.clone(), *current))
+            }
+            _ => None,
+        })
+        .collect();
+    let head = match prefs {
+        true => panel.child(prefs_toolbar(handle, pages)),
+        false => panel.child(
+            text(form.title.clone())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(look.form.ui_font_size + 1.0)),
+        ),
+    };
+    // 设置窗口：每一节（灰字的小标题开头）是一个圆角的分组框。
+    let group_box = |c: nsh_core::element::View| -> AnyElement {
+        c.px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(m.card_radius))
+            .bg(tok("hover"))
+            .into_element()
+    };
+    let mut outer = view().flex_col().gap(px(6.0));
+    let mut in_col = 0usize;
     let mut col = view().flex_col().gap(px(10.0));
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
@@ -1814,6 +1916,30 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         first
     };
     for item in form.items {
+        if prefs {
+            match &item {
+                FormItem::Pick { action, .. } if action.starts_with("page:") => continue,
+                FormItem::Muted(s) => {
+                    if in_col > 0 {
+                        outer = outer.child(group_box(std::mem::replace(
+                            &mut col,
+                            view().flex_col().gap(px(10.0)),
+                        )));
+                        in_col = 0;
+                    }
+                    outer = outer.child(
+                        view().pt(px(8.0)).px(px(4.0)).child(
+                            text(s.clone())
+                                .text_size(px(fs_small()))
+                                .text_color(tok("fg.secondary")),
+                        ),
+                    );
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        in_col += 1;
         col = match item {
             FormItem::Text(s) => col.child(text(s)),
             FormItem::Muted(s) => col.child(text(s).text_color(tok("fg.secondary"))),
@@ -1848,7 +1974,14 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                     }
                 };
                 let pressed = cancel.clone();
+                let blur_save = (prefs && !submit.is_empty()).then(|| submit.clone());
                 let field = field_look(nsh_core::element::input().h(px(m.input_height)))
+                    .on_blur(move |_: &()| {
+                        // 设置窗口：离开输入框就存（不用回车）。
+                        if let Some(a) = &blur_save {
+                            form_submit(handle, a);
+                        }
+                    })
                     .default_value(stored.unwrap_or(initial))
                     // 分支名、要找的文字：别把引号、连字符换成花样的。
                     .auto_correct(false)
@@ -2280,6 +2413,12 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             }
         };
     }
+    if prefs {
+        if in_col > 0 {
+            outer = outer.child(group_box(col));
+        }
+        col = outer;
+    }
     if let Some((status, is_error)) = form.status {
         col = col.child(text(status).text_color(if is_error {
             tok("status.error")
@@ -2295,6 +2434,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         .pt(px(4.0));
     for (b, kind) in form.buttons.into_iter().zip(kinds) {
         use crate::form::ButtonKind;
+        // 设置窗口改了就存：没有「取消 / 保存」（Esc、关窗口照旧）。
+        if prefs && (b.action == CANCEL || b.action == form.submit) {
+            continue;
+        }
         let (bg, fg, hover) = match kind {
             ButtonKind::Primary => ("accent", "fg.on_accent", "accent2"),
             ButtonKind::Danger => ("status.error", "fg.on_accent", "status.error"),
@@ -2325,10 +2468,15 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         true => overlay().child(dialog).into_element(),
         // 覆盖层本身横着铺满窗口（它是固定定位的盒子，自己没有宽度：里面再套一层 left/right 0 是零宽，
         // 对话框会以窗口左边为中心、一半在窗口外面）。
+        // macOS：像 sheet 一样贴着标题栏下面出来；别处离顶上留一点。
         false => overlay()
             .left_0()
             .right_0()
-            .top(px(56.0))
+            .top(px(if cfg!(target_os = "macos") {
+                metrics().title_area + 6.0
+            } else {
+                56.0
+            }))
             .flex_row()
             .justify_center()
             .child(dialog)

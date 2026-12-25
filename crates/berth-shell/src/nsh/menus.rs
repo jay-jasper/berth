@@ -21,6 +21,8 @@ pub enum MenuEntry {
         label: String,
         action: ShortcutId,
         keystroke: Option<String>,
+        /// macOS 菜单项左边的 SF Symbols 图标名（原生风格 spec §3）；别的平台不显示。
+        symbol: Option<&'static str>,
     },
     Role(Role),
     Separator,
@@ -103,6 +105,7 @@ fn item(e: &MenuEntry) -> MenuItem {
             label,
             action,
             keystroke,
+            symbol,
         } => {
             let id = *action;
             let mut m = MenuItem::new(label.clone()).on_select(move || {
@@ -117,6 +120,9 @@ fn item(e: &MenuEntry) -> MenuItem {
                 .filter(|k| Shortcut::parse(k, false).is_ok())
             {
                 m = m.shortcut(k);
+            }
+            if let Some(s) = symbol {
+                m = m.symbol(*s);
             }
             m
         }

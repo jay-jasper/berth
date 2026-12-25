@@ -2421,7 +2421,28 @@ impl App {
         let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
             return;
         };
+        // 设置窗口里的外观页：改了就存（没有「保存」按钮）；别处打开的照旧先预览、点保存才写。
+        let live = berth_shell::nsh::is_prefs_window(handle(w));
         match submit.action.as_str() {
+            CHANGE if live => {
+                page.change(&submit.values, None);
+                let changes = page
+                    .edits(|name| berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon));
+                let path = self.settings.borrow().path();
+                let written = match (path, changes.is_empty()) {
+                    (_, true) => Ok(()),
+                    (Some(p), false) => berth_client::config::write_settings(&p, &changes),
+                    (None, false) => Err(tr!("找不到配置目录").to_string()),
+                };
+                page.status = written.err();
+                self.refresh_settings();
+                self.settings.borrow_mut().preview(&page.draft());
+                self.look_changed();
+                #[cfg(target_os = "macos")]
+                dock_icon(&self.settings.borrow().app_icon());
+                self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+                self.update_sidebar();
+            }
             CHANGE => {
                 page.change(&submit.values, None);
                 self.settings.borrow_mut().preview(&page.draft());
@@ -2675,12 +2696,14 @@ impl App {
                         false => berth_client::config::write_settings(&path, &e),
                     });
                 match written {
+                    // 设置窗口改了就存（离开输入框、回车）：窗口留着，写一句「已保存」。
                     Ok(()) => {
-                        self.answer(w, false);
                         self.refresh_settings();
                         #[cfg(target_os = "macos")]
                         dock_icon(&self.settings.borrow().app_icon());
-                        set_status(tr!("设置已保存"));
+                        let now = self.settings.borrow().config();
+                        let status = Some((tr!("已保存").to_string(), submit.clone()));
+                        self.ask(w, Ask::Settings(Box::new(now), status));
                     }
                     Err(why) => {
                         let status = Some((why, submit.clone()));
@@ -5559,11 +5582,35 @@ enum AutoUpdate {
     Ready(berth_client::update_manifest::Manifest, std::path::PathBuf),
 }
 
+/// 菜单项的 SF Symbols 图标（macOS 系统应用的习惯：只给常用的几项）。
+fn menu_symbol(action: ShortcutId) -> Option<&'static str> {
+    Some(match action {
+        a if a == SETTINGS => "gearshape",
+        a if a == CHECK_UPDATE => "arrow.down.circle",
+        a if a == PAIR_DEVICE => "qrcode",
+        a if a == NEW_PANE => "plus",
+        a if a == NEW_WINDOW => "macwindow.badge.plus",
+        a if a == OPEN_FILE => "doc",
+        a if a == SPLIT_RIGHT => "rectangle.split.2x1",
+        a if a == SPLIT_DOWN => "rectangle.split.1x2",
+        a if a == FIND => "magnifyingglass",
+        a if a == COPY => "doc.on.doc",
+        a if a == PASTE => "doc.on.clipboard",
+        a if a == RENAME => "pencil",
+        a if a == CLOSE_PANE || a == CLOSE_TAB => "xmark",
+        a if a == MAXIMIZE => "arrow.up.left.and.arrow.down.right",
+        a if a == COMMANDS => "command",
+        a if a == REMOTE => "network",
+        _ => return None,
+    })
+}
+
 /// 系统菜单栏（工作区与标签页规格 5.9）。菜单项就是快捷键的动作，显示的键从快捷键表取（`[keys]` 改了跟着变）。
 /// 键只在 macOS 的菜单上显示：别的平台菜单的加速键会和快捷键表各触发一次。
 fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::MenuSpec> {
     use berth_shell::nsh::menus::{MenuEntry as E, MenuSpec, Role, keystroke};
     let item = |label: &str, action: ShortcutId| E::Item {
+        symbol: mac.then(|| menu_symbol(action)).flatten(),
         label: label.to_string(),
         action,
         keystroke: mac

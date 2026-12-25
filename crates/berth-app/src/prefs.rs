@@ -61,7 +61,8 @@ pub fn keys_form(now: &[(String, String)], status: Option<String>) -> Form {
         ],
         submit: SAVE_KEYS.into(),
         submit_shift: String::new(),
-        change: String::new(),
+        // 设置窗口里改了就存：录下一个组合键就写进配置。
+        change: SAVE_KEYS.into(),
         keys: Vec::new(),
         bottom: false,
     }
