@@ -82,6 +82,7 @@ pub const ICONS: &[(&str, &[&str])] = &[
         ],
     ),
     ("loader-circle", &["M21 12a9 9 0 1 1-6.219-8.56"]),
+    ("menu", &["M4 12L20 12", "M4 6L20 6", "M4 18L20 18"]),
     (
         "moon",
         &[

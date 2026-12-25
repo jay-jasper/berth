@@ -73,6 +73,15 @@ pub(super) fn current() -> Option<Vec<MenuSpec>> {
     MENUS.lock().expect("menu lock").clone()
 }
 
+/// GNOME 的主菜单（标题区右边的「☰」）：应用菜单的各组成了子菜单（原生风格 spec §5）。
+pub(super) fn main_menu_items() -> Vec<MenuItem> {
+    current()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| MenuItem::submenu(m.title.clone(), m.items.iter().map(item)))
+        .collect()
+}
+
 /// engine 线程：交给系统。
 pub(super) fn install(menus: &[MenuSpec]) {
     let items = menus

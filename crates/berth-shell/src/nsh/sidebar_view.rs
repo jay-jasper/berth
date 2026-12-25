@@ -1150,7 +1150,18 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             tr!("写一段长的再发给 agent"),
             move || sidebar_action(handle, SidebarAction::Compose(cp.clone())),
         ))
+        .child(main_menu_button())
         .into_element()
+}
+
+/// GNOME：没有菜单栏，应用的菜单收在右上角的「☰」里（原生风格 spec §5）。别的平台什么也不画。
+fn main_menu_button() -> AnyElement {
+    if !cfg!(target_os = "linux") {
+        return view().into_element();
+    }
+    icon_button(Icon::Menu, tr!("主菜单"), || {
+        show_menu(super::menus::main_menu_items())
+    })
 }
 
 #[cfg(test)]
@@ -1161,10 +1172,16 @@ mod tests {
     fn header_is_as_tall_as_the_hidden_title_bar() {
         use berth_theme::form::TitleBar;
         assert_eq!(header_height(TitleBar::System, 0.0), 34.0);
-        assert_eq!(header_height(TitleBar::Unified, 38.0), 38.0);
+        assert_eq!(
+            header_height(TitleBar::Unified, 38.0),
+            metrics().title_area.max(38.0)
+        );
         assert_eq!(header_height(TitleBar::Compact, 28.0), 28.0);
-        // 平台没报高度：不比系统按钮矮。
-        assert_eq!(header_height(TitleBar::Unified, 0.0), 38.0);
+        // 平台没报高度：不比平台的标题区矮。
+        assert_eq!(
+            header_height(TitleBar::Unified, 0.0),
+            metrics().title_area.max(38.0)
+        );
     }
 
     #[test]

@@ -37,9 +37,10 @@ pub enum Icon {
     Keyboard,
     Server,
     Palette,
+    Menu,
 }
 
-pub const ALL: [Icon; 29] = [
+pub const ALL: [Icon; 30] = [
     Icon::Plus,
     Icon::More,
     Icon::Settings,
@@ -69,6 +70,7 @@ pub const ALL: [Icon; 29] = [
     Icon::Keyboard,
     Icon::Server,
     Icon::Palette,
+    Icon::Menu,
 ];
 
 impl Icon {
@@ -104,6 +106,7 @@ impl Icon {
             Icon::Keyboard => "keyboard",
             Icon::Server => "server",
             Icon::Palette => "palette",
+            Icon::Menu => "menu",
         }
     }
 

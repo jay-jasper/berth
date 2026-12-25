@@ -1755,6 +1755,43 @@ fn page_icon(action: &str) -> icons::Icon {
     }
 }
 
+/// Windows / GNOME 设置窗口左边的页面列表：图标加字，选中的有底色（Windows 另有左边一道强调色）。
+fn prefs_nav(handle: u32, pages: Vec<(String, String, bool)>) -> AnyElement {
+    let m = metrics();
+    let mut col = view()
+        .flex_col()
+        .gap(px(2.0))
+        .w(px(180.0))
+        .flex_none()
+        .pt(px(6.0));
+    for (label, action, current) in pages {
+        let icon = page_icon(&action);
+        let mut b = view()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .h(px(m.sidebar_row))
+            .px(px(10.0))
+            .rounded(px(m.sidebar_radius))
+            .hover(|s| s.bg(tok("hover")))
+            .label(label.clone())
+            .child(icons::icon(
+                icon,
+                16.0,
+                if current { "accent" } else { "fg.secondary" },
+            ))
+            .child(text(label));
+        if current {
+            b = b.bg(tok("selected"));
+            if m.sidebar_select == berth_theme::metrics::SelectLook::Bar {
+                b = b.border_l(px(3.0)).border_color(tok("accent"));
+            }
+        }
+        col = col.child(b.on_press(move |_: &()| form_submit(handle, &action)));
+    }
+    col.into_element()
+}
+
 /// 偏好设置顶上那一排页签：图标在上、字在下，选中的有底色（macOS 偏好设置的工具栏）。
 fn prefs_toolbar(handle: u32, pages: Vec<(String, String, bool)>) -> AnyElement {
     let m = metrics();
@@ -1873,9 +1910,13 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             _ => None,
         })
         .collect();
-    let head = match prefs {
-        true => panel.child(prefs_toolbar(handle, pages)),
-        false => panel.child(
+    // macOS：页签在顶上；Windows、GNOME：页面列表在左边（各自设置窗口的样子，原生风格 spec §4、§5）。
+    let side_nav = prefs && !cfg!(target_os = "macos");
+    let nav = side_nav.then(|| prefs_nav(handle, pages.clone()));
+    let head = match (prefs, side_nav) {
+        (true, false) => panel.child(prefs_toolbar(handle, pages)),
+        (true, true) => panel,
+        (false, _) => panel.child(
             text(form.title.clone())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(look.form.ui_font_size + 1.0)),
@@ -2460,9 +2501,17 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         }
         buttons = buttons.child(el);
     }
-    let dialog = match tall {
-        true => head.child(scroll().flex_1().child(col)).child(buttons),
-        false => head.child(col).child(buttons),
+    let dialog = match (nav, tall) {
+        (Some(nav), _) => head.flex_row().gap(px(16.0)).child(nav).child(
+            view()
+                .flex_1()
+                .flex_col()
+                .gap(px(10.0))
+                .child(scroll().flex_1().child(col))
+                .child(buttons),
+        ),
+        (None, true) => head.child(scroll().flex_1().child(col)).child(buttons),
+        (None, false) => head.child(col).child(buttons),
     };
     match form.bottom {
         true => overlay().child(dialog).into_element(),
@@ -2811,7 +2860,8 @@ fn review_window(handle: u32, title: String, s: ReviewSignals) -> AnyElement {
 fn menu_bar_row() -> AnyElement {
     let hidden_title =
         *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
-    let draw = cfg!(target_os = "linux") || (cfg!(windows) && hidden_title);
+    // GNOME 的菜单在标题区右边的「☰」里（不画菜单栏）；Windows 隐藏了标题栏时画在窗口里。
+    let draw = cfg!(windows) && hidden_title;
     if !draw {
         return view().into_element();
     }
