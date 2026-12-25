@@ -277,8 +277,14 @@ fn follows_system(a: &berth_theme::AppearanceConfig) -> bool {
 /// `AppsUseLightTheme`、GNOME 的 `color-scheme`。问不到就当浅色。
 fn initial_system() -> Option<berth_theme::SystemLook> {
     let out = |program: &str, args: &[&str]| {
-        std::process::Command::new(program)
-            .args(args)
+        let mut cmd = std::process::Command::new(program);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // 从窗口程序起命令行程序：不弹控制台窗口。
+            cmd.creation_flags(0x0800_0000);
+        }
+        cmd.args(args)
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output()

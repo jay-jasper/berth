@@ -50,8 +50,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         let me = std::env::var("USERNAME").unwrap_or_default();
+        use std::os::windows::process::CommandExt;
         let ok = !me.is_empty()
             && std::process::Command::new("icacls")
+                .creation_flags(0x0800_0000)
                 .arg(path)
                 .args(["/inheritance:r", "/grant:r"])
                 .arg(format!("{me}:F"))

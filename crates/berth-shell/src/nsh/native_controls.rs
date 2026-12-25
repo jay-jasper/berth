@@ -11,7 +11,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nsh_platform_macos::{ComponentContext, Components, NativeComponent};
+use nsh_platform_macos::{ComponentContext, Components, FocusDirection, NativeComponent};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -113,6 +113,13 @@ impl NativeComponent for Control {
         Retained::into_super(self.view.clone())
     }
 
+    /// Tab 到了：键盘交给 AppKit 的控件（空格拨开关、方向键拖滑块、换分段）。
+    fn focus(&mut self, _direction: FocusDirection) -> bool {
+        self.view
+            .window()
+            .is_some_and(|w| w.makeFirstResponder(Some(&self.view)))
+    }
+
     fn set_prop(&mut self, name: &str, value: Option<&Value>) {
         let v = &self.view;
         if name == "dark" {
@@ -128,7 +135,8 @@ impl NativeComponent for Control {
                 };
                 sw.setState(isize::from(value.and_then(Value::as_bool).unwrap_or(false)));
             }
-            (SWITCH, "label") => {
+            // 读屏念的名字（哪种控件都认）。
+            (_, "label") => {
                 let label = value.and_then(Value::as_str).unwrap_or("");
                 v.setAccessibilityLabel(Some(&NSString::from_str(label)));
             }

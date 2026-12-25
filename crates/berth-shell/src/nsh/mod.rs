@@ -1953,6 +1953,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
     let mut outer = view().flex_col().gap(px(6.0));
     let mut in_col = 0usize;
     let native = cfg!(target_os = "macos");
+    let mut last_text = String::new();
     let has_text = form
         .items
         .iter()
@@ -2006,6 +2007,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             }
         }
         in_col += 1;
+        // 分段控件、下拉自己没有说明：读屏用它前面那一行字。
+        if let FormItem::Text(s) = &item {
+            last_text = s.clone();
+        }
         col = match item {
             FormItem::Text(s) => col.child(text(s)),
             FormItem::Muted(s) => col.child(text(s).text_color(tok("fg.secondary"))),
@@ -2196,6 +2201,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             FormItem::Toggle { key, label, on } if native => {
                 let on = picks.get(&key).map_or(on, |v| v == "1");
                 let sw = nsh_core::element::native(NATIVE_SWITCH)
+                    .focusable(true)
                     .prop("on", serde_json::json!(on))
                     .prop("label", serde_json::json!(label.clone()))
                     .prop("dark", serde_json::json!(look.dark))
@@ -2217,6 +2223,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                 let labels: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
                 let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
                 let seg = nsh_core::element::native(NATIVE_SEGMENTED)
+                    .focusable(true)
+                    .prop("label", serde_json::json!(last_text.clone()))
                     .prop("labels", serde_json::json!(labels))
                     .prop("selected", serde_json::json!(at.map_or(-1, |i| i as i64)))
                     .prop("dark", serde_json::json!(look.dark))
@@ -2238,6 +2246,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                 let titles: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
                 let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
                 let pop = nsh_core::element::native(NATIVE_POPUP)
+                    .focusable(true)
+                    .prop("label", serde_json::json!(last_text.clone()))
                     .prop("items", serde_json::json!(titles))
                     .prop("selected", serde_json::json!(at.map_or(-1, |i| i as i64)))
                     .prop("dark", serde_json::json!(look.dark))
@@ -2263,6 +2273,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .unwrap_or(value)
                     .clamp(min, max);
                 let slider = nsh_core::element::native(NATIVE_SLIDER)
+                    .focusable(true)
+                    .prop("label", serde_json::json!(label.clone()))
                     .prop("min", serde_json::json!(min))
                     .prop("max", serde_json::json!(max))
                     .prop("value", serde_json::json!(v))
@@ -2614,6 +2626,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             };
             buttons = buttons.child(
                 nsh_core::element::native(NATIVE_BUTTON)
+                    .focusable(true)
                     .prop("title", serde_json::json!(b.label.clone()))
                     .prop("kind", serde_json::json!(kind))
                     .prop("enabled", serde_json::json!(b.enabled))

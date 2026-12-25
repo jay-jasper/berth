@@ -225,7 +225,8 @@ pub fn proxy_command(version: &str) -> String {
 fn proxy_with(version: &str, extra: &str) -> String {
     remote_sh(
         &format!(
-            "p=\"$HOME/{REMOTE_BIN_DIR}/$1/berth\"; [ -x \"$p\" ] && exec \"$p\" daemon proxy --stdio{extra}; exec berth daemon proxy --stdio{extra}"
+            // 退回 PATH 里的 berth 时不带 `extra`：那可能是认不得新参数的旧版本。
+            "p=\"$HOME/{REMOTE_BIN_DIR}/$1/berth\"; [ -x \"$p\" ] && exec \"$p\" daemon proxy --stdio{extra}; exec berth daemon proxy --stdio"
         ),
         &[version],
     )

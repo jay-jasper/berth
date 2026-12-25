@@ -125,10 +125,14 @@ fn proxy(paths: &Paths, no_start: bool) -> Result<(), Fail> {
     let socket = paths
         .daemon_socket()
         .map_err(|e| Fail::new(tr!("socket：{e}", e = e)))?;
-    let stream = std::sync::Arc::new(
-        berth_client::client::connect_stream(&socket)
-            .map_err(|e| Fail::new(tr!("连不上 berthd：{e}", e = e)))?,
-    );
+    let stream =
+        std::sync::Arc::new(berth_client::client::connect_stream(&socket).map_err(|e| {
+            // 看着的那头（侧栏）会隔一会儿再试：别用「找不到文件」之类听起来再试也没用的话。
+            match no_start {
+                true => Fail::new(tr!("berthd 没在运行")),
+                false => Fail::new(tr!("连不上 berthd：{e}", e = e)),
+            }
+        })?);
     // 退出码：一边正常读到结尾是 0；读写出错（daemon 没了、管道坏了）是 1。
     let up = stream.clone();
     std::thread::spawn(move || {

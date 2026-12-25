@@ -261,6 +261,21 @@ mod tests {
         Ack, CommandReply, PaneActivity, Pong, ScreenDelta, StatePatch, command_reply,
     };
 
+    /// 侧栏看着的那头 daemon 没在跑（`proxy --no-start` 的话，中英文都是）：过一会儿再试；登录失败不再试。
+    #[test]
+    fn a_stopped_remote_daemon_is_retried() {
+        use berth_client::client::ClientError;
+        for said in ["berth: berthd 没在运行", "berth: berthd is not running"] {
+            assert!(
+                worth_retrying(&ClientError::Transport(said.into())),
+                "{said}"
+            );
+        }
+        assert!(!worth_retrying(&ClientError::Transport(
+            "Permission denied (publickey)".into()
+        )));
+    }
+
     #[test]
     fn frames_map_to_model_events() {
         assert!(matches!(
