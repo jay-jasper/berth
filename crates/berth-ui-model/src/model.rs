@@ -1634,7 +1634,13 @@ impl AppModel {
         mark.is_some_and(|c| !c.running && c.exit.is_none())
     }
 
-    /// 右键点在画面第 `y` 行：选中那一行所在的命令块（之后的复制、交给 agent 都对它）。没有命令标记：false。
+    /// 有选中的命令（跳到的、右键选中的；提示符不在画面上也算）。
+    pub fn has_current(&self, w: WindowId) -> bool {
+        self.current_row(w).is_some()
+    }
+
+    /// 右键点在画面第 `y` 行：选中那一行所在的命令块（之后的复制、交给 agent 都对它）。没有命令标记：false，
+    /// 并且清掉之前选中的（菜单不会对一个看不见的旧块做事）。
     pub fn select_block(&mut self, w: WindowId, y: i32, fx: &mut Vec<Effect>) -> bool {
         let Some(m) = self.mirror(w) else {
             return false;
@@ -1652,6 +1658,10 @@ impl AppModel {
             .take_while(|r| *r >= range.first)
             .find(|r| m.command(*r).is_some())
         else {
+            if let Some(win) = self.windows.get_mut(&w) {
+                win.current = None;
+            }
+            fx.push(Effect::RedrawCanvas(w));
             return false;
         };
         let epoch = range.epoch;

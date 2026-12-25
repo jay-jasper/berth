@@ -2317,3 +2317,14 @@ fn prompt_ready_follows_marks_and_bracketed_paste() {
     r.write("\x1b]133;A\x07$ \x1b[?2004h");
     assert!(r.model.prompt_ready(W));
 }
+
+/// 右键点在没有命令标记的地方：清掉之前选中的块（菜单不会对看不见的旧块做事）。
+#[test]
+fn right_click_without_a_block_clears_the_selection() {
+    let mut r = Rig::new(40, 8, 1 << 20);
+    r.write(&("plain line\r\n".to_string() + &shell_run("ok", "a\r\n", 0) + PROMPT));
+    r.handle(Event::SelectBlock { window: W, y: 2 });
+    assert!(r.model.has_current(W));
+    r.handle(Event::SelectBlock { window: W, y: 0 });
+    assert!(!r.model.has_current(W));
+}

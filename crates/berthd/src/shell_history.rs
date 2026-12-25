@@ -20,7 +20,7 @@ pub struct History {
 /// 长得像带了密码、令牌的命令：不记。
 pub fn looks_secret(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    [
+    let words = [
         "password",
         "passwd",
         "secret",
@@ -29,14 +29,27 @@ pub fn looks_secret(text: &str) -> bool {
         "apikey",
         "-p=",
         "authorization:",
-    ]
-    .iter()
-    .any(|k| t.contains(k))
-        || t.split_whitespace().any(|w| {
-            // `export AWS_SECRET…=x`、`FOO_KEY=…`
-            w.split_once('=')
-                .is_some_and(|(k, _)| k.ends_with("_key") || k.ends_with("_pat"))
-        })
+        "sshpass",
+        "--pass",
+        "access_key",
+        "curl -u",
+        "curl --user",
+    ];
+    if words.iter().any(|k| t.contains(k)) {
+        return true;
+    }
+    let mut parts = t.split_whitespace();
+    let first = parts.next().unwrap_or("");
+    t.split_whitespace().any(|w| {
+        // `export AWS_SECRET…=x`、`FOO_KEY=…`
+        w.split_once('=').is_some_and(|(k, _)| k.ends_with("_key") || k.ends_with("_pat"))
+            // `mysql -phunter2`（密码紧跟在 -p 后面）
+            || (matches!(first, "mysql" | "mysqldump" | "mariadb") && w.starts_with("-p") && w.len() > 2)
+            // `https://user:pass@host`
+            || w.split_once("://").is_some_and(|(_, rest)| {
+                rest.split('/').next().is_some_and(|host| host.contains('@') && host.split('@').next().is_some_and(|u| u.contains(':')))
+            })
+    })
 }
 
 impl History {
@@ -45,7 +58,9 @@ impl History {
         let path = data_dir.join("shell-history.jsonl");
         let mut entries = VecDeque::new();
         if let Ok(text) = std::fs::read_to_string(&path) {
-            for line in text.lines() {
+            // 从新往旧读：同样的命令只留第一次见到的（最近的）。
+            let mut seen = std::collections::HashSet::new();
+            for line in text.lines().rev() {
                 let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
                     continue;
                 };
@@ -58,9 +73,12 @@ impl History {
                     time_unix: v["time"].as_u64().unwrap_or(0),
                     exit: v["exit"].as_i64().unwrap_or(-1) as i32,
                 };
-                // 文件里旧的在前：读一条放到最前面，同样的去掉旧的。
-                entries.retain(|x: &HistoryEntry| x.text != e.text);
-                entries.push_front(e);
+                if seen.insert(e.text.clone()) {
+                    entries.push_back(e);
+                }
+                if entries.len() >= MAX {
+                    break;
+                }
             }
         }
         entries.truncate(MAX);
@@ -100,11 +118,15 @@ impl History {
             let _ = std::fs::write(path, all);
         } else {
             use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
+            let mut open = std::fs::OpenOptions::new();
+            open.create(true).append(true);
+            // 只给自己读写（命令里可能有路径、主机名之类）。
+            #[cfg(unix)]
             {
+                use std::os::unix::fs::OpenOptionsExt;
+                open.mode(0o600);
+            }
+            if let Ok(mut f) = open.open(path) {
                 let _ = writeln!(f, "{}", line(&e));
             }
         }
@@ -165,6 +187,8 @@ mod tests {
         h.record("git status", "/w", Some(0));
         h.record("export GITHUB_TOKEN=abc", "/w", Some(0));
         h.record("mysql -p=hunter2", "/w", Some(0));
+        h.record("mysql -uroot -phunter2", "/w", Some(0));
+        h.record("git clone https://me:pw@host/x", "/w", Some(0));
         let texts = |h: &History| {
             h.search("", 10)
                 .into_iter()

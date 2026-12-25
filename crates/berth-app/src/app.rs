@@ -1537,6 +1537,8 @@ impl App {
                     }
                     let pane = model.selected(active)?.to_string();
                     let mut shells = self.shells.borrow_mut();
+                    // 关掉的 pane 的不留着。
+                    shells.retain(|id, _| model.panes().iter().any(|p| p.id == *id));
                     let fresh = !shells.contains_key(&pane);
                     let s = shells.entry(pane.clone()).or_default();
                     if fresh {
@@ -1646,8 +1648,8 @@ impl App {
     /// 右键点在终端画面第 `y` 行：选中那里的命令块，弹出它的菜单。没有命令标记的画面：只给复制、粘贴。
     fn block_menu(self: &Rc<App>, w: WindowId, y: i32) {
         self.apply(Event::SelectBlock { window: w, y });
-        let on_block =
-            self.settings.borrow().blocks() && self.model.borrow().current_command(w).is_some();
+        // 右键那里有命令块才给块的操作（选中失败时之前选的已经清掉，不会对一个看不见的旧块做事）。
+        let on_block = self.settings.borrow().blocks() && self.model.borrow().has_current(w);
         let mut items = Vec::new();
         if on_block {
             items.extend([
@@ -3523,16 +3525,7 @@ impl App {
                     .strip_prefix(crate::ask::SH_PICK)
                     .and_then(|i| i.parse::<usize>().ok())
                 {
-                    // 点了一个候选：挑中它再填上。
-                    let n = self
-                        .shells
-                        .borrow()
-                        .get(&pane)
-                        .map_or(0, |s| s.view().current);
-                    for _ in 0..(i + 8 - n % 8) % 8 {
-                        self.shell(w, &pane, berth_ui_model::shell_input::Input::Down);
-                    }
-                    self.shell(w, &pane, berth_ui_model::shell_input::Input::Tab);
+                    self.shell(w, &pane, berth_ui_model::shell_input::Input::Pick(i));
                 } else if submit.action == crate::ask::SH_SEARCH {
                     self.open_history_search(w, pane, String::new());
                 } else if let Some(input) = crate::ask::shell_input(&submit) {
@@ -3861,6 +3854,8 @@ impl App {
 
     /// ⌃R：问 daemon 搜历史，把搜到的显示出来（打字时再搜）。
     fn open_history_search(&self, w: WindowId, pane: String, query: String) {
+        let opening =
+            query.is_empty() && !matches!(self.asks.borrow().get(&w), Some(Ask::History { .. }));
         let at = self.daemon_at();
         std::thread::spawn(move || {
             let got = crate::review::request_once(
@@ -3876,12 +3871,16 @@ impl App {
             };
             post_ui(Box::new(move || {
                 with_app(|a| {
-                    // 打字更快时：只认最后一次的。
+                    // 打字更快时只认最后一次的；关掉了就不再打开（除非这就是打开时的那一次）。
                     let current = match a.asks.borrow().get(&w) {
                         Some(Ask::History { query: q, .. }) => Some(q.clone()),
                         _ => None,
                     };
-                    if current.is_none_or(|q| q == query) || query.is_empty() {
+                    let take = match current {
+                        Some(q) => q == query,
+                        None => opening,
+                    };
+                    if take {
                         a.ask(
                             w,
                             Ask::History {
@@ -3971,11 +3970,13 @@ impl App {
         for o in outputs {
             match o {
                 Output::Run(text) => {
-                    // 先清掉 shell 行编辑里可能有的字（Ctrl+U），整段粘贴（多行也是一条），再回车。
+                    // 框里有字：先把 shell 自己行上可能有的字（比如命令在跑时提前打的）清掉——到行尾（Ctrl+E）、
+                    // 删到行首（Ctrl+U）——整段粘贴（多行也是一条），再回车。框是空的：只回车，执行的就是 shell
+                    // 那一行上看得见的字。
                     if !text.is_empty() {
                         self.apply(Event::Text {
                             window: view,
-                            text: "\u{15}".into(),
+                            text: "\u{5}\u{15}".into(),
                         });
                         self.apply(Event::Paste {
                             window: view,
@@ -6097,9 +6098,16 @@ fn write_command_with_agent(configured: &[String], ask: &str, cwd: &str) -> Resu
     let prompt = format!(
         "Write one shell command for {shell} on {os} that does this: {ask}\nCurrent directory: {cwd}\nReply with only the command, on one line, no explanation, no code fences."
     );
+    // Windows 上可执行文件带 .exe / .cmd。
     let on_path = |name: &str| {
-        std::env::var_os("PATH")
-            .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+        let names = [
+            name.to_string(),
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+        ];
+        std::env::var_os("PATH").is_some_and(|p| {
+            std::env::split_paths(&p).any(|d| names.iter().any(|n| d.join(n).is_file()))
+        })
     };
     let mut argv: Vec<String> = match configured {
         [] => {
@@ -6121,16 +6129,27 @@ fn write_command_with_agent(configured: &[String], ask: &str, cwd: &str) -> Resu
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    if std::path::Path::new(cwd).is_dir() {
-        cmd.current_dir(cwd);
-    }
+    // 不在 pane 的目录里跑：那里的 agent 配置、hook（没经过信任确认的仓库）会被带起来；目录只写在问题里。
+    cmd.current_dir(std::env::temp_dir());
     let mut child = cmd
         .spawn()
         .map_err(|e| tr!("起不了 {cmd}：{e}", cmd = argv[0], e = e))?;
+    // 两个管道各开一个线程读（输出多了也不会卡住子进程）。
+    fn drain<R: std::io::Read + Send + 'static>(p: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = p {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let out_t = drain(child.stdout.take());
+    let err_t = drain(child.stderr.take());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(s)) => break s,
             Ok(None) if std::time::Instant::now() > deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -6139,8 +6158,12 @@ fn write_command_with_agent(configured: &[String], ask: &str, cwd: &str) -> Resu
             Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
             Err(e) => return Err(e.to_string()),
         }
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    };
+    let out = std::process::Output {
+        status,
+        stdout: out_t.join().unwrap_or_default(),
+        stderr: err_t.join().unwrap_or_default(),
+    };
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text
         .lines()

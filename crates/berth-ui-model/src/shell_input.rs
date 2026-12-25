@@ -18,6 +18,8 @@ pub enum Input {
     Down,
     /// Tab：要补全（有候选时是挑中的那个）。
     Tab,
+    /// 点了第几个候选：填上它。
+    Pick(usize),
     /// → 在行尾：接受灰色的建议。
     AcceptGhost,
     /// Esc：收起候选；没有候选就清空。
@@ -236,6 +238,12 @@ impl ShellInput {
                     caret: self.caret,
                 });
             }
+            Input::Pick(i) => {
+                if i < self.picks.len() {
+                    self.pick_at = i;
+                    return self.handle(Input::Tab);
+                }
+            }
             Input::AcceptGhost => {
                 let ghost = self.ghost();
                 if ghost.is_empty() {
@@ -292,7 +300,9 @@ impl ShellInput {
                 match r {
                     Ok(cmd) => {
                         self.status = (berth_i18n::tr!("agent 写的，看一下再按回车").into(), false);
-                        self.remount(cmd);
+                        // agent 回来的：去掉控制字符（回车、ESC……），只留一行能看的字。
+                        let clean: String = cmd.chars().filter(|c| !c.is_control()).collect();
+                        self.remount(clean);
                     }
                     Err(why) => self.status = (why, true),
                 }
@@ -368,6 +378,15 @@ mod tests {
         s.handle(Input::Down);
         s.handle(Input::Send);
         assert_eq!(s.view().text, "cd srv/");
+        // 点第几个就是第几个（不按 ↓ 数，候选多的时候也对）。
+        typed(&mut s, "x");
+        s.handle(Input::Completions {
+            asked: "x".into(),
+            from: 0,
+            items: (0..20).map(|i| format!("x{i}")).collect(),
+        });
+        s.handle(Input::Pick(10));
+        assert_eq!(s.view().text, "x10");
         // 一个候选：直接填上。
         typed(&mut s, "git chec");
         s.handle(Input::Completions {

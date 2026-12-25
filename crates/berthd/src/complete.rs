@@ -120,7 +120,12 @@ const MAX: usize = 100;
 fn split(text: &str, caret: usize) -> (usize, Vec<&str>) {
     let caret = caret.min(text.len());
     let head = &text[..caret];
-    let from = head.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    // 空白可能是多字节的（全角空格）：跳过整个字。
+    let from = head
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
     (from, head[..from].split_whitespace().collect())
 }
 
@@ -235,6 +240,14 @@ fn files(prefix: &str, cwd: &Path) -> Vec<String> {
                 return None;
             }
             let is_dir = e.path().is_dir();
+            // 名字里的空格、引号之类转义（shell 才认得是一个词）。
+            let n: String = n
+                .chars()
+                .flat_map(|c| match c {
+                    ' ' | '\'' | '"' | '\\' | '(' | ')' | '&' | ';' | '$' | '`' => vec!['\\', c],
+                    c => vec![c],
+                })
+                .collect();
             Some(format!("{dir_part}{n}{}", if is_dir { "/" } else { " " }))
         })
         .collect();
@@ -363,6 +376,10 @@ mod tests {
                 .all(|f| !f.starts_with('.'))
         );
         assert_eq!(complete("cat .h", 6, &d).1, [".hidden "]);
+        std::fs::write(d.join("my file.txt"), "").unwrap();
+        assert_eq!(complete("cat my", 6, &d).1, ["my\\ file.txt "]);
+        // 全角空格隔开也不出错。
+        assert_eq!(complete("cat\u{3000}sr", 8, &d).0, 6);
         let _ = std::fs::remove_dir_all(&d);
     }
 
