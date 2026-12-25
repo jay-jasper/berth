@@ -1607,7 +1607,7 @@ impl App {
         });
     }
 
-    /// 用默认 shell 新建（冒烟用）。
+    /// 用默认 shell 新建。
     fn new_pane(self: &Rc<App>, w: WindowId) {
         let argv = default_shell()
             .into_iter()
@@ -3018,7 +3018,8 @@ impl App {
                 self.open_remote_port(w, port)
             }
             SidebarAction::OpenPort(port) => open_port(w, "localhost", port),
-            SidebarAction::New => self.ask_new_pane(w),
+            SidebarAction::New => self.new_tab(w),
+            SidebarAction::NewWithCommand => self.ask_new_pane(w),
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
                     // 新建弹层开的是新标签：pane 出现后窗口切过去（分了屏也是）。
@@ -4261,9 +4262,9 @@ impl App {
         self.update_sidebar();
     }
 
-    /// 新开一个终端标签：问要跑什么，pane 出现后切到它的标签。
+    /// 新开一个终端标签：直接用默认 shell（照 Mac 的终端；要别的命令走「用命令新建…」），pane 出现后切到它的标签。
     fn new_tab(self: &Rc<App>, w: WindowId) {
-        self.ask_new_pane(w);
+        self.new_pane(w);
     }
 
     /// 关掉标签：是窗口当前的就先切到右边（没有就左边）的；终端标签里的 pane 一起关（能撤销）。

@@ -415,6 +415,16 @@ pub(super) fn sidebar_view(
                     .child(text(tr!("新建 pane")))
                     .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
             )
+            // 新建是默认 shell；要别的命令从这里。
+            .child(icon_button(
+                Icon::ChevronDown,
+                tr!("用命令新建…"),
+                move || {
+                    show_menu(vec![MenuItem::new(tr!("用命令新建…")).on_select(
+                        move || sidebar_action(handle, SidebarAction::NewWithCommand),
+                    )]);
+                },
+            ))
             .child(icon_button(
                 Icon::Folder,
                 tr!("添加仓库…"),
@@ -997,9 +1007,13 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
 }
 
 /// 标签栏（工作区与标签页规格 5.5）：每个标签一个，当前的高亮；右边新开。中键关掉，悬停出关闭按钮。
-fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
+/// `full`：铺满一排（各个标签平分宽度、字居中、悬停才出关闭）；不是就是挤在标题行里的一串。
+fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> AnyElement {
     use super::TabIcon;
     let mut strip = view().flex_row().items_center().gap(px(2.0)).min_w(px(0.0));
+    if full {
+        strip = strip.flex_1().px(px(6.0));
+    }
     for t in tabs {
         let current = t.id == active;
         let (select, close, menu_tab) = (t.id.clone(), t.id.clone(), t.id.clone());
@@ -1064,13 +1078,30 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
             );
         if current {
             chip_view = chip_view.bg(tok("bg.raised"));
+        } else {
+            chip_view = chip_view.hover(|s| s.bg(tok("hover")));
         }
         if !t.status.is_empty() {
             chip_view = chip_view.child(small(t.status.clone(), "fg.tertiary"));
         }
-        chip_view = chip_view.child(icon_button(Icon::X, tr!("关闭标签"), move || {
+        let close_button = icon_button(Icon::X, tr!("关闭标签"), move || {
             sidebar_action(handle, SidebarAction::TabClose(close.clone()))
-        }));
+        });
+        chip_view = match full {
+            // 平分宽度；关闭按钮悬停才出来（照 Safari、终端.app）。
+            true => chip_view
+                .group()
+                .flex_1()
+                .min_w(px(90.0))
+                .justify_center()
+                .child(
+                    view()
+                        .opacity(0.0)
+                        .group_hover(|s| s.opacity(1.0))
+                        .child(close_button),
+                ),
+            false => chip_view.child(close_button),
+        };
         strip = strip.child(chip_view);
     }
     strip
@@ -1121,7 +1152,26 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
         .px(px(10.0))
         .border_b(px(1.0))
         .border_color(tok("stroke.subtle"));
-    if h.tabs.is_empty() {
+    // 标签栏放哪、显不显示：照外观里的设置（铺满一排 / 放在标题行 / 不显示；总是 / 两个以上）。
+    let form = look().form.clone();
+    use berth_theme::form::{TabBar, TabShow};
+    let shown = !h.tabs.is_empty()
+        && form.tab_bar != TabBar::Hidden
+        && (form.tab_bar_show == TabShow::Always || h.tabs.len() >= 2);
+    let in_title = shown && form.tab_bar == TabBar::TitleRow;
+    let below = shown && form.tab_bar == TabBar::Bar;
+    let tab_row = below.then(|| {
+        view()
+            .h(px(metrics().button_height + 8.0))
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .border_b(px(1.0))
+            .border_color(tok("stroke.subtle"))
+            .child(tab_strip(handle, &h.tabs, &h.active_tab, true))
+            .into_element()
+    });
+    if !in_title {
         bar = bar
             .child(agent_badge(&h.agent, h.ring))
             .child(text(truncate_for_width(&h.label, 40)).font_weight(FontWeight::SEMIBOLD));
@@ -1130,7 +1180,7 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
         }
     } else {
-        bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab));
+        bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab, false));
     }
     if !h.branch.is_empty() {
         bar = bar
@@ -1145,7 +1195,8 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             .pl(px(10.0 + edges.left.0))
             .pr(px(10.0 + edges.right.0));
     }
-    bar.child(view().flex_1())
+    let bar = bar
+        .child(view().flex_1())
         .child(icon_button(
             Icon::SplitRight,
             tr!("向右分屏"),
@@ -1164,8 +1215,16 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             tr!("写一段长的再发给 agent"),
             move || sidebar_action(handle, SidebarAction::Compose(cp.clone())),
         ))
-        .child(main_menu_button())
-        .into_element()
+        .child(main_menu_button());
+    match tab_row {
+        Some(row) => view()
+            .flex_col()
+            .flex_none()
+            .child(bar)
+            .child(row)
+            .into_element(),
+        None => bar.into_element(),
+    }
 }
 
 /// GNOME：没有菜单栏，应用的菜单收在右上角的「☰」里（原生风格 spec §5）。别的平台什么也不画。

@@ -47,6 +47,25 @@ pub enum CursorStyle {
     Underline,
 }
 
+/// 标签栏的样式（终端像 Mac 的 spec A2）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabBar {
+    /// 铺满一排：标题区下面、内容上面（照终端.app、Safari）。
+    Bar,
+    /// 放在标题行：和红绿灯同一行（照 Warp、Arc），省一行高度。
+    TitleRow,
+    /// 不显示：只用侧栏。
+    Hidden,
+}
+
+/// 标签栏什么时候显示。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabShow {
+    Always,
+    /// 两个以上才显示。
+    Multiple,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidebarSide {
     Left,
@@ -76,6 +95,8 @@ pub struct Form {
     pub sidebar_rows: Vec<String>,
     pub window_opacity: f32,
     pub motion: bool,
+    pub tab_bar: TabBar,
+    pub tab_bar_show: TabShow,
 }
 
 /// 可调参数的范围（Global Constraints）：(键, 最小, 最大)。
@@ -136,15 +157,18 @@ pub fn preset(name: &str) -> Option<Form> {
         ui_font: String::new(),
         ui_font_size: 13.0,
         line_height: 1.2,
-        cursor_style: CursorStyle::Block,
+        // 竖线光标（照 Warp、现在的编辑器）。
+        cursor_style: CursorStyle::Bar,
         cursor_blink: false,
         inactive_dim: 0.25,
-        terminal_padding: 8.0,
+        terminal_padding: 10.0,
         sidebar_side: SidebarSide::Left,
         sidebar_width: 220.0,
         sidebar_rows: vec!["branch".into(), "port".into(), "latest".into()],
         window_opacity: 1.0,
         motion: true,
+        tab_bar: TabBar::Bar,
+        tab_bar_show: TabShow::Always,
     };
     Some(match name {
         "flat" => base,

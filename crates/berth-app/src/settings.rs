@@ -386,7 +386,10 @@ mod tests {
         let mut s = Settings::new(Some(file.clone()));
         assert!(!s.changed());
         s.reload();
-        assert_eq!((s.problem.as_str(), s.size(0.0)), ("", 14.0));
+        assert_eq!(
+            (s.problem.as_str(), s.size(0.0)),
+            ("", berth_client::config::DEFAULT_FONT_SIZE)
+        );
         std::fs::write(
             &file,
             "[font]\nfamily = 'Mine'\nsize = 20\n[colors]\nbackground = '#102030'\nselection = '#010203'\npalette = ['#0a0b0c']\n[clipboard]\nprogram_write = 'deny'",
@@ -421,7 +424,7 @@ mod tests {
         std::fs::write(&file, "[font]\nsize = 1\nx = 2").unwrap();
         s.reload();
         assert!(s.problem.starts_with("配置：font.") && s.problem.ends_with("（共 2 处）"));
-        assert_eq!(s.size(0.0), 14.0);
+        assert_eq!(s.size(0.0), berth_client::config::DEFAULT_FONT_SIZE);
         // 删掉文件：回到默认。
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(s.changed());

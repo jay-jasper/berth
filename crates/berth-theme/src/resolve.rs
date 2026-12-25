@@ -74,6 +74,13 @@ pub fn system_theme(sys: SystemLook) -> ThemeFile {
     t.seeds.text = crate::Rgba::rgb(fg);
     t.terminal.background = Some(crate::Rgba::rgb(bg));
     t.terminal.foreground = Some(crate::Rgba::rgb(fg));
+    // 终端的 16 色照终端.app 的「基本」配色。
+    t.terminal.palette = [
+        0x000000, 0x990000, 0x00a600, 0x999900, 0x0000b2, 0xb200b2, 0x00a6b2, 0xbfbfbf, 0x666666,
+        0xe50000, 0x00d900, 0xe5e500, 0x0000ff, 0xe500e5, 0x00e5e5, 0xe5e5e5,
+    ]
+    .map(crate::Rgba::rgb)
+    .to_vec();
     t.backdrop = crate::Backdrop::Solid;
     t
 }
@@ -199,6 +206,19 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
                 "compact" => Density::Compact,
                 "standard" => Density::Standard,
                 _ => Density::Comfortable,
+            }
+        }
+        "tab_bar" => {
+            form.tab_bar = match pick(&["bar", "title_row", "hidden"])?.as_str() {
+                "bar" => crate::form::TabBar::Bar,
+                "title_row" => crate::form::TabBar::TitleRow,
+                _ => crate::form::TabBar::Hidden,
+            }
+        }
+        "tab_bar_show" => {
+            form.tab_bar_show = match pick(&["always", "multiple"])?.as_str() {
+                "always" => crate::form::TabShow::Always,
+                _ => crate::form::TabShow::Multiple,
             }
         }
         "cursor_style" => {
@@ -472,6 +492,39 @@ mod tests {
         assert_eq!(r.form.panels, Panels::Floating);
         let (r, _) = resolve(&cfg(Some("纸面"), None, &[]), None, Os::MacOs);
         assert_eq!(r.form, crate::form::preset_for("paper", Os::MacOs).unwrap());
+    }
+
+    #[test]
+    fn tab_bar_style_and_show_are_settable() {
+        use crate::form::{TabBar, TabShow};
+        let (r, _) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
+        assert_eq!(
+            (r.form.tab_bar, r.form.tab_bar_show),
+            (TabBar::Bar, TabShow::Always)
+        );
+        let (r, w) = resolve(
+            &cfg(
+                None,
+                None,
+                &[
+                    ("tab_bar", "title_row".into()),
+                    ("tab_bar_show", "multiple".into()),
+                ],
+            ),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(
+            (r.form.tab_bar, r.form.tab_bar_show),
+            (TabBar::TitleRow, TabShow::Multiple)
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let (_, w) = resolve(
+            &cfg(None, None, &[("tab_bar", "sideways".into())]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(w.len(), 1);
     }
 
     #[test]

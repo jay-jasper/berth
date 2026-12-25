@@ -116,6 +116,26 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
         .into(),
     );
     put(
+        "tab_bar",
+        word(
+            f.tab_bar,
+            &[
+                (TabBar::Bar, "bar"),
+                (TabBar::TitleRow, "title_row"),
+                (TabBar::Hidden, "hidden"),
+            ],
+        )
+        .into(),
+    );
+    put(
+        "tab_bar_show",
+        word(
+            f.tab_bar_show,
+            &[(TabShow::Always, "always"), (TabShow::Multiple, "multiple")],
+        )
+        .into(),
+    );
+    put(
         "cursor_style",
         word(
             f.cursor_style,
@@ -173,7 +193,7 @@ fn setting(key: &str, v: &str) -> Option<Setting> {
         "radius" | "gap" | "terminal_padding" | "inactive_dim" | "line_height" | "ui_font_size"
         | "sidebar_width" | "window_opacity" => v.parse::<f64>().ok().map(Setting::Float),
         "title_bar" | "panels" | "shadow" | "density" | "cursor_style" | "sidebar_position"
-        | "ui_font" => Some(Setting::Str(v.to_string())),
+        | "ui_font" | "tab_bar" | "tab_bar_show" => Some(Setting::Str(v.to_string())),
         "motion" | "cursor_blink" => Some(Setting::Bool(v == "1")),
         _ => None,
     }
@@ -370,7 +390,9 @@ impl Page {
         if let Some(v) = t("icon_follows_theme") {
             out.push(("appearance", "icon_follows_theme", Setting::Bool(v == "1")));
         }
-        const KEYS: [&str; 17] = [
+        const KEYS: [&str; 19] = [
+            "tab_bar",
+            "tab_bar_show",
             "window_opacity",
             "cursor_blink",
             "title_bar",
@@ -516,6 +538,24 @@ pub fn form(
         items.push(slider(key, label, values));
     }
     items.extend([
+        Item::Text(tr!("标签栏").into()),
+        chips(
+            "tab_bar",
+            &[
+                ("bar", tr!("铺满一排")),
+                ("title_row", tr!("放在标题行")),
+                ("hidden", tr!("不显示")),
+            ],
+            values,
+        ),
+        chips(
+            "tab_bar_show",
+            &[
+                ("always", tr!("总是显示")),
+                ("multiple", tr!("两个以上才显示")),
+            ],
+            values,
+        ),
         Item::Text(tr!("光标").into()),
         chips(
             "cursor_style",

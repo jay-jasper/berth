@@ -273,7 +273,12 @@ fn remote(v: &toml::Value) -> Result<Remote, &'static str> {
     Ok(Remote { name, via })
 }
 
-pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+/// 终端的默认字号：macOS 13（照 Warp、终端.app 的 SF Mono），别处 14。
+pub const DEFAULT_FONT_SIZE: f32 = if cfg!(target_os = "macos") {
+    13.0
+} else {
+    14.0
+};
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
 pub const DEFAULT_WORD_CHARS: &str = "-_./~:@%+=";
 const MAX_SCROLLBACK_MIB: i64 = 1024;

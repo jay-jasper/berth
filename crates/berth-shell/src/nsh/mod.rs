@@ -777,8 +777,10 @@ pub enum SidebarAction {
     OpenPr(String),
     /// PR 的「交给 agent」（S6d）：把失败的 check 交给这个 worktree 里的 agent。
     FixChecks(String),
-    /// 「+ 新建」：调用方打开新建弹层（`open_new_pane_popover`）。
+    /// 「+ 新建」：用默认 shell 开一个新的（照 Mac 的终端，不问）。
     New,
+    /// 「用命令新建…」：调用方打开新建弹层（`open_new_pane_popover`）。
+    NewWithCommand,
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
     NewCommand(String),
     /// 新建弹层被取消（Escape、「取消」）：调用方把键盘焦点还给终端画布。
