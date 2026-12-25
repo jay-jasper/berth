@@ -1,0 +1,170 @@
+//! 各平台的界面数值（原生风格 spec §1）：字号、控件的高度与圆角、侧栏行、图标线宽、标题区。
+//! 自己画的界面只从这里取数；平台差异只在这一张表里。
+
+use crate::Os;
+
+/// 输入框聚焦时的样子。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusLook {
+    /// 外面一圈强调色（macOS、GNOME）。
+    Ring,
+    /// 底边一道强调色（Windows 11）。
+    Underline,
+}
+
+/// 选中的样子：分段控件里选中的一段、侧栏里选中的一行。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectLook {
+    /// 强调色底、白字（macOS 侧栏）。
+    Accent,
+    /// 浮起的一块（macOS 分段控件）。
+    Raised,
+    /// 一道强调色条（Windows：侧栏在左边、分段在下面）。
+    Bar,
+    /// 浅灰底（GNOME）。
+    Tint,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// 正文、小字、说明的字号（pt）。
+    pub body: f32,
+    pub small: f32,
+    pub caption: f32,
+    pub button_height: f32,
+    pub button_radius: f32,
+    pub button_pad_x: f32,
+    pub input_height: f32,
+    pub input_radius: f32,
+    pub focus: FocusLook,
+    /// 聚焦外圈 / 底边的粗细。
+    pub focus_width: f32,
+    pub switch_w: f32,
+    pub switch_h: f32,
+    pub segmented_height: f32,
+    pub segmented_radius: f32,
+    pub segmented_select: SelectLook,
+    /// 侧栏一行（标准疏密）。
+    pub sidebar_row: f32,
+    pub sidebar_radius: f32,
+    pub sidebar_select: SelectLook,
+    /// 图标描边的粗细（pt，按画出来的大小算）：macOS 照 SF Symbols 常规字重、Windows 照 Fluent 的细线、GNOME 照 symbolic 图标。
+    pub icon_stroke: f32,
+    pub icon_size: f32,
+    /// 窗口顶上标题区（标签行）的高度。
+    pub title_area: f32,
+    /// 卡片、分组框、弹出框的圆角。
+    pub card_radius: f32,
+}
+
+pub fn for_os(os: Os) -> Metrics {
+    match os {
+        Os::MacOs => Metrics {
+            body: 13.0,
+            small: 11.0,
+            caption: 10.0,
+            button_height: 22.0,
+            button_radius: 6.0,
+            button_pad_x: 10.0,
+            input_height: 22.0,
+            input_radius: 5.0,
+            focus: FocusLook::Ring,
+            focus_width: 3.0,
+            switch_w: 32.0,
+            switch_h: 18.0,
+            segmented_height: 22.0,
+            segmented_radius: 6.0,
+            segmented_select: SelectLook::Raised,
+            sidebar_row: 28.0,
+            sidebar_radius: 6.0,
+            // 焦点多半在终端里：系统侧栏这时的选中就是灰底（侧栏有焦点时才是强调色）。
+            sidebar_select: SelectLook::Tint,
+            icon_stroke: 1.2,
+            icon_size: 16.0,
+            title_area: 38.0,
+            card_radius: 10.0,
+        },
+        Os::Windows => Metrics {
+            body: 14.0,
+            small: 12.0,
+            caption: 12.0,
+            button_height: 32.0,
+            button_radius: 4.0,
+            button_pad_x: 12.0,
+            input_height: 32.0,
+            input_radius: 4.0,
+            focus: FocusLook::Underline,
+            focus_width: 2.0,
+            switch_w: 40.0,
+            switch_h: 20.0,
+            segmented_height: 32.0,
+            segmented_radius: 4.0,
+            segmented_select: SelectLook::Bar,
+            sidebar_row: 36.0,
+            sidebar_radius: 4.0,
+            sidebar_select: SelectLook::Bar,
+            icon_stroke: 1.0,
+            icon_size: 16.0,
+            title_area: 32.0,
+            card_radius: 8.0,
+        },
+        Os::Linux => Metrics {
+            body: 14.0,
+            small: 12.0,
+            caption: 12.0,
+            button_height: 34.0,
+            button_radius: 6.0,
+            button_pad_x: 14.0,
+            input_height: 34.0,
+            input_radius: 6.0,
+            focus: FocusLook::Ring,
+            focus_width: 2.0,
+            switch_w: 46.0,
+            switch_h: 26.0,
+            segmented_height: 34.0,
+            segmented_radius: 6.0,
+            segmented_select: SelectLook::Tint,
+            sidebar_row: 36.0,
+            sidebar_radius: 6.0,
+            sidebar_select: SelectLook::Tint,
+            icon_stroke: 1.5,
+            icon_size: 16.0,
+            title_area: 46.0,
+            card_radius: 12.0,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 三个平台的表齐全、在合理范围；几个关键数照各平台的规范。
+    #[test]
+    fn every_platform_has_sane_numbers() {
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            let m = for_os(os);
+            for size in [m.body, m.small, m.caption] {
+                assert!((9.0..=16.0).contains(&size), "{os:?} {size}");
+            }
+            assert!(m.small <= m.body && m.caption <= m.small);
+            for h in [
+                m.button_height,
+                m.input_height,
+                m.segmented_height,
+                m.switch_h,
+            ] {
+                assert!((18.0..=40.0).contains(&h), "{os:?} {h}");
+            }
+            assert!(m.switch_w > m.switch_h);
+            assert!(m.sidebar_row >= 24.0 && m.title_area >= m.button_height);
+            assert!(m.icon_stroke > 0.0 && m.icon_stroke <= 2.0);
+        }
+        assert_eq!(for_os(Os::MacOs).button_height, 22.0);
+        assert_eq!(for_os(Os::Windows).button_height, 32.0);
+        assert_eq!(for_os(Os::Linux).button_height, 34.0);
+        assert_eq!(for_os(Os::MacOs).sidebar_select, SelectLook::Tint);
+        assert_eq!(for_os(Os::Windows).sidebar_select, SelectLook::Bar);
+        assert_eq!(for_os(Os::Windows).focus, FocusLook::Underline);
+    }
+}

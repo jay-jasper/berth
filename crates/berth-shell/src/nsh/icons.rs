@@ -107,10 +107,12 @@ impl Icon {
 /// 一个 `size` pt 见方的图标，描边用令牌 `color` 的颜色。
 pub fn icon(i: Icon, size: f32, color: &str) -> AnyElement {
     let scale = size / 24.0;
+    // 图标是 24 见方画的：描边换算成画出来的粗细（平台的数值）。
+    let stroke = super::appearance::metrics().icon_stroke / scale;
     let mut p = Painter::new()
         .scale(scale, scale)
         .stroke_color(tok(color))
-        .line_width(2.0)
+        .line_width(stroke.clamp(1.0, 3.0))
         .line_cap(LineCap::Round)
         .line_join(LineJoin::Round);
     for d in i.paths() {
@@ -125,14 +127,14 @@ pub fn icon(i: Icon, size: f32, color: &str) -> AnyElement {
 
 /// 图标按钮：22 pt 见方的点击区，悬停有底色，鼠标停住显示 `tip`。
 pub fn icon_button(i: Icon, tip: &str, on_press: impl Fn() + 'static) -> AnyElement {
-    let radius = super::appearance::look().form.radii().0;
+    let radius = super::appearance::metrics().button_radius;
     view()
         .w(px(22.0))
         .h(px(22.0))
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(radius.max(4.0)))
+        .rounded(px(radius))
         .hover(|s| s.bg(tok("hover")))
         .child(icon(i, 14.0, "fg.secondary"))
         .tooltip(text(tip.to_string()))

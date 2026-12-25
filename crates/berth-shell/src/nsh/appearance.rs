@@ -104,6 +104,52 @@ fn packed(name: &str) -> u32 {
     }
 }
 
+/// 动不动：外观里开着动效，并且系统没开「减少动态效果」（原生风格 spec §2）。
+pub(super) fn motion_on() -> bool {
+    motion(
+        look().form.motion,
+        super::REDUCE_MOTION.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+fn motion(enabled: bool, reduce: bool) -> bool {
+    enabled && !reduce
+}
+
+#[cfg(test)]
+mod motion_tests {
+    /// 外观开关与系统的「减少动态效果」：两边都同意才动。
+    #[test]
+    fn motion_needs_both() {
+        assert!(super::motion(true, false));
+        assert!(!super::motion(true, true));
+        assert!(!super::motion(false, false));
+        assert!(!super::motion(false, true));
+    }
+}
+
+/// 这个平台的界面数值（原生风格 spec §1）。
+pub(super) fn metrics() -> berth_theme::Metrics {
+    berth_theme::metrics::for_os(berth_theme::Os::current())
+}
+
+/// 正文字号：外观里的界面字号（默认是平台的正文字号）。
+pub(super) fn fs_body() -> f32 {
+    look().form.ui_font_size
+}
+
+/// 小字：比正文小平台规定的那么多。
+pub(super) fn fs_small() -> f32 {
+    let m = metrics();
+    (fs_body() - (m.body - m.small)).max(9.0)
+}
+
+/// 说明（最小的一级）。
+pub(super) fn fs_caption() -> f32 {
+    let m = metrics();
+    (fs_body() - (m.body - m.caption)).max(9.0)
+}
+
 /// 一个令牌的颜色。
 pub(super) fn tok(name: &str) -> Rgba {
     rgba(packed(name))

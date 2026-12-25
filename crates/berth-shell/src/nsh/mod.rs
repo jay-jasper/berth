@@ -49,7 +49,7 @@ mod sidebar_view;
 #[cfg(target_os = "macos")]
 mod uiqueue;
 pub use appearance::{Appearance, set_appearance};
-use appearance::{hex, tok};
+use appearance::{fs_small, hex, metrics, tok};
 #[cfg(target_os = "macos")]
 use macos as platform;
 #[cfg(target_os = "windows")]
@@ -431,6 +431,18 @@ pub fn close_notice(id: String) {
 pub fn set_notice_handler(h: Box<dyn Fn(String) + Send + Sync>) {
     *NOTICE_HANDLER.lock().expect("notice handler lock") = Some(std::sync::Arc::from(h));
 }
+
+/// 系统的外观变了（强调色 0xRRGGBB、是不是深色）：交给外壳（「系统」主题跟着变，原生风格 spec §2）。
+type SystemLookHandler = std::sync::Arc<dyn Fn(Option<u32>, bool) + Send + Sync>;
+static SYSTEM_LOOK_HANDLER: Mutex<Option<SystemLookHandler>> = Mutex::new(None);
+
+pub fn set_system_look_handler(h: Box<dyn Fn(Option<u32>, bool) + Send + Sync>) {
+    *SYSTEM_LOOK_HANDLER.lock().expect("system look lock") = Some(std::sync::Arc::from(h));
+}
+
+/// 系统现在要不要少些动效（「减少动态效果」）：engine 线程上读到后记在这里。
+pub(crate) static REDUCE_MOTION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// 通知任务的唤醒端（与外壳状态的唤醒分开：等权限的回答时不挡界面更新）。
 static NOTICE_WAKE: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
@@ -1520,6 +1532,26 @@ pub fn BerthRoot() -> impl IntoElement {
         }
     });
     sidebar_view::install_menu_owner();
+    // 系统的强调色、深浅、「减少动态效果」：读的是响应式的值，系统改了这里重跑。
+    nsh_core::element::effect(move || {
+        let dark = nsh_core::element::dark();
+        let accent = nsh_core::element::accent_color().map(|c| {
+            let rgba: nsh_core::color::Rgba = (if dark { c.dark } else { c.light }).into();
+            u32::from(rgba) >> 8
+        });
+        let reduce = nsh_core::element::reduce_motion();
+        // 换了：给一份新的外观，用到动效的视图重建。
+        if REDUCE_MOTION.swap(reduce, std::sync::atomic::Ordering::Relaxed) != reduce {
+            look.set(std::sync::Arc::new((*appearance::current()).clone()));
+        }
+        let handler = SYSTEM_LOOK_HANDLER
+            .lock()
+            .expect("system look lock")
+            .clone();
+        if let Some(h) = handler {
+            h(accent, dark);
+        }
+    });
     // 点了系统通知（S2b）：交给外壳的回调。
     if cfg!(target_os = "macos") {
         let _presses = spawn(async move {
@@ -1711,6 +1743,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
     let look = appearance::look();
+    let m = metrics();
     let kinds: Vec<crate::form::ButtonKind> =
         form.buttons.iter().map(|b| form.kind_of(b)).collect();
     // 对话框：圆角、阴影、内边距；Compose 框贴着底边、宽一些，其余在窗口上方居中。
@@ -1719,7 +1752,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
         .gap(px(10.0))
         .px(px(16.0))
         .py(px(14.0))
-        .rounded(px(look.form.radii().2.max(8.0)))
+        .rounded(px(m.card_radius))
         .shadow_lg()
         .border(px(1.0))
         .border_color(tok("stroke.subtle"))
@@ -1815,14 +1848,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                     }
                 };
                 let pressed = cancel.clone();
-                let field = nsh_core::element::input()
-                    .px(px(9.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(tok("bg.panel"))
-                    .border(px(1.0))
-                    .border_color(tok("stroke.strong"))
-                    .text_color(tok("fg.primary"))
+                let field = field_look(nsh_core::element::input().h(px(m.input_height)))
                     .default_value(stored.unwrap_or(initial))
                     // 分支名、要找的文字：别把引号、连字符换成花样的。
                     .auto_correct(false)
@@ -1899,14 +1925,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                     .and_then(|m| m.get(&key).cloned());
                 let k = key.clone();
                 let (gained, lost, pasted) = (key.clone(), key.clone(), key.clone());
-                let field = nsh_core::element::input()
-                    .px(px(9.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(tok("bg.panel"))
-                    .border(px(1.0))
-                    .border_color(tok("stroke.strong"))
-                    .text_color(tok("fg.primary"))
+                let field = field_look(nsh_core::element::input().py(px(6.0)))
                     .on_focus(move |_: &()| form_pick(handle, FOCUS, gained.clone()))
                     // 换框时新的可能先得到焦点：只收回自己的。
                     .on_blur(move |_: &()| {
@@ -1966,7 +1985,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 let mut row = view()
                     .px(px(8.0))
                     .py(px(5.0))
-                    .rounded(px(6.0))
+                    .rounded(px(m.sidebar_radius))
                     .hover(|s| s.bg(tok("hover")))
                     .child(text(label));
                 if current {
@@ -1978,20 +1997,22 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 let on = picks.get(&key).map_or(on, |v| v == "1");
                 // 系统风格的开关：胶囊轨道、圆点滑块，开着是强调色（spec §5.9）。
                 // 行为（键盘的空格 / 回车、读屏的开关角色）交给 nsh-base 的 Switch，样子自己画。
+                // 尺寸照平台（macOS 小号 NSSwitch、Windows 11、libadwaita 的比例）。
+                let knob = m.switch_h - 4.0;
                 let thumb = view()
-                    .w(px(11.0))
-                    .h(px(11.0))
-                    .rounded(px(6.0))
+                    .w(px(knob))
+                    .h(px(knob))
+                    .rounded(px(knob / 2.0))
                     .bg(tok("fg.on_accent"))
                     .shadow_sm();
                 let track = view()
-                    .w(px(26.0))
-                    .h(px(15.0))
+                    .w(px(m.switch_w))
+                    .h(px(m.switch_h))
                     .flex_none()
                     .flex_row()
                     .items_center()
                     .px(px(2.0))
-                    .rounded(px(8.0))
+                    .rounded(px(m.switch_h / 2.0))
                     .bg(tok(if on { "accent" } else { "stroke.strong" }));
                 let track = match on {
                     true => track.justify_end(),
@@ -2081,9 +2102,9 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(6.0))
+                        .h(px(m.button_height))
+                        .px(px(m.button_pad_x - 2.0))
+                        .rounded(px(m.button_radius))
                         .bg(tok("bg.raised"))
                         .border(px(0.5))
                         .border_color(tok("stroke.strong"))
@@ -2119,9 +2140,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                 // 点一下（拿到焦点）再按组合键。录的时候菜单先不占快捷键，按下的键才到得了这里。
                 let field = view()
                     .w(px(180.0))
+                    .h(px(m.input_height))
+                    .justify_center()
                     .px(px(8.0))
-                    .py(px(3.0))
-                    .rounded(px(6.0))
+                    .rounded(px(m.input_radius))
                     .bg(tok("bg.panel"))
                     .border(px(1.0))
                     .border_color(tok("stroke.strong"))
@@ -2154,26 +2176,36 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             } => {
                 let current = picks.get(&key).cloned().unwrap_or(selected);
                 // 分段按钮（系统风格）：一条凹槽，选中的那段浮起来。
+                // 选中的样子照平台：macOS 浮起的一块、Windows 下面一道强调色、GNOME 高亮底。
+                use berth_theme::metrics::SelectLook;
                 let mut row = view()
                     .flex_row()
                     .flex_wrap()
                     .gap(px(2.0))
                     .p(px(2.0))
-                    .rounded(px(7.0))
+                    .rounded(px(m.segmented_radius + 1.0))
                     .bg(tok("hover"));
                 for (value, label) in options {
                     let key = key.clone();
                     let mut b = view()
-                        .px(px(10.0))
-                        .py(px(4.0))
-                        .rounded(px(6.0))
+                        .h(px(m.segmented_height - 4.0))
+                        .justify_center()
+                        .px(px(m.button_pad_x))
+                        .rounded(px(m.segmented_radius))
                         .hover(|s| s.bg(tok("hover")))
                         .child(text(label));
                     if value == current {
-                        b = b
-                            .bg(tok("bg.raised"))
-                            .shadow_sm()
-                            .text_color(tok("fg.primary"));
+                        b = match m.segmented_select {
+                            SelectLook::Bar => b
+                                .bg(tok("bg.raised"))
+                                .border_b(px(2.0))
+                                .border_color(tok("accent")),
+                            SelectLook::Tint => b.bg(tok("selected")),
+                            SelectLook::Raised | SelectLook::Accent => {
+                                b.bg(tok("bg.raised")).shadow_sm()
+                            }
+                        }
+                        .text_color(tok("fg.primary"));
                     }
                     row = row.child(b.on_press(move |_: &()| {
                         form_pick(handle, &key, value.clone());
@@ -2217,7 +2249,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                         )
                         .child(
                             text(sidebar_view::truncate_for_width(&sw.label, 11))
-                                .text_size(px(11.0))
+                                .text_size(px(fs_small()))
                                 .text_color(rgb(sw.fg)),
                         )
                         .tooltip(text(sw.label.clone()));
@@ -2238,7 +2270,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
                             .hover(|s| s.bg(tok("hover")))
                             .child(
                                 text(import)
-                                    .text_size(px(11.0))
+                                    .text_size(px(fs_small()))
                                     .text_color(tok("fg.secondary")),
                             )
                             .on_press(move |_: &()| pick_theme_file(handle)),
@@ -2269,9 +2301,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>) -> AnyEl
             ButtonKind::Secondary => ("hover", "fg.primary", "pressed"),
         };
         let mut el = view()
-            .px(px(14.0))
-            .py(px(6.0))
-            .rounded(px(look.form.radii().0.max(6.0)))
+            .h(px(m.button_height))
+            .justify_center()
+            .px(px(m.button_pad_x + 4.0))
+            .rounded(px(m.button_radius))
             .bg(tok(bg))
             .child(text(b.label.clone()).text_color(tok(fg)));
         if b.enabled {
@@ -3097,5 +3130,23 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) ->
             }
             group.into_element()
         }
+    }
+}
+
+/// 输入框的样子（平台的圆角、聚焦样式：macOS / GNOME 外圈变强调色，Windows 底边一道强调色）。
+fn field_look(f: nsh_core::element::Input) -> nsh_core::element::Input {
+    let m = metrics();
+    let f = f
+        .px(px(8.0))
+        .rounded(px(m.input_radius))
+        .bg(tok("bg.panel"))
+        .border(px(1.0))
+        .border_color(tok("stroke.strong"))
+        .text_color(tok("fg.primary"));
+    match m.focus {
+        berth_theme::metrics::FocusLook::Ring => f.focus(|s| s.border_color(tok("accent"))),
+        berth_theme::metrics::FocusLook::Underline => f
+            .border_b(px(m.focus_width))
+            .focus(|s| s.border_color(tok("accent"))),
     }
 }

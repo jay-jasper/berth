@@ -35,6 +35,38 @@ pub struct AppearanceConfig {
     pub icon_follows_theme: bool,
     /// `[appearance]` 里其余的键（造型参数），原样交给 `resolve` 校验。
     pub overrides: Vec<(String, toml::Value)>,
+    /// 系统现在的强调色与深浅（界面读到后填上）：「系统」主题用它（原生风格 spec §2）。
+    pub system: Option<SystemLook>,
+}
+
+/// 系统的外观：用户在系统设置里选的强调色（有的平台没有）、深色还是浅色。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SystemLook {
+    pub accent: Option<crate::Rgba>,
+    pub dark: bool,
+}
+
+/// 「系统」主题的名字（中文名、英文名）。
+pub const SYSTEM_THEME: (&str, &str) = ("系统", "System");
+
+/// 「系统」主题：深色用墨、浅色用纸面的配色做底，强调色换成系统的，背景纯色（不要渐变、光晕）。
+pub fn system_theme(sys: SystemLook) -> ThemeFile {
+    let base = if sys.dark { "墨" } else { "纸面" };
+    let mut t = crate::find_builtin(base).expect("built-in base theme");
+    t.name = SYSTEM_THEME.0.into();
+    t.name_en = Some(SYSTEM_THEME.1.into());
+    t.pairs_with_icon = None;
+    t.appearance = Some(if sys.dark {
+        crate::Appearance::Dark
+    } else {
+        crate::Appearance::Light
+    });
+    if let Some(a) = sys.accent {
+        t.seeds.accent = a;
+        t.seeds.accent2 = None;
+    }
+    t.backdrop = crate::Backdrop::Solid;
+    t
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,15 +106,22 @@ pub fn user_themes(dir: Option<&Path>) -> Vec<(String, ThemeFile)> {
 
 /// 全部主题：(名字, 英文名, 是不是内置)。内置在前（色板顺序），导入的按文件名。
 pub fn list_themes(dir: Option<&Path>) -> Vec<(String, Option<String>, bool)> {
-    crate::builtins()
-        .into_iter()
-        .map(|t| (t.name, t.name_en, true))
-        .chain(
-            user_themes(dir)
-                .into_iter()
-                .map(|(_, t)| (t.name, t.name_en, false)),
-        )
-        .collect()
+    std::iter::once((
+        SYSTEM_THEME.0.to_string(),
+        Some(SYSTEM_THEME.1.to_string()),
+        true,
+    ))
+    .chain(
+        crate::builtins()
+            .into_iter()
+            .map(|t| (t.name, t.name_en, true)),
+    )
+    .chain(
+        user_themes(dir)
+            .into_iter()
+            .map(|(_, t)| (t.name, t.name_en, false)),
+    )
+    .collect()
 }
 
 fn find_theme(name: &str, dir: Option<&Path>) -> Option<ThemeFile> {
@@ -229,7 +268,13 @@ pub fn default_form(theme: &str) -> &'static str {
 pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved, Vec<String>) {
     let mut w = Vec::new();
     let name = cfg.theme.as_deref().unwrap_or(crate::DEFAULT_THEME);
-    let theme = find_theme(name, dir).unwrap_or_else(|| {
+    let system = name == SYSTEM_THEME.0 || name.eq_ignore_ascii_case(SYSTEM_THEME.1);
+    let found = match system {
+        // 还没读到系统的外观：先按浅色、主题自己的强调色。
+        true => Some(system_theme(cfg.system.unwrap_or_default())),
+        false => find_theme(name, dir),
+    };
+    let theme = found.unwrap_or_else(|| {
         w.push(format!(
             "appearance.theme: no theme named {}; using {}",
             shown(name),
@@ -299,7 +344,61 @@ mod tests {
             form: form.map(str::to_string),
             icon_follows_theme: false,
             overrides: kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
+            system: None,
         }
+    }
+
+    /// 「系统」主题跟着系统的强调色与深浅变；别的主题不看系统。
+    #[test]
+    fn the_system_theme_follows_the_system() {
+        let with = |name: &str, sys: SystemLook| {
+            let mut c = cfg(Some(name), None, &[]);
+            c.system = Some(sys);
+            resolve(&c, None, Os::MacOs).0
+        };
+        let red = crate::Rgba::rgb(0xff3b30);
+        let blue = crate::Rgba::rgb(0x0a84ff);
+        let dark_red = with(
+            "系统",
+            SystemLook {
+                accent: Some(red),
+                dark: true,
+            },
+        );
+        let light_blue = with(
+            "System",
+            SystemLook {
+                accent: Some(blue),
+                dark: false,
+            },
+        );
+        assert_eq!(dark_red.tokens.appearance, crate::Appearance::Dark);
+        assert_eq!(light_blue.tokens.appearance, crate::Appearance::Light);
+        assert_eq!(dark_red.theme.seeds.accent, red);
+        assert_eq!(light_blue.theme.seeds.accent, blue);
+        assert_ne!(dark_red.tokens.ui["accent"], light_blue.tokens.ui["accent"]);
+        // 没有系统强调色（Linux 没有门户）：用底色主题自己的，不出错。
+        let plain = with(
+            "系统",
+            SystemLook {
+                accent: None,
+                dark: false,
+            },
+        );
+        assert_eq!(
+            plain.theme.seeds.accent,
+            crate::find_builtin("纸面").unwrap().seeds.accent
+        );
+        // 别的主题不看系统。
+        let dusk = with(
+            "暮色",
+            SystemLook {
+                accent: Some(red),
+                dark: false,
+            },
+        );
+        assert_ne!(dusk.theme.seeds.accent, red);
+        assert_eq!(list_themes(None)[0].0, "系统");
     }
 
     #[test]
@@ -354,7 +453,10 @@ mod tests {
         let (r, _) = resolve(&cfg(Some("b"), None, &[]), Some(&dir), Os::MacOs);
         assert_eq!(r.theme.seeds.accent, crate::Rgba::rgb(0x00ff00));
         let names: Vec<String> = list_themes(Some(&dir)).into_iter().map(|t| t.0).collect();
-        assert!(names.len() >= 17 + 2 && names[0] == "暮色", "{names:?}");
+        assert!(
+            names.len() >= 18 + 2 && names[0] == "系统" && names[1] == "暮色",
+            "{names:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

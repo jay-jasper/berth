@@ -99,7 +99,7 @@ use berth_i18n::tr;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
 
-use super::appearance::{look, tok};
+use super::appearance::{fs_body, fs_caption, fs_small, look, metrics, motion_on, tok};
 use super::icons::{Icon, icon, icon_button};
 use super::{List, Ring, Sidebar, SidebarAction, SidebarEntry, WorktreeLine, sidebar_action};
 
@@ -147,7 +147,7 @@ fn cols_for(width: f32) -> usize {
 
 pub(super) fn small(s: impl Into<String>, color: &'static str) -> AnyElement {
     text(s.into())
-        .text_size(px(11.0))
+        .text_size(px(fs_small()))
         .text_color(tok(color))
         .into_element()
 }
@@ -220,7 +220,7 @@ fn agent_badge(agent: &str, ring: Ring) -> AnyElement {
     } else {
         tile.bg(rgb(color)).child(
             text(letter)
-                .text_size(px(11.0))
+                .text_size(px(fs_small()))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(0xffffff)),
         )
@@ -238,7 +238,7 @@ fn agent_badge(agent: &str, ring: Ring) -> AnyElement {
             .border(px(2.0))
             .border_color(tok("bg.sidebar"));
         // 等你的点轻轻呼吸（外观关了动效、或系统要求减少动态效果时 nsh 不动）。
-        if ring == Ring::Attention && look().form.motion {
+        if ring == Ring::Attention && motion_on() {
             dot = dot.animate_pulse();
         }
         wrap = wrap.child(dot);
@@ -436,7 +436,7 @@ fn chip(label: String, fg: &'static str, bg: &'static str) -> AnyElement {
         .px(px(6.0))
         .rounded(px(8.0))
         .bg(tok(bg))
-        .child(text(label).text_size(px(10.5)).text_color(tok(fg)))
+        .child(text(label).text_size(px(fs_caption())).text_color(tok(fg)))
         .into_element()
 }
 
@@ -446,13 +446,16 @@ pub(super) fn text_button(label: String, primary: bool, action: impl Fn() + 'sta
     } else {
         ("hover", "fg.primary")
     };
+    // 侧栏、卡片里的按钮：平台小一号的按钮（高度比正文按钮矮 4，圆角、左右照平台）。
+    let m = metrics();
     view()
-        .px(px(10.0))
-        .py(px(3.0))
-        .rounded(px(6.0))
+        .h(px(m.button_height - 4.0))
+        .justify_center()
+        .px(px(m.button_pad_x))
+        .rounded(px(m.button_radius))
         .bg(tok(bg))
         .hover(|s| s.bg(tok(if primary { "accent2" } else { "pressed" })))
-        .child(text(label).text_size(px(11.5)).text_color(tok(fg)))
+        .child(text(label).text_size(px(fs_small())).text_color(tok(fg)))
         .on_press(move |_: &()| action())
         .into_element()
 }
@@ -493,7 +496,7 @@ fn host_lines(
                         })
                         .child(
                             text(name.clone())
-                                .text_size(px(12.5))
+                                .text_size(px(fs_body()))
                                 .text_color(tok("fg.primary")),
                         )
                         .child(small(
@@ -548,7 +551,7 @@ fn host_lines(
                 .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(tok(tone)))
                 .child(
                     text(r.label)
-                        .text_size(px(12.0))
+                        .text_size(px(fs_body()))
                         .text_color(tok("fg.secondary")),
                 ),
         );
@@ -752,7 +755,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> 
             card = card.child(
                 text(c)
                     .font_family("monospace")
-                    .text_size(px(11.0))
+                    .text_size(px(fs_small()))
                     .text_color(tok("fg.secondary")),
             );
         }
@@ -810,7 +813,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         let mut spin = view()
             .flex_none()
             .child(icon(Icon::Spinner, 12.0, "status.working"));
-        if a.form.motion {
+        if motion_on() {
             spin = spin.animate_spin();
         }
         first = first.child(spin);
@@ -905,15 +908,16 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         .ml(px(if indent { 10.0 } else { 0.0 }))
         .px(px(8.0))
         .py(px((h - 22.0).max(2.0) / 2.0))
-        .rounded(px(a.form.radii().0.max(5.0)))
+        .rounded(px(metrics().sidebar_radius))
         .hover(|s| s.bg(tok("hover")))
         .child(agent_badge(&row.agent, row.ring))
         .child(body);
     if row.selected {
-        line = line
-            .bg(tok("selected"))
-            .border(px(1.0))
-            .border_color(tok("accent.soft"));
+        line = line.bg(tok("selected"));
+        // Windows 11 的列表：选中的左边一道强调色。
+        if metrics().sidebar_select == berth_theme::metrics::SelectLook::Bar {
+            line = line.border_l(px(3.0)).border_color(tok("accent"));
+        }
     } else if row.beside {
         line = line.bg(tok("hover"));
     }
@@ -972,7 +976,7 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
     use berth_theme::form::TitleBar;
     match title_bar {
         TitleBar::System => 34.0,
-        TitleBar::Unified => reported_top.max(38.0),
+        TitleBar::Unified => reported_top.max(metrics().title_area),
         TitleBar::Compact => reported_top.max(28.0),
     }
 }
@@ -996,7 +1000,7 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str) -> AnyElement {
             .gap(px(6.0))
             .px(px(8.0))
             .py(px(3.0))
-            .rounded(px(6.0))
+            .rounded(px(metrics().button_radius))
             .label(match t.status.is_empty() {
                 true => t.title.clone(),
                 false => format!("{} · {}", t.title, t.status),

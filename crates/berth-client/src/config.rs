@@ -966,6 +966,7 @@ mod tests {
                     form: None,
                     icon_follows_theme: true,
                     overrides: vec![("radius".into(), toml::Value::Integer(4))],
+                    system: None,
                 },
                 naming_command: vec!["my-agent".into(), "-q".into()],
                 notify_command: vec!["/bin/push".into(), "-x".into()],

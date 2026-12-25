@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use berth_i18n::tr;
 use nsh_core::prelude::*;
 
-use super::appearance::tok;
+use super::appearance::{fs_small, tok};
 use super::{FeedChoice, SidebarAction, sidebar_action, wake_engine};
 
 /// 卡片的种类（对着 daemon 的 `ChatCardKind`）。
@@ -100,7 +100,8 @@ fn body(s: &str) -> String {
 }
 
 fn card(handle: u32, pane: &str, index: usize, c: &ChatCardView) -> AnyElement {
-    let label = |s: String, color: &'static str| text(s).text_size(px(11.5)).text_color(tok(color));
+    let label =
+        |s: String, color: &'static str| text(s).text_size(px(fs_small())).text_color(tok(color));
     let mut col = view().flex_col().gap(px(4.0)).px(px(12.0)).py(px(8.0));
     match c.kind {
         ChatKind::User => {
@@ -147,7 +148,7 @@ fn card(handle: u32, pane: &str, index: usize, c: &ChatCardView) -> AnyElement {
                 col = col.child(
                     text(body(&c.text))
                         .font_family("monospace")
-                        .text_size(px(11.5))
+                        .text_size(px(fs_small()))
                         .text_color(tok("fg.secondary")),
                 );
             }
@@ -291,7 +292,7 @@ pub(super) fn chat_view(handle: u32, chat: Arc<ChatView>) -> AnyElement {
         col = col.child(
             view().px(px(12.0)).child(
                 text(status)
-                    .text_size(px(11.0))
+                    .text_size(px(fs_small()))
                     .text_color(tok("fg.tertiary")),
             ),
         );

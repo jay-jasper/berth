@@ -6059,6 +6059,29 @@ pub fn setup(shell: &NshShellHost) {
             });
         }));
     }));
+    // 系统的强调色、深浅变了：用「系统」主题时跟着换（原生风格 spec §2）。
+    berth_shell::nsh::set_system_look_handler(Box::new(|accent, dark| {
+        post_ui(Box::new(move || {
+            with_app(|a| {
+                let look = berth_theme::SystemLook {
+                    accent: accent.map(berth_theme::Rgba::rgb),
+                    dark,
+                };
+                let redraw = {
+                    let mut s = a.settings.borrow_mut();
+                    let redraw = s.set_system(look);
+                    if redraw {
+                        s.apply(&mut a.model.borrow_mut());
+                    }
+                    redraw
+                };
+                if redraw {
+                    a.apply(Event::ThemeChanged);
+                    a.redraw_all();
+                }
+            })
+        }));
+    }));
     // 点了系统通知：回到那个 pane（S2b）。
     berth_shell::nsh::set_notice_handler(Box::new(|id| {
         post_ui(Box::new(move || {

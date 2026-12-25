@@ -206,11 +206,11 @@ fn toggle(key: &str, label: &str, values: &Values) -> Item {
     }
 }
 
-/// 色板：内置的在前，导入的在后。英文界面用英文名。
+/// 色板：「系统」第一个，内置的在前，导入的在后。英文界面用英文名。
 pub fn swatches(dir: Option<&std::path::Path>) -> Vec<Swatch> {
     let en = berth_i18n::lang() == berth_i18n::Lang::En;
-    berth_theme::builtins()
-        .into_iter()
+    std::iter::once(berth_theme::resolve::system_theme(Default::default()))
+        .chain(berth_theme::builtins())
         .chain(
             berth_theme::resolve::user_themes(dir)
                 .into_iter()

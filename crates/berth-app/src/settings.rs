@@ -24,6 +24,8 @@ pub struct Settings {
     pub appearance: berth_theme::Resolved,
     /// 背景图模糊好的：(原图, 半径, 模糊过的)。和现在的背景对得上才用。
     pub blurred: Option<(PathBuf, f32, PathBuf)>,
+    /// 系统的强调色与深浅（界面读到的）：「系统」主题用。
+    system: Option<berth_theme::SystemLook>,
 }
 
 impl Settings {
@@ -39,7 +41,24 @@ impl Settings {
             appearance: berth_theme::resolve(&Default::default(), None, berth_theme::Os::current())
                 .0,
             blurred: None,
+            system: None,
         }
+    }
+
+    /// 系统的外观变了。返回要不要重画（现在用的是「系统」主题才要）。
+    pub fn set_system(&mut self, look: berth_theme::SystemLook) -> bool {
+        if self.system == Some(look) {
+            return false;
+        }
+        self.system = Some(look);
+        let appearance = self.config().appearance;
+        let follows = appearance.theme.as_deref().is_some_and(|t| {
+            t == berth_theme::SYSTEM_THEME.0 || t.eq_ignore_ascii_case(berth_theme::SYSTEM_THEME.1)
+        });
+        if follows {
+            let _ = self.set_look(&appearance);
+        }
+        follows
     }
 
     fn file(&self) -> Result<Option<String>, String> {
@@ -115,8 +134,10 @@ impl Settings {
 
     /// 按这份外观算主题与终端颜色（`[colors]` 照旧盖在上面），返回警告。
     fn set_look(&mut self, appearance: &berth_theme::AppearanceConfig) -> Vec<String> {
+        let mut appearance = appearance.clone();
+        appearance.system = self.system;
         let (resolved, warnings) = berth_theme::resolve(
-            appearance,
+            &appearance,
             self.themes_dir().as_deref(),
             berth_theme::Os::current(),
         );

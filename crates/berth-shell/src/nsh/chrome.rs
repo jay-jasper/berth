@@ -16,7 +16,7 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
         t.height = Some(px(if title_bar == TitleBar::Compact {
             28.0
         } else {
-            38.0
+            super::appearance::metrics().title_area
         }));
         a.title_bar = Some(t);
     }
