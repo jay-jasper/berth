@@ -67,12 +67,16 @@ pub enum Ask {
     },
     /// 设置的快捷键页：`[keys]` 现在写的、上一次保存的结果。
     Keys(Vec<(String, String)>, Option<String>),
-    /// 设置的远端页：配置里的远端。
-    Remotes(Vec<String>),
-    /// 设置窗口：打开时的配置；上一次保存的问题与那次填的（没有就是 None）。
+    /// 设置的远端机器页：配置里的远端、上一次改的结果。
+    Remotes(Vec<berth_client::config::Remote>, Option<String>),
+    /// 设置的远程控制页：daemon 说的状态（还没问到是 None）、上一次的结果。
+    RemoteCtl(Option<term_proto::msg::RemoteControlReply>, Option<String>),
+    /// 设置窗口的数据页（`settings_pages`）：打开时的配置；上一次保存的问题与那次填的；哪一页、搜的字。
     Settings(
         Box<berth_client::config::Config>,
         Option<(String, berth_shell::form::Submit)>,
+        String,
+        String,
     ),
 }
 
@@ -177,20 +181,30 @@ pub fn form(ask: &Ask) -> Form {
     if let Ask::Keys(keys, status) = ask {
         return crate::prefs::keys_form(keys, status.clone());
     }
-    if let Ask::Remotes(names) = ask {
-        return crate::prefs::remotes_form(names);
+    if let Ask::Remotes(remotes, status) = ask {
+        return crate::prefs::remotes_form(remotes, status.clone());
+    }
+    if let Ask::RemoteCtl(reply, status) = ask {
+        return crate::prefs::remote_control_form(reply.as_ref(), status.clone());
     }
     if let Ask::Welcome { language } = ask {
         return crate::welcome::form(language);
     }
-    if let Ask::Settings(config, status) = ask {
-        let mut f = match status {
-            Some((why, typed)) => {
-                crate::settings_form::form(config, Some(why.clone()), Some(typed))
-            }
-            None => crate::settings_form::form(config, None, None),
+    if let Ask::Settings(config, status, page, query) = ask {
+        let (why, typed) = match status {
+            Some((why, typed)) => (Some(why.clone()), Some(typed)),
+            None => (None, None),
         };
-        f.items.splice(0..0, crate::prefs::tabs("general"));
+        let mut f = crate::settings_pages::form(page, config, why, typed, query);
+        // 搜索时左边只留有匹配项的页。
+        let tabs = match query.trim().is_empty() {
+            true => crate::prefs::tabs(page),
+            false => crate::prefs::tabs_only(
+                page,
+                &crate::settings_pages::pages_with_hits(config, query),
+            ),
+        };
+        f.items.splice(0..0, tabs);
         return f;
     }
     if let Ask::Rename { current, .. } | Ask::RenameTab { current, .. } = ask {
@@ -439,7 +453,8 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::TryCompare { .. }
         | Ask::Appearance(_)
         | Ask::Keys(..)
-        | Ask::Remotes(_)
+        | Ask::Remotes(..)
+        | Ask::RemoteCtl(..)
         | Ask::Settings(..) => {
             unreachable!("built above")
         }

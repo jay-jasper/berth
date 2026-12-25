@@ -15,6 +15,8 @@ pub struct Appearance {
     pub form: berth_theme::Form,
     pub backdrop: berth_theme::Backdrop,
     pub dark: bool,
+    /// 用的是「系统」主题：侧栏透出系统材质（原生的样子）；别的主题各块面板用主题自己的颜色。
+    pub system: bool,
     /// 终端的背景色（0xRRGGBB，含 `[colors]` 改过的）：画布四周留白用它，看起来是一块。
     pub term_bg: u32,
     /// 平铺背景图的原尺寸（像素）；读不出来是 `None`（按原尺寸居中画一张）。由界面读好填上。
@@ -44,6 +46,7 @@ impl Appearance {
             form: r.form.clone(),
             backdrop: r.theme.backdrop.clone(),
             dark: r.tokens.appearance == berth_theme::Appearance::Dark,
+            system: r.theme.name == berth_theme::SYSTEM_THEME.0,
             term_bg: r.tokens.term.background.u32(),
             tile: None,
         }
@@ -164,8 +167,11 @@ pub(super) fn tok_alpha(name: &str, k: f32) -> Rgba {
 
 /// 用不用系统材质（spec §5.9）：平铺的造型，侧栏透出 macOS 的毛玻璃、Windows 11 的 Mica。
 /// Linux 上 nsh 没有窗口材质。
+/// 只在「系统」主题下透出：自己配色的主题，各块面板（侧栏、内容、标题区）用主题颜色、深浅只差一点，
+/// 不要一块灰的毛玻璃挨着一块米色。
 pub(super) fn material() -> bool {
     (cfg!(target_os = "macos") || cfg!(windows))
+        && look().system
         && look().form.panels == berth_theme::form::Panels::Flat
 }
 

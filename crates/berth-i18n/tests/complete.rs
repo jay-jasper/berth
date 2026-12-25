@@ -50,13 +50,18 @@ fn scan(dir: &Path, found: &mut BTreeMap<String, String>) {
             let text = std::fs::read_to_string(&path)
                 .unwrap()
                 .replace("\r\n", "\n");
-            for (i, _) in text.match_indices("tr!(") {
-                // `include_str!(` 这类不算：前面得是单词的边界。
+            // `t!("…")`：设置项的名字与说明（settings_pages 里，原文与译文一起记着，搜索两样都搜）。
+            let hits = text
+                .match_indices("tr!(")
+                .map(|(i, _)| (i, 4))
+                .chain(text.match_indices("t!(").map(|(i, _)| (i, 3)));
+            for (i, len) in hits {
+                // `include_str!(`、`assert!(` 这类不算：前面得是单词的边界。
                 let before = text[..i].chars().next_back();
                 if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
                     continue;
                 }
-                let rest = text[i + 4..].trim_start();
+                let rest = text[i + len..].trim_start();
                 let Some(rest) = rest.strip_prefix('"') else {
                     continue;
                 };

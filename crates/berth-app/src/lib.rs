@@ -20,7 +20,7 @@ pub mod palette;
 pub mod prefs;
 pub mod review;
 pub mod settings;
-pub mod settings_form;
+pub mod settings_pages;
 pub mod sidebar;
 pub mod smoke;
 pub mod splits;

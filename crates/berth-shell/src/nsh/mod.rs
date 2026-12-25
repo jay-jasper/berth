@@ -214,12 +214,14 @@ fn prefs_window(
     forms: Signal<Forms>,
     raise: Signal<u64>,
 ) -> AnyElement {
+    let title_text = title.clone();
     window()
         .id(format!("p{handle}"))
         .title(title)
         // 设置窗口：没有最小化、缩放，Esc 关，不进程序坞（macOS 偏好设置的窗口）。
         .kind(nsh_core::desktop::WindowKind::Dialog)
         .default_size(nsh_core::geometry::size(px(760.0), px(560.0)))
+        .attributes(chrome::prefs_attributes())
         .on_open_change(move |e| {
             if !e.open {
                 window_closed(handle);
@@ -240,6 +242,21 @@ fn prefs_window(
                     }
                     view().into_element()
                 }),
+                // 标题区：和内容一个颜色，能拖动窗口；系统的窗口按钮在左边。
+                view()
+                    .h(px(metrics().title_area))
+                    .flex_none()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .window_drag(true)
+                    .bg(|| AdaptiveColor::from(tok("bg.panel")))
+                    .child(
+                        text(title_text.clone())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(|| AdaptiveColor::from(tok("fg.secondary"))),
+                    )
+                    .into_element(),
                 view()
                     .flex_1()
                     .bg(|| AdaptiveColor::from(tok("bg.panel")))
@@ -1770,8 +1787,14 @@ fn prefs_form_for(forms: &Forms, handle: u32) -> AnyElement {
 fn page_icon(action: &str) -> icons::Icon {
     match action.trim_start_matches("page:") {
         "appearance" => icons::Icon::Palette,
+        "terminal" => icons::Icon::Terminal,
+        "agents" => icons::Icon::Compose,
+        "notify" => icons::Icon::Inbox,
         "keys" => icons::Icon::Keyboard,
         "remotes" => icons::Icon::Server,
+        "remote" => icons::Icon::Open,
+        "privacy" => icons::Icon::Eye,
+        "advanced" => icons::Icon::More,
         _ => icons::Icon::Settings,
     }
 }
@@ -1779,12 +1802,33 @@ fn page_icon(action: &str) -> icons::Icon {
 /// Windows / GNOME 设置窗口左边的页面列表：图标加字，选中的有底色（Windows 另有左边一道强调色）。
 fn prefs_nav(handle: u32, pages: Vec<(String, String, bool)>) -> AnyElement {
     let m = metrics();
+    // 最上面的搜索框：所有页里的设置都搜得到（打的字记着，重画时照旧）。
+    let typed = FORM_TEXTS
+        .lock()
+        .expect("form lock")
+        .get(&handle)
+        .and_then(|t| t.get("__search").cloned())
+        .unwrap_or_default();
+    let search = field_look(nsh_core::element::input().h(px(m.input_height)))
+        .default_value(typed)
+        .placeholder(tr!("搜索设置").to_string())
+        .auto_correct(false)
+        .on_change(move |t: &str| {
+            FORM_TEXTS
+                .lock()
+                .expect("form lock")
+                .entry(handle)
+                .or_default()
+                .insert("__search".into(), t.to_owned());
+            form_submit(handle, &format!("search:{t}"));
+        });
     let mut col = view()
         .flex_col()
         .gap(px(2.0))
-        .w(px(180.0))
+        .w(px(190.0))
         .flex_none()
-        .pt(px(6.0));
+        .pt(px(2.0))
+        .child(view().pb(px(8.0)).child(search));
     for (label, action, current) in pages {
         let icon = page_icon(&action);
         let mut b = view()
@@ -1931,8 +1975,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             _ => None,
         })
         .collect();
-    // macOS：页签在顶上；Windows、GNOME：页面列表在左边（各自设置窗口的样子，原生风格 spec §4、§5）。
-    let side_nav = prefs && !cfg!(target_os = "macos");
+    // 设置窗口：三个平台都是左边一列页面、最上面搜索（设置重做 spec：照 Rex、Warp、Orca、cmux）。
+    let side_nav = prefs;
     let nav = side_nav.then(|| prefs_nav(handle, pages.clone()));
     let head = match (prefs, side_nav) {
         (true, false) => panel.child(prefs_toolbar(handle, pages)),
@@ -2704,7 +2748,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         return overlay()
             .left_0()
             .right_0()
-            .top_0()
+            .top(px(metrics().title_area))
             .bottom_0()
             .flex_col()
             .child(dialog.flex_1())

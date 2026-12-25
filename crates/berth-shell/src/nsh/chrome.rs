@@ -44,6 +44,16 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
     a
 }
 
+/// 设置窗口：也隐藏系统标题栏（标题区和内容一个颜色，不要一条白的系统标题栏），不透出材质。
+pub(super) fn prefs_attributes() -> nsh_core::desktop::WindowAttributes {
+    let mut a = nsh_core::desktop::WindowAttributes::default();
+    let mut t = TitleBarOptions::default();
+    t.style = TitleBarStyle::Hidden;
+    t.height = Some(px(super::appearance::metrics().title_area));
+    a.title_bar = Some(t);
+    a
+}
+
 fn rgba_of(c: berth_theme::Rgba) -> Rgba {
     nsh_core::color::rgba((c.u32() << 8) | u32::from(c.a))
 }

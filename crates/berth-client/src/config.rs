@@ -402,6 +402,8 @@ pub enum Setting {
     Float(f64),
     Bool(bool),
     List(Vec<String>),
+    /// 列表的列表（`[try] agents`：每个是命令与参数）。
+    Lists(Vec<Vec<String>>),
     /// 删掉这个键（回到默认）。
     Remove,
 }
@@ -426,10 +428,11 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
             Setting::Int(n) => toml_edit::value(*n),
             Setting::Float(f) => toml_edit::value(*f),
             Setting::Bool(b) => toml_edit::value(*b),
-            Setting::List(items) => {
+            Setting::List(items) => toml_edit::value(str_array(items)),
+            Setting::Lists(lists) => {
                 let mut a = toml_edit::Array::new();
-                for i in items {
-                    a.push(i.as_str());
+                for l in lists {
+                    a.push(str_array(l));
                 }
                 toml_edit::value(a)
             }
@@ -443,8 +446,46 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
         }
         doc[table][key] = item;
     }
-    let text = doc.to_string();
-    let (_, before) = parse(&old);
+    commit(path, &old, &doc.to_string())
+}
+
+fn str_array(items: &[String]) -> toml_edit::Array {
+    let mut a = toml_edit::Array::new();
+    for i in items {
+        a.push(i.as_str());
+    }
+    a
+}
+
+/// 换掉配置里的远端机器（`[[remote]]` 全部换成 `remotes`），别的原样留着。
+pub fn write_remotes(path: &Path, remotes: &[Remote]) -> Result<(), String> {
+    let old = read(path)?.unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = old
+        .parse()
+        .map_err(|e| berth_i18n::tr!("配置文件有语法错误，先在文件里改好：{e}", e = e))?;
+    let mut list = toml_edit::ArrayOfTables::new();
+    for r in remotes {
+        let mut t = toml_edit::Table::new();
+        t["name"] = toml_edit::value(r.name.as_str());
+        match &r.via {
+            RemoteVia::Ssh(target) => t["ssh"] = toml_edit::value(target.as_str()),
+            RemoteVia::Command(argv) => t["command"] = toml_edit::value(str_array(argv)),
+        }
+        list.push(t);
+    }
+    match list.is_empty() {
+        true => {
+            doc.remove("remote");
+        }
+        false => doc["remote"] = toml_edit::Item::ArrayOfTables(list),
+    }
+    commit(path, &old, &doc.to_string())
+}
+
+/// 检查改过的配置（没改出新问题才写）、先写到旁边再改名。
+fn commit(path: &Path, old: &str, text: &str) -> Result<(), String> {
+    let text = text.to_string();
+    let (_, before) = parse(old);
     let (config, after) = parse(&text);
     if config.is_none() {
         return Err(after.join("; "));
@@ -1172,5 +1213,58 @@ mod tests {
         let (c, w) = parse("[remote_control]\nlisten = \"192.168.1.5:7420\"\n");
         assert_eq!(c.unwrap().remote_control_listen, "192.168.1.5:7420");
         assert!(w.is_empty(), "{w:?}");
+    }
+
+    /// 远端机器整组换掉：写成 [[remote]]，别的内容与注释不动；删到一台都没有也行。
+    #[test]
+    fn remotes_are_written_as_an_array_of_tables() {
+        let dir = std::env::temp_dir().join(format!("berth-remotes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            "# 我的\n[font]\nsize = 12\n[[remote]]\nname = \"old\"\nssh = \"me@old\"\n",
+        )
+        .unwrap();
+        let want = vec![
+            Remote {
+                name: "dev box".into(),
+                via: RemoteVia::Ssh("me@dev".into()),
+            },
+            Remote {
+                name: "pi".into(),
+                via: RemoteVia::Command(vec!["sh".into(), "-c".into(), "x \"y\"".into()]),
+            },
+        ];
+        write_remotes(&path, &want).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# 我的") && text.contains("size = 12"),
+            "{text}"
+        );
+        assert_eq!(load(&path).0.unwrap().remotes, want);
+        write_remotes(&path, &[]).unwrap();
+        assert!(load(&path).0.unwrap().remotes.is_empty());
+        write_settings(
+            &path,
+            &[(
+                "try",
+                "agents",
+                Setting::Lists(vec![
+                    vec!["claude".into()],
+                    vec!["aider".into(), "--yes".into()],
+                ]),
+            )],
+        )
+        .unwrap();
+        assert_eq!(
+            load(&path).0.unwrap().try_agents,
+            vec![
+                vec!["claude".to_string()],
+                vec!["aider".into(), "--yes".into()]
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

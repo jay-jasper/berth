@@ -1858,7 +1858,8 @@ impl App {
                 | Ask::TryCompare { .. }
                 | Ask::Appearance(_)
                 | Ask::Keys(..)
-                | Ask::Remotes(_)
+                | Ask::Remotes(..)
+                | Ask::RemoteCtl(..)
                 | Ask::Settings(..)
                 | Ask::Pairing { .. },
             ) => {}
@@ -2625,7 +2626,10 @@ impl App {
         let pw = window_of(berth_shell::nsh::open_prefs_window(tr!("设置").to_string()));
         self.prefs.set(Some(pw));
         let config = self.settings.borrow().config();
-        self.ask(pw, Ask::Settings(Box::new(config), None));
+        self.ask(
+            pw,
+            Ask::Settings(Box::new(config), None, "general".into(), String::new()),
+        );
     }
 
     /// 设置换到另一页（当前页没保存的改动不带过去）。
@@ -2644,31 +2648,143 @@ impl App {
             "appearance" => self.open_appearance(w),
             "keys" => self.ask(w, Ask::Keys(config.keys, None)),
             "remotes" => {
-                let names = self
-                    .settings
-                    .borrow()
-                    .remotes()
-                    .into_iter()
-                    .map(|r| r.name)
-                    .collect();
-                self.ask(w, Ask::Remotes(names));
+                let remotes = self.settings.borrow().remotes();
+                self.ask(w, Ask::Remotes(remotes, None));
             }
-            _ => self.ask(w, Ask::Settings(Box::new(config), None)),
+            "remote" => self.open_remote_control(w, None),
+            _ => self.ask(
+                w,
+                Ask::Settings(Box::new(config), None, page.into(), String::new()),
+            ),
         }
     }
 
-    /// 快捷键页、远端页的按钮。
+    /// 远程控制页：先画出来（正在问），问到 daemon 的状态再画一次。
+    fn open_remote_control(self: &Rc<App>, w: WindowId, status: Option<String>) {
+        self.ask(w, Ask::RemoteCtl(None, status.clone()));
+        self.remote_control_request(w, term_proto::msg::RemoteControlRequest::default(), status);
+    }
+
+    /// 问本机 daemon 远程控制的状态（或配对、吊销），答了把远程控制页换成新的。
+    fn remote_control_request(
+        &self,
+        w: WindowId,
+        req: term_proto::msg::RemoteControlRequest,
+        status: Option<String>,
+    ) {
+        let at = self.daemon_at();
+        std::thread::spawn(move || {
+            let got =
+                crate::review::request_once(&at, term_proto::msg::request::Req::RemoteControl(req));
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    if !matches!(a.asks.borrow().get(&w), Some(Ask::RemoteCtl(..))) {
+                        return;
+                    }
+                    match got {
+                        Ok(term_proto::msg::response::Resp::RemoteControl(r)) => {
+                            a.ask(w, Ask::RemoteCtl(Some(r), status))
+                        }
+                        Ok(_) => {}
+                        Err(e) => a.ask(w, Ask::RemoteCtl(None, Some(e))),
+                    }
+                })
+            }));
+        });
+    }
+
+    /// 搜索框里的字变了：显示所有页里匹配的项（空了回到原来那页）。
+    fn prefs_search(self: &Rc<App>, w: WindowId, query: String) {
+        let page = match self.asks.borrow().get(&w) {
+            Some(Ask::Settings(_, _, page, _)) => page.clone(),
+            _ => "general".into(),
+        };
+        let config = self.settings.borrow().config();
+        self.ask(w, Ask::Settings(Box::new(config), None, page, query));
+    }
+
+    /// 快捷键页、远端机器页、远程控制页的按钮。
     fn prefs_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
         let path = self.settings.borrow().path();
         let keys = self.settings.borrow().config().keys;
-        let edits = match submit.action.as_str() {
+        let action = submit.action.as_str();
+        match action {
             berth_shell::form::CANCEL => return self.answer(w, false),
-            crate::settings_form::OPEN_FILE => {
+            crate::settings_pages::OPEN_FILE => {
                 if let Some(path) = path {
                     open_in_editor(&path);
                 }
-                return self.answer(w, false);
+                return;
             }
+            crate::prefs::REMOTE_ADD => {
+                let now = self.settings.borrow().remotes();
+                let Some(path) = path else { return };
+                let status = match crate::prefs::remote_added(&now, submit)
+                    .and_then(|all| berth_client::config::write_remotes(&path, &all))
+                {
+                    Ok(()) => {
+                        self.refresh_settings();
+                        tr!("已保存").to_string()
+                    }
+                    Err(why) => why,
+                };
+                let remotes = self.settings.borrow().remotes();
+                return self.ask(w, Ask::Remotes(remotes, Some(status)));
+            }
+            a if a.starts_with(crate::prefs::REMOTE_DEL) => {
+                let mut now = self.settings.borrow().remotes();
+                let Some(path) = path else { return };
+                if let Some(i) = a[crate::prefs::REMOTE_DEL.len()..]
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|i| *i < now.len())
+                {
+                    now.remove(i);
+                }
+                let status = match berth_client::config::write_remotes(&path, &now) {
+                    Ok(()) => {
+                        self.refresh_settings();
+                        tr!("已保存").to_string()
+                    }
+                    Err(why) => why,
+                };
+                let remotes = self.settings.borrow().remotes();
+                return self.ask(w, Ask::Remotes(remotes, Some(status)));
+            }
+            crate::prefs::RC_PAIR => return self.pair_device(w),
+            a if a.starts_with(crate::prefs::RC_REVOKE) => {
+                let req = term_proto::msg::RemoteControlRequest {
+                    revoke: a[crate::prefs::RC_REVOKE.len()..].to_string(),
+                    ..Default::default()
+                };
+                return self.remote_control_request(w, req, Some(tr!("已吊销").into()));
+            }
+            crate::prefs::RC_SAVE => {
+                let Some(path) = path else { return };
+                let listen = submit.text("rc_listen").trim().to_string();
+                let now = self.settings.borrow().config().remote_control_listen;
+                if listen == now {
+                    return;
+                }
+                let status = match berth_client::config::write_settings(
+                    &path,
+                    &[(
+                        "remote_control",
+                        "listen",
+                        berth_client::config::Setting::Str(listen),
+                    )],
+                ) {
+                    Ok(()) => {
+                        self.refresh_settings();
+                        tr!("已保存，重启 daemon 后生效（berth daemon restart）").to_string()
+                    }
+                    Err(why) => why,
+                };
+                return self.open_remote_control(w, Some(status));
+            }
+            _ => {}
+        }
+        let edits = match action {
             crate::prefs::SAVE_KEYS => crate::prefs::key_edits(&keys, submit, |k| shortcuts(k).1),
             crate::prefs::RESET_KEYS => Ok(crate::prefs::reset_edits(&keys)),
             _ => return,
@@ -2689,76 +2805,53 @@ impl App {
         self.ask(w, Ask::Keys(keys, Some(status)));
     }
 
-    /// 设置窗口的按钮：保存（只改动到的键）、取消、打开配置文件。
+    /// 设置窗口数据页的按钮与保存：改了就存（开关一改、输入框离开或回车），只写改动到的键。
     fn settings_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
-        use crate::settings_form::{OPEN_FILE, SAVE};
+        use crate::settings_pages as sp;
         let path = self.settings.borrow().path();
+        let (opened, page, query) = match self.asks.borrow().get(&w) {
+            Some(Ask::Settings(c, _, page, query)) => ((**c).clone(), page.clone(), query.clone()),
+            _ => return,
+        };
         match submit.action.as_str() {
             berth_shell::form::CANCEL => self.answer(w, false),
-            OPEN_FILE => {
+            sp::OPEN_FILE => {
                 if let Some(path) = path {
                     open_in_editor(&path);
                 }
-                self.answer(w, false);
             }
-            // 直接换成外观页（不先答掉：设置窗口没有表单时会关掉）。
-            crate::settings_form::APPEARANCE => self.open_appearance(w),
-            // 开关、选项改了：马上写进配置，窗口留着（spec §5.9「改了就存」）。
-            crate::settings_form::CHANGE => {
-                let Some(path) = path else { return };
-                let opened = match self.asks.borrow().get(&w) {
-                    Some(Ask::Settings(c, _)) => (**c).clone(),
-                    _ => return,
-                };
-                let written = crate::settings_form::switch_edits(&opened, submit).and_then(|e| {
-                    match e.is_empty() {
-                        true => Ok(false),
-                        false => berth_client::config::write_settings(&path, &e).map(|()| true),
-                    }
-                });
-                match written {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        self.refresh_settings();
-                        let now = self.settings.borrow().config();
-                        let status = Some((tr!("已保存").to_string(), submit.clone()));
-                        self.ask(w, Ask::Settings(Box::new(now), status));
-                    }
-                    Err(why) => self.ask(
-                        w,
-                        Ask::Settings(Box::new(opened), Some((why, submit.clone()))),
-                    ),
+            sp::OPEN_LOGS => open_in_editor(&berth_client::crash::logs_dir(&self.paths.data_dir)),
+            sp::OPEN_PROMPTS => {
+                if let Some(d) = berth_client::prompts::global_dir() {
+                    let _ = std::fs::create_dir_all(&d);
+                    open_in_editor(&d);
                 }
             }
-            SAVE => {
-                let Some(path) = path else {
-                    return;
-                };
-                let opened = match self.asks.borrow().get(&w) {
-                    Some(Ask::Settings(c, _)) => (**c).clone(),
-                    _ => return,
-                };
-                let written = crate::settings_form::edits(&opened, submit).and_then(|e| {
+            sp::INSTALL_SKILL => set_status(&crate::welcome::install_skill()),
+            sp::CHECK_UPDATE => self.update_step(w),
+            sp::CHANGE | sp::SAVE => {
+                let Some(path) = path else { return };
+                let inputs = submit.action == sp::SAVE;
+                let written = sp::edits(&page, &opened, submit, &query, inputs).and_then(|e| {
                     match e.is_empty() {
-                        // 没改什么（离开输入框时常见）：不写、不重画表单。
+                        // 没改什么（离开输入框时常见）：不写、不重画。
                         true => Err(String::new()),
                         false => berth_client::config::write_settings(&path, &e),
                     }
                 });
                 match written {
                     Err(why) if why.is_empty() => {}
-                    // 设置窗口改了就存（离开输入框、回车）：窗口留着，写一句「已保存」。
                     Ok(()) => {
                         self.refresh_settings();
                         #[cfg(target_os = "macos")]
                         dock_icon(&self.settings.borrow().app_icon());
                         let now = self.settings.borrow().config();
                         let status = Some((tr!("已保存").to_string(), submit.clone()));
-                        self.ask(w, Ask::Settings(Box::new(now), status));
+                        self.ask(w, Ask::Settings(Box::new(now), status, page, query));
                     }
                     Err(why) => {
                         let status = Some((why, submit.clone()));
-                        self.ask(w, Ask::Settings(Box::new(opened), status));
+                        self.ask(w, Ask::Settings(Box::new(opened), status, page, query));
                     }
                 }
             }
@@ -3125,6 +3218,12 @@ impl App {
                 self.focus_canvas(w);
             }
             // 设置的分页：切到那一页。
+            SidebarAction::Form(submit)
+                if submit.action.starts_with(crate::settings_pages::SEARCH) =>
+            {
+                let q = submit.action[crate::settings_pages::SEARCH.len()..].to_string();
+                self.prefs_search(w, q);
+            }
             SidebarAction::Form(submit) if submit.action.starts_with(crate::prefs::PAGE) => {
                 let page = submit.action[crate::prefs::PAGE.len()..].to_string();
                 self.open_pref_page(w, &page);
@@ -3227,7 +3326,7 @@ impl App {
             SidebarAction::Form(submit)
                 if matches!(
                     self.asks.borrow().get(&w),
-                    Some(Ask::Keys(..) | Ask::Remotes(_))
+                    Some(Ask::Keys(..) | Ask::Remotes(..) | Ask::RemoteCtl(..))
                 ) =>
             {
                 self.prefs_submit(w, &submit);

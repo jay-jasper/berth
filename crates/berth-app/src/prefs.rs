@@ -9,22 +9,35 @@ pub const PAGE: &str = "page:";
 pub const SAVE_KEYS: &str = "save-keys";
 pub const RESET_KEYS: &str = "reset-keys";
 
-/// 分页那一排（每页最上面）：点了切过去。
+/// 左边的页面列表（每页最前面，设置窗口把它画成左边一列）：点了切过去。
 pub fn tabs(current: &str) -> Vec<Item> {
-    [
-        ("general", tr!("通用")),
-        ("appearance", tr!("外观")),
-        ("keys", tr!("快捷键")),
-        ("remotes", tr!("远端")),
-    ]
-    .into_iter()
-    .map(|(id, label)| Item::Pick {
-        label: label.to_string(),
-        action: format!("{PAGE}{id}"),
-        current: id == current,
-    })
-    .collect()
+    let all: Vec<&str> = crate::settings_pages::pages()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    tabs_only(current, &all)
 }
+
+/// 只列这几页（搜索时只留有匹配项的）。
+pub fn tabs_only(current: &str, ids: &[&str]) -> Vec<Item> {
+    crate::settings_pages::pages()
+        .into_iter()
+        .filter(|(id, _)| ids.contains(id))
+        .map(|(id, label)| Item::Pick {
+            label: label.to_string(),
+            action: format!("{PAGE}{id}"),
+            current: id == current,
+        })
+        .collect()
+}
+
+pub const REMOTE_ADD: &str = "remote-add";
+/// `remote-del:<第几个>`。
+pub const REMOTE_DEL: &str = "remote-del:";
+pub const RC_SAVE: &str = "rc-save";
+pub const RC_PAIR: &str = "rc-pair";
+/// `rc-revoke:<设备 id>`。
+pub const RC_REVOKE: &str = "rc-revoke:";
 
 /// 动作名的正式写法（`KEY_ACTIONS` 里的，'static）。
 fn action_name(a: &str) -> Option<&'static str> {
@@ -131,24 +144,133 @@ pub fn reset_edits(now: &[(String, String)]) -> Vec<(&'static str, &'static str,
     out
 }
 
-/// 远端页：列出 `[[remote]]`，编辑去配置文件。
-pub fn remotes_form(names: &[String]) -> Form {
+/// 远端机器页：每台一行（名字、怎么连）和「删除」；底下填名字与 ssh 目标「添加」。
+pub fn remotes_form(remotes: &[berth_client::config::Remote], status: Option<String>) -> Form {
+    use berth_client::config::RemoteVia;
     let mut items = tabs("remotes");
-    if names.is_empty() {
-        items.push(Item::Muted(tr!("配置文件里还没有远端。").into()));
+    items.push(Item::Muted(tr!("远端机器").into()));
+    if remotes.is_empty() {
+        items.push(Item::Muted(tr!("还没有远端机器：在下面加一台。").into()));
     }
-    items.extend(names.iter().map(|n| Item::Text(n.clone())));
-    items.push(Item::Muted(tr!("在配置文件里加、改 [[remote]]。").into()));
+    for (i, r) in remotes.iter().enumerate() {
+        let how = match &r.via {
+            RemoteVia::Ssh(t) => format!("ssh {t}"),
+            RemoteVia::Command(argv) => argv.join(" "),
+        };
+        items.push(Item::Text(format!("{}  ·  {how}", r.name)));
+        items.push(Item::Pick {
+            label: tr!("删除 {name}", name = r.name),
+            action: format!("{REMOTE_DEL}{i}"),
+            current: false,
+        });
+    }
+    items.push(Item::Muted(tr!("添加一台").into()));
+    items.push(Item::Input {
+        key: "remote_name".into(),
+        label: tr!("名字（侧栏里显示的）").into(),
+        initial: String::new(),
+    });
+    items.push(Item::Input {
+        key: "remote_ssh".into(),
+        label: tr!("ssh 目标（user@host 或 ~/.ssh/config 里的别名）").into(),
+        initial: String::new(),
+    });
+    items.push(Item::Muted(
+        tr!("用自定义命令连的（command = [...]）在配置文件里写。").into(),
+    ));
     Form {
         id: "prefs-remotes".into(),
         title: tr!("设置").into(),
         items,
-        status: None,
+        status: status.map(|s| {
+            let error = s != tr!("已保存");
+            (s, error)
+        }),
         buttons: vec![
-            Button::new(tr!("关闭"), CANCEL),
-            Button::new(tr!("打开配置文件"), crate::settings_form::OPEN_FILE),
+            Button::new(tr!("添加"), REMOTE_ADD),
+            Button::new(tr!("打开配置文件"), crate::settings_pages::OPEN_FILE),
         ],
-        submit: CANCEL.into(),
+        submit: REMOTE_ADD.into(),
+        submit_shift: String::new(),
+        change: String::new(),
+        keys: Vec::new(),
+        bottom: false,
+    }
+}
+
+/// 从表单里的名字与 ssh 目标加一台（照配置的规则查一遍：名字不重复、目标写法对）。
+pub fn remote_added(
+    now: &[berth_client::config::Remote],
+    s: &Submit,
+) -> Result<Vec<berth_client::config::Remote>, String> {
+    let (name, target) = (
+        s.text("remote_name").trim().to_string(),
+        s.text("remote_ssh").trim().to_string(),
+    );
+    if name.is_empty() || target.is_empty() {
+        return Err(tr!("名字和 ssh 目标都要填").into());
+    }
+    if now.iter().any(|r| r.name == name) {
+        return Err(tr!("已经有一台叫 {name} 的了", name = name));
+    }
+    let mut all = now.to_vec();
+    all.push(berth_client::config::Remote {
+        name,
+        via: berth_client::config::RemoteVia::Ssh(target),
+    });
+    Ok(all)
+}
+
+/// 远程控制页：开没开、地址、证书指纹、配对新设备、已配对的设备（能吊销）。
+pub fn remote_control_form(
+    reply: Option<&term_proto::msg::RemoteControlReply>,
+    status: Option<String>,
+) -> Form {
+    let mut items = tabs("remote");
+    items.push(Item::Muted(tr!("远程控制").into()));
+    items.push(Item::Input {
+        key: "rc_listen".into(),
+        label: tr!("监听地址（地址:端口，空着 = 关）").into(),
+        initial: reply.map(|r| r.listen.clone()).unwrap_or_default(),
+    });
+    items.push(Item::Muted(
+        tr!("只写你信得过的网卡的地址（比如家里的局域网、Tailscale）；改了要重启 daemon 才生效。")
+            .into(),
+    ));
+    match reply {
+        None => items.push(Item::Muted(tr!("正在问 daemon…").into())),
+        Some(r) if r.listen.is_empty() => items.push(Item::Text(tr!("没开").into())),
+        Some(r) => {
+            items.push(Item::Text(tr!("在 https://{listen} 上", listen = r.listen)));
+            items.push(Item::Muted(tr!("证书指纹：{fp}", fp = r.fingerprint)));
+            items.push(Item::Muted(tr!("配过对的设备").into()));
+            if r.devices.is_empty() {
+                items.push(Item::Muted(tr!("还没有").into()));
+            }
+            for d in &r.devices {
+                items.push(Item::Pick {
+                    label: tr!("吊销 {name}", name = d.name),
+                    action: format!("{RC_REVOKE}{}", d.id),
+                    current: false,
+                });
+            }
+        }
+    }
+    let on = reply.is_some_and(|r| !r.listen.is_empty());
+    let mut buttons = Vec::new();
+    if on {
+        buttons.push(Button::new(tr!("配对新设备…"), RC_PAIR));
+    }
+    Form {
+        id: "prefs-remote".into(),
+        title: tr!("设置").into(),
+        items,
+        status: status.map(|s| {
+            let error = s != tr!("已保存") && !s.starts_with(&tr!("已保存，").to_string());
+            (s, error)
+        }),
+        buttons,
+        submit: RC_SAVE.into(),
         submit_shift: String::new(),
         change: String::new(),
         keys: Vec::new(),
