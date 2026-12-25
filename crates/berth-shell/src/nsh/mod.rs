@@ -2201,6 +2201,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .prop("on", serde_json::json!(on))
                     .prop("label", serde_json::json!(label.clone()))
                     .prop("dark", serde_json::json!(look.dark))
+                    .prop(
+                        "accent",
+                        serde_json::json!(look.ui.get("accent").map(|c| c >> 8)),
+                    )
                     .on_native_event(move |e: &nsh_core::element::NativeEvent| {
                         if &*e.name == "change" {
                             let on = e.data["on"].as_bool().unwrap_or(false);
@@ -2232,6 +2236,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .prop("labels", serde_json::json!(labels))
                     .prop("selected", serde_json::json!(at.map_or(-1, |i| i as i64)))
                     .prop("dark", serde_json::json!(look.dark))
+                    .prop(
+                        "accent",
+                        serde_json::json!(look.ui.get("accent").map(|c| c >> 8)),
+                    )
                     .on_native_event(move |e: &nsh_core::element::NativeEvent| {
                         let i = e.data["index"].as_i64().unwrap_or(-1);
                         if let Some(v) = usize::try_from(i).ok().and_then(|i| values.get(i)) {
@@ -2261,6 +2269,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .prop("items", serde_json::json!(titles))
                     .prop("selected", serde_json::json!(at.map_or(-1, |i| i as i64)))
                     .prop("dark", serde_json::json!(look.dark))
+                    .prop(
+                        "accent",
+                        serde_json::json!(look.ui.get("accent").map(|c| c >> 8)),
+                    )
                     .on_native_event(move |e: &nsh_core::element::NativeEvent| {
                         let i = e.data["index"].as_i64().unwrap_or(-1);
                         if let Some(v) = usize::try_from(i).ok().and_then(|i| values.get(i)) {
@@ -2290,6 +2302,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .prop("step", serde_json::json!(step))
                     .prop("value", serde_json::json!(v))
                     .prop("dark", serde_json::json!(look.dark))
+                    .prop(
+                        "accent",
+                        serde_json::json!(look.ui.get("accent").map(|c| c >> 8)),
+                    )
                     .on_native_event(move |e: &nsh_core::element::NativeEvent| {
                         let x = e.data["value"].as_f64().unwrap_or(min);
                         // 控件已经照步长取过整。
@@ -2636,6 +2652,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .prop("kind", serde_json::json!(kind))
                     .prop("enabled", serde_json::json!(b.enabled))
                     .prop("dark", serde_json::json!(look.dark))
+                    .prop(
+                        "accent",
+                        serde_json::json!(look.ui.get("accent").map(|c| c >> 8)),
+                    )
                     .label(b.label.clone())
                     .on_native_event(move |_: &nsh_core::element::NativeEvent| {
                         form_submit(handle, &action)

@@ -159,6 +159,9 @@ struct Control {
     value: f64,
     /// 滑块的步长（松手时照它取整）。
     step: Rc<std::cell::Cell<f64>>,
+    /// 主题的强调色；按钮的种类（primary / danger / secondary）。
+    accent: Option<Retained<NSColor>>,
+    button: String,
 }
 
 impl NativeComponent for Control {
@@ -259,21 +262,41 @@ impl NativeComponent for Control {
                 fit(&self.cx, v);
             }
             (BUTTON, "kind") => {
-                let Some(b) = v.downcast_ref::<NSButton>() else {
-                    return;
-                };
-                let kind = value.and_then(Value::as_str).unwrap_or("");
-                // 主按钮涂成强调色、危险的涂成红色。不接回车：自己画的表单原来也不接（输入框自己提交），
-                // 接了还可能和终端抢回车。
-                let color = match kind {
-                    "primary" => Some(NSColor::controlAccentColor()),
-                    "danger" => Some(NSColor::systemRedColor()),
-                    _ => None,
-                };
-                b.setBezelColor(color.as_deref());
-                b.setHasDestructiveAction(kind == "danger");
+                self.button = value.and_then(Value::as_str).unwrap_or("").to_string();
+                self.paint();
+            }
+            // 主题的强调色（0xRRGGBB）：主按钮、分段控件选中的那段、滑块走过的那段照它画（开关没法改，是系统的）。
+            (_, "accent") => {
+                self.accent = value.and_then(Value::as_u64).map(|c| {
+                    let ch = |shift: u32| ((c >> shift) & 0xff) as f64 / 255.0;
+                    NSColor::colorWithSRGBRed_green_blue_alpha(ch(16), ch(8), ch(0), 1.0)
+                });
+                self.paint();
             }
             _ => {}
+        }
+    }
+}
+
+impl Control {
+    /// 按强调色与按钮的种类上色（属性到的先后不定，两边都到了才对）。
+    fn paint(&self) {
+        let v = &self.view;
+        let accent = self.accent.clone();
+        if let Some(b) = v.downcast_ref::<NSButton>() {
+            // 主按钮涂成强调色、危险的涂成红色。不接回车：自己画的表单原来也不接（输入框自己提交），
+            // 接了还可能和终端抢回车。
+            let color = match self.button.as_str() {
+                "primary" => Some(accent.unwrap_or_else(NSColor::controlAccentColor)),
+                "danger" => Some(NSColor::systemRedColor()),
+                _ => None,
+            };
+            b.setBezelColor(color.as_deref());
+            b.setHasDestructiveAction(self.button == "danger");
+        } else if let Some(seg) = v.downcast_ref::<NSSegmentedControl>() {
+            seg.setSelectedSegmentBezelColor(accent.as_deref());
+        } else if let Some(s) = v.downcast_ref::<NSSlider>() {
+            s.setTrackFillColor(accent.as_deref());
         }
     }
 }
@@ -304,6 +327,8 @@ pub fn register(components: &Components) {
                 selected: -1,
                 value: 0.0,
                 step: Rc::default(),
+                accent: None,
+                button: String::new(),
             })
         }),
     );
@@ -330,6 +355,8 @@ pub fn register(components: &Components) {
                 selected: -1,
                 value: 0.0,
                 step: Rc::default(),
+                accent: None,
+                button: String::new(),
             })
         }),
     );
@@ -358,6 +385,8 @@ pub fn register(components: &Components) {
                 selected: -1,
                 value: 0.0,
                 step: Rc::default(),
+                accent: None,
+                button: String::new(),
             })
         }),
     );
@@ -397,6 +426,8 @@ pub fn register(components: &Components) {
                 selected: -1,
                 value: 0.0,
                 step,
+                accent: None,
+                button: String::new(),
             })
         }),
     );
@@ -418,6 +449,8 @@ pub fn register(components: &Components) {
                 selected: -1,
                 value: 0.0,
                 step: Rc::default(),
+                accent: None,
+                button: String::new(),
             })
         }),
     );
