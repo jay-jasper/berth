@@ -781,6 +781,8 @@ pub enum SidebarAction {
     New,
     /// 「用命令新建…」：调用方打开新建弹层（`open_new_pane_popover`）。
     NewWithCommand,
+    /// 终端画布的右键菜单里选了第几项（`popup_canvas_menu` 给的编号）。
+    CanvasMenu(u32),
     /// 新建弹层里确定的命令（原样，调用方自己切分）。
     NewCommand(String),
     /// 新建弹层被取消（Escape、「取消」）：调用方把键盘焦点还给终端画布。
@@ -1167,6 +1169,32 @@ fn start_confirms() {
 
 /// 等着在 engine 线程上弹出的选文件框。
 static PICKS: Mutex<Vec<(u32, Option<std::path::PathBuf>)>> = Mutex::new(Vec::new());
+
+/// 排着要弹的右键菜单：(窗口, [(字, 编号)])。
+type CanvasMenu = (u32, Vec<(String, u32)>);
+static CANVAS_MENUS: Mutex<Vec<CanvasMenu>> = Mutex::new(Vec::new());
+
+/// 任意线程：在窗口 `w` 鼠标那里弹出右键菜单；选了就交回 `SidebarAction::CanvasMenu(编号)`。编号 0 = 分隔线。
+pub fn popup_canvas_menu(w: WindowHandle, items: Vec<(String, u32)>) {
+    CANVAS_MENUS.lock().expect("menu lock").push((w.0, items));
+    wake_engine();
+}
+
+/// engine 线程：弹出排着的右键菜单。
+fn start_canvas_menus() {
+    let menus: Vec<_> = CANVAS_MENUS.lock().expect("menu lock").drain(..).collect();
+    for (handle, items) in menus {
+        let items = items
+            .into_iter()
+            .map(|(label, id)| match id {
+                0 => nsh_core::element::desktop::MenuItem::separator(),
+                _ => nsh_core::element::desktop::MenuItem::new(label)
+                    .on_select(move || sidebar_action(handle, SidebarAction::CanvasMenu(id))),
+            })
+            .collect();
+        sidebar_view::popup(items);
+    }
+}
 
 /// engine 线程：弹出排着的选文件框。
 fn start_picks() {
@@ -1720,6 +1748,7 @@ pub fn BerthRoot() -> impl IntoElement {
                 raises.set(rs);
             }
             start_picks();
+            start_canvas_menus();
             start_confirms();
             if QUIT.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 nsh_core::element::desktop::quit();

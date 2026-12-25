@@ -2258,3 +2258,40 @@ fn a_double_click_only_opens_the_line() {
     assert!(!r.model.has_selection(W));
     assert!(r.model.program_wants_mouse(W), "then back to normal");
 }
+
+// ---- 命令块（终端像 Mac 的 spec B7） ----
+
+#[test]
+fn blocks_span_from_prompt_to_prompt_and_right_click_selects_one() {
+    use berth_ui_model::model::BlockState;
+    let mut r = Rig::new(40, 8, 1 << 20);
+    r.write(&(shell_run("ok", "a\r\n", 0) + &shell_run("bad", "b\r\n", 2) + PROMPT));
+    let blocks = r.model.blocks(W);
+    let tops: Vec<u16> = blocks.iter().map(|b| b.top).collect();
+    assert_eq!(tops, [0, 2, 4], "{blocks:?}");
+    assert_eq!(blocks[0].end, 2);
+    assert_eq!(blocks[1].state, BlockState::Failed);
+    assert!(blocks.iter().all(|b| !b.current));
+    // 右键点在「bad」的输出上：选中那一块。
+    r.handle(Event::SelectBlock { window: W, y: 3 });
+    assert_eq!(r.model.current_command(W), Some(2));
+    assert!(r.model.blocks(W)[1].current);
+    // 复制命令、重新执行都对选中的那条。
+    assert_eq!(r.press(CommandKey::CopyCommand).as_deref(), Some("bad"));
+    r.sent.clear();
+    let mut fx = r.handle(Event::Command {
+        window: W,
+        key: CommandKey::Rerun,
+    });
+    while let Some(c) = r.answer_command() {
+        fx.extend(c);
+    }
+    let typed = r.sent.iter().find_map(|f| match f {
+        Frame::PaneInput(p) => match &p.event {
+            Some(term_proto::msg::pane_input::Event::Text(t)) => Some(t.clone()),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(typed.as_deref(), Some("bad\r"));
+}

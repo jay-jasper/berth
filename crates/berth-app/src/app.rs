@@ -357,6 +357,8 @@ pub struct App {
     watched: RefCell<Vec<(String, Vec<String>)>>,
     /// 设置窗口里外观页的改动：停下 0.6 秒才写（拖滑块不连着写文件）。变了就是又改了。
     appearance_gen: Cell<u64>,
+    /// 右键菜单是在哪一栏弹的（选了的项对那一栏做，不是对有焦点的那栏）。
+    menu_target: Cell<Option<WindowId>>,
     /// 自动更新走到哪一步了（C1）。
     auto_update: RefCell<AutoUpdate>,
     gpu: Rc<GpuContext>,
@@ -1607,6 +1609,44 @@ impl App {
                 });
             }));
         });
+    }
+
+    /// 右键点在终端画面第 `y` 行：选中那里的命令块，弹出它的菜单。没有命令标记的画面：只给复制、粘贴。
+    fn block_menu(self: &Rc<App>, w: WindowId, y: i32) {
+        self.apply(Event::SelectBlock { window: w, y });
+        let on_block =
+            self.settings.borrow().blocks() && self.model.borrow().current_command(w).is_some();
+        let mut items = Vec::new();
+        if on_block {
+            items.extend([
+                (tr!("复制命令").to_string(), 1),
+                (tr!("复制输出").to_string(), 2),
+                (String::new(), 0),
+                (tr!("重新执行").to_string(), 3),
+                (tr!("把输出交给 agent").to_string(), 4),
+                (tr!("加书签").to_string(), 5),
+                (String::new(), 0),
+            ]);
+        }
+        items.extend([(tr!("复制").to_string(), 6), (tr!("粘贴").to_string(), 7)]);
+        self.menu_target.set(Some(w));
+        berth_shell::nsh::popup_canvas_menu(handle(self.window(w)), items);
+    }
+
+    /// 右键菜单里选了一项。
+    fn block_menu_chosen(self: &Rc<App>, w: WindowId, id: u32) {
+        use berth_ui_model::model::CommandKey;
+        let key = match id {
+            1 => CommandKey::CopyCommand,
+            2 => CommandKey::CopyOutput,
+            3 => CommandKey::Rerun,
+            4 => CommandKey::HandOff,
+            5 => return run_shortcut(self, BOOKMARK, w),
+            6 => return run_shortcut(self, COPY, w),
+            7 => return run_shortcut(self, PASTE, w),
+            _ => return,
+        };
+        self.apply(Event::Command { window: w, key });
     }
 
     /// 用默认 shell 新建。
@@ -3058,6 +3098,10 @@ impl App {
             SidebarAction::OpenPort(port) => open_port(w, "localhost", port),
             SidebarAction::New => self.new_tab(w),
             SidebarAction::NewWithCommand => self.ask_new_pane(w),
+            SidebarAction::CanvasMenu(id) => {
+                let target = self.menu_target.take().unwrap_or_else(|| self.active(w));
+                self.block_menu_chosen(target, id);
+            }
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
                     // 新建弹层开的是新标签：pane 出现后窗口切过去（分了屏也是）。
@@ -4929,6 +4973,13 @@ impl InputHandler for CanvasInput {
                             paste = true;
                             Pointer::Release
                         }
+                        // 右键：选中那里的命令块，弹出它的菜单（终端像 Mac 的 spec B7）。
+                        (MouseKind::Press, Some(MouseButton::Right)) => {
+                            let y = at.0;
+                            drop(canvases);
+                            a.block_menu(w, y);
+                            return;
+                        }
                         _ => return,
                     };
                     let was = c.drag;
@@ -5337,6 +5388,10 @@ fn draw_app(
                     found,
                     found_now,
                     dimmed,
+                    blocks: match app.settings.borrow().blocks() {
+                        true => block_decor(&app.model.borrow().blocks(w)),
+                        false => Vec::new(),
+                    },
                 },
                 base.overridden(colors.fg, colors.bg, colors.cursor, palette),
             )
@@ -5769,6 +5824,25 @@ enum AutoUpdate {
     Downloading(String),
     /// 下好、校验过了。
     Ready(berth_client::update_manifest::Manifest, std::path::PathBuf),
+}
+
+/// 模型的命令块 → 画法。
+fn block_decor(
+    blocks: &[berth_ui_model::model::BlockSpan],
+) -> Vec<berth_render::batch::BlockDecor> {
+    use berth_ui_model::model::BlockState;
+    blocks
+        .iter()
+        .map(|b| berth_render::batch::BlockDecor {
+            top: b.top,
+            end: b.end,
+            failed: b.state == BlockState::Failed,
+            running: b.state == BlockState::Running,
+            continues: b.continues,
+            current: b.current,
+            exit: b.exit,
+        })
+        .collect()
 }
 
 /// 菜单项的 SF Symbols 图标（macOS 系统应用的习惯：只给常用的几项）。
@@ -6247,6 +6321,7 @@ pub fn setup(shell: &NshShellHost) {
         hosts: RefCell::new(Default::default()),
         watched: RefCell::new(Vec::new()),
         appearance_gen: Cell::new(0),
+        menu_target: Cell::new(None),
         auto_update: RefCell::new(AutoUpdate::Idle),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),

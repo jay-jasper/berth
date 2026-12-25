@@ -110,6 +110,27 @@ pub enum ScrollBy {
 }
 
 /// 按命令走的快捷键（S5c）。
+/// 画面上的一个命令块：从第 `top` 行到第 `end` 行之前。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockSpan {
+    pub top: u16,
+    pub end: u16,
+    pub state: BlockState,
+    /// 画面最上面接着上一条的输出（顶上不画分隔线）。
+    pub continues: bool,
+    /// 跳到 / 右键选中的那一块。
+    pub current: bool,
+    /// 退出码（结束了的）。
+    pub exit: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockState {
+    Done,
+    Failed,
+    Running,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandKey {
     /// 跳到上一条、下一条。
@@ -125,6 +146,9 @@ pub enum CommandKey {
     FindScope,
     /// Compose 的 `@输出`：要上一条命令的输出（不是用户按的键）。
     ComposeOutput,
+    /// 命令块的右键菜单：复制命令本身、再执行一次（终端像 Mac 的 spec B7）。
+    CopyCommand,
+    Rerun,
 }
 
 impl CommandKey {
@@ -435,6 +459,11 @@ pub enum Event {
     Command {
         window: WindowId,
         key: CommandKey,
+    },
+    /// 右键点在画面第 `y` 行：选中那里的命令块。
+    SelectBlock {
+        window: WindowId,
+        y: i32,
     },
     /// Compose 要终端里选中的字（`selection`）或上一条命令的输出，取到了用 `Effect::ComposeContext` 交回 `token`（ADE F1）。
     ComposeContext {
@@ -1530,6 +1559,88 @@ impl AppModel {
         (epoch == range.epoch && row >= range.first).then_some(row)
     }
 
+    /// 画面上的命令块（终端像 Mac 的 spec B7）：每条命令从它的提示符那一行到下一条之前。
+    /// 画面最上面接着上一条的输出时，往上找它的提示符（最多 5000 行），那一块标 `continues`（顶上不画分隔线）。
+    pub fn blocks(&self, w: WindowId) -> Vec<BlockSpan> {
+        let (Some(win), Some(m)) = (self.windows.get(&w), self.mirror(w)) else {
+            return Vec::new();
+        };
+        let (Some(grid), Some(range)) = (m.grid(), m.history()) else {
+            return Vec::new();
+        };
+        if self.listing(w) {
+            return Vec::new();
+        }
+        let top = win.top.unwrap_or(range.end);
+        let current = self.current_command(w);
+        let state = |c: term_proto::msg::CommandMark| match c.exit {
+            _ if c.running => BlockState::Running,
+            Some(e) if !matches!(e, 0 | 130 | 141) => BlockState::Failed,
+            _ => BlockState::Done,
+        };
+        let mut starts: Vec<(u16, BlockState, bool, Option<i32>)> = (0..grid.rows)
+            .filter_map(|y| {
+                m.command(top + u64::from(y))
+                    .map(|c| (y, state(c), false, c.exit))
+            })
+            .collect();
+        if starts.first().is_none_or(|s| s.0 > 0) {
+            let above = (top.saturating_sub(5000)..top)
+                .rev()
+                .take_while(|r| *r >= range.first)
+                .find_map(|r| m.command(r));
+            if let Some(c) = above {
+                starts.insert(0, (0, state(c), true, c.exit));
+            }
+        }
+        let ends: Vec<u16> = starts
+            .iter()
+            .skip(1)
+            .map(|s| s.0)
+            .chain(std::iter::once(grid.rows))
+            .collect();
+        starts
+            .into_iter()
+            .zip(ends)
+            .map(|((top, state, continues, exit), end)| BlockSpan {
+                top,
+                end,
+                state,
+                continues,
+                current: !continues && current == Some(top),
+                exit,
+            })
+            .collect()
+    }
+
+    /// 右键点在画面第 `y` 行：选中那一行所在的命令块（之后的复制、交给 agent 都对它）。没有命令标记：false。
+    pub fn select_block(&mut self, w: WindowId, y: i32, fx: &mut Vec<Effect>) -> bool {
+        let Some(m) = self.mirror(w) else {
+            return false;
+        };
+        let (Some(range), Some(win)) = (m.history(), self.windows.get(&w)) else {
+            return false;
+        };
+        let top = win.top.unwrap_or(range.end);
+        let Ok(y) = u64::try_from(y) else {
+            return false;
+        };
+        let at = top + y;
+        let Some(row) = (at.saturating_sub(5000)..=at)
+            .rev()
+            .take_while(|r| *r >= range.first)
+            .find(|r| m.command(*r).is_some())
+        else {
+            return false;
+        };
+        let epoch = range.epoch;
+        if let Some(win) = self.windows.get_mut(&w) {
+            win.current = Some((row, epoch));
+        }
+        fx.push(Effect::RedrawCanvas(w));
+        true
+    }
+
     /// 跳到的那条命令在画面的第几行（画竖条）。
     pub fn current_command(&self, w: WindowId) -> Option<u16> {
         if self.listing(w) {
@@ -1584,7 +1695,9 @@ impl AppModel {
             CommandKey::CopyOutput
             | CommandKey::HandOff
             | CommandKey::FindScope
-            | CommandKey::ComposeOutput => match self.current_row(w) {
+            | CommandKey::ComposeOutput
+            | CommandKey::CopyCommand
+            | CommandKey::Rerun => match self.current_row(w) {
                 Some(row) => (CommandWhich::At, row),
                 None => (CommandWhich::Last, 0),
             },
@@ -1663,6 +1776,24 @@ impl AppModel {
         };
         if key == CommandKey::HandOff {
             return self.hand_off(w, pane, c, fx);
+        }
+        if matches!(key, CommandKey::CopyCommand | CommandKey::Rerun) {
+            if c.text.is_empty() {
+                return self.toast(w, tr!("shell 没有说这条命令是什么").into(), fx);
+            }
+            let label = command_label(&c.text);
+            if key == CommandKey::Rerun {
+                // 照原样打一遍再回车（shell 在等输入时才有用；在跑东西时就交给那个程序，和用户自己打一样）。
+                self.send_input(w, pane_input::Event::Text(format!("{}\r", c.text)), fx);
+                return;
+            }
+            fx.push(Effect::SetClipboard {
+                window: w,
+                text: c.text,
+                primary: false,
+                truncated: false,
+            });
+            return self.toast(w, tr!("已复制命令 {label}", label = label), fx);
         }
         if key != CommandKey::CopyOutput {
             self.scroll(w, ScrollBy::To(c.row), fx);
@@ -3251,6 +3382,9 @@ impl AppModel {
             Event::Copy(window) => self.copy(window, false, &mut fx),
             Event::SelectionText(t) => self.on_text(t, &mut fx),
             Event::Command { window, key } => self.find_command(window, key, &mut fx),
+            Event::SelectBlock { window, y } => {
+                self.select_block(window, y, &mut fx);
+            }
             Event::ComposeContext {
                 window,
                 selection,

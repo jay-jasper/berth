@@ -423,3 +423,74 @@ fn a_hidden_half_flag_still_pairs() {
     build_instances(&g, CELL, &Theme::default(), &mut f, &mut Vec::new());
     assert_eq!(f.0, ["🇯🇵"]);
 }
+
+/// 命令块：块之间一条细线（接着上面输出的不画），失败的左边一道红（整块那么高），选中的一块淡淡的底色。
+#[test]
+fn command_blocks_draw_separators_bars_and_the_current_tint() {
+    use berth_render::batch::BlockDecor;
+    let theme = Theme::default();
+    let g = no_cursor(grid(b"", 4, 4));
+    let out = build_decor(
+        &g,
+        Decor {
+            blocks: vec![
+                BlockDecor {
+                    top: 0,
+                    end: 2,
+                    continues: true,
+                    ..Default::default()
+                },
+                BlockDecor {
+                    top: 2,
+                    end: 4,
+                    failed: true,
+                    current: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    let rects = solids(&out);
+    // 选中的块：从第 2 行到底，整行宽。
+    assert!(rects.contains(&[0.0, 32.0, 32.0, 32.0]), "{rects:?}");
+    // 分隔线只在第二块顶上（第一块接着上面的输出）。
+    assert!(rects.contains(&[0.0, 32.0, 32.0, 1.0]), "{rects:?}");
+    assert!(
+        !rects.iter().any(|r| r[1] == 0.0 && r[3] == 1.0),
+        "{rects:?}"
+    );
+    // 失败的红条：整块那么高。
+    assert!(out.iter().any(|i| i.kind == KIND_SOLID
+        && i.rect == [0.0, 32.0, 2.0, 32.0]
+        && i.color == theme.ansi[9]));
+}
+
+/// 失败的块：提示符那一行最右边画退出码（那几格空着才画）。
+#[test]
+fn a_failed_block_shows_its_exit_code_at_the_right() {
+    use berth_render::batch::BlockDecor;
+    let block = |exit| BlockDecor {
+        top: 0,
+        end: 2,
+        failed: true,
+        exit: Some(exit),
+        ..Default::default()
+    };
+    let glyphs_at_right = |g: &term_core::RenderGrid| {
+        build_decor(
+            g,
+            Decor {
+                blocks: vec![block(2)],
+                ..Default::default()
+            },
+        )
+        .iter()
+        .filter(|i| i.kind != KIND_SOLID && i.rect[0] >= 8.0 * 8.0)
+        .count()
+    };
+    // "✕ 2" 三个字（空格不画）：画在第 8–10 列。
+    assert_eq!(glyphs_at_right(&no_cursor(grid(b"$ x", 12, 2))), 2);
+    // 右边有字（比如右边的提示符）：不画退出码，只有那两个字自己。
+    assert_eq!(glyphs_at_right(&no_cursor(grid(b"$ x       ok", 12, 2))), 2);
+}

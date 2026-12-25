@@ -32,6 +32,8 @@ pub struct Config {
     /// 每个 pane 的历史最多多少 MiB；0 = 不留。
     pub scrollback_mib: usize,
     pub image_files: bool,
+    /// 命令块的样子（块之间的线、失败的红条、选中的底色）；关掉就是普通终端的画法。
+    pub blocks: bool,
     /// 双击选词时，除了字母数字还算词的一部分的字符。
     pub word_chars: String,
     pub program_write: ProgramWrite,
@@ -295,6 +297,7 @@ impl Default for Config {
             palette: Vec::new(),
             scrollback_mib: 16,
             image_files: false,
+            blocks: true,
             word_chars: DEFAULT_WORD_CHARS.into(),
             program_write: ProgramWrite::default(),
             copy_on_select: false,
@@ -755,6 +758,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
             c.scrollback_mib = mib.ok_or(tr!("要 0 到 1024 之间的整数"))? as usize;
         }
         "terminal.image_files" => c.image_files = v.as_bool().ok_or(switch_err())?,
+        "terminal.blocks" => c.blocks = v.as_bool().ok_or(switch_err())?,
         "terminal.word_chars" => {
             c.word_chars = v.as_str().ok_or(tr!("要一串字符"))?.to_string();
         }
@@ -1037,6 +1041,7 @@ mod tests {
                 palette: vec![0, 0xFF0000],
                 scrollback_mib: 0,
                 image_files: true,
+                blocks: true,
                 word_chars: "-_".into(),
                 program_write: ProgramWrite::Ask,
                 copy_on_select: true,

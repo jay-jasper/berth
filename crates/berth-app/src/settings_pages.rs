@@ -237,6 +237,16 @@ pub fn sections(page: &str, c: &Config) -> Vec<Section> {
                         bool_str(c.shell_integration),
                     ),
                     field(
+                        "blocks",
+                        ("terminal", "blocks"),
+                        t!("命令块"),
+                        t!(
+                            "每条命令和它的输出画成一块：块之间一条线、失败的左边标红；右键一块能复制命令、输出、重新执行"
+                        ),
+                        Kind::Toggle,
+                        bool_str(c.blocks),
+                    ),
+                    field(
                         "image_files",
                         ("terminal", "image_files"),
                         t!("显示程序发来的图片文件"),

@@ -193,6 +193,11 @@ impl Settings {
         self.config.clone().unwrap_or_else(Config::cautious)
     }
 
+    /// 画不画命令块（每一帧都问：不复制整份配置）。
+    pub fn blocks(&self) -> bool {
+        self.config.as_ref().is_none_or(|c| c.blocks)
+    }
+
     /// 字号：设置里的加上这个窗口的增量。
     pub fn size(&self, zoom: f32) -> f32 {
         let size = self

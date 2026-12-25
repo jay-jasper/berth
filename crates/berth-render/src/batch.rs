@@ -33,6 +33,29 @@ pub struct Decor {
     pub found_now: Vec<[u16; 3]>,
     /// 分屏里没有焦点的一栏：整个画面压暗一点。
     pub dimmed: bool,
+    /// 命令块（终端像 Mac 的 spec B7）：块之间一条细线，失败的左边一道红、在跑的一道光标色，选中的一块淡淡的底色。
+    pub blocks: Vec<BlockDecor>,
+}
+
+/// 画面上的一个命令块：第 `top` 行到第 `end` 行之前。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockDecor {
+    pub top: u16,
+    pub end: u16,
+    pub failed: bool,
+    pub running: bool,
+    /// 接着画面上面的输出：顶上不画分隔线。
+    pub continues: bool,
+    /// 选中的那一块。
+    pub current: bool,
+    /// 失败时的退出码：画在提示符那一行的最右边（那里空着才画）。
+    pub exit: Option<i32>,
+}
+
+/// `a` 往 `b` 靠 `k`（0–1）。
+fn toward(a: [u8; 4], b: [u8; 4], k: f32) -> [u8; 4] {
+    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * k).round() as u8;
+    [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), 255]
 }
 
 /// 淡色（SGR 2）：前景往背景靠一半。
@@ -391,6 +414,17 @@ pub fn build_instances_decor(
             });
         }
     }
+    // 选中的命令块：淡淡的底色，垫在各格自己的背景下面。
+    let width = f32::from(grid.cols) * cw;
+    for b in decor.blocks.iter().filter(|b| b.current && b.top < b.end) {
+        out.push(solid(
+            0.0,
+            f32::from(b.top) * ch,
+            width,
+            f32::from(b.end.min(grid.rows) - b.top) * ch,
+            toward(theme.bg, theme.fg, 0.06),
+        ));
+    }
     out.extend(backgrounds);
     let mut sections = Sections {
         backgrounds: out.len() as u32,
@@ -406,6 +440,56 @@ pub fn build_instances_decor(
     for y in decor.failed.iter().filter(|y| **y < grid.rows) {
         let y = f32::from(*y) * ch;
         out.push(solid(0.0, y, 2.0 * thick, ch, theme.ansi[9]));
+    }
+    for b in decor.blocks.iter().filter(|b| b.top < grid.rows) {
+        let (top, end) = (f32::from(b.top) * ch, f32::from(b.end.min(grid.rows)) * ch);
+        if !b.continues && b.top > 0 {
+            out.push(solid(
+                0.0,
+                top,
+                width,
+                thick,
+                toward(theme.bg, theme.fg, 0.15),
+            ));
+        }
+        let bar = match (b.failed, b.running) {
+            (true, _) => Some(theme.ansi[9]),
+            (_, true) => Some(theme.cursor),
+            _ => None,
+        };
+        if let Some(color) = bar {
+            out.push(solid(0.0, top, 2.0 * thick, end - top, color));
+        }
+        // 失败的退出码：提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
+        if let (Some(code), true, false) = (b.exit, b.failed, b.continues) {
+            let label = format!("✕ {code}");
+            let len = label.chars().count() as u16;
+            let from = grid.cols.saturating_sub(len + 1);
+            let blank = (from..grid.cols).all(|x| {
+                let c = grid.cell(x, b.top);
+                matches!(c.text(), "" | " ")
+            });
+            if from > 0 && blank {
+                for (i, c) in label.chars().enumerate().filter(|(_, c)| *c != ' ') {
+                    let mut buf = [0u8; 4];
+                    let Some(g) = glyphs.lookup(c.encode_utf8(&mut buf), FontStyle::Regular) else {
+                        continue;
+                    };
+                    let px = f32::from(from + i as u16) * cw;
+                    out.push(Instance {
+                        rect: [
+                            px + g.left as f32,
+                            top + cell.baseline as f32 - g.top as f32,
+                            g.width as f32,
+                            g.height as f32,
+                        ],
+                        uv: g.uv,
+                        color: theme.ansi[9],
+                        kind: if g.color { KIND_COLOR } else { KIND_GRAY },
+                    });
+                }
+            }
+        }
     }
     for y in decor.bookmarks.iter().filter(|y| **y < grid.rows) {
         let y = f32::from(*y) * ch;
