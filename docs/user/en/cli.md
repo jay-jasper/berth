@@ -108,11 +108,12 @@ Options:
 ```text
 Connect stdin/stdout to the local daemon (for remotes: `ssh host berth daemon proxy --stdio`; starts it if needed)
 
-Usage: berth daemon proxy --stdio
+Usage: berth daemon proxy [OPTIONS] --stdio
 
 Options:
-      --stdio  
-  -h, --help   Print help
+      --stdio     
+      --no-start  Exit if the daemon is not running (do not start it)
+  -h, --help      Print help
 ```
 
 ## `berth attach`

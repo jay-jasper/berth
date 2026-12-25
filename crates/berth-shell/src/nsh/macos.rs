@@ -54,6 +54,7 @@ fn register(components: &Components) {
             Box::new(SlotComponent { id, view })
         }),
     );
+    super::native_controls::register(components);
     super::components_ready();
 }
 

@@ -13,11 +13,19 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
     if title_bar != TitleBar::System {
         let mut t = TitleBarOptions::default();
         t.style = TitleBarStyle::Hidden;
-        t.height = Some(px(if title_bar == TitleBar::Compact {
+        let h = if title_bar == TitleBar::Compact {
             28.0
         } else {
             super::appearance::metrics().title_area
-        }));
+        };
+        t.height = Some(px(h));
+        // macOS：红绿灯照带侧栏的系统应用（访达、邮件）离左边 18 pt，上下居中（按钮约 14 pt 高）。
+        if cfg!(target_os = "macos") {
+            t.controls_offset = Some(nsh_core::geometry::point(
+                px(18.0),
+                px(((h - 14.0) / 2.0).round()),
+            ));
+        }
         a.title_bar = Some(t);
     }
     // 平铺的造型：窗口底下垫系统的侧栏材质（macOS 的毛玻璃），侧栏半透明地透出来。
@@ -25,8 +33,13 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
     if look().form.window_opacity < 1.0 {
         a.transparent = Some(true);
     }
+    // macOS：侧栏的毛玻璃；Windows 11：整个窗口用 Mica（系统自带的设置、资源管理器也是这样），侧栏半透明地透出来。
     if super::appearance::material() {
-        a.backdrop = Some(nsh_core::desktop::Backdrop::Sidebar);
+        a.backdrop = Some(if cfg!(windows) {
+            nsh_core::desktop::Backdrop::Window
+        } else {
+            nsh_core::desktop::Backdrop::Sidebar
+        });
     }
     a
 }

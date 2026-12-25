@@ -2195,7 +2195,7 @@ impl App {
             .borrow()
             .remotes()
             .into_iter()
-            .map(|r| (r.name.clone(), r.argv()))
+            .map(|r| (r.name.clone(), r.watch_argv()))
             .collect();
         if *self.watched.borrow() == want {
             return;
@@ -2420,7 +2420,8 @@ impl App {
             let s = self.settings.borrow();
             (s.config().appearance, s.themes_dir())
         };
-        let swatches = crate::appearance_page::swatches(dir.as_deref());
+        let swatches =
+            crate::appearance_page::swatches(dir.as_deref(), self.settings.borrow().system());
         let page = crate::appearance_page::Page::open(config, dir, swatches);
         self.ask(w, Ask::Appearance(Box::new(page)));
     }
@@ -2542,7 +2543,10 @@ impl App {
         };
         match result {
             Ok((theme, _, warnings)) => {
-                page.swatches = crate::appearance_page::swatches(dir.as_deref());
+                page.swatches = crate::appearance_page::swatches(
+                    dir.as_deref(),
+                    self.settings.borrow().system(),
+                );
                 page.select_theme(&theme);
                 page.status = (!warnings.is_empty()).then(|| {
                     tr!(
@@ -3044,7 +3048,7 @@ impl App {
                     );
                     // 编号在那边 daemon 重启后会从头来：先核对还是不是看到的那一个（同一个 pane、同一句话）。
                     let got = DaemonAt::Remote(argv)
-                        .client(term_proto::msg::ClientKind::App)
+                        .client(term_proto::msg::ClientKind::Approver)
                         .map_err(|e| e.to_string())
                         .and_then(|mut c| {
                             let same = c.snapshot().feed.iter().any(|f| {

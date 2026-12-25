@@ -116,6 +116,15 @@ pub enum RemoteVia {
 }
 
 impl Remote {
+    /// 侧栏在后台看着它用的命令：那边 daemon 没在跑就不替它启动（ADE F5；打开那台机器的窗口才启动）。
+    /// 自定义传输（command）管不了，照原样。
+    pub fn watch_argv(&self) -> Vec<String> {
+        match &self.via {
+            RemoteVia::Ssh(target) => ssh_argv(target, &proxy_with(VERSION, " --no-start")),
+            RemoteVia::Command(argv) => argv.clone(),
+        }
+    }
+
     /// 连它要跑的命令（argv）。
     pub fn argv(&self) -> Vec<String> {
         match &self.via {
@@ -209,9 +218,14 @@ pub fn remote_sh(script: &str, args: &[&str]) -> String {
 
 /// 连远端时的远端命令：优先用 `berth remote install` 装的同版本，没有就用 PATH 里的。
 pub fn proxy_command(version: &str) -> String {
+    proxy_with(version, "")
+}
+
+/// `extra`：给 proxy 的固定参数（只用常量，不经引号）。
+fn proxy_with(version: &str, extra: &str) -> String {
     remote_sh(
         &format!(
-            "p=\"$HOME/{REMOTE_BIN_DIR}/$1/berth\"; [ -x \"$p\" ] && exec \"$p\" daemon proxy --stdio; exec berth daemon proxy --stdio"
+            "p=\"$HOME/{REMOTE_BIN_DIR}/$1/berth\"; [ -x \"$p\" ] && exec \"$p\" daemon proxy --stdio{extra}; exec berth daemon proxy --stdio{extra}"
         ),
         &[version],
     )
@@ -1088,6 +1102,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_proxy_command_prefers_the_installed_copy() {
+        let watch = Remote {
+            name: "box".into(),
+            via: RemoteVia::Ssh("me@box".into()),
+        }
+        .watch_argv();
+        assert!(
+            watch.last().unwrap().contains("proxy --stdio --no-start"),
+            "{watch:?}"
+        );
         let cmd = proxy_command("9.9.9");
         assert!(
             cmd.starts_with("sh -c '") && cmd.ends_with("' berth 9.9.9"),

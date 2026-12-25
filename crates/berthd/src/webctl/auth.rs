@@ -45,7 +45,25 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         open.mode(0o600);
     }
     use std::io::Write;
-    open.open(path)?.write_all(bytes)
+    let mut f = open.open(path)?;
+    // Windows：去掉继承来的权限，只留自己（写内容之前）。做不到就靠用户目录本身的默认权限，记一句。
+    #[cfg(windows)]
+    {
+        let me = std::env::var("USERNAME").unwrap_or_default();
+        let ok = !me.is_empty()
+            && std::process::Command::new("icacls")
+                .arg(path)
+                .args(["/inheritance:r", "/grant:r"])
+                .arg(format!("{me}:F"))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        if !ok {
+            log::warn!("could not restrict {} to the current user", path.display());
+        }
+    }
+    f.write_all(bytes)
 }
 
 /// 证书：(证书 PEM, 私钥 PEM, 指纹)。没有就生成一份（对 `names` 有效）。指纹是证书 DER 的 SHA-256，冒号分开的大写十六进制。

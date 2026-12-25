@@ -1434,7 +1434,10 @@ impl Daemon {
 
     /// 这个请求方能不能批准仓库命令：窗口；或用户自己在终端里敲的命令行。
     pub(crate) fn may_approve(&self, conn: u64) -> Result<(), Fail> {
-        let app = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
+        let app = matches!(
+            self.conn_kinds.get(&conn),
+            Some(ClientKind::App | ClientKind::Approver)
+        );
         let env = std::env::var_os(APPROVE_WITHOUT_TTY).is_some();
         approve_decision(app, &self.caller(conn), env).map_err(conflict)
     }

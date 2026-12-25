@@ -55,6 +55,8 @@ pub struct Metrics {
     pub title_area: f32,
     /// 卡片、分组框、弹出框的圆角。
     pub card_radius: f32,
+    /// 鼠标停多久出提示（毫秒）：macOS 约 1 秒，Windows、GNOME 半秒。
+    pub tooltip_ms: f64,
 }
 
 pub fn for_os(os: Os) -> Metrics {
@@ -83,6 +85,7 @@ pub fn for_os(os: Os) -> Metrics {
             icon_size: 16.0,
             title_area: 38.0,
             card_radius: 10.0,
+            tooltip_ms: 1000.0,
         },
         Os::Windows => Metrics {
             body: 14.0,
@@ -107,6 +110,7 @@ pub fn for_os(os: Os) -> Metrics {
             icon_size: 16.0,
             title_area: 32.0,
             card_radius: 8.0,
+            tooltip_ms: 500.0,
         },
         Os::Linux => Metrics {
             body: 14.0,
@@ -131,6 +135,7 @@ pub fn for_os(os: Os) -> Metrics {
             icon_size: 16.0,
             title_area: 46.0,
             card_radius: 12.0,
+            tooltip_ms: 500.0,
         },
     }
 }

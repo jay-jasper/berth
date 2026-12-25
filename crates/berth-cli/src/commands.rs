@@ -116,10 +116,12 @@ fn lock_is_free(paths: &Paths) -> bool {
 
 /// `berth daemon proxy --stdio`（S6e）：stdin/stdout 与本机 daemon 的 socket 之间原样搬字节，不解析帧。
 /// 任何一边关了就退出（SSH 断了，proxy 跟着走；daemon 与 pane 照常跑）。
-fn proxy(paths: &Paths) -> Result<(), Fail> {
+fn proxy(paths: &Paths, no_start: bool) -> Result<(), Fail> {
     use std::io::{Read, Write};
-    // 确保 daemon 在跑（这条连接马上就放掉）。
-    drop(connect(paths)?);
+    // 确保 daemon 在跑（这条连接马上就放掉）；`--no-start`：没在跑就报错退出。
+    if !no_start {
+        drop(connect(paths)?);
+    }
     let socket = paths
         .daemon_socket()
         .map_err(|e| Fail::new(tr!("socket：{e}", e = e)))?;
@@ -168,7 +170,7 @@ fn proxy(paths: &Paths) -> Result<(), Fail> {
 
 fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
     match action {
-        DaemonCmd::Proxy { .. } => proxy(paths),
+        DaemonCmd::Proxy { no_start, .. } => proxy(paths, no_start),
         DaemonCmd::Start => {
             if Client::connect(paths, ClientKind::Cli).is_ok() {
                 println!("{}", tr!("berthd 已在运行"));

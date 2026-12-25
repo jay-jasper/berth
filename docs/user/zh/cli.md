@@ -108,11 +108,12 @@ Options:
 ```text
 把 stdin/stdout 接到本机 daemon（远端用：`ssh host berth daemon proxy --stdio`；没在跑就先拉起）
 
-Usage: berth daemon proxy --stdio
+Usage: berth daemon proxy [OPTIONS] --stdio
 
 Options:
-      --stdio  
-  -h, --help   Print help
+      --stdio     
+      --no-start  daemon 没在跑就退出（不替它启动）
+  -h, --help      Print help
 ```
 
 ## `berth attach`

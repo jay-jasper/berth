@@ -137,8 +137,23 @@ pub fn icon(i: Icon, size: f32, color: &str) -> AnyElement {
         .into_element()
 }
 
+/// 鼠标停住时的提示：平台的延迟（macOS 约 1 秒），浮层照主题的颜色。
+pub fn tip(s: impl Into<String>) -> impl nsh_core::element::IntoTooltip {
+    use super::appearance::hex;
+    let class = format!(
+        "px-2 py-1 rounded-md bg-[{}] text-[{}] border border-[{}] shadow-md",
+        hex("bg.overlay"),
+        hex("fg.primary"),
+        hex("stroke.subtle")
+    );
+    nsh_base::tooltip()
+        .delay(super::appearance::metrics().tooltip_ms)
+        .app_class(class)
+        .child(text(s.into()))
+}
+
 /// 图标按钮：22 pt 见方的点击区，悬停有底色，鼠标停住显示 `tip`。
-pub fn icon_button(i: Icon, tip: &str, on_press: impl Fn() + 'static) -> AnyElement {
+pub fn icon_button(i: Icon, tip_text: &str, on_press: impl Fn() + 'static) -> AnyElement {
     let radius = super::appearance::metrics().button_radius;
     view()
         .w(px(22.0))
@@ -149,9 +164,9 @@ pub fn icon_button(i: Icon, tip: &str, on_press: impl Fn() + 'static) -> AnyElem
         .rounded(px(radius))
         .hover(|s| s.bg(tok("hover")))
         .child(icon(i, 14.0, "fg.secondary"))
-        .tooltip(text(tip.to_string()))
+        .tooltip(tip(tip_text))
         // 读屏念的就是提示的字（图标本身没有字）。
-        .label(tip.to_string())
+        .label(tip_text.to_string())
         .on_press(move |_: &()| on_press())
         .into_element()
 }

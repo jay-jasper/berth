@@ -529,3 +529,19 @@ fn cp_handles_dotfiles_both_ways() {
     assert_eq!(read(&local.join(".env")), "e");
     let _ = std::fs::remove_dir_all(p.run_dir.parent().unwrap());
 }
+
+/// 侧栏在后台看着别的机器（ADE F5）：`--no-start` 时那边 daemon 没在跑就报错退出，不替它启动。
+#[test]
+fn a_watching_proxy_does_not_start_the_daemon() {
+    let p = paths("rnostart");
+    let o = proxy(&p)
+        .arg("--no-start")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!o.status.success(), "{o:?}");
+    assert!(
+        Client::connect(&p, ClientKind::Cli).is_err(),
+        "daemon was started"
+    );
+}

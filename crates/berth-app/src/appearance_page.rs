@@ -207,29 +207,35 @@ fn toggle(key: &str, label: &str, values: &Values) -> Item {
 }
 
 /// 色板：「系统」第一个，内置的在前，导入的在后。英文界面用英文名。
-pub fn swatches(dir: Option<&std::path::Path>) -> Vec<Swatch> {
+pub fn swatches(
+    dir: Option<&std::path::Path>,
+    system: Option<berth_theme::SystemLook>,
+) -> Vec<Swatch> {
     let en = berth_i18n::lang() == berth_i18n::Lang::En;
-    std::iter::once(berth_theme::resolve::system_theme(Default::default()))
-        .chain(berth_theme::builtins())
-        .chain(
-            berth_theme::resolve::user_themes(dir)
-                .into_iter()
-                .map(|(_, t)| t),
-        )
-        .map(|t| {
-            let label = match (&t.name_en, en) {
-                (Some(e), true) => e.clone(),
-                _ => t.name.clone(),
-            };
-            Swatch {
-                value: t.name.clone(),
-                label,
-                bg: t.seeds.background.u32(),
-                accent: t.seeds.accent.u32(),
-                fg: t.seeds.text.u32(),
-            }
-        })
-        .collect()
+    // 「系统」的色块照系统现在的样子（深浅、强调色）。
+    std::iter::once(berth_theme::resolve::system_theme(
+        system.unwrap_or_default(),
+    ))
+    .chain(berth_theme::builtins())
+    .chain(
+        berth_theme::resolve::user_themes(dir)
+            .into_iter()
+            .map(|(_, t)| t),
+    )
+    .map(|t| {
+        let label = match (&t.name_en, en) {
+            (Some(e), true) => e.clone(),
+            _ => t.name.clone(),
+        };
+        Swatch {
+            value: t.name.clone(),
+            label,
+            bg: t.seeds.background.u32(),
+            accent: t.seeds.accent.u32(),
+            fg: t.seeds.text.u32(),
+        }
+    })
+    .collect()
 }
 
 /// 造型预设管的几项：换预设时回到预设的值。

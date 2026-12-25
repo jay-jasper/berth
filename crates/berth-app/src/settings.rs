@@ -45,6 +45,11 @@ impl Settings {
         }
     }
 
+    /// 界面知道的系统外观（外观页「系统」色块用）。
+    pub fn system(&self) -> Option<berth_theme::SystemLook> {
+        self.system
+    }
+
     /// 系统的外观变了。返回要不要重画（现在用的是「系统」主题才要）。
     pub fn set_system(&mut self, look: berth_theme::SystemLook) -> bool {
         if self.system == Some(look) {
@@ -52,9 +57,7 @@ impl Settings {
         }
         self.system = Some(look);
         let appearance = self.config().appearance;
-        let follows = appearance.theme.as_deref().is_some_and(|t| {
-            t == berth_theme::SYSTEM_THEME.0 || t.eq_ignore_ascii_case(berth_theme::SYSTEM_THEME.1)
-        });
+        let follows = follows_system(&appearance);
         if follows {
             let _ = self.set_look(&appearance);
         }
@@ -106,6 +109,10 @@ impl Settings {
         let config = self.config();
         // 界面语言跟着设置走（改了设置，下一次画的时候就是新的）。
         berth_i18n::configure(&config.language);
+        // 「系统」主题：界面还没报来系统的外观（刚启动）时先问一下系统是深色还是浅色，免得先闪一下浅色。
+        if self.system.is_none() && follows_system(&config.appearance) {
+            self.system = initial_system();
+        }
         let look = self.set_look(&config.appearance);
         let warnings: Vec<String> = warnings.into_iter().chain(look).collect();
         self.families = config.font_family.clone();
@@ -257,6 +264,49 @@ fn theme(c: &Config, term: &berth_theme::TermTokens) -> Theme {
         t.selection = [r, g, b, 255];
     }
     t
+}
+
+/// 配置用的是「系统」主题。
+fn follows_system(a: &berth_theme::AppearanceConfig) -> bool {
+    a.theme.as_deref().is_some_and(|t| {
+        t == berth_theme::SYSTEM_THEME.0 || t.eq_ignore_ascii_case(berth_theme::SYSTEM_THEME.1)
+    })
+}
+
+/// 启动时问一下系统是不是深色（强调色等界面报来）：macOS 的 `AppleInterfaceStyle`、Windows 的
+/// `AppsUseLightTheme`、GNOME 的 `color-scheme`。问不到就当浅色。
+fn initial_system() -> Option<berth_theme::SystemLook> {
+    let out = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+    };
+    let dark = if cfg!(target_os = "macos") {
+        out("defaults", &["read", "-g", "AppleInterfaceStyle"]).trim() == "Dark"
+    } else if cfg!(windows) {
+        out(
+            "reg",
+            &[
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "/v",
+                "AppsUseLightTheme",
+            ],
+        )
+        .contains("0x0")
+    } else {
+        out(
+            "gsettings",
+            &["get", "org.gnome.desktop.interface", "color-scheme"],
+        )
+        .contains("dark")
+    };
+    Some(berth_theme::SystemLook { accent: None, dark })
 }
 
 #[cfg(test)]

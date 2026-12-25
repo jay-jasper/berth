@@ -45,6 +45,26 @@ pub mod key_record;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod menus;
+#[cfg(target_os = "macos")]
+mod native_controls;
+
+/// macOS 表单里用的 AppKit 控件（`native_controls` 注册）。
+const NATIVE_SWITCH: &str = "berth.switch";
+const NATIVE_SEGMENTED: &str = "berth.segmented";
+const NATIVE_POPUP: &str = "berth.popup";
+const NATIVE_SLIDER: &str = "berth.slider";
+const NATIVE_BUTTON: &str = "berth.button";
+
+/// 一行：左边说明，右边控件（macOS「系统设置」的一行）。
+fn labeled_row(label: String, control: AnyElement) -> AnyElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(view().flex_1().child(text(label)))
+        .child(control)
+        .into_element()
+}
 mod sidebar_view;
 #[cfg(target_os = "macos")]
 mod uiqueue;
@@ -1932,6 +1952,11 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
     };
     let mut outer = view().flex_col().gap(px(6.0));
     let mut in_col = 0usize;
+    let native = cfg!(target_os = "macos");
+    let has_text = form
+        .items
+        .iter()
+        .any(|i| matches!(i, FormItem::Input { .. } | FormItem::Area { .. }));
     let mut col = view().flex_col().gap(px(10.0));
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
@@ -2166,6 +2191,105 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     row = row.bg(tok("selected"));
                 }
                 col.child(row.on_press(move |_: &()| form_submit(handle, &action)))
+            }
+            // macOS：开关、分段控件、下拉、滑块用 AppKit 自己的（原生风格 spec §3）。
+            FormItem::Toggle { key, label, on } if native => {
+                let on = picks.get(&key).map_or(on, |v| v == "1");
+                let sw = nsh_core::element::native(NATIVE_SWITCH)
+                    .prop("on", serde_json::json!(on))
+                    .prop("label", serde_json::json!(label.clone()))
+                    .prop("dark", serde_json::json!(look.dark))
+                    .on_native_event(move |e: &nsh_core::element::NativeEvent| {
+                        if &*e.name == "change" {
+                            let on = e.data["on"].as_bool().unwrap_or(false);
+                            form_pick(handle, &key, if on { "1" } else { "0" }.to_string());
+                        }
+                    });
+                col.child(labeled_row(label, sw.flex_none().into_element()))
+            }
+            FormItem::Choice {
+                key,
+                options,
+                selected,
+            } if native && options.len() <= 6 => {
+                let current = picks.get(&key).cloned().unwrap_or(selected);
+                let at = options.iter().position(|(v, _)| *v == current);
+                let labels: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
+                let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
+                let seg = nsh_core::element::native(NATIVE_SEGMENTED)
+                    .prop("labels", serde_json::json!(labels))
+                    .prop("selected", serde_json::json!(at.map_or(-1, |i| i as i64)))
+                    .prop("dark", serde_json::json!(look.dark))
+                    .on_native_event(move |e: &nsh_core::element::NativeEvent| {
+                        let i = e.data["index"].as_i64().unwrap_or(-1);
+                        if let Some(v) = usize::try_from(i).ok().and_then(|i| values.get(i)) {
+                            form_pick(handle, &key, v.clone());
+                        }
+                    });
+                col.child(view().flex_row().child(seg.flex_none()))
+            }
+            FormItem::Select {
+                key,
+                options,
+                selected,
+            } if native => {
+                let current = picks.get(&key).cloned().unwrap_or(selected);
+                let at = options.iter().position(|(v, _)| *v == current);
+                let titles: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
+                let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
+                let pop = nsh_core::element::native(NATIVE_POPUP)
+                    .prop("items", serde_json::json!(titles))
+                    .prop("selected", serde_json::json!(at.map_or(-1, |i| i as i64)))
+                    .prop("dark", serde_json::json!(look.dark))
+                    .on_native_event(move |e: &nsh_core::element::NativeEvent| {
+                        let i = e.data["index"].as_i64().unwrap_or(-1);
+                        if let Some(v) = usize::try_from(i).ok().and_then(|i| values.get(i)) {
+                            form_pick(handle, &key, v.clone());
+                        }
+                    });
+                col.child(view().flex_row().child(pop.flex_none()))
+            }
+            FormItem::Slider {
+                key,
+                label,
+                min,
+                max,
+                step,
+                value,
+            } if native => {
+                let v = picks
+                    .get(&key)
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(value)
+                    .clamp(min, max);
+                let slider = nsh_core::element::native(NATIVE_SLIDER)
+                    .prop("min", serde_json::json!(min))
+                    .prop("max", serde_json::json!(max))
+                    .prop("value", serde_json::json!(v))
+                    .prop("dark", serde_json::json!(look.dark))
+                    .on_native_event(move |e: &nsh_core::element::NativeEvent| {
+                        let x = e.data["value"].as_f64().unwrap_or(min);
+                        // 照步长取整（AppKit 的滑块是连续的）。
+                        let x = if step > 0.0 {
+                            (x / step).round() * step
+                        } else {
+                            x
+                        };
+                        form_pick(handle, &key, crate::form::number(x.clamp(min, max)));
+                    });
+                col.child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(view().flex_1().child(text(label)))
+                        .child(slider.flex_none())
+                        .child(
+                            view().w(px(40.0)).child(
+                                text(crate::form::number(v)).text_color(tok("fg.secondary")),
+                            ),
+                        ),
+                )
             }
             FormItem::Toggle { key, label, on } => {
                 let on = picks.get(&key).map_or(on, |v| v == "1");
@@ -2426,7 +2550,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                                 .text_size(px(fs_small()))
                                 .text_color(rgb(sw.fg)),
                         )
-                        .tooltip(text(sw.label.clone()));
+                        .tooltip(icons::tip(sw.label.clone()));
                     let value = sw.value.clone();
                     grid = grid
                         .child(tile.on_press(move |_: &()| form_pick(handle, &key, value.clone())));
@@ -2477,6 +2601,29 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         use crate::form::ButtonKind;
         // 设置窗口改了就存：没有「取消 / 保存」（Esc、关窗口照旧）。
         if prefs && (b.action == CANCEL || b.action == form.submit) {
+            continue;
+        }
+        // macOS：AppKit 的按钮（默认按钮是强调色、回车按它；危险的标红）。
+        if native {
+            let action = b.action.clone();
+            let kind = match kind {
+                ButtonKind::Primary if has_text => "accent",
+                ButtonKind::Primary => "primary",
+                ButtonKind::Danger => "danger",
+                ButtonKind::Secondary => "secondary",
+            };
+            buttons = buttons.child(
+                nsh_core::element::native(NATIVE_BUTTON)
+                    .prop("title", serde_json::json!(b.label.clone()))
+                    .prop("kind", serde_json::json!(kind))
+                    .prop("enabled", serde_json::json!(b.enabled))
+                    .prop("dark", serde_json::json!(look.dark))
+                    .label(b.label.clone())
+                    .on_native_event(move |_: &nsh_core::element::NativeEvent| {
+                        form_submit(handle, &action)
+                    })
+                    .flex_none(),
+            );
             continue;
         }
         let (bg, fg, hover) = match kind {
@@ -3314,7 +3461,13 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) ->
             let mut group = group
                 .handle_class(line)
                 .on_resize(move |sizes: &Vec<Points>| {
-                    resized(handle, at.clone(), sizes.iter().map(|p| p.0).collect());
+                    let mut sizes: Vec<f32> = sizes.iter().map(|p| p.0).collect();
+                    // 松手时差不多一样宽：吸到正好平分，触控板轻震一下（macOS；别处没有）。
+                    if let Some(even) = snap_even(&sizes) {
+                        sizes = even;
+                        nsh_core::element::haptic(nsh_core::Haptic::Selection);
+                    }
+                    resized(handle, at.clone(), sizes);
                 })
                 .flex_1();
             for (i, (child, size)) in children.iter().zip(sizes_pt).enumerate() {
@@ -3346,5 +3499,34 @@ fn field_look(f: nsh_core::element::Input) -> nsh_core::element::Input {
         berth_theme::metrics::FocusLook::Underline => f
             .border_b(px(m.focus_width))
             .focus(|s| s.border_color(tok("accent"))),
+    }
+}
+
+/// 几栏差不多一样大（各自离平分不到总长的 4%）：平分后的大小；已经平分或差得多就是 None。
+fn snap_even(sizes: &[f32]) -> Option<Vec<f32>> {
+    let total: f32 = sizes.iter().sum();
+    if sizes.len() < 2 || total <= 0.0 {
+        return None;
+    }
+    let even = total / sizes.len() as f32;
+    let off = sizes.iter().map(|s| (s - even).abs()).fold(0.0, f32::max);
+    (off > 0.5 && off < total * 0.04).then(|| vec![even; sizes.len()])
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::snap_even;
+
+    /// 松手时差不多平分就吸过去；已经平分、差得多、一栏的都不动。
+    #[test]
+    fn nearly_even_splits_snap() {
+        assert_eq!(snap_even(&[490.0, 510.0]), Some(vec![500.0, 500.0]));
+        assert_eq!(snap_even(&[500.0, 500.0]), None);
+        assert_eq!(snap_even(&[300.0, 700.0]), None);
+        assert_eq!(snap_even(&[1000.0]), None);
+        assert_eq!(
+            snap_even(&[330.0, 340.0, 330.0]),
+            Some(vec![1000.0 / 3.0; 3])
+        );
     }
 }

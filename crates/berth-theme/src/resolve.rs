@@ -295,11 +295,6 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         }
         None => preset_for(default_form, os).expect("preset"),
     };
-    // macOS、Windows 11 隐藏系统标题栏、内容顶到上面（系统的窗口按钮留着，原生风格 spec §4）；
-    // Linux 的桌面各不一样，用系统的标题栏。
-    if os == Os::Linux {
-        form.title_bar = crate::form::TitleBar::System;
-    }
     for (k, v) in &cfg.overrides {
         if let Err(why) = apply(&mut form, k, v) {
             w.push(match why.as_str() {
@@ -471,10 +466,18 @@ mod tests {
     }
 
     #[test]
-    fn linux_uses_the_system_title_bar() {
-        // Windows 11 照 macOS 隐藏系统标题栏（原生风格 spec §4）。
-        let (r, _) = resolve(&AppearanceConfig::default(), None, Os::Windows);
-        assert_eq!(r.form.title_bar, TitleBar::Unified);
+    fn every_platform_hides_the_system_title_bar() {
+        // 三个平台都隐藏系统标题栏、内容顶到上面（原生风格 spec §4、§5：Windows 11、GNOME 的 header bar）；用户可以改回系统的。
+        for os in [Os::MacOs, Os::Windows, Os::Linux] {
+            let (r, _) = resolve(&AppearanceConfig::default(), None, os);
+            assert_eq!(r.form.title_bar, TitleBar::Unified, "{os:?}");
+        }
+        let (r, _) = resolve(
+            &cfg(None, None, &[("title_bar", "system".into())]),
+            None,
+            Os::Linux,
+        );
+        assert_eq!(r.form.title_bar, TitleBar::System);
         let (r, _) = resolve(
             &cfg(None, None, &[("title_bar", "unified".into())]),
             None,

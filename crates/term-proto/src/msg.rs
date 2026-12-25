@@ -12,6 +12,8 @@ pub enum ClientKind {
     Attach = 3,
     /// 一直连着看变化的 CLI（`berth inbox --follow`）：算「有客户端在线」（S2b Feed）。
     Follow = 4,
+    /// 别的机器的窗口来答一个请求（ADE F5 侧栏）：和窗口一样能批准，但不算窗口——剪贴板询问、开网页不交给它。
+    Approver = 5,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]

@@ -304,6 +304,9 @@ pub enum DaemonCmd {
     Proxy {
         #[arg(long, required = true)]
         stdio: bool,
+        /// daemon 没在跑就退出（不替它启动）
+        #[arg(long)]
+        no_start: bool,
     },
 }
 

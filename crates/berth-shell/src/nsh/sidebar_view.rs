@@ -691,7 +691,7 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> 
         )
         .child(more);
     if !w.comment.is_empty() {
-        head = head.tooltip(text(w.comment.clone()));
+        head = head.tooltip(super::icons::tip(w.comment.clone()));
     }
     list = list.child(head);
     if let Some((label, url, failed)) = w.pr {
@@ -937,7 +937,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         line = line.bg(tok("hover"));
     }
     if !row.hint.is_empty() {
-        line = line.tooltip(text(row.hint.clone()));
+        line = line.tooltip(super::icons::tip(row.hint.clone()));
     }
     let sid = id.clone();
     list = list.child(
@@ -952,7 +952,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
             ports = ports.child(
                 view()
                     .child(chip(format!(":{port}"), "accent", "accent.soft"))
-                    .tooltip(text(hint))
+                    .tooltip(super::icons::tip(hint))
                     .on_press(move |_: &()| sidebar_action(handle, SidebarAction::OpenPort(port))),
             );
         }
