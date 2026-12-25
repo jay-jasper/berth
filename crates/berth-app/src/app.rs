@@ -204,7 +204,9 @@ const LATENCY_EVERY: usize = 50;
 const STALE_FG: Color = Color::Indexed(8);
 
 thread_local! {
-    static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+    // 退出时不拆（见 `KeepAtExit`）：App 拿着渲染器的回调。
+    static APP: berth_shell::nsh::KeepAtExit<App> =
+        const { berth_shell::nsh::KeepAtExit(RefCell::new(None)) };
 }
 
 /// 画布这一侧的状态（焦点、预编辑、延迟计时）。
@@ -502,7 +504,7 @@ fn local_address(uri: &str) -> bool {
 }
 
 fn with_app(f: impl FnOnce(&Rc<App>)) {
-    let app = APP.with(|a| a.borrow().clone());
+    let app = APP.with(|a| a.0.borrow().clone());
     if let Some(app) = app {
         f(&app);
     }
@@ -1860,9 +1862,13 @@ impl App {
                 | Ask::Keys(..)
                 | Ask::Remotes(..)
                 | Ask::RemoteCtl(..)
-                | Ask::Settings(..)
-                | Ask::Pairing { .. },
+                | Ask::Settings(..),
             ) => {}
+            // 设置窗口里配对完：回到远程控制页（不然窗口空了）。
+            Some(Ask::Pairing { .. }) if berth_shell::nsh::is_prefs_window(handle(w)) => {
+                self.open_remote_control(w, None);
+            }
+            Some(Ask::Pairing { .. }) => {}
             Some(Ask::Update { ready, .. }) => self.update_go(w, ready),
             Some(Ask::Link { uri, reveal, .. }) => {
                 self.shell.with_canvas(slot(w), |c| match &reveal {
@@ -2661,7 +2667,8 @@ impl App {
 
     /// 远程控制页：先画出来（正在问），问到 daemon 的状态再画一次。
     fn open_remote_control(self: &Rc<App>, w: WindowId, status: Option<String>) {
-        self.ask(w, Ask::RemoteCtl(None, status.clone()));
+        let configured = self.settings.borrow().config().remote_control_listen;
+        self.ask(w, Ask::RemoteCtl(None, status.clone(), configured));
         self.remote_control_request(w, term_proto::msg::RemoteControlRequest::default(), status);
     }
 
@@ -2683,10 +2690,19 @@ impl App {
                     }
                     match got {
                         Ok(term_proto::msg::response::Resp::RemoteControl(r)) => {
-                            a.ask(w, Ask::RemoteCtl(Some(r), status))
+                            let configured = a.settings.borrow().config().remote_control_listen;
+                            a.ask(w, Ask::RemoteCtl(Some(r), status, configured))
                         }
                         Ok(_) => {}
-                        Err(e) => a.ask(w, Ask::RemoteCtl(None, Some(e))),
+                        Err(e) => {
+                            let configured = a.settings.borrow().config().remote_control_listen;
+                            // 保存的那句话留着，daemon 连不上的原因接在后面。
+                            let msg = match status {
+                                Some(s) => format!("{s}；{e}"),
+                                None => e,
+                            };
+                            a.ask(w, Ask::RemoteCtl(None, Some(msg), configured))
+                        }
                     }
                 })
             }));
@@ -2720,7 +2736,7 @@ impl App {
                 let now = self.settings.borrow().remotes();
                 let Some(path) = path else { return };
                 let status = match crate::prefs::remote_added(&now, submit)
-                    .and_then(|all| berth_client::config::write_remotes(&path, &all))
+                    .and_then(|r| berth_client::config::add_remote(&path, &r))
                 {
                     Ok(()) => {
                         self.refresh_settings();
@@ -2732,16 +2748,9 @@ impl App {
                 return self.ask(w, Ask::Remotes(remotes, Some(status)));
             }
             a if a.starts_with(crate::prefs::REMOTE_DEL) => {
-                let mut now = self.settings.borrow().remotes();
                 let Some(path) = path else { return };
-                if let Some(i) = a[crate::prefs::REMOTE_DEL.len()..]
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|i| *i < now.len())
-                {
-                    now.remove(i);
-                }
-                let status = match berth_client::config::write_remotes(&path, &now) {
+                let name = &a[crate::prefs::REMOTE_DEL.len()..];
+                let status = match berth_client::config::remove_remote(&path, name) {
                     Ok(()) => {
                         self.refresh_settings();
                         tr!("已保存").to_string()
@@ -2845,8 +2854,14 @@ impl App {
                         self.refresh_settings();
                         #[cfg(target_os = "macos")]
                         dock_icon(&self.settings.borrow().app_icon());
+                        // 输入框显示刚读到的配置（不留着打过的字：别处改过的值不会被旧字写回去）。
+                        berth_shell::nsh::clear_form_texts(handle(w));
                         let now = self.settings.borrow().config();
-                        let status = Some((tr!("已保存").to_string(), submit.clone()));
+                        let fresh = berth_shell::form::Submit {
+                            action: submit.action.clone(),
+                            values: Default::default(),
+                        };
+                        let status = Some((tr!("已保存").to_string(), fresh));
                         self.ask(w, Ask::Settings(Box::new(now), status, page, query));
                     }
                     Err(why) => {
@@ -2881,6 +2896,29 @@ impl App {
         self.apply(Event::ThemeChanged);
         self.redraw_all();
         self.check_update();
+        // 设置窗口开着：配置在别处改了，表单换成新值（打过的字不留，免得把旧值写回去）。
+        if let Some(pw) = self.prefs.get() {
+            let open = self.asks.borrow().get(&pw).cloned();
+            let config = self.settings.borrow().config();
+            match open {
+                Some(Ask::Settings(_, status, page, query)) => {
+                    berth_shell::nsh::clear_form_texts(handle(pw));
+                    let status = status.map(|(msg, s)| {
+                        let fresh = berth_shell::form::Submit {
+                            action: s.action,
+                            values: Default::default(),
+                        };
+                        (msg, fresh)
+                    });
+                    self.ask(pw, Ask::Settings(Box::new(config), status, page, query));
+                }
+                Some(Ask::Remotes(_, status)) => {
+                    let remotes = self.settings.borrow().remotes();
+                    self.ask(pw, Ask::Remotes(remotes, status));
+                }
+                _ => {}
+            }
+        }
         if self.remote.is_none() {
             self.watch_hosts();
         }
@@ -6222,7 +6260,7 @@ pub fn setup(shell: &NshShellHost) {
         remote: remote_arg().map(|name| RemoteTarget { name }),
         forwards: RefCell::new(crate::forward::Forwards::default()),
     });
-    APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+    APP.with(|a| *a.0.borrow_mut() = Some(app.clone()));
 
     let keys = app.settings.borrow().config().keys;
     let (table, problems) = shortcuts(&keys);

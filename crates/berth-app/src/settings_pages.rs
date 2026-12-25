@@ -574,6 +574,8 @@ fn setting(f: &Field, text: &str) -> Result<Setting, String> {
                 .parse()
                 .map_err(|_| tr!("{what}要写数字", what = f.label.1))?,
         ),
+        // 空着 = 回到默认（agent 用默认的、不自动起名……）：删掉这个键，不写空列表（配置不收空的）。
+        Kind::Words if text.trim().is_empty() => Setting::Remove,
         Kind::Words => Setting::List(words(text)),
         Kind::Commas => Setting::List(
             text.split(',')
@@ -721,6 +723,17 @@ mod tests {
                 ])
             )]
         );
+    }
+
+    /// 空着的命令（agent、起名）：删掉这个键回到默认，不写配置不收的空列表。
+    #[test]
+    fn an_emptied_command_removes_the_key() {
+        let c = Config {
+            naming_command: vec!["my-namer".into()],
+            ..Default::default()
+        };
+        let e = edits("agents", &c, &submit(&[("naming_command", "  ")]), "", true).unwrap();
+        assert_eq!(e, vec![("naming", "command", Setting::Remove)]);
     }
 
     /// 通知的几种事合成一个键。

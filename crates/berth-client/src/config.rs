@@ -462,14 +462,9 @@ fn str_array(items: &[String]) -> toml_edit::Array {
     a
 }
 
-/// 换掉配置里的远端机器（`[[remote]]` 全部换成 `remotes`），别的原样留着。
-pub fn write_remotes(path: &Path, remotes: &[Remote]) -> Result<(), String> {
-    let old = read(path)?.unwrap_or_default();
-    let mut doc: toml_edit::DocumentMut = old
-        .parse()
-        .map_err(|e| berth_i18n::tr!("配置文件有语法错误，先在文件里改好：{e}", e = e))?;
-    let mut list = toml_edit::ArrayOfTables::new();
-    for r in remotes {
+/// 加一台远端机器：在 `[[remote]]` 末尾加一节，别的（认不出的项、多写的键、注释）原样留着。
+pub fn add_remote(path: &Path, r: &Remote) -> Result<(), String> {
+    edit_remotes(path, |list| {
         let mut t = toml_edit::Table::new();
         t["name"] = toml_edit::value(r.name.as_str());
         match &r.via {
@@ -477,25 +472,64 @@ pub fn write_remotes(path: &Path, remotes: &[Remote]) -> Result<(), String> {
             RemoteVia::Command(argv) => t["command"] = toml_edit::value(str_array(argv)),
         }
         list.push(t);
+        Ok(())
+    })
+}
+
+/// 删掉叫 `name` 的那台（按名字，不按第几个：列表可能在别处改过）。没有这台：报错。
+pub fn remove_remote(path: &Path, name: &str) -> Result<(), String> {
+    edit_remotes(path, |list| {
+        let at = list
+            .iter()
+            .position(|t| t.get("name").and_then(|n| n.as_str()) == Some(name))
+            .ok_or_else(|| {
+                berth_i18n::tr!("配置里没有叫 {name} 的远端（[[remote]]）", name = name)
+            })?;
+        list.remove(at);
+        Ok(())
+    })
+}
+
+/// 在原来的 `[[remote]]` 上改（不重建：重建会丢掉认不出的项和注释）。
+fn edit_remotes(
+    path: &Path,
+    f: impl FnOnce(&mut toml_edit::ArrayOfTables) -> Result<(), String>,
+) -> Result<(), String> {
+    let old = read(path)?.unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = old
+        .parse()
+        .map_err(|e| berth_i18n::tr!("配置文件有语法错误，先在文件里改好：{e}", e = e))?;
+    if doc.get("remote").is_none() {
+        doc["remote"] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
     }
-    match list.is_empty() {
-        true => {
-            doc.remove("remote");
-        }
-        false => doc["remote"] = toml_edit::Item::ArrayOfTables(list),
+    let list = doc["remote"]
+        .as_array_of_tables_mut()
+        .ok_or_else(|| berth_i18n::tr!("remote 要写成 [[remote]]").to_string())?;
+    f(list)?;
+    if list.is_empty() {
+        doc.remove("remote");
     }
-    commit(path, &old, &doc.to_string())
+    // 删了一台，后面认不出的那台从「第 2 项」变成「第 1 项」：按问题的条数比，别当成新问题。
+    commit_counting(path, &old, &doc.to_string(), true)
 }
 
 /// 检查改过的配置（没改出新问题才写）、先写到旁边再改名。
 fn commit(path: &Path, old: &str, text: &str) -> Result<(), String> {
+    commit_counting(path, old, text, false)
+}
+
+/// `by_count`：问题只比条数（条目的编号会挪）。
+fn commit_counting(path: &Path, old: &str, text: &str, by_count: bool) -> Result<(), String> {
     let text = text.to_string();
     let (_, before) = parse(old);
     let (config, after) = parse(&text);
     if config.is_none() {
         return Err(after.join("; "));
     }
-    if let Some(new) = after.iter().find(|w| !before.contains(w)) {
+    if by_count && after.len() > before.len() {
+        return Err(after.last().cloned().unwrap_or_default());
+    }
+    if let Some(new) = after.iter().find(|w| !by_count && !before.contains(w)) {
         return Err(new.clone());
     }
     if let Some(dir) = path.parent() {
@@ -1220,37 +1254,56 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
     }
 
-    /// 远端机器整组换掉：写成 [[remote]]，别的内容与注释不动；删到一台都没有也行。
+    /// 加一台、按名字删一台：在原来的 [[remote]] 上改，认不出的项、多写的键、注释都留着；删到一台都没有也行。
     #[test]
-    fn remotes_are_written_as_an_array_of_tables() {
+    fn remotes_are_added_and_removed_in_place() {
         let dir = std::env::temp_dir().join(format!("berth-remotes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(
             &path,
-            "# 我的\n[font]\nsize = 12\n[[remote]]\nname = \"old\"\nssh = \"me@old\"\n",
+            "# 我的\n[font]\nsize = 12\n# 服务器们\n[[remote]]\nname = \"old\"\nssh = \"me@old\"\nport = 22 # 多写的\n[[remote]]\nname = \"bad\"\nssh = \"bad target\"\n",
         )
         .unwrap();
-        let want = vec![
-            Remote {
-                name: "dev box".into(),
-                via: RemoteVia::Ssh("me@dev".into()),
-            },
-            Remote {
-                name: "pi".into(),
-                via: RemoteVia::Command(vec!["sh".into(), "-c".into(), "x \"y\"".into()]),
-            },
-        ];
-        write_remotes(&path, &want).unwrap();
+        let dev = Remote {
+            name: "dev box".into(),
+            via: RemoteVia::Ssh("me@dev".into()),
+        };
+        add_remote(&path, &dev).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
+        for kept in [
+            "# 我的",
+            "size = 12",
+            "# 服务器们",
+            "port = 22 # 多写的",
+            "bad target",
+        ] {
+            assert!(text.contains(kept), "{kept}: {text}");
+        }
+        assert!(load(&path).0.unwrap().remotes.contains(&dev));
+        remove_remote(&path, "old").unwrap();
+        let names: Vec<String> = load(&path)
+            .0
+            .unwrap()
+            .remotes
+            .into_iter()
+            .map(|r| r.name)
+            .collect();
+        assert_eq!(names, ["dev box"]);
         assert!(
-            text.contains("# 我的") && text.contains("size = 12"),
-            "{text}"
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("bad target")
         );
-        assert_eq!(load(&path).0.unwrap().remotes, want);
-        write_remotes(&path, &[]).unwrap();
-        assert!(load(&path).0.unwrap().remotes.is_empty());
+        assert!(remove_remote(&path, "nope").is_err());
+        remove_remote(&path, "bad").unwrap();
+        remove_remote(&path, "dev box").unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("[[remote]]")
+        );
         write_settings(
             &path,
             &[(

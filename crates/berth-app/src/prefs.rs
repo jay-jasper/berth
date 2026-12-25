@@ -32,7 +32,7 @@ pub fn tabs_only(current: &str, ids: &[&str]) -> Vec<Item> {
 }
 
 pub const REMOTE_ADD: &str = "remote-add";
-/// `remote-del:<第几个>`。
+/// `remote-del:<名字>`（按名字删：列表可能在别处改过）。
 pub const REMOTE_DEL: &str = "remote-del:";
 pub const RC_SAVE: &str = "rc-save";
 pub const RC_PAIR: &str = "rc-pair";
@@ -152,7 +152,7 @@ pub fn remotes_form(remotes: &[berth_client::config::Remote], status: Option<Str
     if remotes.is_empty() {
         items.push(Item::Muted(tr!("还没有远端机器：在下面加一台。").into()));
     }
-    for (i, r) in remotes.iter().enumerate() {
+    for r in remotes {
         let how = match &r.via {
             RemoteVia::Ssh(t) => format!("ssh {t}"),
             RemoteVia::Command(argv) => argv.join(" "),
@@ -160,7 +160,7 @@ pub fn remotes_form(remotes: &[berth_client::config::Remote], status: Option<Str
         items.push(Item::Text(format!("{}  ·  {how}", r.name)));
         items.push(Item::Pick {
             label: tr!("删除 {name}", name = r.name),
-            action: format!("{REMOTE_DEL}{i}"),
+            action: format!("{REMOTE_DEL}{}", r.name),
             current: false,
         });
     }
@@ -202,7 +202,7 @@ pub fn remotes_form(remotes: &[berth_client::config::Remote], status: Option<Str
 pub fn remote_added(
     now: &[berth_client::config::Remote],
     s: &Submit,
-) -> Result<Vec<berth_client::config::Remote>, String> {
+) -> Result<berth_client::config::Remote, String> {
     let (name, target) = (
         s.text("remote_name").trim().to_string(),
         s.text("remote_ssh").trim().to_string(),
@@ -213,25 +213,25 @@ pub fn remote_added(
     if now.iter().any(|r| r.name == name) {
         return Err(tr!("已经有一台叫 {name} 的了", name = name));
     }
-    let mut all = now.to_vec();
-    all.push(berth_client::config::Remote {
+    Ok(berth_client::config::Remote {
         name,
         via: berth_client::config::RemoteVia::Ssh(target),
-    });
-    Ok(all)
+    })
 }
 
 /// 远程控制页：开没开、地址、证书指纹、配对新设备、已配对的设备（能吊销）。
+/// `configured`：配置里写的监听地址（输入框从它开始，不是 daemon 现在听的——没重启时两边不一样）。
 pub fn remote_control_form(
     reply: Option<&term_proto::msg::RemoteControlReply>,
     status: Option<String>,
+    configured: &str,
 ) -> Form {
     let mut items = tabs("remote");
     items.push(Item::Muted(tr!("远程控制").into()));
     items.push(Item::Input {
         key: "rc_listen".into(),
         label: tr!("监听地址（地址:端口，空着 = 关）").into(),
-        initial: reply.map(|r| r.listen.clone()).unwrap_or_default(),
+        initial: configured.to_string(),
     });
     items.push(Item::Muted(
         tr!("只写你信得过的网卡的地址（比如家里的局域网、Tailscale）；改了要重启 daemon 才生效。")
@@ -266,7 +266,9 @@ pub fn remote_control_form(
         title: tr!("设置").into(),
         items,
         status: status.map(|s| {
-            let error = s != tr!("已保存") && !s.starts_with(&tr!("已保存，").to_string());
+            let ok = [tr!("已保存"), tr!("已吊销")].contains(&s.as_str())
+                || s.starts_with(tr!("已保存，"));
+            let error = !ok;
             (s, error)
         }),
         buttons,

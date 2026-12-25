@@ -950,11 +950,26 @@ pub fn set_form(w: WindowHandle, form: Option<Form>) {
         same_id
     };
     if !same_id {
-        FORM_TEXTS.lock().expect("form lock").remove(&w.0);
+        // 设置窗口的搜索框不属于哪一页：换页时留着它的字。
+        let mut texts = FORM_TEXTS.lock().expect("form lock");
+        let search = texts.get(&w.0).and_then(|t| t.get("__search").cloned());
+        texts.remove(&w.0);
+        if let Some(s) = search {
+            texts.entry(w.0).or_default().insert("__search".into(), s);
+        }
+        drop(texts);
         FORM_PICKS.lock().expect("form lock").remove(&w.0);
         FORM_FOCUSED.lock().expect("form lock").remove(&w.0);
     }
     wake_engine();
+}
+
+/// 任意线程：忘掉表单里打过的字（存好之后让输入框显示刚读到的配置，不把旧的字再写回去）。搜索框的字留着。
+pub fn clear_form_texts(w: WindowHandle) {
+    let mut texts = FORM_TEXTS.lock().expect("form lock");
+    if let Some(t) = texts.get_mut(&w.0) {
+        t.retain(|k, _| k == "__search");
+    }
 }
 
 fn forget_form(handle: u32) {
@@ -1252,7 +1267,20 @@ fn sidebar_action(w: u32, a: SidebarAction) {
 }
 
 thread_local! {
-    static SHELL: RefCell<Option<Rc<ShellState>>> = const { RefCell::new(None) };
+    static SHELL: KeepAtExit<ShellState> = const { KeepAtExit(RefCell::new(None)) };
+}
+
+/// 线程局部里放着的界面状态（画布、GPU 资源）：进程退出、线程局部被逐个销毁时不去拆它——拆的时候
+/// wgpu 自己的线程局部值可能已经先没了，会 panic，接着清理中再 panic 就整个 abort（弹「意外退出」）。
+/// 进程都要退了，内存由系统收回。
+pub struct KeepAtExit<T>(pub RefCell<Option<Rc<T>>>);
+
+impl<T> Drop for KeepAtExit<T> {
+    fn drop(&mut self) {
+        if let Some(v) = self.0.get_mut().take() {
+            std::mem::forget(v);
+        }
+    }
 }
 
 struct ShellState {
@@ -1315,7 +1343,7 @@ fn components_ready() {
             handler: RefCell::new(None),
             next_container: Cell::new(0),
         });
-        SHELL.with(|s| *s.borrow_mut() = Some(state.clone()));
+        SHELL.with(|s| *s.0.borrow_mut() = Some(state.clone()));
         let setup = SETUP.lock().expect("setup lock").take();
         if let Some(setup) = setup {
             setup(&NshShellHost { state });
@@ -1324,7 +1352,7 @@ fn components_ready() {
 }
 
 fn with_state<R>(f: impl FnOnce(&ShellState) -> R) -> Option<R> {
-    let state = SHELL.with(|s| s.borrow().clone());
+    let state = SHELL.with(|s| s.0.borrow().clone());
     match state {
         Some(state) => Some(f(&state)),
         None => {
@@ -2015,11 +2043,17 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         nsh_core::element::on_key_with(&stroke, options, move |_| form_submit(handle, &action));
     }
     // 只在这个表单第一次画出来时把焦点给第一个输入框。
+    // 设置窗口里正在搜：焦点留在搜索框，别跳进结果里的输入框（先读完放开这把锁，不和下面的嵌套）。
+    let searching = FORM_TEXTS
+        .lock()
+        .expect("form lock")
+        .get(&handle)
+        .is_some_and(|t| t.get("__search").is_some_and(|s| !s.is_empty()));
     let mut first_input = {
         let mut focused = FORM_FOCUSED.lock().expect("form lock");
         // 多行输入框自己记焦点（见 `FormItem::Area`）。
         let area = |i: &FormItem| matches!(i, FormItem::Area { .. });
-        let first = focused.get(&handle) != Some(&form.id);
+        let first = focused.get(&handle) != Some(&form.id) && !searching;
         if !form.items.iter().any(area) {
             focused.insert(handle, form.id.clone());
         }
