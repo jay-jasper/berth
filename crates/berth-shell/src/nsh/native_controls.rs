@@ -61,6 +61,57 @@ impl Target {
     }
 }
 
+thread_local! {
+    /// 活着的控件和它们的组件：焦点在哪个控件上时，Tab 交回 nsh。
+    static CONTROLS: RefCell<Vec<(objc2::rc::Weak<NSControl>, ComponentContext)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+fn track(view: &Retained<NSControl>, cx: &ComponentContext) {
+    CONTROLS.with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|(w, _)| w.load().is_some());
+        c.push((objc2::rc::Weak::from_retained(view), cx.clone()));
+    });
+}
+
+/// 键盘焦点在我们的哪个控件上（它的组件）。
+fn focused_control(e: &objc2_app_kit::NSEvent) -> Option<ComponentContext> {
+    let responder = e.window(mtm()).and_then(|w| w.firstResponder())?;
+    let at = Retained::as_ptr(&responder).cast::<NSControl>();
+    CONTROLS.with(|c| {
+        c.borrow().iter().find_map(|(w, cx)| {
+            w.load()
+                .filter(|v| std::ptr::eq(Retained::as_ptr(v), at))
+                .map(|_| cx.clone())
+        })
+    })
+}
+
+/// 焦点在原生控件上时按 Tab / Shift+Tab：交回 nsh 走到下一个 / 上一个（AppKit 自己不知道 nsh 的焦点顺序）。
+fn install_tab_monitor() {
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
+    let block = block2::RcBlock::new(|event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit 给的事件在这个回调里有效。
+        let e = unsafe { event.as_ref() };
+        if e.keyCode() == 48
+            && let Some(cx) = focused_control(e)
+        {
+            match e.modifierFlags().contains(NSEventModifierFlags::Shift) {
+                true => cx.focus_previous(),
+                false => cx.focus_next(),
+            }
+            return std::ptr::null_mut();
+        }
+        event.as_ptr()
+    });
+    // SAFETY: 回调返回的是收到的事件或空指针。监视器跟着程序一辈子，不移除。
+    let monitor = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block)
+    };
+    std::mem::forget(monitor);
+}
+
 fn mtm() -> MainThreadMarker {
     MainThreadMarker::new().expect("components are made on the main thread")
 }
@@ -106,6 +157,8 @@ struct Control {
     /// 选中第几个、滑块的值：属性到的先后不定，选项、范围到了再套一次。
     selected: isize,
     value: f64,
+    /// 滑块的步长（松手时照它取整）。
+    step: Rc<std::cell::Cell<f64>>,
 }
 
 impl NativeComponent for Control {
@@ -191,6 +244,7 @@ impl NativeComponent for Control {
                 s.setMaxValue(value.and_then(Value::as_f64).unwrap_or(1.0));
                 v.setDoubleValue(self.value);
             }
+            (SLIDER, "step") => self.step.set(value.and_then(Value::as_f64).unwrap_or(0.0)),
             (SLIDER, "value") => {
                 self.value = value.and_then(Value::as_f64).unwrap_or(0.0);
                 v.setDoubleValue(self.value);
@@ -209,15 +263,14 @@ impl NativeComponent for Control {
                     return;
                 };
                 let kind = value.and_then(Value::as_str).unwrap_or("");
-                // primary：默认按钮（回车按它，系统画成强调色）；accent：表单里有输入框时（输入框自己处理回车，
-                // 不能再让按钮也接回车），只涂成强调色；danger：标红（macOS 11 起）。
-                let key = if kind == "primary" { "\r" } else { "" };
-                b.setKeyEquivalent(&NSString::from_str(key));
-                b.setBezelColor(
-                    (kind == "accent")
-                        .then(NSColor::controlAccentColor)
-                        .as_deref(),
-                );
+                // 主按钮涂成强调色、危险的涂成红色。不接回车：自己画的表单原来也不接（输入框自己提交），
+                // 接了还可能和终端抢回车。
+                let color = match kind {
+                    "primary" => Some(NSColor::controlAccentColor()),
+                    "danger" => Some(NSColor::systemRedColor()),
+                    _ => None,
+                };
+                b.setBezelColor(color.as_deref());
                 b.setHasDestructiveAction(kind == "danger");
             }
             _ => {}
@@ -227,6 +280,7 @@ impl NativeComponent for Control {
 
 /// 注册这几个控件。
 pub fn register(components: &Components) {
+    install_tab_monitor();
     components.register(
         SWITCH,
         Rc::new(|cx: ComponentContext| -> Box<dyn NativeComponent> {
@@ -241,6 +295,7 @@ pub fn register(components: &Components) {
                 Box::new(move || c2.emit("change", json!({ "on": s2.state() == 1 }))),
             );
             fit(&cx, &view);
+            track(&view, &cx);
             Box::new(Control {
                 view,
                 cx,
@@ -248,6 +303,7 @@ pub fn register(components: &Components) {
                 kind: SWITCH,
                 selected: -1,
                 value: 0.0,
+                step: Rc::default(),
             })
         }),
     );
@@ -265,6 +321,7 @@ pub fn register(components: &Components) {
                 &view,
                 Box::new(move || c2.emit("change", json!({ "index": s2.selectedSegment() }))),
             );
+            track(&view, &cx);
             Box::new(Control {
                 view,
                 cx,
@@ -272,6 +329,7 @@ pub fn register(components: &Components) {
                 kind: SEGMENTED,
                 selected: -1,
                 value: 0.0,
+                step: Rc::default(),
             })
         }),
     );
@@ -291,6 +349,7 @@ pub fn register(components: &Components) {
                 &view,
                 Box::new(move || c2.emit("change", json!({ "index": p2.indexOfSelectedItem() }))),
             );
+            track(&view, &cx);
             Box::new(Control {
                 view,
                 cx,
@@ -298,6 +357,7 @@ pub fn register(components: &Components) {
                 kind: POPUP,
                 selected: -1,
                 value: 0.0,
+                step: Rc::default(),
             })
         }),
     );
@@ -309,14 +369,26 @@ pub fn register(components: &Components) {
             // 松手时才报（和画出来的滑块一样：不连着改配置）。
             s.setContinuous(false);
             let c2 = cx.clone();
+            let step: Rc<std::cell::Cell<f64>> = Rc::default();
+            let s2 = step.clone();
+            let slider = s.clone();
             let view: Retained<NSControl> = Retained::into_super(s);
-            let v2 = view.clone();
             let t = Target::attach(
                 mtm,
                 &view,
-                Box::new(move || c2.emit("change", json!({ "value": v2.doubleValue() }))),
+                Box::new(move || {
+                    // 照步长取整（从最小值数起），圆点也停在那一格上。
+                    let (min, st) = (slider.minValue(), s2.get());
+                    let mut x = slider.doubleValue();
+                    if st > 0.0 {
+                        x = min + ((x - min) / st).round() * st;
+                        slider.setDoubleValue(x);
+                    }
+                    c2.emit("change", json!({ "value": x }));
+                }),
             );
             cx.set_size(180.0, 21.0);
+            track(&view, &cx);
             Box::new(Control {
                 view,
                 cx,
@@ -324,6 +396,7 @@ pub fn register(components: &Components) {
                 kind: SLIDER,
                 selected: -1,
                 value: 0.0,
+                step,
             })
         }),
     );
@@ -336,6 +409,7 @@ pub fn register(components: &Components) {
             let c2 = cx.clone();
             let view: Retained<NSControl> = Retained::into_super(b);
             let t = Target::attach(mtm, &view, Box::new(move || c2.emit("press", json!({}))));
+            track(&view, &cx);
             Box::new(Control {
                 view,
                 cx,
@@ -343,6 +417,7 @@ pub fn register(components: &Components) {
                 kind: BUTTON,
                 selected: -1,
                 value: 0.0,
+                step: Rc::default(),
             })
         }),
     );

@@ -415,6 +415,7 @@ dependencies = [
  "berth-i18n",
  "berth-render",
  "berth-theme",
+ "block2",
  "dispatch2",
  "futures-channel",
  "futures-core",

@@ -1954,10 +1954,6 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
     let mut in_col = 0usize;
     let native = cfg!(target_os = "macos");
     let mut last_text = String::new();
-    let has_text = form
-        .items
-        .iter()
-        .any(|i| matches!(i, FormItem::Input { .. } | FormItem::Area { .. }));
     let mut col = view().flex_col().gap(px(10.0));
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
@@ -2217,7 +2213,15 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                 key,
                 options,
                 selected,
-            } if native && options.len() <= 6 => {
+                // 选项少、字短的才用系统的分段控件（它不换行）；多了、长了还是自己画（会换行）。
+            } if native
+                && options.len() <= 6
+                && options
+                    .iter()
+                    .map(|(_, t)| t.chars().count())
+                    .sum::<usize>()
+                    <= 36 =>
+            {
                 let current = picks.get(&key).cloned().unwrap_or(selected);
                 let at = options.iter().position(|(v, _)| *v == current);
                 let labels: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
@@ -2242,9 +2246,15 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                 selected,
             } if native => {
                 let current = picks.get(&key).cloned().unwrap_or(selected);
-                let at = options.iter().position(|(v, _)| *v == current);
-                let titles: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
-                let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
+                let mut at = options.iter().position(|(v, _)| *v == current);
+                let mut titles: Vec<String> = options.iter().map(|(_, t)| t.clone()).collect();
+                let mut values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
+                // 配置里写的值不在选项里：照样列出来、选着它（不显示空白）。
+                if at.is_none() && !current.is_empty() {
+                    titles.insert(0, current.clone());
+                    values.insert(0, current.clone());
+                    at = Some(0);
+                }
                 let pop = nsh_core::element::native(NATIVE_POPUP)
                     .focusable(true)
                     .prop("label", serde_json::json!(last_text.clone()))
@@ -2277,16 +2287,12 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .prop("label", serde_json::json!(label.clone()))
                     .prop("min", serde_json::json!(min))
                     .prop("max", serde_json::json!(max))
+                    .prop("step", serde_json::json!(step))
                     .prop("value", serde_json::json!(v))
                     .prop("dark", serde_json::json!(look.dark))
                     .on_native_event(move |e: &nsh_core::element::NativeEvent| {
                         let x = e.data["value"].as_f64().unwrap_or(min);
-                        // 照步长取整（AppKit 的滑块是连续的）。
-                        let x = if step > 0.0 {
-                            (x / step).round() * step
-                        } else {
-                            x
-                        };
+                        // 控件已经照步长取过整。
                         form_pick(handle, &key, crate::form::number(x.clamp(min, max)));
                     });
                 col.child(
@@ -2619,7 +2625,6 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         if native {
             let action = b.action.clone();
             let kind = match kind {
-                ButtonKind::Primary if has_text => "accent",
                 ButtonKind::Primary => "primary",
                 ButtonKind::Danger => "danger",
                 ButtonKind::Secondary => "secondary",
