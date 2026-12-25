@@ -65,6 +65,15 @@ pub fn system_theme(sys: SystemLook) -> ThemeFile {
         t.seeds.accent = a;
         t.seeds.accent2 = None;
     }
+    // 系统那种中性的底色（不是纸面的米色）：和透出来的系统毛玻璃挨着颜色接近。
+    let (bg, fg) = match sys.dark {
+        true => (0x1e1e1e, 0xe6e6e6),
+        false => (0xf6f6f6, 0x1d1d1f),
+    };
+    t.seeds.background = crate::Rgba::rgb(bg);
+    t.seeds.text = crate::Rgba::rgb(fg);
+    t.terminal.background = Some(crate::Rgba::rgb(bg));
+    t.terminal.foreground = Some(crate::Rgba::rgb(fg));
     t.backdrop = crate::Backdrop::Solid;
     t
 }
