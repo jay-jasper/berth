@@ -295,3 +295,17 @@ fn rename_keeps_the_given_name_apart_from_the_program_title() {
     );
     shutdown(&p);
 }
+
+/// 放连接文件的目录别人也能访问：说清楚怎么修（chmod 700），不是一大段英文。
+#[cfg(unix)]
+#[test]
+fn an_open_socket_directory_is_explained() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = paths("sockmode");
+    std::fs::create_dir_all(&p.run_dir).unwrap();
+    std::fs::set_permissions(&p.run_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let o = berth(&p, &["ls"]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("chmod 700"), "{err}");
+}

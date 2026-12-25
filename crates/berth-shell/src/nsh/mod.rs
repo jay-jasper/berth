@@ -219,6 +219,7 @@ fn prefs_window(
         .title(title)
         // 设置窗口：没有最小化、缩放，Esc 关，不进程序坞（macOS 偏好设置的窗口）。
         .kind(nsh_core::desktop::WindowKind::Dialog)
+        .default_size(nsh_core::geometry::size(px(760.0), px(560.0)))
         .on_open_change(move |e| {
             if !e.open {
                 window_closed(handle);
@@ -2698,6 +2699,17 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         (None, true) => head.child(scroll().flex_1().child(col)).child(buttons),
         (None, false) => head.child(col).child(buttons),
     };
+    // 设置窗口：铺满整个窗口（不是浮层里的小卡片，不然中间能滚的那段没有高度）。
+    if prefs {
+        return overlay()
+            .left_0()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .flex_col()
+            .child(dialog.flex_1())
+            .into_element();
+    }
     match form.bottom {
         true => overlay().child(dialog).into_element(),
         // 覆盖层本身横着铺满窗口（它是固定定位的盒子，自己没有宽度：里面再套一层 left/right 0 是零宽，

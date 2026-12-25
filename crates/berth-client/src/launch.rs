@@ -258,6 +258,13 @@ pub fn ensure_daemon(paths: &Paths) -> Result<Client, String> {
     loop {
         match Client::connect(paths, ClientKind::Cli) {
             Ok(c) => return Ok(c),
+            // 放 socket 的目录不安全（别人也能访问、不是自己的、是链接）：说清楚怎么修，别只给一大段英文。
+            Err(e) if e.to_string().contains("refusing to use socket directory") => {
+                return Err(tr!(
+                    "放 Berth 连接文件的目录 {dir} 别人也能访问（或者不属于你），为了安全 Berth 不用它。在终端里运行 chmod 700 {dir}，或者删掉这个目录让 Berth 重建",
+                    dir = paths.run_dir.display()
+                ));
+            }
             Err(e) if Instant::now() >= deadline => {
                 return Err(tr!(
                     "berthd 没有在 {as_secs} 秒内就绪（{e}）；日志：{v}",
