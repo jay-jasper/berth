@@ -140,9 +140,9 @@ fn show_menu(items: Vec<MenuItem>) {
     });
 }
 
-/// 侧栏一行能放下的字（按 13 pt 字估算，两格一个汉字）。
+/// 侧栏一行能放下的字（12.5 pt 字时一格约 7 pt，字大了一格跟着宽；两格一个汉字）。
 fn cols_for(width: f32) -> usize {
-    ((width - 70.0) / 7.0).max(8.0) as usize
+    ((width - 70.0) / (7.0 * fs_body() / 12.5)).max(8.0) as usize
 }
 
 pub(super) fn small(s: impl Into<String>, color: &'static str) -> AnyElement {
@@ -1092,7 +1092,21 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             true => view()
                 .h(px(height))
                 .flex_none()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .px(px(10.0 + edges.right.0))
                 .window_drag(true)
+                .child(main_menu_button())
+                .into_element(),
+            // GNOME（系统标题栏）：没有 pane 时也留着「☰」。
+            false if cfg!(target_os = "linux") => view()
+                .flex_none()
+                .flex_row()
+                .justify_end()
+                .px(px(10.0))
+                .py(px(4.0))
+                .child(main_menu_button())
                 .into_element(),
             false => view().into_element(),
         };
@@ -1178,10 +1192,7 @@ mod tests {
         );
         assert_eq!(header_height(TitleBar::Compact, 28.0), 28.0);
         // 平台没报高度：不比平台的标题区矮。
-        assert_eq!(
-            header_height(TitleBar::Unified, 0.0),
-            metrics().title_area.max(38.0)
-        );
+        assert_eq!(header_height(TitleBar::Unified, 0.0), metrics().title_area);
     }
 
     #[test]

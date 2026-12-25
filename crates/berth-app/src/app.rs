@@ -353,6 +353,8 @@ pub struct App {
     hosts: RefCell<std::collections::BTreeMap<String, HostState>>,
     /// 正在后台连着的远端（名字与传输命令）：配置改了才重来。
     watched: RefCell<Vec<(String, Vec<String>)>>,
+    /// 设置窗口里外观页的改动：停下 0.6 秒才写（拖滑块不连着写文件）。变了就是又改了。
+    appearance_gen: Cell<u64>,
     /// 自动更新走到哪一步了（C1）。
     auto_update: RefCell<AutoUpdate>,
     gpu: Rc<GpuContext>,
@@ -1799,6 +1801,14 @@ impl App {
         // 系统确认框问的那一次答完了（或被别的方式答了）：它之后交回的不算数。
         self.sheets.borrow_mut().remove(&w);
         // 外观页怎么关掉的（取消、Esc）：没保存的预览撤回。保存的已经先写了配置。
+        // 设置窗口里的外观页改了就存：关之前把还没写的写掉。
+        if let Some(a @ Ask::Appearance(_)) = asked.clone()
+            && berth_shell::nsh::is_prefs_window(handle(w))
+        {
+            self.asks.borrow_mut().insert(w, a);
+            self.flush_appearance(w);
+            self.asks.borrow_mut().remove(&w);
+        }
         if matches!(asked, Some(Ask::Appearance(_))) {
             self.settings.borrow_mut().restore();
             self.look_changed();
@@ -2424,24 +2434,30 @@ impl App {
         // 设置窗口里的外观页：改了就存（没有「保存」按钮）；别处打开的照旧先预览、点保存才写。
         let live = berth_shell::nsh::is_prefs_window(handle(w));
         match submit.action.as_str() {
+            // 设置窗口：马上预览，停下来 0.6 秒再写配置；回车、离开输入框（SAVE）马上写。页面留着。
             CHANGE if live => {
                 page.change(&submit.values, None);
-                let changes = page
-                    .edits(|name| berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon));
-                let path = self.settings.borrow().path();
-                let written = match (path, changes.is_empty()) {
-                    (_, true) => Ok(()),
-                    (Some(p), false) => berth_client::config::write_settings(&p, &changes),
-                    (None, false) => Err(tr!("找不到配置目录").to_string()),
-                };
-                page.status = written.err();
-                self.refresh_settings();
                 self.settings.borrow_mut().preview(&page.draft());
                 self.look_changed();
-                #[cfg(target_os = "macos")]
-                dock_icon(&self.settings.borrow().app_icon());
                 self.asks.borrow_mut().insert(w, Ask::Appearance(page));
                 self.update_sidebar();
+                let n = self.appearance_gen.get() + 1;
+                self.appearance_gen.set(n);
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            if a.appearance_gen.get() == n {
+                                a.flush_appearance(w);
+                            }
+                        })
+                    }));
+                });
+            }
+            SAVE if live => {
+                page.change(&submit.values, None);
+                self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+                self.flush_appearance(w);
             }
             CHANGE => {
                 page.change(&submit.values, None);
@@ -2482,6 +2498,32 @@ impl App {
             berth_shell::form::CANCEL => self.answer(w, false),
             _ => {}
         }
+    }
+
+    /// 设置窗口里外观页还没写的改动：写进配置、重读（页面留着；写不进就写在页上）。
+    fn flush_appearance(self: &Rc<App>, w: WindowId) {
+        self.appearance_gen.set(self.appearance_gen.get() + 1);
+        let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
+            return;
+        };
+        let changes =
+            page.edits(|name| berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon));
+        if changes.is_empty() {
+            return;
+        }
+        let path = self.settings.borrow().path();
+        let written = match path {
+            Some(p) => berth_client::config::write_settings(&p, &changes),
+            None => Err(tr!("找不到配置目录").to_string()),
+        };
+        page.status = written.err();
+        self.refresh_settings();
+        self.settings.borrow_mut().preview(&page.draft());
+        self.look_changed();
+        #[cfg(target_os = "macos")]
+        dock_icon(&self.settings.borrow().app_icon());
+        self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+        self.update_sidebar();
     }
 
     /// 外观页选了一个主题文件：导入进 themes/，选中它；缺了什么写在页上。
@@ -2588,6 +2630,8 @@ impl App {
         berth_shell::nsh::menus::set_menus(self.menus.borrow().0.clone());
         // 直接换成新的一页（不先答掉：设置窗口没有表单时会关掉）。离开外观页时撤回没保存的预览。
         if matches!(self.asks.borrow().get(&w), Some(Ask::Appearance(_))) {
+            // 设置窗口里改了就存：换页前把还没写的写掉。
+            self.flush_appearance(w);
             self.settings.borrow_mut().restore();
             self.look_changed();
         }
@@ -2690,12 +2734,15 @@ impl App {
                     Some(Ask::Settings(c, _)) => (**c).clone(),
                     _ => return,
                 };
-                let written =
-                    crate::settings_form::edits(&opened, submit).and_then(|e| match e.is_empty() {
-                        true => Ok(()),
+                let written = crate::settings_form::edits(&opened, submit).and_then(|e| {
+                    match e.is_empty() {
+                        // 没改什么（离开输入框时常见）：不写、不重画表单。
+                        true => Err(String::new()),
                         false => berth_client::config::write_settings(&path, &e),
-                    });
+                    }
+                });
                 match written {
+                    Err(why) if why.is_empty() => {}
                     // 设置窗口改了就存（离开输入框、回车）：窗口留着，写一句「已保存」。
                     Ok(()) => {
                         self.refresh_settings();
@@ -6057,6 +6104,7 @@ pub fn setup(shell: &NshShellHost) {
         update: RefCell::new(None),
         hosts: RefCell::new(Default::default()),
         watched: RefCell::new(Vec::new()),
+        appearance_gen: Cell::new(0),
         auto_update: RefCell::new(AutoUpdate::Idle),
         gpu: gpu.clone(),
         smoke: std::env::args().any(|a| a == "--smoke"),
