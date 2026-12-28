@@ -86,7 +86,7 @@ pub fn feed_cards(model: &AppModel, pane: &str) -> Vec<FeedCard> {
             };
             let kind = FeedKind::try_from(r.kind).unwrap_or(FeedKind::Unspecified);
             // 权限：长命令留头尾（危险的部分常在尾巴上，审查 I2）；其余截尾。
-            let mut summary = if kind == FeedKind::Permission {
+            let summary = if kind == FeedKind::Permission {
                 truncate_middle(&r.summary, CARD_MAX)
             } else {
                 truncate(&r.summary, CARD_MAX)
@@ -110,8 +110,13 @@ pub fn feed_cards(model: &AppModel, pane: &str) -> Vec<FeedCard> {
                         b.push((tr!("拒绝").to_string(), FeedChoice::Deny));
                         (tr!("提问"), b)
                     } else {
-                        summary.push_str(tr!("（多个问题或多选，请在 pane 里回答）"));
-                        (tr!("提问"), Vec::new())
+                        (
+                            tr!("提问"),
+                            vec![
+                                (tr!("回答…").to_string(), FeedChoice::Form),
+                                (tr!("拒绝").to_string(), FeedChoice::Deny),
+                            ],
+                        )
                     }
                 }
                 FeedKind::Permission | FeedKind::Unspecified => {
@@ -1097,21 +1102,19 @@ mod tests {
         );
     }
 
+    /// 多个问题、多选：卡片上是「回答…」（开表单在窗口里答）与「拒绝」。
     #[test]
-    fn multi_question_card_has_no_buttons() {
+    fn multi_question_card_opens_a_form() {
+        use berth_shell::nsh::FeedChoice;
         let m = with_feed(vec![question(vec![("Which?", &["A"], true)])]);
         let c = &feed_cards(&m, "p1aaaaaaaa")[0];
-        assert!(c.buttons.is_empty());
-        assert!(
-            c.summary.ends_with("（多个问题或多选，请在 pane 里回答）"),
-            "{}",
-            c.summary
-        );
+        let kinds: Vec<&FeedChoice> = c.buttons.iter().map(|(_, k)| k).collect();
+        assert_eq!(kinds, [&FeedChoice::Form, &FeedChoice::Deny]);
         let m = with_feed(vec![question(vec![
             ("Q1", &["A"], false),
             ("Q2", &["B"], false),
         ])]);
-        assert!(feed_cards(&m, "p1aaaaaaaa")[0].buttons.is_empty());
+        assert_eq!(feed_cards(&m, "p1aaaaaaaa")[0].buttons[0].1, FeedChoice::Form);
     }
 
     #[test]

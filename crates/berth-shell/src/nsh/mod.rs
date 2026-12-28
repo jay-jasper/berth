@@ -192,6 +192,29 @@ pub fn is_prefs_window(w: WindowHandle) -> bool {
 }
 
 /// 任意线程：设置窗口有焦点吗。
+/// 现在有焦点的主窗口 / 普通窗口（菜单的动作作用在它上面）；u32::MAX = 都没有。
+static FOCUSED_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// 有焦点的普通窗口（没有：None，比如焦点在设置窗口或别的应用）。
+pub fn focused_window() -> Option<WindowHandle> {
+    match FOCUSED_WINDOW.load(std::sync::atomic::Ordering::Relaxed) {
+        u32::MAX => None,
+        h => Some(WindowHandle(h)),
+    }
+}
+
+/// 在窗口的内容里调用：记下它得到 / 失去焦点。
+fn track_focus(handle: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    nsh_core::element::desktop::current_window().on_focus_change(move |f| {
+        if f {
+            FOCUSED_WINDOW.store(handle, Relaxed);
+        } else {
+            let _ = FOCUSED_WINDOW.compare_exchange(handle, u32::MAX, Relaxed, Relaxed);
+        }
+    });
+}
+
 pub fn prefs_focused() -> bool {
     PREFS_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -382,27 +405,9 @@ fn review_action(handle: u32, a: ReviewAction) {
     }
 }
 
-/// 任意线程：开一个审查窗口（与普通窗口共用编号）。
-pub fn open_review_window(title: String) -> WindowHandle {
-    let n = NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    REVIEW_WINDOWS.lock().expect("review lock").insert(n, title);
-    wake_engine();
-    WindowHandle(n)
-}
-
 /// 任意线程：关掉一个审查窗口（不调用关闭回调）。
 pub fn close_review_window(w: WindowHandle) {
     forget_review(w.0);
-    wake_engine();
-}
-
-/// 任意线程：把审查窗口提到前面。
-pub fn raise_review_window(w: WindowHandle) {
-    *REVIEW_RAISE
-        .lock()
-        .expect("review lock")
-        .entry(w.0)
-        .or_insert(0) += 1;
     wake_engine();
 }
 
@@ -570,6 +575,8 @@ pub enum FeedChoice {
     Deny,
     /// 单选提问的一个选项（label）。
     Answer(String),
+    /// 多个问题、多选、要填字的：开表单在窗口里答。
+    Form,
 }
 
 /// 侧栏 pane 行下方的一张 Feed 卡片（S2b）。
@@ -1295,7 +1302,15 @@ fn start_picks() {
                 }
                 let picked = dialog.open_file().await;
                 PICKING.lock().expect("pick lock").remove(&handle);
-                if let Ok(Some(p)) = picked {
+                // 选的时候窗口关掉了：不再交给 app（handle 已经没了）。
+                let alive = handle == 0
+                    || EXTRA_WINDOWS
+                        .lock()
+                        .expect("windows lock")
+                        .contains_key(&handle);
+                if let Ok(Some(p)) = picked
+                    && alive
+                {
                     sidebar_action(handle, SidebarAction::OpenFile(p.display().to_string()));
                 }
             })
@@ -1581,8 +1596,11 @@ impl ShellHost for NshShellHost {
         let Ok(n) = u32::try_from(pane.0) else {
             return;
         };
-        if let Some(canvas) = self.state.registry.borrow_mut().canvas_mut(SlotId(n)) {
+        // 拿出来再叫它：拿焦点会触发回调，回调可能又要借注册表（借着的话会 BorrowMutError）。
+        let taken = self.state.registry.borrow_mut().take_canvas(SlotId(n));
+        if let Some(mut canvas) = taken {
             canvas.request_focus();
+            self.state.registry.borrow_mut().put_back(SlotId(n), canvas);
         }
     }
 
@@ -1904,6 +1922,7 @@ pub fn BerthRoot() -> impl IntoElement {
             }
         })
         .content(move || {
+            track_focus(0);
             vec![
                 window_body(state, layouts, rs, 0),
                 dynamic(move || popup_for(&popups.get(), 0)),
@@ -3368,6 +3387,7 @@ fn extra_window(
         .content(move || {
             // 新窗口放到最前面并取得焦点（否则可能开在当前窗口后面，被整个盖住）。
             nsh_core::element::desktop::current_window().focus();
+            track_focus(handle);
             vec![
                 window_body(state, layouts, rs, handle),
                 dynamic(move || popup_for(&popups.get(), handle)),

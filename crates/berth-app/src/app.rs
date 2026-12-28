@@ -333,6 +333,8 @@ pub struct App {
     /// 光标闪烁：现在是暗的那半拍；定时器在跑。
     blink_off: Cell<bool>,
     blink_running: Cell<bool>,
+    /// 最近一次按键：之后一个闪烁周期里光标一直亮着（闪烁从按键时重新开始数）。
+    last_key: Cell<Option<Instant>>,
     /// 每个标签的分屏交过几次（只改了大小的停下来才交，晚到的旧的作废）。
     layout_moves: RefCell<HashMap<String, u64>>,
     /// 每一栏的画布状态。
@@ -468,6 +470,18 @@ fn dns_name(uri: &str) -> Option<String> {
         .to_ascii_lowercase();
     let literal = host.parse::<std::net::Ipv4Addr>().is_ok();
     (!host.is_empty() && !literal).then_some(host)
+}
+
+/// 远端那台机器自己的名字：配置里的名字，ssh 目标里的主机名（`me@host:22` → `host`）。
+fn remote_host_names(config: &berth_client::config::Config, name: &str) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    if let Some(r) = config.remotes.iter().find(|r| r.name == name)
+        && let berth_client::config::RemoteVia::Ssh(target) = &r.via
+    {
+        let host = target.rsplit('@').next().unwrap_or(target);
+        out.push(host.split(':').next().unwrap_or(host).to_string());
+    }
+    out
 }
 
 /// 这个名字解析出来是本机（环回、未指定的地址）：`localtest.me`、`127.0.0.1.nip.io` 一类。解析不了算不是。
@@ -1788,7 +1802,11 @@ impl App {
                             a.blink_running.set(false);
                             a.blink_off.set(false);
                         } else {
-                            a.blink_off.set(!a.blink_off.get());
+                            // 刚打过字：这一拍不灭（闪烁的节奏从按键时重新开始）。
+                            let typing = a.last_key.get().is_some_and(|t| {
+                                t.elapsed() < std::time::Duration::from_millis(530)
+                            });
+                            a.blink_off.set(!typing && !a.blink_off.get());
                             for w in blinking {
                                 a.shell.redraw(slot(w));
                             }
@@ -1965,6 +1983,7 @@ impl App {
                 | Ask::Remote { .. }
                 | Ask::Rename { .. }
                 | Ask::RenameTab { .. }
+                | Ask::FeedForm { .. }
                 | Ask::Commands(_)
                 | Ask::Welcome { .. }
                 | Ask::Issues { .. }
@@ -2089,18 +2108,26 @@ impl App {
             return;
         }
         // 远端窗口里的名字：先在后台查 DNS，解析到本机的当成本机地址（不卡界面；查到最多 2 秒）。
-        if self.remote.is_some()
+        if let Some(target) = self.remote.as_ref()
             && let Some(host) = dns_name(&uri)
             && !self.resolved.borrow().contains(&uri)
         {
+            // 就是远端那台机器自己的名字（配置里的名字、ssh 目标的主机名）：本机地址，不用查 DNS。
+            let own = remote_host_names(&self.settings.borrow().config(), &target.name);
+            if own.iter().any(|n| n.eq_ignore_ascii_case(&host)) {
+                self.local_names.borrow_mut().insert(uri.clone());
+                self.resolved.borrow_mut().insert(uri.clone());
+                return self.open_link(w, uri, clicked, alt);
+            }
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = tx.send(resolves_here(&host));
             });
             std::thread::spawn(move || {
+                // 2 秒没查到：当成远端那边的名字（远端窗口里宁可不在本机开错）。
                 let here = rx
                     .recv_timeout(std::time::Duration::from_secs(2))
-                    .unwrap_or(false);
+                    .unwrap_or(true);
                 post_ui(Box::new(move || {
                     with_app(|a| {
                         if here {
@@ -3249,6 +3276,31 @@ impl App {
             SidebarAction::TabClose(tab) => self.close_tab(win, &tab),
             SidebarAction::TabMenu { tab, what } => self.tab_menu(win, w, &tab, what),
             SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::FeedForm { .. })) =>
+            {
+                let Some(Ask::FeedForm { id, questions }) = self.asks.borrow().get(&w).cloned()
+                else {
+                    return;
+                };
+                use term_proto::msg::FeedDecision;
+                let reply = match submit.action.as_str() {
+                    crate::ask::FEED_ANSWER => Some((
+                        FeedDecision::Allow,
+                        crate::ask::feed_answers(&questions, &submit),
+                    )),
+                    berth_shell::form::CANCEL => Some((FeedDecision::Deny, Vec::new())),
+                    _ => None,
+                };
+                if let Some((decision, answers)) = reply {
+                    self.answer(w, false);
+                    self.apply(Event::AnswerFeed {
+                        id,
+                        decision,
+                        answers,
+                    });
+                }
+            }
+            SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::RenameTab { .. })) =>
             {
                 let tab = match self.asks.borrow().get(&w) {
@@ -3451,6 +3503,21 @@ impl App {
                     FeedChoice::Allow => (FeedDecision::Allow, Vec::new()),
                     FeedChoice::AllowAlways => (FeedDecision::AllowAlways, Vec::new()),
                     FeedChoice::Deny => (FeedDecision::Deny, Vec::new()),
+                    // 多个问题、多选、要填字的：开表单在窗口里答。
+                    FeedChoice::Form => {
+                        let questions = self
+                            .model
+                            .borrow()
+                            .feeds()
+                            .iter()
+                            .find(|f| f.id == id)
+                            .map(|f| f.questions.clone())
+                            .unwrap_or_default();
+                        if !questions.is_empty() {
+                            self.ask(w, Ask::FeedForm { id, questions });
+                        }
+                        return;
+                    }
                     FeedChoice::Answer(label) => {
                         // 卡片只为单个单选问题画选项按钮。
                         let question = self
@@ -3963,11 +4030,20 @@ impl App {
     /// 开一个文件标签（选文件框、终端里点的路径、审查里的文件、`berth tab open` 之外的入口）：
     /// 当前工作区已有就切过去，否则新开，出现后切过去。`line` 从 1 数，0 = 开头。
     fn open_file(self: &Rc<App>, win: WindowId, path: String, line: u32) {
+        // 同一个文件不同写法（./a.rs、链接）开成同一个标签：规整路径在后台做（网络盘、自动挂载会卡住界面）。
+        std::thread::spawn(move || {
+            let path = std::fs::canonicalize(&path)
+                .map(|p| p.display().to_string())
+                .unwrap_or(path);
+            post_ui(Box::new(move || {
+                with_app(|a| a.open_file_at(win, path, line));
+            }));
+        });
+    }
+
+    /// `open_file` 规整好路径之后。
+    fn open_file_at(self: &Rc<App>, win: WindowId, path: String, line: u32) {
         let win = self.window(win);
-        // 同一个文件不同写法（./a.rs、链接）开成同一个标签。
-        let path = std::fs::canonicalize(&path)
-            .map(|p| p.display().to_string())
-            .unwrap_or(path);
         let found = {
             let tabs = self.tabs.borrow();
             let model = self.model.borrow();
@@ -4587,6 +4663,18 @@ impl App {
     /// 输入框里 `#` 开头的一句话：在这台机器上非交互地问一次 agent，它写的命令填回输入框（不执行）。
     /// 只发那句话和 pane 的目录，不带终端内容；60 秒没答就算了。
     fn ask_agent_for_command(self: &Rc<App>, w: WindowId, pane: String, ask: String) {
+        // 远端窗口：agent 在这台电脑上、看不到远端，写出来的命令照的是这台电脑，不一定能在远端用。
+        if self.remote.is_some() {
+            let why =
+                tr!("远端窗口里还不能用 # 让 agent 写命令：agent 在这台电脑上，看不到远端机器")
+                    .to_string();
+            self.shell(
+                w,
+                &pane,
+                berth_ui_model::shell_input::Input::Written(Err(why)),
+            );
+            return;
+        }
         let configured = self.settings.borrow().config().ai_agent;
         let cwd = self
             .model
@@ -5724,7 +5812,10 @@ impl InputHandler for CanvasInput {
             return false;
         }
         // 打字时光标先亮着（闪烁从亮开始）。
-        with_app(|a| a.blink_off.set(false));
+        with_app(|a| {
+            a.blink_off.set(false);
+            a.last_key.set(Some(Instant::now()));
+        });
         // 备用屏没有历史可翻：这几个键照样给程序。
         if let Some(by) = scroll_key(key) {
             let mut taken = false;
@@ -7254,6 +7345,7 @@ pub fn setup(shell: &NshShellHost) {
         washing: RefCell::new(None),
         blink_off: Cell::new(false),
         blink_running: Cell::new(false),
+        last_key: Cell::new(None),
         canvases: RefCell::new(HashMap::new()),
         inbox_open: RefCell::new(std::collections::HashSet::new()),
         reviews: RefCell::new(HashMap::new()),
@@ -7338,7 +7430,12 @@ pub fn setup(shell: &NshShellHost) {
                     a.answer(pw, false);
                     return;
                 }
-                run_shortcut(a, id, a.current.get())
+                // 有焦点的窗口里正在用的那一栏；没有（焦点在别处）才用最近用过的。
+                let target = berth_shell::nsh::focused_window()
+                    .map(window_of)
+                    .filter(|win| a.splits.borrow().windows().contains(win))
+                    .map_or(a.current.get(), |win| a.active(win));
+                run_shortcut(a, id, target)
             });
         }));
     }));
@@ -7500,7 +7597,7 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{dns_name, local_address, resolves_here};
+    use super::{dns_name, local_address, remote_host_names, resolves_here};
 
     #[test]
     fn addresses_of_this_machine_are_told_apart() {
@@ -7553,6 +7650,11 @@ mod tests {
         assert_eq!(dns_name("mailto:a@b"), None);
         // localhost 在 hosts 文件里（不用联网）：解析出来是本机。
         assert!(resolves_here("localhost"));
+        // 远端自己的名字：配置里的名字、ssh 目标里的主机名。
+        let (c, _) =
+            berth_client::config::parse("[[remote]]\nname = \"box\"\nssh = \"me@build-01:2222\"\n");
+        let names = remote_host_names(&c.unwrap(), "box");
+        assert_eq!(names, ["box", "build-01"]);
         assert!(!resolves_here("no-such-host.invalid"));
     }
 

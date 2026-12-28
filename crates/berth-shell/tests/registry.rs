@@ -262,3 +262,21 @@ fn a_new_column_takes_the_focus_whichever_mounts_first() {
         reg.focus(SlotId(1));
     }
 }
+
+/// 拿出来叫焦点再放回：放回之后还在、还挂着；这期间这一格挂了新的就留新的。
+#[test]
+fn a_taken_canvas_goes_back() {
+    let (mut reg, log) = setup();
+    reg.mount(SlotId(1), canvas(11, &log));
+    let c = reg.take_canvas(SlotId(1)).expect("taken");
+    assert!(reg.canvas_mut(SlotId(1)).is_none());
+    reg.put_back(SlotId(1), c);
+    assert!(reg.canvas_mut(SlotId(1)).is_some());
+    let old = reg.take_canvas(SlotId(1)).unwrap();
+    reg.mount(SlotId(1), canvas(12, &log));
+    reg.put_back(SlotId(1), old);
+    assert_eq!(
+        reg.canvas_mut(SlotId(1)).map(|c| c.native_view()),
+        Some(canvas(12, &log).native_view())
+    );
+}

@@ -6,11 +6,16 @@ use std::collections::HashMap;
 use berth_shell::nsh::chat_view::{ChatCardView, ChatKind, ChatView};
 use term_proto::msg::{ChatCard, ChatCardKind, ChatReply};
 
+/// 窗口里最多显示几张卡片（更早的在 pane 的终端里照样能翻到）。
+const SHOWN: usize = 300;
+
 /// 一个 Chat pane 拿到的卡片。
 #[derive(Default)]
 pub struct Cache {
     seq: u64,
     cards: Vec<ChatCard>,
+    /// 每张卡片转好的样子（只在卡片变了时重转；`None` = 不显示的）。
+    views: Vec<Option<ChatCardView>>,
     busy: bool,
     ended: String,
     /// 正在问；问的时候又变了（回来之后再问一次）。
@@ -33,7 +38,9 @@ impl Cache {
             }
             if i >= self.cards.len() {
                 self.cards.resize_with(i + 1, ChatCard::default);
+                self.views.resize_with(i + 1, || None);
             }
+            self.views[i] = (c.kind != ChatCardKind::Unknown as i32).then(|| card(&c));
             self.cards[i] = c;
         }
         self.seq = self.seq.max(r.seq);
@@ -41,15 +48,13 @@ impl Cache {
         self.ended = r.ended;
     }
 
+    /// 窗口里显示的：最近 `SHOWN` 张（很长的对话不每次都比较、重建全部卡片）。
     pub fn view(&self, pane: &str) -> ChatView {
+        let shown: Vec<ChatCardView> = self.views.iter().flatten().cloned().collect();
+        let skip = shown.len().saturating_sub(SHOWN);
         ChatView {
             pane: pane.to_string(),
-            cards: self
-                .cards
-                .iter()
-                .filter(|c| c.kind != ChatCardKind::Unknown as i32)
-                .map(card)
-                .collect(),
+            cards: shown.into_iter().skip(skip).collect(),
             busy: self.busy,
             ended: clean(&self.ended),
         }
@@ -98,6 +103,23 @@ mod tests {
             text: text.into(),
             ..Default::default()
         }
+    }
+
+    /// 很长的对话：窗口里只放最近 SHOWN 张。
+    #[test]
+    fn long_chats_show_the_latest_cards() {
+        let mut c = Cache::default();
+        let cards = (0..SHOWN as u64 + 20)
+            .map(|i| card(i, i + 1, ChatCardKind::Agent, &format!("m{i}")))
+            .collect();
+        c.merge(ChatReply {
+            cards,
+            seq: 999,
+            ..Default::default()
+        });
+        let v = c.view("p");
+        assert_eq!(v.cards.len(), SHOWN);
+        assert_eq!(v.cards.last().unwrap().text, format!("m{}", SHOWN + 19));
     }
 
     #[test]

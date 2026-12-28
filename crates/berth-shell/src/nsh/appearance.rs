@@ -180,7 +180,59 @@ pub(super) fn tok_alpha(name: &str, k: f32) -> Rgba {
 /// Linux 上 nsh 没有）。任何配色都行：侧栏在毛玻璃上盖一层配色自己的侧栏色（`tint_alpha`），
 /// 所以是「那个配色的毛玻璃」，不会一块灰的挨着一块米色。
 pub(super) fn material() -> bool {
-    material_for(&look().form, cfg!(target_os = "macos") || cfg!(windows))
+    material_for(&look().form, platform_material())
+}
+
+/// 平台有没有窗口材质：macOS 毛玻璃；Windows 11（build 22000 起）才有 Mica，Windows 10 上没有，
+/// 侧栏照半透明画会盖在普通的窗口底色上，所以当没有。
+fn platform_material() -> bool {
+    #[cfg(windows)]
+    {
+        windows_build() >= 22000
+    }
+    #[cfg(not(windows))]
+    {
+        cfg!(target_os = "macos")
+    }
+}
+
+/// Windows 的 build 号（读注册表的 CurrentBuildNumber；读不到是 0）。只读一次。
+#[cfg(windows)]
+fn windows_build() -> u32 {
+    use std::sync::OnceLock;
+    static BUILD: OnceLock<u32> = OnceLock::new();
+    *BUILD.get_or_init(|| {
+        use windows_sys::Win32::System::Registry::{
+            HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+        };
+        let key: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+            .encode_utf16()
+            .collect();
+        let name: Vec<u16> = "CurrentBuildNumber\0".encode_utf16().collect();
+        let mut buf = [0u16; 32];
+        let mut len = (buf.len() * 2) as u32;
+        // SAFETY: 两个名字以 0 结尾；缓冲区与长度对得上。
+        let rc = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return 0;
+        }
+        let n = (len as usize / 2).min(buf.len());
+        String::from_utf16_lossy(&buf[..n])
+            .trim_matches('\0')
+            .trim()
+            .parse()
+            .unwrap_or(0)
+    })
 }
 
 pub(super) fn material_for(form: &berth_theme::Form, platform_has_it: bool) -> bool {

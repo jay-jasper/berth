@@ -62,7 +62,8 @@ pub(crate) struct Container {
     view: Retained<NSView>,
 }
 
-fn child_view(view: NativeView) -> Option<&'static NSView> {
+/// 画布的原生视图。借用的寿命跟着画布：只在画布存活、注册表持有它的期间用（调用方不存下这个引用）。
+fn child_view<'a>(view: NativeView) -> Option<&'a NSView> {
     match view {
         // SAFETY: AppKit 视图指针来自 `CanvasHost::native_view`，在画布存活期间有效；
         // 注册表只在画布存活期间调用 attach / detach。

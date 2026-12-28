@@ -23,7 +23,15 @@ pub fn truncate_for_width(s: &str, max_cols: usize) -> String {
     let attaches = |c: char| {
         matches!(c as u32,
             0x0300..=0x036f | 0x1ab0..=0x1aff | 0x20d0..=0x20ff | 0xfe00..=0xfe0f
-            | 0x1f3fb..=0x1f3ff | 0xe0020..=0xe007f | 0x200d)
+            | 0x1f3fb..=0x1f3ff | 0xe0020..=0xe007f | 0x200d
+            // 希伯来、阿拉伯的点与元音记号。
+            | 0x0591..=0x05bd | 0x05bf | 0x05c1..=0x05c2 | 0x05c4..=0x05c5 | 0x05c7
+            | 0x0610..=0x061a | 0x064b..=0x065f | 0x0670 | 0x06d6..=0x06dc | 0x06df..=0x06e4
+            | 0x06e7..=0x06e8 | 0x06ea..=0x06ed
+            // 天城文（印地语等）的元音记号、virama。
+            | 0x0900..=0x0903 | 0x093a..=0x094f | 0x0951..=0x0957 | 0x0962..=0x0963
+            // 泰文的元音、声调记号。
+            | 0x0e31 | 0x0e34..=0x0e3a | 0x0e47..=0x0e4e)
     };
     // 区域指示符两个一对是一面国旗（两格）；带 FE0F 的按 emoji 画（两格）。
     let regional = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
@@ -1655,6 +1663,23 @@ mod tests {
             .collect();
         assert!(colors.len() >= 3, "{colors:?}");
         assert!(colors.iter().all(|c| *c < 6));
+    }
+
+    /// 希伯来、阿拉伯、天城文、泰文的附加符号跟着前一个字，不占格、不被截开。
+    #[test]
+    fn truncate_keeps_combining_marks() {
+        // שָׁלוֹם：每个字母带点，按 4 个字宽算。
+        let hebrew = "\u{5e9}\u{5c1}\u{5b8}\u{5dc}\u{5d5}\u{5b9}\u{5dd}";
+        assert_eq!(truncate_for_width(hebrew, 4), hebrew);
+        // นี่：泰文的元音、声调记号不占格。
+        let thai = "\u{e19}\u{e35}\u{e48}";
+        assert_eq!(truncate_for_width(thai, 1), thai);
+        // नमस्ते：天城文的元音记号、virama。
+        let devanagari = "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}";
+        assert_eq!(truncate_for_width(devanagari, 4), devanagari);
+        // 截的时候不把记号和字分开。
+        let cut = truncate_for_width(hebrew, 3);
+        assert!(!cut.trim_end_matches('…').ends_with('\u{5e9}'), "{cut:?}");
     }
 
     #[test]

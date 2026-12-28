@@ -28,6 +28,11 @@ pub enum Ask {
     Rename { pane: String, current: String },
     /// 给标签起名字（空 = 回到自动的名字）。
     RenameTab { tab: String, current: String },
+    /// agent 的提问（多个问题、多选、要填字的）：在窗口里答。
+    FeedForm {
+        id: u64,
+        questions: Vec<term_proto::msg::FeedQuestion>,
+    },
     /// 快捷命令。
     Commands(Box<crate::palette::Palette>),
     /// 外观页。
@@ -91,6 +96,100 @@ pub enum Ask {
 }
 
 pub const RENAME: &str = "rename";
+/// 提问表单的「回答」。
+pub const FEED_ANSWER: &str = "feed.answer";
+
+/// 提问表单：每个问题一组——单选是一排选项、多选是一组开关、没有选项的是输入框。
+pub fn feed_form(questions: &[term_proto::msg::FeedQuestion]) -> Form {
+    let mut items = Vec::new();
+    for (i, q) in questions.iter().enumerate() {
+        let head = match q.header.trim().is_empty() {
+            true => q.question.clone(),
+            false => format!("{} · {}", q.header, q.question),
+        };
+        items.push(Item::Text(sidebar::clean(&head)));
+        match (q.options.is_empty(), q.multi) {
+            (true, _) => items.push(Item::Input {
+                key: format!("q{i}"),
+                label: String::new(),
+                initial: String::new(),
+            }),
+            (false, true) => {
+                for (j, o) in q.options.iter().enumerate() {
+                    items.push(Item::Toggle {
+                        key: format!("q{i}:{j}"),
+                        label: sidebar::clean(&o.label),
+                        on: false,
+                    });
+                }
+            }
+            (false, false) => items.push(Item::Choice {
+                key: format!("q{i}"),
+                options: q
+                    .options
+                    .iter()
+                    .map(|o| (o.label.clone(), sidebar::clean(&o.label)))
+                    .collect(),
+                selected: q
+                    .options
+                    .first()
+                    .map(|o| o.label.clone())
+                    .unwrap_or_default(),
+            }),
+        }
+    }
+    Form {
+        id: "feed-form".into(),
+        title: tr!("回答 agent 的提问").into(),
+        items,
+        status: None,
+        buttons: vec![
+            Button::new(tr!("拒绝"), CANCEL),
+            Button::new(tr!("回答"), FEED_ANSWER),
+        ],
+        submit: FEED_ANSWER.into(),
+        submit_shift: String::new(),
+        change: String::new(),
+        keys: Vec::new(),
+        bottom: false,
+    }
+}
+
+/// 提问表单交回来的：(问题, 选的 / 填的)。多选按选项顺序；没填的问题给空。
+pub fn feed_answers(
+    questions: &[term_proto::msg::FeedQuestion],
+    s: &Submit,
+) -> Vec<(String, Vec<String>)> {
+    questions
+        .iter()
+        .enumerate()
+        .map(|(i, q)| {
+            let labels = match (q.options.is_empty(), q.multi) {
+                (true, _) => {
+                    let t = s.text(&format!("q{i}")).trim().to_string();
+                    if t.is_empty() { Vec::new() } else { vec![t] }
+                }
+                (false, true) => q
+                    .options
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| s.text(&format!("q{i}:{j}")) == "1")
+                    .map(|(_, o)| o.label.clone())
+                    .collect(),
+                (false, false) => {
+                    let t = s.text(&format!("q{i}"));
+                    // 只认问题自己的选项（表单交回别的字不当答案）。
+                    q.options
+                        .iter()
+                        .find(|o| o.label == t)
+                        .map(|o| vec![o.label.clone()])
+                        .unwrap_or_default()
+                }
+            };
+            (q.question.clone(), labels)
+        })
+        .collect()
+}
 
 /// 改名表单交上来的名字：点了「改名」或在输入框里回车时是 Some（空 = 清掉）。
 pub fn rename_choice(s: &Submit) -> Option<String> {
@@ -213,6 +312,9 @@ pub fn form(ask: &Ask) -> Form {
     }
     if let Ask::History { query, entries, .. } = ask {
         return history_form(query, entries);
+    }
+    if let Ask::FeedForm { questions, .. } = ask {
+        return feed_form(questions);
     }
     if let Ask::Rename { current, .. } | Ask::RenameTab { current, .. } = ask {
         let tab = matches!(ask, Ask::RenameTab { .. });
@@ -453,6 +555,7 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Remote { .. }
         | Ask::Rename { .. }
         | Ask::RenameTab { .. }
+        | Ask::FeedForm { .. }
         | Ask::Commands(_)
         | Ask::Welcome { .. }
         | Ask::Issues { .. }
@@ -971,6 +1074,58 @@ mod tests {
     }
 
     use super::*;
+
+    /// 多个问题、多选、要填字的：窗口里的表单交回什么就答什么。
+    #[test]
+    fn feed_form_answers_each_question() {
+        use term_proto::msg::{FeedOption, FeedQuestion};
+        let opt = |l: &str| FeedOption {
+            label: l.into(),
+            description: String::new(),
+        };
+        let qs = vec![
+            FeedQuestion {
+                question: "哪个分支".into(),
+                header: String::new(),
+                options: vec![opt("main"), opt("dev")],
+                multi: false,
+            },
+            FeedQuestion {
+                question: "跑哪些检查".into(),
+                header: String::new(),
+                options: vec![opt("lint"), opt("test"), opt("bench")],
+                multi: true,
+            },
+            FeedQuestion {
+                question: "说明".into(),
+                header: String::new(),
+                options: vec![],
+                multi: false,
+            },
+        ];
+        let f = feed_form(&qs);
+        assert_eq!(f.items.len(), 3 + 1 + 3 + 1);
+        let mut values = std::collections::BTreeMap::new();
+        values.insert("q0".to_string(), "dev".to_string());
+        values.insert("q1:0".to_string(), "1".to_string());
+        values.insert("q1:2".to_string(), "1".to_string());
+        values.insert("q2".to_string(), "  快一点  ".to_string());
+        let s = Submit {
+            action: FEED_ANSWER.into(),
+            values,
+        };
+        assert_eq!(
+            feed_answers(&qs, &s),
+            vec![
+                ("哪个分支".to_string(), vec!["dev".to_string()]),
+                (
+                    "跑哪些检查".to_string(),
+                    vec!["lint".to_string(), "bench".to_string()]
+                ),
+                ("说明".to_string(), vec!["快一点".to_string()]),
+            ]
+        );
+    }
 
     /// 界面重做 spec §5.1：输入框上面一排上下文胶囊；按键提示可关。
     #[test]

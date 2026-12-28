@@ -114,11 +114,14 @@ impl<C: SlotContainer> SlotRegistry<C> {
         self.canvases.get_mut(&slot).map(|c| c.as_mut())
     }
 
-    /// 所有挂着的画布（例如把新的快捷键表装给每个画布）。
-    pub fn canvases_mut(
-        &mut self,
-    ) -> impl Iterator<Item = (SlotId, &mut (dyn CanvasHost + 'static))> {
-        self.canvases.iter_mut().map(|(s, c)| (*s, c.as_mut()))
+    /// 暂时把画布拿出来（调用它的时候不借着注册表：它的回调可能又要用注册表）；用完 `put_back`。
+    pub fn take_canvas(&mut self, slot: SlotId) -> Option<Box<dyn CanvasHost>> {
+        self.canvases.remove(&slot)
+    }
+
+    /// 放回 `take_canvas` 拿出来的画布（那一格这期间又挂了新的：留新的，丢掉旧的）。
+    pub fn put_back(&mut self, slot: SlotId, canvas: Box<dyn CanvasHost>) {
+        self.canvases.entry(slot).or_insert(canvas);
     }
 
     fn newest_container(&self, slot: SlotId) -> Option<ContainerId> {
