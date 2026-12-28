@@ -83,7 +83,8 @@ pub fn for_os(os: Os) -> Metrics {
             sidebar_select: SelectLook::Tint,
             icon_stroke: 1.2,
             icon_size: 16.0,
-            title_area: 38.0,
+            // 窗口布局改版 spec：标题行 40pt（侧栏标题行与内容区顶栏同高）。
+            title_area: 40.0,
             card_radius: 10.0,
             tooltip_ms: 1000.0,
         },

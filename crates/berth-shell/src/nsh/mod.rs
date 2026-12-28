@@ -3210,6 +3210,7 @@ fn window_body(
                 v.headers.get(&handle).cloned(),
                 header_width,
                 rail_view::rail_icons(handle, open),
+                sidebar_w.get().is_some(),
             )
         }))
         .child({

@@ -339,7 +339,10 @@ pub(super) fn sidebar_title(
             view()
                 .absolute()
                 .left(px(16.0))
-                .top(px(14.0))
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .flex_row()
+                .items_center()
                 .child(super::lights::lights(corner)),
         );
     }
@@ -365,8 +368,10 @@ pub(super) fn sidebar_title(
         .child(icon_button(Icon::Plus, tr!("新建"), move || {
             show_new_menu(handle)
         }));
+    let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
+    let height = header_height(title_bar, nsh_core::element::desktop::title_bar().top.0);
     view()
-        .h(px(40.0))
+        .h(px(height))
         .flex_none()
         .flex_row()
         .items_center()
@@ -1309,6 +1314,18 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
     }
 }
 
+/// 侧栏收起时左上角胶囊占的宽度（红绿灯 + 两个按钮）。
+pub(super) const PILL_WIDTH: f32 = 120.0;
+
+/// 内容区顶栏左边留多少：侧栏收起时让出胶囊，标题不被它盖住（窗口布局改版 spec §5）。
+pub(super) fn header_left_pad(sidebar_shown: bool) -> f32 {
+    if sidebar_shown {
+        16.0
+    } else {
+        PILL_WIDTH + 8.0
+    }
+}
+
 /// 标题栏右边的按钮有几个（分屏左右、分屏上下、看改动、写长消息）。
 const HEADER_BUTTONS: usize = 4;
 
@@ -1546,6 +1563,7 @@ pub(super) fn pane_header(
     h: Option<super::PaneHeader>,
     width: Signal<f32>,
     rail: AnyElement,
+    sidebar_shown: bool,
 ) -> AnyElement {
     let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
     let hidden = title_bar != berth_theme::form::TitleBar::System;
@@ -1631,11 +1649,9 @@ pub(super) fn pane_header(
             .child(small(truncate_for_width(&h.branch, 30), "fg.tertiary"));
     }
     // 隐藏了系统标题栏：顶栏能拖动窗口，两边让出系统的窗口按钮（侧栏在右时 macOS 的红绿灯在这一条的左边）。
+    bar = bar.pl(px(header_left_pad(sidebar_shown) + edges.left.0));
     if hidden {
-        bar = bar
-            .window_drag(true)
-            .pl(px(10.0 + edges.left.0))
-            .pr(px(10.0 + edges.right.0));
+        bar = bar.window_drag(true).pr(px(10.0 + edges.right.0));
     }
     // 右边的按钮：放得下几个放几个，其余进「…」。分支名、红绿灯、不在标题栏时的 pane 名字也占地方（一个字约 7pt）。
     let tabs_here = if in_title { h.tabs.len() } else { 0 };
@@ -1657,11 +1673,20 @@ pub(super) fn pane_header(
             SidebarAction::Compose(cp),
         ),
     ];
-    let mut bar = bar.child(view().flex_1());
+    let bar = bar.child(view().flex_1());
+    // 右边的图标平时淡一些，鼠标进这一条才清楚（窗口布局改版 spec §5）。
+    let mut right = view()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .opacity(0.35)
+        .group_hover(|s| s.opacity(1.0))
+        .transition_opacity()
+        .duration(super::lights::fade_ms());
     let mut folded = Vec::new();
     for (i, (ic, label, action)) in buttons.into_iter().enumerate() {
         if i < keep {
-            bar = bar.child(icon_button(ic, label, move || {
+            right = right.child(icon_button(ic, label, move || {
                 sidebar_action(handle, action.clone())
             }));
         } else {
@@ -1669,7 +1694,7 @@ pub(super) fn pane_header(
         }
     }
     if !folded.is_empty() {
-        bar = bar.child(icon_button(Icon::More, tr!("更多"), move || {
+        right = right.child(icon_button(Icon::More, tr!("更多"), move || {
             show_menu(
                 folded
                     .iter()
@@ -1682,7 +1707,10 @@ pub(super) fn pane_header(
             )
         }));
     }
-    let bar = bar.child(rail).child(main_menu_button());
+    let bar = bar
+        .group()
+        .child(right.child(rail))
+        .child(main_menu_button());
     match tab_row {
         Some(row) => view()
             .flex_col()
@@ -1731,6 +1759,12 @@ mod tests {
             },
             indent,
         }
+    }
+
+    #[test]
+    fn header_left_pad_makes_room_for_the_pill() {
+        assert_eq!(header_left_pad(true), 16.0);
+        assert_eq!(header_left_pad(false), PILL_WIDTH + 8.0);
     }
 
     #[test]
