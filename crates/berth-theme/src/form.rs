@@ -373,7 +373,7 @@ pub fn glass() -> Form {
         window_opacity: 1.0,
         motion: true,
         tab_bar: TabBar::TitleRow,
-        tab_bar_show: TabShow::Always,
+        tab_bar_show: TabShow::Multiple,
         material: true,
         surface_opacity: 1.0,
         background: Background::Theme,
@@ -384,11 +384,12 @@ pub fn glass() -> Form {
         image_blur: 0.0,
         heading_font: String::new(),
         separators: Separators::Hairline,
-        tabs_place: TabsPlace::Title,
+        // 窗口布局改版：侧栏就是标签栏；文件、改动标签多了才在侧栏顶部竖排。
+        tabs_place: TabsPlace::Sidebar,
         tabs_shape: TabsShape::Flush,
         tabs_accent: Edge::Top,
-        row_style: RowStyle::Stripe,
-        row_lines: 3,
+        row_style: RowStyle::Plain,
+        row_lines: 1,
         rail_enabled: true,
         rail_panels: RailPanel::ALL.to_vec(),
         rail_icons: RailIcons::Title,
@@ -406,6 +407,16 @@ pub fn glass() -> Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 窗口布局改版：侧栏就是标签栏（单个标签不画标签条）、选中行浅底、一行一个 pane。
+    #[test]
+    fn default_layout_is_sidebar_rows() {
+        let f = glass();
+        assert_eq!(f.tabs_place, TabsPlace::Sidebar);
+        assert_eq!(f.tab_bar_show, TabShow::Multiple);
+        assert_eq!(f.row_style, RowStyle::Plain);
+        assert_eq!(f.row_lines, 1);
+    }
 
     /// 标题字体：空 = 界面字体；display = 打包的 Caprasimo；serif-cjk = 系统宋体（按平台）。
     #[test]
