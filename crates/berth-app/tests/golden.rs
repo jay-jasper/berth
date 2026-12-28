@@ -5,7 +5,7 @@
 //! - 在 CI 上（有 `CI` 环境变量）且金样不存在：把实际图写到 `target/golden/<os>-actual.png` 并失败，
 //!   由 CI 上传为 artifact，下载后提交为金样。
 //! - 比较：尺寸必须相同；各通道差 ≤ 8 视为相同；不同的像素不超过 0.5%。
-//! - 金样由 CI 生成，CI 上的比较是权威的。本机（没有 `CI` 环境变量）不一致时只警告并写出实际图：
+//! - 金样由 CI 生成，CI 上的比较是权威的。本机（没有 `CI` 环境变量）尺寸或像素不一致时只警告并写出实际图：
 //!   本机的系统版本可能与 runner 不同，CoreText 等的抗锯齿会有细微差别（macOS 上实测 0.51%）。
 
 use std::path::{Path, PathBuf};
@@ -133,6 +133,14 @@ fn golden_matches_this_platform() {
     let (gw, gh, expected) = read_png(&golden);
     if (gw, gh) != (w, h) {
         write_png(&actual_path(), w, h, &actual);
+        // 本机的字体度量可能与 runner 不同（格子大小跟着变）：和像素不一致一样只警告。
+        if std::env::var_os("CI").is_none() {
+            eprintln!(
+                "WARNING: size {w}x{h} differs from the CI golden {gw}x{gh}; local OS/fonts may differ. Actual at {}",
+                actual_path().display()
+            );
+            return;
+        }
         panic!(
             "size {w}x{h} differs from golden {gw}x{gh}; actual at {}",
             actual_path().display()
