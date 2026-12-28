@@ -1413,7 +1413,24 @@ pub fn set_sidebar_handler(h: Box<dyn Fn(WindowHandle, SidebarAction) + Send + S
     *SIDEBAR_HANDLER.lock().expect("sidebar handler lock") = Some(std::sync::Arc::from(h));
 }
 
+thread_local! {
+    /// 各窗口的悬停（engine 线程）：侧栏里点了行、点了开关时告诉它，浮出的侧栏收回去。
+    static HOVERS: RefCell<BTreeMap<u32, lights::HoverCtl>> = const { RefCell::new(BTreeMap::new()) };
+}
+
 fn sidebar_action(w: u32, a: SidebarAction) {
+    let ev = match a {
+        SidebarAction::Select(_) => Some(hover::HoverIn::Select),
+        SidebarAction::ToggleSidebar => Some(hover::HoverIn::Toggle),
+        _ => None,
+    };
+    if let Some(ev) = ev {
+        // 只在 engine 线程上登记过；别的线程拿到的是空表。
+        let ctl = HOVERS.with(|m| m.borrow().get(&w).cloned());
+        if let Some(ctl) = ctl {
+            ctl.feed(ev);
+        }
+    }
     let h = SIDEBAR_HANDLER
         .lock()
         .expect("sidebar handler lock")
@@ -3154,18 +3171,26 @@ fn window_body(
     let query = signal(String::new());
     let lights_on = lights::app_lights(hidden_title);
     let sidebar_w = computed(move || crate::nsh_view::sidebar_width(layouts.get().get(&handle)));
+    HOVERS.with(|m| m.borrow_mut().insert(handle, hover.clone()));
     let sidebar = {
         let hover = hover.clone();
         dynamic(move || match sidebar_w.get() {
-            Some(w) => sidebar_column(
-                handle,
-                w,
-                state,
-                hover.clone(),
-                query,
-                hidden_title,
-                lights_on,
-            ),
+            Some(w) => {
+                // 侧栏固定展开了（⌘B 也算）：浮出、角上的状态清掉，下次收起从头来。不在画的时候改信号。
+                let reset = hover.clone();
+                set_timeout(std::time::Duration::ZERO, move || {
+                    reset.feed(hover::HoverIn::Toggle)
+                });
+                sidebar_column(
+                    handle,
+                    w,
+                    state,
+                    hover.clone(),
+                    query,
+                    hidden_title,
+                    lights_on,
+                )
+            }
             None => view().into_element(),
         })
     };
@@ -3340,7 +3365,141 @@ fn window_body(
         berth_theme::form::SidebarSide::Left => row.child(sidebar).child(content),
         berth_theme::form::SidebarSide::Right => row.child(content).child(sidebar),
     };
-    root.child(row).into_element()
+    root.child(row)
+        .child(dynamic(move || match sidebar_w.get() {
+            Some(_) => view().into_element(),
+            None => collapsed_layers(handle, state, hover.clone(), query, hidden_title, lights_on),
+        }))
+        .into_element()
+}
+
+/// 侧栏收起时盖在窗口上的几层（窗口布局改版 spec §3）：左上角的胶囊、左边缘的竖条、浮出的侧栏。
+fn collapsed_layers(
+    handle: u32,
+    state: Signal<View>,
+    hover: lights::HoverCtl,
+    query: Signal<String>,
+    hidden_title: bool,
+    lights_on: bool,
+) -> AnyElement {
+    use hover::HoverIn;
+    let h = hover.state;
+    let fade = lights::fade_ms();
+    let shown = move |on: bool| if on { 1.0_f32 } else { 0.0 };
+    let events = move |on: bool| match on {
+        true => nsh_core::PointerEvents::Auto,
+        false => nsh_core::PointerEvents::None,
+    };
+    let pill_on = move || hover::pill_visible(false, h.get());
+    // 左上角的热区（120×40）：鼠标进来出胶囊。热区本身能拖动窗口。
+    let (e1, l1) = (hover.clone(), hover.clone());
+    let corner = view()
+        .absolute()
+        .left(px(0.0))
+        .top(px(0.0))
+        .w(px(120.0))
+        .h(px(40.0))
+        .window_drag(hidden_title)
+        .on_mouse_enter(move |_: &MouseEvent| e1.feed(HoverIn::EnterCorner))
+        .on_mouse_leave(move |_: &MouseEvent| l1.feed(HoverIn::LeaveCorner));
+    let (e2, l2) = (hover.clone(), hover.clone());
+    let mut pill = view()
+        .absolute()
+        .left(px(10.0))
+        .top(px(7.0))
+        .h(px(30.0))
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .pl(px(11.0))
+        .pr(px(6.0))
+        .rounded(px(15.0))
+        .bg(|| AdaptiveColor::from(appearance::tok_alpha("bg.overlay", 0.92)))
+        .border(px(1.0))
+        .border_color(tok("stroke.subtle"))
+        .shadow_md()
+        .opacity(move || shown(pill_on()))
+        .pointer_events(move || events(pill_on()))
+        .translate_y(move || px(if pill_on() { 0.0 } else { -4.0 }))
+        .transition_all()
+        .duration(fade)
+        .on_mouse_enter(move |_: &MouseEvent| e2.feed(HoverIn::EnterCorner))
+        .on_mouse_leave(move |_: &MouseEvent| l2.feed(HoverIn::LeaveCorner));
+    if lights_on {
+        pill = pill.child(view().mr(px(6.0)).child(lights::lights(pill_on)));
+    }
+    let pill = pill
+        .child(icons::icon_button(
+            icons::Icon::PanelLeft,
+            tr!("显示侧栏"),
+            move || sidebar_action(handle, SidebarAction::ToggleSidebar),
+        ))
+        .child(icons::icon_button(
+            icons::Icon::Plus,
+            tr!("新建"),
+            move || sidebar_view::show_new_menu(handle),
+        ));
+    // 左边缘 8pt 的竖条（避开左上角）：停一会儿浮出侧栏。
+    let (e3, l3) = (hover.clone(), hover.clone());
+    let edge = view()
+        .absolute()
+        .left(px(0.0))
+        .top(px(48.0))
+        .bottom(px(0.0))
+        .w(px(8.0))
+        .on_mouse_enter(move |_: &MouseEvent| e3.feed(HoverIn::EnterEdge))
+        .on_mouse_leave(move |_: &MouseEvent| l3.feed(HoverIn::LeaveSide));
+    // 浮出的侧栏：盖在终端上，不挤开它；四周内缩 8pt、圆角、阴影。
+    let peek = move || h.get().peek;
+    let width = appearance::look()
+        .form
+        .sidebar_width
+        .max(crate::nsh_view::DEFAULT_SIDEBAR_PT);
+    let (e4, l4, esc) = (hover.clone(), hover.clone(), hover.clone());
+    let side = view()
+        .absolute()
+        .left(px(8.0))
+        .top(px(8.0))
+        .bottom(px(8.0))
+        .w(px(width))
+        .rounded(px(12.0))
+        .overflow_hidden()
+        .border(px(1.0))
+        .border_color(tok("stroke.subtle"))
+        .shadow_lg()
+        .opacity(move || shown(peek()))
+        .pointer_events(move || events(peek()))
+        .translate_x(move || px(if peek() { 0.0 } else { -(width + 16.0) }))
+        .transition_all()
+        .duration(if appearance::motion_on() { 180.0 } else { 0.0 })
+        .ease_out()
+        .on_mouse_enter(move |_: &MouseEvent| e4.feed(HoverIn::EnterSide))
+        .on_mouse_leave(move |_: &MouseEvent| l4.feed(HoverIn::LeaveSide))
+        .on_key_down(move |k: &KeyEvent| {
+            if k.key == "Escape" {
+                esc.feed(HoverIn::Escape);
+            }
+        })
+        .child(sidebar_column(
+            handle,
+            width,
+            state,
+            hover,
+            query,
+            hidden_title,
+            lights_on,
+        ));
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .w(px(0.0))
+        .h_full()
+        .child(corner)
+        .child(edge)
+        .child(side)
+        .child(pill)
+        .into_element()
 }
 
 /// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。

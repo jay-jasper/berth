@@ -179,7 +179,7 @@ pub(super) fn small(s: impl Into<String>, color: &'static str) -> AnyElement {
 
 /// 分组标题：小号大写，右边放几个图标按钮。
 fn group_header(label: &str, buttons: Vec<AnyElement>) -> AnyElement {
-    let mut row = view()
+    let row = view()
         .flex_row()
         .items_center()
         .gap(px(4.0))
