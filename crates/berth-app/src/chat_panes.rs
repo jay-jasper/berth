@@ -50,14 +50,34 @@ impl Cache {
 
     /// 窗口里显示的：最近 `SHOWN` 张（很长的对话不每次都比较、重建全部卡片）。
     pub fn view(&self, pane: &str) -> ChatView {
-        let shown: Vec<ChatCardView> = self.views.iter().flatten().cloned().collect();
-        let skip = shown.len().saturating_sub(SHOWN);
+        // 从后往前取最近的 SHOWN 张再拷贝（不拷全部）。
+        let mut shown: Vec<ChatCardView> = self
+            .views
+            .iter()
+            .rev()
+            .flatten()
+            .take(SHOWN)
+            .cloned()
+            .collect();
+        shown.reverse();
         ChatView {
             pane: pane.to_string(),
-            cards: shown.into_iter().skip(skip).collect(),
+            cards: shown,
             busy: self.busy,
             ended: clean(&self.ended),
         }
+    }
+}
+
+/// 卡片状态的关键字（daemon 给的）显示成这样；别的照原样。
+pub fn status_text(s: &str) -> String {
+    match s {
+        "allowed" => berth_i18n::tr!("已允许").to_string(),
+        "rejected" => berth_i18n::tr!("已拒绝").to_string(),
+        "cancelled" => berth_i18n::tr!("已取消").to_string(),
+        "answered" => berth_i18n::tr!("已回答").to_string(),
+        "declined" => berth_i18n::tr!("已谢绝").to_string(),
+        other => other.to_string(),
     }
 }
 
@@ -83,7 +103,7 @@ fn card(c: &ChatCard) -> ChatCardView {
         kind,
         title: clean(&c.title),
         text: clean(&c.text),
-        status: clean(&c.status),
+        status: status_text(&clean(&c.status)),
         feed: c.feed,
     }
 }

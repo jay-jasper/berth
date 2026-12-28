@@ -986,6 +986,27 @@ fn feed_request() -> FeedRequest {
 fn after_v1() -> Vec<(&'static str, Frame)> {
     // StopDaemon 是空消息：只有 oneof 标签本身进快照（`Command 14 len`）。
     vec![
+        // 后加的布尔字段：值为 true 才写进字节，单独一份样本让结构快照看得到它们的标签。
+        (
+            "ScreenSnapshot.alt_screen",
+            Frame::ScreenSnapshot(ScreenSnapshot {
+                pane: s("p1"),
+                alt_screen: true,
+                cursor: Some(ScreenCursor {
+                    explicit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        ),
+        (
+            "ScreenDelta.alt_screen",
+            Frame::ScreenDelta(ScreenDelta {
+                pane: s("p1"),
+                alt_screen: true,
+                ..Default::default()
+            }),
+        ),
         (
             "Command.SetWorkspaceLevel",
             command(command_envelope::Command::SetWorkspaceLevel(

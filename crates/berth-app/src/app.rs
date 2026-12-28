@@ -472,18 +472,6 @@ fn dns_name(uri: &str) -> Option<String> {
     (!host.is_empty() && !literal).then_some(host)
 }
 
-/// 远端那台机器自己的名字：配置里的名字，ssh 目标里的主机名（`me@host:22` → `host`）。
-fn remote_host_names(config: &berth_client::config::Config, name: &str) -> Vec<String> {
-    let mut out = vec![name.to_string()];
-    if let Some(r) = config.remotes.iter().find(|r| r.name == name)
-        && let berth_client::config::RemoteVia::Ssh(target) = &r.via
-    {
-        let host = target.rsplit('@').next().unwrap_or(target);
-        out.push(host.split(':').next().unwrap_or(host).to_string());
-    }
-    out
-}
-
 /// 这个名字解析出来是本机（环回、未指定的地址）：`localtest.me`、`127.0.0.1.nip.io` 一类。解析不了算不是。
 fn resolves_here(host: &str) -> bool {
     use std::net::ToSocketAddrs;
@@ -2108,26 +2096,18 @@ impl App {
             return;
         }
         // 远端窗口里的名字：先在后台查 DNS，解析到本机的当成本机地址（不卡界面；查到最多 2 秒）。
-        if let Some(target) = self.remote.as_ref()
+        if self.remote.is_some()
             && let Some(host) = dns_name(&uri)
             && !self.resolved.borrow().contains(&uri)
         {
-            // 就是远端那台机器自己的名字（配置里的名字、ssh 目标的主机名）：本机地址，不用查 DNS。
-            let own = remote_host_names(&self.settings.borrow().config(), &target.name);
-            if own.iter().any(|n| n.eq_ignore_ascii_case(&host)) {
-                self.local_names.borrow_mut().insert(uri.clone());
-                self.resolved.borrow_mut().insert(uri.clone());
-                return self.open_link(w, uri, clicked, alt);
-            }
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let _ = tx.send(resolves_here(&host));
             });
             std::thread::spawn(move || {
-                // 2 秒没查到：当成远端那边的名字（远端窗口里宁可不在本机开错）。
                 let here = rx
                     .recv_timeout(std::time::Duration::from_secs(2))
-                    .unwrap_or(true);
+                    .unwrap_or(false);
                 post_ui(Box::new(move || {
                     with_app(|a| {
                         if here {
@@ -7602,7 +7582,7 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{dns_name, local_address, remote_host_names, resolves_here};
+    use super::{dns_name, local_address, resolves_here};
 
     #[test]
     fn addresses_of_this_machine_are_told_apart() {
@@ -7655,11 +7635,6 @@ mod tests {
         assert_eq!(dns_name("mailto:a@b"), None);
         // localhost 在 hosts 文件里（不用联网）：解析出来是本机。
         assert!(resolves_here("localhost"));
-        // 远端自己的名字：配置里的名字、ssh 目标里的主机名。
-        let (c, _) =
-            berth_client::config::parse("[[remote]]\nname = \"box\"\nssh = \"me@build-01:2222\"\n");
-        let names = remote_host_names(&c.unwrap(), "box");
-        assert_eq!(names, ["box", "build-01"]);
         assert!(!resolves_here("no-such-host.invalid"));
     }
 

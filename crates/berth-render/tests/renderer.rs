@@ -808,6 +808,22 @@ fn a_glyph_is_rasterized_once_across_frames() {
     );
 }
 
+/// 哪个字体都没有的字：找回退字体只找一次（第二帧照缓存，不再每帧问字体库）。
+#[test]
+fn a_missing_glyph_is_looked_up_once() {
+    let Some(gpu) = gpu() else { return };
+    let (mut r, calls) = spy_renderer(&gpu);
+    draw(&gpu, &mut r, "é".as_bytes(), 2, 1, (16, 16));
+    let first = calls.borrow().fallback_bases.len();
+    assert!(first > 0, "looked up once");
+    draw(&gpu, &mut r, "é".as_bytes(), 2, 1, (16, 16));
+    assert_eq!(
+        calls.borrow().fallback_bases.len(),
+        first,
+        "second frame from the cache"
+    );
+}
+
 #[test]
 fn bold_fallback_is_looked_up_from_the_bold_font() {
     let Some(gpu) = gpu() else { return };

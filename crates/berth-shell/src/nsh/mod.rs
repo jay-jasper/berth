@@ -191,7 +191,6 @@ pub fn is_prefs_window(w: WindowHandle) -> bool {
         .is_some_and(|(h, _)| *h == w.0)
 }
 
-/// 任意线程：设置窗口有焦点吗。
 /// 现在有焦点的主窗口 / 普通窗口（菜单的动作作用在它上面）；u32::MAX = 都没有。
 static FOCUSED_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
@@ -215,6 +214,7 @@ fn track_focus(handle: u32) {
     });
 }
 
+/// 任意线程：设置窗口有焦点吗。
 pub fn prefs_focused() -> bool {
     PREFS_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -1596,11 +1596,8 @@ impl ShellHost for NshShellHost {
         let Ok(n) = u32::try_from(pane.0) else {
             return;
         };
-        // 拿出来再叫它：拿焦点会触发回调，回调可能又要借注册表（借着的话会 BorrowMutError）。
-        let taken = self.state.registry.borrow_mut().take_canvas(SlotId(n));
-        if let Some(mut canvas) = taken {
+        if let Some(canvas) = self.state.registry.borrow_mut().canvas_mut(SlotId(n)) {
             canvas.request_focus();
-            self.state.registry.borrow_mut().put_back(SlotId(n), canvas);
         }
     }
 

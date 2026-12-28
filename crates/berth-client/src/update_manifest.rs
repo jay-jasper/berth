@@ -188,7 +188,12 @@ pub fn fetch_signed() -> Result<Option<Manifest>, String> {
     let json = get(MANIFEST_URL)?;
     let sig = get(&format!("{MANIFEST_URL}.sig"))?;
     let m = verify(&json, &String::from_utf8_lossy(&sig), &key)?;
-    remember(&crate::paths::Paths::from_env().data_dir, &m)?;
+    // 比见过的旧（被重放的旧清单，或者发版撤回到了更低的版本）：当没有更新，不报错——
+    // 不让用户一直看到「检查更新失败」。撤回坏版本的办法是发一个更高的版本。
+    if let Err(why) = remember(&crate::paths::Paths::from_env().data_dir, &m) {
+        log::warn!("update manifest ignored: {why}");
+        return Ok(None);
+    }
     Ok(newer(&m.version, crate::update::CURRENT).then_some(m))
 }
 

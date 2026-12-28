@@ -556,11 +556,8 @@ impl Renderer {
         if (scale - self.scale).abs() < 1e-9 {
             return Ok(());
         }
+        // 失败时 `rescale` 什么也没改（先解析、成功了才换），原来的字体照用；缩放照新的记下，不每帧重试（同 set_chrome）。
         let result = self.fonts.rescale(&self.cfg, scale);
-        if result.is_err() {
-            // 回到原来的字体；缩放照新的记下，不每帧重试（同 set_chrome）。
-            let _ = self.fonts.rescale(&self.cfg, self.scale);
-        }
         self.scale = scale;
         self.atlas.clear();
         self.cache.clear();

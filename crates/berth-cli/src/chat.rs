@@ -65,7 +65,15 @@ fn print(c: &ChatCard, json: bool) {
     }
     let mut head = format!("[{}", kind_word(c));
     if !c.status.is_empty() {
-        head.push_str(&format!(" · {}", c.status));
+        let word = match c.status.as_str() {
+            "allowed" => tr!("已允许"),
+            "rejected" => tr!("已拒绝"),
+            "cancelled" => tr!("已取消"),
+            "answered" => tr!("已回答"),
+            "declined" => tr!("已谢绝"),
+            other => other,
+        };
+        head.push_str(&format!(" · {word}"));
     }
     if c.feed != 0 {
         head.push_str(&format!(" · berth feed answer {} allow|deny", c.feed));

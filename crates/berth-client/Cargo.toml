@@ -10,6 +10,7 @@ description = "连接 berthd 的客户端：路径、握手、命令、订阅、
 workspace = true
 
 [dependencies]
+log.workspace = true
 term-proto = { path = "../term-proto" }
 berth-i18n = { path = "../berth-i18n" }
 berth-pty = { path = "../berth-pty" }

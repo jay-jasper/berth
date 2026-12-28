@@ -1697,11 +1697,12 @@ impl Daemon {
             return;
         };
         let (answer, word) = match decision {
-            None => (json!({ "action": "cancel" }), tr!("已取消")),
-            Some(FeedDecision::Deny) => (json!({ "action": "decline" }), tr!("已谢绝")),
+            // 卡片的状态是给程序认的关键字（`berth chat --json` 原样给出）；显示时由窗口、命令行各自翻译。
+            None => (json!({ "action": "cancel" }), "cancelled"),
+            Some(FeedDecision::Deny) => (json!({ "action": "decline" }), "declined"),
             Some(_) => (
                 json!({ "action": "accept", "content": form_content(&e.fields, answers) }),
-                tr!("已回答"),
+                "answered",
             ),
         };
         chat.conn.respond(&e.id, Ok(answer));
