@@ -1697,27 +1697,12 @@ impl Daemon {
             return;
         };
         let (answer, word) = match decision {
-            None => (json!({ "action": "cancel" }), "cancelled"),
-            Some(FeedDecision::Deny) => (json!({ "action": "decline" }), "declined"),
-            Some(_) => {
-                let mut content = serde_json::Map::new();
-                for (key, question, field) in &e.fields {
-                    let Some(label) = answers
-                        .iter()
-                        .find(|a| a.question == *question || a.question == *key)
-                        .and_then(|a| a.labels.first())
-                    else {
-                        continue;
-                    };
-                    if let Some(v) = field_value(field, label) {
-                        content.insert(key.clone(), v);
-                    }
-                }
-                (
-                    json!({ "action": "accept", "content": content }),
-                    "answered",
-                )
-            }
+            None => (json!({ "action": "cancel" }), tr!("已取消")),
+            Some(FeedDecision::Deny) => (json!({ "action": "decline" }), tr!("已谢绝")),
+            Some(_) => (
+                json!({ "action": "accept", "content": form_content(&e.fields, answers) }),
+                tr!("已回答"),
+            ),
         };
         chat.conn.respond(&e.id, Ok(answer));
         chat.touch(e.card, |c| c.status = word.into());
@@ -2108,9 +2093,36 @@ fn form_fields(schema: &Value) -> Option<Vec<(String, String, Field)>> {
             (None, Some("boolean")) => Field::Bool,
             _ => return None,
         };
+        // 标题重了的带上字段名：回答按问题找回字段，问题得各不相同。
+        let question = match out.iter().any(|(_, q, _)| *q == question) {
+            true => format!("{question} ({})", one_line(key, 60)),
+            false => question,
+        };
         out.push((key.clone(), question, field));
     }
     Some(out)
+}
+
+/// 表单的回答 → `content`：每个字段按它（各不相同的）问题找回答，没有再按字段名。
+fn form_content(
+    fields: &[(String, String, Field)],
+    answers: &[term_proto::msg::FeedAnswer],
+) -> serde_json::Map<String, Value> {
+    let mut content = serde_json::Map::new();
+    for (key, question, field) in fields {
+        let Some(label) = answers
+            .iter()
+            .find(|a| a.question == *question)
+            .or_else(|| answers.iter().find(|a| a.question == *key))
+            .and_then(|a| a.labels.first())
+        else {
+            continue;
+        };
+        if let Some(v) = field_value(field, label) {
+            content.insert(key.clone(), v);
+        }
+    }
+    content
 }
 
 /// 用户的回答（一个字）变回这个字段的值；对不上的：None（不填这个字段）。
@@ -2146,8 +2158,25 @@ fn one_line(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod form_tests {
-    use super::{Field, field_value, form_fields};
+    use super::{Field, field_value, form_content, form_fields};
     use serde_json::json;
+
+    /// 两个字段标题一样：问题分得开，各答各的。
+    #[test]
+    fn fields_with_the_same_title_get_their_own_answers() {
+        let f = form_fields(&json!({"type": "object", "properties": {
+            "from": {"type": "string", "title": "Name"},
+            "to": {"type": "string", "title": "Name"}
+        }}))
+        .unwrap();
+        assert_ne!(f[0].1, f[1].1);
+        let answer = |q: &str, l: &str| term_proto::msg::FeedAnswer {
+            question: q.into(),
+            labels: vec![l.into()],
+        };
+        let got = form_content(&f, &[answer(&f[0].1, "a"), answer(&f[1].1, "b")]);
+        assert_eq!(json!(got), json!({"from": "a", "to": "b"}));
+    }
 
     #[test]
     fn forms_become_questions_and_answers_become_values() {

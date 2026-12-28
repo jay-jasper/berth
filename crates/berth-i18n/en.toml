@@ -596,6 +596,8 @@
 "连不上 agent" = "Can't connect to the agent"
 "这一轮出错了" = "This turn failed"
 "已取消" = "Cancelled"
+"已回答" = "Answered"
+"已谢绝" = "Declined"
 "排着的 {n} 句没有发" = "{n} queued messages were not sent"
 "  ↳ {shown}：{word}" = "  ↳ {shown}: {word}"
 "工具" = "Tool"
