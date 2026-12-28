@@ -18,3 +18,9 @@ seal = true
 [tabs]
 shape = "underline"
 accent_edge = "bottom"
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "plain"
+row_lines = 1

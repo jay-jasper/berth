@@ -12,3 +12,11 @@ radius = 10
 shadow = "small"
 border = 0
 density = "comfortable"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "plain"
+row_lines = 1

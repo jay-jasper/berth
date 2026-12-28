@@ -127,6 +127,11 @@ impl HoverMachine {
     }
 }
 
+/// 浮出的侧栏收回去了：键盘焦点可能还在它里面（搜索框），要还给终端。
+pub(crate) fn returns_focus(prev: Hover, next: Hover) -> bool {
+    prev.peek && !next.peek
+}
+
 /// 收起时左上角的胶囊显示不显示：侧栏展开时永远不显示；收起时鼠标在角上、侧栏没浮出才显示。
 pub(crate) fn pill_visible(sidebar_shown: bool, h: Hover) -> bool {
     !sidebar_shown && h.corner && !h.peek
@@ -224,6 +229,24 @@ mod tests {
                 peek: true
             }
         );
+    }
+
+    #[test]
+    fn focus_goes_back_when_peek_ends() {
+        let on = Hover {
+            corner: false,
+            peek: true,
+        };
+        assert!(returns_focus(on, Hover::default()));
+        assert!(!returns_focus(Hover::default(), on));
+        assert!(!returns_focus(on, on));
+        assert!(!returns_focus(
+            Hover::default(),
+            Hover {
+                corner: true,
+                peek: false
+            }
+        ));
     }
 
     #[test]

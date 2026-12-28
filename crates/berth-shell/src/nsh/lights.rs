@@ -8,16 +8,17 @@ use nsh_core::desktop::{WindowControl, WindowMode};
 use nsh_core::prelude::*;
 
 use super::appearance::{motion_on, tok};
-use super::hover::{FADE_MS, Hover, HoverIn, HoverMachine};
+use super::hover::{FADE_MS, Hover, HoverIn, HoverMachine, returns_focus};
 
-/// 这个平台的红绿灯是不是自己画的（macOS、隐藏了系统标题栏）。
-pub(super) fn app_lights(hidden_title: bool) -> bool {
-    cfg!(target_os = "macos") && hidden_title
+/// 这个平台的红绿灯是不是自己画的（macOS、隐藏了系统标题栏、侧栏在左）。和 `chrome::window_attributes` 一致。
+pub(super) fn app_lights(hidden_title: bool, sidebar_left: bool) -> bool {
+    cfg!(target_os = "macos") && hidden_title && sidebar_left
 }
 
 /// 一个窗口的悬停：状态机 + 给视图读的信号 + 计时器。
 #[derive(Clone)]
 pub(super) struct HoverCtl {
+    handle: u32,
     machine: Rc<RefCell<HoverMachine>>,
     pub state: Signal<Hover>,
     start: Instant,
@@ -25,8 +26,9 @@ pub(super) struct HoverCtl {
 
 impl HoverCtl {
     /// engine 线程上、根视图里建（计时器挂在当前 owner 下面）。
-    pub(super) fn new() -> HoverCtl {
+    pub(super) fn new(handle: u32) -> HoverCtl {
         HoverCtl {
+            handle,
             machine: Rc::new(RefCell::new(HoverMachine::default())),
             state: signal(Hover::default()),
             start: Instant::now(),
@@ -37,8 +39,12 @@ impl HoverCtl {
         let now = self.start.elapsed().as_millis() as u64;
         let timer = self.machine.borrow_mut().feed(ev, now);
         let next = self.machine.borrow().state();
-        if self.state.get_untracked() != next {
+        let prev = self.state.get_untracked();
+        if prev != next {
             self.state.set(next);
+        }
+        if returns_focus(prev, next) {
+            super::sidebar_action(self.handle, super::SidebarAction::PopupClosed);
         }
         if let Some((token, at)) = timer {
             let me = self.clone();

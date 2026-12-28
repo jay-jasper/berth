@@ -19,9 +19,17 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
             super::appearance::metrics().title_area
         };
         t.height = Some(px(h));
-        // macOS：红绿灯自己画（`lights`），悬停才显示（窗口布局改版 spec §1）。
+        // macOS：侧栏在左时红绿灯自己画（`lights`，在侧栏标题行里），悬停才显示（窗口布局改版 spec §1）。
+        // 侧栏在右：照旧用系统的，离左边 18 pt、上下居中（按钮约 14 pt 高）。
         if cfg!(target_os = "macos") {
-            t.controls = nsh_core::desktop::TitleBarControls::App;
+            if look().form.sidebar_side == berth_theme::form::SidebarSide::Left {
+                t.controls = nsh_core::desktop::TitleBarControls::App;
+            } else {
+                t.controls_offset = Some(nsh_core::geometry::point(
+                    px(18.0),
+                    px(((h - 14.0) / 2.0).round()),
+                ));
+            }
         }
         a.title_bar = Some(t);
     }

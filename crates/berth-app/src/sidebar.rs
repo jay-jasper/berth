@@ -547,7 +547,8 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
         .collect()
 }
 
-/// 侧栏前九个 pane 标上切换快捷键（窗口布局改版 spec §4）。`on`：工作区只有一个标签时
+/// 侧栏前九个 pane 标上切换快捷键（窗口布局改版 spec §4；Windows、Linux 是 Ctrl+Shift+数字，
+/// 见 app.rs 的默认键）。shortcut: 不跟用户改过的 `tab_N` 键走，要跟的时候从 ShortcutTable 取。`on`：工作区只有一个标签时
 /// ⌘1…⌘9 切的是侧栏的 pane（`nth_pane`）；有多个标签时它们照旧切标签，pane 行不标。
 pub fn number_rows(entries: &mut [SidebarEntry], on: bool) {
     let mut n = 0u8;
@@ -559,7 +560,7 @@ pub fn number_rows(entries: &mut [SidebarEntry], on: bool) {
                 row.shortcut = if cfg!(target_os = "macos") {
                     format!("⌘{n}")
                 } else {
-                    format!("Ctrl+{n}")
+                    format!("Ctrl+Shift+{n}")
                 };
             }
         }
@@ -1246,7 +1247,7 @@ mod tests {
             if cfg!(target_os = "macos") {
                 format!("⌘{n}")
             } else {
-                format!("Ctrl+{n}")
+                format!("Ctrl+Shift+{n}")
             }
         };
         assert_eq!(keys[0], k(1));

@@ -203,7 +203,8 @@ fn group_header(label: &str, buttons: Vec<AnyElement>) -> AnyElement {
         .flex_row()
         .gap(px(2.0))
         .opacity(0.0)
-        .group_hover(|s| s.opacity(1.0));
+        .pointer_events(nsh_core::PointerEvents::None)
+        .group_hover(|s| s.opacity(1.0).pointer_events(nsh_core::PointerEvents::Auto));
     for b in buttons {
         acts = acts.child(b);
     }
@@ -315,13 +316,22 @@ pub(super) fn sidebar_title(
     lights_on: bool,
 ) -> AnyElement {
     use super::hover::HoverIn;
+    let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
+    let edges = nsh_core::element::desktop::title_bar();
+    let height = header_height(title_bar, edges.top.0);
+    // 系统的窗口按钮在这一行上时让开：侧栏在左让左边的（GNOME 可以放左边），在右让右边的（Windows）。
+    let left_side = look().form.sidebar_side == berth_theme::form::SidebarSide::Left;
+    let (gap_l, gap_r) = match left_side {
+        true => (edges.left.0, 0.0),
+        false => (0.0, edges.right.0),
+    };
     let h = hover.state;
     let corner = move || h.get().corner;
     let fade = super::lights::fade_ms();
     let (enter, leave) = (hover.clone(), hover);
     let name_view = view()
         .absolute()
-        .left(px(16.0))
+        .left(px(16.0 + gap_l))
         .top(px(0.0))
         .bottom(px(0.0))
         .right(px(0.0))
@@ -338,7 +348,7 @@ pub(super) fn sidebar_title(
         left = left.child(
             view()
                 .absolute()
-                .left(px(16.0))
+                .left(px(16.0 + gap_l))
                 .top(px(0.0))
                 .bottom(px(0.0))
                 .flex_row()
@@ -349,7 +359,7 @@ pub(super) fn sidebar_title(
     let buttons = view()
         .flex_row()
         .gap(px(2.0))
-        .pr(px(10.0))
+        .pr(px(10.0 + gap_r))
         .opacity(move || if corner() { 1.0_f32 } else { 0.0 })
         .pointer_events(move || {
             if corner() {
@@ -368,8 +378,7 @@ pub(super) fn sidebar_title(
         .child(icon_button(Icon::Plus, tr!("新建"), move || {
             show_new_menu(handle)
         }));
-    let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
-    let height = header_height(title_bar, nsh_core::element::desktop::title_bar().top.0);
+
     view()
         .h(px(height))
         .flex_none()
@@ -384,7 +393,10 @@ pub(super) fn sidebar_title(
 }
 
 /// 侧栏的搜索框：只过滤下面的行（不在 dynamic 里，刷新侧栏不丢焦点）。
-pub(super) fn sidebar_search(query: Signal<String>) -> AnyElement {
+pub(super) fn sidebar_search(
+    query: Signal<String>,
+    escape: Option<super::lights::HoverCtl>,
+) -> AnyElement {
     let m = metrics();
     view()
         .flex_none()
@@ -398,9 +410,19 @@ pub(super) fn sidebar_search(query: Signal<String>) -> AnyElement {
                 .bg(tok("hover"))
                 .text_color(tok("fg.primary"))
                 .text_size(px(fs_small()))
+                // 框会随侧栏重建（⌘B、拖宽、浮出 / 固定两个框）：带上正在过滤的字，免得框空着却在过滤。
+                .default_value(query.get_untracked())
                 .placeholder(tr!("搜索").to_string())
                 .auto_correct(false)
-                .on_change(move |t: &str| query.set(t.to_owned())),
+                .on_change(move |t: &str| query.set(t.to_owned()))
+                // macOS 上正在编辑的框只报 `key_press`：Esc 收起浮出的侧栏。
+                .on_key_press(move |key: &str| {
+                    if key == "Escape"
+                        && let Some(h) = &escape
+                    {
+                        h.feed(super::hover::HoverIn::Escape);
+                    }
+                }),
         )
         .into_element()
 }
@@ -1315,7 +1337,7 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
 }
 
 /// 侧栏收起时左上角胶囊占的宽度（红绿灯 + 两个按钮）。
-pub(super) const PILL_WIDTH: f32 = 120.0;
+pub(super) const PILL_WIDTH: f32 = 140.0;
 
 /// 内容区顶栏左边留多少：侧栏收起时让出胶囊，标题不被它盖住（窗口布局改版 spec §5）。
 pub(super) fn header_left_pad(sidebar_shown: bool) -> f32 {
@@ -1655,7 +1677,7 @@ pub(super) fn pane_header(
     }
     // 右边的按钮：放得下几个放几个，其余进「…」。分支名、红绿灯、不在标题栏时的 pane 名字也占地方（一个字约 7pt）。
     let tabs_here = if in_title { h.tabs.len() } else { 0 };
-    let mut extra = edges.left.0 + edges.right.0;
+    let mut extra = edges.left.0 + edges.right.0 + header_left_pad(sidebar_shown);
     if !h.branch.is_empty() {
         extra += 20.0 + 7.0 * h.branch.chars().count().min(30) as f32;
     }
@@ -1816,11 +1838,13 @@ mod tests {
     fn tabs_place_decides_where_tabs_draw() {
         use berth_theme::form::{TabShow, TabsPlace};
         let mut f = berth_theme::form::glass();
-        // 默认：侧栏就是标签栏，一个标签不画；文件、改动标签多了在侧栏顶部竖排。
+        assert_eq!(tab_placement(&f, 2), (true, false, false));
+        // 内置风格的新布局：侧栏就是标签栏，一个标签不画；文件、改动标签多了在侧栏顶部竖排。
+        f.tabs_place = TabsPlace::Sidebar;
+        f.tab_bar_show = TabShow::Multiple;
         assert_eq!(tab_placement(&f, 1), (false, false, false));
         assert_eq!(tab_placement(&f, 2), (false, false, true));
-        f.tabs_place = TabsPlace::Title;
-        assert_eq!(tab_placement(&f, 2), (true, false, false));
+        f.tab_bar_show = TabShow::Always;
         f.tabs_place = TabsPlace::Bar;
         assert_eq!(tab_placement(&f, 2), (false, true, false));
         f.tabs_place = TabsPlace::Sidebar;

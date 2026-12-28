@@ -5,3 +5,11 @@ name_en = "Flat"
 [shape]
 radius = 6
 shadow = "none"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "plain"
+row_lines = 1

@@ -955,8 +955,8 @@ mod tests {
         let (r, _) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
         assert_eq!(
             (r.form.tab_bar, r.form.tab_bar_show),
-            // 界面重做：默认标签在标题栏里。
-            (TabBar::TitleRow, TabShow::Always)
+            // 窗口布局改版：默认标签在侧栏（标题栏里不画），两个以上才显示。
+            (TabBar::Hidden, TabShow::Multiple)
         );
         let (r, w) = resolve(
             &cfg(

@@ -373,7 +373,7 @@ pub fn glass() -> Form {
         window_opacity: 1.0,
         motion: true,
         tab_bar: TabBar::TitleRow,
-        tab_bar_show: TabShow::Multiple,
+        tab_bar_show: TabShow::Always,
         material: true,
         surface_opacity: 1.0,
         background: Background::Theme,
@@ -384,12 +384,11 @@ pub fn glass() -> Form {
         image_blur: 0.0,
         heading_font: String::new(),
         separators: Separators::Hairline,
-        // 窗口布局改版：侧栏就是标签栏；文件、改动标签多了才在侧栏顶部竖排。
-        tabs_place: TabsPlace::Sidebar,
+        tabs_place: TabsPlace::Title,
         tabs_shape: TabsShape::Flush,
         tabs_accent: Edge::Top,
-        row_style: RowStyle::Plain,
-        row_lines: 1,
+        row_style: RowStyle::Stripe,
+        row_lines: 3,
         rail_enabled: true,
         rail_panels: RailPanel::ALL.to_vec(),
         rail_icons: RailIcons::Title,
@@ -408,14 +407,15 @@ pub fn glass() -> Form {
 mod tests {
     use super::*;
 
-    /// 窗口布局改版：侧栏就是标签栏（单个标签不画标签条）、选中行浅底、一行一个 pane。
+    /// `glass()` 是用户风格文件的底（文件只存和它不同的键）：改它会改掉别人存下的风格，所以冻结着。
+    /// 新布局（窗口布局改版）写在内置风格文件里，见 `style.rs` 的 `builtin_styles_use_sidebar_rows`。
     #[test]
-    fn default_layout_is_sidebar_rows() {
+    fn glass_base_is_frozen() {
         let f = glass();
-        assert_eq!(f.tabs_place, TabsPlace::Sidebar);
-        assert_eq!(f.tab_bar_show, TabShow::Multiple);
-        assert_eq!(f.row_style, RowStyle::Plain);
-        assert_eq!(f.row_lines, 1);
+        assert_eq!(f.tabs_place, TabsPlace::Title);
+        assert_eq!(f.tab_bar_show, TabShow::Always);
+        assert_eq!(f.row_style, RowStyle::Stripe);
+        assert_eq!(f.row_lines, 3);
     }
 
     /// 标题字体：空 = 界面字体；display = 打包的 Caprasimo；serif-cjk = 系统宋体（按平台）。

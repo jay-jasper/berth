@@ -257,6 +257,27 @@ mod tests {
     }
 
     #[test]
+    fn builtin_styles_use_sidebar_rows() {
+        use crate::form::{RowStyle, TabShow, TabsPlace};
+        for st in builtin_styles() {
+            let f = resolve(
+                &AppearanceConfig {
+                    style: Some(st.name.clone()),
+                    ..Default::default()
+                },
+                None,
+                Os::MacOs,
+            )
+            .0
+            .form;
+            assert_eq!(f.tabs_place, TabsPlace::Sidebar, "{}", st.name);
+            assert_eq!(f.tab_bar_show, TabShow::Multiple, "{}", st.name);
+            assert_eq!(f.row_style, RowStyle::Plain, "{}", st.name);
+            assert_eq!(f.row_lines, 1, "{}", st.name);
+        }
+    }
+
+    #[test]
     fn builtin_styles_parse_and_cover_the_spec() {
         let names: Vec<_> = builtin_styles().into_iter().map(|s| s.name).collect();
         for n in [
@@ -271,9 +292,9 @@ mod tests {
         let (r, w) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(r.style, "玻璃");
-        assert_eq!(r.form.tabs_place, TabsPlace::Title);
+        assert_eq!(r.form.tabs_place, TabsPlace::Sidebar);
         assert!(r.form.rail_enabled && r.form.material);
-        assert_eq!(r.form.row_style, RowStyle::Stripe);
+        assert_eq!(r.form.row_style, RowStyle::Plain);
         assert_eq!(r.form.composer_style, ComposerStyle::Warp);
     }
 

@@ -13,9 +13,15 @@ heading_font = "display"
 
 [tabs]
 shape = "pill"
+place = "sidebar"
+show = "multiple"
 
 [composer]
 style = "card"
 
 [blocks]
 style = "card"
+
+[sidebar]
+row_style = "plain"
+row_lines = 1

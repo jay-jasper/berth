@@ -9,3 +9,11 @@ title_bar = "compact"
 radius = 4
 shadow = "none"
 density = "compact"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "plain"
+row_lines = 1

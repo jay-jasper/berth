@@ -162,6 +162,8 @@ fn window_closed(handle: u32) {
     LAYOUTS.lock().expect("layout lock").remove(&handle);
     SIDEBAR.lock().expect("sidebar lock").remove(&handle);
     HEADERS.lock().expect("header lock").remove(&handle);
+    // 只在 engine 线程上登记过；别的线程上这是空表，不要紧。
+    HOVERS.with(|m| m.borrow_mut().remove(&handle));
     forget_form(handle);
     if removed {
         let h = WINDOW_CLOSED_HANDLER
@@ -3084,7 +3086,7 @@ fn sidebar_column(
     state: Signal<View>,
     hover: lights::HoverCtl,
     query: Signal<String>,
-    hidden_title: bool,
+    _hidden_title: bool,
     lights_on: bool,
 ) -> AnyElement {
     let mut col = view()
@@ -3092,7 +3094,8 @@ fn sidebar_column(
         .h_full()
         .flex_col()
         .bg(|| AdaptiveColor::from(sidebar_view::sidebar_bg()));
-    if hidden_title {
+    // 系统标题栏时也画这一行（收起、新建的按钮只在这里；系统的窗口按钮不在这一行上，没有红绿灯）。
+    {
         let name = computed(move || {
             state
                 .get()
@@ -3105,11 +3108,9 @@ fn sidebar_column(
         col = col.child(sidebar_view::sidebar_title(
             handle,
             move || name.get(),
-            hover,
+            hover.clone(),
             lights_on,
         ));
-    } else {
-        col = col.child(view().h(px(8.0)).flex_none());
     }
     col.child(dynamic(move || {
         // 标签放在侧栏里：竖排在侧栏顶部（界面重做 spec §5.2 tabs.place = sidebar）。
@@ -3132,7 +3133,7 @@ fn sidebar_column(
             ))
             .into_element()
     }))
-    .child(sidebar_view::sidebar_search(query))
+    .child(sidebar_view::sidebar_search(query, Some(hover)))
     .child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
         let v = state.get();
         // 主窗口才写状态文字。
@@ -3167,9 +3168,10 @@ fn window_body(
     let header_width = signal(1200.0_f32);
     let hidden_title =
         *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
-    let hover = lights::HoverCtl::new();
+    let hover = lights::HoverCtl::new(handle);
     let query = signal(String::new());
-    let lights_on = lights::app_lights(hidden_title);
+    let sidebar_left = form.sidebar_side == berth_theme::form::SidebarSide::Left;
+    let lights_on = lights::app_lights(hidden_title, sidebar_left);
     let sidebar_w = computed(move || crate::nsh_view::sidebar_width(layouts.get().get(&handle)));
     HOVERS.with(|m| m.borrow_mut().insert(handle, hover.clone()));
     let sidebar = {
@@ -3385,6 +3387,10 @@ fn collapsed_layers(
 ) -> AnyElement {
     use hover::HoverIn;
     let h = hover.state;
+    // 系统的窗口按钮占着左上角时（GNOME 放左边、侧栏在右时 macOS 的红绿灯）让开。
+    let gap_l = nsh_core::element::desktop::title_bar().left.0;
+    // 侧栏在右：竖条与浮出的侧栏在右边。
+    let right = appearance::look().form.sidebar_side == berth_theme::form::SidebarSide::Right;
     let fade = lights::fade_ms();
     let shown = move |on: bool| if on { 1.0_f32 } else { 0.0 };
     let events = move |on: bool| match on {
@@ -3396,7 +3402,7 @@ fn collapsed_layers(
     let (e1, l1) = (hover.clone(), hover.clone());
     let corner = view()
         .absolute()
-        .left(px(0.0))
+        .left(px(gap_l))
         .top(px(0.0))
         .w(px(120.0))
         .h(px(40.0))
@@ -3406,7 +3412,7 @@ fn collapsed_layers(
     let (e2, l2) = (hover.clone(), hover.clone());
     let mut pill = view()
         .absolute()
-        .left(px(10.0))
+        .left(px(10.0 + gap_l))
         .top(px(7.0))
         .h(px(30.0))
         .flex_row()
@@ -3442,9 +3448,12 @@ fn collapsed_layers(
         ));
     // 左边缘 8pt 的竖条（避开左上角）：停一会儿浮出侧栏。
     let (e3, l3) = (hover.clone(), hover.clone());
-    let edge = view()
-        .absolute()
-        .left(px(0.0))
+    let edge = view().absolute();
+    let edge = match right {
+        true => edge.right(px(0.0)),
+        false => edge.left(px(0.0)),
+    };
+    let edge = edge
         .top(px(48.0))
         .bottom(px(0.0))
         .w(px(8.0))
@@ -3457,20 +3466,26 @@ fn collapsed_layers(
         .sidebar_width
         .max(crate::nsh_view::DEFAULT_SIDEBAR_PT);
     let (e4, l4, esc) = (hover.clone(), hover.clone(), hover.clone());
-    let side = view()
-        .absolute()
-        .left(px(8.0))
+    let side = view().absolute();
+    let side = match right {
+        true => side.right(px(8.0)),
+        false => side.left(px(8.0)),
+    };
+    let away = if right { width + 16.0 } else { -(width + 16.0) };
+    let side = side
         .top(px(8.0))
         .bottom(px(8.0))
         .w(px(width))
         .rounded(px(12.0))
         .overflow_hidden()
+        // 盖在终端上：底色不透明（侧栏自己的底色有材质时是半透明的）。
+        .bg(tok("bg.sidebar"))
         .border(px(1.0))
         .border_color(tok("stroke.subtle"))
         .shadow_lg()
         .opacity(move || shown(peek()))
         .pointer_events(move || events(peek()))
-        .translate_x(move || px(if peek() { 0.0 } else { -(width + 16.0) }))
+        .translate_x(move || px(if peek() { 0.0 } else { away }))
         .transition_all()
         .duration(if appearance::motion_on() { 180.0 } else { 0.0 })
         .ease_out()
@@ -3490,12 +3505,8 @@ fn collapsed_layers(
             hidden_title,
             lights_on,
         ));
-    view()
-        .absolute()
-        .top(px(0.0))
-        .left(px(0.0))
-        .w(px(0.0))
-        .h_full()
+    // 放进 overlay：盖在原生的终端画布上面（普通视图在画布下面）。各层自己按窗口定位。
+    overlay()
         .child(corner)
         .child(edge)
         .child(side)
