@@ -25,6 +25,8 @@ pub const FALLBACK_FAMILIES: &[&str] = &[
 ];
 
 struct Face {
+    /// 在系统字体集里的序号（和 `family` 一起由 `family()` 给出）。
+    index: u32,
     family: IDWriteFontFamily,
     face: IDWriteFontFace,
     size_px: f32,
@@ -36,6 +38,8 @@ pub struct DirectWriteFonts {
     faces: Vec<Face>,
     styled: HashMap<(FontId, FontStyle), FontId>,
     fallbacks: HashMap<(FontId, char), Option<FontId>>,
+    /// 按（家族序号、样式、字号）认已经开过的字体：换缩放时不再开新的（编号从不释放）。
+    opened: HashMap<(u32, FontStyle, u32), FontId>,
 }
 
 fn err(e: windows::core::Error) -> FontError {
@@ -60,6 +64,7 @@ impl DirectWriteFonts {
                 faces: Vec::new(),
                 styled: HashMap::new(),
                 fallbacks: HashMap::new(),
+                opened: HashMap::new(),
             })
         }
     }
@@ -68,7 +73,7 @@ impl DirectWriteFonts {
         &self.faces[(id.0 - 1) as usize]
     }
 
-    fn family(&self, name: &str) -> Option<IDWriteFontFamily> {
+    fn family(&self, name: &str) -> Option<(u32, IDWriteFontFamily)> {
         let (mut index, mut exists) = (0u32, BOOL(0));
         // SAFETY: 输出参数指向本地变量；找不到不是错误，看 `exists`。
         unsafe {
@@ -78,16 +83,20 @@ impl DirectWriteFonts {
             if !exists.as_bool() {
                 return None;
             }
-            self.collection.GetFontFamily(index).ok()
+            Some((index, self.collection.GetFontFamily(index).ok()?))
         }
     }
 
     fn open(
         &mut self,
-        family: IDWriteFontFamily,
+        (index, family): (u32, IDWriteFontFamily),
         style: FontStyle,
         size_px: f32,
     ) -> Option<FontId> {
+        let key = (index, style, size_px.to_bits());
+        if let Some(id) = self.opened.get(&key) {
+            return Some(*id);
+        }
         let weight = match style.bold() {
             true => DWRITE_FONT_WEIGHT_BOLD,
             false => DWRITE_FONT_WEIGHT_REGULAR,
@@ -104,11 +113,14 @@ impl DirectWriteFonts {
             font.CreateFontFace().ok()?
         };
         self.faces.push(Face {
+            index,
             family,
             face,
             size_px,
         });
-        Some(FontId(self.faces.len() as u32))
+        let id = FontId(self.faces.len() as u32);
+        self.opened.insert(key, id);
+        Some(id)
     }
 }
 
@@ -140,7 +152,7 @@ impl FontBackend for DirectWriteFonts {
         }
         let (family, size) = {
             let f = self.face(base);
-            (f.family.clone(), f.size_px)
+            ((f.index, f.family.clone()), f.size_px)
         };
         // 没有真粗体、真斜体时 DirectWrite 返回带模拟的字体，CreateFontFace 保留模拟。
         let id = self.open(family, style, size).unwrap_or(base);
@@ -181,7 +193,7 @@ impl FontBackend for DirectWriteFonts {
         let size = self.face(base).size_px;
         let mut found = None;
         for name in FALLBACK_FAMILIES {
-            let Some(family) = self.family(name) else {
+            let Some((index, family)) = self.family(name) else {
                 continue;
             };
             // SAFETY: COM 调用，参数都是常量。
@@ -196,7 +208,7 @@ impl FontBackend for DirectWriteFonts {
                     .is_ok_and(|b| b.as_bool())
             };
             if has {
-                found = self.open(family, FontStyle::Regular, size);
+                found = self.open((index, family), FontStyle::Regular, size);
                 if found.is_some() {
                     break;
                 }
