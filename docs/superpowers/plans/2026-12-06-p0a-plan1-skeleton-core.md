@@ -101,7 +101,7 @@ tools/berth-rec/
   - VS16（U+FE0F）不把窄 emoji 变宽；区域指示符（国旗）不配对，各占一格；肤色修饰符（U+1F3FB–U+1F3FF）按独立的宽字符处理
   - Mode 2027（按字素簇算宽度）
 
-- [ ] **Step 1: 安装固定的工具链（串行执行，只做一次）**
+- [x] **Step 1: 安装固定的工具链（串行执行，只做一次）**
 
 `rust-toolchain.toml` 固定 `1.100.0`。即使本机的 `stable` 恰好也是 1.100.0，rustup 仍会把 `1.100.0` 当作另一个工具链，在第一次调用 cargo 时自动下载。多个 agent 并行开工时这些自动安装会互相冲突（审计时出现过「partially installed toolchain」并回滚）。所以在派发任何并行工作之前，先由一个进程装好：
 
@@ -120,7 +120,7 @@ rustup target add x86_64-pc-windows-msvc --toolchain 1.100.0
 
 Expected: 退出码 0；`rustup target list --toolchain 1.100.0 --installed` 的输出里有 `x86_64-pc-windows-msvc`。
 
-- [ ] **Step 2: 写 workspace 与工具链文件**
+- [x] **Step 2: 写 workspace 与工具链文件**
 
 `Cargo.toml`：
 
@@ -179,7 +179,7 @@ deny = [
 
 仓库已有 `.gitignore`，其中的 `/target/`、`**/target/`、`*.berthrec.local` 覆盖了本计划产生的构建产物与本地录制文件，不需要改动。
 
-- [ ] **Step 3: 写 term-core 的 Cargo.toml 与 lib.rs**
+- [x] **Step 3: 写 term-core 的 Cargo.toml 与 lib.rs**
 
 `crates/term-core/Cargo.toml`：
 
@@ -208,7 +208,7 @@ pub mod width;
 pub use grid::{CellWidth, Color};
 ```
 
-- [ ] **Step 4: 写失败的测试**
+- [x] **Step 4: 写失败的测试**
 
 `grid` 是 crate 私有模块，它的测试写成模块内的单元测试，随 Step 6 的 `grid.rs` 一起给出；这里先写公开的 `width` 模块的集成测试。
 
@@ -262,12 +262,12 @@ fn zero_width_takes_precedence_over_wide_ranges() {
 }
 ```
 
-- [ ] **Step 5: 运行测试，确认失败**
+- [x] **Step 5: 运行测试，确认失败**
 
 Run: `cargo test -p term-core`
 Expected: 编译失败，``error[E0583]: file not found for module `grid` ``（`width` 同样报一条）。
 
-- [ ] **Step 6: 实现 grid.rs 与 width.rs**
+- [x] **Step 6: 实现 grid.rs 与 width.rs**
 
 `crates/term-core/src/grid.rs`：
 
@@ -925,12 +925,12 @@ pub fn is_zero_width(c: char) -> bool {
 }
 ```
 
-- [ ] **Step 7: 运行测试，确认通过**
+- [x] **Step 7: 运行测试，确认通过**
 
 Run: `cargo test -p term-core`
 Expected: 单元测试（`src/lib.rs`，即 `grid::tests`）12 个、`tests/width.rs` 6 个全部 PASS。
 
-- [ ] **Step 8: 写 CI 工作流**
+- [x] **Step 8: 写 CI 工作流**
 
 `.github/workflows/ci.yml`：
 
@@ -981,19 +981,19 @@ jobs:
 
 版本依据（2026-12-06 核对）：GitHub 托管 runner 已于 2026-09-23 移除 Node 20，JavaScript action 必须声明 `node24`。`actions/checkout@v7`（v7.0.1）与 `Swatinem/rust-cache@v2`（v2.9.3）的 `action.yml` 都是 `using: node24`；`actions/checkout@v4` 仍是 `node20`，不能再用。`EmbarkStudios/cargo-deny-action@v2`（v2.1.5，内含 cargo-deny 0.22.2）是 Docker action，不受 Node 版本影响，它会按仓库里的 `rust-toolchain.toml` 自行安装工具链。CI 不自动触发（推送与 PR 都不跑），需要验证时手动运行：`gh workflow run ci --ref <分支>`；同一分支上新的手动运行会取消旧的。
 
-- [ ] **Step 9: 本地跑完整检查并生成 Cargo.lock**
+- [x] **Step 9: 本地跑完整检查并生成 Cargo.lock**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 Expected: 三条命令都以退出码 0 结束，输出里没有 `warning` 与 `error`；测试全部 PASS（12 + 6）；仓库根目录生成 `Cargo.lock`。
 
-- [ ] **Step 10: 提交**
+- [x] **Step 10: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock rust-toolchain.toml deny.toml .github/workflows/ci.yml crates/term-core
 git commit -m "build: workspace、三平台 CI、依赖检查与 term-core 网格"
 ```
 
-- [ ] **Step 11（人工）: 创建 GitHub 仓库并推送，确认 CI 全绿**
+- [x] **Step 11（人工）: 创建 GitHub 仓库并推送，确认 CI 全绿**
 
 Run（需要你本人的 `gh` 登录；默认私有仓库）：
 
@@ -1040,7 +1040,7 @@ Expected: `ci` 工作流的 `test (macos-15)`、`test (ubuntu-24.04)`、`test (w
   - OSC 52、7577 各自更大的长度上限（现在统一 4096）
   - ESC / CSI 序列内部出现 >= 0x80 的字节时序列直接作废，该字节不再作为文本解码
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/term-core/tests/parser.rs`：
 
@@ -1306,12 +1306,12 @@ fn dcs_and_apc_are_ignored() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p term-core --test parser`
 Expected: 编译失败，``error[E0432]: unresolved import `term_core::parser` ``。
 
-- [ ] **Step 3: 实现解析器**
+- [x] **Step 3: 实现解析器**
 
 `crates/term-core/src/lib.rs`：
 
@@ -1750,12 +1750,12 @@ impl Parser {
 }
 ```
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p term-core --test parser`
 Expected: 21 个测试全部 PASS。
 
-- [ ] **Step 5: clippy 与提交**
+- [x] **Step 5: clippy 与提交**
 
 Run: `cargo fmt --all --check && cargo clippy -p term-core --all-targets -- -D warnings`
 Expected: 退出码 0，输出里没有 `warning` 与 `error`。
@@ -1789,7 +1789,7 @@ git commit -m "feat(term-core): VT 状态机与 UTF-8 增量解码"
   - Kitty 键盘协议、modifyOtherKeys、小键盘应用模式（DECKPAM）、F13 以上
   - 粘贴内容里除结束标记之外的控制字符（ESC、0x03 等）不过滤；过滤策略与 docs/07 的粘贴确认一起定
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/term-core/tests/keys.rs`：
 
@@ -1925,12 +1925,12 @@ fn plain_paste_converts_newlines() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p term-core --test keys`
 Expected: 编译失败，``error[E0432]: unresolved import `term_core::keys` ``。
 
-- [ ] **Step 3: 实现 keys.rs**
+- [x] **Step 3: 实现 keys.rs**
 
 `crates/term-core/src/lib.rs`：
 
@@ -2107,12 +2107,12 @@ pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
 }
 ```
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p term-core --test keys`
 Expected: 10 个测试全部 PASS。
 
-- [ ] **Step 5: clippy 与提交**
+- [x] **Step 5: clippy 与提交**
 
 Run: `cargo fmt --all --check && cargo clippy -p term-core --all-targets -- -D warnings`
 Expected: 退出码 0，输出里没有 `warning` 与 `error`。
@@ -2171,7 +2171,7 @@ git commit -m "feat(term-core): legacy 键盘编码与粘贴编码"
   - ZWJ 序列合并成一格属于 Mode 2027，留到 S4；VS16 加宽、区域指示符配对同样留到 S4（见 Task 1）
   - 夜间 cargo-fuzz（docs/11 第 1 节）；本任务只有一个固定种子的健壮性测试
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/term-core/tests/terminal.rs`：
 
@@ -2764,12 +2764,12 @@ fn random_input_keeps_invariants() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p term-core --test terminal`
 Expected: 编译失败，``error[E0432]: unresolved imports `term_core::MAX_COLS`, `term_core::MAX_ROWS`, `term_core::TermEngine`, `term_core::TermEvent`, `term_core::Terminal` ``。
 
-- [ ] **Step 3: 实现 engine.rs**
+- [x] **Step 3: 实现 engine.rs**
 
 `crates/term-core/src/engine.rs`：
 
@@ -2881,7 +2881,7 @@ pub trait TermEngine: Send {
 }
 ```
 
-- [ ] **Step 4: 实现 screen.rs**
+- [x] **Step 4: 实现 screen.rs**
 
 `crates/term-core/src/screen.rs`：
 
@@ -3383,7 +3383,7 @@ impl Perform for Screen {
 }
 ```
 
-- [ ] **Step 5: 实现 terminal.rs 与 lib.rs**
+- [x] **Step 5: 实现 terminal.rs 与 lib.rs**
 
 `crates/term-core/src/terminal.rs`：
 
@@ -3527,12 +3527,12 @@ pub use grid::{CellWidth, Color};
 pub use terminal::{MAX_COLS, MAX_ROWS, Terminal};
 ```
 
-- [ ] **Step 6: 运行测试，确认通过**
+- [x] **Step 6: 运行测试，确认通过**
 
 Run: `cargo test -p term-core`
 Expected: `tests/terminal.rs` 35 个、`tests/robustness.rs` 1 个，连同之前的单元测试 12 个、`tests/keys.rs` 10 个、`tests/parser.rs` 21 个、`tests/width.rs` 6 个，全部 PASS。
 
-- [ ] **Step 7: clippy 与提交**
+- [x] **Step 7: clippy 与提交**
 
 Run: `cargo fmt --all --check && cargo clippy -p term-core --all-targets -- -D warnings`
 Expected: 退出码 0，输出里没有 `warning` 与 `error`。
@@ -3593,7 +3593,7 @@ git commit -m "feat(term-core): 屏幕语义子集与 TermEngine"
   - Hello 里的 pane 身份（`pane_tag` / `BERTH_PANE_ID`）
   - 通用的信号帧（ADR-0009 列了「信号」，v0 只有 `Kill`）
 
-- [ ] **Step 1: 写 Cargo.toml 与 lib.rs**
+- [x] **Step 1: 写 Cargo.toml 与 lib.rs**
 
 根 `Cargo.toml` 末尾追加：
 
@@ -3630,7 +3630,7 @@ pub mod protocol;
 pub mod spawn;
 ```
 
-- [ ] **Step 2: 写失败的测试**
+- [x] **Step 2: 写失败的测试**
 
 `crates/berth-pty/tests/protocol.rs`：
 
@@ -3981,12 +3981,12 @@ fn windows_command_line_quoting() {
 }
 ```
 
-- [ ] **Step 3: 运行测试，确认失败**
+- [x] **Step 3: 运行测试，确认失败**
 
 Run: `cargo test -p berth-pty`
 Expected: 编译失败，找不到 `cmdline`、`protocol`、`spawn` 模块文件。
 
-- [ ] **Step 4: 实现 protocol.rs**
+- [x] **Step 4: 实现 protocol.rs**
 
 `crates/berth-pty/src/protocol.rs`：
 
@@ -4358,7 +4358,7 @@ pub fn read_frame(r: &mut impl Read) -> Result<Frame, ProtocolError> {
 }
 ```
 
-- [ ] **Step 5: 实现 spawn.rs 与 cmdline.rs**
+- [x] **Step 5: 实现 spawn.rs 与 cmdline.rs**
 
 `crates/berth-pty/src/spawn.rs`：
 
@@ -4577,12 +4577,12 @@ fn quote_arg(arg: &[u16], out: &mut Vec<u16>) {
 }
 ```
 
-- [ ] **Step 6: 运行测试，确认通过**
+- [x] **Step 6: 运行测试，确认通过**
 
 Run: `cargo test -p berth-pty`
 Expected: `protocol.rs` 8 个、`spawn.rs` 7 个测试全部 PASS（Windows 上 `spawn.rs` 为 6 个：`spec_roundtrip_is_lossless_for_non_utf8` 只在 Unix 上编译）。
 
-- [ ] **Step 7: clippy 与提交**
+- [x] **Step 7: clippy 与提交**
 
 Run: `cargo fmt --all --check && cargo clippy -p berth-pty --all-targets -- -D warnings`
 Expected: 无输出差异，无警告。
@@ -4625,7 +4625,7 @@ git commit -m "feat(berth-pty): 持有进程协议 v0、启动规格编码与命
   - 自己调用 `setsid()` 另立会话的进程（守护进程化的服务）不在根进程的会话里，`kill_tree` 找不到——留到 S1：Linux cgroup / `PR_SET_CHILD_SUBREAPER`，macOS 的环境变量标签（`BERTH_PANE_ID`）。`pty_unix.rs` 里有一个标了 `#[ignore]` 的测试记录这个缺口
   - 只支持 Linux 与 macOS：其他 Unix 没有 /proc 时 `kill_tree` 返回错误
 
-- [ ] **Step 1: 加依赖并声明模块**
+- [x] **Step 1: 加依赖并声明模块**
 
 根 `Cargo.toml` 的 `[workspace.dependencies]` 末尾追加：
 
@@ -4667,7 +4667,7 @@ mod unix;
 pub use unix::Pty;
 ```
 
-- [ ] **Step 2: 写失败的测试**
+- [x] **Step 2: 写失败的测试**
 
 `crates/berth-pty/tests/pty_unix.rs`：
 
@@ -4961,12 +4961,12 @@ fn kill_tree_kills_processes_that_called_setsid() {
 }
 ```
 
-- [ ] **Step 3: 运行测试，确认失败**
+- [x] **Step 3: 运行测试，确认失败**
 
 Run: `cargo test -p berth-pty --test pty_unix`
 Expected: 编译失败，找不到 `sys` 与 `unix` 模块文件。
 
-- [ ] **Step 4: 实现 sys.rs 与 unix.rs**
+- [x] **Step 4: 实现 sys.rs 与 unix.rs**
 
 `crates/berth-pty/src/sys.rs`：
 
@@ -5300,17 +5300,17 @@ fn is_zombie(pid: Pid) -> bool {
 }
 ```
 
-- [ ] **Step 5: 运行测试，确认通过（macOS 本机与 Linux CI）**
+- [x] **Step 5: 运行测试，确认通过（macOS 本机与 Linux CI）**
 
 Run: `cargo test -p berth-pty --test pty_unix`
 Expected: `13 passed; 0 failed; 1 ignored`。被忽略的是 `kill_tree_kills_processes_that_called_setsid`（已知缺口，留到 S1；用 `-- --ignored` 单独运行它会失败，这是预期的）。若某个 rustix 函数在 1.1.6 中签名或路径不同，按 docs.rs 调整，不改测试。Linux 上的 /proc 扫描与僵尸进程判断没有在本机运行过，以 CI 的 ubuntu 作业为准；这些测试假设孤儿进程会被 init 回收（GitHub 的 ubuntu-24.04 runner 满足；没有 init 的容器里 `assert_dies` 会超时）。
 
-- [ ] **Step 6: 确认 Windows 仍可编译**
+- [x] **Step 6: 确认 Windows 仍可编译**
 
 Run: `cargo check -p berth-pty --target x86_64-pc-windows-msvc --all-targets`（若本机未安装该 target，跳过此步，以 CI 的 windows 作业为准）
 Expected: 编译通过（`pty` 模块在 Windows 上为空，`sys` 模块与 `pty_unix.rs` 整个文件被 `cfg(unix)` 排除）。
 
-- [ ] **Step 7: clippy 与提交**
+- [x] **Step 7: clippy 与提交**
 
 Run: `cargo fmt --all --check && cargo clippy -p berth-pty --all-targets -- -D warnings`
 Expected: 无输出差异，无警告。
@@ -5359,7 +5359,7 @@ git commit -m "feat(berth-pty): Unix PTY 后端"
   - docs/03 第 5.3 节对 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 标注「Windows 10 22H2 以上可用，待核对」：Microsoft Learn 的 UpdateProcThreadAttribute 页写明 Windows 10 与 Windows Server 2016 起支持，可以去掉「待核对」
   - docs/03 第 5.3 节的关闭流程是「先 `ClosePseudoConsole`，给宽限期，再 `TerminateJobObject`」；本实现在宽限期内发现 Job 已空就提前返回，不再调用 `TerminateJobObject`
 
-- [ ] **Step 1: 加依赖并导出模块**
+- [x] **Step 1: 加依赖并导出模块**
 
 `Cargo.toml` 的 `[workspace.dependencies]` 追加：
 
@@ -5400,7 +5400,7 @@ mod windows;
 pub use windows::{ConptySource, Pty, conpty_source};
 ```
 
-- [ ] **Step 2: 写失败的测试**
+- [x] **Step 2: 写失败的测试**
 
 `winspawn.rs` 的测试在三个平台上都运行（路径与 `PATH` 分隔符按宿主平台的规则，测试用临时目录里的真实文件）。`pty_windows.rs` 只在 Windows 上编译。
 
@@ -5735,12 +5735,12 @@ fn kill_tree_returns_early_once_tree_is_gone() {
 }
 ```
 
-- [ ] **Step 3: 运行测试，确认失败**
+- [x] **Step 3: 运行测试，确认失败**
 
 Run: `cargo test -p berth-pty --test winspawn`
 Expected: 编译失败，``error[E0583]: file not found for module `winspawn` ``（指向 `crates/berth-pty/src/pty/mod.rs`）。
 
-- [ ] **Step 4: 实现 winspawn.rs**
+- [x] **Step 4: 实现 winspawn.rs**
 
 `crates/berth-pty/src/pty/winspawn.rs`：
 
@@ -5886,12 +5886,12 @@ pub fn resolve_program(
 }
 ```
 
-- [ ] **Step 5: 运行测试，确认通过（本机）**
+- [x] **Step 5: 运行测试，确认通过（本机）**
 
 Run: `cargo test -p berth-pty --test winspawn`
 Expected: 9 个测试全部 PASS（macOS 本机；Linux 与 Windows 上以 CI 为准）。
 
-- [ ] **Step 6: 实现 windows.rs**
+- [x] **Step 6: 实现 windows.rs**
 
 `crates/berth-pty/src/pty/windows.rs`：
 
@@ -6416,7 +6416,7 @@ fn spawn_attached(
 }
 ```
 
-- [ ] **Step 7: 在本机对 Windows 目标做类型检查与 clippy**
+- [x] **Step 7: 在本机对 Windows 目标做类型检查与 clippy**
 
 `cargo check` 与 `cargo clippy` 不需要 Windows 链接器，只需要该目标的标准库。
 
@@ -6430,7 +6430,7 @@ cargo clippy -p berth-pty --target x86_64-pc-windows-msvc --all-targets -- -D wa
 
 Expected: 两条 cargo 命令都通过，无警告（本计划的代码已用 rustc 1.100.0、windows-sys 0.61.2 这样检查过）。若本机无法安装该 target，跳过此步，以 CI 的 windows 作业为准。这一步只证明类型与签名正确，不证明运行时行为。
 
-- [ ] **Step 8: 写随包 ConPTY 下载脚本**
+- [x] **Step 8: 写随包 ConPTY 下载脚本**
 
 脚本固定 NuGet 包 `Microsoft.Windows.Console.ConPTY` 的版本与 SHA-256（2026-12-06 从 nuget.org 的 v2、v3 两个地址下载同一版本，哈希一致），哈希不符就报错退出，不解包。包内 `conpty.dll` 在 `runtimes/win-<arch>/native/`，`OpenConsole.exe` 在 `build/native/runtimes/<arch>/`；`conpty.dll` 同时导出 `CreatePseudoConsole` / `ResizePseudoConsole` / `ClosePseudoConsole` 三个名字（已核对导出表）。包的许可证是 MIT。
 
@@ -6477,7 +6477,7 @@ $Dest
 
 未在 Windows 上运行过（本机没有 PowerShell），以 CI 的 `Fetch bundled ConPTY` 步骤为准。
 
-- [ ] **Step 9: CI 在 Windows 上先下载 ConPTY**
+- [x] **Step 9: CI 在 Windows 上先下载 ConPTY**
 
 `.github/workflows/ci.yml` 的 `test` 作业，在 Clippy 步骤之前插入（放在工具链与缓存步骤之后）：
 
@@ -6492,12 +6492,12 @@ $Dest
 
 `windows-2025` runner 是 x64，测试是 debug 构建，所以 `BERTH_CONPTY_DIR` 生效，后续步骤里的测试走随包 ConPTY。
 
-- [ ] **Step 10: 本机完整检查**
+- [x] **Step 10: 本机完整检查**
 
 Run: `cargo fmt --all --check && cargo clippy -p berth-pty --all-targets -- -D warnings && cargo test -p berth-pty`
 Expected: 格式检查通过，无 clippy 警告；测试全部 PASS，其中 `winspawn.rs` 9 个；`pty_windows.rs` 在非 Windows 平台上整个文件被 `cfg(windows)` 排除（显示 0 个测试）。
 
-- [ ] **Step 11: 提交**
+- [x] **Step 11: 提交**
 
 Step 1 加了新依赖，`Cargo.lock` 会变化（多出 `windows-sys` 及其依赖）。CI 用 `--locked`，所以更新后的 `Cargo.lock` 必须在这次提交里一起推送，否则 CI 会在解析依赖时失败，看不到真正的测试结果。
 
@@ -6506,7 +6506,7 @@ git add Cargo.toml Cargo.lock crates/berth-pty scripts/fetch-conpty.ps1 .github/
 git commit -m "feat(berth-pty): Windows ConPTY 后端与随包 ConPTY"
 ```
 
-- [ ] **Step 12: 推送，确认 Windows CI 通过**
+- [x] **Step 12: 推送，确认 Windows CI 通过**
 
 推送分支，查看 PR 的 `test (windows-2025)` 作业。
 
@@ -6635,7 +6635,7 @@ Expected（未在 Windows 上运行，以 CI 为准）:
   - `spawn_holder` 等待状态行没有超时
   - Windows 上的 `spawn_holder`、`holder.rs`、`socket.rs` 以及本 Task 的测试只在 `x86_64-pc-windows-msvc` 上做了类型检查，**未在 Windows 上运行**
 
-- [ ] **Step 1: 加依赖、声明模块**
+- [x] **Step 1: 加依赖、声明模块**
 
 根 `Cargo.toml` 的 `[workspace.dependencies]` 末尾追加：
 
@@ -6671,7 +6671,7 @@ pub mod spawn;
 mod sys;
 ```
 
-- [ ] **Step 2: 写失败的测试**
+- [x] **Step 2: 写失败的测试**
 
 `survival.rs` 里的每个测试用 `TestHolder` 启动持有进程：它在测试结束（包括断言失败）时强杀持有进程并删掉套接字文件；套接字 id 由进程号和序号组成，互不重复。标记用算出来的 6 位数（例如 `echo $((123456+111111))` → `234567`），不会出现在命令的回显或 shell 的启动横幅里。
 
@@ -7761,12 +7761,12 @@ mod unix {
 }
 ```
 
-- [ ] **Step 3: 运行测试，确认失败**
+- [x] **Step 3: 运行测试，确认失败**
 
 Run: `cargo test -p berth-pty --test survival --test socket`
 Expected: 编译失败，找不到 `client`、`holder`、`socket` 模块文件。
 
-- [ ] **Step 4: 实现 socket.rs**
+- [x] **Step 4: 实现 socket.rs**
 
 `crates/berth-pty/src/socket.rs`：
 
@@ -7900,7 +7900,7 @@ fn check_path_len(path: &str) -> io::Result<()> {
 }
 ```
 
-- [ ] **Step 5: 实现 holder.rs**
+- [x] **Step 5: 实现 holder.rs**
 
 `crates/berth-pty/src/holder.rs`：
 
@@ -8686,7 +8686,7 @@ fn send_until_done(shared: &Shared, conn: &Conn) {
 }
 ```
 
-- [ ] **Step 6: 实现 client.rs**
+- [x] **Step 6: 实现 client.rs**
 
 Windows 的 `spawn_detached` 未在 Windows 上运行过，只做了类型检查。
 
@@ -9025,7 +9025,7 @@ fn spawn_detached(exe: &Path, socket: &str, options: &HolderOptions) -> io::Resu
 }
 ```
 
-- [ ] **Step 7: 实现 main.rs**
+- [x] **Step 7: 实现 main.rs**
 
 `crates/berth-pty/src/main.rs`：
 
@@ -9080,19 +9080,19 @@ fn main() -> ExitCode {
 }
 ```
 
-- [ ] **Step 8: 运行测试，确认通过（本机与三平台 CI）**
+- [x] **Step 8: 运行测试，确认通过（本机与三平台 CI）**
 
 Run: `cargo test -p berth-pty`
 Expected: 本机（macOS）全部 PASS：`survival.rs` 23 个、`socket.rs` 7 个，加上之前的 `protocol.rs` 8 个、`spawn.rs` 7 个、`pty_unix.rs` 13 个（另有 1 个 ignored）。运行结束后 `default_dir()` 下没有残留的 `t<进程号>-*.sock`，也没有残留的 `berth-pty` 进程。Windows 上 `survival.rs` 为 16 个、`socket.rs` 为 2 个（其余测试只在 Unix 上编译）。
 
 推送后看三平台 CI。Windows 的测试没有在本机运行过：若 Windows 上同一个 Named Pipe 连接的并发读写被串行化、导致存活测试挂起（读帧线程阻塞在读，发送线程的写被卡住），把协议改为每个客户端两条连接（输入一条、输出一条，用 Hello 之后的一个新帧类型给出连接 ID 来配对），并在 spike-report 中记录；`SpawnedHolder::job_breakaway` 在 CI 上的取值也记入 spike-report。
 
-- [ ] **Step 9: 确认 Windows 可以编译（本机没有 Windows 时）**
+- [x] **Step 9: 确认 Windows 可以编译（本机没有 Windows 时）**
 
 Run: `cargo check -p berth-pty --target x86_64-pc-windows-msvc --all-targets`（若本机未安装该 target，跳过此步，以 CI 的 windows 作业为准）
 Expected: 编译通过。这只是类型检查，不代表 Windows 上的行为已经验证。
 
-- [ ] **Step 10: clippy 与提交**
+- [x] **Step 10: clippy 与提交**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings`
 Expected: 无输出差异，无警告。
@@ -9124,7 +9124,7 @@ git commit -m "feat(berth-pty): 持有进程主循环、客户端与存活测试
   - 可执行文件 `berth-rec record --app NAME [--app-version V] [--out FILE] -- CMD...`（仅 Unix）：stdin 必须是终端（否则不建文件、不起子进程，退出码 1）；子进程正常结束时退出码与子进程相同；收到 SIGINT / SIGTERM / SIGHUP 时恢复终端、结束子进程组、以 128 + 信号编号退出，录制文件完整到收到信号的那一刻；参数错误退出码 2
   - 可执行文件 `berth-rec scan FILE`（全平台）：第 1 行是 JSON 头；之后每条发现一行 `t_ms<TAB>kind<TAB>payload`，kind 为 `osc-<code>` / `dec-2026` / `query-<名称>` / `reply-<名称>` / `osc-overlong`；最后固定 8 行 `summary<TAB><名称><TAB>queries=N<TAB>replies=M`，名称依次为 `osc-7501`、`da1`、`da2`、`xtversion`、`decrqm`、`kitty-keyboard`、`osc-color`、`dsr`。文件损坏或版本不认识时只向 stderr 报错，退出码 1
 
-- [ ] **Step 1: 建 crate，加入 workspace**
+- [x] **Step 1: 建 crate，加入 workspace**
 
 根 `Cargo.toml` 的 `members` 改为：
 
@@ -9157,7 +9157,7 @@ serde_json = { workspace = true }
 workspace = true
 ```
 
-- [ ] **Step 2: 写失败的测试（格式与扫描）**
+- [x] **Step 2: 写失败的测试（格式与扫描）**
 
 `tools/berth-rec/tests/rec.rs`：
 
@@ -9561,12 +9561,12 @@ fn finding_display_is_one_tab_separated_line() {
 }
 ```
 
-- [ ] **Step 3: 运行测试，确认失败**
+- [x] **Step 3: 运行测试，确认失败**
 
 Run: `cargo test -p berth-rec`
 Expected: 编译失败：``unresolved import `berth_rec` ``（`src/lib.rs` 还不存在）。
 
-- [ ] **Step 4: 实现 lib.rs**
+- [x] **Step 4: 实现 lib.rs**
 
 扫描器是一台按字节推进的小状态机，输出、输入两个方向各一台，所以序列可以跨记录；它只认本工具关心的序列，不引入任何第三方 VT 解析库。规则：ESC 在任何状态下都开始新序列（OSC / DCS 正文里紧跟 `\` 的 ESC 是终结符 ST）；CAN、SUB 中止当前序列；OSC 正文超过 4096 字节仍未结束时报告一条 `osc-overlong` 并回到初始状态。
 
@@ -10058,12 +10058,12 @@ pub fn scan(records: &[Record]) -> Vec<Finding> {
 }
 ```
 
-- [ ] **Step 5: 运行测试，确认通过**
+- [x] **Step 5: 运行测试，确认通过**
 
 Run: `cargo test -p berth-rec`
 Expected: `tests/rec.rs` 的 15 个测试全部 PASS。
 
-- [ ] **Step 6: 写失败的测试（可执行文件）**
+- [x] **Step 6: 写失败的测试（可执行文件）**
 
 补上录制器（仅 Unix）的依赖。
 
@@ -10340,12 +10340,12 @@ if [ "$(state)" = "$before" ]; then echo "tty=restored rc=$rc"; else echo "tty=C
 }
 ```
 
-- [ ] **Step 7: 运行测试，确认失败**
+- [x] **Step 7: 运行测试，确认失败**
 
 Run: `cargo test -p berth-rec --test cli`
 Expected: 编译失败：``environment variable `CARGO_BIN_EXE_berth-rec` not defined at compile time``（还没有可执行文件目标）。
 
-- [ ] **Step 8: 实现 main.rs**
+- [x] **Step 8: 实现 main.rs**
 
 要点：
 
@@ -10689,12 +10689,12 @@ mod unix {
 }
 ```
 
-- [ ] **Step 9: 运行测试，确认通过**
+- [x] **Step 9: 运行测试，确认通过**
 
 Run: `cargo test -p berth-rec`
 Expected: `tests/cli.rs` 的 8 个测试与 `tests/rec.rs` 的 15 个测试全部 PASS（Windows 上 `tests/cli.rs` 只有 2 个 scan 用例）。
 
-- [ ] **Step 10: 本机冒烟（人工，macOS）**
+- [x] **Step 10: 本机冒烟（人工，macOS）**
 
 Run:
 
@@ -10732,7 +10732,7 @@ cargo run -q -p berth-rec -- record --app smoke --out /tmp/smoke2.berthrec.local
 
 Expected: 第一个窗口输出 `berth-rec: saved /tmp/smoke2.berthrec.local` 并回到原来的 shell，输入可回显，`echo $?` 为 143；`cargo run -q -p berth-rec -- scan /tmp/smoke2.berthrec.local` 打印 JSON 头与 8 行 summary，退出码 0。
 
-- [ ] **Step 11: fmt、clippy、全量测试与提交**
+- [x] **Step 11: fmt、clippy、全量测试与提交**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 Expected: 无格式差异，无警告，全部 PASS（其中 berth-rec 为 `tests/cli.rs` 8 个、`tests/rec.rs` 15 个）。
@@ -10756,14 +10756,14 @@ git commit -m "feat(berth-rec): .berthrec 录制器与 agent 信号扫描"
 
 **为什么要在两种外层终端下录**：`berth-rec` 把 agent 发出的终端查询（OSC 7501 探测、DA1、XTVERSION、DECRQM、Kitty 键盘查询、颜色查询）原样交给外层终端，外层终端的应答和 `TERM_PROGRAM` 一类的环境变量可能改变 agent 之后发什么。只在一种终端下录，得到的是「agent 在那种终端里的行为」，不是 agent 的行为。
 
-- [ ] **Step 1: 准备两种外层终端**
+- [x] **Step 1: 准备两种外层终端**
 
 - 终端 A：支持 OSC 7501 / 7577 的终端（例如 Rex）。
 - 终端 B：不支持它们的终端（例如 macOS 自带的 Terminal.app）。
 
 下面每个录制步骤都在 A、B 里各做一遍，输出文件名带上终端名（`--out`）。`berth-rec` 会把 `TERM`、`TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`COLORTERM` 记进录制头。
 
-- [ ] **Step 2: 录制 Claude Code 会话**
+- [x] **Step 2: 录制 Claude Code 会话**
 
 在一个测试仓库里运行（终端 A 里；终端 B 里把文件名中的 `rex` 换成 `terminalapp`）：
 
@@ -10776,7 +10776,7 @@ berth-rec record --app claude-code --app-version "$(claude --version)" \
 
 录制中途即使关掉终端窗口，或者 `berth-rec` 被信号结束，已经录到的部分也会留在文件里，终端也会恢复原状。
 
-- [ ] **Step 3: 录制 Codex 会话**
+- [x] **Step 3: 录制 Codex 会话**
 
 ```bash
 berth-rec record --app codex --app-version "$(codex --version)" \
@@ -10785,7 +10785,7 @@ berth-rec record --app codex --app-version "$(codex --version)" \
 
 覆盖与 Step 2 相同的场景，同样在两种终端里各录一遍。
 
-- [ ] **Step 4: 扫描并对比**
+- [x] **Step 4: 扫描并对比**
 
 ```bash
 for f in claude-code-rex claude-code-terminalapp codex-rex codex-terminalapp; do
@@ -10797,11 +10797,11 @@ diff /tmp/codex-rex-scan.txt /tmp/codex-terminalapp-scan.txt | head -50
 
 Expected: 四份清单。每份先是录制头（含外层终端的 `TERM_PROGRAM` 等），然后每行一条 `t_ms<TAB>kind<TAB>payload`：`osc-7501` / `osc-9` / `osc-777` / `osc-99` / `osc-133` / `osc-0` / `osc-2`、`dec-2026`、`query-*`（agent 发出的终端查询）、`reply-*`（外层终端的应答），最后是 8 行 `summary`（每类查询发了几次、收到几次应答）。两种终端之间的差异（例如只在终端 A 下才发 OSC 7501）就是「取决于外层终端」的行为，逐条记下来。
 
-- [ ] **Step 5: 核对 hook 能力**
+- [x] **Step 5: 核对 hook 能力**
 
 对 Claude Code 与 Codex，分别查阅当前版本的官方文档，并在测试仓库里用一个最小 hook 脚本（例如把 stdin 追加写到 `/tmp/hook-<事件>.log`）实测，回答 docs/15 第 2 节第 3–4 条的问题：回合开始 / 结束的事件名与是否同步阻塞；权限、计划、提问类 hook 能否返回决定；能否拿到 session id；hook 能否通过启动参数（如 `--settings`）注入而不改用户配置；原生 resume 命令。
 
-- [ ] **Step 6: 填写矩阵并提交**
+- [x] **Step 6: 填写矩阵并提交**
 
 把结论填进 `docs/15-agent-signals.md` 第 3 节的表格（每格写「是 / 否 / 部分」加一句依据，例如「是：`UserPromptSubmit`，同步，实测阻塞」；与外层终端有关的结论注明「仅在支持 7501 的终端下」），并写出每个 agent 的「状态来源 / 回合边界 / Feed / 恢复」结论。在矩阵下方加一小节，列出每个 agent 启动时发出的终端查询（Berth 自己的终端将来要应答它们）。
 
@@ -10822,7 +10822,7 @@ git commit -m "docs: 填写 agent 信号矩阵（P0a 信号调研）"
 
 背景：2026-12-06 核对到 nsh 仓库根 `Cargo.toml` 的 workspace 元数据写明 `license = "Apache-2.0"`，根目录有 `LICENSE-APACHE`；GitHub 的许可证字段显示 NOASSERTION，很可能只是因为该文件在标准文本之前多了一段版权声明，自动识别不出来。所以这项任务不再是「向上游询问并等待答复」，而是在固定 rev 时复核一次。
 
-- [ ] **Step 1: 在固定 nsh rev 的当天复核**
+- [x] **Step 1: 在固定 nsh rev 的当天复核**
 
 Run（把 `<rev>` 换成计划 2 固定的提交）：
 
@@ -10833,7 +10833,7 @@ gh api "repos/longbridge/nsh/contents?ref=<rev>" --jq '.[].name' | grep -i -E 'l
 
 Expected: `license = "Apache-2.0"`；存在 `LICENSE-APACHE`。若出现 `NOTICE` 文件，vendor 时必须一并保留。
 
-- [ ] **Step 2: vendor 时逐 crate 复核**
+- [x] **Step 2: vendor 时逐 crate 复核**
 
 计划 2 把 nsh vendor 进仓库后，Run：
 
@@ -10843,7 +10843,7 @@ grep -rn --include=Cargo.toml -E '^license' vendor/nsh | grep -v -E 'Apache-2\.0
 
 Expected: 无输出（所有 crate 要么继承 workspace 的 `Apache-2.0`，要么自己写明 `Apache-2.0`）。有输出时逐条记录到 `docs/13-risks.md` Q6，并在该 crate 进入产品依赖图之前由你决定是否可用。
 
-- [ ] **Step 3（可选）: 请上游让许可证可被自动识别**
+- [x] **Step 3（可选）: 请上游让许可证可被自动识别**
 
 不阻塞任何里程碑。若要提，参考命令（会以你的账号公开发帖，执行前请确认内容）：
 

@@ -60,7 +60,7 @@ S1b 共 4 个计划：**1 屏幕推送（本计划）** → 2 `berth-ui-model` �
 - Produces（`term_proto::frame::FrameKind`）：新增 `PaneActivity = 25`（数据流类）；`ScreenDelta = 6`、`ScreenSnapshot = 7`、`Subscribe = 16` 已有，改为真正解码
 - Produces（`term_proto::frame_msg::Frame`）：新增变体 `ScreenSnapshot(ScreenSnapshot)`、`ScreenDelta(ScreenDelta)`、`Subscribe(Subscribe)`、`PaneActivity(PaneActivity)`
 
-- [ ] **Step 1: 写失败的测试**：在 `samples::after_v1()` 里加样本 `"ScreenSnapshot"`（一行含一个 Narrow run 与一个带 `clusters` 的 run、内联样式 fg = indexed 1、光标可见）、`"ScreenDelta"`（一个 `RowsOp` + 一个 `ScreenCursor`）、`"Subscribe"`、`"Subscribe.unsubscribe"`、`"PaneActivity"`、`"PaneInput.Paste"`，并在 `variant()` 里登记新变体；`tests/msg.rs` 追加：
+- [x] **Step 1: 写失败的测试**：在 `samples::after_v1()` 里加样本 `"ScreenSnapshot"`（一行含一个 Narrow run 与一个带 `clusters` 的 run、内联样式 fg = indexed 1、光标可见）、`"ScreenDelta"`（一个 `RowsOp` + 一个 `ScreenCursor`）、`"Subscribe"`、`"Subscribe.unsubscribe"`、`"PaneActivity"`、`"PaneInput.Paste"`，并在 `variant()` 里登记新变体；`tests/msg.rs` 追加：
 
 ```rust
 #[test]
@@ -79,19 +79,19 @@ fn old_pane_state_decodes_with_zero_out_seq() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-proto`
 Expected: 编译失败（类型与变体不存在）。
 
-- [ ] **Step 3: 实现**消息、帧种类与 `Frame` 编解码。
+- [x] **Step 3: 实现**消息、帧种类与 `Frame` 编解码。
 
-- [ ] **Step 4: 更新 schema 基线并运行**
+- [x] **Step 4: 更新 schema 基线并运行**
 
 Run: `BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto && cargo test -p term-proto`
 Expected: 第一遍更新 `baseline.txt`（只有新增行）；第二遍全部通过，黄金字节测试不变。`git diff crates/term-proto/schema/baseline.txt` 只有 `+` 行。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-proto
@@ -119,7 +119,7 @@ git commit -m "feat(proto): 屏幕快照与增量、订阅、PaneActivity、粘�
   - `pub enum FlushAt { Now, At(Instant) }`；`pub fn flush_at(now: Instant, last_flush: Option<Instant>, sync_since: Option<Instant>) -> FlushAt`：同步输出中且未满 `SYNC_TIMEOUT` → `At(sync_since + SYNC_TIMEOUT)`；否则距上次发送不足 `FRAME_INTERVAL` → `At(last + FRAME_INTERVAL)`；否则 `Now`。
   - `pub enum SendPolicy { Delta, Lag, Recover }`；`pub fn send_policy(capacity: usize, max: usize, lagging: bool) -> SendPolicy`：落后中且 `capacity >= max / 2` → `Recover`（发快照并清落后）；落后中否则 `Lag`；不落后且 `capacity > max / 4` → `Delta`；否则 `Lag`（进入落后）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/term-core/tests/modes.rs` 追加：
 
@@ -213,19 +213,19 @@ fn send_policy_reserves_a_quarter_and_recovers_at_half() {
 
 （`encode(bytes, y)` 与 `rows_of(&ScreenDelta) -> Vec<RowPatch>` 是测试模块里的小帮手。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test modes && cargo test -p berthd --lib screen`
 Expected: 编译失败（字段与模块不存在）。
 
-- [ ] **Step 3: 实现** term-core 的模式与 `berthd::screen`。`Subscription` 记上次发出的每一行（`Vec<RowPatch>`，按行比较 `RowPatch` 的相等性即可）、上次的光标与尺寸。
+- [x] **Step 3: 实现** term-core 的模式与 `berthd::screen`。`Subscription` 记上次发出的每一行（`Vec<RowPatch>`，按行比较 `RowPatch` 的相等性即可）、上次的光标与尺寸。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core && cargo test -p berthd --lib`
 Expected: 全部通过（term-core 的 attach 测试不变）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-core crates/berthd
@@ -257,7 +257,7 @@ git commit -m "feat(berthd): 屏幕行编码、按订阅比较、节流与背压
   - `Hello` 回的 `Snapshot` 与补丁里的 `PaneState.out_seq` 取自 `PaneRt.out_seq`（补丁里的值可能落后，客户端取最大值；Ruling 记入）。
   - `PaneInput::Paste(t)` → `term.encode_paste(&t)` 写入 pane。
 
-- [ ] **Step 1: 写失败的测试**（`crates/berthd/tests/screen.rs`；帮手 `row_text(&RowPatch, cols) -> String` 按 run 的 x 与 clusters 拼回一行文本；`next_matching(&mut Client, pred)` 循环 `next_screen` 直到满足，10 秒超时）：
+- [x] **Step 1: 写失败的测试**（`crates/berthd/tests/screen.rs`；帮手 `row_text(&RowPatch, cols) -> String` 按 run 的 x 与 clusters 拼回一行文本；`next_matching(&mut Client, pred)` 循环 `next_screen` 直到满足，10 秒超时）：
 
 ```rust
 #[test]
@@ -315,19 +315,19 @@ fn paste_is_bracketed_when_the_mode_is_on() {
 
 （测试体按注释写；断言用上面 `next_matching` 与 `row_text`。Windows 上 pane 脚本用 `cmd /v:on` 与 `ping -n` 等待，参照 `tests/attach.rs`。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --test screen`
 Expected: 编译失败（`subscribe`、`next_screen`、`ScreenFrame` 不存在）。
 
-- [ ] **Step 3: 实现** daemon 接线与客户端 API。
+- [x] **Step 3: 实现** daemon 接线与客户端 API。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd && cargo test -p berth-cli`
 Expected: 全部通过（S1 的 attach / cli 测试不受影响）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -341,14 +341,14 @@ git commit -m "feat(berthd): 屏幕订阅、节流推送、PaneActivity、粘贴
 **Files:**
 - Modify: `docs/08-protocol-transport.md` 第 3.4 节（标注 S1b 实现的子集：`Rows`、`Cursor`；内联 `ScreenStyle` 的约定；`seq` 不回退与客户端接受规则；`PaneActivity` 与 `out_seq`；`Subscribe.unsubscribe`；`Paste`）
 
-- [ ] **Step 1: 更新 docs/08**（只增补说明，不改原设计）。
+- [x] **Step 1: 更新 docs/08**（只增补说明，不改原设计）。
 
-- [ ] **Step 2: 本地全量检查**
+- [x] **Step 2: 本地全量检查**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --exclude berth-cli --all-targets --target x86_64-pc-windows-msvc -- -D warnings && cargo test --workspace`
 Expected: 全部通过，无警告。
 
-- [ ] **Step 3: 提交、推送、跑 CI**
+- [x] **Step 3: 提交、推送、跑 CI**
 
 ```bash
 git add docs/08-protocol-transport.md

@@ -40,27 +40,27 @@
 
 - `fetch.sh <目录>`：下载 `EastAsianWidth.txt`、`extracted/DerivedGeneralCategory.txt`、`emoji/emoji-data.txt`、`emoji/emoji-variation-sequences.txt`、`auxiliary/GraphemeBreakProperty.txt`、`DerivedCoreProperties.txt`、`auxiliary/GraphemeBreakTest.txt`，逐个核对 SHA-256；任何一个不对就非零退出并删掉那个文件。已经在且校验和对的不重下。
 - 生成器输出的表（都是有序、不相交、已合并的 `(起, 止)` 区间）：`WIDE`、`ZERO_WIDTH`、字素断点属性（`Prepend` / `Control` / `Extend` / `SpacingMark` / `L` / `V` / `T` / `LV` / `LVT` / `RegionalIndicator` / `ZWJ`，一张带属性的表）、`EXTENDED_PICTOGRAPHIC`、`INCB_CONSONANT` / `INCB_LINKER` / `INCB_EXTEND`、`EMOJI_VS_BASE`（能接 VS15 / VS16 的基字符）。文件头写明版本与「不要手改」。
-- [ ] 测试（生成器自己的：解析一段内嵌的样例、合并相邻区间、优先级）；实现；跑 `fetch.sh` 与生成；`--check` 通过；手改一处表确认 `--check` 失败。
-- [ ] ADR-0017：锁定的版本、文件清单、默认 wcwidth / 2027 才按簇的理由、换版本的步骤。
-- [ ] 提交 `feat(tools): gen-unicode 与锁定版本的 Unicode 表`。
+- [x] 测试（生成器自己的：解析一段内嵌的样例、合并相邻区间、优先级）；实现；跑 `fetch.sh` 与生成；`--check` 通过；手改一处表确认 `--check` 失败。
+- [x] ADR-0017：锁定的版本、文件清单、默认 wcwidth / 2027 才按簇的理由、换版本的步骤。
+- [x] 提交 `feat(tools): gen-unicode 与锁定版本的 Unicode 表`。
 
 ### Task 2: 宽度改用生成的表
 
 **Files:** Create `crates/term-core/src/unicode/width.rs`；Modify `crates/term-core/src/width.rs`（改成转出，保留 `is_wide` / `is_zero_width` 的签名——`berth-render`、`berth-app` 在用）、`lib.rs`；Test `crates/term-core/tests/width.rs`。
 
 - `char_width(c) -> u8`（0 / 1 / 2）；小于 0x300 的直接答 1（C0 / C1 不经过这里）；其余二分查表，零宽先于宽。
-- [ ] 测试（先写）：逐类抽查（CJK、全角、谚文音节与字母、emoji 的 BMP 与增补平面、组合符号、变体选择符、ZWJ、软连字符、模糊宽度的几个、未分配的 CJK 扩展区）；与旧的手写表逐码点比一遍（0–0x10FFFF），把不同的区间打印出来，逐类写进台账并在测试里固定成「已知的差别」。
-- [ ] 实现；语料回放与对照：新出现的差异下结论（多半是 alacritty 的 unicode-width 版本不同）；量吞吐并记录。
-- [ ] 提交 `feat(term-core): 宽度表由 UCD 生成`。
+- [x] 测试（先写）：逐类抽查（CJK、全角、谚文音节与字母、emoji 的 BMP 与增补平面、组合符号、变体选择符、ZWJ、软连字符、模糊宽度的几个、未分配的 CJK 扩展区）；与旧的手写表逐码点比一遍（0–0x10FFFF），把不同的区间打印出来，逐类写进台账并在测试里固定成「已知的差别」。
+- [x] 实现；语料回放与对照：新出现的差异下结论（多半是 alacritty 的 unicode-width 版本不同）；量吞吐并记录。
+- [x] 提交 `feat(term-core): 宽度表由 UCD 生成`。
 
 ### Task 3: 字素断点状态机
 
 **Files:** Create `crates/term-core/src/unicode/grapheme.rs`、`crates/term-core/tests/data/GraphemeBreakTest.txt`（测试数据，文件头保留 Unicode 的版权声明）；Test `crates/term-core/tests/grapheme.rs`。
 
 - `GraphemeState`（`Copy`，几个字节）与 `fn step(state, c) -> (断不断, 新状态)`：规则 GB3–GB13、GB9c、GB11、GB999。状态里要有：上一个码点的属性、区域指示符的奇偶、GB11 的「Extended_Pictographic Extend* ZWJ」进度、GB9c 的「辅音 … Linker」进度。
-- [ ] 测试（先写）：GraphemeBreakTest 的每一行（÷ 断、× 不断）；另加手写的终端常见情形（家庭 emoji、旗帜、肤色、键帽 `1️⃣`、泰文与天城文、谚文 L+V+T）。
-- [ ] 实现。
-- [ ] 提交 `feat(term-core): 字素簇断点（UAX #29）`。
+- [x] 测试（先写）：GraphemeBreakTest 的每一行（÷ 断、× 不断）；另加手写的终端常见情形（家庭 emoji、旗帜、肤色、键帽 `1️⃣`、泰文与天城文、谚文 L+V+T）。
+- [x] 实现。
+- [x] 提交 `feat(term-core): 字素簇断点（UAX #29）`。
 
 ### Task 4: 模式 2027
 
@@ -70,14 +70,14 @@
 - 写字路径：2027 开着时，`write_char` 先问断点状态机。不断：并进上一格（上一格的位置记在簇状态里，不靠「光标前一格」猜——宽字符与待换行时光标前一格不是它）；VS16 / VS15 / 区域指示符成对时按 Global Constraints 改宽度。断：按簇的第一个码点的宽度走原来的路径，并开始新的簇状态。
 - 簇状态作废的地方集中成一个函数，在 `execute`、`csi_dispatch`、`esc_dispatch`、`osc_dispatch`、`dcs_dispatch`、resize、屏切换的入口各调一次（不是散在每个操作里）。
 - attach：`attach_sequence` 在 2027 开着时回放 `CSI ? 2027 h`，`detach_sequence` 关掉；外层终端不认时宽度可能对不上——写进 `berth attach` 的已知限制。
-- [ ] 测试（先写）：2027 开 / 关时同一串字节的网格对照表（家庭 emoji 一格宽 2、旗帜、`☀` + VS16 由 1 变 2、`☀️` 在最后一列时折行、带 VS15 的 emoji 变 1、组合符号、谚文字母、落单的 ZWJ、簇中间插了一个 CUF）；宽度不变量的性质测试（固定种子的随机码点序列 × 几种屏幕尺寸，含 1 列与 2 列）；DECRQM / 保存恢复 / 复位。
-- [ ] 实现；模糊测试 2 分钟；esctest 棘轮；语料加一段 `raw/12-graphemes`（合成内容）并重录、对照。
-- [ ] 提交 `feat(term-core): 模式 2027（按字素簇算宽度）`。
+- [x] 测试（先写）：2027 开 / 关时同一串字节的网格对照表（家庭 emoji 一格宽 2、旗帜、`☀` + VS16 由 1 变 2、`☀️` 在最后一列时折行、带 VS15 的 emoji 变 1、组合符号、谚文字母、落单的 ZWJ、簇中间插了一个 CUF）；宽度不变量的性质测试（固定种子的随机码点序列 × 几种屏幕尺寸，含 1 列与 2 列）；DECRQM / 保存恢复 / 复位。
+- [x] 实现；模糊测试 2 分钟；esctest 棘轮；语料加一段 `raw/12-graphemes`（合成内容）并重录、对照。
+- [x] 提交 `feat(term-core): 模式 2027（按字素簇算宽度）`。
 
 ### Task 5: S4a 收尾
 
-- [ ] 两个模糊目标各 10 分钟；fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、`berth-app --smoke`（本机锁屏时以 CI 为准）。
-- [ ] 文档：docs/01 第 6 节标出落地的做法与已知缺口（渲染不塑形、模糊宽度没有设置项）；docs/11 的测试分层补上 gen-unicode 的复现检查与 GraphemeBreakTest；`tools/esctest/README.md` 的数字。
-- [ ] S4a 验收报告（`docs/spike-report.md` 加一节「S4a 结项」）：规格 §7 的每一条自动化要求各自的结果；esctest2 的通过率与没过的类别、原因、各有多少个（规格要求 ≥ 80%，按现在的范围到不了：要补左右边距与矩形操作，这一条由负责人决定补还是带着缺口往下走）；键盘在三个平台实际报得出什么；渲染的已知缺口；手动验收清单的编号。
-- [ ] 验收清单加：`printf '\e[?2027h👨‍👩‍👧 🇨🇳 ☀️ é\n'` 各占的格数与光标位置（开与不开 2027 各看一次）。
-- [ ] 提交 `docs: S4a 计划 5 收尾与 S4a 结项报告`，推送，CI 三平台 + conformance（含 gen-unicode 的复现检查）。
+- [x] 两个模糊目标各 10 分钟；fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、`berth-app --smoke`（本机锁屏时以 CI 为准）。
+- [x] 文档：docs/01 第 6 节标出落地的做法与已知缺口（渲染不塑形、模糊宽度没有设置项）；docs/11 的测试分层补上 gen-unicode 的复现检查与 GraphemeBreakTest；`tools/esctest/README.md` 的数字。
+- [x] S4a 验收报告（`docs/spike-report.md` 加一节「S4a 结项」）：规格 §7 的每一条自动化要求各自的结果；esctest2 的通过率与没过的类别、原因、各有多少个（规格要求 ≥ 80%，按现在的范围到不了：要补左右边距与矩形操作，这一条由负责人决定补还是带着缺口往下走）；键盘在三个平台实际报得出什么；渲染的已知缺口；手动验收清单的编号。
+- [x] 验收清单加：`printf '\e[?2027h👨‍👩‍👧 🇨🇳 ☀️ é\n'` 各占的格数与光标位置（开与不开 2027 各看一次）。
+- [x] 提交 `docs: S4a 计划 5 收尾与 S4a 结项报告`，推送，CI 三平台 + conformance（含 gen-unicode 的复现检查）。

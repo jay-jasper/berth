@@ -50,17 +50,17 @@ pub fn checkpoints(records: &[Record]) -> Vec<usize>;          // 在哪几条�
 pub fn replay(head: &Header, records: &[Record]) -> Vec<Snap>;  // 用 term-core
 ```
 
-- [ ] 测试：手写的记录流（输出、输入、resize）→ 期望的检查点位置与快照文字；属性行的区间合并；宽字符；`to_text` 的格式逐字固定。
-- [ ] 提交 `feat(berth-rec): 文本快照与回放`。
+- [x] 测试：手写的记录流（输出、输入、resize）→ 期望的检查点位置与快照文字；属性行的区间合并；宽字符；`to_text` 的格式逐字固定。
+- [x] 提交 `feat(berth-rec): 文本快照与回放`。
 
 ### Task 2: 脚本录制与首批语料
 
 **Files:** Modify `tools/berth-rec/src/main.rs`（`record --script FILE --size CxR`：不需要真实终端，按脚本喂输入）；Create `corpus/scripts/*.sh` 与 `corpus/scripts/lib.sh`、`corpus/*/*.berthrec`、`corpus/README.md`；Test `tools/berth-rec/tests/corpus.rs`（回放 `corpus/` 下全部录制，与同名 `.snap` 比对；`BERTH_UPDATE_CORPUS=1` 重写）。
 
 - 脚本格式（每行一条）：`wait MS`、`send TEXT`（C 风格转义：`\e`、`\r`、`\x03`…）、`resize COLS ROWS`、`until-quiet MS`（等输出静下来这么久，最多 5 秒）。
-- [ ] 录制脚本 + 录制 + 生成期望快照；逐个文件做隐私检查（Global Constraints）。
-- [ ] `cargo test -p berth-rec --test corpus` 通过。
-- [ ] 提交 `test: 回放语料（nvim、vim、less、git、原始转义）`。
+- [x] 录制脚本 + 录制 + 生成期望快照；逐个文件做隐私检查（Global Constraints）。
+- [x] `cargo test -p berth-rec --test corpus` 通过。
+- [x] 提交 `test: 回放语料（nvim、vim、less、git、原始转义）`。
 
 ### Task 3: 对照工具
 
@@ -68,26 +68,26 @@ pub fn replay(head: &Header, records: &[Record]) -> Vec<Snap>;  // 用 term-core
 
 - `oracle FILE.berthrec` → 同一种快照（同一组检查点，来自 `berth_rec::checkpoints`）。
 - `compare.sh`：对 `corpus/` 每一段，`berth-rec replay` 与 `oracle` 的输出做 diff；按 `verdicts.toml`（`[[verdict]] file、checkpoint、who = "term-core" | "oracle" | "both-ok"、why`）过滤；有未下结论的差异时非零退出并打印。
-- [ ] 跑一遍，把每个差异看过并写结论（「term-core 未实现：…」的归到后面的计划）。
-- [ ] 提交 `test: 与 alacritty_terminal 的对照工具`。
+- [x] 跑一遍，把每个差异看过并写结论（「term-core 未实现：…」的归到后面的计划）。
+- [x] 提交 `test: 与 alacritty_terminal 的对照工具`。
 
 ### Task 4: esctest2
 
 **Files:** Modify `tools/berth-rec/src/main.rs`（`serve --size CxR -- CMD…`：在 PTY 里跑 CMD，输出喂 term-core，应答写回）；Create `tools/esctest/run.sh`、`tools/esctest/baseline.txt`、`tools/esctest/README.md`。
 
 - `run.sh`：把 esctest2 的固定提交拉到 `target/esctest2`（已有就跳过），用 `berth-rec serve` 跑全部用例，输出通过 / 失败的用例名到 `target/esctest/result.txt`；与 `baseline.txt` 比：基线里的用例有没通过的 → 非零退出；多通过的打印出来（`--update` 写回基线）。
-- [ ] 跑通，记下基线与通过率（现在是多少就是多少）。
-- [ ] 提交 `test: esctest2 的运行脚本与基线`。
+- [x] 跑通，记下基线与通过率（现在是多少就是多少）。
+- [x] 提交 `test: esctest2 的运行脚本与基线`。
 
 ### Task 5: 模糊测试
 
 **Files:** Create `fuzz/Cargo.toml`、`fuzz/fuzz_targets/parser.rs`、`fuzz/fuzz_targets/terminal.rs`、`.github/workflows/fuzz.yml`（手动触发，每个目标 5 分钟）；Modify `Cargo.toml`（`exclude` 加 `fuzz`）；`crates/term-core/tests/robustness.rs` 加固定种子的随机字节 + 随机 resize 用例。
 
-- [ ] 本地每个目标跑 10 分钟；崩溃就修（修的是内核的 bug，带回归用例）。
-- [ ] 提交 `test: 模糊测试目标`。
+- [x] 本地每个目标跑 10 分钟；崩溃就修（修的是内核的 bug，带回归用例）。
+- [x] 提交 `test: 模糊测试目标`。
 
 ### Task 6: CI 与文档
 
 **Files:** Modify `.github/workflows/ci.yml`（`conformance` 任务，ubuntu：对照 + esctest2）、`docs/11-testing-perf.md`（标出已落地的）、`docs/01-term-core.md`（「图片改为要做（S4c）」、S4a 的入口）。
 
-- [ ] fmt、clippy（含 Windows 交叉）、`cargo test --workspace`；提交 `docs: S4a 测试设施`，推送，CI 三平台 + conformance（失败就修）。
+- [x] fmt、clippy（含 Windows 交叉）、`cargo test --workspace`；提交 `docs: S4a 测试设施`，推送，CI 三平台 + conformance（失败就修）。

@@ -46,7 +46,7 @@ S2a 共 3 个计划：**1 状态信号与仲裁（本计划）** → 2 包装脚
   - `pub const PROBE_REPLY: &[u8]`（Global Constraints 里的字节）
 - Produces（`term_core`）：`TermEvent::Status`（记录表变了，一次 `feed` 至多一个）、`TermEvent::Osc9(String)`（剥控制字符；第二段是数字的不产生）；`Terminal::status(&self) -> Option<&StatusRecord>`（`effective`）、`Terminal::drop_transient_status(&mut self)`
 
-- [ ] **Step 1: 写失败的测试**（`crates/term-core/tests/status.rs`；`fed(bytes) -> (Terminal, Vec<TermEvent>)` 帮手；`b64(s)` 用一个测试内的小 base64 编码函数）：
+- [x] **Step 1: 写失败的测试**（`crates/term-core/tests/status.rs`；`fed(bytes) -> (Terminal, Vec<TermEvent>)` 帮手；`b64(s)` 用一个测试内的小 base64 编码函数）：
 
 ```rust
 #[test]
@@ -99,19 +99,19 @@ fn osc9_notification_but_not_progress() {
 
 （省略号处的测试体按注释写。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test status`
 Expected: 编译失败（模块与类型不存在）。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core`
 Expected: 全部通过（已有测试不受影响）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-core
@@ -135,7 +135,7 @@ git commit -m "feat(term-core): OSC 7501 记录表与探测应答、OSC 9"
   - `Ack` 加 `string output = 4`（hook 要写到 stdout 的内容；其余命令为空）
 - 新样本进 `after_v1()`：`"Command.Hook"`、`"Command.MarkSeen"`、`"Snapshot.status"`（一个带 `PaneStatus` 的 pane）、`"CommandReply.Ack.output"`。
 
-- [ ] **Step 1: 写失败的测试**：样本与 `tests/msg.rs`：
+- [x] **Step 1: 写失败的测试**：样本与 `tests/msg.rs`：
 
 ```rust
 #[test]
@@ -145,19 +145,19 @@ fn old_pane_state_has_no_status() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-proto`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**消息与样本；berthd 里新字段先给默认值，新命令先回 `Ack`（Task 4 接上）。
+- [x] **Step 3: 实现**消息与样本；berthd 里新字段先给默认值，新命令先回 `Ack`（Task 4 接上）。
 
-- [ ] **Step 4: 更新 schema 基线并运行**
+- [x] **Step 4: 更新 schema 基线并运行**
 
 Run: `BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto && cargo test -p term-proto && cargo build --workspace --all-targets`
 Expected: 基线只有 `+` 行；全部通过、整个工作区能编译。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-proto crates/berthd
@@ -185,7 +185,7 @@ git commit -m "feat(proto): PaneStatus、Hook、MarkSeen"
   - `pub fn hook_output(agent: &str, event: &str, pane: &str) -> String`：`SessionStart` 时给 agent 的一段上下文（所在 pane id 与 `berth pane ls` / `berth pane send` 的用法，3 行以内），其余为空
 - 映射（规格 5.3）：claude：`UserPromptSubmit` → working；`PostToolUse` → 若 blocked 则 working；`Stop` → done，payload 的 `background_tasks` 或 `session_crons` 为非空数组时不变；`StopFailure` → error（`msg` 取 `error_type`）；`PermissionRequest` → blocked(permission)（`msg` 取 `tool_name` + 摘要）；`PreToolUse` 且 `tool_name` 为 `ExitPlanMode` / `AskUserQuestion` → blocked(question)，其他工具不变；`Notification`：`notification_type`（或 payload 里等价的字段，实现时对照 Claude Code 的 hook 文档 / docs/15 矩阵核对字段名，Ruling 记入）为 `agent_needs_input` → blocked(question)，`idle_prompt` 忽略；`SessionStart` → 记下 `session_id`，不改状态。codex：`notify` 且 payload 的 `type` 为 `agent-turn-complete` → done。未知事件或 payload 不是 JSON → 不改状态。
 
-- [ ] **Step 1: 写失败的测试**（`at(s)` = 起点加 s 秒；`hook(a, e, p)` 构造 `Signal::Hook`；`osc(state)` 构造一条根记录）：
+- [x] **Step 1: 写失败的测试**（`at(s)` = 起点加 s 秒；`hook(a, e, p)` 构造 `Signal::Hook`；`osc(state)` 构造一条根记录）：
 
 ```rust
 #[test]
@@ -248,19 +248,19 @@ fn malformed_payload_is_ignored() {
 fn unseen_moves_seen_turn_back_one() {}
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berthd --lib agent`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**。payload 大于 64 KiB 直接当畸形处理。
+- [x] **Step 3: 实现**。payload 大于 64 KiB 直接当畸形处理。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd --lib`
 Expected: 通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -287,7 +287,7 @@ git commit -m "feat(berthd): agent 状态仲裁（hook / OSC 7501 / OSC 9）"
   - `AgentState::next_deadline` 用现有的 `ToDaemon::Tick` 机制排定时（Ruling 可新增 `ToDaemon::AgentTick`）
   - 补丁：状态 / 来源 / turn / seen_turn 变化立即 `update`；只有 `msg` / `progress` 变化时最多每秒一次
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `procs.rs`：
 
@@ -340,19 +340,19 @@ fn msg_updates_are_throttled() {
 
 （hook 归属到 pane 的正路径要从 pane 的进程树里调用 `berth hook`，在计划 2 的 berth-cli 测试里做；这里用 `owner_pane` 的单元测试覆盖逻辑。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --lib procs && cargo test -p berthd --test status`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd && cargo test -p berth-cli`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd Cargo.lock
@@ -363,14 +363,14 @@ git commit -m "feat(berthd): pane 的 agent 状态：hook 归属、OSC 7501、�
 
 ### Task 5: 文档与三平台 CI
 
-- [ ] **Step 1: 文档**：docs/02 第 2.3 节写明 Berth 的 OSC 7501 实现（记录表、探测应答字节、生命周期）；docs/15 第 1 节写明仲裁的实际常量（2 分钟、3 秒）与 Codex 的 OSC 9 兜底。
+- [x] **Step 1: 文档**：docs/02 第 2.3 节写明 Berth 的 OSC 7501 实现（记录表、探测应答字节、生命周期）；docs/15 第 1 节写明仲裁的实际常量（2 分钟、3 秒）与 Codex 的 OSC 9 兜底。
 
-- [ ] **Step 2: 本地全量检查并跑 CI**
+- [x] **Step 2: 本地全量检查并跑 CI**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --exclude berth-cli --exclude berth-app --all-targets --target x86_64-pc-windows-msvc -- -D warnings && cargo test --workspace`，然后 `git push && gh workflow run ci --ref main -R jay-jasper/berth`
 Expected: 全部通过；四个作业全绿。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add docs/02-protocols.md docs/15-agent-signals.md

@@ -44,7 +44,7 @@ S1b 共 4 个计划：1 屏幕推送（已完成）→ **2 界面模型与镜像
 - Produces（term-core）：`pub fn RenderCell::new(text: &str, fg: Color, bg: Color, bold: bool, inverse: bool, width: CellWidth) -> RenderCell`：`text` 为空且 `width != WideTail` 时当作 `" "`；超过 31 字节的部分按 char 截掉（与 term-core 内部一致）。`RenderGrid` 的字段已是 `pub`。
 - Produces（term-proto）：`term_proto::screen::{encode_row, cursor_of, Subscription, Update, next_update}`，签名与计划 1 相同。
 
-- [ ] **Step 1: 写失败的测试**（`crates/term-core/tests/render_cell.rs`）：
+- [x] **Step 1: 写失败的测试**（`crates/term-core/tests/render_cell.rs`）：
 
 ```rust
 use term_core::{CellWidth, Color, RenderCell};
@@ -59,19 +59,19 @@ fn render_cell_new_round_trips_accessors() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test render_cell`
 Expected: 编译失败（`RenderCell::new` 不存在）。
 
-- [ ] **Step 3: 实现** `RenderCell::new`，并把编码挪到 `term_proto::screen`（单元测试一起挪，`berthd` 端用 `pub use` 保持名字）。
+- [x] **Step 3: 实现** `RenderCell::new`，并把编码挪到 `term_proto::screen`（单元测试一起挪，`berthd` 端用 `pub use` 保持名字）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core && cargo test -p term-proto && cargo test -p berthd`
 Expected: 全部通过；`berthd --lib` 剩节流 / 背压 / 同步的测试，`term-proto --lib` 多出编码测试。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-core crates/term-proto crates/berthd Cargo.lock
@@ -94,7 +94,7 @@ git commit -m "refactor: 屏幕编码挪到 term_proto::screen；RenderCell 公�
   - `pub fn apply_snapshot(&mut self, s: &ScreenSnapshot) -> Applied`、`pub fn apply_delta(&mut self, d: &ScreenDelta) -> Applied`
   - `pub fn grid(&self) -> Option<&term_core::RenderGrid>`；`pub fn reset(&mut self)`（回到没有快照的状态）
 
-- [ ] **Step 1: 写失败的测试**（帮手 `stream(bytes_chunks: &[&[u8]], cols, rows) -> (Terminal, Vec<Update>)`：每喂一块就 `next_update` 一次；`same(a: &RenderGrid, b: &RenderGrid)` 逐格比较 `text/fg/bg/bold/inverse/width` 与光标）：
+- [x] **Step 1: 写失败的测试**（帮手 `stream(bytes_chunks: &[&[u8]], cols, rows) -> (Terminal, Vec<Update>)`：每喂一块就 `next_update` 一次；`same(a: &RenderGrid, b: &RenderGrid)` 逐格比较 `text/fg/bg/bold/inverse/width` 与光标）：
 
 ```rust
 #[test]
@@ -135,19 +135,19 @@ fn out_of_range_rows_and_runs_are_clipped() {
 
 （`apply(m, u)` 按 `Update` 变体调 `apply_snapshot` / `apply_delta`；省略号处的测试体按注释写。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-ui-model --test mirror`
 Expected: 编译失败（crate / 类型不存在）。
 
-- [ ] **Step 3: 实现** `ScreenMirror`（行替换：先把该行清成默认空白，再按 run 写；光标：`visible` 为 false 时 `RenderGrid.cursor = None`）。
+- [x] **Step 3: 实现** `ScreenMirror`（行替换：先把该行清成默认空白，再按 run 写；光标：`visible` 为 false 时 `RenderGrid.cursor = None`）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-ui-model`
 Expected: 5 个测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-ui-model
@@ -171,7 +171,7 @@ git commit -m "feat(ui-model): 屏幕镜像"
   - `pub enum Effect`：`Send(term_proto::frame_msg::Frame)`、`RedrawCanvas(WindowId)`、`RedrawSidebar`、`Reconnect { after: Duration }`
   - `impl AppModel { pub fn new() -> Self; pub fn handle(&mut self, ev: Event) -> Vec<Effect>; pub fn conn(&self) -> ConnState; pub fn panes(&self) -> &[PaneView] /* 按创建时间 */; pub fn selected(&self, w: WindowId) -> Option<&str>; pub fn is_unread(&self, w: WindowId, pane: &str) -> bool; pub fn resume(&self) -> Option<(String, u64)> /* (instance, epoch)，给握手 */ }`
 
-- [ ] **Step 1: 写失败的测试**（帮手 `snap(panes: &[(&str, u64 /*out_seq*/)]) -> Snapshot`、`upsert(id)` / `remove(id)` 生成 `StatePatch`）：
+- [x] **Step 1: 写失败的测试**（帮手 `snap(panes: &[(&str, u64 /*out_seq*/)]) -> Snapshot`、`upsert(id)` / `remove(id)` 生成 `StatePatch`）：
 
 ```rust
 #[test]
@@ -228,19 +228,19 @@ fn stale_out_seq_from_patch_does_not_lower_it() {
 
 （`connected(ids)` = `new` + `Connected(snap(...))`；`ids(&m)` 取 `panes()` 的 id。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-ui-model --test model`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**本 Task 的变体（订阅、尺寸、输入的效果在 Task 4 加；本 Task 的 `handle` 对它们先不产生 `Send`）。
+- [x] **Step 3: 实现**本 Task 的变体（订阅、尺寸、输入的效果在 Task 4 加；本 Task 的 `handle` 对它们先不产生 `Send`）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-ui-model`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-ui-model
@@ -269,7 +269,7 @@ git commit -m "feat(ui-model): 连接、pane 列表、窗口选中与未读"
   - 断开：`ConnState::Disconnected`，`Reconnect { after: 100 ms }`；`ReconnectFailed` 退避翻倍到 2 s；所有镜像 `reset`（不再接受增量），画面保留到新快照到来之前由窗口层决定怎么显示（计划 3）。
   - 重连（`Connected` 在断开之后）：按 Global Constraints 重建并重新订阅。
 
-- [ ] **Step 1: 写失败的测试**（帮手 `sent(&fx) -> Vec<Frame>` 取出所有 `Send`；`subs(&fx)` / `unsubs(&fx)` 取订阅、退订的 pane 名；`resizes(&fx) -> Vec<(String, u32, u32)>`）：
+- [x] **Step 1: 写失败的测试**（帮手 `sent(&fx) -> Vec<Frame>` 取出所有 `Send`；`subs(&fx)` / `unsubs(&fx)` 取订阅、退订的 pane 名；`resizes(&fx) -> Vec<(String, u32, u32)>`）：
 
 ```rust
 #[test]
@@ -353,19 +353,19 @@ fn reconnect_resubscribes_and_drops_stale_mirrors() {
 
 （省略号处的测试体按注释写。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-ui-model --test model`
 Expected: 新测试失败或编译失败（变体不存在）。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-ui-model`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-ui-model
@@ -376,12 +376,12 @@ git commit -m "feat(ui-model): 订阅、屏幕路由、尺寸归属、输入、�
 
 ### Task 5: 三平台 CI
 
-- [ ] **Step 1: 本地全量检查**
+- [x] **Step 1: 本地全量检查**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --exclude berth-cli --all-targets --target x86_64-pc-windows-msvc -- -D warnings && cargo test --workspace`
 Expected: 全部通过。
 
-- [ ] **Step 2: 推送并跑 CI**
+- [x] **Step 2: 推送并跑 CI**
 
 ```bash
 git push && gh workflow run ci --ref main -R jay-jasper/berth

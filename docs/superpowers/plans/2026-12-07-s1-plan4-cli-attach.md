@@ -51,7 +51,7 @@ S1 共 5 个计划：1 term-proto（完成）→ 2 berthd 核心（完成）→ 
   - `StopDaemon`：给所有 attach 端发 `Detached { DaemonStopping }`
 - Produces（`berthd::client`）：`Client::attach(self, pane: &str, cols: u16, rows: u16, force: bool) -> Result<AttachSession, ClientError>`；`pub struct AttachSession { stream: FrameStream<Stream> }`，方法 `recv(&mut self) -> Result<AttachEvent, ClientError>`（`AttachEvent::Output(Vec<u8>)`、`AttachEvent::Detached(DetachReason)`、`AttachEvent::Closed`；其余帧如补丁跳过）、`send_input(&mut self, bytes: &[u8])`、`resize(&mut self, cols: u16, rows: u16)`、`detach(&mut self)`、`try_clone_writer(&self) -> io::Result<AttachWriter>`（读写分到两个线程用；Unix / Windows 上 `interprocess` 的同步 `Stream` 用 `try_clone` 或共享引用实现，二选一记 Ruling）。拒绝时 `ClientError::Rejected { reason, message }`
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/attach.rs`（用 `tests/common` 的进程内 daemon）：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/attach.rs`（用 `tests/common` 的进程内 daemon）：
 
 ```rust
 // 测试名与断言（实现方补齐辅助代码）：
@@ -80,19 +80,19 @@ S1 共 5 个计划：1 term-proto（完成）→ 2 berthd 核心（完成）→ 
 // → Output 累积里出现 "W   X   Y   Z"，且不出现 "?   6   2"（daemon 自己的 DA 应答没有写进 PTY）
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --test attach`
 Expected: 编译失败（`Client::attach` 不存在）。
 
-- [ ] **Step 3: 实现**。抖动尺寸与改尺寸都经 `PaneIo::resize`，终端经 `term.resize`。
+- [x] **Step 3: 实现**。抖动尺寸与改尺寸都经 `PaneIo::resize`，终端经 `term.resize`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd`
 Expected: attach 6 个（Windows 5 个）通过；berthd 原有测试全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -130,7 +130,7 @@ berth attach PANE [--force] [--detach-key KEY]              # Task 4
 - `--grace` 接受 `500ms`、`2s` 形式
 - `Rejected { NotFound }` → 退出码 4；`Busy` → 5；其他 → 1；错误信息写标准错误，形如 `berth: <message>`
 
-- [ ] **Step 1: 写失败的测试** `crates/berth-cli/tests/cli.rs`（用 `env!("CARGO_BIN_EXE_berth")` 跑真实二进制；每个测试自己用 `berthd` 可执行文件起 daemon——`BERTHD_EXE` 由测试从 `berth_session::locate` 同样的方式找到 `target/<profile>/berthd`，并设 `BERTH_RUN_DIR` / `BERTH_DATA_DIR` / `BERTH_PTY_EXE`）：
+- [x] **Step 1: 写失败的测试** `crates/berth-cli/tests/cli.rs`（用 `env!("CARGO_BIN_EXE_berth")` 跑真实二进制；每个测试自己用 `berthd` 可执行文件起 daemon——`BERTHD_EXE` 由测试从 `berth_session::locate` 同样的方式找到 `target/<profile>/berthd`，并设 `BERTH_RUN_DIR` / `BERTH_DATA_DIR` / `BERTH_PTY_EXE`）：
 
 ```rust
 #[test] fn ls_is_empty_then_lists_a_new_pane()
@@ -151,19 +151,19 @@ berth attach PANE [--force] [--detach-key KEY]              # Task 4
 // pane new → pane close <id> --grace 500ms → ls --json 最终为空
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berth-cli`
 Expected: 编译失败（crate 不存在）。
 
-- [ ] **Step 3: 实现**。`BERTH_NO_AUTOSTART` 在 Task 2 只是被读取（无自动拉起时它没有区别）。
+- [x] **Step 3: 实现**。`BERTH_NO_AUTOSTART` 在 Task 2 只是被读取（无自动拉起时它没有区别）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berth-cli`
 Expected: 5 个测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-cli
@@ -188,7 +188,7 @@ git commit -m "feat(cli): berth 命令骨架与 pane 子命令"
 - 子命令：`daemon start`（已在运行时打印「已在运行」退出 0）；`daemon stop`（发 `StopDaemon`，等 socket 不可连，最多 5 秒）；`daemon status [--json]`（运行与否、instance、pane 数、socket、日志路径、拉起方式；不在运行时退出码 1）
 - 除 `daemon stop` / `daemon status` 外的所有子命令改用 `ensure_daemon`
 
-- [ ] **Step 1: 写失败的测试** `crates/berth-cli/tests/daemon.rs`：
+- [x] **Step 1: 写失败的测试** `crates/berth-cli/tests/daemon.rs`：
 
 ```rust
 #[test] fn autostarted_daemon_outlives_the_cli()
@@ -209,19 +209,19 @@ git commit -m "feat(cli): berth 命令骨架与 pane 子命令"
 
 （因此 `berthd` 启动时把自己的 pid 写进 `<run_dir>/berthd.pid`，这一行加到 `crates/berthd/src/server.rs` 的 `serve` 里、拿到锁之后；`daemon status --json` 输出 `{"running","pid","instance","panes","socket","log","launch"}`。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berth-cli --test daemon`
 Expected: 失败（没有自动拉起与 `daemon` 子命令）。
 
-- [ ] **Step 3: 实现**。Unix `setsid`：`Command` 的 `pre_exec` 里调 `setsid()`，标准输入接 `/dev/null`，标准输出与错误接日志文件；`spawn` 后不等待（父进程退出后由 init 回收）。Linux 的 `systemd-run`：先运行 `systemctl --user is-system-running --quiet` 判断可用（退出码 0 或 1 都算可用，命令不存在或连不上用户实例算不可用），再 `systemd-run --user --collect --quiet --unit berthd-<tag> --setenv=BERTH_RUN_DIR=… --setenv=BERTH_DATA_DIR=… --setenv=BERTH_PTY_EXE=…（若调用方设置了） -p StandardOutput=append:<log> -p StandardError=append:<log> -- <berthd> --foreground`。
+- [x] **Step 3: 实现**。Unix `setsid`：`Command` 的 `pre_exec` 里调 `setsid()`，标准输入接 `/dev/null`，标准输出与错误接日志文件；`spawn` 后不等待（父进程退出后由 init 回收）。Linux 的 `systemd-run`：先运行 `systemctl --user is-system-running --quiet` 判断可用（退出码 0 或 1 都算可用，命令不存在或连不上用户实例算不可用），再 `systemd-run --user --collect --quiet --unit berthd-<tag> --setenv=BERTH_RUN_DIR=… --setenv=BERTH_DATA_DIR=… --setenv=BERTH_PTY_EXE=…（若调用方设置了） -p StandardOutput=append:<log> -p StandardError=append:<log> -- <berthd> --foreground`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berth-cli`
 Expected: daemon 4 个、cli 5 个通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-cli crates/berthd
@@ -250,7 +250,7 @@ git commit -m "feat(cli): daemon 拉起（setsid / systemd-run / Windows 脱离 
   - 「当前模式」：attach 端在本地用一个 `term_core::Terminal` 喂同样的输出字节来跟踪模式（输出量与 pane 相同，解析成本可接受），脱离时 `detach_sequence(local.modes())`
   - `--detach-key`：接受 `^\`（默认）或 `^<字母>`，换算成控制字节
 
-- [ ] **Step 1: 写失败的测试** `crates/berth-cli/tests/attach.rs`（`#![cfg(unix)]`：在 `berth_pty::pty::Pty` 里运行 `berth attach`，测试从主端读写，扮演用户的终端）：
+- [x] **Step 1: 写失败的测试** `crates/berth-cli/tests/attach.rs`（`#![cfg(unix)]`：在 `berth_pty::pty::Pty` 里运行 `berth attach`，测试从主端读写，扮演用户的终端）：
 
 ```rust
 #[test] fn attach_shows_pane_and_forwards_input()
@@ -269,19 +269,19 @@ git commit -m "feat(cli): daemon 拉起（setsid / systemd-run / Windows 脱离 
 #[test] fn attach_to_missing_pane_exits_4()
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty -p berthd -p berth-cli && cargo test -p berth-cli --test attach`
 Expected: 失败（`attach` 未实现）。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty -p berthd -p berth-cli && cargo test -p berth-cli`
 Expected: attach 4 个通过（仅 Unix）；其余通过。Windows 上 `cargo clippy` 通过（attach 的 Windows 分支只验证编译）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-cli
@@ -295,12 +295,12 @@ git commit -m "feat(cli): berth attach（raw 模式、脱离键、尺寸跟随�
 **Files:**
 - Modify: `.github/workflows/ci.yml`（`Build berth-pty` 步骤改为 `cargo build -p berth-pty -p berthd -p berth-cli --locked`）、`docs/10-agent-cli.md`（第 2 节标出 S1 已实现的子命令与退出码）、`docs/spike-report.md`（新增「S1 验收」一节，结论由 Step 3 填写）
 
-- [ ] **Step 1: 全量验证**
+- [x] **Step 1: 全量验证**
 
 Run: `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --exclude berth-cli --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 全部通过、无警告（berth-cli 依赖 berthd → rusqlite bundled，本机交叉检查同样排除，由 CI 覆盖）。
 
-- [ ] **Step 2: 提交并跑 CI**
+- [x] **Step 2: 提交并跑 CI**
 
 ```bash
 git add .github/workflows/ci.yml docs/10-agent-cli.md
@@ -310,7 +310,7 @@ git push && gh workflow run ci --ref main
 
 Expected: 四个作业全绿。
 
-- [ ] **Step 3（人工）: Mac 真机验收**（规格第 6 节）
+- [x] **Step 3（人工）: Mac 真机验收**（规格第 6 节）
 
 `cargo build --release -p berth-pty -p berthd -p berth-cli`，把 `target/release` 加进 PATH：
 1. 在 Rex 里 `berth pane new -- claude`，`berth attach <id>`，正常使用 Claude Code（打字、多行粘贴、Esc、权限确认）。

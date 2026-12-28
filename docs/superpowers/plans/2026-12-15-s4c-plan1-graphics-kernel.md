@@ -28,17 +28,17 @@
 ---
 
 ### Task 1: 解析器放宽 `G` 命令的上限、命令解析
-- [ ] `MAX_APC_GRAPHICS = 1 MiB`；超限时 `Perform::apc_overflow()`（默认不做事）；长字符串用完把缓冲收小。
-- [ ] `command.rs`：控制键表、base64（从 `osc.rs` 挪出来共用）、应答的格式化。表驱动测试取规范里的例子。
+- [x] `MAX_APC_GRAPHICS = 1 MiB`；超限时 `Perform::apc_overflow()`（默认不做事）；长字符串用完把缓冲收小。
+- [x] `command.rs`：控制键表、base64（从 `osc.rs` 挪出来共用）、应答的格式化。表驱动测试取规范里的例子。
 
 ### Task 2: 载入、查询、编号、配额
-- [ ] `ImageHost` trait、`LoadRequest`、`ImageError`；`t` / `T` / `q` / 特性查询；分块；同编号替换；`I` 分配编号；淘汰顺序。测试用假宿主（`tests/graphics.rs`）。
+- [x] `ImageHost` trait、`LoadRequest`、`ImageError`；`t` / `T` / `q` / 特性查询；分块；同编号替换；`I` 分配编号；淘汰顺序。测试用假宿主（`tests/graphics.rs`）。
 
 ### Task 3: 放置、光标、删除
-- [ ] 占格计算、源矩形、偏移、z、`C=1`、放不下时上滚；`a=d` 的全部变体。
+- [x] 占格计算、源矩形、偏移、z、`C=1`、放不下时上滚；`a=d` 的全部变体。
 
 ### Task 4: 与屏幕的其他操作
-- [ ] 滚动、局部滚动、ED 2 / 3、RIS、切屏、resize、历史淘汰；`TermEngine::images()` 给出可见的放置。
+- [x] 滚动、局部滚动、ED 2 / 3、RIS、切屏、resize、历史淘汰；`TermEngine::images()` 给出可见的放置。
 
 ### Task 5: 模糊测试、文档、终审
-- [ ] 终端目标接上假宿主（载入结果由输入决定），不变量加「放置都指向存在的图、账本 = 宿主手里的」；10 分钟。docs/01 标出内核已有、还没接上；推送、CI、opus 终审。
+- [x] 终端目标接上假宿主（载入结果由输入决定），不变量加「放置都指向存在的图、账本 = 宿主手里的」；10 分钟。docs/01 标出内核已有、还没接上；推送、CI、opus 终审。

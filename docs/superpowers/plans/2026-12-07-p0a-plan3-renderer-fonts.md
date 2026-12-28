@@ -124,7 +124,7 @@ crates/berth-app/
   - trait 不要求 `Send`：渲染与字体都在 UI 线程上（FreeType 的 `Face` 本身是 `!Send`）
   - 新增 `styled` 与 `glyph_index`：docs/05 的 `FontQuery` / `GlyphRequest` 把它们隐含在参数里，P0a 拆成显式方法便于测试
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/font.rs`：
 
@@ -191,12 +191,12 @@ fn test_font_rasterizes_predictable_rectangles() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-render --test font`
 Expected: 编译失败，`unresolved import berth_render::font`。
 
-- [ ] **Step 3: 实现 `font.rs` 与 `testing.rs`**
+- [x] **Step 3: 实现 `font.rs` 与 `testing.rs`**
 
 `FontMetrics::cell`：`width = max(1, ceil(advance))`，`height = max(1, ceil(ascent + descent + leading))`，`baseline = ceil(ascent)`。
 
@@ -208,12 +208,12 @@ Expected: 编译失败，`unresolved import berth_render::font`。
 
 `lib.rs` 追加 `pub mod font; pub mod testing;`；`berth-render/Cargo.toml` 不需要新依赖。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-render --test font`
 Expected: 5 个测试 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-render
@@ -250,7 +250,7 @@ git commit -m "feat(render): FontBackend trait 与测试字体"
   }
   ```
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/palette.rs`：
 
@@ -336,12 +336,12 @@ fn zero_sized_rects_take_no_space() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-render --test palette --test atlas`
 Expected: 编译失败（模块不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `Theme::default()`：`fg [0xd8, 0xd8, 0xd8, 255]`、`bg [0x1e, 0x1e, 0x1e, 255]`、`cursor [0xe0, 0xa0, 0x30, 255]`；`ansi` 依次为 xterm 的 16 色：`000000, cd0000, 00cd00, cdcd00, 0000ee, cd00cd, 00cdcd, e5e5e5, 7f7f7f, ff0000, 00ff00, ffff00, 5c5cff, ff00ff, 00ffff, ffffff`（alpha 255）。
 
@@ -349,12 +349,12 @@ Expected: 编译失败（模块不存在）。
 
 `ShelfPacker`：间隙 1 像素（放置位置 = 架子游标 + 1，占用宽 `w + 1`，架子高 `h + 1`，第一个架子从 y = 0 开始、第一个矩形从 x = 0 开始，所以首个矩形落在 (1, 1)）。插入时先找第一个「高度够、剩余宽度够」的已有架子（按创建顺序）；没有就在最下面开新架子（高度 = 这次的 `h + 1`）；新架子超出底边则返回 None。`w == 0 || h == 0` 直接返回 `Some((0, 0))`。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-render --test palette --test atlas`
 Expected: palette 4 个、atlas 5 个 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-render Cargo.lock
@@ -379,7 +379,7 @@ git commit -m "feat(render): 主题颜色解析与图集装箱"
 - 与设计文档的差异：docs/05 第 5 节的首版方案就是 CPU sprite；P0a 只覆盖上面这些，其余（双线、虚线、斜线、阴影、盲文、Legacy Computing）走字体，留到 S5
 - 理由：字体里的 box drawing 字形在格子之间常有缝隙或错位，终端的表格与边框靠 sprite 才能严丝合缝
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/sprite.rs`：
 
@@ -472,21 +472,21 @@ fn other_characters_are_left_to_the_font() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-render --test sprite`
 Expected: 编译失败（模块不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 线段字符用一张表映射到四个方向的粗细 `(left, right, up, down)`，每项 0（无）、1（细）、2（粗）。笔画粗细：`light = max(1, round(cell.width / 8))`，`heavy = 2 * light`。水平笔画的纵向范围是以 `cell.height / 2` 为中心、厚度为该方向粗细的行带（`y0 = cell.height / 2 - t / 2`）；竖直笔画同理以 `cell.width / 2` 为中心。某方向有臂时，从格子中心画到该方向的边缘（含中心带），这样相邻格子的笔画首尾相接。块元素：上半 `y < cell.height / 2`、下半 `y >= cell.height / 2`、左半 `x < cell.width / 2`、右半 `x >= cell.width / 2`。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-render --test sprite`
 Expected: 9 个测试 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-render
@@ -529,7 +529,7 @@ git commit -m "feat(render): box drawing 与块元素的 CPU sprite"
   - 光标：`grid.cursor` 所在格（是宽字符尾时归到头）生成一个 `theme.cursor` 颜色的 `KIND_SOLID`（排在背景之后），该格字形的颜色改为 `theme.bg`。
   - 字形：`text()` 为空或只有空格的格子不画；其余调用 `lookup(text, bold ? Bold : Regular)`，得到的矩形是 `(x·cw + left, y·ch + baseline − top, width, height)`，种类 `KIND_COLOR`（`color` 为真）或 `KIND_GRAY`，颜色是前景色。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/batch.rs`：
 
@@ -671,21 +671,21 @@ fn all_backgrounds_come_before_all_glyphs() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-render --test batch`
 Expected: 编译失败（`berth-render` 还没有 `batch` 模块，也还没有 term-core 的 dev 依赖——term-core 已在 Task 2 加为普通依赖，测试直接可用）。
 
-- [ ] **Step 3: 实现 `batch.rs`**
+- [x] **Step 3: 实现 `batch.rs`**
 
 按 Interfaces 的规则实现；背景与字形分两个临时 `Vec` 收集，最后依次追加到 `out`（光标块追加在背景之后）。`Instance` 的 `uv` 对 `KIND_SOLID` 全为 0。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-render --test batch`
 Expected: 11 个测试 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-render
@@ -798,7 +798,7 @@ fn fs(i: VsOut) -> @location(0) vec4<f32> {
   - 下划线、删除线不画：term-core 的最小 SGR 没有这些属性（规格 2.3）。规格 2.7 的「下划线金样」顺延到 S4 / S5
   - 不做光标闪烁（`FrameParams::time` 不实现）；`render` 不返回 `NeedNextFrame`
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/renderer.rs`（GPU 测试；拿不到适配器时按计划 2 的约定以 `BERTH_ALLOW_NO_GPU` 跳过）：
 
@@ -1008,12 +1008,12 @@ fn srgb_target_matches_linear_target() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-render --test renderer`
 Expected: 编译失败（`renderer` 模块与 `readback::read_texture` 不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 - `readback.rs` 追加 `pub fn read_texture(gpu: &GpuContext, texture: &wgpu::Texture, size_px: (u32, u32)) -> CpuFrame`：建一个临时回读缓冲，拷贝、等待、交出（测试用，任何 4 字节格式）。
 - `GlyphAtlas`（`atlas.rs`）：两张 `atlas_size × atlas_size` 纹理（`R8Unorm` 与 `Rgba8Unorm`，`TEXTURE_BINDING | COPY_DST`）及各自的 `ShelfPacker`。`insert(&mut self, queue, glyph: &RasterGlyph) -> Option<[f32; 4]>`：按格式选纹理与装箱器，放下后 `queue.write_texture`（`bytes_per_row = width × 每像素字节数`，`write_texture` 不要求 256 对齐），返回纹素矩形；放不下返回 None。`clear()` 只清装箱器（纹理内容会被覆盖，不必清零）。
@@ -1030,12 +1030,12 @@ Expected: 编译失败（`renderer` 模块与 `readback::read_texture` 不存在
   6. 返回 `encoder.finish()`。
 - `grid_size`：`cols = clamp(size_px.0 / cell.width, 1, term_core::MAX_COLS)`，`rows` 同理。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-render`
 Expected: 本 Task 新增 12 个测试与之前全部测试 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.lock crates/berth-render
@@ -1060,7 +1060,7 @@ git commit -m "feat(render): 实例化渲染器与字形图集"
   objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontTraits", "objc2-core-graphics"] }
   ```
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-font-coretext/tests/coretext.rs`（整个文件 `#![cfg(target_os = "macos")]`）：
 
@@ -1148,7 +1148,7 @@ fn private_use_char_has_no_fallback() {
 Run: `cargo test -p berth-font-coretext`
 Expected: 编译失败（crate 不存在）。
 
-- [ ] **Step 2: 实现 `backend.rs`（已在 macOS 原型验证的调用以 ✓ 标出）**
+- [x] **Step 2: 实现 `backend.rs`（已在 macOS 原型验证的调用以 ✓ 标出）**
 
 - 每个 `FontId` 对应一个 `CFRetained<CTFont>`（`Vec` 下标 = id − 1）。`resolve`：依次 `CTFont::with_name(&CFString::from_str(family), size_px, null())` ✓，**CoreText 对不存在的名字会返回替代字体（通常是 Helvetica）**，所以要比较 `family_name()` 与请求的名字（不区分大小写），不同就算没找到；全部没找到返回 `NotFound`。
 - `styled(Bold)`：`copy_with_symbolic_traits(size, null(), CTFontSymbolicTraits::TraitBold, CTFontSymbolicTraits::TraitBold)` ✓，`None` 时返回 `base`；结果按 `(base, style)` 缓存。
@@ -1158,12 +1158,12 @@ Expected: 编译失败（crate 不存在）。
 - `rasterize` ✓：`bounding_rects_for_glyphs(Horizontal, ..)` 取边界，四周各放 1 像素；彩色判定为家族名包含 `"Emoji"`（P0a 近似；更准确的 `kCTFontTraitColorGlyphs` 留到 S5）。灰度用 `CGColorSpace::new_device_gray()` + `CGImageAlphaInfo::None`、彩色用 `new_device_rgb()` + `CGImageAlphaInfo::PremultipliedLast`，`CGBitmapContextCreate(data, w, h, 8, w × bpp, space, info)`；`set_should_antialias(true)`、`set_allows_font_smoothing(false)`、`set_should_smooth_fonts(false)`、`set_gray_fill_color(1.0, 1.0)`；在 `(−left, −bottom)` 处 `draw_glyphs`。`left = floor(origin.x − 1)`，`top = bottom + height`（`bottom = floor(origin.y − 1)`）。内存首行是位图顶行，不用翻转。
 - `lib.rs`：`#[cfg(target_os = "macos")] mod backend; #[cfg(target_os = "macos")] pub use backend::{CoreTextFonts, DEFAULT_FAMILIES};`。`Cargo.toml` 的 objc2 依赖放在 `[target.'cfg(target_os = "macos")'.dependencies]`，`berth-render` 放在普通依赖。
 
-- [ ] **Step 3: 运行测试，确认通过**
+- [x] **Step 3: 运行测试，确认通过**
 
 Run: `cargo test -p berth-font-coretext`
 Expected: 7 个测试 PASS（在 macOS 上）。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-font-coretext
@@ -1183,11 +1183,11 @@ git commit -m "feat(font-coretext): CoreText 字体后端（发现、回退、�
 - Produces: `berth_font_directwrite::DirectWriteFonts`（仅 Windows）：`pub fn new() -> Result<DirectWriteFonts, FontError>`；`pub const DEFAULT_FAMILIES: &[&str] = &["Cascadia Mono", "Consolas"]`；`pub const FALLBACK_FAMILIES: &[&str] = &["Microsoft YaHei", "SimSun", "MS Gothic", "Malgun Gothic", "Segoe UI Symbol", "Segoe UI Emoji"]`
 - 与设计文档的差异：回退用固定字体清单逐个 `HasCharacter`，不实现 `IDWriteTextAnalysisSource` + `MapCharacters`（规格 2.3「基础回退」；`MapCharacters` 需要自己实现 COM 接口，留到 S5）；彩色 emoji 不做（`Segoe UI Emoji` 按灰度画出轮廓）
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-font-directwrite/tests/directwrite.rs`（`#![cfg(target_os = "windows")]`）：与 Task 6 的测试同构，改动如下——用 `DirectWriteFonts::new().unwrap()` 与本 crate 的 `DEFAULT_FAMILIES`；`size_px` 用 16，`cell.width` 断言 `(6..=12)`、`cell.height` 断言 `(14..=24)`；`bold_is_a_different_font` 保留；`cjk_falls_back_to_a_font_that_has_it` 改为：`fallback_for` 返回 None 时 `eprintln!("SKIP: no CJK font installed")` 并返回（runner 上是否装了 CJK 字体以 CI 为准，结论写进 spike-report）；删除 emoji 测试；`private_use_char_has_no_fallback` 保留。
 
-- [ ] **Step 2: 实现（未在 Windows 上运行，以 CI 为准；调用路径已对 windows 0.62.2 类型检查）**
+- [x] **Step 2: 实现（未在 Windows 上运行，以 CI 为准；调用路径已对 windows 0.62.2 类型检查）**
 
 - `new`：`DWriteCreateFactory::<IDWriteFactory2>(DWRITE_FACTORY_TYPE_SHARED)`（不需要 COM 初始化），`factory.cast::<IDWriteFactory>()`，`GetSystemFontCollection(&mut coll, false)`。
 - `resolve`：逐个 `FindFamilyName(&HSTRING::from(name), &mut idx, &mut exists)`，**检查 `exists`**（找不到不是错误）；`GetFontFamily(idx)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?.CreateFontFace()`。每个 `FontId` 记 `(IDWriteFont, IDWriteFontFace, size_px)`。
@@ -1198,12 +1198,12 @@ git commit -m "feat(font-coretext): CoreText 字体后端（发现、回退、�
 - `rasterize`：`DWRITE_GLYPH_RUN { fontFace: ManuallyDrop::new(Some(face.clone())), fontEmSize: size_px, glyphCount: 1, glyphIndices: &gid, glyphAdvances: &0.0, glyphOffsets: &DWRITE_GLYPH_OFFSET::default(), isSideways: BOOL(0), bidiLevel: 0 }`；`factory2.CreateGlyphRunAnalysis(&run, None, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.0, 0.0)`；之后 **`ManuallyDrop::into_inner(run.fontFace)`**（否则引用泄漏）；`GetAlphaTextureBounds(DWRITE_TEXTURE_ALIASED_1x1)` 得 `RECT`（相对基线原点，`top` 通常为负）；空矩形直接返回 0×0；否则 `CreateAlphaTexture(DWRITE_TEXTURE_ALIASED_1x1, &rect, &mut buf)`，每像素 1 字节。`left = rect.left`，`top = −rect.top`。
 - `lib.rs` 与依赖的平台门控同 Task 6（`cfg(target_os = "windows")`）。
 
-- [ ] **Step 3: 本机交叉检查**
+- [x] **Step 3: 本机交叉检查**
 
 Run: `cargo clippy -p berth-font-directwrite --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 无警告。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-font-directwrite
@@ -1223,11 +1223,11 @@ git commit -m "feat(font-directwrite): DirectWrite 字体后端（最小实现�
 - Produces: `berth_font_fontconfig::FontconfigFonts`（仅 Linux）：`pub fn new() -> Result<FontconfigFonts, FontError>`；`pub const DEFAULT_FAMILIES: &[&str] = &["monospace"]`
 - 与设计文档的差异：只出灰度；彩色（`PixelMode::Bgra`）与只有固定字号的位图字体跳过（`rasterize` 返回 `FontError::Raster`，该格不画）；粗体在 fontconfig 返回的仍是常规体时不做合成加粗（S5）
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-font-fontconfig/tests/fontconfig.rs`（`#![cfg(target_os = "linux")]`）：与 Task 6 同构，改动——`FontconfigFonts::new().unwrap()` 与本 crate 的 `DEFAULT_FAMILIES`；`size_px` 16，`cell.width` 断言 `(6..=12)`、`cell.height` 断言 `(14..=24)`；`unknown_families_fall_through_to_the_next` 改为只断言 `["No Such Font 123", "monospace"]` 能解析（fontconfig 对任何名字都会返回最接近的字体，所以「找不到」的断言删掉）；`bold_is_a_different_font` 改为 `styled(id, Regular) == id`（粗体是否不同取决于装了什么字体）；CJK 测试保留为必须通过（CI 会装 `fonts-wqy-zenhei`）；删除 emoji 测试。
 
-- [ ] **Step 2: 实现（未在 Linux 上运行，以 CI 为准；原型在 macOS + Homebrew 上跑通）**
+- [x] **Step 2: 实现（未在 Linux 上运行，以 CI 为准；原型在 macOS + Homebrew 上跑通）**
 
 - 依赖放在 `[target.'cfg(target_os = "linux")'.dependencies]`：`fontconfig`、`yeslogic-fontconfig-sys`（直接依赖：`fontconfig` 不再导出它，需要 `FcPatternGetBool`、`FcPatternGetCharSet`、`FcCharSetHasChar`、`FcFontRenderPrepare`）、`freetype-rs`（lib 名 `freetype`）。
 - `new`：`Fontconfig::new()`（`None` 时 `NotFound("fontconfig")`），`freetype::Library::init()`。两者与所有 `Face` 只在 UI 线程上用（`Face` 是 `!Send`）。
@@ -1239,11 +1239,11 @@ git commit -m "feat(font-directwrite): DirectWrite 字体后端（最小实现�
 - `rasterize`：`load_glyph(index, flags)`；`pixel_mode()` 不是 `Gray` 时返回 `Raster("non-gray glyph")`；位图**立即复制**（下一次 `load_glyph` 会覆盖槽位），按 `pitch` 的符号决定行序（负数时内存末行是顶行），行宽是 `|pitch|` 不是 `width`；`left = bitmap_left()`、`top = bitmap_top()`。
 - `lib.rs` 门控同 Task 6（`cfg(target_os = "linux")`）。
 
-- [ ] **Step 3: CI 装字体与库**
+- [x] **Step 3: CI 装字体与库**
 
 `.github/workflows/ci.yml` 的「Linux system packages」一步，`apt-get install` 的包列表追加 `libfontconfig1-dev libfreetype-dev fonts-dejavu-core fonts-wqy-zenhei`。
 
-- [ ] **Step 4: 提交并跑 CI**
+- [x] **Step 4: 提交并跑 CI**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-font-fontconfig .github/workflows/ci.yml
@@ -1270,7 +1270,7 @@ Expected: 四个作业全绿；Linux 作业里 `berth-font-fontconfig` 的测试
 - 行为：每栏一个 `Terminal`（初始 80×24）；两栏共用一个 `Rc<RefCell<Renderer>>`；每次重画：`renderer.set_scale(scale)`，`renderer.grid_size(size)` 与终端尺寸不同就 `resize`，`snapshot`，`render`，`submit`，`present`。初始内容（喂给终端）：一行 ASCII、一行 `中文 宽字符`、一个 box drawing 小表格、一行 16 色背景、一行 `😀`（macOS），并把光标留在提示符 `$ ` 后面。按键：`to_term_key` 成功时把「本地回显」的字节喂回终端——有 `text` 就喂 `text`，Enter 喂 `"\r\n$ "`，Backspace 喂 `"\x08 \x08"`——然后重画。GPU 或字体初始化失败时与计划 2 一样 `set_status` 显示原因，不 panic。
 - 与设计文档的差异：不接 PTY（计划 4）；两栏共用一个渲染器与图集
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-app/tests/input.rs`：
 
@@ -1323,21 +1323,21 @@ fn logo_is_dropped_and_unknown_keys_are_none() {
 Run: `cargo test -p berth-app --test input`
 Expected: 编译失败（`input` 模块不存在）。
 
-- [ ] **Step 2: 实现 `input.rs`、`fonts.rs`、改 `spike.rs`，测试通过**
+- [x] **Step 2: 实现 `input.rs`、`fonts.rs`、改 `spike.rs`，测试通过**
 
 Run: `cargo test -p berth-app`
 Expected: input 4 个与 smoke 2 个 PASS。
 
-- [ ] **Step 3: macOS 冒烟与截图**
+- [x] **Step 3: macOS 冒烟与截图**
 
 Run: `cargo run -p berth-app -- --smoke`
 Expected: `berth: smoke ok`。再用 `cargo run -p berth-app` 打开窗口，截取窗口图（`screencapture -l <窗口号>`）确认两栏显示文字、中文、表格边框、颜色行与 emoji。
 
-- [ ] **Step 4（人工）: Mac 上检查**
+- [x] **Step 4（人工）: Mac 上检查**
 
 把窗口切到前台：1）文字清晰、不糊、基线对齐，表格边框首尾相接；2）在一栏里打字会回显，Enter 换行并出现新提示符，Backspace 删字；3）拖动分隔条与窗口，行列数跟着变（内容按 term-core 的不重排规则截断）；4）拖到 1x 外接屏再拖回，字形清晰（没有外接屏记「未检查」）。结果写进 `docs/spike-report.md`（新增「文字管线」一节）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.lock crates/berth-app docs/spike-report.md
@@ -1359,12 +1359,12 @@ git commit -m "feat(app): 两栏显示终端网格（本地回显）"
 - 比较：尺寸必须相同；逐像素各通道差 ≤ 8 视为相同；不同的像素不超过总数的 0.5% 即通过
 - 金样不存在或 `BERTH_BLESS=1`：把实际图写到 `tests/golden/<os>.png`（bless）并通过；比较失败：把实际图写到 `target/golden/<os>-actual.png` 再失败，失败信息给出差异像素数与第一个差异坐标
 
-- [ ] **Step 1: 写测试并在 macOS 上生成金样**
+- [x] **Step 1: 写测试并在 macOS 上生成金样**
 
 写 `crates/berth-app/tests/golden.rs`。`BERTH_BLESS=1 cargo test -p berth-app --test golden` 生成 `tests/golden/macos.png`；打开图片人工确认（文字、中文、表格、色块都在，表格线连续），然后不带 `BERTH_BLESS` 再跑一次。
 Expected: 第二次 PASS。
 
-- [ ] **Step 2: CI 在失败时上传实际图**
+- [x] **Step 2: CI 在失败时上传实际图**
 
 `.github/workflows/ci.yml` 的 `test` 作业，在 `Test` 步骤之后追加：
 
@@ -1380,7 +1380,7 @@ Expected: 第二次 PASS。
 
 （`actions/upload-artifact@v7` 是 `node24`，2026-12-07 核对。）
 
-- [ ] **Step 3: 生成 Windows 与 Linux 的金样**
+- [x] **Step 3: 生成 Windows 与 Linux 的金样**
 
 还没有 `windows.png` / `linux.png` 时测试会 bless 并通过，但 CI 的工作目录用完即弃，所以要拿回来：先在测试里加一条规则——`CI` 环境变量存在且金样不存在时，把实际图写进 `target/golden/<os>-actual.png` 并**失败**（不 bless），这样第一次 CI 会失败并上传实际图。然后：
 
@@ -1395,7 +1395,7 @@ cp /tmp/gl/linux-actual.png crates/berth-app/tests/golden/linux.png
 打开两张图人工确认后提交，再跑一次 CI。
 Expected: 四个作业全绿。macOS CI（Paravirtual Metal）与本机（M3）用同一张金样，若差异超过容差，说明 Metal 在两台机器上的输出不同：把 macOS 的金样改为由 CI 生成（同 Windows / Linux 的流程），本机只跑像素级测试，写进 spike-report。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add crates/berth-app/tests/golden

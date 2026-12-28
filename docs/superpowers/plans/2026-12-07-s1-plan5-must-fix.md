@@ -42,7 +42,7 @@ S1 共 5 个计划：1–4 已完成 → **5 必修项（本计划）**。
   - holder 与 daemon 在 accept 之后、读任何帧之前调用；false 时丢弃连接并 `log::warn!("rejected connection from uid …")`
 - Windows 上这一 Task 不做（Task 2 的 DACL 在系统层面拒绝）
 
-- [ ] **Step 1: 写失败的测试**（追加到 `crates/berth-pty/tests/socket.rs`，`#[cfg(unix)]`）：
+- [x] **Step 1: 写失败的测试**（追加到 `crates/berth-pty/tests/socket.rs`，`#[cfg(unix)]`）：
 
 ```rust
 #[cfg(unix)]
@@ -72,19 +72,19 @@ fn peer_check_errors_are_rejections() {
 
 （uid 不同的路径无法在单用户 CI 上构造；由 `peer_uid_ok` 的比较逻辑与代码审查保证。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-pty --test socket`
 Expected: 编译失败（`peer_uid_ok` 不存在）。
 
-- [ ] **Step 3: 实现** `peer_uid_ok`，并在 `holder.rs` 的 accept 循环与 `berthd/src/server.rs` 的 `connection` 开头调用。tokio 版 `Stream` 若没有 `peer_creds`，在 accept 后用 `match` 取出内部的 Unix 流（`Stream::UdSocket`）调用其 `peer_creds()`；记 Ruling。
+- [x] **Step 3: 实现** `peer_uid_ok`，并在 `holder.rs` 的 accept 循环与 `berthd/src/server.rs` 的 `connection` 开头调用。tokio 版 `Stream` 若没有 `peer_creds`，在 accept 后用 `match` 取出内部的 Unix 流（`Stream::UdSocket`）调用其 `peer_creds()`；记 Ruling。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-pty --test socket && cargo build -p berth-pty -p berthd && cargo test -p berthd`
 Expected: socket 新增 2 个通过；berthd 全部通过（同用户连接不受影响）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-pty crates/berthd
@@ -106,7 +106,7 @@ git commit -m "feat(security): Unix 上校验对端 uid（daemon 与持有进程
   - `pub fn pipe_security() -> io::Result<interprocess::os::windows::security_descriptor::SecurityDescriptor>`：`SecurityDescriptor::deserialize(&U16CString::from_str(sddl))`
   - holder 与 daemon 创建监听时 `.security_descriptor(pipe_security()?)`；失败时启动失败（不退回默认描述符）
 
-- [ ] **Step 1: 写失败的测试**（`#[cfg(windows)]`）：
+- [x] **Step 1: 写失败的测试**（`#[cfg(windows)]`）：
 
 ```rust
 #[cfg(windows)]
@@ -132,19 +132,19 @@ fn secured_pipe_still_accepts_the_owner() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**（只能在 Windows 上：交叉 clippy 确认编译失败即可）
+- [x] **Step 2: 运行确认失败**（只能在 Windows 上：交叉 clippy 确认编译失败即可）
 
 Run: `cargo clippy -p berth-pty --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 编译失败（函数不存在）。
 
-- [ ] **Step 3: 实现**，并在两处监听创建时使用。
+- [x] **Step 3: 实现**，并在两处监听创建时使用。
 
-- [ ] **Step 4: 交叉检查 + CI**
+- [x] **Step 4: 交叉检查 + CI**
 
 Run: `cargo clippy -p berth-pty --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 无警告。Windows CI 上两个新测试与全部 berthd / berth-cli 测试通过（证明所有者仍能连接）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-pty crates/berthd
@@ -165,7 +165,7 @@ git commit -m "feat(security): Windows 命名管道只允许当前用户（DACL�
 - `kill_tree` 的扫描：会话成员 ∪（Linux）以持有进程为祖先的进程 ∪ 环境带 `BERTH_HOLDER=<tag>` 的进程；读不到的条目跳过
 - macOS 读环境：`sysctl([CTL_KERN, KERN_PROCARGS2, pid])`，跳过 argc 与参数，解析之后的 `KEY=VALUE`
 
-- [ ] **Step 1: 转正测试**：去掉 `pty_unix.rs` 第 273 行的 `#[ignore]`，并追加：
+- [x] **Step 1: 转正测试**：去掉 `pty_unix.rs` 第 273 行的 `#[ignore]`，并追加：
 
 ```rust
 #[test]
@@ -177,19 +177,19 @@ fn unreadable_environ_is_skipped() {
 
 （`berth_pty::pty::process_has_tag(pid: u32, tag: &str) -> bool` 公开供测试。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-pty --test pty_unix`
 Expected: 转正的 setsid 逃逸测试失败（逃逸的进程仍在）；新测试编译失败。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-pty && cargo build -p berth-pty -p berthd && cargo test -p berthd -p berth-cli`
 Expected: 全部通过（macOS 本机；Linux 由 CI）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-pty
@@ -207,9 +207,9 @@ git commit -m "feat(pty): setsid 逃逸的后代进程也随 pane 结束（环�
 **Interfaces:**
 - 测试：在 Windows 上用随包 ConPTY 起 `cmd.exe`；用 `CreateToolhelp32Snapshot` 找出父进程为当前测试进程、名为 `OpenConsole.exe` 的进程 pid；`kill_tree(3 s)`；断言 5 秒内这些 pid 都已退出（`OpenProcess` + `WaitForSingleObject`）。若 OpenConsole 的父进程不是测试进程（随包 ConPTY 的实现细节），改为按「创建时间在 spawn 之后、名为 OpenConsole.exe」查找，记 Ruling。
 
-- [ ] **Step 1: 写测试**（`#[cfg(windows)]`），交叉 clippy 编译通过。
+- [x] **Step 1: 写测试**（`#[cfg(windows)]`），交叉 clippy 编译通过。
 
-- [ ] **Step 2: 跑 CI**
+- [x] **Step 2: 跑 CI**
 
 ```bash
 git add crates/berth-pty
@@ -219,7 +219,7 @@ git push && gh workflow run ci --ref main
 
 Expected: 四个作业全绿；若该测试失败，说明 OpenConsole 不随 Job 结束：在持有进程里把它加进 Job（按 pid 打开后 `AssignProcessToJobObject`），重跑直到通过。
 
-- [ ] **Step 3: 写结论并提交**：docs/03 第 5.3 节写明 OpenConsole 的归属与结束方式（以 CI 结果为据），spike-report 的「S1 必修」各项标注完成情况（第 5 项留给 S1b）。
+- [x] **Step 3: 写结论并提交**：docs/03 第 5.3 节写明 OpenConsole 的归属与结束方式（以 CI 结果为据），spike-report 的「S1 必修」各项标注完成情况（第 5 项留给 S1b）。
 
 ```bash
 git add docs/03-daemon.md docs/spike-report.md

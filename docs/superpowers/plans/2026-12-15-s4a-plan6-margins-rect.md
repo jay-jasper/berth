@@ -40,8 +40,8 @@
 - `?69`：可切换；关掉时左右边距回到整行。`CSI Pl ; Pr s`（开着 `?69` 时）：设边距并把光标放到原点；至少两列宽，否则不动。软复位、全复位、resize 把边距放回整行。
 - 光标：CUF / CUB / HPR / CHA / HPA / CUP / HVP 在原点模式下从左边距算起并出不了边距；不在原点模式时，CUF / CUB 从边距里面出发的停在边距上，从外面出发的停在屏幕边上。CR 回到左边距（光标在左边距左边时回到第一列）；BS 停在左边距；制表停在右边距；光标位置报告在原点模式下按边距内的坐标报。
 - 写字：在边距里面写到右边距就待换行，折到下一行的左边距；到了下边距就只滚这个矩形。在右边距右边的按屏幕边界折行。REP 同。
-- [ ] 测试（先写，每条注明 esctest2 的用例名）；实现；esctest 的 BS / CHA / CHT / CR / CUB / CUF / CUP / HPR / HVP / DECSET_DECLRMM / DECSET_DECOM / DECSET_DECAWM / REP / SM 里与左右边距有关的转绿。
-- [ ] 提交 `feat(term-core): 左右边距（DECLRMM / DECSLRM）与光标`。
+- [x] 测试（先写，每条注明 esctest2 的用例名）；实现；esctest 的 BS / CHA / CHT / CR / CUB / CUF / CUP / HPR / HVP / DECSET_DECLRMM / DECSET_DECOM / DECSET_DECAWM / REP / SM 里与左右边距有关的转绿。
+- [x] 提交 `feat(term-core): 左右边距（DECLRMM / DECSLRM）与光标`。
 
 ### Task 2: 矩形滚动原语与上下滚动、行与字符的插入删除
 
@@ -49,8 +49,8 @@
 
 - `Grid::scroll_rect_up / down(top, bottom, x0, x1, n, pen)`；`insert_blanks` / `delete_chars` 加一个「到哪一列为止」。
 - LF / IND / NEL / VT / FF / RI：光标在左右边距之内、到了上下边距时滚矩形；在左右边距之外时到了上下边距不滚也不动。SU / SD 滚矩形。IL / DL：光标在两组边距之内才做，只动边距内的列，光标到左边距。ICH / DCH：光标在边距之内才做，只挪到右边距为止。
-- [ ] 测试；实现；DCH / DL / ICH / IL / IND / LF / NEL / RI / SD / SU / VT / FF / VPR 转绿。
-- [ ] 提交 `feat(term-core): 左右边距下的滚动与插入删除`。
+- [x] 测试；实现；DCH / DL / ICH / IL / IND / LF / NEL / RI / SD / SU / VT / FF / VPR 转绿。
+- [x] 提交 `feat(term-core): 左右边距下的滚动与插入删除`。
 
 ### Task 3: 列操作
 
@@ -59,31 +59,31 @@
 - DECIC（`CSI Pn ' }`）/ DECDC（`CSI Pn ' ~`）：在光标所在的列插入 / 删除 n 列，范围是上下边距 × 光标列到右边距；光标在边距之外时不做。
 - DECFI（`ESC 9`）/ DECBI（`ESC 6`）：光标右 / 左移一格；已经在右 / 左边距上时整个矩形左 / 右挪一列；在边距之外的屏幕边上时不动。
 - SL / SR（`CSI Pn SP @` / `CSI Pn SP A`）：矩形左 / 右挪 n 列。
-- [ ] 测试；实现；DECIC / DECDC / DECFI / DECBI 转绿。
-- [ ] 提交 `feat(term-core): 列的插入、删除与水平滚动`。
+- [x] 测试；实现；DECIC / DECDC / DECFI / DECBI 转绿。
+- [x] 提交 `feat(term-core): 列的插入、删除与水平滚动`。
 
 ### Task 4: 矩形的填充、擦除、复制
 
 **Files:** Create `crates/term-core/src/rect.rs`；Modify `screen.rs`；Test `tests/rect.rs`。
 
 - DECFRA（`CSI Pc ; Pt ; Pl ; Pb ; Pr $ x`）：用字符 Pc（32–126、160–255）与当前画笔填；DECERA（`$ z`）：擦成空白，不管保护；DECSERA（`$ {`）：只擦没有 DECSCA 保护的，不改属性；DECCRA（`CSI Pts ; Pls ; Pbs ; Prs ; Pps ; Ptd ; Pld ; Ppd $ v`）：复制，源与目的可以重叠（先取出来再写），目的越界的部分裁掉。
-- [ ] 测试；实现；DECFRA / DECERA / DECSERA / DECCRA 转绿。
-- [ ] 提交 `feat(term-core): 矩形的填充、擦除与复制`。
+- [x] 测试；实现；DECFRA / DECERA / DECSERA / DECCRA 转绿。
+- [x] 提交 `feat(term-core): 矩形的填充、擦除与复制`。
 
 ### Task 5: 矩形的属性修改
 
 **Files:** Modify `rect.rs`、`screen.rs`、`reports.rs`（DECRQSS 的 `*x`）；Test `tests/rect.rs`。
 
 - DECSACE（`CSI Ps * x`）：0 / 1 = 流（从起点到终点，中间的行取整行），2 = 矩形。DECCARA（`$ r`）：把范围内每格的属性按后面的 SGR 参数改（0、1、4、5、7、22、24、25、27；不改颜色）；DECRARA（`$ t`）：翻转（1、4、5、7；0 = 四个都翻）。
-- [ ] 测试；实现；DECCARA / DECRARA 的两组各 10 个转绿。
-- [ ] 提交 `feat(term-core): 矩形的属性修改（DECCARA / DECRARA / DECSACE）`。
+- [x] 测试；实现；DECCARA / DECRARA 的两组各 10 个转绿。
+- [x] 提交 `feat(term-core): 矩形的属性修改（DECCARA / DECRARA / DECSACE）`。
 
 ### Task 6: 声称、attach、收尾
 
 **Files:** Modify `reports.rs`（DA1、DECRQSS `s`）、`attach.rs`、`tools/berth-rec`（快照表头的边距）、`tools/oracle`、`corpus/`（一段 `raw/13-margins`）、`tools/esctest/README.md`、`docs/01`、`docs/11`、`docs/spike-report.md`。
 
-- [ ] DA1 `?62;6;21;22;28c`；DECRQSS `$qs`；attach 回放与 detach 恢复；快照表头在边距不是整行时带 `lr=l,r`。
-- [ ] 语料一段（合成内容：边距里的滚动、矩形填充与复制）；对照的结论（alacritty 不支持左右边距）。
-- [ ] 两个模糊目标各 10 分钟；fmt、clippy（含 Windows 交叉）、`cargo test --workspace`。
-- [ ] 文档：docs/01 第 4.3 节「不做」里划掉这两类并写落地；esctest 的数字与类别表；S4a 结项报告里「没达到的一条」改成结果。
-- [ ] 提交 `docs: S4a 计划 6 收尾`，推送，CI。
+- [x] DA1 `?62;6;21;22;28c`；DECRQSS `$qs`；attach 回放与 detach 恢复；快照表头在边距不是整行时带 `lr=l,r`。
+- [x] 语料一段（合成内容：边距里的滚动、矩形填充与复制）；对照的结论（alacritty 不支持左右边距）。
+- [x] 两个模糊目标各 10 分钟；fmt、clippy（含 Windows 交叉）、`cargo test --workspace`。
+- [x] 文档：docs/01 第 4.3 节「不做」里划掉这两类并写落地；esctest 的数字与类别表；S4a 结项报告里「没达到的一条」改成结果。
+- [x] 提交 `docs: S4a 计划 6 收尾`，推送，CI。

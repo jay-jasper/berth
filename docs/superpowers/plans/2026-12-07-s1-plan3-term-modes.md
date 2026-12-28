@@ -44,7 +44,7 @@ S1 共 5 个计划：1 term-proto（完成）→ 2 berthd 核心（完成）→ 
   - 鼠标规则：`?1000h` / `?1002h` / `?1003h` 设为对应级别；`?100Nl` 只在当前级别等于它时置 `Off`
   - modifyOtherKeys：`CSI > 4 ; n m` 置 `n`（取 0–2），`CSI > 4 m` 置 0；不影响 SGR
 
-- [ ] **Step 1: 写失败的测试** `crates/term-core/tests/modes.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-core/tests/modes.rs`：
 
 ```rust
 use term_core::{Modes, MouseTracking, TermEngine, Terminal};
@@ -89,19 +89,19 @@ fn modify_other_keys_is_not_sgr() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test modes`
 Expected: 编译失败（`Modes`、`modes()` 不存在）。
 
-- [ ] **Step 3: 实现**：`Screen` 的 `cursor_visible` 保留（渲染用），`Modes` 由 `Terminal::modes` 从 `Screen` 字段组装。
+- [x] **Step 3: 实现**：`Screen` 的 `cursor_visible` 保留（渲染用），`Modes` 由 `Terminal::modes` 从 `Screen` 字段组装。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core`
 Expected: modes 4 个通过；term-core 原有测试全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-core
@@ -127,7 +127,7 @@ git commit -m "feat(term-core): Modes 与鼠标、焦点、modifyOtherKeys 等�
   - RIS（`ESC c`）：离开备用屏、所有模式回默认
 - Produces（供 Task 4 用，`pub(crate)`）：`Screen::main_grid(&self) -> &Grid`（当前在主屏时就是 `grid`，在备用屏时是另存的那份）、`Screen::alt_saved_cursor(&self) -> Option<(u16, u16)>`（`?1049h` 保存的主屏光标）
 
-- [ ] **Step 1: 写失败的测试** `crates/term-core/tests/alt_screen.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-core/tests/alt_screen.rs`：
 
 ```rust
 use term_core::{TermEngine, Terminal};
@@ -188,19 +188,19 @@ fn ris_resets_modes_and_leaves_alt() {
 
 （`Terminal::cursor()` 与 `row_text()` 已存在。`ris_resets_modes_and_leaves_alt` 里的 `\x1b[>1u` 在 Task 3 才生效；Task 2 时它被忽略，测试仍应通过。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test alt_screen`
 Expected: 失败（`alt_screen` 恒为 false、内容不切换）。
 
-- [ ] **Step 3: 实现**：`Screen` 加 `other: Grid`（另一套网格，尺寸与当前一致）与 `alt: bool`；切换用 `std::mem::swap(&mut self.grid, &mut self.other)`；切换后全部行标脏。
+- [x] **Step 3: 实现**：`Screen` 加 `other: Grid`（另一套网格，尺寸与当前一致）与 `alt: bool`；切换用 `std::mem::swap(&mut self.grid, &mut self.other)`；切换后全部行标脏。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core`
 Expected: alt_screen 5 个通过；其余全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-core
@@ -219,7 +219,7 @@ git commit -m "feat(term-core): 备用屏（47 / 1047 / 1049）"
 - Consumes: Task 1、2
 - 语义（Kitty 键盘协议「渐进增强」一节）：`CSI > f u` 压栈；`CSI < n u` 弹出 n 层（默认 1，空栈弹出无事）；`CSI = f ; m u` 修改栈顶（m：1 置为 f、2 按位或、3 按位清除，默认 1；空栈时先压一个 0）；`CSI ? u` 应答 `CSI ? <栈顶> u`。主屏、备用屏各一个栈；栈深上限 16。
 
-- [ ] **Step 1: 写失败的测试** `crates/term-core/tests/kitty_keys.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-core/tests/kitty_keys.rs`：
 
 ```rust
 use term_core::{TermEngine, Terminal};
@@ -271,19 +271,19 @@ fn stack_is_bounded_and_pop_is_safe() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test kitty_keys`
 Expected: 失败（`kitty_flags` 恒为 0、无应答）。
 
-- [ ] **Step 3: 实现**：在 `csi_dispatch` 里处理 `(Some(b'>'), b'u')`、`(Some(b'<'), b'u')`、`(Some(b'='), b'u')`、`(Some(b'?'), b'u')`。parser 若不把 `<` / `=` 识别为私有前缀，同时修 parser（`0x3C–0x3F` 都是私有前缀字节，ECMA-48 5.4.2），并在 `crates/term-core/tests/parser.rs` 加一条断言。
+- [x] **Step 3: 实现**：在 `csi_dispatch` 里处理 `(Some(b'>'), b'u')`、`(Some(b'<'), b'u')`、`(Some(b'='), b'u')`、`(Some(b'?'), b'u')`。parser 若不把 `<` / `=` 识别为私有前缀，同时修 parser（`0x3C–0x3F` 都是私有前缀字节，ECMA-48 5.4.2），并在 `crates/term-core/tests/parser.rs` 加一条断言。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core`
 Expected: kitty_keys 4 个通过；`ris_resets_modes_and_leaves_alt` 仍通过；其余全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-core
@@ -312,7 +312,7 @@ git commit -m "feat(term-core): Kitty 键盘标志栈与查询应答"
   - `pub fn detach_sequence(m: &Modes) -> Vec<u8>`：在备用屏时 `ESC[?1049l`；然后 `?2004l`、`?1l`、`?1000l ?1002l ?1003l ?1006l ?1015l`、`?1004l`、`kitty_flags != 0` 时 `ESC[<u`、`ESC[>4m`、`?25h`、`ESC[r`、`ESC[0m`
   - `Screen` 增加只读访问器（`pub(crate)`）：`pen()`、`scroll_region() -> (u16, u16)`、`wrap_pending()`
 
-- [ ] **Step 1: 写失败的测试** `crates/term-core/tests/attach.rs`（核心是回放：A 是 pane 的终端，B 是一个全新终端模拟「用户的终端」）：
+- [x] **Step 1: 写失败的测试** `crates/term-core/tests/attach.rs`（核心是回放：A 是 pane 的终端，B 是一个全新终端模拟「用户的终端」）：
 
 ```rust
 use term_core::attach::{attach_sequence, detach_sequence};
@@ -377,19 +377,19 @@ fn detach_restores_defaults() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-core --test attach`
 Expected: 编译失败（`attach` 模块不存在）。
 
-- [ ] **Step 3: 实现** `src/attach.rs`。只读 `Terminal` 状态；不改动它。
+- [x] **Step 3: 实现** `src/attach.rs`。只读 `Terminal` 状态；不改动它。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-core`
 Expected: attach 5 个通过；其余全部通过。若某个回放测试失败，修的是生成器而不是放宽断言；确实是 term-core 解析缺陷时一并修复并在 `tests/robustness.rs` 加最小复现。
 
-- [ ] **Step 5: 全量验证、提交并跑 CI**
+- [x] **Step 5: 全量验证、提交并跑 CI**
 
 Run: `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 全部通过，无警告。

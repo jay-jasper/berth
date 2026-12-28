@@ -49,7 +49,7 @@ S1 共 5 个计划，按顺序执行：**1 term-proto（本计划）** → 2 ber
   - `pub struct FrameReader`：`new() -> Self`、`push(&mut self, bytes: &[u8])`、`next_frame(&mut self) -> Result<Option<RawFrame>, FrameError>`
   - `#[derive(Debug, thiserror::Error)] pub enum FrameError { TooLarge(u32), TooShort(u32), Compressed, Decode(String), UnexpectedKind(u8) }`
 
-- [ ] **Step 1: 写失败的测试** `crates/term-proto/tests/frame.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-proto/tests/frame.rs`：
 
 ```rust
 use term_proto::frame::{encode_raw, FrameError, FrameKind, FrameReader, MAX_FRAME};
@@ -120,19 +120,19 @@ fn data_stream_kinds_are_marked() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-proto --test frame`
 Expected: 编译失败（`term_proto` 不存在）。
 
-- [ ] **Step 3: 实现** `crates/term-proto/Cargo.toml`（`prost.workspace = true`、`thiserror.workspace = true`；`[lints] workspace = true`）、`src/lib.rs`（`pub mod frame;`）、`src/frame.rs`。`FrameReader` 用一个 `Vec<u8>` 缓冲：先看够 4 字节读长度，长度 `> MAX_FRAME` 立刻 `TooLarge`、`< 2` 立刻 `TooShort`，不预分配；够一整帧才切出。`flags & FLAG_ZSTD != 0` → `Compressed`；其他保留位忽略。
+- [x] **Step 3: 实现** `crates/term-proto/Cargo.toml`（`prost.workspace = true`、`thiserror.workspace = true`；`[lints] workspace = true`）、`src/lib.rs`（`pub mod frame;`）、`src/frame.rs`。`FrameReader` 用一个 `Vec<u8>` 缓冲：先看够 4 字节读长度，长度 `> MAX_FRAME` 立刻 `TooLarge`、`< 2` 立刻 `TooShort`，不预分配；够一整帧才切出。`flags & FLAG_ZSTD != 0` → `Compressed`；其他保留位忽略。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-proto --test frame`
 Expected: 7 个测试全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/term-proto
@@ -172,7 +172,7 @@ git commit -m "feat(proto): term-proto 骨架与帧编解码"
   - `pub enum Frame { Hello(Hello), HelloAck(HelloAck), Command(CommandEnvelope), CommandReply(CommandReply), StatePatch(StatePatch), Snapshot(Snapshot), Ping(Ping), Pong(Pong), Bye(Bye), PaneInput(PaneInput), PaneResize(PaneResize), Request(Request), Response(Response), Attach(Attach), AttachReply(AttachReply), AttachOutput(AttachOutput), Detach(Detach), Detached(Detached) }`
   - `impl Frame { pub fn kind(&self) -> FrameKind; pub fn encode(&self) -> Result<Vec<u8>, FrameError>; pub fn decode(raw: &RawFrame) -> Result<Option<Frame>, FrameError> }`：`decode` 对未知 kind 与 S1 未实现的保留 kind（6–11、16）返回 `Ok(None)`；载荷解不开返回 `FrameError::Decode`
 
-- [ ] **Step 1: 写失败的测试** `crates/term-proto/tests/msg.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-proto/tests/msg.rs`：
 
 ```rust
 use prost::Message;
@@ -253,19 +253,19 @@ fn every_frame_variant_maps_to_its_kind() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-proto --test msg`
 Expected: 编译失败（`msg`、`frame_msg` 不存在）。
 
-- [ ] **Step 3: 实现** `src/msg.rs`、`src/frame_msg.rs`，`lib.rs` 加 `pub mod msg; pub mod frame_msg;`。oneof 用 prost 的约定：字段 `#[prost(oneof = "command_envelope::Command", tags = "10, 11, 12, 13")] pub command: Option<command_envelope::Command>`，模块 `command_envelope` 里 `#[derive(Clone, PartialEq, prost::Oneof)] pub enum Command`。枚举字段用 `#[prost(enumeration = "Reason", tag = "2")] pub reason: i32`。
+- [x] **Step 3: 实现** `src/msg.rs`、`src/frame_msg.rs`，`lib.rs` 加 `pub mod msg; pub mod frame_msg;`。oneof 用 prost 的约定：字段 `#[prost(oneof = "command_envelope::Command", tags = "10, 11, 12, 13")] pub command: Option<command_envelope::Command>`，模块 `command_envelope` 里 `#[derive(Clone, PartialEq, prost::Oneof)] pub enum Command`。枚举字段用 `#[prost(enumeration = "Reason", tag = "2")] pub reason: i32`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p term-proto`
 Expected: frame 7 个、msg 7 个全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/term-proto
@@ -289,7 +289,7 @@ git commit -m "feat(proto): S1 消息类型与帧映射"
   - `term_proto::schema::diff(baseline: &BTreeSet<String>, current: &BTreeSet<String>) -> Vec<String>`：baseline 中有、current 中没有的行（= 删除或改动），带「可能是改了标签号或类型」的提示
   - `term_proto::samples::golden_v1() -> Vec<(&'static str, Frame)>`：**冻结**的 S1 样本副本（以后只允许在加字段时补 `..Default::default()`，不改已有值）
 
-- [ ] **Step 1: 写失败的测试** `crates/term-proto/tests/compat.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-proto/tests/compat.rs`：
 
 ```rust
 use std::collections::BTreeSet;
@@ -356,24 +356,24 @@ fn golden_v1_bytes_still_decode() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-proto --test compat`
 Expected: 编译失败（`samples`、`schema` 不存在）。
 
-- [ ] **Step 3: 实现** `src/schema.rs`、`src/samples.rs`（`lib.rs` 里 `pub mod schema; pub mod samples;`，不加 `cfg(test)`：计划 2 的 daemon 测试也用样本）。线格式扫描只需 varint、64 位、长度分隔、32 位四种线类型（group 视为扫描失败）。
+- [x] **Step 3: 实现** `src/schema.rs`、`src/samples.rs`（`lib.rs` 里 `pub mod schema; pub mod samples;`，不加 `cfg(test)`：计划 2 的 daemon 测试也用样本）。线格式扫描只需 varint、64 位、长度分隔、32 位四种线类型（group 视为扫描失败）。
 
-- [ ] **Step 4: 生成基准与黄金文件，再验证**
+- [x] **Step 4: 生成基准与黄金文件，再验证**
 
 Run: `BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto --test compat && cargo test -p term-proto`
 Expected: 全部通过；`schema/baseline.txt` 每行形如 `Command.10 3 varint`；`golden/v1/` 下每个样本一个 `.bin`。人工看一眼 baseline：每个消息的每个标签都在（样本漏了字段这里会少行）。
 
-- [ ] **Step 5: 证明测试能抓到不兼容的改动**（不提交这个改动）
+- [x] **Step 5: 证明测试能抓到不兼容的改动**（不提交这个改动）
 
 把 `PaneResize.cols` 的类型临时改成 `string`，运行 `cargo test -p term-proto --test compat`。
 Expected: `schema_matches_baseline` 与 `golden_v1_bytes_still_decode` 失败，信息里有 `PaneResize 2 varint`。然后 `git checkout crates/term-proto/src`。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add crates/term-proto
@@ -396,7 +396,7 @@ git commit -m "test(proto): schema 快照与黄金字节兼容性测试"
   - `pub struct FrameStream<R> { .. }`：`new(r: R) -> Self`、`read(&mut self) -> Result<Option<Frame>, FrameError>`（`Ok(None)` = 对端正常关闭；跳过未知 / 保留 kind 的帧，继续读下一帧；读到半帧时 EOF 报 `FrameError::Decode("truncated")`）
   - `FrameError` 增加 `Io(#[from] std::io::Error)`
 
-- [ ] **Step 1: 写失败的测试** `crates/term-proto/tests/io.rs`：
+- [x] **Step 1: 写失败的测试** `crates/term-proto/tests/io.rs`：
 
 ```rust
 use std::io::Cursor;
@@ -427,19 +427,19 @@ fn eof_inside_a_frame_is_an_error() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p term-proto --test io`
 Expected: 编译失败（`io` 模块不存在）。
 
-- [ ] **Step 3: 实现** `src/io.rs`（`FrameStream` 内部用 Task 1 的 `FrameReader`，每次 `read` 8 KiB），更新两份文档。
+- [x] **Step 3: 实现** `src/io.rs`（`FrameStream` 内部用 Task 1 的 `FrameReader`，每次 `read` 8 KiB），更新两份文档。
 
-- [ ] **Step 4: 全量验证**
+- [x] **Step 4: 全量验证**
 
 Run: `cargo test -p term-proto && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 测试全部通过，两个目标 clippy 无警告。
 
-- [ ] **Step 5: 提交并跑 CI**
+- [x] **Step 5: 提交并跑 CI**
 
 ```bash
 git add crates/term-proto docs/08-protocol-transport.md docs/10-agent-cli.md

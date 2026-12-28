@@ -40,7 +40,7 @@ S1b 共 4 个计划：1 屏幕推送 → 2 界面模型与镜像 → 3 窗口接
 - 内部：`static QUEUE: Mutex<VecDeque<Box<dyn FnOnce() + Send>>>`；主 run loop 上加一个 order 为负（先于其他 source）的 `CFRunLoopSource`，其 `perform` 回调取空队列依次执行；`post_ui` 入队后 `CFRunLoopSourceSignal` + `CFRunLoopWakeUp(main)`。source 在 `platform::run` 里、进入事件循环前创建；创建之前调用 `post_ui` 的闭包先进队列，创建时若队列非空立即 signal。
 - 为了能测：把「队列 + source」做成 `struct UiQueue` 绑定到给定的 run loop，`post_ui` 用绑定到主 run loop 的那一个。
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
 
 ```rust
 #[test]
@@ -56,19 +56,19 @@ fn post_from_the_loop_thread_is_deferred() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-shell --lib`
 Expected: 编译失败（`UiQueue` 不存在）。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过并冒烟**
+- [x] **Step 4: 运行确认通过并冒烟**
 
 Run: `cargo test -p berth-shell && cargo run -p berth-app -- --smoke`
 Expected: 通过；`berth: smoke ok`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-shell Cargo.lock
@@ -93,7 +93,7 @@ git commit -m "perf(shell): macOS 的 post_ui 走高优先级 run loop source"
 - `berth-app`：`WindowId` 与 `WindowHandle.0` 一一对应，画布 slot = 窗口 id；所有窗口共用一个 GPU 与渲染器。
 - `berth-ui-model`（小问题）：关窗后对仍显示该 pane 的窗口重新判断尺寸归属并发尺寸；`NewPane` 与 `resize_if_owner` 都不发 0×0（`NewPane` 画布尺寸为 0 时用 80×24）。
 
-- [ ] **Step 1: 写失败的测试**（model.rs 追加）：
+- [x] **Step 1: 写失败的测试**（model.rs 追加）：
 
 ```rust
 #[test]
@@ -107,19 +107,19 @@ fn zero_canvas_size_is_never_sent() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-ui-model`
 Expected: 两个新测试失败。
 
-- [ ] **Step 3: 实现** model 的两处、`berth-shell` 的多窗口、`berth-app` 的多窗口与 Cmd+N。
+- [x] **Step 3: 实现** model 的两处、`berth-shell` 的多窗口、`berth-app` 的多窗口与 Cmd+N。
 
-- [ ] **Step 4: 运行确认通过并冒烟**
+- [x] **Step 4: 运行确认通过并冒烟**
 
 Run: `cargo test -p berth-ui-model -p berth-shell -p berth-app && cargo run -p berth-app -- --smoke`
 Expected: 通过；`berth: smoke ok`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-shell crates/berth-app crates/berth-ui-model
@@ -140,7 +140,7 @@ git commit -m "feat: 多窗口（Cmd+N），每个窗口独立选择 pane"
 - `SidebarAction` 新增 `NewCommand(String)`；`New` 保留给「打开弹层」。
 - `parse_command`：按 Unicode 空白切分，去掉空项；结果为空返回 None。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```rust
 #[test]
@@ -155,19 +155,19 @@ fn command_is_split_on_whitespace() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-app --lib command`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**弹层与 `parse_command`。
+- [x] **Step 3: 实现**弹层与 `parse_command`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-app && cargo run -p berth-app -- --smoke`
 Expected: 通过；`berth: smoke ok`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-shell crates/berth-app
@@ -181,16 +181,16 @@ git commit -m "feat: 新建 pane 的弹层（侧栏 + 新建、Cmd+T）"
 **Files:**
 - Modify: `docs/spike-report.md`（新增「S1b 验收」一节：手动验收八项的结果、延迟复测的分段数据、弹层层级与副窗口的结论）、`docs/06-shell-nsh.md`（第 9 节弹层层级、副窗口两项的结论）、`docs/12-roadmap.md`（第 2 节「nsh 弹层盖在视图上方；第二个窗口也能挂终端」的 macOS 结论）
 
-- [ ] **Step 1: 本地全量检查与 CI**
+- [x] **Step 1: 本地全量检查与 CI**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`，然后 `git push && gh workflow run ci --ref main -R jay-jasper/berth`
 Expected: 四个作业全绿。
 
-- [ ] **Step 2: 整体审查（opus）并修复**（按 executing-plans 的 Final Review）。
+- [x] **Step 2: 整体审查（opus）并修复**（按 executing-plans 的 Final Review）。
 
-- [ ] **Step 3: 手动验收（负责人，macOS 真机，release 构建）**：规格第 6 节八项。给负责人的步骤里写明：先 `cargo build --release -p berth-pty -p berthd -p berth-cli -p berth-app`；延迟复测用 `berth pane new -- cat` 后在窗口里选中它，敲 ≥150 个字符，读窗口进程打印的 `berth: latency` 行。
+- [x] **Step 3: 手动验收（负责人，macOS 真机，release 构建）**：规格第 6 节八项。给负责人的步骤里写明：先 `cargo build --release -p berth-pty -p berthd -p berth-cli -p berth-app`；延迟复测用 `berth pane new -- cat` 后在窗口里选中它，敲 ≥150 个字符，读窗口进程打印的 `berth: latency` 行。
 
-- [ ] **Step 4: 写结论并提交**
+- [x] **Step 4: 写结论并提交**
 
 ```bash
 git add docs/spike-report.md docs/06-shell-nsh.md docs/12-roadmap.md

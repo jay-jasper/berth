@@ -39,8 +39,8 @@
 **Files:** Create `crates/term-core/src/osc.rs`；Modify `screen.rs`（`osc_dispatch` 只做分派）、`engine.rs`（`TermEvent::Cwd`）、`parser.rs`（按编号的上限：OSC 52 为 100 KiB）；Test `crates/term-core/tests/osc.rs`（把现有的 OSC 测试搬过来）。
 
 - OSC 0 / 2 标题（已有）、OSC 1 图标名（忽略）、OSC 7 cwd（`file://host/path`：只取路径，百分号解码，主机名不是本机时丢弃——留给 daemon 判断，内核给出主机与路径）。标题栈：`CSI 22 ; Ps t` 压、`CSI 23 ; Ps t` 弹（深度上限 10；vim 进出时用）。
-- [ ] 测试（先写）；实现；esctest 基线更新。
-- [ ] 提交 `feat(term-core): OSC 解析拆分、cwd、标题栈`。
+- [x] 测试（先写）；实现；esctest 基线更新。
+- [x] 提交 `feat(term-core): OSC 解析拆分、cwd、标题栈`。
 
 ### Task 2: 颜色的设置、查询与复位
 
@@ -48,8 +48,8 @@
 
 - OSC 4（调色板项）、10 / 11 / 12（前景、背景、光标色）：设置（`rgb:rr/gg/bb`、`#rrggbb`、`rgb:rrrr/gggg/bbbb` 几种写法；颜色名不认）、查询（`?` → `rgb:rrrr/gggg/bbbb`）、复位（OSC 104、110、111、112）。默认色由宿主给（`set_default_colors`），没给过时用内置的一套。
 - 这是 nvim / vim / fzf 等判断深浅色主题的办法（查 OSC 11）；esctest2 里约 47 个用例。
-- [ ] 测试（先写；`ChangeColorTests`、`ChangeDynamicColorTests`、`ChangeSpecialColorTests`、`Reset*`）；实现；esctest 基线更新。
-- [ ] 提交 `feat(term-core): 颜色的设置、查询与复位（OSC 4 / 10–12 / 104 / 110–112）`。
+- [x] 测试（先写；`ChangeColorTests`、`ChangeDynamicColorTests`、`ChangeSpecialColorTests`、`Reset*`）；实现；esctest 基线更新。
+- [x] 提交 `feat(term-core): 颜色的设置、查询与复位（OSC 4 / 10–12 / 104 / 110–112）`。
 
 ### Task 3: 超链接、剪贴板写入、命令标记
 
@@ -58,23 +58,23 @@
 - OSC 8：`OSC 8 ; params ; URI ST` 打开、`OSC 8 ; ; ST` 关闭；`id=` 参数相同的算同一个链接；每屏一张去重表，引用计数，上限 4096 条（满了之后新链接不记，文字照常写）。
 - OSC 52：`OSC 52 ; Pc ; base64 ST` → `TermEvent::Clipboard { selection, data }`（解码后的字节，上限 100 KiB）；`?` 读请求丢弃。
 - OSC 133 A / B / C / D（提示符开始、命令开始、输出开始、命令结束带退出码）→ `TermEvent::Mark`，并记在行上（行元数据，滚动时跟着走）。现有的「133;A 丢弃临时状态」行为保留。
-- [ ] 测试（先写）；实现；模糊测试 2 分钟（引用计数的不变量加进 `terminal` 目标与 `robustness.rs`：表里每一条的计数等于屏幕上引用它的格子数）。
-- [ ] 提交 `feat(term-core): 超链接、剪贴板写入、命令标记`。
+- [x] 测试（先写）；实现；模糊测试 2 分钟（引用计数的不变量加进 `terminal` 目标与 `robustness.rs`：表里每一条的计数等于屏幕上引用它的格子数）。
+- [x] 提交 `feat(term-core): 超链接、剪贴板写入、命令标记`。
 
 ### Task 4: 同步输出的超时
 
 **Files:** Modify `crates/term-core/src/{engine.rs,terminal.rs,screen.rs}`；`crates/berthd/src/daemon.rs`、`crates/berth-session`（调用点传时间）；Test `crates/term-core/tests/sync.rs`，以及 berthd 现有的同步输出测试。
 
 - `take_delta(now_ms: u64) -> Option<ScreenDelta>`：2026 开着时返回 `None`，记下开始的时刻；超过 150 ms 强制结束（模式复位、`sync_ends` 加一）并给出累积的变化。
-- [ ] 测试（先写：开着不出、关了出、超时出、超时之后程序再发 `?2026l` 不出错、时间倒退不出错）；实现；daemon 的节流定时器在同步期间继续跑。
-- [ ] 提交 `feat(term-core): 同步输出的超时`。
+- [x] 测试（先写：开着不出、关了出、超时出、超时之后程序再发 `?2026l` 不出错、时间倒退不出错）；实现；daemon 的节流定时器在同步期间继续跑。
+- [x] 提交 `feat(term-core): 同步输出的超时`。
 
 ### Task 5: 滚动历史与导出
 
 **Files:** Create `crates/term-core/src/history.rs`；Modify `grid.rs`、`screen.rs`（滚出主屏顶部的行进历史；`ED 3`；resize 的进出）、`engine.rs`（`scrollback_stats()`、`history_row(i)`）、`terminal.rs`（构造参数：上限）；`crates/berthd`（`capture` 读历史 + 屏幕）；Test `tests/history.rs`、berth-cli 的 `pane capture` 端到端测试。
 
-- [ ] 测试（先写：滚出去的行进历史、区域内滚动不进、备用屏不进、上限按字节数丢最旧的、`ED 3`、resize 变矮进历史 / 变高取回、宽字符与属性原样保留）；实现；`robustness.rs` 加上「历史的字节数不超过上限」。
-- [ ] 提交 `feat(term-core): 滚动历史与导出`。
+- [x] 测试（先写：滚出去的行进历史、区域内滚动不进、备用屏不进、上限按字节数丢最旧的、`ED 3`、resize 变矮进历史 / 变高取回、宽字符与属性原样保留）；实现；`robustness.rs` 加上「历史的字节数不超过上限」。
+- [x] 提交 `feat(term-core): 滚动历史与导出`。
 
 ### Task 6: 协议增量
 
@@ -83,21 +83,21 @@
 - 样式键加：淡色、斜体、闪烁、隐藏、删除线、上划线、下划线样式、下划线颜色、链接编号。快照与 delta 带光标形状与闪烁、整屏反显。
 - `KeyInput` 加：小键盘等新的 `NamedKey`、super / hyper / meta / caps_lock / num_lock、事件类型、文本、shifted、base。新的 `MouseInput`（类型、按钮、格子坐标、修饰键）与 `FocusInput`。`CellSize`（宿主 → daemon：单元格的像素大小）。
 - `RenderCell` 加一个带完整样式的构造函数（`RenderCell::styled`），`new` 保留。
-- [ ] 测试（先写：旧样本仍能解、新字段往返、缺省值与以前一致）；实现；更新 schema 基准。
-- [ ] 提交 `feat(proto): 单元格属性、按键与鼠标输入、光标样式`。
+- [x] 测试（先写：旧样本仍能解、新字段往返、缺省值与以前一致）；实现；更新 schema 基准。
+- [x] 提交 `feat(proto): 单元格属性、按键与鼠标输入、光标样式`。
 
 ### Task 7: daemon 与窗口的接线
 
 **Files:** Modify `crates/berthd/src/daemon.rs`（`to_term_key` 的新字段、鼠标与焦点输入 → `encode_mouse` / `encode_focus` → PTY、`set_cell_pixels`）、`crates/berth-app/src/{input.rs,app.rs}`（窗口的鼠标、焦点、键盘事件的新信息；像素 → 格子）、`crates/berth-render`（新属性与光标形状的绘制）、nsh 的事件接口（如需要）；Test 各 crate 的单元测试、`berth-app --smoke`、端到端测试。
 
-- [ ] 先查三个平台的窗口层各能给出哪些键盘信息（松开、重复、shifted、base），写进台账，再定发什么。
-- [ ] 鼠标：按下 / 松开 / 移动 / 滚轮 → `MouseInput`；按住 Shift 的不发。焦点：窗口得到 / 失去焦点、pane 之间切换焦点都算。
-- [ ] 渲染：斜体（字体的斜体变体或倾斜变换）、淡色、删除线、上划线、五种下划线、下划线颜色、隐藏、整屏反显、光标的三种形状。闪烁先不动（画成常亮）。渲染金样更新。
-- [ ] 提交 `feat: 鼠标、焦点、键盘新字段与新属性的接线`。
+- [x] 先查三个平台的窗口层各能给出哪些键盘信息（松开、重复、shifted、base），写进台账，再定发什么。
+- [x] 鼠标：按下 / 松开 / 移动 / 滚轮 → `MouseInput`；按住 Shift 的不发。焦点：窗口得到 / 失去焦点、pane 之间切换焦点都算。
+- [x] 渲染：斜体（字体的斜体变体或倾斜变换）、淡色、删除线、上划线、五种下划线、下划线颜色、隐藏、整屏反显、光标的三种形状。闪烁先不动（画成常亮）。渲染金样更新。
+- [x] 提交 `feat: 鼠标、焦点、键盘新字段与新属性的接线`。
 
 ### Task 8: 收尾
 
-- [ ] 重录语料（OSC 的应答变了：nvim 会查 OSC 11）；对照工具没有未下结论的差异。
-- [ ] esctest2 的数字与三堆更新；两个模糊目标各 10 分钟；fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、`berth-app --smoke`。
-- [ ] 文档：docs/01（OSC、历史）、docs/02（同步输出、OSC 52 / 8 按实现核对）、docs/08（协议增量）、docs/11；验收清单加「nvim 里鼠标点选与滚轮」「Shift+Enter」「`berth pane capture --lines 500`」。
-- [ ] 提交 `docs: S4a 计划 4 收尾`，推送，CI 三平台 + conformance。
+- [x] 重录语料（OSC 的应答变了：nvim 会查 OSC 11）；对照工具没有未下结论的差异。
+- [x] esctest2 的数字与三堆更新；两个模糊目标各 10 分钟；fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、`berth-app --smoke`。
+- [x] 文档：docs/01（OSC、历史）、docs/02（同步输出、OSC 52 / 8 按实现核对）、docs/08（协议增量）、docs/11；验收清单加「nvim 里鼠标点选与滚轮」「Shift+Enter」「`berth pane capture --lines 500`」。
+- [x] 提交 `docs: S4a 计划 4 收尾`，推送，CI 三平台 + conformance。

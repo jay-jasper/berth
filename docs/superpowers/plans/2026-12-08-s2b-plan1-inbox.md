@@ -51,14 +51,14 @@
 - Produces（berth-client）：`apply_patch` 对 `UpsertAttention` 按 id 替换或追加，对 `RemoveAttention` 删除。
 - Produces（term-core）：`TermEvent::Notify { title: String, body: String }`——OSC `777;notify;<title>;<body>` 与 OSC `99;<metadata>;<payload>`（只处理单段：metadata 里没有 `d=0`；`p=title` 的段作为标题、其余作为正文）。OSC 9 仍是 `TermEvent::Osc9`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - term-proto：`attention_roundtrip`——一个带两条 `AttentionItem` 的 `Snapshot` 与一个含 `UpsertAttention`、`RemoveAttention` 的 `StatePatch`、`MarkRead { ids: [3, 4], unread: true }`、`Notify` 编解码后相等。
   - berth-client：`apply_patch_tracks_attention`——快照无条目，补丁 upsert id 1、2，再 upsert id 1（read=true）、remove 2 → 快照只剩 id 1 且 read。
   - term-core：`osc777_and_osc99_notify`——输入 `\x1b]777;notify;Build;done\x07` 产生 `Notify { title: "Build", body: "done" }`；`\x1b]99;;hello\x1b\\` 产生 `Notify { title: "", body: "hello" }`；`\x1b]99;d=0;part\x1b\\` 不产生事件；`\x1b]777;other;x\x07` 不产生事件。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p term-proto -p berth-client -p term-core` → 编译失败（新类型不存在）。
-- [ ] **Step 3: 实现**（daemon 里对 `TermEvent::Notify` 先加一个空分支，Task 3 再接）。
-- [ ] **Step 4: 运行通过**：同上命令全部通过；`cargo build --workspace` 通过（所有 `match` 补全）。
-- [ ] **Step 5: 提交** `feat(proto): 收件箱条目、MarkRead / Notify 命令；终端 OSC 777 / 99 通知`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p term-proto -p berth-client -p term-core` → 编译失败（新类型不存在）。
+- [x] **Step 3: 实现**（daemon 里对 `TermEvent::Notify` 先加一个空分支，Task 3 再接）。
+- [x] **Step 4: 运行通过**：同上命令全部通过；`cargo build --workspace` 通过（所有 `match` 补全）。
+- [x] **Step 5: 提交** `feat(proto): 收件箱条目、MarkRead / Notify 命令；终端 OSC 777 / 99 通知`
 
 ### Task 2: `berthd::inbox`（纯逻辑）
 
@@ -81,7 +81,7 @@
   - `pub fn sanitize(s: &str, max: usize) -> String`——去掉 C0 / DEL / C1 控制字符（换行、制表符替换成空格），截到 `max` 个字符。
   - `pub fn from_status(pane: &str, name: &str, before: &PaneStatus, after: &PaneStatus) -> StatusEvent`，`pub struct StatusEvent { pub item: Option<NewItem>, pub withdraw: bool }`：`after.state` 为 Blocked 且（`before.state` 不是 Blocked 或 kind 变了）→ `Blocked` 条目；`after.state` 为 Done 且 `after.turn > before.turn` → `TurnDone`；`after.state` 为 Error 且 `before.state` 不是 Error → `Error`；`after.state` 为 Working 且 `before.state` 不是 Working → `withdraw = true`。标题按 Global Constraints 的文案（`name` 是 `after.app`，空则命令名）；来源 `Hook`（`after.source` 为 Hook）否则 `TerminalOutput`；`turn = after.turn`（Blocked 用 `after.turn`，即当前轮）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```rust
 #[test] fn ring_keeps_500_newest() { /* push 501 条 Cli 通知 → items().count()==500，最旧 id 1 被 Remove(1) */ }
@@ -97,10 +97,10 @@
 }
 ```
 
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib inbox` → 编译失败。
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：`cargo test -p berthd --lib inbox`
-- [ ] **Step 5: 提交** `feat(berthd): 收件箱环形表、去重、清洗与限速`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib inbox` → 编译失败。
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：`cargo test -p berthd --lib inbox`
+- [x] **Step 5: 提交** `feat(berthd): 收件箱环形表、去重、清洗与限速`
 
 ### Task 3: daemon 接线、`berth notify`、`berth inbox --json`
 
@@ -125,7 +125,7 @@
     - `berth inbox [--unread] [--json] [--follow]`（Task 3 只做 `--json` 与 `--unread`；人读输出与 `--follow` 在 Task 4）：`--json` 输出 `{"items":[{id,pane,kind,title,body,origin,created_unix_ms,read}]}`，新到旧；`kind` 取值 `feed|blocked|done|error|notification`，`origin` 取值 `hook|terminal|cli`。
     - 现有 `inbox read|unread PANE` 子命令保持；`berth inbox` 不带子命令时列出。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - state.rs：`snapshot_carries_attention_items`——`attention([Upsert(a), Upsert(b)])` 返回一个补丁（两个 op）、epoch + 1；`snapshot().attention` 两条；`catch_up` 从旧 epoch 回放得到这个补丁。
   - `tests/inbox.rs`（用 `common`，参照 `tests/hook.rs` 的 `pane` / `Cleanup` 写法）：
     - `turn_done_from_hook_lands_in_inbox`：pane 里依次 `berth hook UserPromptSubmit`、`berth hook Stop`（`--agent claude`，stdin `/dev/null`）→ 10 秒内 `berth inbox --json` 有一条 `kind == "done"`、`origin == "hook"`、`pane == id`、`read == false`。
@@ -134,10 +134,10 @@
     - `hooked_agent_osc_is_suppressed`（Unix）：pane 里先 `berth hook SessionStart`，再 `printf '\033]9;hi\007'` → 没有 `notification` 条目。
     - `inbox_read_marks_items`：`notify_from_cli` 之后 `berth inbox read <id>` → 该条 `read == true`；`berth inbox --json --unread` 为空。
     - `closing_pane_removes_items`：notify 后 `berth pane close <id>` → 10 秒内列表里没有该 pane 的条目。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib state && cargo test -p berth-cli --test inbox`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：同上；再跑 `cargo test -p berthd -p berth-cli` 全绿。
-- [ ] **Step 5: 提交** `feat: daemon 收件箱接线，berth notify、berth inbox --json`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib state && cargo test -p berth-cli --test inbox`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：同上；再跑 `cargo test -p berthd -p berth-cli` 全绿。
+- [x] **Step 5: 提交** `feat: daemon 收件箱接线，berth notify、berth inbox --json`
 
 ### Task 4: `berth inbox` 的人读输出与 `--follow`
 
@@ -149,13 +149,13 @@
 **Interfaces:**
 - Produces: 人读一行一条，新到旧：`"{未读 '•' 或 ' '} {id}  {pane 前 6 位或 '-'}  {种类文案}  {标题}{正文非空时 '：' + 正文}"`；`origin == TerminalOutput` 的标题前加「终端输出：」。`--follow`：先打印现有（受 `--unread` 过滤），之后每出现一个新 id 打印一行（`--json` 时每行一个条目对象），直到连接断开（退出码 0）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - `inbox_human_output_labels_terminal_origin`（Unix）：OSC 777 条目 → `berth inbox` 输出里有一行含 `终端输出：T：B`，行首是 `•`。
   - `inbox_follow_prints_new_items`：后台起 `berth inbox --follow --json`（stdout 管道），然后 `berth notify --pane <id> later`，5 秒内从管道读到一行含 `"title":"later"`；结束时 kill 子进程。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berth-cli --test inbox`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：同上。
-- [ ] **Step 5: 提交** `feat(cli): berth inbox 人读输出与 --follow`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berth-cli --test inbox`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：同上。
+- [x] **Step 5: 提交** `feat(cli): berth inbox 人读输出与 --follow`
 
 ### Task 5: 窗口——收件箱入口与面板
 
@@ -173,13 +173,13 @@
   - sidebar.rs：`pub fn inbox_title(model) -> String` → `"收件箱 (N)"`（N = 未读数；0 时 `"收件箱"`）；`pub fn inbox_rows(model) -> Vec<InboxRow>`——最多 50 条新到旧；标题按 Task 4 的规则（终端输出前缀）、正文截到 `MSG_MAX`。
   - app.rs：每个窗口一个「面板是否打开」标志；`OpenItem` 后保持打开。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - ui-model `tests/inbox.rs`：`inbox_follows_snapshot_and_patches`（快照 2 条、补丁 upsert 1 条、remove 1 条 → `inbox()` 新到旧、`inbox_unread()` 正确）；`open_item_selects_pane_and_marks_read`（`OpenInboxItem` → 选中该 pane，发 `MarkRead { ids: [id], unread: false }`）；`open_item_of_missing_pane_only_marks_read`（pane 已不在 → 选择不变，仍发 `MarkRead`）；`open_read_item_sends_nothing`。
   - sidebar.rs：`inbox_title_counts_unread`（0 → "收件箱"，2 → "收件箱 (2)"）；`inbox_rows_label_terminal_origin_and_cap`（60 条 → 50；终端来源标题以「终端输出：」开头）。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berth-ui-model --test inbox && cargo test -p berth-app --lib sidebar`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：同上；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo run -p berth-app -- --smoke` 输出 `smoke ok`。
-- [ ] **Step 5: 提交** `feat(app): 侧栏收件箱入口与面板`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berth-ui-model --test inbox && cargo test -p berth-app --lib sidebar`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：同上；`cargo clippy --workspace --all-targets -- -D warnings`；`cargo run -p berth-app -- --smoke` 输出 `smoke ok`。
+- [x] **Step 5: 提交** `feat(app): 侧栏收件箱入口与面板`
 
 ### Task 6: 文档与全量检查
 
@@ -188,6 +188,6 @@
 - Modify: `docs/10-agent-cli.md`（`berth inbox` / `berth notify` 标注已实现）
 - Modify: `docs/spike-report.md` 的「S2a 验收（待做）」改名「S2 验收（待做）」，加：收件箱入口与面板、点条目跳转。
 
-- [ ] **Step 1: 写文档**
-- [ ] **Step 2: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过。
-- [ ] **Step 3: 提交并推送** `docs: S2b 收件箱`；尝试 CI（账单问题未解决时记入 ledger）。
+- [x] **Step 1: 写文档**
+- [x] **Step 2: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过。
+- [x] **Step 3: 提交并推送** `docs: S2b 收件箱`；尝试 CI（账单问题未解决时记入 ledger）。

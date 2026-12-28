@@ -47,7 +47,7 @@ S1b 共 4 个计划：1 屏幕推送（已完成）→ 2 界面模型与镜像�
   - `pub fn split(self) -> (Snapshot, ClientWriter, std::sync::mpsc::Receiver<Result<Frame, ClientError>>)`：之后读帧由调用方负责（握手之后排队的屏幕帧也在 Receiver 前面按顺序交出）；`ClientWriter: Clone + Send`，`pub fn send(&self, f: &Frame) -> Result<(), ClientError>`（内部加锁，一帧整块写完）。丢弃最后一个 `ClientWriter` 时发 `Bye`。
 - 其余（`Client`、`Paths`、`launch::{ensure_daemon, spawn_detached, LaunchMode, launch_file, log_file}`）签名不变，只换 crate。
 
-- [ ] **Step 1: 写失败的测试**（`crates/berthd/tests/server.rs` 追加；用 `berthd::client` 路径，验证重导出）：
+- [x] **Step 1: 写失败的测试**（`crates/berthd/tests/server.rs` 追加；用 `berthd::client` 路径，验证重导出）：
 
 ```rust
 #[test]
@@ -90,19 +90,19 @@ fn split_client_reads_and_writes() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berthd --test server`
 Expected: 编译失败（`connect_resume`、`split` 不存在）。
 
-- [ ] **Step 3: 实现**：先整体挪文件并改依赖（`cargo test -p berthd -p berth-cli` 保持全绿），再加两个方法。
+- [x] **Step 3: 实现**：先整体挪文件并改依赖（`cargo test -p berthd -p berth-cli` 保持全绿），再加两个方法。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-client && cargo test -p berthd && cargo test -p berth-cli`
 Expected: 全部通过；`cargo tree -p berth-cli | grep -c rusqlite` 为 0。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.lock crates/berth-client crates/berthd crates/berth-cli
@@ -125,7 +125,7 @@ git commit -m "refactor: 客户端代码挪到 berth-client；加 connect_resume
   - `pub fn spawn_connect(generation: u64, paths: Paths, base: Option<Snapshot>, autostart: bool, deliver: impl Fn(u64, ConnMsg) + Send + 'static)`：在新线程里（`autostart` 时先 `ensure_daemon`）连接；失败投递一次 `Failed`；成功投递 `Connected`，之后每帧投递 `Event`（`frame_to_event` 为 None 的跳过），连接结束投递一次 `Lost`。每条消息都带发起时的 `generation`：UI 线程每次发起连接把代次加 1，**丢弃代次不是当前值的消息**（旧连接排队里剩下的帧不能落到新连接的镜像上；计划 2 整体审查 I3 的另一半，模型侧只保证断开期间丢弃屏幕帧）。
   - `pub struct Link { writer: Option<ClientWriter>, lost_reported: bool }`，`pub fn send(&mut self, f: &Frame) -> bool`：写失败时丢掉 writer 并返回 false（调用方把它当断开）；之后的 `send` 直接返回 false，不再报。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `conn.rs` 单元测试：
 
@@ -168,19 +168,19 @@ fn write_failure_is_reported_as_lost() {
 
 （测试体按注释写。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berth-app --lib conn && cargo test -p berth-app --test conn`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-app`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.lock crates/berth-app
@@ -200,7 +200,7 @@ git commit -m "feat(app): 连接线程：帧翻译成界面事件、断开与写
   - `pub fn to_proto_key(key: &berth_shell::keys::KeyInput) -> Option<term_proto::msg::KeyInput>`：先用已有的 `to_term_key`，再把 term-core 的 `KeyEvent` 映射成协议的 `NamedKey` / `ch` / `f` / 修饰键（与 `berthd` 里 `to_term_key(&proto)` 互逆）。
   - `pub fn message_grid(cols: u16, rows: u16, lines: &[&str]) -> term_core::RenderGrid`：文字行垂直居中、每行水平居中、默认样式、无光标；宽字符按 term-core 的宽度表占两格（用 `term_core::width`）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```rust
 // input.rs
@@ -228,19 +228,19 @@ fn wide_text_takes_two_cells_and_long_lines_are_cut() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-app --lib`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-app --lib`
 Expected: 通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-app
@@ -264,7 +264,7 @@ git commit -m "feat(app): 按键转成协议键、文字提示网格"
 - Produces（`berth_app::sidebar`）：`pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow>`、`pub fn footer(conn: ConnState) -> String`、`pub fn label(p: &PaneView) -> String`（`<id 前 6 位> <name>`，name 超过 24 个字符截断加「…」）。
 - `app.rs`：`pub fn setup(shell: &NshShellHost)`：建 GPU、渲染器、一个画布（`SlotId(1)`、窗口 id 1）、快捷键；`AppModel` 放在 UI 线程的 thread_local；`spawn_connect` 的投递 `post_ui` 回 UI 线程后（先按代次过滤）：`Connected` → 存 `Link`、`handle(Event::Connected)`；`Event(e)` → `handle(e)`；`Lost` / 写失败 → `handle(Disconnected)`；`Failed` → `handle(ReconnectFailed)`（第一次连接失败先 `Disconnected`）。`Effect::Reconnect { after }` → 后台线程睡 `after` 后 `post_ui` 再 `spawn_connect(base = 当前快照)`；`RedrawCanvas` → `shell.redraw`；`RedrawSidebar` → `set_sidebar`；`Send` → `Link::send`。画布绘制：`model.grid(1)`（`model.is_stale(1)` 时调暗：前景色换成暗灰，断开时底部叠一行断开提示），否则按 Global Constraints 画文字网格；画布网格尺寸变化时 `handle(CanvasResized)`；焦点变化 → `WindowFocused(1)`（获得焦点时）；按键 → `Key` / 文本 → `Text`（预编辑只在客户端画，同 spike）。
 
-- [ ] **Step 1: 写失败的测试**（`sidebar.rs`）：
+- [x] **Step 1: 写失败的测试**（`sidebar.rs`）：
 
 ```rust
 #[test]
@@ -287,19 +287,19 @@ fn footer_reflects_connection() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-app --lib sidebar`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**侧栏视图、`sidebar.rs`、`app.rs`，删掉 `spike.rs`，`main.rs` 改调 `app::setup`（窗口标题「Berth」）。
+- [x] **Step 3: 实现**侧栏视图、`sidebar.rs`、`app.rs`，删掉 `spike.rs`，`main.rs` 改调 `app::setup`（窗口标题「Berth」）。
 
-- [ ] **Step 4: 运行确认通过并本机试跑**
+- [x] **Step 4: 运行确认通过并本机试跑**
 
 Run: `cargo test -p berth-app && cargo build -p berth-pty -p berthd -p berth-app && cargo run -p berth-app`
 Expected: 单元测试通过；窗口打开后侧栏出现 pane（没有就按 Cmd+T），能在画布里打字看到回显（实现者自查，结果写进 ledger）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-shell crates/berth-app
@@ -317,17 +317,17 @@ git commit -m "feat(app): 窗口连 daemon：侧栏、画布镜像、新建关�
 - `--smoke`：`main` 在启动外壳前设 `BERTH_RUN_DIR` / `BERTH_DATA_DIR` 为新建的临时目录（`std::env::temp_dir()/berth-smoke-<pid>`，用完删掉）；`app::setup` 看到 smoke 模式时，首次 `Connected` 若没有 pane 就发 `NewPane`（默认 shell）；画出第一帧非空的镜像后 `smoke::presented(SlotId(1))`；看门狗结束前在 UI 线程发 `ClosePane` 与 `StopDaemon`，等最多 2 秒后退出（不留下 daemon 与持有进程）。
 - `smoke::{mask, all_presented}` 的已有单元测试保留。
 
-- [ ] **Step 1: 本机冒烟**
+- [x] **Step 1: 本机冒烟**
 
 Run: `cargo build -p berth-pty -p berthd && cargo run -p berth-app -- --smoke; echo exit=$?; pgrep -fl 'berthd|berth-pty' | grep -v pgrep || echo none-left`
 Expected: 打印 `berth: smoke ok`，`exit=0`，`none-left`。
 
-- [ ] **Step 2: 本地全量检查**
+- [x] **Step 2: 本地全量检查**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --exclude berth-cli --exclude berth-app --all-targets --target x86_64-pc-windows-msvc -- -D warnings && cargo test --workspace`
 Expected: 全部通过。（berth-app 的 dev-dependency 含 berthd，Windows 交叉检查一并排除；记 Ruling。）
 
-- [ ] **Step 3: 提交、推送、跑 CI**
+- [x] **Step 3: 提交、推送、跑 CI**
 
 ```bash
 git add crates/berth-app

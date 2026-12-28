@@ -51,11 +51,11 @@
   - `request::Req::Diff(DiffRequest)` tag 11、`request::Req::Turns(TurnsRequest)` tag 12；`response::Resp::Diff(DiffReply)` tag 12、`response::Resp::Turns(TurnsReply)` tag 13。
 - Produces（berth-client）：`Client::request(&mut self, req: request::Req, timeout: Duration) -> Result<response::Resp, ClientError>`（`Error` 响应转成 `ClientError::Rejected`；`capture` 改为用它）。
 
-- [ ] **Step 1: 写失败的测试**：`diff_request_roundtrip`（每种 base 各一个 `Request`、一个带文件 / 未捕获 / 全部标志的 `DiffReply`、`TurnsReply` 编解码相等）；samples 加 `Request.Diff`、`Request.Turns`、`Response.Diff`、`Response.Turns`。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p term-proto`
-- [ ] **Step 3: 实现**（daemon 对新请求先回 `Unsupported`）；`BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto --test compat`
-- [ ] **Step 4: 运行通过**：`cargo test -p term-proto -p berth-client && cargo build --workspace --all-targets`
-- [ ] **Step 5: 提交** `feat(proto): diff 与 turns 请求`
+- [x] **Step 1: 写失败的测试**：`diff_request_roundtrip`（每种 base 各一个 `Request`、一个带文件 / 未捕获 / 全部标志的 `DiffReply`、`TurnsReply` 编解码相等）；samples 加 `Request.Diff`、`Request.Turns`、`Response.Diff`、`Response.Turns`。
+- [x] **Step 2: 运行，确认失败**：`cargo test -p term-proto`
+- [x] **Step 3: 实现**（daemon 对新请求先回 `Unsupported`）；`BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto --test compat`
+- [x] **Step 4: 运行通过**：`cargo test -p term-proto -p berth-client && cargo build --workspace --all-targets`
+- [x] **Step 5: 提交** `feat(proto): diff 与 turns 请求`
 
 ### Task 2: `berthd::turns::Engine`
 
@@ -78,7 +78,7 @@
     - `pub fn forget_pane(&mut self, pane: &str)`；`pub fn maintain(&mut self, alive: &[String], now_ms: u64)`：每小时一次的 gc 与 7 天清理。
   - `pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(1);`
 
-- [ ] **Step 1: 写失败的测试**（`crates/berthd/tests/turns.rs`）
+- [x] **Step 1: 写失败的测试**（`crates/berthd/tests/turns.rs`）
   - `begin_end_then_latest_diff`：`begin` → 改文件 → `end` → `diff(LatestTurn)` 的 files 正好是改动，`turn == 1`，`base_label` / `head_label` 非空；`turns()` 一条、`files_changed == 1`、`open == false`。
   - `between_turn_edits_are_excluded`：两轮之间改 `user.txt` → 第 2 轮的 diff 没有它；`diff(SinceTurn(1))` 有两轮的改动与 `user.txt`。
   - `open_turn_diffs_against_live_worktree`：`begin` → 改文件（不 `end`）→ `diff(LatestTurn)` 有改动；`turns()` 里 `open == true`。
@@ -93,10 +93,10 @@
   - `stale_base_is_flagged`：记一轮后清空影子的 alternates → `diff(Turn(1))` 的 `stale == true`、files 为空。
   - `not_a_repo_and_no_turn`：临时目录 → `begin` 是 `NotARepo`；仓库里 `diff(Turn(9))` 是 `NoSuchTurn`；`end` 没有开着的回合 → `Ok(None)`。
   - `retention_prunes_old_turns`：记 52 轮 → `turns()` 是 50 条（n = 3..=52）。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --test turns`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：`cargo test -p berthd --test turns && cargo clippy -p berthd --all-targets -- -D warnings`
-- [ ] **Step 5: 提交** `feat(berthd): 回合引擎（begin / end / complete / diff / turns）`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --test turns`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：`cargo test -p berthd --test turns && cargo clippy -p berthd --all-targets -- -D warnings`
+- [x] **Step 5: 提交** `feat(berthd): 回合引擎（begin / end / complete / diff / turns）`
 
 ### Task 3: daemon 接线与 CLI
 
@@ -115,7 +115,7 @@
   - CLI：`berth diff`、`berth turns`，输出格式按 Global Constraints；`--json` 是 `DiffReply` / `TurnsReply` 的直译（字段名同协议，`status` 为小写单词）。
   - 测试调节：环境变量 `BERTH_GIT_EXE`（`Git::probe` 已支持）指向一个包装脚本可以让 git 变慢。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - procs：`cwd_of_self`（Unix）：`cwd_of(std::process::id())` 等于当前目录的规范路径。
   - `tests/diff.rs`（Unix；用 `common` 的 daemon 辅助；在临时目录里 `git init` 一个仓库，pane 的 cwd 设为它——`berth pane new --cwd <repo> -- sh -c '…'`）：
     - `turn_diff_end_to_end`：pane 脚本 `berth hook UserPromptSubmit --agent claude </dev/null; echo changed > f.txt; berth hook Stop --agent claude </dev/null; sleep 30` → `berth turns --pane <id> --json` 10 秒内有一条 `open == false`；`berth diff --pane <id> --json` 的 files 是 `f.txt`、`turn == 1`；`berth diff --pane <id>` 的输出第一行含「本轮（第 1 轮）期间工作区的变化」且有 `+changed`；`--stat` 输出 `+1 -0 f.txt`。
@@ -124,10 +124,10 @@
     - `slow_snapshot_does_not_block_the_hook`：daemon 以 `BERTH_GIT_EXE=<睡 3 秒再 exec 真 git 的脚本>` 启动（`start_daemon_with`）；pane 脚本记录 `berth hook UserPromptSubmit` 的耗时（`date +%s` 前后差）→ 小于 3；之后 `Stop`、等回合出现 → `low_precision == true`。
     - `turns_requires_a_pane`：没有 `--pane` 也没有 `BERTH_PANE_ID` 时 `berth turns` 退出码 2。
     - `daemon_restart_keeps_turns`：记一轮后 `berth daemon stop`，再 `berth turns --pane <id>`（自动拉起 daemon；pane 已不在，所以用 `--dir <repo>` 定位——给 `berth turns` / `berth diff` 加 `--dir`，与 `--pane` 配合时表示「这个 pane 在这个目录的仓库里的回合」）→ 仍有那一条。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib procs && cargo test -p berth-cli --test diff`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：同上；`cargo test -p berthd -p berth-cli` 全绿；`cargo clippy --workspace --all-targets -- -D warnings`。
-- [ ] **Step 5: 提交** `feat: 回合边界接线，berth diff 与 berth turns`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib procs && cargo test -p berth-cli --test diff`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：同上；`cargo test -p berthd -p berth-cli` 全绿；`cargo clippy --workspace --all-targets -- -D warnings`。
+- [x] **Step 5: 提交** `feat: 回合边界接线，berth diff 与 berth turns`
 
 ### Task 4: 文档与全量检查
 
@@ -137,6 +137,6 @@
 - Modify: `docs/spike-report.md`「S2 验收（待做）」改为「S2 / S3a 验收（待做）」，加规格 §6 的三项手动验收。
 - Modify: `crates/berth-cli/src/skill.rs` 的 SKILL 文本：加一行 `berth diff`（agent 可以自查本轮改动）。
 
-- [ ] **Step 1: 写文档**
-- [ ] **Step 2: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
-- [ ] **Step 3: 提交并推送** `docs: S3a 回合与 diff`；触发 CI 并看三平台结果（失败就修）。
+- [x] **Step 1: 写文档**
+- [x] **Step 2: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+- [x] **Step 3: 提交并推送** `docs: S3a 回合与 diff`；触发 CI 并看三平台结果（失败就修）。

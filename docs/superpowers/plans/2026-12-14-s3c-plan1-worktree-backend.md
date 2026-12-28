@@ -52,8 +52,8 @@ pub fn default_worktree_path(main: &Path, branch: &str) -> PathBuf;
 ```
 
 - 所有调用走 `user()`（不碰影子环境），只读命令之外的（add / remove / branch -d）也直接作用于用户仓库——这是用户要求的操作。
-- [ ] 测试：列出主 checkout 与新加的；`add` 后分支与路径正确；分支名非法拒绝；`dirty_files` 有未跟踪 / 修改时非空、只有被忽略的文件时为空；`remove` 脏的拒绝、`force` 成功；`delete_branch` 未合并拒绝、`force` 成功；外部 `git worktree add` 能被列出；默认路径的 `/` 替换。
-- [ ] 实现；`cargo test -p berth-git --test worktrees`；提交 `feat(berth-git): worktree 列表、新建与删除`。
+- [x] 测试：列出主 checkout 与新加的；`add` 后分支与路径正确；分支名非法拒绝；`dirty_files` 有未跟踪 / 修改时非空、只有被忽略的文件时为空；`remove` 脏的拒绝、`force` 成功；`delete_branch` 未合并拒绝、`force` 成功；外部 `git worktree add` 能被列出；默认路径的 `/` 替换。
+- [x] 实现；`cargo test -p berth-git --test worktrees`；提交 `feat(berth-git): worktree 列表、新建与删除`。
 
 ### Task 2: `.worktreeinclude`、共享目录、可配置的捕获
 
@@ -70,8 +70,8 @@ pub struct Capture { pub extra_secret_patterns: Vec<String>, pub max_file: u64 }
 impl Shadow { pub fn with_capture(self, c: Capture) -> Self; }
 ```
 
-- [ ] 测试：只复制被忽略且匹配的；已跟踪的、未忽略的不复制；目标已存在不覆盖；`!` 否定模式；超过条目预算时 `truncated`；共享目录：不存在 / 未忽略的拒绝，成功时是链接；捕获：追加的模式生效、`max_file` 调小后大文件进 `uncaptured`。
-- [ ] 实现；提交 `feat(berth-git): .worktreeinclude 复制、共享目录与可配置的捕获`。
+- [x] 测试：只复制被忽略且匹配的；已跟踪的、未忽略的不复制；目标已存在不覆盖；`!` 否定模式；超过条目预算时 `truncated`；共享目录：不存在 / 未忽略的拒绝，成功时是链接；捕获：追加的模式生效、`max_file` 调小后大文件进 `uncaptured`。
+- [x] 实现；提交 `feat(berth-git): .worktreeinclude 复制、共享目录与可配置的捕获`。
 
 ### Task 3: `berth.toml` 与审批记录
 
@@ -89,8 +89,8 @@ impl Approvals { pub fn load(data_dir) -> Self; pub fn approved(&self, repo_id, 
     pub fn approve(&mut self, repo_id, &[RepoCommand]) -> io::Result<()>; pub fn revoke(&mut self, repo_id) -> io::Result<()>; }
 ```
 
-- [ ] 单测：全字段解析；缺文件；语法错误给行号；未知键警告；`max_file_bytes` 超限截到 16 MiB 并警告；哈希随文本变化；批准 / 撤销 / 重新加载；文件权限 0600（Unix）。
-- [ ] 实现；提交 `feat(berthd): berth.toml 与仓库命令审批记录`。
+- [x] 单测：全字段解析；缺文件；语法错误给行号；未知键警告；`max_file_bytes` 超限截到 16 MiB 并警告；哈希随文本变化；批准 / 撤销 / 重新加载；文件权限 0600（Unix）。
+- [x] 实现；提交 `feat(berthd): berth.toml 与仓库命令审批记录`。
 
 ### Task 4: 协议
 
@@ -98,15 +98,15 @@ impl Approvals { pub fn load(data_dir) -> Self; pub fn approved(&self, repo_id, 
 
 - `RepoState { root, id, hidden, warnings }`；`WorktreeState { id, repo, path, branch, head, main, status, comment, by_berth, progress: Option<WorktreeProgress { step, done, total, error }>, pending: Vec<RepoCommandProto { kind, text, hash }> }`；`Snapshot.repos`、`Snapshot.worktrees`；`StateOp` 加 `UpsertRepo`、`RemoveRepo { root }`、`UpsertWorktree`、`RemoveWorktree { id }`；`PaneState.worktree`；`NewPane.worktree`（可选：给了就以它的路径为 cwd）。
 - 请求：`WorktreeNew { repo, branch, base, no_setup }`、`WorktreeRetry { id }`、`WorktreeRemove { id, force, delete_branch, force_delete_branch }`、`WorktreeSet { id, status, comment, has_status, has_comment }`、`WorktreeApprove { repo, revoke, list }`、`RepoAdd { path }`、`RepoRemove { root }`、`WorktreeList { repo }`；响应 `WorktreeReply { message, worktree: Option<WorktreeState>, dirty: Vec<String>, commands: Vec<RepoCommandProto> }`。
-- [ ] 样例覆盖全部新消息；基准更新；提交 `feat(proto): 仓库与 worktree`。
+- [x] 样例覆盖全部新消息；基准更新；提交 `feat(proto): 仓库与 worktree`。
 
 ### Task 5: daemon 的仓库与 worktree 状态
 
 **Files:** Create `crates/berthd/src/worktrees.rs`；Modify `state.rs`（`repos` / `worktrees` 镜像、`upsert_repo` 等）、`store.rs`（两张表、迁移）、`gitwork.rs`（`GitJob::Worktrees`）、`daemon.rs`（刷新时机、pane 的 `worktree`）。
 
 - 刷新：启动、`RepoAdd`、新建 / 删除之后、pane 的工作区根落在新仓库时、窗口 `SetFocus`（节流 5 秒）。刷新在 git 线程上跑 `list_worktrees` + 读 `berth.toml`，结果回状态线程与 SQLite 合并成 `WorktreeState`。
-- [ ] 测试（`crates/berthd/tests/worktrees.rs`，引擎层，不起 daemon）：加仓库 → 列出主 checkout；外部 `git worktree add` 后刷新出现、`remove` 后消失且元数据被删；pane 的 cwd 在 worktree 里 → 归属正确。
-- [ ] 实现；提交 `feat(berthd): 仓库与 worktree 状态`。
+- [x] 测试（`crates/berthd/tests/worktrees.rs`，引擎层，不起 daemon）：加仓库 → 列出主 checkout；外部 `git worktree add` 后刷新出现、`remove` 后消失且元数据被删；pane 的 cwd 在 worktree 里 → 归属正确。
+- [x] 实现；提交 `feat(berthd): 仓库与 worktree 状态`。
 
 ### Task 6: 新建、删除、状态、审批
 
@@ -115,17 +115,17 @@ impl Approvals { pub fn load(data_dir) -> Self; pub fn approved(&self, repo_id, 
 - 新建的步骤机：git 线程上做 校验 / add / 复制 / 链接；状态线程做审批判断、开「准备」pane（`sh -c 'cmd1 && cmd2'`，Windows `cmd /c`；pane 的标题「准备」）、`agent_start = wait-for-setup` 时在准备 pane 退出码为 0 之后开默认 pane（非 0 不开，进度标错）。daemon 重启时，进度停在中间的 worktree 标「新建被打断」。
 - 删除：git 线程上跑 `archive`（`sh -c`，5 分钟超时，输出前 4 KB 进回复）、`dirty_files`；状态线程关 pane 并等待；再回 git 线程 `remove_worktree` / `delete_branch` / 清理影子 ref 与批注文件。
 - `WorktreeSet`、`WorktreeApprove` 的调用方检查用 `procs::owner_pane`（S2 已有）。
-- [ ] 测试（`crates/berthd/tests/worktrees.rs` 继续）：新建 → 进度依次走完、`.env` 被复制；未批准时 `pending` 非空、不开准备 pane；批准后运行；删除：主 checkout 拒绝、脏的拒绝列出文件、`force` 成功、archive 失败拒绝、批注文件被删；状态 / 审批的调用方限制（单测 `owner_pane` 的判断函数）。
-- [ ] 实现；提交 `feat(berthd): worktree 的新建、删除、状态与审批`。
+- [x] 测试（`crates/berthd/tests/worktrees.rs` 继续）：新建 → 进度依次走完、`.env` 被复制；未批准时 `pending` 非空、不开准备 pane；批准后运行；删除：主 checkout 拒绝、脏的拒绝列出文件、`force` 成功、archive 失败拒绝、批注文件被删；状态 / 审批的调用方限制（单测 `owner_pane` 的判断函数）。
+- [x] 实现；提交 `feat(berthd): worktree 的新建、删除、状态与审批`。
 
 ### Task 7: 命令行
 
 **Files:** Create `crates/berth-cli/src/worktree.rs`；Modify `cli.rs`、`commands.rs`（`pane new --worktree`、`ls --worktree`、`diff --worktree`）；Test `crates/berth-cli/tests/worktree.rs`。
 
-- [ ] 端到端：`repo add` → `worktree new --branch x --wait` → `ls --json` 有它、路径正确、`.env` 在 → `pane new --worktree` 的 cwd 是它 → `worktree set --status in-review` → `rm` 有未提交改动时 3 并列出 → `rm --force` → 目录不在、分支还在；pane 里的 `berth worktree approve` 3；`berth.toml` 的 setup 未批准时 `new --wait` 返回并提示要审批，`approve` 后 `retry`（`berth worktree new` 对同名重试）跑完。
-- [ ] 实现；提交 `feat(cli): berth worktree 与 berth repo`。
+- [x] 端到端：`repo add` → `worktree new --branch x --wait` → `ls --json` 有它、路径正确、`.env` 在 → `pane new --worktree` 的 cwd 是它 → `worktree set --status in-review` → `rm` 有未提交改动时 3 并列出 → `rm --force` → 目录不在、分支还在；pane 里的 `berth worktree approve` 3；`berth.toml` 的 setup 未批准时 `new --wait` 返回并提示要审批，`approve` 后 `retry`（`berth worktree new` 对同名重试）跑完。
+- [x] 实现；提交 `feat(cli): berth worktree 与 berth repo`。
 
 ### Task 8: 文档与全量检查
 
-- [ ] docs/04 第 2 节加 S3c 的实际做法；docs/10 标出已实现的命令；`skill.rs` 加 `berth worktree set --status`。
-- [ ] fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、冒烟；提交 `docs: S3c worktree 后端`，推送，CI 三平台（失败就修）。
+- [x] docs/04 第 2 节加 S3c 的实际做法；docs/10 标出已实现的命令；`skill.rs` 加 `berth worktree set --status`。
+- [x] fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、冒烟；提交 `docs: S3c worktree 后端`，推送，CI 三平台（失败就修）。

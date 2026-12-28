@@ -42,9 +42,9 @@
 - Modify: `crates/berthd/src/reviewops.rs`（`reply_of` 填 `default_branch`：工作区的 `Shadow::default_branch()`）。
 - Test: `crates/berthd/tests/turns.rs` 加 `review_reply_carries_default_branch`（仓库里只有 `main` 分支 → `"main"`）。
 
-- [ ] Step 1: 写测试（失败）。
-- [ ] Step 2: 实现；`cargo test -p term-proto -p berthd --test turns` 通过。
-- [ ] Step 3: 提交 `feat: 审查回复带仓库默认分支`。
+- [x] Step 1: 写测试（失败）。
+- [x] Step 2: 实现；`cargo test -p term-proto -p berthd --test turns` 通过。
+- [x] Step 3: 提交 `feat: 审查回复带仓库默认分支`。
 
 ### Task 2: `berth-ui-model::diffview`（解析统一 diff）
 
@@ -68,9 +68,9 @@ pub fn parse(patch: &str) -> Vec<FileView>;
 - 行号：块内从 `old_start` / `new_start` 起算；`-` 只有旧行号、`+` 只有新行号、上下文两个都有；`\ No newline at end of file` → `NoNewline`，没有行号。
 - `@@ -a +c @@`（省略行数）按 1 处理；`Binary files … differ` / `GIT binary patch` → `binary = true`。
 
-- [ ] Step 1: 测试：多文件多块、新增文件（`/dev/null`）、删除文件、改名（`rename from/to`，无块）、二进制、`\ No newline`、`@@ -0,0 +1 @@`、带引号的中文路径 `"a/\344\270\255.txt"`、超过 2000 行时 `hidden` 正确且块标题计入。
-- [ ] Step 2: 实现到测试通过；clippy 干净。
-- [ ] Step 3: 提交 `feat(ui-model): 解析统一 diff`。
+- [x] Step 1: 测试：多文件多块、新增文件（`/dev/null`）、删除文件、改名（`rename from/to`，无块）、二进制、`\ No newline`、`@@ -0,0 +1 @@`、带引号的中文路径 `"a/\344\270\255.txt"`、超过 2000 行时 `hidden` 正确且块标题计入。
+- [x] Step 2: 实现到测试通过；clippy 干净。
+- [x] Step 3: 提交 `feat(ui-model): 解析统一 diff`。
 
 ### Task 3: `berth-ui-model::review`（审查窗口的模型）
 
@@ -118,9 +118,9 @@ pub enum BodyRow {
 - 只接受最新的 diff / list 请求的响应；动作的回复（`ReviewReply`）总是接受并替换批注；`Revert` / `Undo` 成功后再发一次 diff 请求；回复里的 `message` 进标注行。
 - `Save` 成功的判定：发出请求即关掉输入框（失败时标注行显示原因，文字不保留——简单起见）。
 
-- [ ] Step 1: 测试（全部纯逻辑）：`Open` 发出 diff + list 两个请求；旧响应被丢弃；选中文件保持 / 回退到第一个；批注归位（可见行、整个文件、其他批注）；2000 行之外的批注进「其他批注」；切基准时同一位置的输入框保留、别的关掉；`ClickLine` 只对有新行号的行生效；发送按钮计数（草稿 + 未解决的已发送）与 `pending`；已回滚的块标记；`Revert` 请求带 `hunk_index`；`Revert` 回复后再拉 diff；`Changed` 只在 root 相同时拉 list；`Reconnected` 两个都拉；`Turn` 上一轮 / 下一轮的边界（n ≥ 1；最新一轮之后不能再下一轮）。
-- [ ] Step 2: 实现到测试通过。
-- [ ] Step 3: 提交 `feat(ui-model): 审查窗口的模型`。
+- [x] Step 1: 测试（全部纯逻辑）：`Open` 发出 diff + list 两个请求；旧响应被丢弃；选中文件保持 / 回退到第一个；批注归位（可见行、整个文件、其他批注）；2000 行之外的批注进「其他批注」；切基准时同一位置的输入框保留、别的关掉；`ClickLine` 只对有新行号的行生效；发送按钮计数（草稿 + 未解决的已发送）与 `pending`；已回滚的块标记；`Revert` 请求带 `hunk_index`；`Revert` 回复后再拉 diff；`Changed` 只在 root 相同时拉 list；`Reconnected` 两个都拉；`Turn` 上一轮 / 下一轮的边界（n ≥ 1；最新一轮之后不能再下一轮）。
+- [x] Step 2: 实现到测试通过。
+- [x] Step 3: 提交 `feat(ui-model): 审查窗口的模型`。
 
 ### Task 4: `berth-shell` 的审查窗口
 
@@ -134,8 +134,8 @@ pub enum BodyRow {
   - 「提到前面」：每个审查窗口一个 `raise` 计数信号，变化时在窗口内容里调 `current_window().focus()`。
 - Test: `review_page.rs` 里没有逻辑可测时不加测试；nsh 部分靠冒烟（Task 5）与手动验收。
 
-- [ ] Step 1: 实现；`cargo clippy` 三平台（Windows 交叉检查）干净。
-- [ ] Step 2: 提交 `feat(shell): 审查窗口`。
+- [x] Step 1: 实现；`cargo clippy` 三平台（Windows 交叉检查）干净。
+- [x] Step 2: 提交 `feat(shell): 审查窗口`。
 
 ### Task 5: `berth-app` 接线
 
@@ -146,13 +146,13 @@ pub enum BodyRow {
 - Modify: `crates/berth-app/src/smoke.rs` / `app.rs`：冒烟在第二个窗口之后为第一个 pane 打开一个审查窗口，等它收到第一次回复（或 5 秒）再继续；冒烟结束前关掉。
 - Test: `review.rs` 的 `to_page` / `to_input` 映射单测；冒烟（三平台 CI）。
 
-- [ ] Step 1: 实现；`timeout 120 cargo run -q -p berth-app -- --smoke` 打印 `smoke ok`（本机显示环境不可用时以 CI 为准，并在报告里说明）。
-- [ ] Step 2: 提交 `feat(app): 侧栏「审」按钮与审查窗口`。
+- [x] Step 1: 实现；`timeout 120 cargo run -q -p berth-app -- --smoke` 打印 `smoke ok`（本机显示环境不可用时以 CI 为准，并在报告里说明）。
+- [x] Step 2: 提交 `feat(app): 侧栏「审」按钮与审查窗口`。
 
 ### Task 6: 文档与全量检查
 
 **Files:**
 - Modify: `docs/09-ui-blocks.md`（S3b 注里补窗口：入口、布局、请求走短连接）、`docs/spike-report.md`（手动验收加规格 §6 的四项）。
 
-- [ ] Step 1: `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、Windows 交叉 clippy、`cargo test --workspace`、冒烟。
-- [ ] Step 2: 提交 `docs: S3b 审查窗口`，推送，触发 CI，三平台通过（失败就修）。
+- [x] Step 1: `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、Windows 交叉 clippy、`cargo test --workspace`、冒烟。
+- [x] Step 2: 提交 `docs: S3b 审查窗口`，推送，触发 CI，三平台通过（失败就修）。

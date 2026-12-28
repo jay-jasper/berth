@@ -96,7 +96,7 @@ crates/berth-app/
   - 可执行文件 `berth-app`：`cargo run -p berth-app` 打开标题为 `Berth spike` 的 nsh 窗口（1200×800 点），左侧 200 点宽的侧栏占位显示 `Berth`，右侧空白。Task 4 起被替换
 - 与规格的差异：规格 2.4 写「固定 git rev 并 vendor」。P0a 改为 **git 依赖固定 rev**（`Cargo.lock` 锁定提交，等效于固定版本），原因：nsh 仓库 50 万行以上，vendor 进 Berth 仓库让每次升级的 diff 不可读；出现第一个需要的 fork 补丁时改为「fork 仓库 + 根 `Cargo.toml` 的 `[patch]`」，是否 vendor 在 S1 开始前决定。本 Task 同步修改规格 2.4 的这句话
 
-- [ ] **Step 1: 追加 workspace 依赖**
+- [x] **Step 1: 追加 workspace 依赖**
 
 根 `Cargo.toml` 追加：
 
@@ -119,7 +119,7 @@ nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "d2a7621
 | 5 | `windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }` |
 | 6 | 无（GTK 用 `nsh_platform_linux::gtk4` 再导出的版本，与 nsh 保持一致） |
 
-- [ ] **Step 2: 写 nsh 空窗口**
+- [x] **Step 2: 写 nsh 空窗口**
 
 `crates/berth-app/Cargo.toml`：
 
@@ -149,22 +149,22 @@ nsh-platform-linux.workspace = true
 
 `crates/berth-app/src/main.rs`（Task 4 整体替换）：根组件**必须**返回 `nsh_core::element::desktop::window().id("main").content(|| ..)`。nsh v0.8.1 的宿主窗口从不自己显示（`WindowLaunch::visible_at_launch()` 恒为 `false`，nsh-core `desktop/window.rs:767`），由应用声明的主窗口才会出现在屏幕上；不声明时窗口创建了但一直不可见，画布取帧全部是 `Occluded`（macOS 原型实测）。`content` 里是一个横向的 `view()`：左侧 `view().w(px(200.0)).bg(rgb(0xeeeeee)).child(text("Berth"))`，右侧 `view().flex_1()`。`main` 按平台 `use nsh_platform_{macos,windows,linux} as platform;`，调用 `platform::run_app(platform::AppSource::Rust(platform::Root::of::<App>()), platform::AppOptions { title: "Berth spike".into(), app_id: "dev.berth.spike".into(), size: (1200, 800), ..Default::default() })`。不要加 `windows_subsystem = "windows"`：spike 在 Windows 上也要从控制台看日志。Linux 的 `run_app` 返回 `glib::ExitCode`，用 `if code == glib::ExitCode::SUCCESS { ExitCode::SUCCESS } else { ExitCode::FAILURE }` 转成 `std::process::ExitCode`（`glib` 取自 `nsh_platform_linux::gtk4::glib`）；`main` 统一返回 `std::process::ExitCode`。非这三个平台用 `compile_error!`。
 
-- [ ] **Step 3: 本机构建并确认依赖图干净**
+- [x] **Step 3: 本机构建并确认依赖图干净**
 
 Run: `cargo build -p berth-app && cargo tree -i vte; cargo tree -e normal --prefix none | sort -u | grep -ciE '^(vte|vtparse|alacritty_terminal|wezterm-term|termwiz|portable-pty|cosmic-text|gpui|libghostty-vt|ghostty-sys) '`
 Expected: 构建成功；`cargo tree -i vte` 输出 `error: package ID specification `vte` did not match any packages`（vte 不在依赖图里）；最后的计数为 `0`。
 
-- [ ] **Step 4: 核对 nsh 各 crate 的许可证（规格 2.4「vendor 时逐 crate 复核」）**
+- [x] **Step 4: 核对 nsh 各 crate 的许可证（规格 2.4「vendor 时逐 crate 复核」）**
 
 Run: `cargo metadata --format-version 1 | python3 -c "import json,sys; d=json.load(sys.stdin); [print(p['name'], p['license']) for p in d['packages'] if p['name'].startswith('nsh')]"`
 Expected: 每个 `nsh-*` 包的 license 都是 `Apache-2.0`。有任何一个不是，停下来，把结果写进 docs/13 的 Q6，按 ADR-0003 的触发条件处理。
 
-- [ ] **Step 5（人工）: macOS 上看到窗口**
+- [x] **Step 5（人工）: macOS 上看到窗口**
 
 Run: `cargo run -p berth-app`
 Expected: 出现窗口，左侧灰色侧栏显示 `Berth`。窗口没出现时先查根组件是否用 `window().id("main")` 声明了主窗口（见 Step 2）。
 
-- [ ] **Step 6: 源码核对结论入档**
+- [x] **Step 6: 源码核对结论入档**
 
 按以下核对结果修改 docs/06（第 0 行状态写「2026-12-07 已对 v0.8.1（`d2a7621`）源码核对第 2、3 节」）。每条写成「已确认（源码，文件:行）」：
 
@@ -186,7 +186,7 @@ Expected: 出现窗口，左侧灰色侧栏显示 `Berth`。窗口没出现时�
 
 规格 2.4 的「nsh 依赖」一段，把「固定 git rev 并 vendor（保留许可证文件）」改为「P0a 用 git 依赖固定 rev（`Cargo.lock` 锁定提交）；出现第一个 fork 补丁时改为 fork 仓库 + `[patch]`；是否 vendor 在 S1 开始前决定；许可证已逐 crate 复核（计划 2 Task 1）」。
 
-- [ ] **Step 7: CI 加系统依赖与 nsh 的构建要求**
+- [x] **Step 7: CI 加系统依赖与 nsh 的构建要求**
 
 `.github/workflows/ci.yml`（整体替换；与计划 1 Task 1 的版本相比只加了 `env` 与 Linux 系统包两步）：
 
@@ -245,12 +245,12 @@ jobs:
 
 排查：Linux 构建若报缺 `libclang`（bindgen），说明有人打开了 nsh 的 `js` feature，先查 `cargo tree -e features -i nsh-js`，不要靠安装 clang 解决。
 
-- [ ] **Step 8: 本地检查**
+- [x] **Step 8: 本地检查**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 Expected: 退出码 0，无 `warning`。
 
-- [ ] **Step 9: 提交并跑 CI**
+- [x] **Step 9: 提交并跑 CI**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-app .github/workflows/ci.yml docs/06-shell-nsh.md docs/superpowers/specs/2026-12-06-berth-plan-and-p0a-spike-design.md
@@ -357,7 +357,7 @@ Expected: 四个作业全部成功。macOS / Windows 上 nsh 首次编译约 1�
   - `FrameDelivery` 枚举（docs/05 第 6 节）不实现：P0a 每个平台只有一种交付方式
 - 未实现 / 留到计划 3：`Renderer`、`FontBackend`、图集、金样
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/sink.rs`：
 
@@ -461,12 +461,12 @@ fn no_backends_reports_what_was_tried() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-render`
 Expected: 编译失败（crate 还不存在或缺少模块）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `crates/berth-render/Cargo.toml` 依赖 `wgpu`、`pollster`、`thiserror`、`log`（全部 `.workspace = true`）。要点：
 
@@ -478,12 +478,12 @@ Expected: 编译失败（crate 还不存在或缺少模块）。
 - `Readback`：照搬 nsh 的做法（docs/06 核对表「Linux GPU 视图」一行）：纹理 `OFFSCREEN_FORMAT`、`RENDER_ATTACHMENT | COPY_SRC`；两个 `stride * height` 的 `COPY_DST | MAP_READ` 缓冲，状态 `Idle / Mapping / Mapped / Failed` 存在 `Arc<AtomicU8>` 里，`map_async` 的回调只改状态。`submit`：找一个 `Idle` 缓冲，`copy_texture_to_buffer`（`bytes_per_row: Some(stride)`, `rows_per_image: Some(height)`），`queue.submit`，`map_async`，记序号；没有空闲缓冲返回 `false`。`take_frame`：`device.poll(PollType::Poll)`，取序号最大的 `Mapped` 缓冲，`get_mapped_range().to_vec()`，然后把序号不大于它的已映射缓冲全部 `unmap` 并置 `Idle`。`read_blocking`：`submit` 后 `device.poll(PollType::wait_indefinitely())` 再 `take_frame().expect(..)`。
 - `encode_clear`：`create_command_encoder`，一个只有清屏的 render pass（`LoadOp::Clear`、`StoreOp::Store`、`depth_slice: None`），返回 encoder，不提交。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-render`
 Expected: 7 个测试 PASS；`clear_reads_back_exact_color_with_odd_width` 的 stderr 打印 `gpu: Metal Apple …`。颜色分量只用 0 与 1，避免各后端对 0.5 的取整差异（macOS 原型上 0.5 读回 128，其他后端未验证）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-render Cargo.lock
@@ -618,7 +618,7 @@ git commit -m "feat(render): GPU 上下文、FrameSink、surface 上屏与离屏
   - `ShellHost::register_shortcuts` 只把表交给画布的第一道分发（`raw_shortcut_fallback`），不向 nsh 注册任何快捷键：Windows 上 nsh 根本看不到子 HWND 的按键，三平台只有这样才一致
 - 未实现 / 留到 S1b：`show_panel`、`show_popup`、`notify`、`set_menu` 只记一条 `log::warn!("… not implemented in P0a")`；`close_window` 只关副窗口
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-shell/tests/layout.rs`：
 
@@ -928,12 +928,12 @@ fn remounting_a_slot_replaces_the_old_canvas() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-shell`
 Expected: 编译失败（crate 不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `crates/berth-shell/Cargo.toml` 本 Task 只依赖 `berth-render = { path = "../berth-render" }`、`thiserror`、`log`；nsh 依赖在 Task 4 加。`route_key` 的判定顺序：
 
@@ -948,12 +948,12 @@ table.lookup(key) 命中                      → Shell(id)
 
 `SlotRegistry` 内部记录每个容器的声明序号（单调递增的 `u64`，`container_slot` 每次赋值时更新），用来实现「最后声明者胜出」与回退。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-shell`
 Expected: layout 3 个、keys 7 个、registry 7 个，全部 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-shell Cargo.lock
@@ -984,7 +984,7 @@ git commit -m "feat(shell): ShellHost / CanvasHost 接口草案、快捷键第�
   - 帧节奏：P0a 不接 `NSView.displayLink`，只在尺寸 / 缩放变化、窗口遮挡状态变化、输入之后画一帧（纯色画面不需要持续出帧）；displayLink 在计划 3 接
 - 未实现 / 留到计划 4：输入法、`set_ime_cursor_rect` 的实际效果、`set_accessible_text`（macOS 最小无障碍在计划 4）
 
-- [ ] **Step 1: 写失败的键位测试**
+- [x] **Step 1: 写失败的键位测试**
 
 `crates/berth-host-macos/tests/keymap.rs`：
 
@@ -1048,14 +1048,14 @@ fn option_text_is_kept() {
 Run: `cargo test -p berth-host-macos`
 Expected: 编译失败。
 
-- [ ] **Step 2: 实现 `keymap.rs` 并通过测试**
+- [x] **Step 2: 实现 `keymap.rs` 并通过测试**
 
 `crates/berth-host-macos/Cargo.toml`：`[dependencies]` 放 `berth-shell`、`berth-render`、`log`（全平台）；`[target.'cfg(target_os = "macos")'.dependencies]` 放 `objc2`、`objc2-app-kit`、`objc2-foundation`、`objc2-quartz-core`、`wgpu`。`lib.rs`：`pub mod keymap;` 全平台；`#[cfg(target_os = "macos")] mod view; #[cfg(target_os = "macos")] pub use view::new_canvas;`。
 
 Run: `cargo test -p berth-host-macos`
 Expected: 5 个测试 PASS。
 
-- [ ] **Step 3: 实现宿主视图 `view.rs`**
+- [x] **Step 3: 实现宿主视图 `view.rs`**
 
 结构（已在 macOS 原型验证的部分标 ✓）：
 
@@ -1094,7 +1094,7 @@ define_class!(
 - `keyDown:`：`map_key(e.keyCode(), e.charactersIgnoringModifiers(), e.characters(), e.modifierFlags().0 as u64)`；有快捷键回调且它返回 `true` 就结束；否则 `handler.key(&k)` 为 `true` 时 `redraw`。**不要**调 `super keyDown:`（会发出系统提示音）。
 - 所有权：`MacCanvas`（实现 `CanvasHost`）持有 `Retained<CanvasView>`、`Rc<RefCell<CanvasShared>>` 与一个 `SharedSink<SurfaceSink>` 字段；`CanvasShared { handler: Option<Box<dyn InputHandler>>, fallback: Option<ShortcutFallback> }`。视图的 ivars 持有同一个 `Rc<RefCell<CanvasShared>>` 与同一个 `Rc<RefCell<SurfaceSink>>`。`frame_sink()` 返回 `&mut self.sink`（`SharedSink`）。事件回调里**先结束对 `CanvasShared` 的借用，再调 sink**，避免输入处理器里的代码与重画回调交叉借用。`native_view()` 返回 `NativeView::AppKit(NonNull::from(&*view).cast())`；`request_focus` 调 `window.makeFirstResponder(Some(&view))`；`set_size` 只记录（见 Task 3 的差异说明）。
 
-- [ ] **Step 4: 实现 `berth_shell::nsh`（平台无关部分 + macOS 容器）**
+- [x] **Step 4: 实现 `berth_shell::nsh`（平台无关部分 + macOS 容器）**
 
 `crates/berth-shell/Cargo.toml` 追加：`nsh-core`、`nsh-base`、`serde_json`、`futures-channel`（全平台）；macOS 目标下 `nsh-platform-macos`、`objc2`、`objc2-app-kit`、`objc2-foundation`、`dispatch2`；Windows 目标下 `nsh-platform-windows`、`windows-sys`；Linux 目标下 `nsh-platform-linux`。
 
@@ -1111,7 +1111,7 @@ define_class!(
 
 `nsh/macos.rs`：容器是一个普通的 `NSView`（`NSView::initWithFrame(mtm.alloc(), NSRect::ZERO)`）。`attach(AppKit(ptr))`：把指针还原成 `&NSView`，`setFrame(container.bounds())`，`setAutoresizingMask(NSViewWidthSizable | NSViewHeightSizable)`（nsh 用 `setFrame:` 调容器尺寸，子视图靠 autoresizing 跟随），`container.addSubview(child)`。`detach`：子视图的 `superview` 是本容器时 `removeFromSuperview()`。组件的 `view()` 返回容器。
 
-- [ ] **Step 5: berth-app 组装两栏 spike**
+- [x] **Step 5: berth-app 组装两栏 spike**
 
 `crates/berth-app/src/spike.rs`：
 
@@ -1139,12 +1139,12 @@ pub fn start_watchdog(slots: &[SlotId], timeout: std::time::Duration);
 
 `start_watchdog` 起一个线程，每 100 ms 查一次位图：所有 slot 都上屏过 → 打印 `berth: smoke ok` 并 `std::process::exit(0)`；超时 → 打印 `berth: smoke timeout; presented={bitmap:#b}` 并 `exit(1)`。`main.rs`：参数含 `--smoke` 时在 `run` 之前 `start_watchdog(&[SlotId(1), SlotId(2)], Duration::from_secs(30))`；`env_logger::init()`；`berth_shell::nsh::run(WindowSpec { title: "Berth spike".into(), size_pt: (1200, 800) }, berth_app::spike::setup)`（`berth-app` 加一个 `src/lib.rs` 导出 `spike` 与 `smoke`，便于 Task 7 复用）。
 
-- [ ] **Step 6: macOS 冒烟**
+- [x] **Step 6: macOS 冒烟**
 
 Run: `cargo run -p berth-app -- --smoke`
 Expected: stdout 依次有 `berth: gpu Metal …`，以及 `berth: smoke ok`；退出码 0，耗时数秒。若输出 `berth: skip slot=… Occluded` 后超时：窗口不在当前桌面（见 Task 1 Step 5），切到普通桌面重跑；这不是失败，但要记进 docs/06。
 
-- [ ] **Step 7（人工）: Mac 真机检查清单**
+- [x] **Step 7（人工）: Mac 真机检查清单**
 
 逐项在 Mac 上做，结果（通过 / 不通过 + 现象）写进 `docs/spike-report.md` 的 G1 一节草稿（Task 8 定稿）：
 
@@ -1157,7 +1157,7 @@ Expected: stdout 依次有 `berth: gpu Metal …`，以及 `berth: smoke ok`；�
 7. 最小化再恢复、切到别的 Space 再切回：画面恢复，不 panic。
 8. 副窗口（docs/06 第 9 节第 8 题）：本计划不实现，记「未验证，S1b」。
 
-- [ ] **Step 8: 提交**
+- [x] **Step 8: 提交**
 
 ```bash
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
@@ -1182,7 +1182,7 @@ git commit -m "feat(host-macos): CAMetalLayer 画布嵌入 nsh，两栏纯色 sp
 - 与设计文档的差异：DComp visual 路线（无 airspace）不做，P0a 用子 HWND（docs/06 第 3.1 节的 v1 方案）
 - 未实现 / 留到计划 4：IMM32；`WM_CHAR` 只用来补 `text`（见下）
 
-- [ ] **Step 1: 写失败的键位测试**
+- [x] **Step 1: 写失败的键位测试**
 
 `crates/berth-host-windows/tests/keymap.rs`：
 
@@ -1220,7 +1220,7 @@ fn unknown_keys_are_other() {
 Run: `cargo test -p berth-host-windows`
 Expected: 先编译失败；实现 `keymap.rs` 后 4 个 PASS（这些测试在 macOS / Linux 上也运行）。
 
-- [ ] **Step 2: 实现子 HWND 画布 `window.rs`（未在 Windows 上运行，以 CI 与虚拟机为准）**
+- [x] **Step 2: 实现子 HWND 画布 `window.rs`（未在 Windows 上运行，以 CI 与虚拟机为准）**
 
 依赖（Windows 目标）：`windows-sys`、`wgpu`。要点（依据 docs/06 Task 1 核对表与 Windows 调研）：
 
@@ -1238,7 +1238,7 @@ Expected: 先编译失败；实现 `keymap.rs` 后 4 个 PASS（这些测试在 
 - `request_focus` → `SetFocus(hwnd)`；`native_view` → `NativeView::Win32(hwnd)`。
 - 窗口重新激活时 nsh 把焦点给主窗口（核对表）：P0a 记录现象，不修（人工检查第 4 项）。
 
-- [ ] **Step 3: 实现 Windows 容器 `nsh/windows.rs`（未在 Windows 上运行）**
+- [x] **Step 3: 实现 Windows 容器 `nsh/windows.rs`（未在 Windows 上运行）**
 
 - `NativeComponent::window()` 只在创建后被问一次，所以容器必须在工厂里就有 HWND：容器类 `BerthSlot`（无背景刷，`WM_ERASEBKGND` 返回 1），同样以隐藏 `WS_POPUP` 创建，返回 `Some(HWND(hwnd as *mut c_void))`（类型取自 `nsh_platform_windows::windows::Win32::Foundation::HWND`，即 windows 0.62）。nsh 会把它改成 `WS_CHILD` 并按布局 `SetWindowPos`。
 - 容器 `WM_SIZE` → 把挂着的画布 `SetWindowPos(child, 0, 0, 0, w, h, SWP_NOZORDER | SWP_NOACTIVATE)` 铺满。
@@ -1247,12 +1247,12 @@ Expected: 先编译失败；实现 `keymap.rs` 后 4 个 PASS（这些测试在 
 - 容器组件的 `Drop`：`registry.container_dropped` 之后 `DestroyWindow(container)`（nsh 不销毁它）。
 - `post_ui`：`NshShellHost` 在 `nsh-ui` 线程上创建一个 message-only 窗口（`HWND_MESSAGE` 父窗口，类 `BerthPost`）；`post_ui(f)` 把 `Box<Box<dyn FnOnce() + Send>>` 转成指针，`PostMessageW(post_hwnd, WM_APP + 1, 0, ptr)`；窗口过程收到后还原并调用。`post_hwnd` 存在 `static POST_HWND: AtomicIsize`，任意线程可读。
 
-- [ ] **Step 4: 本机交叉检查**
+- [x] **Step 4: 本机交叉检查**
 
 Run: `rustup target add x86_64-pc-windows-msvc --toolchain 1.100.0 && cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 无警告（类型检查不需要 MSVC 链接器）。nsh 的 Windows 依赖若在 macOS 上做类型检查失败（例如某个 build script 只能在 Windows 上跑），记下错误并跳过本步，以 CI 为准。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates Cargo.lock
@@ -1277,7 +1277,7 @@ git commit -m "feat(host-windows): 子 HWND + DX12 画布嵌入 nsh"
 - 与设计文档的差异：无（docs/05 第 6 节的 P0–P1 方案）
 - 未实现 / 留到计划 4 或 P2：`GtkIMMulticontext`（计划 4）；dmabuf 与 `GtkGLArea`（P2）
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-host-linux/tests/keymap.rs`：
 
@@ -1341,12 +1341,12 @@ fn readback_sink_delivers_presented_frames() {
 Run: `cargo test -p berth-host-linux -p berth-render`
 Expected: 编译失败。
 
-- [ ] **Step 2: 实现 `keymap.rs` 与 `ReadbackSink`，测试通过**
+- [x] **Step 2: 实现 `keymap.rs` 与 `ReadbackSink`，测试通过**
 
 Run: `cargo test -p berth-host-linux -p berth-render`
 Expected: host-linux 3 个、render 8 个 PASS（macOS 上也运行）。
 
-- [ ] **Step 3: 实现画布控件 `widget.rs`（未在 Linux 上运行，以 CI 与虚拟机为准）**
+- [x] **Step 3: 实现画布控件 `widget.rs`（未在 Linux 上运行，以 CI 与虚拟机为准）**
 
 依赖（Linux 目标）：`nsh-platform-linux`（取它再导出的 `gtk4`，与 nsh 同一版本）、`wgpu`。要点（依据核对表与 Linux 调研）：
 
@@ -1360,14 +1360,14 @@ Expected: host-linux 3 个、render 8 个 PASS（macOS 上也运行）。
 - 回读耗时：`take_frame` 到 `MemoryTexture::new` 之间计时，每 60 帧打印一次 `berth: readback {w}x{h} avg={ms:.2}ms max={ms:.2}ms`（docs/06 第 9 节第 4 题要的拷贝耗时）。
 - `native_view` → `NativeView::Gtk(NonNull::new(widget.as_ptr() as *mut c_void))`（`glib::translate::ToGlibPtr`）；`request_focus` → `grab_focus()`。
 
-- [ ] **Step 4: 实现 Linux 容器 `nsh/linux.rs`（未在 Linux 上运行）**
+- [x] **Step 4: 实现 Linux 容器 `nsh/linux.rs`（未在 Linux 上运行）**
 
 - 容器是 `gtk::Box::new(gtk::Orientation::Horizontal, 0)`；组件的 `widget()` 返回它。
 - `attach(Gtk(ptr))`：用 `glib::translate::from_glib_none(ptr as *mut gtk::ffi::GtkWidget)` 还原 `gtk::Widget`；若它已有父控件且不是本容器，先 `unparent()`；然后 `set_hexpand(true)`、`set_vexpand(true)`、`container.append(&child)`。
 - `detach`：子控件的父控件是本容器时 `container.remove(&child)`。画布控件的所有权：`new_canvas` 返回的 `LinuxCanvas` 持有一份强引用（`gtk::Widget` 是引用计数的），所以从容器里移除不会销毁它。
 - `post_ui`：`gtk4::glib::MainContext::default().invoke(move || f())`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates Cargo.lock
@@ -1385,7 +1385,7 @@ git commit -m "feat(host-linux): GtkWidget + 回读纹理画布嵌入 nsh"
 - Consumes: Task 4 的 `berth-app --smoke`（退出码 0 = 两栏都至少上屏过一帧）
 - Produces: CI 的「宿主视图冒烟」（规格 2.7）
 
-- [ ] **Step 1: 追加冒烟步骤**
+- [x] **Step 1: 追加冒烟步骤**
 
 `.github/workflows/ci.yml` 的 `test` 作业，在 `Test` 步骤之后追加：
 
@@ -1403,7 +1403,7 @@ git commit -m "feat(host-linux): GtkWidget + 回读纹理画布嵌入 nsh"
         run: cargo run -p berth-app --locked -- --smoke
 ```
 
-- [ ] **Step 2: 跑 CI**
+- [x] **Step 2: 跑 CI**
 
 ```bash
 git add .github/workflows/ci.yml
@@ -1429,7 +1429,7 @@ Expected: 四个作业成功，三个冒烟步骤的日志里都有 `berth: smok
 
 **前置（人工，规格 2.5.1「虚拟机环境的搭建属于 M0」）：** Windows 11 on ARM 虚拟机里装 x64 的 Rust 工具链（`rustup toolchain install 1.100.0-x86_64-pc-windows-msvc`）与 Visual Studio Build Tools；Linux aarch64 虚拟机（GNOME Wayland，另装一个 X11 会话）里装 `libgtk-4-dev` 与 Mesa。
 
-- [ ] **Step 1: Windows 虚拟机检查**
+- [x] **Step 1: Windows 虚拟机检查**
 
 在虚拟机里 `cargo run -p berth-app --target x86_64-pc-windows-msvc`，按 Task 4 Step 7 的清单逐项检查，另加：
 1. 拖动分隔条与窗口时子 HWND 跟随，不残留、不错位（docs/06 第 9 节第 2 题）；记录是否有一帧延迟（nsh 在 present 之后才 `SetWindowPos`）。
@@ -1438,18 +1438,18 @@ Expected: 四个作业成功，三个冒烟步骤的日志里都有 `berth: smok
 4. `berth: gpu` 那一行：DX12 硬件适配器还是 WARP。
 5. airspace（docs/06 第 9 节第 3 题）：P0a 没有 nsh 弹层，记「未验证，S1b」。
 
-- [ ] **Step 2: Linux 虚拟机检查**
+- [x] **Step 2: Linux 虚拟机检查**
 
 分别在 GNOME Wayland 与 X11 会话里 `cargo run -p berth-app`，按 Task 4 Step 7 的清单逐项检查，另加：
 1. `berth: readback … avg=… max=…`：记录两种会话下 1200×800 窗口一栏的回读耗时（标「待 P0b」）。
 2. 分数缩放（设置里改成 125%）：画面不糊（docs/06 第 9 节第 4 题的「分数缩放下是否清晰」）。
 3. 点击侧栏：记录画布是否仍保留焦点（源码推断：nsh 不会拿走）。
 
-- [ ] **Step 3: 写 G1 结论**
+- [x] **Step 3: 写 G1 结论**
 
 `docs/spike-report.md` 新建，G1 一节对三平台各写一张表：每一行是 Task 4 Step 7 清单与本 Task 的附加项，状态只用「已确认」「不支持」「待 P0b」（规格 2.8：虚拟机证明不了的一律「待 P0b」），附现象与日志摘录。末尾写 G1 决策：每个平台「嵌入能否工作」的结论；任何需要改 nsh 才能做到的项，记为 fork 补丁或上游 PR，并按 docs/06 第 4.1 节的触发条件判断是否启动该平台的退路（规格 2.8 第 1 条）。同时把 docs/06 第 3 节状态表、第 9 节各题的状态改成实测结论。Windows 若遇到持有进程脱离不了 Job Object 一类问题不在本计划范围，不写。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add docs/spike-report.md docs/06-shell-nsh.md

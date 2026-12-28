@@ -52,7 +52,7 @@ S1 共 5 个计划：1 term-proto（已完成）→ **2 berthd 核心（本计�
   - `berthd::holder_exe::source() -> Result<PathBuf, String>`：`BERTH_PTY_EXE` 优先，否则与当前可执行文件同目录的 `berth-pty[.exe]`
   - `berthd::holder_exe::install(src: &Path, data_dir: &Path) -> io::Result<PathBuf>`：读 src 内容求 FNV-1a 64 哈希，复制到 `data_dir/holders/<16 位十六进制>/berth-pty[.exe]`（已存在且大小相同则跳过；先写临时文件再改名；Unix 设 0755）
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/paths.rs`：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/paths.rs`：
 
 ```rust
 use berthd::holder_exe::install;
@@ -102,19 +102,19 @@ fn install_copies_once_per_content() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berthd --test paths`
 Expected: 编译失败（`berthd` 不存在）。
 
-- [ ] **Step 3: 实现** 上述三个模块；`Cargo.toml` 依赖 `term-proto`、`berth-pty`、`berth-session`、`term-core`（path）与 `tokio`、`interprocess`、`rusqlite`、`thiserror`、`log`、`env_logger`（workspace）；`[[bin]] name = "berthd"` 先放一个只打印用法的 `src/main.rs`。
+- [x] **Step 3: 实现** 上述三个模块；`Cargo.toml` 依赖 `term-proto`、`berth-pty`、`berth-session`、`term-core`（path）与 `tokio`、`interprocess`、`rusqlite`、`thiserror`、`log`、`env_logger`（workspace）；`[[bin]] name = "berthd"` 先放一个只打印用法的 `src/main.rs`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd --test paths`
 Expected: 3 个测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berthd
@@ -142,7 +142,7 @@ git commit -m "feat(berthd): crate 骨架、路径、id 与持有进程版本化
   - `pub struct State`：`new(instance: String, ring_cap: usize) -> State`、`instance(&self) -> &str`、`epoch(&self) -> u64`、`pane(&self, id: &str) -> Option<&PaneRec>`、`panes(&self) -> impl Iterator<Item = &PaneRec>`、`find(&self, id_or_prefix: &str) -> Result<String, FindError>`（完整 id 或唯一前缀）、`upsert(&mut self, rec: PaneRec) -> Option<Change>`（与现值相同返回 None，不占 epoch）、`remove(&mut self, id: &str) -> Option<Change>`、`snapshot(&self) -> Snapshot`、`catch_up(&self, resume: Option<&Resume>) -> CatchUp`
   - `upsert` 的 `persist`：新 pane 或持久字段变了 → `Save`；只有易失字段变了 → `None`。`remove` → `Delete(id)`
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/state.rs`：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/state.rs`：
 
 ```rust
 use berthd::state::*;
@@ -220,19 +220,19 @@ fn find_by_unique_prefix() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berthd --test state`
 Expected: 编译失败（`state` 模块不存在）。
 
-- [ ] **Step 3: 实现** `src/state.rs`。panes 用 `BTreeMap<String, PaneRec>`（`snapshot` 的顺序因此稳定）；环形缓冲用 `VecDeque<StatePatch>`。
+- [x] **Step 3: 实现** `src/state.rs`。panes 用 `BTreeMap<String, PaneRec>`（`snapshot` 的顺序因此稳定）；环形缓冲用 `VecDeque<StatePatch>`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd --test state`
 Expected: 5 个测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -256,7 +256,7 @@ git commit -m "feat(berthd): 单写者状态、补丁环形缓冲与追平决策
   - `#[derive(Debug, thiserror::Error)] pub enum StoreError { Sqlite(#[from] rusqlite::Error), Newer(i64), Corrupt(String) }`
   - 表 `panes(id TEXT PRIMARY KEY, holder TEXT NOT NULL, argv TEXT NOT NULL, cwd TEXT NOT NULL, created_unix_ms INTEGER NOT NULL)`；argv 存为以 `\0` 分隔的文本（不引入 JSON 依赖）；读出的 schema 版本不是数字时 `Corrupt`
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/store.rs`：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/store.rs`：
 
 ```rust
 use berthd::state::{DurablePane, Persist};
@@ -302,19 +302,19 @@ fn newer_schema_is_refused() {
 
 （测试直接用 `rusqlite`：`crates/berthd/Cargo.toml` 的 `[dev-dependencies]` 加 `rusqlite.workspace = true`。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berthd --test store`
 Expected: 编译失败（`store` 不存在）。
 
-- [ ] **Step 3: 实现** `src/store.rs`。`Save` 用 `INSERT ... ON CONFLICT(id) DO UPDATE`。
+- [x] **Step 3: 实现** `src/store.rs`。`Save` 用 `INSERT ... ON CONFLICT(id) DO UPDATE`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd --test store`
 Expected: 2 个测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -339,7 +339,7 @@ git commit -m "feat(berthd): pane 记录的 SQLite 持久化"
   - `pub struct PaneIo`：`connect(socket: &str, timeout: Duration, events: impl Fn(PaneEvent) + Send + 'static) -> Result<(HolderInfo, PaneIo), String>`（`connect_with_retry(socket, RESUME_OLDEST, timeout)`；起读线程，把 `HolderEvent::Output` / `Exited` / `Error` / `Detached` / 读错误转成 `PaneEvent` 调 `events`，`Exited`、`Lost` 后线程结束；起写线程）、`write(&self, bytes: Vec<u8>)`、`resize(&self, cols: u16, rows: u16)`、`kill(&self, grace: Duration)`（全部非阻塞：送进写线程的通道）。丢弃 `PaneIo` 时写线程丢弃 `HolderInput`（发 `Bye`，持有进程继续运行）
   - `pub struct PaneTerm { pub term: Terminal, gate: ReplyGate }`：`new(info: &HolderInfo) -> PaneTerm`（终端尺寸取 `info.cols/rows`）、`feed(&mut self, offset: u64, bytes: &[u8]) -> (Vec<u8>, Vec<TermEvent>)`（返回要写回 PTY 的应答与事件）、`capture(&self, lines: u32) -> String`（当前屏幕逐行文本，去掉行尾空白与末尾空行；`lines > 0` 时只取最后 `lines` 行）
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/pane.rs`（集成：需要先 `cargo build -p berth-pty`；测试里 `std::env::set_var("BERTH_PTY_EXE", berth_session::locate::holder_exe().unwrap())` 一次）：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/pane.rs`（集成：需要先 `cargo build -p berth-pty`；测试里 `std::env::set_var("BERTH_PTY_EXE", berth_session::locate::holder_exe().unwrap())` 一次）：
 
 ```rust
 // 共用：临时 Paths、等事件的辅助函数 recv_until(rx, pred, 10s)。
@@ -381,19 +381,19 @@ fn dropping_paneio_leaves_the_shell_running() {
 
 （`#[cfg(unix)]` 标注 `history_replay_does_not_answer_queries`；其余三平台跑。每个测试结束时用 `PaneIo::kill(Duration::from_secs(1))` 清理。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --test pane`
 Expected: 编译失败（`pane` 不存在）。
 
-- [ ] **Step 3: 实现** `src/pane.rs`。写线程用 `std::sync::mpsc::Receiver<WriteOp>`（`Input(Vec<u8>)`、`Resize(u16, u16)`、`Kill(Duration)`），通道关闭时结束并丢弃 `HolderInput`。
+- [x] **Step 3: 实现** `src/pane.rs`。写线程用 `std::sync::mpsc::Receiver<WriteOp>`（`Input(Vec<u8>)`、`Resize(u16, u16)`、`Kill(Duration)`），通道关闭时结束并丢弃 `HolderInput`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --test pane`
 Expected: 5 个测试通过（Windows 上 4 个）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -427,7 +427,7 @@ git commit -m "feat(berthd): pane 运行时：拉起、连接、读写线程与�
   - `Ping` → `Pong`；`Bye` 或读到 EOF → 清理该连接
   - 未知或保留种类的帧跳过并记 `debug` 日志（docs/08 第 1.1 节；计划 1 审查推迟项）
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/server.rs`（在测试进程里用 `std::thread` 起一个 tokio 运行时跑 `serve`，临时 `Paths`；`BERTH_PTY_EXE` 同 Task 4）：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/server.rs`（在测试进程里用 `std::thread` 起一个 tokio 运行时跑 `serve`，临时 `Paths`；`BERTH_PTY_EXE` 同 Task 4）：
 
 ```rust
 // 测试名与断言（实现方补齐辅助函数）：
@@ -445,19 +445,19 @@ git commit -m "feat(berthd): pane 运行时：拉起、连接、读写线程与�
 
 （Windows 上把 `sh -c '...'` 换成等价的 `cmd /c ...`；`sleep 30` 用 `ping -n 30 127.0.0.1 >nul`。）
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --test server`
 Expected: 编译失败（`server`、`client` 不存在）。
 
-- [ ] **Step 3: 实现** actor：`tokio::sync::mpsc::UnboundedReceiver<ToDaemon>` 单任务循环；连接任务读帧（`FrameReader` + `AsyncReadExt::read`）后发 `ToDaemon`，写端从各自的 `mpsc::UnboundedReceiver<Frame>` 取帧写出；pane 读线程的回调用 `UnboundedSender::send(ToDaemon::Pane { id, ev })`。term-proto 加 `StopDaemon` 后运行 `BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto --test compat`，确认 `baseline.txt` 只有新增行（`git diff` 无 `-` 行）。
+- [x] **Step 3: 实现** actor：`tokio::sync::mpsc::UnboundedReceiver<ToDaemon>` 单任务循环；连接任务读帧（`FrameReader` + `AsyncReadExt::read`）后发 `ToDaemon`，写端从各自的 `mpsc::UnboundedReceiver<Frame>` 取帧写出；pane 读线程的回调用 `UnboundedSender::send(ToDaemon::Pane { id, ev })`。term-proto 加 `StopDaemon` 后运行 `BERTH_UPDATE_SCHEMA=1 cargo test -p term-proto --test compat`，确认 `baseline.txt` 只有新增行（`git diff` 无 `-` 行）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty && cargo test -p berthd --test server && cargo test -p term-proto`
 Expected: server 9 个测试通过；term-proto 全绿（golden v1 不变）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd crates/term-proto
@@ -480,7 +480,7 @@ git commit -m "feat(berthd): actor、IPC 服务、命令与阻塞客户端；协
   - `berthd::recover::recover(paths: &Paths, records: Vec<DurablePane>, sink: &dyn Fn(&str) -> Box<dyn Fn(PaneEvent) + Send>) -> Vec<RecoveredPane>`；`pub struct RecoveredPane { pub rec: PaneRec, pub live: Option<(HolderInfo, PaneIo)>, pub adopted: bool }`。对每条记录 `PaneIo::connect(holder_socket, 2 s, sink(id))`：成功 → `live = Some`、`rec.alive = true`、尺寸取 `HolderInfo`（daemon 随后用 `PaneTerm::new(&info)` 建终端，历史经 `ReplyGate` 重放）；失败 → `live = None`、`alive = false`。Unix 另扫 `run_dir` 下 `berthd-<tag>-*.sock` 中不在记录里的，连得上就补一条（argv 空、cwd 空、`created_unix_ms` 取当前时间、`adopted = true`，daemon 随后持久化）
   - `berthd` 可执行文件：`berthd [--foreground]`（S1 计划 4 加脱离）；`DaemonError::AlreadyRunning` → 退出码 3 并打印「berthd 已在运行」；其他错误退出码 1；`StopDaemon` 后退出码 0。日志用 `env_logger`（`RUST_LOG` 缺省 `info`）
 
-- [ ] **Step 1: 写失败的测试** `crates/berthd/tests/recover.rs`（用 `env!("CARGO_BIN_EXE_berthd")` 起真实 daemon 进程，临时 `BERTH_RUN_DIR` / `BERTH_DATA_DIR`）：
+- [x] **Step 1: 写失败的测试** `crates/berthd/tests/recover.rs`（用 `env!("CARGO_BIN_EXE_berthd")` 起真实 daemon 进程，临时 `BERTH_RUN_DIR` / `BERTH_DATA_DIR`）：
 
 ```rust
 #[test] fn daemon_restart_keeps_panes_and_processes()
@@ -505,19 +505,19 @@ git commit -m "feat(berthd): actor、IPC 服务、命令与阻塞客户端；协
 // → snapshot 里出现 id "orphan01" 且 alive == true；另一个前缀为 "berth-spike-1" 的持有进程不出现
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berthd --test recover`
 Expected: 失败（`recover`、`lock` 不存在，或可执行文件只打印用法）。
 
-- [ ] **Step 3: 实现** 两个模块与 `main.rs`；`serve` 在监听前调用 `InstanceLock::acquire` 与 `recover`。测试里起 daemon 的辅助函数等 `daemon_socket()` 可连（最多 10 秒）。
+- [x] **Step 3: 实现** 两个模块与 `main.rs`；`serve` 在监听前调用 `InstanceLock::acquire` 与 `recover`。测试里起 daemon 的辅助函数等 `daemon_socket()` 可连（最多 10 秒）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berthd`
 Expected: berthd 全部测试通过（recover 4 个，Windows 上 3 个）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -531,17 +531,17 @@ git commit -m "feat(berthd): 单实例锁、启动恢复与 berthd 可执行文�
 **Files:**
 - Modify: `.github/workflows/ci.yml`（`Build berth-pty` 步骤改为 `cargo build -p berth-pty -p berthd --locked`）、`docs/03-daemon.md`（第 1 节加「S1 实现状态」：生命周期、pane 记录、恢复流程的实际形态与规格 5.3 的出处）
 
-- [ ] **Step 1: 全量验证**
+- [x] **Step 1: 全量验证**
 
 Run: `cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings && cargo deny check bans`
 Expected: 全部通过，无警告；`cargo deny` 接受 tokio、rusqlite（bundled 的 `libsqlite3-sys`）。
 
-- [ ] **Step 2: 本机冒烟**
+- [x] **Step 2: 本机冒烟**
 
 Run: `BERTH_RUN_DIR=$TMPDIR/bd-run BERTH_DATA_DIR=$TMPDIR/bd-data ./target/debug/berthd --foreground &`，然后 `kill -9 %1`，再启动一次，`ls $TMPDIR/bd-run`。
 Expected: 第二次启动成功（锁随进程释放），运行目录里有 `berthd.sock`；最后 `kill %1`。
 
-- [ ] **Step 3: 提交并跑 CI**
+- [x] **Step 3: 提交并跑 CI**
 
 ```bash
 git add .github/workflows/ci.yml docs/03-daemon.md

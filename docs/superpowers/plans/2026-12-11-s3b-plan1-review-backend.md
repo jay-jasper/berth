@@ -67,7 +67,7 @@
   - `Shadow::worktree_hash(&self, path: &str) -> Result<String, GitError>`（`git hash-object --no-filters`；文件不存在 → 空串）。
   - `Shadow::default_branch(&self) -> String`（`git symbolic-ref --short refs/remotes/origin/HEAD` 去掉 `origin/`；失败时有 `main` 用 `main`、否则 `master`、否则 `main`）。
 
-- [ ] **Step 1: 写失败的测试**（`tests/hunk.rs`）
+- [x] **Step 1: 写失败的测试**（`tests/hunk.rs`）
   - `parses_hunks`：一个三块的修改（含一个文件末尾无换行的块）→ 三个 `Hunk` 的四个数与 git 的 `@@` 行一致；`kind == Modified`；新增文件 → `Added` 一块 `-0,0 +1,N`；删除 → `Deleted`；改名（开启 -M 的 diff）与二进制 → `Other`。
   - `single_hunk_reverts_cleanly`：三块的改动只回滚第 2 块 → 工作区文件里第 1、3 块的改动还在、第 2 块恢复原样；用户 `.git` 的 fingerprint 不变。
   - `conflicting_revert_leaves_file_untouched`：拿到补丁后用户改了那几行 → `apply_to_worktree(…, true, true)` 是 `Failed`，文件内容不变。
@@ -76,10 +76,10 @@
   - `undo_ref_and_restore`：`pin_undo(snapshot)` → `undo_commit()` 是它；改文件后 `restore_file(undo, path)` 恢复；快照里没有的路径 `restore_file` 删除工作区文件；`gc()` 之后 `undo_commit` 仍可读。
   - `worktree_hash_and_read_file`：`worktree_hash` 与 `git hash-object` 一致、不存在为空；`read_file` 读出快照里的内容、不存在为 None。
   - `default_branch_fallbacks`：没有远端、分支叫 `main` → `main`；只有 `master` → `master`。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berth-git --test hunk`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：`cargo test -p berth-git && cargo clippy -p berth-git --all-targets -- -D warnings`
-- [ ] **Step 5: 提交** `feat(berth-git): 单块补丁、应用到工作区、撤销快照与读文件`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berth-git --test hunk`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：`cargo test -p berth-git && cargo clippy -p berth-git --all-targets -- -D warnings`
+- [x] **Step 5: 提交** `feat(berth-git): 单块补丁、应用到工作区、撤销快照与读文件`
 
 ### Task 2: `berthd::review`（存储与回传文本）
 
@@ -94,17 +94,17 @@
   - `pub struct Batch { pub text: String, pub annotation_ids: Vec<u64>, pub revert_ids: Vec<u64> }`；`pub fn compose(store: &Store) -> Option<Batch>`（没有内容 → None）；`pub fn mark_sent(store: &mut Store, batch: &Batch, at_ms: u64)`。
   - `pub fn store_path(data_dir: &Path, repo_id: &str, tree_key: &str) -> PathBuf`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - `annotate_edit_remove_resolve`：状态转换按 Global Constraints；id 递增且删除后不复用。
   - `limit_is_enforced`：第 501 条是 `Err`。
   - `store_survives_reload`：存两条批注一条回滚记录 → `load` 回来相等；坏 JSON → 空 store、`.bad-*` 备份文件存在；Unix 上文件权限 0600。
   - `batch_text_golden`：两条行批注（一条 `Lines`）、一条整个文件、一条已解决（不出现）、一条已发送未解决（出现）、一条未报告的回滚（`new_lines` 为 0 与非 0 各一）、一条已报告且撤销的 → 文本与写死的黄金字符串逐字相等。
   - `batch_text_escapes`：text 含 `"`、换行、`\`、中文 → `User comment: "a \"b\"\nc \\ 中"`。
   - `mark_sent_updates_states`：发送后草稿变 `Sent`、回滚 `reported`、撤销过且已报告的记录被删除；再 `compose` → None（只剩已发送未解决的批注时仍会再发——规格要求「未解决的已发送批注在下一次发送时带上」，所以这里 `compose` 返回 Some；测试断言这一点）。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib review`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：同上；clippy。
-- [ ] **Step 5: 提交** `feat(berthd): 批注存储与回传文本`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib review`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：同上；clippy。
+- [x] **Step 5: 提交** `feat(berthd): 批注存储与回传文本`
 
 ### Task 3: 协议
 
@@ -123,11 +123,11 @@
   - `message ReviewRevertRecord { uint64 id = 1; string path = 2; HunkRef hunk = 3; uint64 at_ms = 4; bool reported = 5; bool undone = 6; }`
   - `message ReviewReply { repeated ReviewAnnotation annotations = 1; repeated ReviewRevertRecord reverts = 2; bool pending_send = 3; string message = 4; string root = 5; }`
   - `request::Req::Review(ReviewRequest)` tag 13；`response::Resp::Review(ReviewReply)` tag 14；`message ReviewChanged { string root = 1; }`，`state_op::Op::ReviewChanged` tag 8（不进快照）。
-- [ ] **Step 1: 写失败的测试**：`review_roundtrip`（每种 op 各一个请求、带两种批注与回滚记录的回复、`ReviewChanged` 补丁）；samples 加 `Request.Review.*`（每种 op 一个）、`Response.Review`、`StatePatch.review_changed`。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p term-proto`
-- [ ] **Step 3: 实现**（daemon 先回 `Unsupported`；`BERTH_UPDATE_SCHEMA=1` 更新基准）
-- [ ] **Step 4: 运行通过**：`cargo test -p term-proto -p berth-client && cargo build --workspace --all-targets`
-- [ ] **Step 5: 提交** `feat(proto): 审查请求与批注消息`
+- [x] **Step 1: 写失败的测试**：`review_roundtrip`（每种 op 各一个请求、带两种批注与回滚记录的回复、`ReviewChanged` 补丁）；samples 加 `Request.Review.*`（每种 op 一个）、`Response.Review`、`StatePatch.review_changed`。
+- [x] **Step 2: 运行，确认失败**：`cargo test -p term-proto`
+- [x] **Step 3: 实现**（daemon 先回 `Unsupported`；`BERTH_UPDATE_SCHEMA=1` 更新基准）
+- [x] **Step 4: 运行通过**：`cargo test -p term-proto -p berth-client && cargo build --workspace --all-targets`
+- [x] **Step 5: 提交** `feat(proto): 审查请求与批注消息`
 
 ### Task 4: daemon 接线与 `berth review`
 
@@ -148,7 +148,7 @@
     - 其余 op 原样排到 git 线程。
     - 任何 `changed == true` 的结果：发一个 `StateOp::ReviewChanged { root }` 补丁。
   - CLI：`berth review annotate|ls|rm|resolve|send|revert|undo`（规格 5.7）；`revert --hunk K` 由 CLI 先发 `DiffRequest`（同基准、`stat_only = false`），用 `berth_git::parse_file_patch` 解析该文件的补丁取第 K 块的四个数，再发 `Revert`；`ls` 人读一行一条 `#id  状态  path:范围  正文前 60 字`，`--json` 为 `ReviewReply` 直译。
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - 引擎层（`crates/berthd/tests/turns.rs`）：`annotate_takes_snippet_from_the_right_side`（已结束回合的基准取结束快照里的行，回合之后工作区再改那行不影响 snippet）；`revert_then_undo`；`revert_refused_while_agent_working`（`agent_working = true` → `Conflict`）；`revert_refuses_renames_and_binaries`；`undo_refused_after_file_changed`；`compose_and_mark_sent`。
   - 端到端（`crates/berth-cli/tests/review.rs`，Unix；临时 git 仓库）：
     - `send_reaches_the_agent`：pane 里是一个「假 agent」脚本：先 `printf '\033[?2004h'`（开括号粘贴），再用 `berth hook SessionStart` 与 `berth hook Stop` 让状态变成 Done，然后 `cat > received.txt`；`berth review annotate --file README.md --line 1 --text '改掉"hello"' --pane <id>` → `berth review ls --json` 一条草稿 → `berth review send --pane <id>` 退出 0 → 10 秒内 `received.txt` 里有括号粘贴的起止序列（`\x1b[200~` / `\x1b[201~`）、黄金文本里的 `User comment: "改掉\"hello\""` 与末尾的 `\r`；`ls --json` 里状态是 `sent`。
@@ -157,16 +157,16 @@
     - `queued_send_waits_for_idle`：假 agent 状态停在 Working（只发 `UserPromptSubmit`），`send` 退出 0 且提示已排队；之后脚本发 `Stop` → 10 秒内 `received.txt` 出现文本。
     - `queued_send_is_dropped_when_pane_exits`：Working 时 `send` 排队，然后 pane 退出 → 批注仍是 `draft`；（daemon 日志里没有写入错误不作要求）。
     - `revert_and_undo_end_to_end`：提交一个三行文件，pane 里一轮改第 2 行（hook 包住），`berth review revert --pane <id> --file f.txt --hunk 1` → 工作区文件回到原样、`ls --json` 的 reverts 一条；`berth review undo --pane <id>` → 改动回来；手改第 2 行后再 `revert` → 退出码 3、文件不变。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --test turns && cargo test -p berth-cli --test review`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：同上；`cargo test -p berthd -p berth-cli`；clippy。
-- [ ] **Step 5: 提交** `feat: 批注回传与按块回滚，berth review`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --test turns && cargo test -p berth-cli --test review`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：同上；`cargo test -p berthd -p berth-cli`；clippy。
+- [x] **Step 5: 提交** `feat: 批注回传与按块回滚，berth review`
 
 ### Task 5: 文档与全量检查
 
 **Files:**
 - Modify: `docs/09-ui-blocks.md` 第 3 节（S3b 的实际做法：nsh 文字行、发送规则、回滚规则）、`docs/10-agent-cli.md`（`berth review` 的实际子命令）、`crates/berth-cli/src/skill.rs`（agent 可以用 `berth review annotate` 留言）。
 
-- [ ] **Step 1: 写文档**
-- [ ] **Step 2: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
-- [ ] **Step 3: 提交并推送** `docs: S3b 审查后端`；触发 CI，三平台结果（失败就修）。
+- [x] **Step 1: 写文档**
+- [x] **Step 2: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+- [x] **Step 3: 提交并推送** `docs: S3b 审查后端`；触发 CI，三平台结果（失败就修）。

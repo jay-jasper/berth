@@ -44,7 +44,7 @@
   - 有 status 的 pane：每次更新把所有窗口的 `seen[pane]` 推到当前 `out_seq`（状态清掉后不冒输出未读点）。
   - `MarkSeen` 规则：`fn mark_seen(&mut self, w, force: bool, fx)`——窗口 `w` 选中的 pane 有 status 且 `turn > seen_turn` 且 `marked[pane] < turn`，并且（`force` 或 `focused == Some(w)`）时，经 `self.command` 发 `Command::MarkSeen(MarkSeen { pane, unseen: false })`，记 `marked[pane] = turn`。触发点：`Select`、`WindowFocused`、`Connected`（对 focused 窗口）、补丁 / 快照更新后（对 focused 窗口）、输入（`force = true`）。pane 移除时清 `marked`。
 
-- [ ] **Step 1: 写失败的测试**（测试里用 helper `fn marks(fx: &[Effect]) -> Vec<String>` 取出所有 `MarkSeen` 的 pane，`fn status(turn, seen, state) -> PaneStatus`）
+- [x] **Step 1: 写失败的测试**（测试里用 helper `fn marks(fx: &[Effect]) -> Vec<String>` 取出所有 `MarkSeen` 的 pane，`fn status(turn, seen, state) -> PaneStatus`）
 
 ```rust
 #[test] fn agent_pane_unread_follows_turn() {
@@ -77,19 +77,19 @@
 }
 ```
 
-- [ ] **Step 2: 运行，确认失败**
+- [x] **Step 2: 运行，确认失败**
 
 Run: `cargo test -p berth-ui-model`
 Expected: 编译失败（`WindowBlurred`、`PaneView.status` 不存在）。
 
-- [ ] **Step 3: 实现上面 Interfaces 里的类型与规则**
+- [x] **Step 3: 实现上面 Interfaces 里的类型与规则**
 
-- [ ] **Step 4: 运行通过**
+- [x] **Step 4: 运行通过**
 
 Run: `cargo test -p berth-ui-model`
 Expected: 全部通过（含 S1b 原有测试）。
 
-- [ ] **Step 5: 提交** `feat(ui-model): agent 状态、按 turn 的未读与 MarkSeen`
+- [x] **Step 5: 提交** `feat(ui-model): agent 状态、按 turn 的未读与 MarkSeen`
 
 ### Task 2: 侧栏——状态环、消息、来源；窗口失焦
 
@@ -107,7 +107,7 @@ Expected: 全部通过（含 S1b 原有测试）。
   - `pub fn status_line(model: &AppModel, window: WindowId) -> Option<String>`：选中的 pane 有 status 时为 `"<app 或命令名>：<文案>（来源：<来源>）"`，如 `"claude-code：等批准（来源：hook）"`。
   - nsh 渲染：状态字符按 Global Constraints 的颜色（`text(..).text_color(rgb(..))`），行尾消息灰色；Sidebar 底部在连接状态上方显示 `status_line`（`Sidebar` 加 `status_line: Option<String>`）。
 
-- [ ] **Step 1: 写失败的测试**（`sidebar.rs` 的 `mod tests`）
+- [x] **Step 1: 写失败的测试**（`sidebar.rs` 的 `mod tests`）
 
 ```rust
 #[test] fn ring_follows_agent_state() {
@@ -121,19 +121,19 @@ Expected: 全部通过（含 S1b 原有测试）。
 }
 ```
 
-- [ ] **Step 2: 运行，确认失败**
+- [x] **Step 2: 运行，确认失败**
 
 Run: `cargo test -p berth-app --lib sidebar`
 Expected: 编译失败（`Ring`、`status_line` 不存在）。
 
-- [ ] **Step 3: 实现 `rows` / `status_line`、nsh 渲染与 `WindowBlurred` 接线**
+- [x] **Step 3: 实现 `rows` / `status_line`、nsh 渲染与 `WindowBlurred` 接线**
 
-- [ ] **Step 4: 运行通过并检查整体**
+- [x] **Step 4: 运行通过并检查整体**
 
 Run: `cargo test -p berth-app -p berth-shell -p berth-ui-model && cargo clippy --workspace --all-targets -- -D warnings`
 Expected: 通过、无警告。
 
-- [ ] **Step 5: 提交** `feat(app): 侧栏状态环、最新消息与来源，窗口失焦上报`
+- [x] **Step 5: 提交** `feat(app): 侧栏状态环、最新消息与来源，窗口失焦上报`
 
 ### Task 3: 文档与验收清单
 
@@ -141,10 +141,10 @@ Expected: 通过、无警告。
 - Modify: `docs/spike-report.md`（加「S2a 验收（待做）」：规格 §8 的 1、5 项与本计划 Review Focus 1、2，和 S1b 验收合并做）
 - Modify: `docs/16-*.md` 或侧栏相关文档里注明 S2a 的状态环与未读规则（找不到对应文档则写进 `docs/15-agent-signals.md` 的状态仲裁附注）
 
-- [ ] **Step 1: 写文档**
-- [ ] **Step 2: 全量检查**
+- [x] **Step 1: 写文档**
+- [x] **Step 2: 全量检查**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 Expected: 全部通过。
 
-- [ ] **Step 3: 提交并推送** `docs: S2a 侧栏状态环与未读`；尝试 `gh workflow run ci --ref main -R jay-jasper/berth`（账单问题未解决时记入 ledger）。
+- [x] **Step 3: 提交并推送** `docs: S2a 侧栏状态环与未读`；尝试 `gh workflow run ci --ref main -R jay-jasper/berth`（账单问题未解决时记入 ledger）。

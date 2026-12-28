@@ -42,8 +42,8 @@
 - `RemoveCheck { id }` → `WorktreeReply { dirty, local, commands = archive 命令（message 里说明有几条没批准）, merged, panes }`：只读，不改任何东西；目录不在了时全空。
 - `Skip { id }`：不运行这次新建剩下的仓库命令——`pending` 清空、`stage` 置空、进度清掉；只对停在 `approve` / `setup`（失败）/ `tabs` 的 worktree 有效；pane 里只能对自己的 worktree 用。
 - 命令行：`berth worktree rm W --check`、`berth worktree skip W`。
-- [ ] 端到端测试：`rm --check` 列出未提交文件 / 改过的本地文件 / archive 命令 / 是否合并，且不删除、不运行 archive；`skip` 之后 `pending` 为空、进度为空、命令没有运行。
-- [ ] 提交 `feat: worktree 删除前的检查与跳过仓库命令`。
+- [x] 端到端测试：`rm --check` 列出未提交文件 / 改过的本地文件 / archive 命令 / 是否合并，且不删除、不运行 archive；`skip` 之后 `pending` 为空、进度为空、命令没有运行。
+- [x] 提交 `feat: worktree 删除前的检查与跳过仓库命令`。
 
 ### Task 2: `berth-ui-model`：仓库与 worktree 进模型，侧栏的树
 
@@ -57,8 +57,8 @@ pub struct WorktreeRow { pub id, pub repo, pub title /* 「feat/x · 待审查 �
 pub fn tree(repos: &[RepoState], worktrees: &[WorktreeState], panes: &[PaneView]) -> Vec<Node>;
 ```
 
-- [ ] 测试：分组与排序、「其他」组的出现条件、没有仓库时只有 pane、进度 / 错误 / 提示 / 待批准的呈现、快照与四种补丁后模型里的内容、重连换快照。
-- [ ] 提交 `feat(ui-model): 仓库与 worktree 的侧栏树`。
+- [x] 测试：分组与排序、「其他」组的出现条件、没有仓库时只有 pane、进度 / 错误 / 提示 / 待批准的呈现、快照与四种补丁后模型里的内容、重连换快照。
+- [x] 提交 `feat(ui-model): 仓库与 worktree 的侧栏树`。
 
 ### Task 3: `berth-ui-model::wtui`（弹层与请求）
 
@@ -76,16 +76,16 @@ impl WtUi { pub fn handle(&mut self, input: Input, worktrees: &[WorktreeState]) 
     pub fn popup(&self) -> Option<&Popup>; pub fn notices(&self) -> &[String]; }
 ```
 
-- [ ] 测试：每个提交产生的请求（`Approve` 带卡片上的哈希、`SubmitNew` 的 `no_setup`）；`OpenRemove` 发 `RemoveCheck` 并在回复后填 `check`；过时的检查回复（弹层已换）被丢弃；成功关弹层、失败把原因留在弹层里；弹层关着时失败进提示行；`Reconnected` 清掉在途请求与「检查中」；空分支名不发请求。
-- [ ] 提交 `feat(ui-model): worktree 的弹层与请求`。
+- [x] 测试：每个提交产生的请求（`Approve` 带卡片上的哈希、`SubmitNew` 的 `no_setup`）；`OpenRemove` 发 `RemoveCheck` 并在回复后填 `check`；过时的检查回复（弹层已换）被丢弃；成功关弹层、失败把原因留在弹层里；弹层关着时失败进提示行；`Reconnected` 清掉在途请求与「检查中」；空分支名不发请求。
+- [x] 提交 `feat(ui-model): worktree 的弹层与请求`。
 
 ### Task 4: `berth-shell`：侧栏条目与表单弹层
 
 **Files:** `crates/berth-shell/src/nsh/mod.rs`（`SidebarEntry`、`WorktreeLine`、`SidebarAction` 的新变体、`set_sidebar` 的签名、渲染）、Create `crates/berth-shell/src/form.rs`（与平台无关的弹层描述：标题、文字行、输入框（key、标签、初值）、开关、按钮（文字、动作、是否危险、是否可用）、状态文字）。
 
 - 表单弹层的输入框文字存在外壳的表里（同 S3b 的批注输入框），页面重建不丢；按钮按下时把各输入框的当前值随动作一起交出。
-- [ ] `cargo clippy` 三平台干净；`form.rs` 的纯逻辑（取值、默认值）有单测。
-- [ ] 提交 `feat(shell): 侧栏的仓库 / worktree 条目与表单弹层`。
+- [x] `cargo clippy` 三平台干净；`form.rs` 的纯逻辑（取值、默认值）有单测。
+- [x] 提交 `feat(shell): 侧栏的仓库 / worktree 条目与表单弹层`。
 
 ### Task 5: `berth-app` 接线
 
@@ -94,10 +94,10 @@ impl WtUi { pub fn handle(&mut self, input: Input, worktrees: &[WorktreeState]) 
 - 请求线程：`Client::connect(paths, ClientKind::App)` → `request` → 结果 `post_ui` 回来交给窗口的 `WtUi`。
 - 「+ pane」：`Event::NewPane` 带 `worktree`（模型里的 `NewPane` 加这个字段，cwd 留空）。
 - 冒烟：加一个仓库（冒烟自己的临时目录里 `git init` 的）并等它出现在模型里（或 5 秒），不作为通过条件，只打印 `smoke worktree tree`。
-- [ ] 单测：条目映射、表单动作映射；冒烟（CI）。
-- [ ] 提交 `feat(app): worktree 的侧栏与弹层`。
+- [x] 单测：条目映射、表单动作映射；冒烟（CI）。
+- [x] 提交 `feat(app): worktree 的侧栏与弹层`。
 
 ### Task 6: 文档与全量检查
 
-- [ ] docs/09（侧栏的实际做法）、docs/10（`rm --check`、`skip`）、spike-report（规格 §6 的四项手动验收）。
-- [ ] fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、冒烟；提交 `docs: S3c worktree 窗口`，推送，CI 三平台（失败就修）。
+- [x] docs/09（侧栏的实际做法）、docs/10（`rm --check`、`skip`）、spike-report（规格 §6 的四项手动验收）。
+- [x] fmt、clippy（含 Windows 交叉）、`cargo test --workspace`、冒烟；提交 `docs: S3c worktree 窗口`，推送，CI 三平台（失败就修）。

@@ -46,14 +46,14 @@
   - `State::notify(&mut self, ev: NotifyEvent) -> Change`：单独一个补丁，不进快照（`Persist::None`）。
   - daemon `inbox_push`：新条目（`Change::Upsert` 且是这次新建的）有 `notice_for` 就再 commit 一个 `Notify` 补丁。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - inbox.rs `notice_rules`：Blocked / Error → Some(false)；TurnDone → Some(true)；Notification → None；终端来源的 Blocked 标题以「终端输出：」开头。
   - state.rs `notify_is_a_patch_but_not_in_snapshot`：`notify(ev)` 返回补丁（op 为 `Notify`）、epoch + 1；`snapshot()` 不含它；`catch_up` 回放时包含它。
   - `tests/notify.rs`（Unix）：`turn_done_sends_background_notice`——以 `ClientKind::App` 连接并 `split()`，pane 里 `berth hook UserPromptSubmit` 再 `berth hook Stop`（`--agent claude`），10 秒内收到一个含 `Notify` op 的 `StatePatch`，`pane` 为该 pane、`background_only == true`；`plain_notification_sends_no_notice`——`berth notify --pane <id> x` 之后 2 秒内没有 `Notify` op（但有 `UpsertAttention`）。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib inbox && cargo test -p berthd --test state && cargo test -p berth-cli --test notify`
-- [ ] **Step 3: 实现**（含 samples `StatePatch.notify` 与 `BERTH_UPDATE_SCHEMA=1` 更新基准；ui-model 先忽略新 op）
-- [ ] **Step 4: 运行通过**：同上；`cargo test -p term-proto`。
-- [ ] **Step 5: 提交** `feat: daemon 通知规则与 StateOp::Notify`
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berthd --lib inbox && cargo test -p berthd --test state && cargo test -p berth-cli --test notify`
+- [x] **Step 3: 实现**（含 samples `StatePatch.notify` 与 `BERTH_UPDATE_SCHEMA=1` 更新基准；ui-model 先忽略新 op）
+- [x] **Step 4: 运行通过**：同上；`cargo test -p term-proto`。
+- [x] **Step 5: 提交** `feat: daemon 通知规则与 StateOp::Notify`
 
 ### Task 2: 模型——弹不弹、何时撤、点了去哪
 
@@ -69,11 +69,11 @@
   - `Event::NoticePressed(String)`：解析 `item-<id>`；条目的 pane 还在 → 在 `focused` 窗口（没有则最小的窗口 id）选中它（含 MarkSeen 规则）并发 `RaiseWindow(w)`；条目未读 → `MarkRead`。pane 不在 → 只 `MarkRead`。
 - `stale` 判定不在模型（模型没有时钟）：`Notice.unix_ms` 交给窗口层比较。
 
-- [ ] **Step 1: 写失败的测试**：`background_notice_only_when_unfocused`；`no_notice_for_visible_pane`（焦点窗口选中该 pane → 无；选中别的 → 有）；`read_item_withdraws_notice`（弹出后条目 upsert 为已读 → `Unnotice("item-N")`；移除同样）；`replayed_notice_for_read_item_is_dropped`；`press_selects_pane_and_raises`；`press_for_missing_pane_is_ignored`（只发 `MarkRead`，选择不变，无 `RaiseWindow`）。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berth-ui-model --test notice`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过**：`cargo test -p berth-ui-model`
-- [ ] **Step 5: 提交** `feat(ui-model): 系统通知的弹出、撤回与点击`
+- [x] **Step 1: 写失败的测试**：`background_notice_only_when_unfocused`；`no_notice_for_visible_pane`（焦点窗口选中该 pane → 无；选中别的 → 有）；`read_item_withdraws_notice`（弹出后条目 upsert 为已读 → `Unnotice("item-N")`；移除同样）；`replayed_notice_for_read_item_is_dropped`；`press_selects_pane_and_raises`；`press_for_missing_pane_is_ignored`（只发 `MarkRead`，选择不变，无 `RaiseWindow`）。
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berth-ui-model --test notice`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过**：`cargo test -p berth-ui-model`
+- [x] **Step 5: 提交** `feat(ui-model): 系统通知的弹出、撤回与点击`
 
 ### Task 3: 窗口接上 nsh 通知与提窗
 
@@ -88,11 +88,11 @@
 - Produces（berth-shell `nsh`）：`pub fn show_notice(id: String, title: String, body: String)`、`pub fn close_notice(id: String)`、`pub fn set_notice_handler(h: Box<dyn Fn(String) + Send + Sync>)`。任意线程调用：放进队列并唤醒 engine；engine 任务里第一次显示前调一次 `request_notification_permission()`，再 `show_notification(Notification::new(id, title, body))` / `close_notification(id)`；另起任务循环 `next_notification_press().await` → handler。非 macOS 时 `show_notice` / `close_notice` 什么都不做。
 - berth-app：`pub fn fresh(unix_ms: u64, now_ms: u64) -> bool`（`now_ms.saturating_sub(unix_ms) <= 60_000`）。
 
-- [ ] **Step 1: 写失败的测试**：`stale_notices_are_dropped`（`fresh(0, 60_001)` 为假；`fresh(1_000, 60_000)` 为真；时钟回拨 `fresh(70_000, 60_000)` 为真）。
-- [ ] **Step 2: 运行，确认失败**：`cargo test -p berth-app --lib notice`
-- [ ] **Step 3: 实现**
-- [ ] **Step 4: 运行通过并冒烟**：`cargo test -p berth-app -p berth-shell && cargo clippy --workspace --all-targets -- -D warnings`；`cargo run -p berth-app -- --smoke` 输出 `smoke ok`（裸二进制：nsh unavailable，不弹不报错）。
-- [ ] **Step 5: 提交** `feat(app): macOS 系统通知、点击回到 pane`
+- [x] **Step 1: 写失败的测试**：`stale_notices_are_dropped`（`fresh(0, 60_001)` 为假；`fresh(1_000, 60_000)` 为真；时钟回拨 `fresh(70_000, 60_000)` 为真）。
+- [x] **Step 2: 运行，确认失败**：`cargo test -p berth-app --lib notice`
+- [x] **Step 3: 实现**
+- [x] **Step 4: 运行通过并冒烟**：`cargo test -p berth-app -p berth-shell && cargo clippy --workspace --all-targets -- -D warnings`；`cargo run -p berth-app -- --smoke` 输出 `smoke ok`（裸二进制：nsh unavailable，不弹不报错）。
+- [x] **Step 5: 提交** `feat(app): macOS 系统通知、点击回到 pane`
 
 ### Task 4: `Berth.app` 打包脚本与文档
 
@@ -103,8 +103,8 @@
 **Interfaces:**
 - `scripts/bundle-macos.sh [--release] [OUT_DIR]`：`cargo build -p berth-app -p berthd -p berth-cli -p berth-pty`（`--release` 时加 `--release`）；生成 `OUT_DIR/Berth.app`（默认 `target/Berth.app`）：`Contents/Info.plist`（`CFBundleIdentifier` `dev.berth.app`、`CFBundleName` `Berth`、`CFBundleExecutable` `Berth`、`CFBundlePackageType` `APPL`、`CFBundleShortVersionString` 取 `Cargo.toml` 的 workspace 版本或 `0.0.0`、`LSMinimumSystemVersion` `13.0`、`NSHighResolutionCapable` true）、`Contents/MacOS/{Berth,berthd,berth,berth-pty}`；`codesign --force --deep -s -`；最后打印 app 路径。`set -euo pipefail`；非 macOS 退出码 1 并说明。
 
-- [ ] **Step 1: 写脚本**
-- [ ] **Step 2: 验证**：`scripts/bundle-macos.sh /tmp/<scratch>` → `plutil -lint …/Info.plist` OK；`codesign -v …/Berth.app` 退出 0；`/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier'` 为 `dev.berth.app`；`ls Contents/MacOS` 四个文件。
-- [ ] **Step 3: 写文档**
-- [ ] **Step 4: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过。
-- [ ] **Step 5: 提交并推送** `feat: Berth.app 打包脚本；docs: S2b 系统通知`；尝试 CI（账单问题未解决时记入 ledger）。
+- [x] **Step 1: 写脚本**
+- [x] **Step 2: 验证**：`scripts/bundle-macos.sh /tmp/<scratch>` → `plutil -lint …/Info.plist` OK；`codesign -v …/Berth.app` 退出 0；`/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier'` 为 `dev.berth.app`；`ls Contents/MacOS` 四个文件。
+- [x] **Step 3: 写文档**
+- [x] **Step 4: 全量检查**：`cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` 全部通过。
+- [x] **Step 5: 提交并推送** `feat: Berth.app 打包脚本；docs: S2b 系统通知`；尝试 CI（账单问题未解决时记入 ledger）。

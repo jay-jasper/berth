@@ -28,12 +28,12 @@
 5. 新旧版本的每种组合。
 
 ### Task 1: `berthd/src/images.rs`：ImageHost
-- [ ] 存储（句柄 → 格式、宽高、字节），解 zlib、核对、PNG 头、读文件。单元测试。
+- [x] 存储（句柄 → 格式、宽高、字节），解 zlib、核对、PNG 头、读文件。单元测试。
 ### Task 2: PTY 的像素尺寸
-- [ ] 持有进程协议加一种帧（单元格像素）；Unix 的 `TIOCSWINSZ` 带 `ws_xpixel / ws_ypixel`。旧持有进程忽略。
+- [x] 持有进程协议加一种帧（单元格像素）；Unix 的 `TIOCSWINSZ` 带 `ws_xpixel / ws_ypixel`。旧持有进程忽略。
 ### Task 3: 协议与镜像
-- [ ] `Subscribe.images`、快照 / 增量的放置表、`ImageFetch` / `ImageData`；schema 基准；`ScreenMirror::images()`。
+- [x] `Subscribe.images`、快照 / 增量的放置表、`ImageFetch` / `ImageData`；schema 基准；`ScreenMirror::images()`。
 ### Task 4: daemon 接线
-- [ ] 开关、取图、单元格大小；端到端测试。
+- [x] 开关、取图、单元格大小；端到端测试。
 ### Task 5: 收尾
-- [ ] docs/01、02（安全约束）、08；全量测试；推送、CI、opus 终审。
+- [x] docs/01、02（安全约束）、08；全量测试；推送、CI、opus 终审。

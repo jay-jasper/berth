@@ -98,7 +98,7 @@ docs/spike-report.md docs/06 docs/12  # 定稿（Task 9）
   ```
 - 口径（docs/05 第 7 节）：「按键事件到达宿主视图」到「对应帧提交给 GPU / 合成器」。P0a 的路径是 宿主 → PTY 回显 → 持有进程 → 客户端 → term-core → 渲染，不含 daemon 一跳（规格 2.2：报告里按 1 ms 补）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-session/tests/gate.rs`：
 
@@ -197,21 +197,21 @@ fn a_second_key_before_the_frame_keeps_the_first() {
 }
 ```
 
-- [ ] **Step 2: 运行测试，确认失败**
+- [x] **Step 2: 运行测试，确认失败**
 
 Run: `cargo test -p berth-session`
 Expected: 编译失败（crate 不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `Cargo.toml` 依赖 `term-core = { path = "../term-core" }`（`berth-pty` 在 Task 2 加）。`ReplyGate::feed`：`end = offset + bytes.len()`；历史部分是 `bytes[..min(len, history_end.saturating_sub(offset))]`；喂完历史部分后 `term.take_replies()` 丢弃，喂完实时部分后 `take_replies()` 返回；每次调用前先 `take_replies()` 清空（防止上次遗留）。`feed` 的 `TermEvent` 输出用一个临时 `Vec` 接住后丢弃（标题与响铃在 P0a 不处理）。`LatencyStats` 用 `VecDeque<Duration>`，`percentile` 复制排序后取 `ceil(p · n) − 1`（`p = 0` 时取第 0 个）。
 
-- [ ] **Step 4: 运行测试，确认通过**
+- [x] **Step 4: 运行测试，确认通过**
 
 Run: `cargo test -p berth-session`
 Expected: gate 4 个、latency 4 个 PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-session Cargo.lock
@@ -278,7 +278,7 @@ git commit -m "feat(session): 重放应答取舍与按键到上屏的延迟统�
   - `Session` 被丢弃时**不**结束 shell（持有进程的设计目标：客户端退出后 shell 继续运行）。
 - 与设计文档的差异：P0a 由客户端直接启动持有进程（S1 改由 daemon 启动，规格 2.8 的 Job Object 一条）；持有进程的会话 id 由调用方给出（spike 用 `berth-spike-<slot>`）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-session/tests/locate.rs`：
 
@@ -449,16 +449,16 @@ fn notify_is_called_for_output() {
 Run: `cargo build -p berth-pty && cargo test -p berth-session`
 Expected: 编译失败（`session`、`locate` 模块不存在）。
 
-- [ ] **Step 2: 实现 `locate.rs` 与 `session.rs`**
+- [x] **Step 2: 实现 `locate.rs` 与 `session.rs`**
 
 按 Interfaces 实现。`open` 的顺序：`default_socket(&cfg.id)`；`PtyHolder::connect(&socket, RESUME_OLDEST)` 成功即重连（`reconnected = true`），用 `HolderInfo` 的尺寸新建 `Terminal`，然后 `resize` 到 `cfg` 的尺寸；连不上时 `holder_exe()` → `spawn_holder(&exe, &spec, &socket)`（错误转成 `SessionError::Spawn`，`argv` 是空格连接的 `to_string_lossy`）→ `connect_with_retry`。`ReplyGate::new(info.history_end)`。`split()` 后读端交给读线程（线程名 `berth-session-<id>`），写端留在 `Session`。
 
-- [ ] **Step 3: 运行测试，确认通过**
+- [x] **Step 3: 运行测试，确认通过**
 
 Run: `cargo build -p berth-pty && cargo test -p berth-session`
 Expected: locate 3 个、session 8 个（Windows 上 6 个）、加 Task 1 的 8 个，全部 PASS；结束后没有残留的 `berth-pty` 进程（`exit` 类测试的 shell 自己退出，`reconnect_replays_without_answering_again` 末尾调用 `shutdown()`）。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-session
@@ -501,7 +501,7 @@ git commit -m "feat(session): 启动 / 重连持有进程、喂终端、写输�
 - `ime_route` 规则：`composing` → `Ime`；`ctrl` → `Raw`；`alt && option_as_alt` → `Raw`；`text` 为空（特殊键、F 键）→ `Raw`；其余 → `Ime`。
 - Option 当 Alt（docs/07 第 2 节，默认开）：`to_term_key_with(key, true)` 在 `alt` 时用键位字符（`code`）而不是 Option 组合出的文字；`to_term_key` 改为 `to_term_key_with(key, cfg!(target_os = "macos"))`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-shell/tests/keys.rs` 追加：
 
@@ -554,12 +554,12 @@ fn option_as_alt_sends_the_key_position_with_alt() {
 Run: `cargo test -p berth-shell --test keys && cargo test -p berth-app --test input`
 Expected: 编译失败（`ime_route`、`to_term_key_with` 不存在）。
 
-- [ ] **Step 2: 实现并确认通过**
+- [x] **Step 2: 实现并确认通过**
 
 Run: 同上
 Expected: keys 新增 4 个、input 新增 1 个 PASS，原有测试不变。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add crates/berth-shell crates/berth-app
@@ -591,7 +591,7 @@ git commit -m "feat(shell): 输入法按键路由、预编辑回调与 Option �
   ```
 - 规则：有覆盖层时，网格自己的光标块不画（光标位置被预编辑占了）；覆盖层的背景与字形实例排在所有网格实例之后（盖在上面）；字形查找沿用 `GlyphLookup`（`FontStyle::Regular`）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 `crates/berth-render/tests/batch.rs` 追加（沿用该文件的 `Fake`、`grid`、`CELL`）：
 
@@ -668,14 +668,14 @@ fn preedit_overlay_reaches_the_pixels() {
 Run: `cargo test -p berth-render --test batch --test renderer`
 Expected: 编译失败（新函数不存在）。
 
-- [ ] **Step 2: 实现并确认通过**
+- [x] **Step 2: 实现并确认通过**
 
 覆盖层背景色：`[cursor.r, cursor.g, cursor.b, 90]`（预乘由着色器完成：着色器的 SOLID 分支输出 `rgb * a`）。
 
 Run: 同上
 Expected: batch 新增 3 个、renderer 新增 1 个 PASS，原有测试不变。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add crates/berth-render
@@ -705,16 +705,16 @@ git commit -m "feat(render): 输入法预编辑覆盖层"
   - 无障碍：`isAccessibilityElement` → true；`accessibilityRole` → `NSAccessibilityTextAreaRole`；`accessibilityValue` → `set_accessible_text` 记下的 `AccessibleSnapshot.line`（Task 7 每次重画后传当前行）。
 - 与设计文档的差异：只读出当前行（规格 2.1：macOS 最小验证），不做选区与新输出播报（P3）
 
-- [ ] **Step 1: 实现**
+- [x] **Step 1: 实现**
 
 `define_class!` 里追加 `unsafe impl NSTextInputClient for CanvasView { .. }`（方法签名照 `crates/nsh-platform-macos/tests/native/keymap_ime.rs` 的写法，已在计划 2 的源码核对里确认可用）；`CanvasShared` 追加 `marked: Option<(String, usize)>`、`ime_rect: RectPx`、`current_key: Option<KeyInput>`、`accessible: String`。`set_ime_cursor_rect` 与 `set_accessible_text` 写进这些字段。
 
-- [ ] **Step 2: 检查**
+- [x] **Step 2: 检查**
 
 Run: `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
 Expected: 无警告，全部 PASS。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add crates/berth-host-macos
@@ -746,16 +746,16 @@ git commit -m "feat(host-macos): NSTextInputClient 输入法与最小无障碍"
   - `connect_key_pressed` 里 `ime_route` 为 `Ime` 且按键产生文字时返回 `Proceed`（让输入法 / commit 处理）；`Raw` 时照旧。
 - 与设计文档的差异：Windows 不做 TSF（P4）；Linux 不做 XIM（docs/07 第 3 节，待验证）
 
-- [ ] **Step 1: 实现 Windows 部分**
+- [x] **Step 1: 实现 Windows 部分**
 
-- [ ] **Step 2: 交叉检查**
+- [x] **Step 2: 交叉检查**
 
 Run: `cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings`
 Expected: 无警告。
 
-- [ ] **Step 3: 实现 Linux 部分**（本机无法编译 Linux 目标，以 CI 为准）
+- [x] **Step 3: 实现 Linux 部分**（本机无法编译 Linux 目标，以 CI 为准）
 
-- [ ] **Step 4: 提交并跑 CI**
+- [x] **Step 4: 提交并跑 CI**
 
 ```bash
 git add Cargo.toml Cargo.lock crates/berth-host-windows crates/berth-host-linux
@@ -784,18 +784,18 @@ Expected: 四个作业全绿。排查：Linux 编译报 `set_im_context` 签名�
   - 侧栏状态：`reconnected()` 为真时 `set_status("slot N: reconnected")`。
 - 删除计划 3 的本地回显与示例内容。
 
-- [ ] **Step 1: 实现**
+- [x] **Step 1: 实现**
 
-- [ ] **Step 2: 本机冒烟**
+- [x] **Step 2: 本机冒烟**
 
 Run: `cargo build -p berth-pty -p berth-app && ./target/debug/berth-app --smoke`
 Expected: `berth: smoke ok`。
 
-- [ ] **Step 3（人工）: Mac 上的基本检查**
+- [x] **Step 3（人工）: Mac 上的基本检查**
 
 `./target/debug/berth-app`，从程序坞切到前台：两栏都出现 shell 提示符；`ls`、`vim`、`htop`（或 `top`）能用；Cmd+Q 退出后再启动，侧栏显示 `reconnected`，两栏补回之前的内容；在一栏输入 `exit` 显示 `[process exited 0]`，按回车重新出现提示符。
 
-- [ ] **Step 4: CI**
+- [x] **Step 4: CI**
 
 `.github/workflows/ci.yml` 的 `Test` 步骤之前加：
 
@@ -838,13 +838,13 @@ Expected: 四个作业全绿（`berth-session` 的集成测试与三平台冒烟
 **Files:**
 - Modify: `docs/spike-report.md`、`docs/06-shell-nsh.md`（第 3 节状态表按 spike 结论更新）、`docs/12-roadmap.md`（第 2 节勾选已通过的项；P0 拆为 P0a / P0b，规格 2.9 最后一项）
 
-- [ ] **Step 1: 把每个「待验证」项改标为「已确认」「不支持」或「待 P0b」**（规格 2.8 G2 第 5 条）。依据：计划 1–4 的 CI 结果、两轮整体审查、Mac 人工检查、Task 8；Windows / Linux 虚拟机检查（计划 2 Task 8）与 agent 信号调研（计划 1 Task 10）还没做的，如实写「未做」与原因，不写结论。
+- [x] **Step 1: 把每个「待验证」项改标为「已确认」「不支持」或「待 P0b」**（规格 2.8 G2 第 5 条）。依据：计划 1–4 的 CI 结果、两轮整体审查、Mac 人工检查、Task 8；Windows / Linux 虚拟机检查（计划 2 Task 8）与 agent 信号调研（计划 1 Task 10）还没做的，如实写「未做」与原因，不写结论。
 
-- [ ] **Step 2: 写「S1 冻结的接口」一节**（规格 2.8 G2 第 6 条）：逐个列出 `ShellHost`、`CanvasHost`、`InputHandler`、`FrameSink`、`FontBackend`、`TermEngine`、`PtyHolder` 与持有进程协议 v0、`Session`，每个写：P0a 的实际形态、与设计文档的差异（汇总各计划 Interfaces 里的「与设计文档的差异」）、S1 打算怎么改或保持。
+- [x] **Step 2: 写「S1 冻结的接口」一节**（规格 2.8 G2 第 6 条）：逐个列出 `ShellHost`、`CanvasHost`、`InputHandler`、`FrameSink`、`FontBackend`、`TermEngine`、`PtyHolder` 与持有进程协议 v0、`Session`，每个写：P0a 的实际形态、与设计文档的差异（汇总各计划 Interfaces 里的「与设计文档的差异」）、S1 打算怎么改或保持。
 
-- [ ] **Step 3: 写「已知问题与 S1 必修」一节**：Windows Named Pipe 的 DACL、Unix 对端 uid 校验（计划 1 Global Constraints）；ConPTY 关闭后客户端不退出（计划 1 Task 7）；`setsid` 逃逸（计划 1 Task 6）；三个计划的「Deferred minors」。
+- [x] **Step 3: 写「已知问题与 S1 必修」一节**：Windows Named Pipe 的 DACL、Unix 对端 uid 校验（计划 1 Global Constraints）；ConPTY 关闭后客户端不退出（计划 1 Task 7）；`setsid` 逃逸（计划 1 Task 6）；三个计划的「Deferred minors」。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add docs/spike-report.md docs/06-shell-nsh.md docs/12-roadmap.md

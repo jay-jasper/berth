@@ -48,7 +48,7 @@ S2a 共 3 个计划：1 状态信号与仲裁（已完成）→ **2 包装脚本
   - `pub fn rewrite(argv: &[String], env: &mut Vec<(OsString, OsString)>, it: &Integration) -> Vec<String>`：`PATH` 前置 `shim_dir`，设 `BERTH_SHIM_DIR`、`BERTH_CLI`；argv[0] 文件名是 `zsh` 时设 `ZDOTDIR` 与 `BERTH_USER_ZDOTDIR`（取 env 里原来的 `ZDOTDIR`，没有则不设，由 `.zshenv` 回退到 `$HOME`）；是 `bash` 且交互式时按 Global Constraints 改 argv；其他 argv 原样返回
 - daemon：启动时 `locate_cli()` + `install`（失败记日志、之后不改写）；`NewPane` 时在 `build_env` 之后调用 `rewrite`。
 
-- [ ] **Step 1: 写失败的测试**（`shims.rs`）：
+- [x] **Step 1: 写失败的测试**（`shims.rs`）：
 
 ```rust
 #[test]
@@ -70,19 +70,19 @@ fn rewrite_uses_rcfile_for_interactive_bash_only() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berthd --lib shims`
 Expected: 编译失败。
 
-- [ ] **Step 3: 实现**（zsh `.zshenv`、bash rc 的内容按 Global Constraints；`precmd` / `PROMPT_COMMAND` 里的前置函数名 `__berth_shim_first`）。
+- [x] **Step 3: 实现**（zsh `.zshenv`、bash rc 的内容按 Global Constraints；`precmd` / `PROMPT_COMMAND` 里的前置函数名 `__berth_shim_first`）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berthd`
 Expected: 全部通过（已有 pane 测试不受影响：测试里没有 berth CLI 时不改写）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berthd
@@ -104,7 +104,7 @@ git commit -m "feat(berthd): 生成 agent 包装脚本、hook 配置与 shell �
   - `berth shim <agent> -- <args>`：`plan` + `find_real` + exec（Global Constraints）
 - 测试用假的 `claude` / `codex`：一个把 argv 与 `BERTH_AGENT_HOOKED` 打印到 stdout 的脚本（Unix `sh`、Windows `.cmd`）。
 
-- [ ] **Step 1: 写失败的测试**（`tests/shim.rs`，用 `env!("CARGO_BIN_EXE_berth")`；帮手建一个临时目录放假 `claude` / `codex` 与一个 shim 目录）：
+- [x] **Step 1: 写失败的测试**（`tests/shim.rs`，用 `env!("CARGO_BIN_EXE_berth")`；帮手建一个临时目录放假 `claude` / `codex` 与一个 shim 目录）：
 
 ```rust
 #[test]
@@ -134,19 +134,19 @@ fn missing_real_command_is_127_and_no_recursion() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-cli --test shim`
 Expected: 编译失败或子命令不存在。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-cli`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-cli
@@ -168,7 +168,7 @@ git commit -m "feat(cli): berth shim：找真命令、注入 hook、嵌套与退
   - `berth inbox read <PANE>` / `berth inbox unread <PANE>` → `MarkSeen`；找不到 pane 退出码 4
   - `berth ls`：人读输出多一列状态（`working`、`blocked:permission`、`done •`（未读）…，没有 agent 为空）；`--json` 每个 pane 带 `status` 对象（`state`、`kind`、`msg`、`app`、`source`、`turn`、`seen_turn`、`unread`）
 
-- [ ] **Step 1: 写失败的测试**：
+- [x] **Step 1: 写失败的测试**：
 
 ```rust
 #[test]
@@ -205,19 +205,19 @@ fn inbox_read_and_unread() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo build -p berth-pty -p berthd && cargo test -p berth-cli --test hook`
 Expected: 失败（子命令不存在）。
 
-- [ ] **Step 3: 实现**。
+- [x] **Step 3: 实现**。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-cli`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-cli
@@ -235,7 +235,7 @@ git commit -m "feat(cli): berth hook、inbox read|unread，ls 显示 agent 状�
 **Interfaces:**
 - `berth skill install [--agent claude|codex]`（默认两个都装）：写 `~/.claude/skills/berth/SKILL.md`；`~/.codex` 存在时写 `~/.codex/skills/berth/SKILL.md`（Codex 的 skill 位置实现时按其文档核对，Ruling 记入）。SKILL.md 内容：一段说明（何时用 berth）+ `berth pane ls|new|send|capture`、`berth ls --json`、`berth inbox read` 的用法示例。重复安装覆盖同一个文件；`HOME` 由环境决定（测试里指向临时目录）。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```rust
 // tests/shell.rs（zsh / bash 不存在时跳过并打印原因）
@@ -256,19 +256,19 @@ fn skill_install_writes_claude_skill() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `cargo test -p berth-cli --test shell --test skill`
 Expected: shell 测试失败（Task 1 的集成若已正确，此处可能直接通过——那就记 Ruling 说明 Task 1 已覆盖，并确认测试确实在 Berth 的 shim 被挪走时会失败：临时把 `__berth_shim_first` 改成空函数跑一次）；skill 测试编译失败。
 
-- [ ] **Step 3: 实现** `skill.rs`。
+- [x] **Step 3: 实现** `skill.rs`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `cargo test -p berth-cli`
 Expected: 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add crates/berth-cli
@@ -279,14 +279,14 @@ git commit -m "feat(cli): berth skill install；shell 集成的端到端测试"
 
 ### Task 5: 文档与 CI
 
-- [ ] **Step 1: 文档**：docs/15 第 4 节写明实际做法（shim + `berth shim` + shell 集成，Codex 只用 `notify`，嵌套与退出口）；docs/10 标出 S2a 已实现的 `hook`、`inbox read|unread`、`skill install`。
+- [x] **Step 1: 文档**：docs/15 第 4 节写明实际做法（shim + `berth shim` + shell 集成，Codex 只用 `notify`，嵌套与退出口）；docs/10 标出 S2a 已实现的 `hook`、`inbox read|unread`、`skill install`。
 
-- [ ] **Step 2: 本地全量检查；CI（账单恢复后）**
+- [x] **Step 2: 本地全量检查；CI（账单恢复后）**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy --workspace --exclude berthd --exclude berth-cli --exclude berth-app --all-targets --target x86_64-pc-windows-msvc -- -D warnings && cargo test --workspace`；CI：`gh workflow run ci --ref main -R jay-jasper/berth`
 Expected: 本地全部通过；CI 若因账单无法运行，记 Ruling。
 
-- [ ] **Step 3: 提交**
+- [x] **Step 3: 提交**
 
 ```bash
 git add docs/15-agent-signals.md docs/10-agent-cli.md
