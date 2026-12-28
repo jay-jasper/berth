@@ -1,6 +1,7 @@
 # Berth 原创，与 packaging/icons/sakura.svg 成对。
 name = "樱"
 name_en = "Sakura"
+family = "Berth 原创"
 appearance = "light"
 pairs_with_icon = "sakura"
 

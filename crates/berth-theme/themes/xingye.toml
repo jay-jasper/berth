@@ -1,0 +1,30 @@
+# 中国风：春叶绿 #6FBA2C、洒蓝 #182876、胭脂红 #9D1F2F、星灰绿 #003D37、晶石紫 #690DAD、霓虹粉 #EA6097（色卡原值）。
+# 底是星灰绿加深；洒蓝、胭脂红、晶石紫在深底上太暗，终端里用提亮的。
+name = "星夜"
+name_en = "Starry Night"
+family = "中国风"
+appearance = "dark"
+
+[seeds]
+background = "#00231f"
+text = "#e8efe9"
+accent = "#ea6097"
+accent2 = "#9a4fd6"
+success = "#6fba2c"
+warning = "#e4c060"
+danger = "#e05a6a"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#003d37", "#001a17"]
+glows = [
+  { color = "#ea609740", x = 1.0, y = 0.0, radius = 0.7 },
+  { color = "#690dad50", x = 0.0, y = 1.0, radius = 0.8 },
+]
+
+[terminal]
+palette = [
+  "#0e3a35", "#e05a6a", "#6fba2c", "#e4c060", "#6a7ee0", "#ea6097", "#5cc8b8", "#c8dcd6",
+  "#3a625c", "#f07a88", "#8ad44a", "#f0d480", "#8a9cf0", "#a35ee8", "#80dccc", "#eef6f3",
+]

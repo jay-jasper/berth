@@ -127,22 +127,29 @@ pub fn user_themes(dir: Option<&Path>) -> Vec<(String, ThemeFile)> {
     out
 }
 
-/// 全部主题：(名字, 英文名, 是不是内置)。内置在前（色板顺序），导入的按文件名。
-pub fn list_themes(dir: Option<&Path>) -> Vec<(String, Option<String>, bool)> {
+/// 配色家族，设置页按这个顺序分组（界面重做 spec §5.4）。
+pub fn families() -> [&'static str; 4] {
+    ["Berth 原创", "中国风", "经典", "导入的"]
+}
+
+/// 全部主题：(名字, 英文名, 是不是内置, 家族)。内置在前（色板顺序），导入的按文件名。
+pub fn list_themes(dir: Option<&Path>) -> Vec<(String, Option<String>, bool, String)> {
+    let family = |t: &ThemeFile| t.family.clone().unwrap_or_else(|| "导入的".into());
     std::iter::once((
         SYSTEM_THEME.0.to_string(),
         Some(SYSTEM_THEME.1.to_string()),
         true,
+        "Berth 原创".to_string(),
     ))
     .chain(
         crate::builtins()
             .into_iter()
-            .map(|t| (t.name, t.name_en, true)),
+            .map(|t| (t.name.clone(), t.name_en.clone(), true, family(&t))),
     )
     .chain(
         user_themes(dir)
             .into_iter()
-            .map(|(_, t)| (t.name, t.name_en, false)),
+            .map(|(_, t)| (t.name.clone(), t.name_en.clone(), false, family(&t))),
     )
     .collect()
 }

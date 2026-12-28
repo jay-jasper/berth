@@ -1,6 +1,7 @@
 # Catppuccin — catppuccin/catppuccin, MIT（照官方的值）。
 name = "Catppuccin Latte"
 name_en = "Catppuccin Latte"
+family = "经典"
 appearance = "light"
 
 [seeds]

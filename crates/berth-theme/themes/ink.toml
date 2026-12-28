@@ -1,6 +1,7 @@
 # Berth 原创，与 packaging/icons/ink.svg 成对。
 name = "墨"
 name_en = "Ink"
+family = "Berth 原创"
 appearance = "dark"
 pairs_with_icon = "ink"
 

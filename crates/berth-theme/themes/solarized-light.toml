@@ -1,6 +1,7 @@
 # Solarized — Ethan Schoonover, MIT（照官方的值）。
 name = "Solarized 浅"
 name_en = "Solarized Light"
+family = "经典"
 appearance = "light"
 
 [seeds]

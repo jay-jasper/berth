@@ -1,6 +1,7 @@
 # Nord — arcticicestudio/nord, MIT（照官方的值）。
 name = "Nord"
 name_en = "Nord"
+family = "经典"
 appearance = "dark"
 
 [seeds]

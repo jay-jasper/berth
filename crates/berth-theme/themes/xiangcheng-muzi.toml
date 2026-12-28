@@ -1,0 +1,30 @@
+# 中国风：香橙 RGB 220,143,32 · 暮紫 RGB 95,78,144（色卡原值）。
+# 香橙在宣纸底上只有 2.3:1，读不清：强调色用暮紫，香橙做辅色（晕染、点缀）。
+name = "香橙·暮紫"
+name_en = "Orange & Dusk"
+family = "中国风"
+appearance = "light"
+
+[seeds]
+background = "#f6f1e7"
+text = "#3a3058"
+accent = "#5f4e90"
+accent2 = "#dc8f20"
+success = "#4f7d2a"
+warning = "#a86f0e"
+danger = "#b8402e"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#f8f3ea", "#f1eadc"]
+glows = [
+  { color = "#dc8f2040", x = 1.0, y = 0.0, radius = 0.8 },
+  { color = "#5f4e9040", x = 0.0, y = 1.0, radius = 0.8 },
+]
+
+[terminal]
+palette = [
+  "#3a3058", "#b8402e", "#5a7d2c", "#a8690e", "#4a5c9a", "#5f4e90", "#2f7a80", "#8b8597",
+  "#5a5076", "#c9553f", "#6c9638", "#b97a12", "#5d70b0", "#7563a8", "#3d9198", "#b3adbd",
+]

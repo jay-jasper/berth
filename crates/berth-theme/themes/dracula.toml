@@ -1,6 +1,7 @@
 # Dracula — draculatheme.com, MIT（照官方的值）。
 name = "Dracula"
 name_en = "Dracula"
+family = "经典"
 appearance = "dark"
 
 [seeds]

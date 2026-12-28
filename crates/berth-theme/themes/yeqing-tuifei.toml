@@ -1,0 +1,29 @@
+# 中国风：夜青 RGB 34,54,83 · 褪绯 RGB 192,148,151（色卡原值）。底是夜青加深。
+name = "夜青·褪绯"
+name_en = "Night Blue & Faded Rose"
+family = "中国风"
+appearance = "dark"
+
+[seeds]
+background = "#152236"
+text = "#e9e2dc"
+accent = "#c09497"
+accent2 = "#4a6a96"
+success = "#8fbf8a"
+warning = "#e0c08a"
+danger = "#e07a84"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#1a2a42", "#0f1a2a"]
+glows = [
+  { color = "#c0949740", x = 0.0, y = 1.0, radius = 0.8 },
+  { color = "#22365380", x = 1.0, y = 0.0, radius = 0.8 },
+]
+
+[terminal]
+palette = [
+  "#1e3048", "#d9707a", "#8fbf8a", "#e0c08a", "#7aa2d4", "#c09497", "#7fbfbf", "#c8d0dc",
+  "#4a5f7c", "#e8909a", "#a8d4a2", "#ecd2a2", "#9cbde6", "#d6b0b2", "#a0d6d6", "#eef2f7",
+]

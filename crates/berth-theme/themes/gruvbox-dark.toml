@@ -1,6 +1,7 @@
 # Gruvbox — morhetz/gruvbox, MIT（照官方的值）。
 name = "Gruvbox"
 name_en = "Gruvbox"
+family = "经典"
 appearance = "dark"
 
 [seeds]

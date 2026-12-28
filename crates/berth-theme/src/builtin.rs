@@ -19,6 +19,12 @@ const FILES: &[&str] = &[
     include_str!("../themes/grape.toml"),
     include_str!("../themes/ink.toml"),
     include_str!("../themes/sakura.toml"),
+    include_str!("../themes/tao.toml"),
+    include_str!("../themes/xiangcheng-muzi.toml"),
+    include_str!("../themes/yeqing-tuifei.toml"),
+    include_str!("../themes/qiujin-mozi.toml"),
+    include_str!("../themes/dianqing-haitang.toml"),
+    include_str!("../themes/xingye.toml"),
     include_str!("../themes/nord.toml"),
     include_str!("../themes/solarized-dark.toml"),
     include_str!("../themes/solarized-light.toml"),
@@ -53,6 +59,44 @@ mod tests {
     const ORIGINAL: [&str; 9] = [
         "暮色", "晚霞", "纸面", "港湾", "薄荷", "深海", "葡萄", "墨", "樱",
     ];
+
+    /// 界面重做 spec §5.4：中国风家族恰好五套。
+    #[test]
+    fn chinese_family_has_five_themes() {
+        let names: Vec<String> = builtins()
+            .into_iter()
+            .filter(|t| t.family.as_deref() == Some("中国风"))
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(
+            names,
+            ["香橙·暮紫", "夜青·褪绯", "秋金·墨紫", "靛青·海棠", "星夜"]
+        );
+    }
+
+    /// 字与底至少 7:1，强调色在底上至少 3:1（新加的配色；经典配色照官方的值，不改）。
+    #[test]
+    fn builtin_contrast_floors() {
+        for t in builtins() {
+            if t.family.as_deref() == Some("经典") {
+                continue;
+            }
+            let s = &t.seeds;
+            let text = crate::color::contrast(s.text, s.background);
+            assert!(text >= 7.0, "{}: text {text}", t.name);
+            let accent = crate::color::contrast(s.accent, s.background);
+            assert!(accent >= 3.0, "{}: accent {accent}", t.name);
+        }
+    }
+
+    #[test]
+    fn every_builtin_has_a_family() {
+        for t in builtins() {
+            let f = t.family.as_deref().unwrap_or("");
+            assert!(crate::resolve::families().contains(&f), "{}: {f}", t.name);
+        }
+        assert!(find_builtin("陶").is_some_and(|t| t.family.as_deref() == Some("Berth 原创")));
+    }
 
     #[test]
     fn every_builtin_parses() {

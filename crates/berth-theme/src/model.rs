@@ -67,6 +67,8 @@ pub struct ThemeFile {
     pub name_en: Option<String>,
     pub appearance: Option<Appearance>,
     pub pairs_with_icon: Option<String>,
+    /// 家族（设置里按它分组）：Berth 原创、中国风、经典；没写的归「导入的」。
+    pub family: Option<String>,
     pub seeds: Seeds,
     pub backdrop: Backdrop,
     pub terminal: TerminalColors,
@@ -249,6 +251,7 @@ impl ThemeFile {
                 name_en: text_of("name_en").filter(|s| !s.is_empty()),
                 appearance,
                 pairs_with_icon: text_of("pairs_with_icon").filter(|s| !s.is_empty()),
+                family: text_of("family").filter(|s| !s.is_empty()),
                 seeds,
                 backdrop,
                 terminal,
@@ -277,6 +280,9 @@ impl ThemeFile {
         }
         if let Some(i) = &self.pairs_with_icon {
             root.insert("pairs_with_icon".into(), i.clone().into());
+        }
+        if let Some(f) = &self.family {
+            root.insert("family".into(), f.clone().into());
         }
         let mut seeds = Table::new();
         let s = &self.seeds;

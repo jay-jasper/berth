@@ -1,6 +1,7 @@
 # Berth 原创，与 packaging/icons/harbor.svg 成对。
 name = "港湾"
 name_en = "Harbor"
+family = "Berth 原创"
 appearance = "dark"
 pairs_with_icon = "harbor"
 

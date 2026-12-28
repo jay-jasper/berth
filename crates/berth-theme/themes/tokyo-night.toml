@@ -1,6 +1,7 @@
 # Tokyo Night — enkia/tokyo-night-vscode-theme, MIT（照官方的值）。
 name = "Tokyo Night"
 name_en = "Tokyo Night"
+family = "经典"
 appearance = "dark"
 
 [seeds]

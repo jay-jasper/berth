@@ -15,7 +15,7 @@ pub fn ls() -> Result<(), Fail> {
         dir.as_deref(),
         berth_theme::Os::current(),
     );
-    for (name, en, builtin) in berth_theme::list_themes(dir.as_deref()) {
+    for (name, en, builtin, _) in berth_theme::list_themes(dir.as_deref()) {
         let mark = if name == current.theme.name { '*' } else { ' ' };
         let kind = if builtin {
             tr!("内置")

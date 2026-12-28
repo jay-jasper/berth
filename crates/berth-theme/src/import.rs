@@ -288,6 +288,7 @@ fn theme_of(t: Terminal, name: &str) -> (ThemeFile, Vec<String>) {
             name_en: None,
             appearance: None,
             pairs_with_icon: None,
+            family: None,
             seeds: Seeds {
                 background,
                 text: foreground,
@@ -312,6 +313,7 @@ fn theme_of(t: Terminal, name: &str) -> (ThemeFile, Vec<String>) {
         name_en: None,
         appearance: None,
         pairs_with_icon: None,
+        family: None,
         seeds: Seeds {
             background,
             text: foreground,

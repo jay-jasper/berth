@@ -1,0 +1,29 @@
+# 中国风：靛青 RGB 61,107,155 · 海棠 RGB 223,119,138（色卡原值）；字是夜青 RGB 34,54,83。水墨风格的推荐配色。
+name = "靛青·海棠"
+name_en = "Indigo & Begonia"
+family = "中国风"
+appearance = "light"
+
+[seeds]
+background = "#f4efe6"
+text = "#223653"
+accent = "#3d6b9b"
+accent2 = "#df778a"
+success = "#4f7d2a"
+warning = "#a86f0e"
+danger = "#b23a48"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#f7f3ec", "#efe8dc"]
+glows = [
+  { color = "#3d6b9b40", x = 1.0, y = 0.0, radius = 0.8 },
+  { color = "#df778a40", x = 0.0, y = 1.0, radius = 0.8 },
+]
+
+[terminal]
+palette = [
+  "#223653", "#b23a48", "#4f7d2a", "#a86f0e", "#3d6b9b", "#b0526a", "#2f7a7a", "#8a8f99",
+  "#4a5a70", "#c0475a", "#5f9a33", "#c08a1c", "#4f80b4", "#c8657f", "#3b9090", "#b5b9c0",
+]

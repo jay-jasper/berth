@@ -1,0 +1,14 @@
+# Berth 原创：暖色浅色，给「圆润」风格配。
+name = "陶"
+name_en = "Terracotta"
+family = "Berth 原创"
+appearance = "light"
+
+[seeds]
+background = "#fbf8f3"
+text = "#2b2622"
+accent = "#e9692c"
+accent2 = "#7b5ea7"
+success = "#3f7d3a"
+warning = "#9a6a00"
+danger = "#c8362f"

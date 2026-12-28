@@ -1,0 +1,29 @@
+# 中国风：秋金 RGB 228,181,8?（原图末位截断，按图取色 228,181,80）· 墨紫 RGB 76,53,77（色卡原值）。底是墨紫加深。
+name = "秋金·墨紫"
+name_en = "Autumn Gold & Ink Plum"
+family = "中国风"
+appearance = "dark"
+
+[seeds]
+background = "#2a1d2b"
+text = "#efe6dc"
+accent = "#e4b550"
+accent2 = "#8a6a8c"
+success = "#a8c47a"
+warning = "#f0cc78"
+danger = "#e07a6c"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#33243a", "#1f1520"]
+glows = [
+  { color = "#e4b55040", x = 1.0, y = 0.0, radius = 0.8 },
+  { color = "#4c354d90", x = 0.0, y = 1.0, radius = 0.8 },
+]
+
+[terminal]
+palette = [
+  "#3d2c3e", "#e07a6c", "#a8c47a", "#e4b550", "#8aa0d8", "#b98ab8", "#7fc0b0", "#d8ccd0",
+  "#6a5068", "#f09a8c", "#c0d898", "#f0cc78", "#a8b8e8", "#d4a8d2", "#a0d8c8", "#f4ecee",
+]

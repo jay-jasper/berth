@@ -1,6 +1,7 @@
 # Berth 原创，与 packaging/icons/dusk.svg 成对。
 name = "晚霞"
 name_en = "Afterglow"
+family = "Berth 原创"
 appearance = "dark"
 pairs_with_icon = "dusk"
 
