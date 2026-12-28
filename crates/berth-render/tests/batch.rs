@@ -508,6 +508,7 @@ fn durations_read_naturally() {
             top: 0,
             end: 2,
             duration_ms: Some(ms),
+            meta_always: true,
             ..Default::default()
         };
         build_decor(
@@ -524,4 +525,108 @@ fn durations_read_naturally() {
     // "$ x" 两个字形；快的不写用时，慢的写（"3.2s" 四个）。
     assert_eq!(glyphs(400), 2);
     assert_eq!(glyphs(3200), 6);
+}
+
+fn blocks_with(b: berth_render::batch::BlockDecor) -> Vec<Instance> {
+    build_decor(
+        &no_cursor(grid(b"$ x", 20, 2)),
+        Decor {
+            blocks: vec![b],
+            ..Default::default()
+        },
+    )
+}
+
+/// 界面重做 spec §5.2 blocks.style = line：只有分隔线，没有左边条。
+#[test]
+fn line_style_has_no_edge_bar() {
+    use berth_render::batch::{BlockDecor, BlockLook};
+    let b = BlockDecor {
+        top: 0,
+        end: 2,
+        failed: true,
+        look: BlockLook::Line,
+        ..Default::default()
+    };
+    assert!(
+        !solids(&blocks_with(b)).iter().any(|r| r[2] == 2.0),
+        "{:?}",
+        solids(&blocks_with(b))
+    );
+    let edge = BlockDecor {
+        look: BlockLook::Edge,
+        ..b
+    };
+    assert!(solids(&blocks_with(edge)).iter().any(|r| r[2] == 2.0));
+}
+
+/// blocks.style = card：每块垫一层底。
+#[test]
+fn card_style_paints_a_plate() {
+    use berth_render::batch::{BlockDecor, BlockLook};
+    let b = BlockDecor {
+        top: 0,
+        end: 2,
+        ..Default::default()
+    };
+    let edge = solids(&blocks_with(b)).len();
+    let card = solids(&blocks_with(BlockDecor {
+        look: BlockLook::Card,
+        ..b
+    }));
+    assert!(card.len() > edge - 1, "{card:?}");
+    // 铺满整块：20 列 × 2 行。
+    assert!(card.contains(&[0.0, 0.0, 160.0, 32.0]), "{card:?}");
+}
+
+/// 成功的块的用时：悬停或设了「常驻」才写；失败的退出码总是写。
+#[test]
+fn meta_only_on_hover_unless_always() {
+    use berth_render::batch::BlockDecor;
+    let b = BlockDecor {
+        top: 0,
+        end: 2,
+        duration_ms: Some(3200),
+        ..Default::default()
+    };
+    let glyphs = |b| {
+        blocks_with(b)
+            .iter()
+            .filter(|i| i.kind != KIND_SOLID)
+            .count()
+    };
+    assert_eq!(glyphs(b), 2);
+    assert_eq!(glyphs(BlockDecor { hovered: true, ..b }), 6);
+    assert_eq!(
+        glyphs(BlockDecor {
+            meta_always: true,
+            ..b
+        }),
+        6
+    );
+    let failed = BlockDecor {
+        failed: true,
+        exit: Some(2),
+        duration_ms: None,
+        ..b
+    };
+    assert_eq!(glyphs(failed), 4);
+}
+
+/// agent 写的命令：提示符那一行右边多一个 ✦。
+#[test]
+fn agent_mark_glyph() {
+    use berth_render::batch::BlockDecor;
+    let b = BlockDecor {
+        top: 0,
+        end: 2,
+        ..Default::default()
+    };
+    let n = |b| {
+        blocks_with(b)
+            .iter()
+            .filter(|i| i.kind != KIND_SOLID)
+            .count()
+    };
+    assert_eq!(n(BlockDecor { agent: true, ..b }), n(b) + 1);
 }

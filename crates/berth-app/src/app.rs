@@ -4109,7 +4109,16 @@ impl App {
         };
         let view = self.active(w);
         for o in outputs {
+            // agent 写的、原样执行的：先记下现在提示符上这条命令（它的块带 ✦），再和普通的一样执行。
+            let o = match o {
+                Output::RunAgent(text) => {
+                    self.model.borrow_mut().mark_agent_command(view);
+                    Output::Run(text)
+                }
+                o => o,
+            };
             match o {
+                Output::RunAgent(_) => {}
                 Output::Run(text) => {
                     {
                         let mut runs = self.runs.borrow_mut();
@@ -5800,7 +5809,10 @@ fn draw_app(
                     found_now,
                     dimmed,
                     blocks: match app.settings.borrow().blocks() {
-                        true => block_decor(&app.model.borrow().blocks(w)),
+                        true => block_decor(
+                            &app.model.borrow().blocks(w),
+                            &app.settings.borrow().appearance.form,
+                        ),
                         false => Vec::new(),
                     },
                 },
@@ -6347,11 +6359,23 @@ mod agent_command_tests {
 /// 模型的命令块 → 画法。
 fn block_decor(
     blocks: &[berth_ui_model::model::BlockSpan],
+    form: &berth_theme::Form,
 ) -> Vec<berth_render::batch::BlockDecor> {
+    use berth_render::batch::BlockLook;
+    use berth_theme::form::{BlocksMeta, BlocksStyle};
     use berth_ui_model::model::BlockState;
+    let look = match form.blocks_style {
+        BlocksStyle::Edge => BlockLook::Edge,
+        BlocksStyle::Card => BlockLook::Card,
+        BlocksStyle::Line => BlockLook::Line,
+    };
     blocks
         .iter()
         .map(|b| berth_render::batch::BlockDecor {
+            look,
+            meta_always: form.blocks_meta == BlocksMeta::Always,
+            hovered: b.hovered,
+            agent: form.agent_mark && b.agent,
             top: b.top,
             end: b.end,
             failed: b.state == BlockState::Failed,

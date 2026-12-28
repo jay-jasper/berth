@@ -124,6 +124,10 @@ pub struct BlockSpan {
     pub exit: Option<i32>,
     /// 跑了多久（毫秒，结束了的）。
     pub duration_ms: Option<u64>,
+    /// 鼠标在这一块上（用时悬停才写）。
+    pub hovered: bool,
+    /// agent 写的命令。
+    pub agent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -688,6 +692,8 @@ struct Window {
 }
 
 pub struct AppModel {
+    /// agent 写的命令（pane, 命令标记的编号）：命令块带 ✦（界面重做 spec §5.1）。
+    agent_marks: std::collections::HashSet<(String, u32)>,
     conn: ConnState,
     instance: Option<String>,
     epoch: u64,
@@ -853,6 +859,7 @@ impl Default for AppModel {
 impl AppModel {
     pub fn new() -> AppModel {
         AppModel {
+            agent_marks: Default::default(),
             saved_windows: Default::default(),
             workspaces: Default::default(),
             conn: ConnState::Connecting,
@@ -1602,6 +1609,8 @@ impl AppModel {
             .map(|s| s.0)
             .chain(std::iter::once(grid.rows))
             .collect();
+        let hover = win.hover.map(|(y, _)| y);
+        let pane = win.selected.clone().unwrap_or_default();
         starts
             .into_iter()
             .zip(ends)
@@ -1613,8 +1622,29 @@ impl AppModel {
                 current: !continues && current == Some(top),
                 exit: c.exit,
                 duration_ms: c.duration_ms,
+                hovered: hover.is_some_and(|y| (top..end).contains(&y)),
+                agent: self.agent_marks.contains(&(pane.clone(), c.id)),
             })
             .collect()
+    }
+
+    /// 现在提示符上的这条命令是 agent 写的（输入框里 `#` 写回、原样执行）：它的块带 ✦。
+    pub fn mark_agent_command(&mut self, w: WindowId) {
+        let Some(m) = self.mirror(w) else { return };
+        let (Some(grid), Some(range)) = (m.grid(), m.history()) else {
+            return;
+        };
+        let Some((_, cy)) = grid.cursor else { return };
+        let at = range.end + u64::from(cy);
+        let mark = (at.saturating_sub(6)..=at).rev().find_map(|r| m.command(r));
+        let pane = self.selected(w).map(str::to_string);
+        if let (Some(c), Some(pane)) = (mark, pane) {
+            // 只留最近的一些（编号在同一个 pane 里不重复，旧的用不上了）。
+            if self.agent_marks.len() > 4096 {
+                self.agent_marks.clear();
+            }
+            self.agent_marks.insert((pane, c.id));
+        }
     }
 
     /// shell 在等输入（现代输入框出来的时候，终端像 Mac 的 spec B4）：光标所在行或上面几行（多行的提示符）
@@ -3390,9 +3420,15 @@ impl AppModel {
                 edge,
             } => self.pointer(window, what, y, (cell, edge), &mut fx),
             Event::Hover { window, at } => {
+                // 鼠标换了一块：重画（成功的块的用时悬停才写）。
+                let block = |m: &AppModel| m.blocks(window).iter().position(|b| b.hovered);
+                let before = block(self);
                 if let Some(win) = self.windows.get_mut(&window) {
                     win.hover = at;
                     self.find_link(window, &mut fx);
+                    if block(self) != before {
+                        fx.push(Effect::RedrawCanvas(window));
+                    }
                 }
             }
             Event::ProgramClipboard(c) => self.on_program_clipboard(c, &mut fx),

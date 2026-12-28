@@ -52,6 +52,26 @@ pub struct BlockDecor {
     pub exit: Option<i32>,
     /// 跑了多久（毫秒）：一秒以上、或失败了，和退出码一起写在最右边。
     pub duration_ms: Option<u64>,
+    /// 块的外观（界面重做 spec §5.2 blocks.style）。
+    pub look: BlockLook,
+    /// 成功的块的用时总是写（否则悬停那一块才写）。
+    pub meta_always: bool,
+    /// 鼠标在这一块上。
+    pub hovered: bool,
+    /// agent 写的命令（`#` 让 agent 写、原样执行的）：提示符那一行右边一个 ✦。
+    pub agent: bool,
+}
+
+/// 命令块的外观。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlockLook {
+    /// 左边条（失败红、在跑光标色、其余淡）+ 块间线。
+    #[default]
+    Edge,
+    /// 每块垫一层底 + 块间线。
+    Card,
+    /// 只有块间线。
+    Line,
 }
 
 /// 用时的写法：`850ms`、`3.2s`、`2m 5s`、`1h 3m`。
@@ -437,6 +457,20 @@ pub fn build_instances_decor(
             toward(theme.bg, theme.fg, 0.06),
         ));
     }
+    // 卡片样式：每块垫一层很淡的底（也在各格背景下面）。
+    for b in decor
+        .blocks
+        .iter()
+        .filter(|b| b.look == BlockLook::Card && !b.current && b.top < b.end)
+    {
+        out.push(solid(
+            0.0,
+            f32::from(b.top) * ch,
+            width,
+            f32::from(b.end.min(grid.rows) - b.top) * ch,
+            toward(theme.bg, theme.fg, 0.04),
+        ));
+    }
     out.extend(backgrounds);
     let mut sections = Sections {
         backgrounds: out.len() as u32,
@@ -464,29 +498,39 @@ pub fn build_instances_decor(
                 toward(theme.bg, theme.fg, 0.15),
             ));
         }
-        let bar = match (b.failed, b.running) {
-            (true, _) => Some(theme.ansi[9]),
-            (_, true) => Some(theme.cursor),
-            _ => None,
+        let bar = match (b.look, b.failed, b.running) {
+            (BlockLook::Line, _, _) => None,
+            (_, true, _) => Some(theme.ansi[9]),
+            (_, _, true) => Some(theme.cursor),
+            (BlockLook::Edge, _, _) => Some(toward(theme.bg, theme.fg, 0.18)),
+            (BlockLook::Card, _, _) => None,
         };
         if let Some(color) = bar {
             out.push(solid(0.0, top, 2.0 * thick, end - top, color));
         }
         // 块头：失败的退出码、用时（一秒以上的），写在提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
         let code = b.exit.filter(|_| b.failed).map(|c| format!("✕ {c}"));
+        // 成功的用时：悬停那一块、或设了常驻才写；失败的总是写。
+        let show_meta = b.failed || b.meta_always || b.hovered;
         let took = b
             .duration_ms
-            .filter(|ms| *ms >= 1000 || b.failed)
+            .filter(|ms| show_meta && (*ms >= 1000 || b.failed))
             .map(duration_label);
         let label = match (code, took) {
             (Some(c), Some(t)) => Some(format!("{c} · {t}")),
             (c, t) => c.or(t),
+        };
+        let label = match (b.agent, label) {
+            (true, Some(l)) => Some(format!("✦ {l}")),
+            (true, None) => Some("✦".to_string()),
+            (false, l) => l,
         };
         if let (Some(label), false) = (label, b.continues) {
             let color = match b.failed {
                 true => theme.ansi[9],
                 false => toward(theme.fg, theme.bg, 0.45),
             };
+            let mark = theme.cursor;
             let len = label.chars().count() as u16;
             let from = grid.cols.saturating_sub(len + 1);
             let blank = (from..grid.cols).all(|x| {
@@ -495,6 +539,7 @@ pub fn build_instances_decor(
             });
             if from > 0 && blank {
                 for (i, c) in label.chars().enumerate().filter(|(_, c)| *c != ' ') {
+                    let color = if c == '✦' { mark } else { color };
                     let mut buf = [0u8; 4];
                     let Some(g) = glyphs.lookup(c.encode_utf8(&mut buf), FontStyle::Regular) else {
                         continue;

@@ -42,6 +42,8 @@ pub enum Input {
 pub enum Output {
     /// 交给 shell：清掉 shell 行编辑里的字，整段粘贴，回车。
     Run(String),
+    /// 同 `Run`，但这是 agent 写的、原样没改过的命令（命令块带 ✦，界面重做 spec §5.1）。
+    RunAgent(String),
     /// 要补全：字和光标（字节位置）。
     Complete {
         text: String,
@@ -86,6 +88,8 @@ pub struct ShellInput {
     status: (String, bool),
     /// 正在等 agent。
     asking: bool,
+    /// agent 刚写回来的命令（框里的字还和它一样时，执行出 `RunAgent`）。
+    from_agent: Option<String>,
 }
 
 /// UTF-16 位置 → 字节位置。
@@ -180,7 +184,10 @@ impl ShellInput {
                 self.history.insert(0, text.clone());
                 self.browsing = None;
                 self.remount(String::new());
-                out.push(Output::Run(text));
+                match self.from_agent.take() {
+                    Some(a) if a == text => out.push(Output::RunAgent(text)),
+                    _ => out.push(Output::Run(text)),
+                }
                 out.push(Output::Redraw);
             }
             Input::Up | Input::Down => {
@@ -302,6 +309,7 @@ impl ShellInput {
                         self.status = (berth_i18n::tr!("agent 写的，看一下再按回车").into(), false);
                         // agent 回来的：去掉控制字符（回车、ESC……），只留一行能看的字。
                         let clean: String = cmd.chars().filter(|c| !c.is_control()).collect();
+                        self.from_agent = Some(clean.trim_end().to_string());
                         self.remount(clean);
                     }
                     Err(why) => self.status = (why, true),
@@ -416,5 +424,25 @@ mod tests {
         s.handle(Input::Written(Ok("du -ah . | sort -rh | head -10".into())));
         assert_eq!(s.view().text, "du -ah . | sort -rh | head -10");
         assert!(!s.view().status.1);
+    }
+
+    /// agent 写的命令原样执行：出 `RunAgent`（命令块带 ✦）；改过一个字就是普通的 `Run`。
+    #[test]
+    fn run_from_agent_only_when_unchanged() {
+        let mut s = ShellInput::default();
+        s.handle(Input::Written(Ok("ls -la".into())));
+        assert!(
+            s.handle(Input::Send)
+                .contains(&Output::RunAgent("ls -la".into()))
+        );
+        s.handle(Input::Written(Ok("ls -la".into())));
+        let (rev, _) = (s.view().rev, ());
+        s.handle(Input::Typed {
+            rev,
+            text: "ls -l".into(),
+            caret: 5,
+        });
+        let out = s.handle(Input::Send);
+        assert!(out.contains(&Output::Run("ls -l".into())), "{out:?}");
     }
 }
