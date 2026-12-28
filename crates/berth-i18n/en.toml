@@ -64,7 +64,6 @@
 "GitHub 说查得太频繁了，过一小时再试" = "GitHub says we checked too often; try again in an hour"
 "GitHub 答了 {other}" = "GitHub answered {other}"
 "看不懂 GitHub 的应答" = "Can't understand GitHub's answer"
-"看不懂最新版本的版本号" = "Can't understand the latest version number"
 "跑不了 curl：{e}" = "Can't run curl: {e}"
 "连不上 GitHub：{trim}" = "Can't reach GitHub: {trim}"
 

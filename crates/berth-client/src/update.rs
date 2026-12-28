@@ -37,11 +37,11 @@ fn parse(out: &str) -> Result<Option<String>, String> {
     }
     let json: serde_json::Value =
         serde_json::from_str(body).map_err(|_| tr!("看不懂 GitHub 的应答"))?;
-    let tag = json["tag_name"].as_str().unwrap_or("");
-    match numbers(tag) {
-        Some(_) => Ok(Some(tag.to_string())),
-        None => Err(tr!("看不懂最新版本的版本号").into()),
-    }
+    let tag = json["tag_name"]
+        .as_str()
+        .ok_or_else(|| tr!("看不懂 GitHub 的应答"))?;
+    // 预发布（`v1.2.0-beta` 之类）不算更新；不是“查失败”。
+    Ok(numbers(tag).map(|_| tag.to_string()))
 }
 
 fn latest() -> Result<Option<String>, String> {
@@ -147,13 +147,13 @@ mod tests {
             Some("v9.0.0")
         );
         assert_eq!(ok("{\"message\":\"Not Found\"}\n404"), None);
+        assert_eq!(ok("{\"tag_name\":\"v9.0.0-beta.1\"}\n200"), None);
         for bad in [
             "",
             "{}\n200",
             "<html>\n200",
             "x\n500",
             "{}\n403",
-            "{\"tag_name\":\"\\u001b[31m\"}\n200",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
