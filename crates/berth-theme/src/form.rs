@@ -327,6 +327,25 @@ pub fn preset(name: &str) -> Option<Form> {
     Some(f)
 }
 
+/// 打包的个性标题字体（SIL OFL，crates/berth-shell/fonts）。
+pub const DISPLAY_FONT: &str = "Caprasimo";
+
+/// 标题用哪个字体（界面重做 spec §5.3）：`heading_font` 空 = 同界面字体；`display` = 打包的个性字体；
+/// `serif-cjk` = 系统宋体（macOS Songti SC、Windows SimSun、Linux Noto Serif CJK SC，系统找不到时字体库自己退回衬线）。
+pub fn heading_family(f: &Form, os: crate::Os) -> String {
+    match f.heading_font.as_str() {
+        "" => f.ui_font.clone(),
+        "display" => DISPLAY_FONT.into(),
+        "serif-cjk" => match os {
+            crate::Os::MacOs => "Songti SC",
+            crate::Os::Windows => "SimSun",
+            crate::Os::Linux => "Noto Serif CJK SC",
+        }
+        .into(),
+        other => other.into(),
+    }
+}
+
 /// 玻璃风格（默认）的全部值：风格文件没写的键都取这里。
 pub fn glass() -> Form {
     Form {
@@ -386,6 +405,23 @@ pub fn glass() -> Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 标题字体：空 = 界面字体；display = 打包的 Caprasimo；serif-cjk = 系统宋体（按平台）。
+    #[test]
+    fn heading_family_falls_back() {
+        let mut f = glass();
+        assert_eq!(heading_family(&f, crate::Os::MacOs), "");
+        f.ui_font = "Inter".into();
+        assert_eq!(heading_family(&f, crate::Os::MacOs), "Inter");
+        f.heading_font = "display".into();
+        assert_eq!(heading_family(&f, crate::Os::Linux), "Caprasimo");
+        f.heading_font = "serif-cjk".into();
+        assert_eq!(heading_family(&f, crate::Os::MacOs), "Songti SC");
+        assert_eq!(heading_family(&f, crate::Os::Windows), "SimSun");
+        assert_eq!(heading_family(&f, crate::Os::Linux), "Noto Serif CJK SC");
+        f.heading_font = "Georgia".into();
+        assert_eq!(heading_family(&f, crate::Os::MacOs), "Georgia");
+    }
 
     #[test]
     fn presets_match_the_spec_table() {

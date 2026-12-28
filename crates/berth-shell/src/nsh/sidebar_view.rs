@@ -177,11 +177,18 @@ fn group_header(label: &str, buttons: Vec<AnyElement>) -> AnyElement {
         .px(px(8.0))
         .pt(px(10.0))
         .pb(px(2.0))
-        .child(
-            view()
-                .flex_1()
-                .child(small(label.to_uppercase(), "fg.tertiary")),
-        );
+        .child({
+            // 分组标题用风格的标题字体（圆润：Caprasimo；水墨：宋体）。
+            let family =
+                berth_theme::form::heading_family(&look().form, berth_theme::Os::current());
+            let mut t = text(label.to_uppercase())
+                .text_size(px(fs_small()))
+                .text_color(tok("fg.tertiary"));
+            if !family.is_empty() {
+                t = t.font_family(family);
+            }
+            view().flex_1().child(t)
+        });
     for b in buttons {
         row = row.child(b);
     }
@@ -278,7 +285,9 @@ pub(super) fn sidebar_view(
         .py(px(6.0))
         // 有系统材质时只盖七成，透出底下的毛玻璃（spec §5.9）。
         .bg(match super::appearance::material() {
-            true => super::appearance::tok_alpha("bg.sidebar", 0.7),
+            true => {
+                super::appearance::tok_alpha("bg.sidebar", super::appearance::tint_alpha(a.dark))
+            }
             false => tok("bg.sidebar"),
         })
         .text_color(tok("fg.primary"))
@@ -451,6 +460,38 @@ pub(super) fn sidebar_view(
             })),
     );
     col = col.child(view().px(px(8.0)).child(small(sb.footer, "fg.tertiary")));
+    // 水墨风格的「泊」印章：危险色描边的小方框、宋体（界面重做 spec §5.3）。
+    if a.form.seal {
+        col = col.child(
+            view()
+                .flex_row()
+                .justify_end()
+                .px(px(10.0))
+                .pb(px(2.0))
+                .child(
+                    view()
+                        .w(px(18.0))
+                        .h(px(18.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(2.0))
+                        .border(px(1.0))
+                        .border_color(tok("status.error"))
+                        .child(
+                            text("泊")
+                                .font_family(berth_theme::form::heading_family(
+                                    &berth_theme::Form {
+                                        heading_font: "serif-cjk".into(),
+                                        ..a.form.clone()
+                                    },
+                                    berth_theme::Os::current(),
+                                ))
+                                .text_size(px(12.0))
+                                .text_color(tok("status.error")),
+                        ),
+                ),
+        );
+    }
     // 配置警告不写进状态文字，收成一个小标，点了看详情（界面重做 spec §5.1）。
     let warnings = super::config_warnings();
     if warnings > 0 {

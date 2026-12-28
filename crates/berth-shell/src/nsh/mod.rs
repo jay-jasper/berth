@@ -1669,6 +1669,11 @@ pub fn BerthRoot() -> impl IntoElement {
         }
     });
     sidebar_view::install_menu_owner();
+    // 打包的个性标题字体（「圆润」风格；SIL OFL，crates/berth-shell/fonts）。
+    // 注册在调用时就做了；回来的结果（字族名或错误）不等。
+    drop(nsh_core::element::register_font(
+        include_bytes!("../../fonts/Caprasimo-Regular.ttf").to_vec(),
+    ));
     // 系统的强调色、深浅、「减少动态效果」：读的是响应式的值，系统改了这里重跑。
     nsh_core::element::effect(move || {
         let dark = nsh_core::element::dark();
@@ -2105,11 +2110,16 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
     let head = match (prefs, side_nav) {
         (true, false) => panel.child(prefs_toolbar(handle, pages)),
         (true, true) => panel,
-        (false, _) => panel.child(
-            text(form.title.clone())
+        (false, _) => panel.child({
+            let t = text(form.title.clone())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(look.form.ui_font_size + 1.0)),
-        ),
+                .text_size(px(look.form.ui_font_size + 1.0));
+            // 弹层标题用风格的标题字体。
+            match berth_theme::form::heading_family(&look.form, berth_theme::Os::current()) {
+                f if f.is_empty() => t,
+                f => t.font_family(f),
+            }
+        }),
     };
     // 设置窗口：每一节（灰字的小标题开头）是一个圆角的分组框。
     let group_box = |c: nsh_core::element::View| -> AnyElement {
@@ -3068,8 +3078,15 @@ fn window_body(
         (
             view()
                 .flex_none()
-                .border_r(px(1.0))
-                .border_color(|| AdaptiveColor::from(tok("stroke.subtle")))
+                .border_r(px(match form.separators {
+                    berth_theme::form::Separators::Hairline => 1.0,
+                    berth_theme::form::Separators::Rule => 2.0,
+                    berth_theme::form::Separators::None => 0.0,
+                }))
+                .border_color(|| match appearance::look().form.separators {
+                    berth_theme::form::Separators::Rule => AdaptiveColor::from(tok("fg.primary")),
+                    _ => AdaptiveColor::from(tok("stroke.subtle")),
+                })
                 // 有系统材质时这一列不垫底色（侧栏自己半透明地画，透出毛玻璃）；内容区照旧不透明。
                 .bg(|| match appearance::material() {
                     true => AdaptiveColor::from(appearance::tok_alpha("bg.sidebar", 0.0)),
@@ -3087,7 +3104,9 @@ fn window_body(
         .relative()
         // 闭包：换主题时跟着变（根视图本身不重建）。
         .text_color(|| AdaptiveColor::from(tok("fg.primary")));
-    root = if floating {
+    // 浮起、或风格要透明面（水墨）：窗口底下垫背景层（渐变、晕染、图片）。
+    let layered = floating || form.surface_opacity < 1.0;
+    root = if layered {
         root.bg(|| AdaptiveColor::from(tok("bg.window")))
             .child(dynamic(|| {
                 view()

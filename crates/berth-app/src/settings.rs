@@ -152,11 +152,26 @@ impl Settings {
             self.themes_dir().as_deref(),
             berth_theme::Os::current(),
         );
+        let mut resolved = resolved;
+        // 风格的背景（晕染、图片……）换进主题的背景层：画背景、模糊背景图都照它。
+        // 测试里不碰真的数据目录。
+        let cache = match cfg!(test) {
+            true => std::env::temp_dir().join(format!("berth-test-cache-{}", std::process::id())),
+            false => berth_client::paths::Paths::from_env()
+                .data_dir
+                .join("cache"),
+        };
+        resolved.theme.backdrop = crate::backdrop_blur::style_backdrop(&resolved, &cache);
         self.theme = theme(&self.config(), &resolved.tokens.term);
         // 窗口半透明：终端不清成实色，透出下面半透明的面板（只这一层带透明度，不叠几层）。格子自己的底色不变。
-        self.theme.clear_alpha = match resolved.form.window_opacity < 1.0 {
-            true => 0,
-            false => 255,
+        // 风格的透明面（水墨）：终端也透一点，透出底下的晕染。
+        self.theme.clear_alpha = match (
+            resolved.form.window_opacity < 1.0,
+            resolved.form.surface_opacity < 1.0,
+        ) {
+            (true, _) => 0,
+            (false, true) => (resolved.form.surface_opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (false, false) => 255,
         };
         self.appearance = resolved;
         warnings

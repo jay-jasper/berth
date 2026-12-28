@@ -8,6 +8,79 @@ const MAX_SIDE: u32 = 2048;
 /// 模糊半径最多这么多像素。
 const MAX_RADIUS: u32 = 200;
 
+/// 风格的背景（界面重做 spec §5.2 `window.background`）换成窗口底下那一层：
+/// theme = 配色自己的；solid = 纯色；gradient = 配色的渐变（配色没有就用强调色、辅色两团光晕）；
+/// wash = 程序生成的水墨晕染（缓存在 `cache/wash/`）；image = 风格写的图片。
+pub fn style_backdrop(r: &berth_theme::Resolved, cache: &Path) -> berth_theme::Backdrop {
+    use berth_theme::form::Background;
+    use berth_theme::{Backdrop, Fit, Glow};
+    let f = &r.form;
+    match f.background {
+        Background::Theme => r.theme.backdrop.clone(),
+        Background::Solid => Backdrop::Solid,
+        Background::Gradient => match &r.theme.backdrop {
+            g @ Backdrop::Gradient { .. } => g.clone(),
+            _ => {
+                let s = &r.theme.seeds;
+                let glow = |c: berth_theme::Rgba, x, y| Glow {
+                    color: c.with_alpha(0x40),
+                    x,
+                    y,
+                    radius: 0.8,
+                };
+                Backdrop::Gradient {
+                    angle: 160.0,
+                    stops: vec![s.background, s.background],
+                    glows: vec![
+                        glow(s.accent, 1.0, 0.0),
+                        glow(s.accent2.unwrap_or(s.accent), 0.0, 1.0),
+                    ],
+                }
+            }
+        },
+        Background::Image if !f.image.trim().is_empty() => Backdrop::Image {
+            path: PathBuf::from(f.image.trim()),
+            fit: Fit::Fill,
+            opacity: f.image_opacity,
+            blur: f.image_blur,
+        },
+        Background::Image => r.theme.backdrop.clone(),
+        Background::Wash => match wash(r, cache) {
+            Ok(path) => Backdrop::Image {
+                path,
+                fit: Fit::Fill,
+                opacity: 1.0,
+                blur: 0.0,
+            },
+            Err(e) => {
+                log::warn!("wash backdrop: {e}");
+                r.theme.backdrop.clone()
+            }
+        },
+    }
+}
+
+/// 水墨晕染的 PNG：同样的颜色、纸色、浓淡只做一次（1280×800，铺满时缩放）。
+fn wash(r: &berth_theme::Resolved, cache: &Path) -> Result<PathBuf, String> {
+    let colors = berth_theme::wash::wash_colors(&r.form.wash_colors, &r.theme);
+    let paper = r.theme.seeds.background;
+    let key = format!("{colors:?}|{paper:?}|{}", r.form.wash_strength);
+    let out = cache.join("wash").join(format!(
+        "{:016x}.png",
+        berth_client::paths::fnv1a(key.as_bytes())
+    ));
+    if out.is_file() {
+        return Ok(out);
+    }
+    let (w, h) = (1280, 800);
+    let px = berth_theme::wash::wash_rgba(w, h, &colors, paper, r.form.wash_strength, 7);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    write_png(&out, w, h, &px)?;
+    Ok(out)
+}
+
 /// 模糊过的图在缓存里的路径；还没有就做一张（慢：放在后台线程上调）。`cache` 下面的 `backdrop/` 里。
 pub fn blurred(path: &Path, blur: f32, cache: &Path) -> Result<PathBuf, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -178,7 +251,7 @@ fn box_blur(px: &mut [u8], w: usize, h: usize, r: usize) {
     pass(&tmp, px, h, w, &|x, y| (y * w + x) * 4);
 }
 
-fn write_png(path: &Path, w: u32, h: u32, px: &[u8]) -> Result<(), String> {
+pub(crate) fn write_png(path: &Path, w: u32, h: u32, px: &[u8]) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgba);

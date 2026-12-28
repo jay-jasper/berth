@@ -28,6 +28,8 @@ impl Appearance {
     pub fn of(r: &berth_theme::Resolved) -> Appearance {
         // 窗口半透明：面板、侧栏的底色乘上不透明度，窗口底色不画（只一层透明，不叠几层）；弹层、按钮的不变。
         let op = r.form.window_opacity.clamp(0.0, 1.0);
+        // 风格的透明面（水墨）：侧栏、内容区乘上它，底下的背景层透上来。
+        let surface = r.form.surface_opacity.clamp(0.0, 1.0);
         let mut ui: BTreeMap<&'static str, u32> = r
             .tokens
             .ui
@@ -35,7 +37,9 @@ impl Appearance {
             .map(|(k, c)| {
                 let a = match *k {
                     "bg.window" if op < 1.0 => 0,
-                    "bg.panel" | "bg.sidebar" if op < 1.0 => (f32::from(c.a) * op).round() as u32,
+                    "bg.panel" | "bg.sidebar" if op < 1.0 || surface < 1.0 => {
+                        (f32::from(c.a) * op * surface).round() as u32
+                    }
                     _ => u32::from(c.a),
                 };
                 (*k, (c.u32() << 8) | a)
@@ -172,21 +176,32 @@ pub(super) fn tok_alpha(name: &str, k: f32) -> Rgba {
     rgba((p & !0xff) | a)
 }
 
-/// 用不用系统材质（spec §5.9）：平铺的造型，侧栏透出 macOS 的毛玻璃、Windows 11 的 Mica。
-/// Linux 上 nsh 没有窗口材质。
-/// 只在「系统」主题下透出：自己配色的主题，各块面板（侧栏、内容、标题区）用主题颜色、深浅只差一点，
-/// 不要一块灰的毛玻璃挨着一块米色。
+/// 用不用系统材质（界面重做 spec §5.8）：风格要（玻璃）、平铺的造型、平台有（macOS 毛玻璃、Windows 11 Mica；
+/// Linux 上 nsh 没有）。任何配色都行：侧栏在毛玻璃上盖一层配色自己的侧栏色（`tint_alpha`），
+/// 所以是「那个配色的毛玻璃」，不会一块灰的挨着一块米色。
 pub(super) fn material() -> bool {
-    (cfg!(target_os = "macos") || cfg!(windows))
-        && look().system
-        && look().form.panels == berth_theme::form::Panels::Flat
+    material_for(&look().form, cfg!(target_os = "macos") || cfg!(windows))
+}
+
+pub(super) fn material_for(form: &berth_theme::Form, platform_has_it: bool) -> bool {
+    platform_has_it && form.material && form.panels == berth_theme::form::Panels::Flat
+}
+
+/// 毛玻璃上盖的配色那一层有多不透明：深色盖得多一点（深色的毛玻璃本来就灰）。
+pub(super) fn tint_alpha(dark: bool) -> f32 {
+    if dark { 0.72 } else { 0.6 }
 }
 
 /// 终端背景色。
 pub(super) fn term_bg() -> Rgba {
     // 窗口半透明时终端（与四周留白）不垫底色，透出下面半透明的面板。
     let a = look();
-    let alpha = if a.form.window_opacity < 1.0 { 0 } else { 0xff };
+    let alpha = match (a.form.window_opacity < 1.0, a.form.surface_opacity < 1.0) {
+        (true, _) => 0,
+        // 透明面：终端也透一点，和内容区一样深浅。
+        (false, true) => (a.form.surface_opacity.clamp(0.0, 1.0) * 255.0).round() as u32,
+        (false, false) => 0xff,
+    };
     rgba((a.term_bg << 8) | alpha)
 }
 
@@ -197,6 +212,21 @@ pub(super) fn hex(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// 界面重做：毛玻璃跟着风格走，不再只限「系统」配色（配色在上面染一层）。
+    #[test]
+    fn material_follows_the_style() {
+        let glass = berth_theme::form::glass();
+        assert!(super::material_for(&glass, true));
+        assert!(!super::material_for(&glass, false));
+        let mut sharp = glass.clone();
+        sharp.material = false;
+        assert!(!super::material_for(&sharp, true));
+        let mut floating = glass;
+        floating.panels = berth_theme::form::Panels::Floating;
+        assert!(!super::material_for(&floating, true));
+        assert!(super::tint_alpha(true) > super::tint_alpha(false));
+    }
+
     #[test]
     fn every_token_used_in_nsh_exists() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/nsh");

@@ -2466,9 +2466,10 @@ impl App {
         let want = match &self.settings.borrow().appearance.theme.backdrop {
             // 背景图只在浮起的造型里画：平铺的不用做。
             berth_theme::Backdrop::Image { path, blur, .. }
-                if *blur > 0.0
-                    && self.settings.borrow().appearance.form.panels
-                        == berth_theme::form::Panels::Floating =>
+                if *blur > 0.0 && {
+                    let f = &self.settings.borrow().appearance.form;
+                    f.panels == berth_theme::form::Panels::Floating || f.surface_opacity < 1.0
+                } =>
             {
                 Some((path.clone(), *blur))
             }
