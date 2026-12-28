@@ -24,6 +24,8 @@ struct VsOut {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) @interpolate(flat) kind: u32,
+    // 圆角矩形：宽、高、半径（像素）。
+    @location(3) @interpolate(flat) shape: vec3<f32>,
 };
 
 @vertex
@@ -39,6 +41,11 @@ fn vs(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
     o.uv = (inst.uv.xy + corner * (inst.uv.zw - inst.uv.xy)) / g.atlas;
     o.color = inst.color;
     o.kind = inst.kind & 0xffu;
+    o.shape = vec3<f32>(inst.rect.zw, f32(inst.kind >> 16u));
+    if (o.kind == 3u) {
+        // 圆角矩形：uv 是矩形里的像素位置。
+        o.uv = corner * inst.rect.zw;
+    }
     return o;
 }
 
@@ -57,6 +64,14 @@ fn fs(i: VsOut) -> @location(0) vec4<f32> {
     }
     if (i.kind == 0u) {
         return vec4<f32>(rgb * i.color.a, i.color.a);
+    }
+    if (i.kind == 3u) {
+        let half = i.shape.xy * 0.5;
+        let r = min(i.shape.z, min(half.x, half.y));
+        let q = abs(i.uv - half) - half + vec2<f32>(r, r);
+        let d = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
+        let a = clamp(0.5 - d, 0.0, 1.0) * i.color.a;
+        return vec4<f32>(rgb * a, a);
     }
     if (i.kind == 1u) {
         let a = textureSampleLevel(gray_atlas, samp, i.uv, 0.0).r * i.color.a;

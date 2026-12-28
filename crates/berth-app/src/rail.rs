@@ -8,9 +8,40 @@ pub use berth_shell::nsh::rail_view::{ChangeRow, FileEntry};
 /// 文件面板一个目录最多列这么多项。
 pub const RAIL_FILE_CAP: usize = 500;
 
-/// 一个目录里的项：目录在前，各自按名字排；不列 `.git`。最多 `cap` 项，多了第二个值是 true。
-/// shortcut: 还不按 .gitignore 过滤（spec 说可开关）；要的话接 berth-git 的忽略判定。
+/// 一个目录里的项（忽略的不列）。
 pub fn list_dir(dir: &Path, cap: usize) -> (Vec<FileEntry>, bool) {
+    list_dir_with(dir, cap, false)
+}
+
+/// git 说忽略的那些名字（问 `git check-ignore`；不是仓库、没装 git：一个也没有）。
+fn ignored(dir: &Path, names: &[String]) -> std::collections::HashSet<String> {
+    use std::io::Write;
+    let child = std::process::Command::new("git")
+        .args(["check-ignore", "--stdin"])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return Default::default();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        // 目录带上 `/`：`build/` 这种规则才认。
+        let _ = stdin.write_all(names.join("\n").as_bytes());
+    }
+    let Ok(out) = child.wait_with_output() else {
+        return Default::default();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim_end_matches('/').to_string())
+        .collect()
+}
+
+/// 一个目录里的项：目录在前，各自按名字排；不列 `.git`；`show_ignored` 为 false 时 .gitignore 忽略的也不列。
+/// 最多 `cap` 项，多了第二个值是 true。
+pub fn list_dir_with(dir: &Path, cap: usize, show_ignored: bool) -> (Vec<FileEntry>, bool) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return (Vec::new(), false);
     };
@@ -24,6 +55,17 @@ pub fn list_dir(dir: &Path, cap: usize) -> (Vec<FileEntry>, bool) {
             })
         })
         .collect();
+    if !show_ignored && !all.is_empty() {
+        let asked: Vec<String> = all
+            .iter()
+            .map(|e| match e.dir {
+                true => format!("{}/", e.name),
+                false => e.name.clone(),
+            })
+            .collect();
+        let skip = ignored(dir, &asked);
+        all.retain(|e| !skip.contains(&e.name));
+    }
     all.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
     let truncated = all.len() > cap;
     all.truncate(cap);
@@ -93,6 +135,36 @@ mod tests {
         assert!(!truncated);
         let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.dir)).collect();
         assert_eq!(names, [("src", true), ("a.txt", false)]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 遵守 .gitignore（可开关）：忽略的默认不列，`show_ignored` 时列出来；不是仓库的目录照常列。
+    #[test]
+    fn files_panel_follows_gitignore() {
+        let d = fresh("ignore");
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&d)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q"]).status.success());
+        std::fs::write(d.join(".gitignore"), "build/\n*.log\n").unwrap();
+        std::fs::create_dir_all(d.join("build")).unwrap();
+        std::fs::write(d.join("x.log"), "").unwrap();
+        std::fs::write(d.join("main.rs"), "").unwrap();
+        let names = |show| {
+            list_dir_with(&d, RAIL_FILE_CAP, show)
+                .0
+                .into_iter()
+                .map(|e| e.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), [".gitignore", "main.rs"]);
+        assert_eq!(names(true), ["build", ".gitignore", "main.rs", "x.log"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

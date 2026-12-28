@@ -26,5 +26,6 @@ pub mod sidebar;
 pub mod smoke;
 pub mod splits;
 pub mod tabs;
+pub mod ui_state;
 pub mod welcome;
 pub mod worktree;

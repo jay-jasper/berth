@@ -676,6 +676,21 @@ fn rail_of(handle: u32) -> Option<rail_view::RailData> {
     })
 }
 
+/// 右栏宽度（拖过的；0 = 用风格的 `rail.width`）。
+static RAIL_WIDTH: Mutex<f32> = Mutex::new(0.0);
+
+/// 拖过的右栏宽度（app 启动时把上次存的给进来；拖的时候这里也记下）。
+pub fn set_rail_width(w: f32) {
+    *RAIL_WIDTH.lock().expect("rail width lock") = w.clamp(220.0, 720.0);
+}
+
+fn rail_width() -> f32 {
+    match *RAIL_WIDTH.lock().expect("rail width lock") {
+        w if w > 0.0 => w,
+        _ => appearance::look().form.rail_width,
+    }
+}
+
 /// 任意线程调用：这个窗口的右栏（None = 收起）。
 pub fn set_rail(w: WindowHandle, data: Option<rail_view::RailData>) {
     let mut cur = RAILS.lock().expect("rail lock");
@@ -794,6 +809,10 @@ pub enum SidebarAction {
     /// 右栏：点了一个面板的图标（开着的再点一次收起）。
     RailToggle(berth_theme::form::RailPanel),
     RailRefresh,
+    /// 拖了右栏的分隔线：新的宽度（点，取整；app 记下来，下次打开照旧）。
+    RailResize(u32),
+    /// 文件面板：列不列 .gitignore 忽略的。
+    RailToggleIgnored,
     /// 文件面板点了一项：目录就列它，文件就开文件标签。
     RailOpenFile(String),
     /// 改动面板点了一个文件：打开审查窗口定位到它。
@@ -2237,13 +2256,16 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                         )));
                         in_col = 0;
                     }
-                    outer = outer.child(
-                        view().pt(px(8.0)).px(px(4.0)).child(
-                            text(s.clone())
-                                .text_size(px(fs_small()))
-                                .text_color(tok("fg.secondary")),
-                        ),
-                    );
+                    // 一节的小标题：用风格的标题字体（圆润 Caprasimo、水墨宋体）。
+                    let mut title = text(s.clone())
+                        .text_size(px(fs_small()))
+                        .text_color(tok("fg.secondary"));
+                    let family =
+                        berth_theme::form::heading_family(&look.form, berth_theme::Os::current());
+                    if !family.is_empty() {
+                        title = title.font_family(family);
+                    }
+                    outer = outer.child(view().pt(px(8.0)).px(px(4.0)).child(title));
                     continue;
                 }
                 _ => {}
@@ -2830,6 +2852,14 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                 for sw in options {
                     let key = key.clone();
                     let on = sw.value == current;
+                    if let Some(l) = sw.layout {
+                        let value = sw.value.clone();
+                        grid = grid.child(
+                            mini_window(&sw, l, on)
+                                .on_press(move |_: &()| form_pick(handle, &key, value.clone())),
+                        );
+                        continue;
+                    }
                     let tile = view()
                         .w(px(78.0))
                         .h(px(52.0))
@@ -3064,10 +3094,6 @@ fn window_body(
             None => view().into_element(),
         }
     });
-    let body = dynamic(move || match layouts.get().get(&handle) {
-        Some(l) => tree(handle, &l.tree, Vec::new(), review.chats),
-        None => text("starting…").into_element(),
-    });
     // 只看这个窗口的：别的窗口换文件不重建这里（滚动位置不丢）。
     let file_gen = computed(move || review.files.get().get(&handle).copied().unwrap_or(0));
     let content = view()
@@ -3086,58 +3112,87 @@ fn window_body(
                 rail_view::rail_icons(handle, open),
             )
         }))
-        .child(
-            // 右栏：分屏的右边（标题栏下面）；开着才占地方。
-            view()
-                .flex_1()
-                .flex_row()
-                .min_h(px(0.0))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .relative()
-                        .child(body)
-                        // 当前标签是文件：同样盖在上面。
-                        .child(dynamic(move || {
-                            file_gen.get();
-                            match file_of(handle) {
-                                Some(f) => view()
-                                    .absolute()
-                                    .top(px(0.0))
-                                    .left(px(0.0))
-                                    .right(px(0.0))
-                                    .bottom(px(0.0))
-                                    .flex_col()
-                                    .bg(tok("bg.panel"))
-                                    .child(file_view(handle, f))
-                                    .into_element(),
-                                None => view().into_element(),
-                            }
-                        }))
-                        // 当前标签是改动：盖在分屏上面（画布留着，切回来不用重建）。
-                        .child(dynamic(move || {
-                            if !review.file_lists.get().contains_key(&handle) {
-                                return view().into_element();
-                            }
-                            view()
+        .child({
+            // 分屏区：分屏、盖在上面的文件标签与审查。右栏开关时要重建（放进能拖的两栏里）。
+            let area = move || {
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .relative()
+                    .child(dynamic(move || match layouts.get().get(&handle) {
+                        Some(l) => tree(handle, &l.tree, Vec::new(), review.chats),
+                        None => text("starting…").into_element(),
+                    }))
+                    // 当前标签是文件：同样盖在上面。
+                    .child(dynamic(move || {
+                        file_gen.get();
+                        match file_of(handle) {
+                            Some(f) => view()
                                 .absolute()
                                 .top(px(0.0))
                                 .left(px(0.0))
                                 .right(px(0.0))
                                 .bottom(px(0.0))
                                 .flex_col()
-                                .child(review_view(handle, review))
-                                .into_element()
-                        })),
-                )
-                .child(dynamic(move || match rail_of(handle) {
-                    Some(d) if appearance::look().form.rail_enabled => {
-                        rail_view::rail_panel(handle, &d, appearance::look().form.rail_width)
+                                .bg(tok("bg.panel"))
+                                .child(file_view(handle, f))
+                                .into_element(),
+                            None => view().into_element(),
+                        }
+                    }))
+                    // 当前标签是改动：盖在分屏上面（画布留着，切回来不用重建）。
+                    .child(dynamic(move || {
+                        if !review.file_lists.get().contains_key(&handle) {
+                            return view().into_element();
+                        }
+                        view()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .flex_col()
+                            .child(review_view(handle, review))
+                            .into_element()
+                    }))
+                    .into_element()
+            };
+            // 只在右栏开 / 关时重建（右栏里的内容刷新不动分屏）。
+            let rail_open =
+                computed(move || rail_of(handle).is_some() && appearance::look().form.rail_enabled);
+            view()
+                .flex_1()
+                .flex_row()
+                .min_h(px(0.0))
+                .child(dynamic(move || {
+                    if !rail_open.get() {
+                        return area();
                     }
-                    _ => view().into_element(),
-                })),
-        );
+                    // 右栏开着：和分屏放进能拖的两栏里，拖分隔线改宽度（记住）。
+                    let width = rail_width();
+                    h_resizable()
+                        .handle_class(format!("w-px bg-[{}]", hex("stroke.subtle")))
+                        .on_resize(move |sizes: &Vec<Points>| {
+                            if let Some(w) = sizes.get(1) {
+                                set_rail_width(w.0);
+                                sidebar_action(
+                                    handle,
+                                    SidebarAction::RailResize(w.0.round() as u32),
+                                );
+                            }
+                        })
+                        .flex_1()
+                        .child(resizable_panel().child(area()))
+                        .child(resizable_panel().size(px(width)).child(dynamic(
+                            move || match rail_of(handle) {
+                                Some(d) => rail_view::rail_panel(handle, &d),
+                                None => view().into_element(),
+                            },
+                        )))
+                        .into_element()
+                }))
+        });
     let (sidebar, content) = if floating {
         // 浮起：两张卡片，圆角、阴影，卡片之间、卡片与窗口边缘之间留缝。
         let card = |v: nsh_core::element::View, bg: &'static str| {
@@ -3855,6 +3910,146 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) ->
             group.into_element()
         }
     }
+}
+
+/// 风格卡片：一个缩小的窗口——侧栏（任务行、彩条）、标题栏里的标签（胶囊 / 平贴加强调条）、两块命令块，
+/// 圆角、粗线、晕染照风格；下面写名字。
+fn mini_window(
+    sw: &crate::form::Swatch,
+    l: crate::form::MiniLayout,
+    on: bool,
+) -> nsh_core::element::View {
+    let (bg, accent, fg) = (sw.bg, sw.accent, sw.fg);
+    let tint = |c: u32, a: u32| nsh_core::color::rgba((c << 8) | a);
+    let r = f32::from(l.radius) * 0.5;
+    let line = |w: f32| {
+        view()
+            .h(px(2.0))
+            .w(px(w))
+            .rounded(px(1.0))
+            .bg(tint(fg, 0x55))
+    };
+    let rule = if l.rules { 2.0 } else { 0.5 };
+    // 侧栏：两行任务，有彩条时左边一道强调色。
+    let row = |first: bool| {
+        let mut v = view()
+            .flex_row()
+            .items_center()
+            .gap(px(3.0))
+            .h(px(9.0))
+            .px(px(3.0));
+        if l.stripes {
+            v = v.child(
+                view()
+                    .w(px(2.0))
+                    .h(px(7.0))
+                    .rounded(px(1.0))
+                    .bg(tint(accent, if first { 0xff } else { 0x60 })),
+            );
+        }
+        if first {
+            v = v.rounded(px(r.min(3.0))).bg(tint(fg, 0x14));
+        }
+        v.child(line(18.0))
+    };
+    let sidebar = view()
+        .w(px(34.0))
+        .h_full()
+        .flex_col()
+        .gap(px(2.0))
+        .pt(px(12.0))
+        .px(px(2.0))
+        .border_r(px(rule))
+        .border_color(tint(fg, 0x40))
+        .bg(tint(fg, 0x0a))
+        .child(row(true))
+        .child(row(false));
+    // 标题栏里的标签。
+    let tab = match l.pill_tabs {
+        true => view()
+            .w(px(26.0))
+            .h(px(7.0))
+            .rounded(px(4.0))
+            .bg(tint(accent, 0xff)),
+        false => view()
+            .w(px(26.0))
+            .h(px(7.0))
+            .rounded(px(r.min(2.0)))
+            .bg(tint(fg, 0x18))
+            .border_t(px(1.5))
+            .border_color(tint(accent, 0xff)),
+    };
+    let block = |w: f32| {
+        let v = view().px(px(3.0)).py(px(3.0)).child(line(w));
+        match l.card_blocks {
+            true => v.rounded(px(r.min(4.0))).bg(tint(fg, 0x12)),
+            false => v.border_l(px(1.5)).border_color(tint(fg, 0x50)),
+        }
+    };
+    let main = view()
+        .flex_1()
+        .flex_col()
+        .gap(px(3.0))
+        .child(
+            view()
+                .h(px(11.0))
+                .flex_row()
+                .items_center()
+                .px(px(3.0))
+                .border_b(px(rule))
+                .border_color(tint(fg, 0x40))
+                .child(tab),
+        )
+        .child(
+            view()
+                .px(px(3.0))
+                .flex_col()
+                .gap(px(3.0))
+                .child(block(30.0))
+                .child(block(22.0)),
+        );
+    let mut window = view()
+        .w(px(112.0))
+        .h(px(64.0))
+        .flex_row()
+        .relative()
+        .overflow_hidden()
+        .rounded(px(r.max(2.0)))
+        .bg(rgb(bg))
+        .border(px(2.0))
+        .border_color(if on {
+            tok("accent")
+        } else {
+            tok("stroke.subtle")
+        });
+    if l.wash {
+        // 晕染：右上、左下两团淡淡的强调色。
+        for (x, y) in [(70.0, -20.0), (-20.0, 30.0)] {
+            window = window.child(
+                view()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(60.0))
+                    .h(px(60.0))
+                    .bg_radial()
+                    .gradient_from(tint(accent, 0x50))
+                    .gradient_to(tint(accent, 0x00)),
+            );
+        }
+    }
+    let window = window.child(sidebar).child(main);
+    view()
+        .flex_col()
+        .gap(px(4.0))
+        .items_center()
+        .child(window)
+        .child(
+            text(sidebar_view::truncate_for_width(&sw.label, 14))
+                .text_size(px(fs_small()))
+                .text_color(tok(if on { "fg.primary" } else { "fg.secondary" })),
+        )
+        .tooltip(icons::tip(sw.label.clone()))
 }
 
 /// 输入框的样子（平台的圆角、聚焦样式：macOS / GNOME 外圈变强调色，Windows 底边一道强调色）。

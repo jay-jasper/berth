@@ -3420,13 +3420,22 @@ impl AppModel {
                 edge,
             } => self.pointer(window, what, y, (cell, edge), &mut fx),
             Event::Hover { window, at } => {
-                // 鼠标换了一块：重画（成功的块的用时悬停才写）。
-                let block = |m: &AppModel| m.blocks(window).iter().position(|b| b.hovered);
-                let before = block(self);
+                // 鼠标换了一块：重画（成功的块的用时悬停才写）。块只算一次：新旧两个位置各落在哪一块。
+                let spans = self.blocks(window);
+                let which = |y: Option<u16>| {
+                    y.and_then(|y| spans.iter().position(|b| (b.top..b.end).contains(&y)))
+                };
+                let before = which(
+                    self.windows
+                        .get(&window)
+                        .and_then(|w| w.hover)
+                        .map(|(y, _)| y),
+                );
+                let after = which(at.map(|(y, _)| y));
                 if let Some(win) = self.windows.get_mut(&window) {
                     win.hover = at;
                     self.find_link(window, &mut fx);
-                    if block(self) != before {
+                    if after != before {
                         fx.push(Effect::RedrawCanvas(window));
                     }
                 }

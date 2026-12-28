@@ -86,6 +86,25 @@ pub struct Swatch {
     pub bg: u32,
     pub accent: u32,
     pub fg: u32,
+    /// 风格卡片：画一个缩小的窗口（侧栏、标签、命令块），看得出这套风格的样子。配色的色块是 None。
+    pub layout: Option<MiniLayout>,
+}
+
+/// 风格卡片里那个缩小的窗口照什么画（界面重做 spec §5.7 的卡片缩略图）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MiniLayout {
+    /// 圆角（点，风格的 `shape.radius`）。
+    pub radius: u8,
+    /// 标签是胶囊（否则平贴加强调条）。
+    pub pill_tabs: bool,
+    /// 粗线分区。
+    pub rules: bool,
+    /// 侧栏任务行带彩条。
+    pub stripes: bool,
+    /// 命令块是卡片。
+    pub card_blocks: bool,
+    /// 水墨晕染背景。
+    pub wash: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

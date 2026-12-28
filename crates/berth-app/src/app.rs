@@ -304,6 +304,8 @@ pub struct App {
     tab_kept: RefCell<HashMap<WindowId, crate::tabs::Kept>>,
     /// 等着改动标签出现的窗口与 pane（出现后切过去）。
     pending_review: RefCell<HashMap<WindowId, (String, Instant)>>,
+    /// 审查页开好后要选中的文件（右栏的改动面板点的）：按窗口 handle。
+    review_select: RefCell<HashMap<u32, String>>,
     /// 等着文件标签出现的窗口与路径（出现后切过去）。
     pending_file: RefCell<HashMap<WindowId, (String, Instant)>>,
     /// 窗口显示着的文件：标签、路径、行、读的时候的修改时间（得到焦点时变了就重读）。
@@ -376,8 +378,14 @@ pub struct App {
     runs: RefCell<HashMap<String, (u64, String)>>,
     /// 失败条点了「×」：那一次（`runs` 的序号）不再出。
     shelf_dismissed: RefCell<HashMap<String, u64>>,
+    /// 各 pane 没提交的改动文件数：(问的时间, 数)。输入框的「± N」胶囊用。
+    change_counts: RefCell<HashMap<String, (Instant, Option<u32>)>>,
     /// 各窗口开着的右栏：哪个面板、文件面板在看哪个目录（None = pane 的当前目录）。
     rail_open: RefCell<HashMap<WindowId, (berth_theme::form::RailPanel, Option<String>)>>,
+    /// 文件面板要列 .gitignore 忽略的窗口。
+    rail_show_ignored: RefCell<HashSet<WindowId>>,
+    /// 拖过的右栏宽度（存进 ui-state.toml）。
+    rail_width: Cell<Option<u32>>,
     /// 各窗口上一次看到的「shell 在等输入」：变了才重画表单。
     shell_ready: RefCell<HashMap<WindowId, bool>>,
     /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
@@ -2657,17 +2665,18 @@ impl App {
                         };
                         page.status =
                             Some(match self.save_style(&page.style_file(&name, with_theme)) {
-                                Ok(path) => {
+                                Ok((path, _)) => {
                                     tr!("存好了：{path}", path = path.display()).to_string()
                                 }
                                 Err(e) => e,
                             });
                     }
                     ap::EXPORT_STYLE => {
-                        let name = match name.is_empty() {
+                        // 不写名字：照现在的风格起，和内置撞了加「（我的）」（导回来时才不被内置的盖住）。
+                        let name = berth_theme::style::own_name(&match name.is_empty() {
                             true => page.values.get("style").cloned().unwrap_or_default(),
                             false => name,
-                        };
+                        });
                         let text = page.style_file(&name, with_theme);
                         berth_shell::nsh::save_text_file(format!("{name}.toml"), text);
                     }
@@ -2684,14 +2693,16 @@ impl App {
         }
     }
 
-    /// 存一个风格文件到 styles/（名字取自文件里的 name；重名加 -2）。
-    fn save_style(&self, text: &str) -> Result<std::path::PathBuf, String> {
+    /// 存一个风格文件到 styles/（名字取自文件里的 name，和内置撞名就加「（我的）」；文件重名加 -2）。
+    /// 回来的是文件与最后用的名字。
+    fn save_style(&self, text: &str) -> Result<(std::path::PathBuf, String), String> {
         let style = berth_theme::style::parse_style(text)?;
+        let name = berth_theme::style::own_name(&style.name);
+        let text = &berth_theme::style::with_name(text, &name);
         let dir =
             berth_client::config::styles_dir().ok_or_else(|| tr!("找不到配置目录").to_string())?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let stem: String = style
-            .name
+        let stem: String = name
             .chars()
             .map(|c| if c.is_alphanumeric() { c } else { '-' })
             .collect();
@@ -2706,7 +2717,7 @@ impl App {
             n += 1;
         }
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(path)
+        Ok((path, name))
     }
 
     /// 设置窗口里外观页还没写的改动：写进配置、重读（页面留着；写不进就写在页上）。
@@ -2747,11 +2758,12 @@ impl App {
         // 风格文件（有 name、没有 [seeds]）：放进 styles/，选中它。
         if let Ok(text) = std::str::from_utf8(bytes)
             && !text.contains("[seeds]")
-            && let Ok(style) = berth_theme::style::parse_style(text)
+            && berth_theme::style::parse_style(text).is_ok()
         {
             page.status = match self.save_style(text) {
-                Ok(_) => {
-                    page.select_style(&style.name);
+                Ok((_, name)) => {
+                    page.refresh_styles();
+                    page.select_style(&name);
                     None
                 }
                 Err(e) => Some(tr!("导入失败：{e}", e = e).to_string()),
@@ -3355,6 +3367,19 @@ impl App {
                 }
             }
             SidebarAction::RailRefresh => self.load_rail(win),
+            SidebarAction::RailResize(w) => {
+                self.rail_width.set(Some(w.clamp(220, 720)));
+                self.save_ui_state();
+            }
+            SidebarAction::RailToggleIgnored => {
+                {
+                    let mut s = self.rail_show_ignored.borrow_mut();
+                    if !s.remove(&win) {
+                        s.insert(win);
+                    }
+                }
+                self.load_rail(win);
+            }
             SidebarAction::RailOpenFile(path) => {
                 if std::path::Path::new(&path).is_dir() {
                     if let Some(open) = self.rail_open.borrow_mut().get_mut(&win) {
@@ -3365,14 +3390,17 @@ impl App {
                     self.open_file(win, path, 0);
                 }
             }
-            SidebarAction::RailOpenReview(_path) => {
-                // shortcut: 审查窗口开好之后不跳到那个文件（新开的标签要等 daemon 回来）；只打开。
-                if let Some(pane) = self.model.borrow().selected(w).map(str::to_string) {
+            SidebarAction::RailOpenReview(path) => {
+                // 打开审查；第一份改动回来时选中这个文件（新开的标签要等 daemon 回来）。
+                let pane = self.model.borrow().selected(w).map(str::to_string);
+                if let Some(pane) = pane {
+                    self.review_select.borrow_mut().insert(handle(win).0, path);
                     self.open_review(win, pane);
                 }
             }
             SidebarAction::SetRowColor { id, color } => {
                 sidebar::set_row_color(&id, color);
+                self.save_ui_state();
                 self.update_sidebar();
             }
             SidebarAction::ShowConfigWarnings => {
@@ -3386,6 +3414,7 @@ impl App {
                         hidden.insert(win);
                     }
                 }
+                self.save_ui_state();
                 self.rearranged(win);
             }
             SidebarAction::SplitRight => self.split(w, Axis::Horizontal, None),
@@ -4042,6 +4071,12 @@ impl App {
             };
             m.handle(input)
         };
+        // 右栏点的那个文件：审查的改动回来了就选中它。
+        if is_reply && let Some(path) = self.review_select.borrow_mut().remove(&h) {
+            post_ui(Box::new(move || {
+                with_app(|a| a.review_input(h, ReviewInput::SelectFile(path)))
+            }));
+        }
         if is_reply && self.smoke && !self.smoke_review_seen.replace(true) {
             println!("berth: smoke review reply");
         }
@@ -4225,6 +4260,26 @@ impl App {
         });
     }
 
+    /// 存下改过的行颜色（关掉的 pane 的不留）、收起了侧栏的窗口。
+    fn save_ui_state(&self) {
+        let alive: Vec<String> = self
+            .model
+            .borrow()
+            .panes()
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        sidebar::prune_row_colors(&alive);
+        let state = crate::ui_state::UiState {
+            row_colors: sidebar::row_colors(),
+            sidebar_hidden: self.sidebar_hidden.borrow().iter().copied().collect(),
+            rail_width: self.rail_width.get(),
+        };
+        if let Err(e) = crate::ui_state::save(&self.paths.data_dir.join("ui-state.toml"), &state) {
+            log::warn!("ui state: {e}");
+        }
+    }
+
     /// 读右栏开着的那个面板（界面重做 spec §5.6）：改动问 daemon（只要文件列表），文件在后台列目录，
     /// 端口、会话从侧栏的数据来。
     fn load_rail(&self, win: WindowId) {
@@ -4297,6 +4352,7 @@ impl App {
                         entries: Vec::new(),
                         truncated: false,
                         note: Some(tr!("远端窗口暂不支持文件面板").to_string()),
+                        show_ignored: false,
                     });
                 }
                 let dir = dir.unwrap_or_else(|| {
@@ -4305,10 +4361,12 @@ impl App {
                         .map(|p| p.cwd.clone())
                         .unwrap_or_default()
                 });
+                let show_ignored = self.rail_show_ignored.borrow().contains(&win);
                 std::thread::spawn(move || {
-                    let (entries, truncated) = crate::rail::list_dir(
+                    let (entries, truncated) = crate::rail::list_dir_with(
                         std::path::Path::new(&dir),
                         crate::rail::RAIL_FILE_CAP,
+                        show_ignored,
                     );
                     let note = (entries.is_empty()).then(|| tr!("空目录或读不了").to_string());
                     later(RailRows::Files {
@@ -4316,6 +4374,7 @@ impl App {
                         entries,
                         truncated,
                         note,
+                        show_ignored,
                     });
                 });
             }
@@ -4359,12 +4418,64 @@ impl App {
                     "branch" => sidebar::header(model, w)
                         .map(|h| h.branch)
                         .unwrap_or_default(),
-                    // shortcut: 改动数还没有便宜的来源（要跑 git status），先不出；右栏的改动面板有了数据再接。
+                    // 改动数：后台问 daemon（没提交的改动），5 秒内用上次的；没有改动不出。
+                    "changes" => match self.change_count(pane) {
+                        Some(n) if n > 0 => format!("± {n}"),
+                        _ => String::new(),
+                    },
                     _ => String::new(),
                 };
                 (!label.is_empty()).then(|| (kind.clone(), sidebar::clean(&label)))
             })
             .collect()
+    }
+
+    /// 这个 pane 有几个没提交的改动文件：用上次问到的；超过 5 秒就在后台再问一次（问到了重画侧栏与输入框）。
+    fn change_count(&self, pane: &str) -> Option<u32> {
+        let now = Instant::now();
+        let (fresh, last) = match self.change_counts.borrow().get(pane) {
+            Some((at, n)) => (
+                now.duration_since(*at) < std::time::Duration::from_secs(5),
+                *n,
+            ),
+            None => (false, None),
+        };
+        if !fresh {
+            // 先记下这次问的时间（问的路上不再问）。
+            self.change_counts
+                .borrow_mut()
+                .insert(pane.to_string(), (now, last));
+            let at = self.daemon_at();
+            let pane = pane.to_string();
+            std::thread::spawn(move || {
+                let req = term_proto::msg::request::Req::Diff(term_proto::msg::DiffRequest {
+                    pane: pane.clone(),
+                    base: Some(term_proto::msg::diff_request::Base::Uncommitted(true)),
+                    stat_only: true,
+                    ..Default::default()
+                });
+                let n = match crate::review::request_once(&at, req) {
+                    Ok(term_proto::msg::response::Resp::Diff(r)) => Some(r.files.len() as u32),
+                    _ => None,
+                };
+                post_ui(Box::new(move || {
+                    with_app(|a| {
+                        let changed = a
+                            .change_counts
+                            .borrow()
+                            .get(&pane)
+                            .is_none_or(|(_, old)| *old != n);
+                        a.change_counts
+                            .borrow_mut()
+                            .insert(pane, (Instant::now(), n));
+                        if changed {
+                            a.update_sidebar();
+                        }
+                    })
+                }));
+            });
+        }
+        last
     }
 
     /// 上一条命令失败了：(退出码, 从输入框执行的那条命令)；点过「×」的那一次不再出。
@@ -6661,6 +6772,7 @@ fn block_decor(
             meta_always: form.blocks_meta == BlocksMeta::Always,
             hovered: b.hovered,
             agent: form.agent_mark && b.agent,
+            radius: form.radii().0.round() as u16,
             top: b.top,
             end: b.end,
             failed: b.state == BlockState::Failed,
@@ -7094,6 +7206,13 @@ pub fn setup(shell: &NshShellHost) {
             let _ = std::fs::write(&marker, "");
         }
     }
+    // 上次点出来的小状态：改过的行颜色、收起了侧栏的窗口。
+    let ui = crate::ui_state::load(&paths.data_dir.join("ui-state.toml"));
+    sidebar::load_row_colors(ui.row_colors);
+    if let Some(w) = ui.rail_width {
+        berth_shell::nsh::set_rail_width(w as f32);
+    }
+    let rail_width = Cell::new(ui.rail_width);
     let app = Rc::new(App {
         shell: shell.clone(),
         paths,
@@ -7115,6 +7234,7 @@ pub fn setup(shell: &NshShellHost) {
         relayout: RefCell::new(Default::default()),
         new_tab: RefCell::new(Default::default()),
         pending_review: RefCell::new(HashMap::new()),
+        review_select: RefCell::new(HashMap::new()),
         pending_file: RefCell::new(HashMap::new()),
         file_shown: RefCell::new(HashMap::new()),
         windows_kept: RefCell::new(Vec::new()),
@@ -7137,10 +7257,13 @@ pub fn setup(shell: &NshShellHost) {
         asks: RefCell::new(HashMap::new()),
         composes: RefCell::new(HashMap::new()),
         shells: RefCell::new(HashMap::new()),
-        sidebar_hidden: RefCell::new(HashSet::new()),
+        sidebar_hidden: RefCell::new(ui.sidebar_hidden.into_iter().collect()),
         runs: RefCell::new(HashMap::new()),
         shelf_dismissed: RefCell::new(HashMap::new()),
+        change_counts: RefCell::new(HashMap::new()),
         rail_open: RefCell::new(HashMap::new()),
+        rail_show_ignored: RefCell::new(HashSet::new()),
+        rail_width,
         shell_ready: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),

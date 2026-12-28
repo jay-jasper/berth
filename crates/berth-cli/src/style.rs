@@ -50,6 +50,11 @@ pub fn import(file: &Path) -> Result<(), Fail> {
         std::fs::read_to_string(file).map_err(|e| Fail::new(format!("{}: {e}", file.display())))?;
     let style = berth_theme::style::parse_style(&text)
         .map_err(|e| Fail::new(tr!("不是风格文件：{e}", e = e)))?;
+    // 和内置风格撞名：改成「名字（我的）」，不然选它时用的是内置的。
+    let own = berth_theme::style::own_name(&style.name);
+    let renamed = own != style.name;
+    let text = berth_theme::style::with_name(&text, &own);
+    let style = berth_theme::style::StyleFile { name: own, ..style };
     std::fs::create_dir_all(&dir).map_err(|e| Fail::new(format!("{}: {e}", dir.display())))?;
     let stem = file_stem(&style.name);
     let mut path = dir.join(format!("{stem}.toml"));
@@ -59,16 +64,10 @@ pub fn import(file: &Path) -> Result<(), Fail> {
         n += 1;
     }
     std::fs::write(&path, &text).map_err(|e| Fail::new(format!("{}: {e}", path.display())))?;
-    if berth_theme::style::builtin_styles()
-        .iter()
-        .any(|b| b.name == style.name)
-    {
+    if renamed {
         eprintln!(
             "{}",
-            tr!(
-                "提示：和内置风格「{name}」重名，选它时用的是内置的",
-                name = style.name
-            )
+            tr!("提示：和内置风格重名，改叫「{name}」", name = style.name)
         );
     }
     println!(

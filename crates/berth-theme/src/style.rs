@@ -110,6 +110,65 @@ pub fn user_styles(dir: Option<&Path>) -> Vec<StyleFile> {
     out
 }
 
+/// `styles/` 里读不懂的文件：(文件名, 哪里错)。
+pub fn broken_styles(dir: Option<&Path>) -> Vec<(String, String)> {
+    let Some(dir) = dir else { return Vec::new() };
+    let Ok(rd) = std::fs::read_dir(styles_dir_of(dir)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = rd
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "toml"))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let text = match std::fs::read_to_string(e.path()) {
+                Ok(t) => t,
+                Err(err) => return Some((name, err.to_string())),
+            };
+            parse_style(&text).err().map(|why| (name, shown(&why)))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// 用户的风格名：和内置的撞了（名字、英文名、旧预设名）就加「（我的）」，免得被内置的盖住选不到。
+pub fn own_name(name: &str) -> String {
+    let taken = builtin_styles().iter().any(|b| {
+        b.name == name
+            || b.stem.eq_ignore_ascii_case(name)
+            || b.name_en
+                .as_deref()
+                .is_some_and(|e| e.eq_ignore_ascii_case(name))
+    });
+    match taken {
+        true => format!("{name}（我的）"),
+        false => name.to_string(),
+    }
+}
+
+/// 风格文件换个名字（改第一行 `name = …`；没有就加在最前面）。
+pub fn with_name(text: &str, name: &str) -> String {
+    let line = format!("name = {}", toml::Value::String(name.to_string()));
+    let mut done = false;
+    let mut out: Vec<String> = text
+        .lines()
+        .map(
+            |l| match !done && l.trim_start().starts_with("name") && l.contains('=') {
+                true if l.split('=').next().is_some_and(|k| k.trim() == "name") => {
+                    done = true;
+                    line.clone()
+                }
+                _ => l.to_string(),
+            },
+        )
+        .collect();
+    if !done {
+        out.insert(0, line);
+    }
+    out.join("\n") + "\n"
+}
+
 /// 按名字找：内置优先（名字、英文名、文件名），再找 `styles/` 里的。
 pub fn find_style(name: &str, dir: Option<&Path>) -> Option<StyleFile> {
     let hit = |s: &StyleFile| {
@@ -280,6 +339,43 @@ mod tests {
         assert_eq!(r.form.radius, 20.0);
         assert_eq!(r.form.tabs_place, TabsPlace::Title);
         assert_eq!(w.len(), 3, "{w:?}");
+    }
+
+    /// 列表里有一项写错：认得的照用、写错的警告（和侧栏字段一样）。
+    #[test]
+    fn a_bad_list_item_keeps_the_good_ones() {
+        let c = cfg_kv(
+            None,
+            &[(
+                "rail.panels",
+                toml::Value::Array(vec!["files".into(), "nope".into(), "ports".into()]),
+            )],
+        );
+        let (r, w) = resolve(&c, None, Os::MacOs);
+        assert_eq!(r.form.rail_panels, [RailPanel::Files, RailPanel::Ports]);
+        assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    /// 读不懂的风格文件：警告里说是哪个文件、哪里错（不只是「没有这个风格」）。
+    #[test]
+    fn a_broken_style_file_says_why() {
+        let d = tempdir_with("styles/mine.toml", "name = \"我的\"\n[shape\nradius = 3\n");
+        let (r, w) = resolve(&cfg_style("mine"), Some(&d.join("themes")), Os::MacOs);
+        assert_eq!(r.style, "玻璃");
+        assert!(w.iter().any(|x| x.contains("mine.toml")), "{w:?}");
+    }
+
+    /// 和内置风格撞名（名字、英文名、旧预设名）：存 / 导入时改成「名字（我的）」，不然选不到。
+    #[test]
+    fn colliding_names_get_a_suffix() {
+        assert_eq!(own_name("玻璃"), "玻璃（我的）");
+        assert_eq!(own_name("glass"), "glass（我的）");
+        assert_eq!(own_name("paper"), "paper（我的）");
+        assert_eq!(own_name("安静"), "安静");
+        let text = with_name("name = \"玻璃\"\n[shape]\nradius = 3\n", "玻璃（我的）");
+        let s = parse_style(&text).unwrap();
+        assert_eq!(s.name, "玻璃（我的）");
+        assert_eq!(s.values.len(), 1);
     }
 
     #[test]

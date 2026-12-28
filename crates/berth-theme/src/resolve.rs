@@ -260,7 +260,8 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
     };
     let word = || v.as_str().map(str::to_string).ok_or("a string".to_string());
     let flag = || v.as_bool().ok_or("true or false".to_string());
-    let list = |opts: &[&str]| -> Result<Vec<String>, String> {
+    // 列表：认得的照用；写错的另外说（Err 时认得的已经用上了）。
+    let list = |opts: &[&str]| -> Result<(Vec<String>, Option<String>), String> {
         let items = v.as_array().ok_or("a list")?;
         let mut out = Vec::new();
         let mut bad = Vec::new();
@@ -270,10 +271,9 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
                 other => bad.push(shown(other.unwrap_or("?"))),
             }
         }
-        match bad.is_empty() {
-            true => Ok(out),
-            false => Err(format!("unknown {} ({})", bad.join(", "), opts.join(", "))),
-        }
+        let why =
+            (!bad.is_empty()).then(|| format!("unknown {} ({})", bad.join(", "), opts.join(", ")));
+        Ok((out, why))
     };
     let pick = |opts: &[&str]| -> Result<String, String> {
         let w = word()?;
@@ -388,15 +388,14 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
         "rail.enabled" => form.rail_enabled = flag()?,
         "rail.panels" => {
             let keys = RailPanel::ALL.map(|p| p.key());
-            let got = list(&keys);
-            // 认得的照用，认不得的另说。
-            if let Ok(names) = &got {
-                form.rail_panels = names
-                    .iter()
-                    .filter_map(|n| RailPanel::ALL.into_iter().find(|p| p.key() == n))
-                    .collect();
+            let (names, why) = list(&keys)?;
+            form.rail_panels = names
+                .iter()
+                .filter_map(|n| RailPanel::ALL.into_iter().find(|p| p.key() == n))
+                .collect();
+            if let Some(why) = why {
+                return Err(why);
             }
-            got?;
         }
         "rail.icons" => {
             form.rail_icons = match pick(&["title", "edge"])?.as_str() {
@@ -411,7 +410,13 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
                 _ => ComposerStyle::Bare,
             }
         }
-        "composer.chips" => form.composer_chips = list(&COMPOSER_CHIPS)?,
+        "composer.chips" => {
+            let (names, why) = list(&COMPOSER_CHIPS)?;
+            form.composer_chips = names;
+            if let Some(why) = why {
+                return Err(why);
+            }
+        }
         "composer.hints" => form.composer_hints = flag()?,
         "blocks.style" => {
             form.blocks_style = match pick(&["edge", "card", "line"])?.as_str() {
@@ -738,11 +743,27 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
                 other => other,
             });
     let style = crate::style::find_style(wanted, dir).unwrap_or_else(|| {
-        w.push(format!(
-            "appearance.style: no style named {}; using {}",
-            shown(wanted),
-            crate::style::DEFAULT_STYLE
-        ));
+        // 有读不懂的风格文件：说出是哪个、哪里错（文件名和要的名字一样的排前面）。
+        let mut broken = crate::style::broken_styles(dir);
+        broken.sort_by_key(|(f, _)| !f.trim_end_matches(".toml").eq(wanted));
+        let why: Vec<String> = broken
+            .iter()
+            .take(3)
+            .map(|(f, e)| format!("styles/{f}: {e}"))
+            .collect();
+        w.push(match why.is_empty() {
+            true => format!(
+                "appearance.style: no style named {}; using {}",
+                shown(wanted),
+                crate::style::DEFAULT_STYLE
+            ),
+            false => format!(
+                "appearance.style: no style named {}; using {} ({})",
+                shown(wanted),
+                crate::style::DEFAULT_STYLE,
+                why.join("; ")
+            ),
+        });
         crate::style::find_style(crate::style::DEFAULT_STYLE, None).expect("default style")
     });
     let mut form = crate::form::glass();

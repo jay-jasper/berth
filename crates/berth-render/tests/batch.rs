@@ -569,14 +569,18 @@ fn card_style_paints_a_plate() {
         end: 2,
         ..Default::default()
     };
-    let edge = solids(&blocks_with(b)).len();
-    let card = solids(&blocks_with(BlockDecor {
+    let card = blocks_with(BlockDecor {
         look: BlockLook::Card,
+        radius: 6,
         ..b
-    }));
-    assert!(card.len() > edge - 1, "{card:?}");
-    // 铺满整块：20 列 × 2 行。
-    assert!(card.contains(&[0.0, 0.0, 160.0, 32.0]), "{card:?}");
+    });
+    // 铺满整块（20 列 × 2 行）的一块圆角底。
+    let plate = card
+        .iter()
+        .find(|i| i.kind & 0xff == berth_render::batch::KIND_ROUNDED)
+        .expect("a rounded plate");
+    assert_eq!(plate.rect, [0.0, 0.0, 160.0, 32.0]);
+    assert_eq!(plate.kind >> 16, 6);
 }
 
 /// 成功的块的用时：悬停或设了「常驻」才写；失败的退出码总是写。

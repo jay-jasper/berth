@@ -9,6 +9,8 @@ use crate::palette::{Theme, resolve};
 pub const KIND_SOLID: u32 = 0;
 pub const KIND_GRAY: u32 = 1;
 pub const KIND_COLOR: u32 = 2;
+/// 圆角矩形：圆角半径（像素）放在种类的高 16 位（卡片样式的命令块）。
+pub const KIND_ROUNDED: u32 = 3;
 /// 种类上的标志位：斜体（着色器把矩形切成平行四边形；字体没有斜体变体也能画）。
 pub const KIND_ITALIC: u32 = 0x100;
 
@@ -60,6 +62,8 @@ pub struct BlockDecor {
     pub hovered: bool,
     /// agent 写的命令（`#` 让 agent 写、原样执行的）：提示符那一行右边一个 ✦。
     pub agent: bool,
+    /// 卡片样式的圆角（点；画的时候按行高换成像素）。
+    pub radius: u16,
 }
 
 /// 命令块的外观。
@@ -463,13 +467,19 @@ pub fn build_instances_decor(
         .iter()
         .filter(|b| b.look == BlockLook::Card && !b.current && b.top < b.end)
     {
-        out.push(solid(
-            0.0,
-            f32::from(b.top) * ch,
-            width,
-            f32::from(b.end.min(grid.rows) - b.top) * ch,
-            toward(theme.bg, theme.fg, 0.04),
-        ));
+        let h = f32::from(b.end.min(grid.rows) - b.top) * ch;
+        // 圆角按行高换算（行高 16 像素时 1 点 = 1 像素），最多半行高。
+        let r = (f32::from(b.radius) * thick).min(h / 2.0).round() as u32;
+        out.push(Instance {
+            kind: KIND_ROUNDED | (r.min(0xffff) << 16),
+            ..solid(
+                0.0,
+                f32::from(b.top) * ch,
+                width,
+                h,
+                toward(theme.bg, theme.fg, 0.04),
+            )
+        });
     }
     out.extend(backgrounds);
     let mut sections = Sections {

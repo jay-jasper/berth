@@ -38,6 +38,8 @@ pub enum RailRows {
         entries: Vec<FileEntry>,
         truncated: bool,
         note: Option<String>,
+        /// 列不列 .gitignore 忽略的。
+        show_ignored: bool,
     },
     /// (端口, 说明)。
     Ports(Vec<(u16, String)>),
@@ -121,15 +123,12 @@ fn row(label: AnyElement, right: Option<AnyElement>, on: impl Fn() + 'static) ->
 }
 
 /// 右栏本身（开着时）。`edge`：图标放在右栏自己的竖条上（`rail.icons = edge`）。
-pub(super) fn rail_panel(handle: u32, data: &RailData, width: f32) -> AnyElement {
+pub(super) fn rail_panel(handle: u32, data: &RailData) -> AnyElement {
     let form = look().form.clone();
     let mut col = view()
-        .w(px(width))
-        .flex_none()
+        .w_full()
         .flex_col()
         .h_full()
-        .border_l(px(1.0))
-        .border_color(tok("stroke.subtle"))
         .bg(tok("bg.sidebar"))
         .text_size(px(form.ui_font_size));
     // 顶上：面板名 + 刷新 + 关闭。
@@ -198,6 +197,7 @@ pub(super) fn rail_panel(handle: u32, data: &RailData, width: f32) -> AnyElement
             entries,
             truncated,
             note: n,
+            show_ignored,
         } => {
             list = list.child(
                 view().px(px(10.0)).py(px(2.0)).child(
@@ -209,6 +209,17 @@ pub(super) fn rail_panel(handle: u32, data: &RailData, width: f32) -> AnyElement
             if let Some(n) = n {
                 list = list.child(note(n.clone()));
             }
+            list = list.child(row(
+                text(match show_ignored {
+                    true => tr!("隐藏 .gitignore 忽略的"),
+                    false => tr!("显示 .gitignore 忽略的"),
+                })
+                .text_size(px(fs_small()))
+                .text_color(tok("fg.tertiary"))
+                .into_element(),
+                None,
+                move || sidebar_action(handle, SidebarAction::RailToggleIgnored),
+            ));
             // 上一层。
             let parent = std::path::Path::new(dir)
                 .parent()

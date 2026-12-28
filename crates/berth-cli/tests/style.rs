@@ -61,3 +61,16 @@ fn bad_file_is_refused() {
         "{o:?}"
     );
 }
+
+/// 和内置风格撞名：导入时改叫「名字（我的）」，列表里看得到、选得到。
+#[test]
+fn a_colliding_name_is_renamed() {
+    let dir = fresh("collide");
+    let config = dir.join("config.toml");
+    let src = dir.join("g.toml");
+    std::fs::write(&src, "name = \"玻璃\"\n[shape]\nradius = 2\n").unwrap();
+    let o = berth(&config, &["style", "import", src.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let ls = String::from_utf8(berth(&config, &["style", "ls"]).stdout).unwrap();
+    assert!(ls.contains("玻璃（我的）"), "{ls}");
+}

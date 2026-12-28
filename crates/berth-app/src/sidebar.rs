@@ -329,8 +329,25 @@ fn agent_of(p: &PaneView) -> String {
         .map_or_else(|| clean(&app), str::to_string)
 }
 
-/// 用户改过的行颜色（侧栏「换个颜色」）：pane → 0–5。只在这次运行里记着。
+/// 用户改过的行颜色（侧栏「换个颜色」）：pane → 0–5。存在数据目录的 ui-state.toml。
 static ROW_COLORS: std::sync::Mutex<Vec<(String, u8)>> = std::sync::Mutex::new(Vec::new());
+
+/// 上次存下的行颜色（启动时）。
+pub fn load_row_colors(colors: Vec<(String, u8)>) {
+    *ROW_COLORS.lock().unwrap_or_else(|e| e.into_inner()) = colors;
+}
+
+pub fn row_colors() -> Vec<(String, u8)> {
+    ROW_COLORS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// 只留还开着的 pane 的。
+pub fn prune_row_colors(alive: &[String]) {
+    ROW_COLORS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(p, _)| alive.contains(p));
+}
 
 pub fn set_row_color(pane: &str, color: u8) {
     let mut c = ROW_COLORS.lock().unwrap_or_else(|e| e.into_inner());

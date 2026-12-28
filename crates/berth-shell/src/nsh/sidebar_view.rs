@@ -1345,7 +1345,14 @@ pub(super) fn tab_strip(
             .min_w(px(0.0))
             .when(full, |v| v.flex_1())
             .when(!full, |v| v.flex_shrink(1.0))
-            .child(strip.flex_shrink(1.0))
+            // 标签多了横着滚（不再裁掉后面的）；「+」在滚动区外面，总点得到。
+            .child(
+                scroll()
+                    .horizontal()
+                    .flex_shrink(1.0)
+                    .min_w(px(0.0))
+                    .child(strip.flex_none()),
+            )
             .child(view().flex_none().child(plus))
             .into_element(),
     }

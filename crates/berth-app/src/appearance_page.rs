@@ -34,13 +34,8 @@ const LISTS: [(&str, &[&str]); 3] = [
 ];
 
 /// 页上不给改的（晕染的颜色跟着配色走）。
-/// 页上不给改的：晕染的颜色跟着配色走；细线粗细、图片的透明度与模糊照风格（写在风格文件里能改）。
-const HIDDEN: [&str; 4] = [
-    "window.wash_colors",
-    "window.image_opacity",
-    "window.blur",
-    "shape.border",
-];
+/// 页上不给改的：晕染的颜色跟着配色走（风格文件里能写）。
+const HIDDEN: [&str; 1] = ["window.wash_colors"];
 
 fn num(f: f64) -> String {
     let s = format!("{f:.2}");
@@ -95,14 +90,19 @@ fn base_key(k: &str) -> &str {
 }
 
 /// 页上的字 → 配置里的值（照玻璃里这个键的类型）。
-fn typed(key: &str, text: &str, values: &Values) -> Option<toml::Value> {
+/// 列表键：`order` 是现在的顺序（自己写的顺序留着，新开的排在后面）。
+fn typed(key: &str, text: &str, values: &Values, order: &[String]) -> Option<toml::Value> {
     if let Some((_, opts)) = LISTS.iter().find(|(l, _)| *l == key) {
-        let on = opts
-            .iter()
-            .filter(|o| values.get(&format!("{key}:{o}")).is_some_and(|x| x == "1"))
-            .map(|o| toml::Value::String(o.to_string()))
-            .collect();
-        return Some(toml::Value::Array(on));
+        let on = |o: &str| values.get(&format!("{key}:{o}")).is_some_and(|x| x == "1");
+        let mut list: Vec<String> = order.iter().filter(|o| on(o)).cloned().collect();
+        for o in opts.iter() {
+            if on(o) && !list.iter().any(|x| x == o) {
+                list.push(o.to_string());
+            }
+        }
+        return Some(toml::Value::Array(
+            list.into_iter().map(toml::Value::String).collect(),
+        ));
     }
     let base = form_values(&berth_theme::form::glass());
     let (_, kind) = base.iter().find(|(k, _)| k == key)?;
@@ -161,6 +161,7 @@ pub fn swatches(
             bg: t.seeds.background.u32(),
             accent: t.seeds.accent.u32(),
             fg: t.seeds.text.u32(),
+            layout: None,
         }
     };
     // 「系统」的色块照系统现在的样子（深浅、强调色）。
@@ -194,7 +195,24 @@ fn style_cards(dir: Option<&std::path::Path>) -> Vec<Swatch> {
                 .and_then(|p| berth_theme::find_builtin(&p))
                 .or_else(|| berth_theme::find_builtin(berth_theme::DEFAULT_THEME))
                 .expect("default theme");
+            // 卡片里的小窗口照这个风格画。
+            let mut form = berth_theme::form::glass();
+            if let Some(st) = berth_theme::style::find_style(&name, dir) {
+                for (k, v) in &st.values {
+                    let _ = berth_theme::resolve::apply_key(&mut form, k, v);
+                }
+            }
+            use berth_theme::form::{Background, BlocksStyle, RowStyle, Separators, TabsShape};
+            let layout = berth_shell::form::MiniLayout {
+                radius: form.radius.round().clamp(0.0, 20.0) as u8,
+                pill_tabs: form.tabs_shape == TabsShape::Pill,
+                rules: form.separators == Separators::Rule,
+                stripes: form.row_style == RowStyle::Stripe,
+                card_blocks: form.blocks_style == BlocksStyle::Card,
+                wash: form.background == Background::Wash,
+            };
             Swatch {
+                layout: Some(layout),
                 label: match (name_en, en) {
                     (Some(e), true) => e,
                     _ => name.clone(),
@@ -228,6 +246,10 @@ pub struct Page {
     pub undo: Option<(String, Vec<(String, toml::Value)>)>,
     /// 撤销时要写回去的覆盖。
     pub restore: Vec<(String, toml::Value)>,
+    /// 风格卡片（打开时读一次，导入后重读）。
+    styles: Vec<Swatch>,
+    /// 列表键现在的顺序（开关改了也照这个顺序写）。
+    lists: BTreeMap<String, Vec<String>>,
     dir: Option<std::path::PathBuf>,
 }
 
@@ -247,6 +269,8 @@ impl Page {
             status: None,
             undo: None,
             restore: Vec::new(),
+            styles: style_cards(dir.as_deref()),
+            lists: BTreeMap::new(),
             dir,
         };
         p.recompute();
@@ -261,6 +285,18 @@ impl Page {
     fn recompute(&mut self) {
         let cfg = self.draft();
         let r = self.resolve(&cfg);
+        self.lists = BTreeMap::from([
+            ("sidebar.rows".to_string(), r.form.sidebar_rows.clone()),
+            ("composer.chips".to_string(), r.form.composer_chips.clone()),
+            (
+                "rail.panels".to_string(),
+                r.form
+                    .rail_panels
+                    .iter()
+                    .map(|p| p.key().to_string())
+                    .collect(),
+            ),
+        ]);
         self.values = initial(&cfg, &r);
         let bare = AppearanceConfig {
             overrides: Vec::new(),
@@ -311,7 +347,7 @@ impl Page {
                     let b = base_key(tk);
                     if clears(b)
                         && !cleared.iter().any(|(c, _)| c == b)
-                        && let Some(val) = typed(b, tv, &self.values)
+                        && let Some(val) = typed(b, tv, &self.values, self.order(b))
                     {
                         cleared.push((b.to_string(), val));
                     }
@@ -421,7 +457,7 @@ impl Page {
         }
         for key in self.touched_style_keys() {
             let text = self.touched.get(key).cloned().unwrap_or_default();
-            if let Some(v) = typed(key, &text, &self.values) {
+            if let Some(v) = typed(key, &text, &self.values, self.order(key)) {
                 cfg.overrides.retain(|(o, _)| style_key(o) != Some(key));
                 cfg.overrides.push((key.to_string(), v));
             }
@@ -474,7 +510,7 @@ impl Page {
         }
         for key in mine {
             let text = self.touched.get(key).cloned().unwrap_or_default();
-            let Some(v) = typed(key, &text, &self.values) else {
+            let Some(v) = typed(key, &text, &self.values, self.order(key)) else {
                 continue;
             };
             out.push(("appearance", key.to_string(), setting_of(&v)));
@@ -520,7 +556,17 @@ impl Page {
 
     /// 风格卡片（外观页用）。
     pub fn styles(&self) -> Vec<Swatch> {
-        style_cards(self.dir.as_deref())
+        self.styles.clone()
+    }
+
+    /// 导入了风格之后重读风格卡片。
+    pub fn refresh_styles(&mut self) {
+        self.styles = style_cards(self.dir.as_deref());
+    }
+
+    /// 一个列表键现在的顺序（打开页、上次重算时的外观）。
+    fn order(&self, key: &str) -> &[String] {
+        self.lists.get(key).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -717,6 +763,19 @@ pub fn form(page: &Page, os: Os) -> Form {
             },
         ),
         (
+            Some(("window.image_opacity", tr!("背景图片不透明度"))),
+            slider(
+                "window.image_opacity",
+                tr!("背景图片不透明度"),
+                0.05,
+                values,
+            ),
+        ),
+        (
+            Some(("window.blur", tr!("背景图片模糊"))),
+            slider("window.blur", tr!("背景图片模糊"), 1.0, values),
+        ),
+        (
             Some(("window.surface_opacity", tr!("面板不透明度"))),
             slider(
                 "window.surface_opacity",
@@ -776,6 +835,10 @@ pub fn form(page: &Page, os: Os) -> Form {
                     ],
                     values,
                 ),
+            ),
+            (
+                Some(("shape.border", tr!("细线粗细"))),
+                slider("shape.border", tr!("细线粗细"), 0.5, values),
             ),
             text_item(tr!("分隔线")),
             (
@@ -974,9 +1037,13 @@ pub fn form(page: &Page, os: Os) -> Form {
             toggle("composer.hints", tr!("底下写按键提示"), values),
         ),
     ];
-    for (opt, label) in [("dir", tr!("目录")), ("branch", tr!("分支"))]
-        .into_iter()
-        .filter(|(o, _)| berth_theme::form::COMPOSER_CHIPS.contains(o))
+    for (opt, label) in [
+        ("dir", tr!("目录")),
+        ("branch", tr!("分支")),
+        ("changes", tr!("改动数")),
+    ]
+    .into_iter()
+    .filter(|(o, _)| berth_theme::form::COMPOSER_CHIPS.contains(o))
     {
         composer.push((
             None,
@@ -1150,7 +1217,7 @@ mod tests {
                 e(
                     "sidebar.rows",
                     Setting::List(
-                        ["branch", "port", "latest", "agent"]
+                        ["branch", "latest", "agent", "port"]
                             .map(String::from)
                             .to_vec()
                     )
@@ -1243,6 +1310,25 @@ mod tests {
         assert_eq!(r.theme.name, "墨");
         assert_eq!(r.form.radius, 3.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 列表开关不打乱自己写的顺序：关掉一项、再开一项，原来的顺序留着，新开的排在后面。
+    #[test]
+    fn toggles_keep_a_hand_written_order() {
+        let cfg = AppearanceConfig {
+            overrides: vec![(
+                "sidebar.rows".into(),
+                toml::Value::Array(vec!["port".into(), "dir".into(), "agent".into()]),
+            )],
+            ..Default::default()
+        };
+        let mut p = page(cfg);
+        pick(&mut p, "sidebar.rows:dir", "0");
+        pick(&mut p, "sidebar.rows:branch", "1");
+        assert_eq!(
+            resolved(&p.draft()).form.sidebar_rows,
+            ["port", "agent", "branch"]
+        );
     }
 
     #[test]
