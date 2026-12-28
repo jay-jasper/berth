@@ -28,7 +28,7 @@ impl Appearance {
     pub fn of(r: &berth_theme::Resolved) -> Appearance {
         // 窗口半透明：面板、侧栏的底色乘上不透明度，窗口底色不画（只一层透明，不叠几层）；弹层、按钮的不变。
         let op = r.form.window_opacity.clamp(0.0, 1.0);
-        let ui = r
+        let mut ui: BTreeMap<&'static str, u32> = r
             .tokens
             .ui
             .iter()
@@ -41,6 +41,10 @@ impl Appearance {
                 (*k, (c.u32() << 8) | a)
             })
             .collect();
+        // 侧栏任务行的六种颜色（界面重做 spec §5.1）：取终端的蓝、品红、绿、青、黄、红，跟着配色走。
+        for (key, i) in ROW_COLORS.iter().zip([4usize, 5, 2, 6, 3, 1]) {
+            ui.insert(key, (r.tokens.term.ansi[i].u32() << 8) | 0xff);
+        }
         Appearance {
             ui,
             form: r.form.clone(),
@@ -52,6 +56,9 @@ impl Appearance {
         }
     }
 }
+
+/// 侧栏任务行颜色的令牌名。
+pub(super) const ROW_COLORS: [&str; 6] = ["row.0", "row.1", "row.2", "row.3", "row.4", "row.5"];
 
 static APPEARANCE: Mutex<Option<Arc<Appearance>>> = Mutex::new(None);
 

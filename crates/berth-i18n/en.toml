@@ -1389,3 +1389,8 @@
 "没有叫「{name}」的风格" = "No style named \"{name}\""
 "风格文件超过 256 KiB" = "The style file is larger than 256 KiB"
 "显示或隐藏侧栏" = "Show or hide the sidebar"
+"● 等你" = "● Waiting for you"
+"⟳ 运行" = "⟳ Running"
+"换个颜色" = "Change colour"
+"配置 {n}" = "Config {n}"
+"配置有 {n} 处问题，点了看详情" = "{n} config problems; click for details"

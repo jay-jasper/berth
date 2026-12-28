@@ -65,7 +65,7 @@ fn labeled_row(label: String, control: AnyElement) -> AnyElement {
         .child(control)
         .into_element()
 }
-mod sidebar_view;
+pub mod sidebar_view;
 #[cfg(target_os = "macos")]
 mod uiqueue;
 pub use appearance::{Appearance, set_appearance};
@@ -90,6 +90,19 @@ type Setup = Box<dyn FnOnce(&NshShellHost) + Send>;
 pub type ShortcutHandler = Box<dyn FnMut(ShortcutId, SlotId)>;
 
 static SETUP: Mutex<Option<Setup>> = Mutex::new(None);
+/// 配置警告有几条：侧栏底部的「⚠ 配置 N」（界面重做 spec §5.1；不再写进状态文字）。
+static CONFIG_WARNINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 任意线程调用：配置警告的条数变了就重画侧栏。
+pub fn set_config_warnings(n: usize) {
+    if CONFIG_WARNINGS.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
+        wake_engine();
+    }
+}
+
+pub(super) fn config_warnings() -> usize {
+    CONFIG_WARNINGS.load(std::sync::atomic::Ordering::Relaxed)
+}
 static TITLE: Mutex<String> = Mutex::new(String::new());
 /// 开窗口时用的标题栏样式（启动时由配置定，改了要重开）。
 static TITLE_BAR: Mutex<berth_theme::form::TitleBar> =
@@ -544,6 +557,8 @@ pub struct SidebarRow {
     pub browser: String,
     /// 哪种 agent（`claude`、`codex`、`gemini`……）；空 = shell。
     pub agent: String,
+    /// 行的颜色（0–5，侧栏的彩条）：没改过时照名字散列（`row_color_index`）。
+    pub color: u8,
 }
 
 /// Feed 卡片上的一个按钮（S2b）。
@@ -745,6 +760,13 @@ struct Sidebar {
 pub enum SidebarAction {
     /// 标题栏的侧栏开关：这个窗口的侧栏收起 / 放出来。
     ToggleSidebar,
+    /// 侧栏任务行换颜色（0–5）。
+    SetRowColor {
+        id: String,
+        color: u8,
+    },
+    /// 点了侧栏底部的「⚠ 配置 N」。
+    ShowConfigWarnings,
     Select(String),
     Close(String),
     /// 点了 pane 行的「并」：放到当前栏的右边（分屏）。

@@ -691,17 +691,12 @@ impl App {
             } => {
                 if !self.last_error.borrow().is_empty() {
                     self.last_error.borrow_mut().clear();
-                    set_status(&self.settings.borrow().problem);
+                    set_status("");
                 }
                 // 远端的提示（没开 linger）：本机的 daemon 也会说，但那是给远端机器准备的话。
                 if self.remote.is_some() && !warnings.is_empty() {
                     let text: Vec<String> = warnings.iter().map(|w| short(w)).collect();
-                    let problem = self.settings.borrow().problem.clone();
-                    let all: Vec<String> = [problem]
-                        .into_iter()
-                        .filter(|p| !p.is_empty())
-                        .chain(text)
-                        .collect();
+                    let all: Vec<String> = text.into_iter().collect();
                     set_status(&all.join(tr!("；")));
                 }
                 *self.link.borrow_mut() = Some(Link::new(writer));
@@ -2701,9 +2696,31 @@ impl App {
 
     /// 打开设置窗口（单独的窗口，spec §5.9）；已经开着就留着它现在的那一页。
     fn open_prefs(&self) {
-        // 已经开着：提到前面。
-        if self.prefs.get().is_some() {
+        self.open_prefs_with(None);
+    }
+
+    /// 打开设置（通用页）；`status` 写在页面顶上（比如配置警告的详情）。
+    fn open_prefs_with(&self, status: Option<String>) {
+        // 页面的说明带着「上次填的」：空的，各项照配置里的值。
+        let status = status.map(|s| {
+            (
+                s,
+                berth_shell::form::Submit {
+                    action: String::new(),
+                    values: Default::default(),
+                },
+            )
+        });
+        // 已经开着：提到前面（有要说的就换成带说明的通用页）。
+        if let Some(pw) = self.prefs.get() {
             berth_shell::nsh::open_prefs_window(String::new());
+            if status.is_some() {
+                let config = self.settings.borrow().config();
+                self.ask(
+                    pw,
+                    Ask::Settings(Box::new(config), status, "general".into(), String::new()),
+                );
+            }
             return;
         }
         let pw = window_of(berth_shell::nsh::open_prefs_window(tr!("设置").to_string()));
@@ -2711,7 +2728,7 @@ impl App {
         let config = self.settings.borrow().config();
         self.ask(
             pw,
-            Ask::Settings(Box::new(config), None, "general".into(), String::new()),
+            Ask::Settings(Box::new(config), status, "general".into(), String::new()),
         );
     }
 
@@ -2960,11 +2977,12 @@ impl App {
             }
             settings.reload();
             settings.apply(&mut self.model.borrow_mut());
-            settings.problem.clone()
+            settings.warnings.len()
         };
-        // 上次的说明也在这里清掉。连不上 daemon 的说明更要紧，不盖它。
+        // 配置警告是侧栏底部的小标（界面重做 spec §5.1）；上次的说明在这里清掉。连不上 daemon 的说明更要紧，不盖它。
+        berth_shell::nsh::set_config_warnings(problem);
         if self.last_error.borrow().is_empty() {
-            set_status(&problem);
+            set_status("");
         }
         // 停下来不再重试的：配置改了（远端的写法可能修好了），再试一次。
         if self.model.borrow().conn() == ConnState::Stopped {
@@ -3171,6 +3189,14 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::PopupClosed => self.focus_canvas(w),
+            SidebarAction::SetRowColor { id, color } => {
+                sidebar::set_row_color(&id, color);
+                self.update_sidebar();
+            }
+            SidebarAction::ShowConfigWarnings => {
+                let warnings = self.settings.borrow().warnings.join("\n");
+                self.open_prefs_with(Some(warnings));
+            }
             SidebarAction::ToggleSidebar => {
                 {
                     let mut hidden = self.sidebar_hidden.borrow_mut();
@@ -6660,7 +6686,7 @@ pub fn setup(shell: &NshShellHost) {
     let paths = Paths::from_env();
     let mut settings = Settings::new(berth_client::config::default_path());
     settings.reload();
-    set_status(&settings.problem);
+    berth_shell::nsh::set_config_warnings(settings.warnings.len());
     // 升级到有主题的版本后说一次（第一次用 Berth 的有欢迎弹层，不说）。冒烟不说。
     if !std::env::args().any(|a| a == "--smoke") && settings.problem.is_empty() {
         let marker = paths.data_dir.join("appearance-noticed");

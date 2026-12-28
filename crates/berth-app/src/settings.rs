@@ -17,6 +17,8 @@ pub struct Settings {
     config: Option<Config>,
     /// 给用户看的一句话；没有问题时是空的。
     pub problem: String,
+    /// 每一条配置警告（侧栏小标的数、点开看的详情）。
+    pub warnings: Vec<String>,
     /// 依次尝试的字体：用户写的在前，平台默认的在后（写错了名字也有字可画）。
     pub families: Vec<String>,
     pub theme: Theme,
@@ -36,6 +38,7 @@ impl Settings {
             themes_seen: Vec::new(),
             config: None,
             problem: String::new(),
+            warnings: Vec::new(),
             families: default_families(),
             theme: Theme::default(),
             appearance: berth_theme::resolve(&Default::default(), None, berth_theme::Os::current())
@@ -120,6 +123,7 @@ impl Settings {
         for w in &warnings {
             log::warn!("config: {w}");
         }
+        self.warnings = warnings.clone();
         self.problem = match &warnings[..] {
             [] => String::new(),
             [one] => tr!("配置：{one}", one = one),
@@ -434,6 +438,8 @@ mod tests {
         std::fs::write(&file, "[font]\nsize = 1\nx = 2").unwrap();
         s.reload();
         assert!(s.problem.starts_with("配置：font.") && s.problem.ends_with("（共 2 处）"));
+        // 侧栏小标的数与点开看的详情（界面重做 spec §5.1）。
+        assert_eq!(s.warnings.len(), 2, "{:?}", s.warnings);
         assert_eq!(s.size(0.0), berth_client::config::DEFAULT_FONT_SIZE);
         // 删掉文件：回到默认。
         std::fs::remove_dir_all(&dir).unwrap();

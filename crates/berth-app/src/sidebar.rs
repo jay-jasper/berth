@@ -329,6 +329,30 @@ fn agent_of(p: &PaneView) -> String {
         .map_or_else(|| clean(&app), str::to_string)
 }
 
+/// 用户改过的行颜色（侧栏「换个颜色」）：pane → 0–5。只在这次运行里记着。
+static ROW_COLORS: std::sync::Mutex<Vec<(String, u8)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn set_row_color(pane: &str, color: u8) {
+    let mut c = ROW_COLORS.lock().unwrap_or_else(|e| e.into_inner());
+    c.retain(|(p, _)| p != pane);
+    c.push((pane.to_string(), color % 6));
+}
+
+/// 一行的颜色：改过的照改的；没改过的照目录末段（同一个仓库的 pane 同一个颜色）。
+fn row_color(p: &PaneView) -> u8 {
+    let set = ROW_COLORS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, c)) = set.iter().find(|(id, _)| *id == p.id) {
+        return *c;
+    }
+    let repo = p
+        .dir
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&p.id);
+    berth_shell::nsh::sidebar_view::row_color_index(repo)
+}
+
 pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
     let selected = model.selected(window);
     model
@@ -338,6 +362,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
             let (ring, glyph) = p.status.as_ref().map_or((Ring::Plain, "●"), ring);
             SidebarRow {
                 id: p.id.clone(),
+                color: row_color(p),
                 label: label(p),
                 status: if p.asleep {
                     tr!("☾ 休眠").into()

@@ -75,10 +75,16 @@ pub fn browser_line(url: &str) -> String {
 
 /// pane 行的第二行：按 `sidebar_rows` 的顺序拼出 latest（最新一句）、dir（目录）里有内容的几项。
 /// port 另画成能点的胶囊；branch 在 worktree 那一行。
-pub fn detail_line(row: &SidebarRow, rows: &[String]) -> String {
-    let parts: Vec<String> = rows
-        .iter()
+/// 任务行标题下面的几行（界面重做 spec §5.1）：照 `rows` 的顺序，最多 `max` 行。
+/// agent 状态（在跑 / 等你）、最新一句话、目录末段；端口另画成胶囊，pane 行没有分支（分支在工作区那一行）。
+pub fn row_detail_lines(row: &SidebarRow, rows: &[String], max: u8) -> Vec<String> {
+    rows.iter()
         .filter_map(|r| match r.as_str() {
+            "agent" => match row.ring {
+                super::Ring::Working => Some(tr!("⟳ 运行").to_string()),
+                super::Ring::Attention => Some(tr!("● 等你").to_string()),
+                _ => None,
+            },
             "latest" if !row.msg.is_empty() => Some(row.msg.clone()),
             "dir" if !row.hint.is_empty() => Some(
                 row.hint
@@ -91,8 +97,18 @@ pub fn detail_line(row: &SidebarRow, rows: &[String]) -> String {
             _ => None,
         })
         .filter(|p| !p.is_empty())
-        .collect();
-    parts.join(" · ")
+        .take(usize::from(max))
+        .collect()
+}
+
+/// 一行默认的颜色（0–5）：名字的 FNV 散列，同一个名字总是同一个颜色。
+pub fn row_color_index(name: &str) -> u8 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    (h % 6) as u8
 }
 
 use berth_i18n::tr;
@@ -435,6 +451,28 @@ pub(super) fn sidebar_view(
             })),
     );
     col = col.child(view().px(px(8.0)).child(small(sb.footer, "fg.tertiary")));
+    // 配置警告不写进状态文字，收成一个小标，点了看详情（界面重做 spec §5.1）。
+    let warnings = super::config_warnings();
+    if warnings > 0 {
+        col = col.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .mx(px(6.0))
+                .px(px(6.0))
+                .py(px(2.0))
+                .rounded(px(4.0))
+                .hover(|s| s.bg(tok("hover")))
+                .child(icon(Icon::Warning, 12.0, "status.waiting"))
+                .child(small(
+                    tr!("配置 {n}", n = warnings).to_string(),
+                    "status.waiting",
+                ))
+                .label(tr!("配置有 {n} 处问题，点了看详情", n = warnings).to_string())
+                .on_press(move |_: &()| sidebar_action(handle, SidebarAction::ShowConfigWarnings)),
+        );
+    }
     if !status.is_empty() {
         col = col.child(view().px(px(8.0)).child(small(status, "fg.secondary")));
     }
@@ -809,7 +847,12 @@ fn worktree_lines(handle: u32, mut list: List, w: WorktreeLine, cols: usize) -> 
 fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: usize) -> List {
     let a = look();
     let id = row.id.clone();
-    let detail = detail_line(&row, &a.form.sidebar_rows);
+    let details = row_detail_lines(
+        &row,
+        &a.form.sidebar_rows,
+        a.form.row_lines.saturating_sub(1),
+    );
+    let row_color = super::appearance::ROW_COLORS[usize::from(row.color % 6)];
     let name_cols = cols.saturating_sub(if indent { 8 } else { 6 });
     let mut name = text(truncate_for_width(&row.label, name_cols));
     if row.selected {
@@ -870,16 +913,26 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
             move || sidebar_action(handle, SidebarAction::Rest(rid.clone())),
         ));
     }
-    let (rv, cl, rn, pk) = (id.clone(), id.clone(), id.clone(), id.clone());
+    let (rv, cl, rn, pk, co) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
     let browser = !row.browser.is_empty();
+    let next_color = (row.color + 1) % 6;
     acts = acts.child(icon_button(Icon::More, tr!("更多"), move || {
-        let (rv, cl, rn, pk) = (rv.clone(), cl.clone(), rn.clone(), pk.clone());
+        let (rv, cl, rn, pk, co) = (rv.clone(), cl.clone(), rn.clone(), pk.clone(), co.clone());
         let mut items = vec![
             MenuItem::new(tr!("看改动"))
                 .on_select(move || sidebar_action(handle, SidebarAction::Review(rv.clone()))),
             MenuItem::new(tr!("改名…"))
                 .symbol("pencil")
                 .on_select(move || sidebar_action(handle, SidebarAction::Rename(rn.clone()))),
+            MenuItem::new(tr!("换个颜色")).on_select(move || {
+                sidebar_action(
+                    handle,
+                    SidebarAction::SetRowColor {
+                        id: co.clone(),
+                        color: next_color,
+                    },
+                )
+            }),
         ];
         if browser {
             items.push(
@@ -906,11 +959,8 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         .gap(px(1.0))
         .min_w(px(0.0))
         .child(first);
-    if !detail.is_empty() {
-        body = body.child(small(
-            truncate_for_width(&detail, name_cols + 4),
-            "fg.tertiary",
-        ));
+    for d in &details {
+        body = body.child(small(truncate_for_width(d, name_cols + 4), "fg.tertiary"));
     }
     if !row.tasks.is_empty() {
         body = body.child(small(
@@ -937,14 +987,46 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         .hover(|s| s.bg(tok("hover")))
         .child(agent_badge(&row.agent, row.ring))
         .child(body);
-    if row.selected {
-        line = line.bg(tok("selected"));
-        // Windows 11 的列表：选中的左边一道强调色。
-        if metrics().sidebar_select == berth_theme::metrics::SelectLook::Bar {
-            line = line.border_l(px(3.0)).border_color(tok("accent"));
+    // 行的样子（界面重做 spec §5.1）：彩条 = 左边 3pt 这一行的颜色（选中不透明、其余 0.35）；
+    // 填色 = 选中整行淡淡一层这一行的颜色；无 = 原来的选中底色。
+    use berth_theme::form::RowStyle;
+    match a.form.row_style {
+        RowStyle::Stripe => {
+            let alpha = if row.selected { 1.0 } else { 0.35 };
+            line = line.relative().child(
+                view()
+                    .absolute()
+                    .left(px(2.0))
+                    .top(px(5.0))
+                    .bottom(px(5.0))
+                    .w(px(3.0))
+                    .rounded(px(2.0))
+                    .bg(super::appearance::tok_alpha(row_color, alpha)),
+            );
+            if row.selected {
+                line = line.bg(tok("selected"));
+            } else if row.beside {
+                line = line.bg(tok("hover"));
+            }
         }
-    } else if row.beside {
-        line = line.bg(tok("hover"));
+        RowStyle::Filled => {
+            if row.selected {
+                line = line.bg(super::appearance::tok_alpha(row_color, 0.15));
+            } else if row.beside {
+                line = line.bg(tok("hover"));
+            }
+        }
+        RowStyle::Plain => {
+            if row.selected {
+                line = line.bg(tok("selected"));
+                // Windows 11 的列表：选中的左边一道强调色。
+                if metrics().sidebar_select == berth_theme::metrics::SelectLook::Bar {
+                    line = line.border_l(px(3.0)).border_color(tok("accent"));
+                }
+            } else if row.beside {
+                line = line.bg(tok("hover"));
+            }
+        }
     }
     if !row.hint.is_empty() {
         line = line.tooltip(super::icons::tip(row.hint.clone()));
@@ -1463,15 +1545,41 @@ mod tests {
             tasks: String::new(),
             browser: String::new(),
             agent: String::new(),
+            color: 0,
         };
-        // 端口不在这一行：另画成能点的胶囊。
-        assert_eq!(detail_line(&row, &["port".into()]), "");
+        let rows = |r: &[&str]| r.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // 端口不在这几行：另画成能点的胶囊。
+        assert!(row_detail_lines(&row, &rows(&["port"]), 4).is_empty());
         assert_eq!(
-            detail_line(&row, &["latest".into(), "port".into()]),
-            "改好了"
+            row_detail_lines(&row, &rows(&["latest", "port"]), 4),
+            ["改好了"]
         );
-        assert_eq!(detail_line(&row, &["dir".into()]), "app");
-        assert_eq!(detail_line(&row, &[]), "");
+        assert_eq!(row_detail_lines(&row, &rows(&["dir"]), 4), ["app"]);
+        assert!(row_detail_lines(&row, &[], 4).is_empty());
+        // 照顺序、最多几行（界面重做 spec §5.1）。
+        let working = SidebarRow {
+            ring: super::super::Ring::Working,
+            ..row
+        };
+        let lines = row_detail_lines(&working, &rows(&["agent", "branch", "dir"]), 2);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("运行"), "{lines:?}");
+        assert_eq!(lines[1], "app");
+        assert_eq!(
+            row_detail_lines(&working, &rows(&["agent", "dir"]), 1).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn row_color_is_stable() {
+        assert_eq!(row_color_index("berth"), row_color_index("berth"));
+        let colors: std::collections::HashSet<u8> = ["a", "b", "c", "d", "e", "f"]
+            .iter()
+            .map(|n| row_color_index(n))
+            .collect();
+        assert!(colors.len() >= 3, "{colors:?}");
+        assert!(colors.iter().all(|c| *c < 6));
     }
 
     #[test]
