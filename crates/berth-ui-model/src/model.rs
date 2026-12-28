@@ -245,6 +245,8 @@ pub struct PaneView {
     pub name: String,
     /// 用户起的名字（空 = 没起过）：改名表单预填它。
     pub given: String,
+    /// 名字是起的、agent 总结的或程序设的标题（不是只有 argv[0]）。
+    pub named: bool,
     pub alive: bool,
     pub exit_code: Option<i32>,
     pub attached: bool,
@@ -301,9 +303,13 @@ impl PaneView {
             .map(|n| clean(n))
             .find(|n| !n.is_empty())
             .unwrap_or_else(command);
+        let named = [&p.name, &p.summary, &p.title]
+            .into_iter()
+            .any(|n| !clean(n).is_empty());
         PaneView {
             id: p.id.clone(),
             name,
+            named,
             given: clean(&p.name),
             alive: p.alive,
             exit_code: p.exit_code,

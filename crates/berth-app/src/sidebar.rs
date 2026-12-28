@@ -183,10 +183,34 @@ pub fn status_line(model: &AppModel, window: WindowId) -> Option<String> {
 }
 
 /// `<id 前 6 位> <命令名>`。
+/// 标题（窗口布局改版 spec §6）：起了名字的用名字；没有就是「目录 · 程序」。永远不带 pane 编号。
 pub fn label(p: &PaneView) -> String {
-    let short: String = p.id.chars().take(6).collect();
+    label_in(p, &std::env::var("HOME").unwrap_or_default())
+}
+
+fn label_in(p: &PaneView, home: &str) -> String {
     let name = truncate(&clean(&p.name), NAME_MAX);
-    format!("{short} {name}")
+    let dir = clean(&p.dir);
+    if p.named || dir.is_empty() {
+        return name;
+    }
+    format!("{} · {name}", short_dir(&dir, home))
+}
+
+/// 家目录缩成 `~`；太长的从头截掉，留住末尾。
+pub fn short_dir(dir: &str, home: &str) -> String {
+    const MAX: usize = 32;
+    let d = match dir.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
+        }
+        _ => dir.to_string(),
+    };
+    let chars: Vec<char> = d.chars().collect();
+    match chars.len().checked_sub(MAX - 1) {
+        Some(extra) if extra > 0 => format!("…{}", chars[extra..].iter().collect::<String>()),
+        _ => d,
+    }
 }
 
 /// 去掉控制字符（包括改变书写方向的）。
@@ -593,13 +617,10 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!(
             (r[0].id.as_str(), r[0].label.as_str(), r[0].status.as_str()),
-            ("p1aaaaaaaa", "p1aaaa zsh", "●")
+            ("p1aaaaaaaa", "zsh", "●")
         );
         assert!(r[0].selected && !r[0].unread);
-        assert_eq!(
-            (r[1].label.as_str(), r[1].status.as_str()),
-            ("p2bbbb vim", "✕ 3")
-        );
+        assert_eq!((r[1].label.as_str(), r[1].status.as_str()), ("vim", "✕ 3"));
         assert!(!r[1].selected && r[1].unread);
     }
 
@@ -694,9 +715,48 @@ mod tests {
             )],
         }));
         let l = label(&m.panes()[0]);
-        assert!(l.starts_with("p1aaaa a-very"), "{l}");
+        assert!(l.starts_with("a-very"), "{l}");
         assert!(l.ends_with('…'), "{l}");
-        assert!(l.chars().count() <= 6 + 1 + 25, "{l}");
+        assert!(l.chars().count() <= 25, "{l}");
+    }
+
+    #[test]
+    fn label_never_shows_id() {
+        let snap = |p: PaneState| {
+            let mut m = AppModel::new();
+            m.handle(Event::Connected(Snapshot {
+                windows: Default::default(),
+                workspaces: Default::default(),
+                layouts: Vec::new(),
+                repos: Vec::new(),
+                worktrees: Vec::new(),
+                feed: Vec::new(),
+                attention: Vec::new(),
+                instance: "i".into(),
+                epoch: 1,
+                panes: vec![p],
+            }));
+            m.panes()[0].clone()
+        };
+        // 没起名字：目录（家目录缩成 ~）· 程序。
+        let mut p = pane("sj1z7mabcd", "/bin/zsh", true, None, 1);
+        p.now_in = "/home/u/code/berth".into();
+        let v = snap(p.clone());
+        assert_eq!(label_in(&v, "/home/u"), "~/code/berth · zsh");
+        // 不知道目录：只有程序名。
+        p.now_in = String::new();
+        assert_eq!(label_in(&snap(p.clone()), "/home/u"), "zsh");
+        // 起了名字：只用名字。
+        p.name = "改侧栏".into();
+        assert_eq!(label_in(&snap(p), "/home/u"), "改侧栏");
+        for l in [label_in(&v, "/home/u"), label_in(&v, "")] {
+            assert!(!l.contains("sj1z7m"), "{l}");
+        }
+        assert_eq!(short_dir("/home/u", "/home/u"), "~");
+        assert_eq!(short_dir("/srv/x", "/home/u"), "/srv/x");
+        let long = format!("/srv/{}", "a".repeat(60));
+        let s = short_dir(&long, "/home/u");
+        assert!(s.starts_with('…') && s.chars().count() <= 32, "{s}");
     }
 
     fn agent(id: &str, created: u64, st: PaneStatus) -> PaneState {
@@ -788,18 +848,18 @@ mod tests {
             f(&mut p);
             rows(&model(vec![p]), 1)[0].label.clone()
         };
-        assert_eq!(label_of(&|_| {}), "p1aaaa zsh");
+        assert_eq!(label_of(&|_| {}), "zsh");
         // 程序标题是外来的：控制字符、改书写方向的字符去掉。
         assert_eq!(
             label_of(&|p| p.title = "✳ fix\u{1b}[31m login\u{202e}".into()),
-            "p1aaaa ✳ fix[31m login"
+            "✳ fix[31m login"
         );
         assert_eq!(
             label_of(&|p| {
                 p.title = "t".into();
                 p.summary = "s".into();
             }),
-            "p1aaaa s"
+            "s"
         );
         assert_eq!(
             label_of(&|p| {
@@ -807,7 +867,7 @@ mod tests {
                 p.summary = "s".into();
                 p.name = "mine".into();
             }),
-            "p1aaaa mine"
+            "mine"
         );
     }
 
