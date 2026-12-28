@@ -1394,3 +1394,7 @@
 "换个颜色" = "Change colour"
 "配置 {n}" = "Config {n}"
 "配置有 {n} 处问题，点了看详情" = "{n} config problems; click for details"
+"× 不用了" = "× Dismiss"
+"失败：exit {exit}" = "Failed: exit {exit}"
+"失败：exit {exit} · {command}" = "Failed: exit {exit} · {command}"
+"把输出交给 agent 看看" = "Hand the output to the agent"

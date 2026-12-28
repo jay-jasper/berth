@@ -12,6 +12,8 @@ pub enum Item {
     Danger(String),
     /// 等宽、行距紧的字（终端里画的二维码之类）。
     Mono(String),
+    /// 一排小胶囊：(种类, 字)。种类决定图标：`dir`、`branch`、`changes`（现代输入框的上下文，界面重做 spec §5.1）。
+    Chips(Vec<(String, String)>),
     /// 单行输入框。
     Input {
         key: String,
@@ -275,6 +277,7 @@ impl Form {
                 | Item::Muted(_)
                 | Item::Danger(_)
                 | Item::Mono(_)
+                | Item::Chips(_)
                 | Item::Pick { .. } => {}
             }
         }

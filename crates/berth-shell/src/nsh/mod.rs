@@ -2021,6 +2021,41 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             .h_full()
             .text_color(tok("fg.primary"))
             .text_size(px(look.form.ui_font_size)),
+        // 现代输入框：照风格（界面重做 spec §5.1）——贴边、浮起卡片、无框。
+        (false, true) if form.id.starts_with("shell-") => {
+            use berth_theme::form::ComposerStyle;
+            match look.form.composer_style {
+                ComposerStyle::Warp => panel
+                    .absolute()
+                    .left(px(left + 12.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .rounded(px(0.0))
+                    .shadow_none()
+                    .border(px(0.0))
+                    .border_t(px(1.0))
+                    .bg(tok("bg.panel"))
+                    .gap(px(6.0))
+                    .py(px(10.0)),
+                ComposerStyle::Card => panel
+                    .absolute()
+                    .left(px(left + 4.0))
+                    .right(px(8.0))
+                    .bottom(px(8.0))
+                    .rounded(px(look.form.radii().2))
+                    .shadow_md()
+                    .gap(px(6.0)),
+                ComposerStyle::Bare => panel
+                    .absolute()
+                    .left(px(left + 12.0))
+                    .right(px(12.0))
+                    .bottom(px(6.0))
+                    .shadow_none()
+                    .border(px(0.0))
+                    .bg(appearance::tok_alpha("bg.panel", 0.0))
+                    .gap(px(4.0)),
+            }
+        }
         (false, true) => panel
             .absolute()
             .left(px(left))
@@ -2157,6 +2192,33 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                     .text_size(px(10.0))
                     .line_height(px(10.0)),
             ),
+            FormItem::Chips(chips) => {
+                let mut row = view().flex_row().flex_wrap().gap(px(4.0));
+                for (kind, label) in chips {
+                    let glyph = match kind.as_str() {
+                        "dir" => icons::Icon::Folder,
+                        "branch" => icons::Icon::Branch,
+                        _ => icons::Icon::Diff,
+                    };
+                    row = row.child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .px(px(7.0))
+                            .py(px(1.0))
+                            .rounded(px(999.0))
+                            .bg(tok("hover"))
+                            .child(icons::icon(glyph, 11.0, "fg.secondary"))
+                            .child(
+                                text(label)
+                                    .text_size(px(fs_small()))
+                                    .text_color(tok("fg.secondary")),
+                            ),
+                    );
+                }
+                col.child(row)
+            }
             FormItem::Input {
                 key,
                 label,

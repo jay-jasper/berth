@@ -744,11 +744,47 @@ pub const SH_GHOST: &str = "shell.ghost";
 pub const SH_TYPE: &str = "shell.type";
 /// `shell.pick:<第几个>`：点了一个候选。
 pub const SH_PICK: &str = "shell.pick:";
+/// 失败条的「交给 agent」、「×」（界面重做 spec §5.1）。
+pub const SH_FIX: &str = "shell.fix";
+pub const SH_DISMISS: &str = "shell.dismiss";
 
 /// 现代输入框（终端像 Mac 的 spec B4–B6）：贴着 pane 底下。回车执行、Shift+回车换行、↑↓ 历史 / 候选、
 /// Tab 补全、→ 接受灰色建议、Esc 清空。
-pub fn shell_form(pane: &str, v: berth_ui_model::shell_input::View) -> Form {
+/// 现代输入框。`chips`：上面一排上下文胶囊 (种类, 字)；`hints`：底下写不写按键提示；
+/// `failure`：上一条命令失败了（退出码, 命令），输入框上面出一条失败条。
+pub fn shell_form(
+    pane: &str,
+    v: berth_ui_model::shell_input::View,
+    chips: &[(String, String)],
+    hints: bool,
+    failure: Option<(i32, String)>,
+) -> Form {
     let mut items: Vec<Item> = Vec::new();
+    if let Some((exit, command)) = failure {
+        let command = sidebar::clean(&command);
+        items.push(Item::Danger(match command.is_empty() {
+            true => tr!("失败：exit {exit}", exit = exit).to_string(),
+            false => tr!(
+                "失败：exit {exit} · {command}",
+                exit = exit,
+                command = command
+            )
+            .to_string(),
+        }));
+        items.push(Item::Pick {
+            label: tr!("把输出交给 agent 看看").to_string(),
+            action: SH_FIX.into(),
+            current: false,
+        });
+        items.push(Item::Pick {
+            label: tr!("× 不用了").to_string(),
+            action: SH_DISMISS.into(),
+            current: false,
+        });
+    }
+    if !chips.is_empty() {
+        items.push(Item::Chips(chips.to_vec()));
+    }
     for (i, p) in v.picks.iter().enumerate() {
         items.push(Item::Pick {
             label: sidebar::clean(p),
@@ -776,22 +812,23 @@ pub fn shell_form(pane: &str, v: berth_ui_model::shell_input::View) -> Form {
         keys.push(key("right", SH_GHOST));
     }
     let status = match (v.status.0.is_empty(), v.ghost.is_empty()) {
-        (false, _) => v.status,
-        (true, false) => (
+        (false, _) => Some(v.status),
+        (true, false) => Some((
             tr!("→ 接受：{rest}", rest = sidebar::clean(&v.ghost)),
             false,
-        ),
-        (true, true) => (
+        )),
+        (true, true) if hints => Some((
             tr!("回车执行，Shift+回车换行；↑ 历史，⌃R 搜历史，Tab 补全，# 开头让 agent 写命令")
                 .into(),
             false,
-        ),
+        )),
+        (true, true) => None,
     };
     Form {
         id: format!("shell-{pane}"),
         title: String::new(),
         items,
-        status: Some(status),
+        status,
         buttons: Vec::new(),
         submit: String::new(),
         submit_shift: String::new(),
@@ -940,6 +977,49 @@ mod tests {
     }
 
     use super::*;
+
+    /// 界面重做 spec §5.1：输入框上面一排上下文胶囊；按键提示可关。
+    #[test]
+    fn shell_form_has_chips_and_hints() {
+        let v = berth_ui_model::shell_input::ShellInput::default().view();
+        let chips = vec![
+            ("dir".to_string(), "~/repo".to_string()),
+            ("branch".to_string(), "main".to_string()),
+        ];
+        let f = shell_form("p1", v.clone(), &chips, true, None);
+        assert!(
+            matches!(&f.items[0], Item::Chips(c) if c.len() == 2),
+            "{:?}",
+            f.items[0]
+        );
+        assert!(f.status.is_some());
+        let f = shell_form("p1", v.clone(), &[], false, None);
+        assert!(!f.items.iter().any(|i| matches!(i, Item::Chips(_))));
+        // 没有补全提示、建议时，按键提示关掉就不写。
+        assert!(f.status.is_none());
+    }
+
+    /// 上一条失败：输入框上面一条「失败：exit N · 命令」，能交给 agent、能关掉。
+    #[test]
+    fn failure_items_name_exit_and_command() {
+        let v = berth_ui_model::shell_input::ShellInput::default().view();
+        let f = shell_form("p1", v, &[], true, Some((1, "cargo test".to_string())));
+        let text = format!("{:?}", f.items);
+        assert!(
+            text.contains("exit 1") && text.contains("cargo test"),
+            "{text}"
+        );
+        assert!(
+            f.items
+                .iter()
+                .any(|i| matches!(i, Item::Pick { action, .. } if action == SH_FIX))
+        );
+        assert!(
+            f.items
+                .iter()
+                .any(|i| matches!(i, Item::Pick { action, .. } if action == SH_DISMISS))
+        );
+    }
 
     #[test]
     fn the_preview_is_short_and_shows_hidden_characters() {

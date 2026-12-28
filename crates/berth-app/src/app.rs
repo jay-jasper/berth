@@ -370,6 +370,10 @@ pub struct App {
     shells: RefCell<HashMap<String, berth_ui_model::shell_input::ShellInput>>,
     /// 侧栏收起来的窗口（标题栏的侧栏开关）。
     sidebar_hidden: RefCell<HashSet<WindowId>>,
+    /// 每个 pane 从输入框执行过几次、最后一条是什么（失败条写命令用）。
+    runs: RefCell<HashMap<String, (u64, String)>>,
+    /// 失败条点了「×」：那一次（`runs` 的序号）不再出。
+    shelf_dismissed: RefCell<HashMap<String, u64>>,
     /// 各窗口上一次看到的「shell 在等输入」：变了才重画表单。
     shell_ready: RefCell<HashMap<WindowId, bool>>,
     /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
@@ -1541,7 +1545,15 @@ impl App {
                     if fresh {
                         self.load_shell_history(pane.clone());
                     }
-                    Some((active, crate::ask::shell_form(&pane, s.view())))
+                    let view = s.view();
+                    drop(shells);
+                    let chips = self.composer_chips(&model, active, &pane);
+                    let hints = self.settings.borrow().appearance.form.composer_hints;
+                    let failure = self.last_failure(&model, active, &pane);
+                    Some((
+                        active,
+                        crate::ask::shell_form(&pane, view, &chips, hints, failure),
+                    ))
                 });
             let (owner, form) = form.map_or((active, None), |(v, f)| (v, Some(f)));
             let id = form.as_ref().map_or(String::new(), |f| f.id.clone());
@@ -3588,6 +3600,30 @@ impl App {
                     self.shell(w, &pane, berth_ui_model::shell_input::Input::Pick(i));
                 } else if submit.action == crate::ask::SH_SEARCH {
                     self.open_history_search(w, pane, String::new());
+                } else if submit.action == crate::ask::SH_FIX
+                    || submit.action == crate::ask::SH_DISMISS
+                {
+                    let seq = self.runs.borrow().get(&pane).map_or(0, |r| r.0);
+                    self.shelf_dismissed.borrow_mut().insert(pane.clone(), seq);
+                    if submit.action == crate::ask::SH_FIX {
+                        // 选中失败的那一块，把它的输出交给 agent（和右键菜单的「把输出交给 agent」一样）。
+                        let top = self
+                            .model
+                            .borrow()
+                            .blocks(w)
+                            .iter()
+                            .rev()
+                            .find(|b| b.exit.is_some())
+                            .map(|b| i32::from(b.top));
+                        if let Some(y) = top {
+                            self.apply(Event::SelectBlock { window: w, y });
+                            self.apply(Event::Command {
+                                window: w,
+                                key: berth_ui_model::model::CommandKey::HandOff,
+                            });
+                        }
+                    }
+                    self.update_sidebar();
                 } else if let Some(input) = crate::ask::shell_input(&submit) {
                     self.shell(w, &pane, input);
                 }
@@ -4019,6 +4055,51 @@ impl App {
         });
     }
 
+    /// 现代输入框上面的胶囊（界面重做 spec §5.1）：照风格的 `composer.chips` 顺序；拿不到的不出。
+    fn composer_chips(&self, model: &AppModel, w: WindowId, pane: &str) -> Vec<(String, String)> {
+        let form = self.settings.borrow().appearance.form.clone();
+        let p = model.panes().iter().find(|p| p.id == pane);
+        let home = std::env::var("HOME").unwrap_or_default();
+        form.composer_chips
+            .iter()
+            .filter_map(|kind| {
+                let label = match kind.as_str() {
+                    "dir" => {
+                        let dir = p.map(|p| p.cwd.clone()).unwrap_or_default();
+                        match (home.is_empty(), dir.strip_prefix(&home)) {
+                            (false, Some(rest)) => format!("~{rest}"),
+                            _ => dir,
+                        }
+                    }
+                    "branch" => sidebar::header(model, w)
+                        .map(|h| h.branch)
+                        .unwrap_or_default(),
+                    // shortcut: 改动数还没有便宜的来源（要跑 git status），先不出；右栏的改动面板有了数据再接。
+                    _ => String::new(),
+                };
+                (!label.is_empty()).then(|| (kind.clone(), sidebar::clean(&label)))
+            })
+            .collect()
+    }
+
+    /// 上一条命令失败了：(退出码, 从输入框执行的那条命令)；点过「×」的那一次不再出。
+    fn last_failure(&self, model: &AppModel, w: WindowId, pane: &str) -> Option<(i32, String)> {
+        use berth_ui_model::model::BlockState;
+        let last = model
+            .blocks(w)
+            .into_iter()
+            .rev()
+            .find(|b| b.exit.is_some())?;
+        if last.state != BlockState::Failed {
+            return None;
+        }
+        let (seq, text) = self.runs.borrow().get(pane).cloned().unwrap_or_default();
+        if self.shelf_dismissed.borrow().get(pane) == Some(&seq) {
+            return None;
+        }
+        Some((last.exit?, text))
+    }
+
     /// 把一个输入交给 pane 的现代输入框，落地它的输出（窗口 `w` 里）。
     fn shell(self: &Rc<App>, w: WindowId, pane: &str, input: berth_ui_model::shell_input::Input) {
         use berth_ui_model::shell_input::Output;
@@ -4030,6 +4111,12 @@ impl App {
         for o in outputs {
             match o {
                 Output::Run(text) => {
+                    {
+                        let mut runs = self.runs.borrow_mut();
+                        let e = runs.entry(pane.to_string()).or_default();
+                        e.0 += 1;
+                        e.1.clone_from(&text);
+                    }
                     // 框里有字：先把 shell 自己行上可能有的字（比如命令在跑时提前打的）清掉——到行尾（Ctrl+E）、
                     // 删到行首（Ctrl+U）——整段粘贴（多行也是一条），再回车。框是空的：只回车，执行的就是 shell
                     // 那一行上看得见的字。
@@ -6741,6 +6828,8 @@ pub fn setup(shell: &NshShellHost) {
         composes: RefCell::new(HashMap::new()),
         shells: RefCell::new(HashMap::new()),
         sidebar_hidden: RefCell::new(HashSet::new()),
+        runs: RefCell::new(HashMap::new()),
+        shelf_dismissed: RefCell::new(HashMap::new()),
         shell_ready: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),
