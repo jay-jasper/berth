@@ -2289,6 +2289,10 @@ pub struct ScreenCursor {
     /// 光标闪烁（DECSCUSR 选了闪烁的样式，或 `?12`）。S4a 新增。
     #[prost(bool, tag = "5")]
     pub blink: bool,
+    /// 形状是程序用 DECSCUSR 1–6 明说的；false = 默认（没设或 DECSCUSR 0），照外观设置画。
+    /// 旧 daemon 不发（总是 false）：客户端照旧把方块当默认。
+    #[prost(bool, tag = "6")]
+    pub explicit: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

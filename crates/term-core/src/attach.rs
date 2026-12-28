@@ -434,14 +434,16 @@ fn build(t: &Terminal, flush: Option<&mut Flush<'_>>) -> Vec<u8> {
     if m.reverse_video {
         out.push_str("\x1b[?5h");
     }
-    // 光标样式：DECSCUSR 一次定下形状与闪不闪（`?12` 单独开的闪烁也并在这里）。
-    if m.cursor_shape != CursorShape::Block || m.cursor_blink {
+    // 光标样式：程序明说过的用 DECSCUSR 一次定下形状与闪不闪；默认样式只开了闪烁的用 `?12`。
+    if m.cursor_explicit {
         let base = match m.cursor_shape {
             CursorShape::Block => 1,
             CursorShape::Underline => 3,
             CursorShape::Bar => 5,
         };
         let _ = write!(out, "\x1b[{} q", base + u8::from(!m.cursor_blink));
+    } else if m.cursor_blink {
+        out.push_str("\x1b[?12h");
     }
     if m.newline {
         out.push_str("\x1b[20h");

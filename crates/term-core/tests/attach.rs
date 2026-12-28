@@ -185,6 +185,17 @@ fn every_attribute_and_the_cursor_style_round_trip() {
 
 // attach 的重画是发给用户自己的终端的：256 色与真彩用分号写法（最通行）；下划线样式与下划线颜色
 // 只有冒号写法；双下划线写成 `4:2`（`21` 在一些终端里是「取消粗体」）。
+/// 明说的常亮方块（DECSCUSR 2）与只开了闪烁（`?12`）的默认光标，attach 之后还是那样。
+#[test]
+fn an_explicit_block_and_a_plain_blink_round_trip() {
+    for s in ["\x1b[2 q", "\x1b[1 q", "\x1b[?12h", ""] {
+        let mut a = Terminal::new(10, 2);
+        feed(&mut a, s);
+        let b = replay(&a);
+        assert_eq!(a.modes(), b.modes(), "{s:?}");
+    }
+}
+
 #[test]
 fn repaint_uses_the_most_widely_understood_colour_syntax() {
     let mut a = Terminal::new(20, 2);

@@ -1178,6 +1178,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     shape: CursorShape::Bar as i32,
                     visible: true,
                     blink: true,
+                    // 后加的字段：旧样本不带（字节不变）。
+                    explicit: false,
                 }),
                 links: vec![link_def()],
                 reverse_video: true,
@@ -1211,6 +1213,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                             shape: CursorShape::Underline as i32,
                             visible: false,
                             blink: true,
+                            // 后加的字段：旧样本不带（字节不变）。
+                            explicit: false,
                         })),
                     },
                 ],
@@ -2235,6 +2239,22 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     tab: s("t1"),
                 }],
             })),
+        ),
+        (
+            "ScreenDelta.cursor.explicit",
+            Frame::ScreenDelta(ScreenDelta {
+                pane: s("p1"),
+                seq: 5,
+                ops: vec![DeltaOp {
+                    op: Some(delta_op::Op::Cursor(ScreenCursor {
+                        shape: CursorShape::Block as i32,
+                        blink: true,
+                        explicit: true,
+                        ..Default::default()
+                    })),
+                }],
+                ..Default::default()
+            }),
         ),
         (
             "Request.Capture.keep_blank",

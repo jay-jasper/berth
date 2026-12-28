@@ -343,3 +343,17 @@ fn saving_a_mouse_mode_saves_the_tracking_level() {
     // 没保存过：恢复不动。
     assert_eq!(fed("\x1b[?1003h\x1b[?1000r").mouse, MouseTracking::Any);
 }
+
+/// DECSCUSR 0 是「回到默认」（照外观设置）；1–6 是程序明说的样式，1（闪烁方块）也算。
+#[test]
+fn an_explicit_cursor_style_is_told_apart_from_the_default() {
+    assert!(!fed("").cursor_explicit);
+    assert!(!fed("\x1b[0 q").cursor_explicit);
+    let m = fed("\x1b[1 q");
+    assert!(m.cursor_explicit && m.cursor_blink);
+    assert!(fed("\x1b[2 q").cursor_explicit);
+    assert!(!fed("\x1b[2 q\x1b[0 q").cursor_explicit);
+    assert!(!fed("\x1b[5 q\x1bc").cursor_explicit, "RIS resets it");
+    // `?12` 只开闪烁，不算设了样式。
+    assert!(!fed("\x1b[?12h").cursor_explicit);
+}

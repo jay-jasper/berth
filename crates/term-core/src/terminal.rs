@@ -532,6 +532,7 @@ impl TermEngine for Terminal {
             reverse_video: s.reverse_video,
             cursor_blink: s.cursor_blink,
             cursor_shape: s.cursor_shape,
+            cursor_explicit: s.cursor_explicit,
             custom_tabs: !s.tabs.is_default(),
             lr_margins: s.lr_margins(),
             reverse_wrap: s.reverse_wrap,
