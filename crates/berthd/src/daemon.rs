@@ -3635,7 +3635,7 @@ impl Daemon {
                     berth_client::prompts::global_dir().into_iter().collect();
                 if p.pane.is_empty()
                     && !p.dir.is_empty()
-                    && let Some(root) = crate::state::repo_root(&p.dir)
+                    && let Some(root) = self.state.repo_root(&p.dir)
                 {
                     dirs.push(berth_client::prompts::repo_dir(std::path::Path::new(&root)));
                 }
@@ -3643,7 +3643,7 @@ impl Daemon {
                     match self.find(&p.pane) {
                         Ok(id) => {
                             let dir = self.pane_dir(&id, None);
-                            if let Some(root) = crate::state::repo_root(&dir.to_string_lossy()) {
+                            if let Some(root) = self.state.repo_root(&dir.to_string_lossy()) {
                                 dirs.push(berth_client::prompts::repo_dir(std::path::Path::new(
                                     &root,
                                 )));

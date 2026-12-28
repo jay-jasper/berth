@@ -189,7 +189,8 @@ pub struct State {
     /// 新建 pane 时要放进的标签（`NewPane.tab`），放进去就删。
     tab_hints: BTreeMap<String, String>,
     /// 能撤销地关掉的 pane 原来在哪个标签；那个标签没了、撤销时另开的是哪个（同一个标签里的一起回到一个标签）。
-    closed_from: BTreeMap<String, String>,
+    /// 值里带着原来的工作区：别名只在同一个工作区里跟。
+    closed_from: BTreeMap<String, (String, Option<crate::workspaces::Key>)>,
     tab_alias: BTreeMap<String, String>,
     /// 目录 → 它所在仓库的根（往上找 `.git` 每次都要读几层目录；网络盘上慢，记下来）。
     /// 「不是仓库」只信 30 秒：之后才 `git init` 的目录过一会儿就认出来。
@@ -370,6 +371,14 @@ impl State {
         }
     }
 
+    /// cwd 所在仓库的根，走缓存（往上找 `.git` 在网络盘上慢，别每次都在 daemon 线程上找）。
+    pub fn repo_root(&mut self, cwd: &str) -> Option<String> {
+        if self.repo_roots.len() > 1024 {
+            self.repo_roots.clear();
+        }
+        cached_root(&mut self.repo_roots, cwd, repo_root)
+    }
+
     /// 恢复出来的 `new` 起来了：在标签里顶替 `old` 的位置。
     pub fn replace_in_tabs(&mut self, old: &str, new: &str) -> Option<Change> {
         let changed = self.workspaces.replace_pane(old, new);
@@ -388,16 +397,21 @@ impl State {
         let mut tab = self.tab_hints.remove(&rec.id).unwrap_or_default();
         // 撤销关闭：回到原来的标签；它没了就去同一个标签里先回来的那个开的新标签。
         let from = self.closed_from.remove(&rec.id).filter(|_| tab.is_empty());
-        if let Some(old) = &from {
-            let target = self
-                .tab_alias
-                .get(old)
-                .cloned()
-                .unwrap_or_else(|| old.clone());
-            if self.workspaces.key_of_tab(&target).is_some() {
+        if let Some((old, was_in)) = &from {
+            // 别名可能一串（中间的标签也没了）：一路跟到底；有环的话最多走表那么长。
+            let mut target = old.clone();
+            for _ in 0..=self.tab_alias.len() {
+                match self.tab_alias.get(&target) {
+                    Some(next) if *next != target => target = next.clone(),
+                    _ => break,
+                }
+            }
+            let now_in = self.workspaces.key_of_tab(&target);
+            if now_in.is_some() && (target == *old || now_in == *was_in) {
                 tab = target;
             }
         }
+        let from = from.map(|(old, _)| old);
         let key = match self.workspaces.key_of_tab(&tab) {
             Some(k) => k,
             None => {
@@ -405,10 +419,7 @@ impl State {
                     .worktrees
                     .get(&rec.worktree)
                     .map(|w| (w.id.clone(), w.path.clone()));
-                if self.repo_roots.len() > 1024 {
-                    self.repo_roots.clear();
-                }
-                let root = cached_root(&mut self.repo_roots, &rec.cwd, repo_root);
+                let root = self.repo_root(&rec.cwd);
                 self.workspaces.key_for(
                     worktree.as_ref().map(|(i, p)| (i.as_str(), p.as_str())),
                     &rec.cwd,
@@ -453,7 +464,8 @@ impl State {
     pub fn close(&mut self, id: &str, until_ms: u64) -> Option<(PaneRec, Change)> {
         let rec = self.panes.remove(id)?;
         if let Some(tab) = self.workspaces.tab_of(id) {
-            self.closed_from.insert(id.to_string(), tab);
+            let key = self.workspaces.key_of_tab(&tab);
+            self.closed_from.insert(id.to_string(), (tab, key));
         }
         let changed = self.workspaces.remove_pane(id);
         let mut ops = vec![state_op::Op::RemovePane(RemovePane { id: id.to_string() })];
