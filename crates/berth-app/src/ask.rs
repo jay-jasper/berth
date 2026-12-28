@@ -178,13 +178,7 @@ pub fn form(ask: &Ask) -> Form {
         return p.form();
     }
     if let Ask::Appearance(p) = ask {
-        let mut f = crate::appearance_page::form(
-            &p.values,
-            p.swatches.clone(),
-            p.id,
-            berth_theme::Os::current(),
-            p.status.clone(),
-        );
+        let mut f = crate::appearance_page::form(p, berth_theme::Os::current());
         f.items.splice(0..0, crate::prefs::tabs("appearance"));
         return f;
     }

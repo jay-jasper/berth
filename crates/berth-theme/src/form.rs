@@ -270,7 +270,8 @@ pub const RANGES: &[(&str, f32, f32)] = &[
 ];
 
 pub const SIDEBAR_ROWS: [&str; 5] = ["branch", "port", "dir", "latest", "agent"];
-pub const COMPOSER_CHIPS: [&str; 3] = ["dir", "branch", "changes"];
+/// 输入框上面能有的胶囊。shortcut: 改动数（changes）还没有便宜的数据来源，先不列；有了再加。
+pub const COMPOSER_CHIPS: [&str; 2] = ["dir", "branch"];
 /// 旧的五个造型预设名（现在是同名的风格文件）。
 pub const PRESETS: [&str; 5] = ["flat", "floating", "paper", "sharp", "compact"];
 

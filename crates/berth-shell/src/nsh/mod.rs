@@ -1270,6 +1270,23 @@ fn start_picks() {
     }
 }
 
+/// 存一个文本文件：系统的存文件框（建议的名字），选了就写进去。
+pub fn save_text_file(name: String, text: String) {
+    sidebar_view::run_rooted(move || {
+        spawn(async move {
+            let picked = nsh_core::element::file_dialog()
+                .file_name(name)
+                .save_file()
+                .await;
+            if let Ok(Some(path)) = picked
+                && let Err(e) = std::fs::write(&path, text)
+            {
+                log::warn!("save {}: {e}", path.display());
+            }
+        })
+    });
+}
+
 /// 外观页的「导入…」：系统的选文件框，选了就把文件交给 app（不超过 1 MiB）。
 fn pick_theme_file(handle: u32) {
     // 挂在根视图下：选文件时表单会重建，挂在表单下面这件事就没了。

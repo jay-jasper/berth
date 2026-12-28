@@ -2580,8 +2580,12 @@ impl App {
             }
             SAVE => {
                 page.change(&submit.values, None);
-                let changes = page
+                let edits = page
                     .edits(|name| berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon));
+                let changes: Vec<(&str, &str, berth_client::config::Setting)> = edits
+                    .iter()
+                    .map(|(s, k, v)| (*s, k.as_str(), v.clone()))
+                    .collect();
                 let path = self.settings.borrow().path();
                 let written = match (path, changes.is_empty()) {
                     (_, true) => Ok(()),
@@ -2608,8 +2612,72 @@ impl App {
                 }
             }
             berth_shell::form::CANCEL => self.answer(w, false),
-            _ => {}
+            action => {
+                use crate::appearance_page as ap;
+                let name = submit.text(ap::STYLE_NAME).trim().to_string();
+                let with_theme = submit.text(ap::WITH_THEME) == "1";
+                match action {
+                    ap::USE_PAIRED => page.use_paired(),
+                    ap::UNDO => page.undo_style(),
+                    "appearance.reset:*" => page.reset_all(),
+                    a if a.starts_with(ap::RESET) => page.reset(&a[ap::RESET.len()..]),
+                    ap::SAVE_STYLE => {
+                        let name = match name.is_empty() {
+                            true => tr!("我的风格").to_string(),
+                            false => name,
+                        };
+                        page.status =
+                            Some(match self.save_style(&page.style_file(&name, with_theme)) {
+                                Ok(path) => {
+                                    tr!("存好了：{path}", path = path.display()).to_string()
+                                }
+                                Err(e) => e,
+                            });
+                    }
+                    ap::EXPORT_STYLE => {
+                        let name = match name.is_empty() {
+                            true => page.values.get("style").cloned().unwrap_or_default(),
+                            false => name,
+                        };
+                        let text = page.style_file(&name, with_theme);
+                        berth_shell::nsh::save_text_file(format!("{name}.toml"), text);
+                    }
+                    _ => return,
+                }
+                self.settings.borrow_mut().preview(&page.draft());
+                self.look_changed();
+                self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+                self.update_sidebar();
+                if live {
+                    self.flush_appearance(w);
+                }
+            }
         }
+    }
+
+    /// 存一个风格文件到 styles/（名字取自文件里的 name；重名加 -2）。
+    fn save_style(&self, text: &str) -> Result<std::path::PathBuf, String> {
+        let style = berth_theme::style::parse_style(text)?;
+        let dir =
+            berth_client::config::styles_dir().ok_or_else(|| tr!("找不到配置目录").to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let stem: String = style
+            .name
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
+        let stem = match stem.trim_matches('-') {
+            "" => "style".to_string(),
+            s => s.chars().take(60).collect(),
+        };
+        let mut path = dir.join(format!("{stem}.toml"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{stem}-{n}.toml"));
+            n += 1;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(path)
     }
 
     /// 设置窗口里外观页还没写的改动：写进配置、重读（页面留着；写不进就写在页上）。
@@ -2618,11 +2686,15 @@ impl App {
         let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
             return;
         };
-        let changes =
+        let edits =
             page.edits(|name| berth_theme::find_builtin(name).and_then(|t| t.pairs_with_icon));
-        if changes.is_empty() {
+        if edits.is_empty() {
             return;
         }
+        let changes: Vec<(&str, &str, berth_client::config::Setting)> = edits
+            .iter()
+            .map(|(s, k, v)| (*s, k.as_str(), v.clone()))
+            .collect();
         let path = self.settings.borrow().path();
         let written = match path {
             Some(p) => berth_client::config::write_settings(&p, &changes),
@@ -2643,6 +2715,24 @@ impl App {
         let Some(Ask::Appearance(mut page)) = self.asks.borrow().get(&w).cloned() else {
             return;
         };
+        // 风格文件（有 name、没有 [seeds]）：放进 styles/，选中它。
+        if let Ok(text) = std::str::from_utf8(bytes)
+            && !text.contains("[seeds]")
+            && let Ok(style) = berth_theme::style::parse_style(text)
+        {
+            page.status = match self.save_style(text) {
+                Ok(_) => {
+                    page.select_style(&style.name);
+                    None
+                }
+                Err(e) => Some(tr!("导入失败：{e}", e = e).to_string()),
+            };
+            self.settings.borrow_mut().preview(&page.draft());
+            self.look_changed();
+            self.asks.borrow_mut().insert(w, Ask::Appearance(page));
+            self.update_sidebar();
+            return;
+        }
         let dir = self.settings.borrow().themes_dir();
         let stem = std::path::Path::new(name)
             .file_stem()
