@@ -2327,6 +2327,18 @@ fn prompt_ready_follows_marks_and_bracketed_paste() {
     assert!(r.model.prompt_ready(W));
 }
 
+/// 全屏程序（fzf 接管的 ⌃R、vim）切到备用屏：即使它开着括号粘贴，输入框也不出来；回到主屏又出来。
+#[test]
+fn prompt_ready_is_false_on_the_alternate_screen() {
+    let mut r = Rig::new(40, 8, 1 << 20);
+    r.write("\x1b]133;A\x07$ \x1b[?2004h");
+    assert!(r.model.prompt_ready(W));
+    r.write("\x1b[?1049h");
+    assert!(!r.model.prompt_ready(W), "alt screen");
+    r.write("\x1b[?1049l");
+    assert!(r.model.prompt_ready(W));
+}
+
 /// 右键点在没有命令标记的地方：清掉之前选中的块（菜单不会对看不见的旧块做事）。
 #[test]
 fn right_click_without_a_block_clears_the_selection() {

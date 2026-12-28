@@ -1165,6 +1165,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "ScreenSnapshot",
             Frame::ScreenSnapshot(ScreenSnapshot {
+                // 后加的字段：旧样本不带（字节不变）。
+                alt_screen: false,
                 bookmarks: vec![],
                 pane: s("p1"),
                 seq: 3,
@@ -1191,6 +1193,8 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
         (
             "ScreenDelta",
             Frame::ScreenDelta(ScreenDelta {
+                // 后加的字段：旧样本不带（字节不变）。
+                alt_screen: false,
                 bookmarks: None,
                 pane: s("p1"),
                 seq: 4,

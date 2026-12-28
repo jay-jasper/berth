@@ -483,6 +483,7 @@ struct Flags {
     key_release: bool,
     alternate_scroll: bool,
     bracketed_paste: bool,
+    alt_screen: bool,
     history: HistoryRange,
 }
 
@@ -602,12 +603,14 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
     };
     let alternate_scroll = modes.alternate_scroll;
     let bracketed_paste = modes.bracketed_paste;
+    let alt_screen = modes.alt_screen;
     let flags = Flags {
         reverse_video,
         mouse,
         key_release,
         alternate_scroll,
         bracketed_paste,
+        alt_screen,
         history,
     };
     let colors = colors_of(term);
@@ -636,6 +639,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             history: Some(history),
             alternate_scroll,
             bracketed_paste,
+            alt_screen,
         })
     } else {
         let changed: Vec<RowPatch> = current
@@ -686,6 +690,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             history: Some(history),
             alternate_scroll,
             bracketed_paste,
+            alt_screen,
             changed_history,
             finished: term
                 .finished_since(sub.finished)

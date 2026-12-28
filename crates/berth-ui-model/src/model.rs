@@ -1657,7 +1657,8 @@ impl AppModel {
         let (Some(grid), Some(range)) = (m.grid(), m.history()) else {
             return false;
         };
-        if self.scrolled(w) || m.mouse() > 0 || !m.bracketed_paste() {
+        // 全屏程序（vim、fzf、less）在备用屏上：键都给它，不出输入框。
+        if self.scrolled(w) || m.mouse() > 0 || !m.bracketed_paste() || m.alt_screen() {
             return false;
         }
         let Some((_, cy)) = grid.cursor else {

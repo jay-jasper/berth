@@ -60,6 +60,8 @@ pub struct ScreenMirror {
     history: Option<HistoryRange>,
     alternate_scroll: bool,
     bracketed_paste: bool,
+    /// 程序在备用屏上（全屏程序）。
+    alt_screen: bool,
     /// 翻看时用的历史行。没人翻看时是空的。
     pub(crate) cache: HistoryCache,
     /// 各个翻看的窗口附近、值得留着的行。没人翻看时是空的。
@@ -129,6 +131,10 @@ impl ScreenMirror {
     /// 程序开了括号粘贴。
     pub fn bracketed_paste(&self) -> bool {
         self.bracketed_paste
+    }
+
+    pub fn alt_screen(&self) -> bool {
+        self.alt_screen
     }
 
     /// 从绝对行号 `top` 起的一屏：历史里的行加屏幕上的行。还没取到的行是空的。没有光标。
@@ -307,6 +313,7 @@ impl ScreenMirror {
         // 缓存的历史行用的是旧链接表里的编号、旧的宽度。
         self.cache.clear();
         self.note_history(s.history, s.alternate_scroll, s.bracketed_paste);
+        self.alt_screen = s.alt_screen;
         self.note_cursor(s.cursor.as_ref());
         self.reverse_video = s.reverse_video;
         self.mouse = s.mouse;
@@ -350,6 +357,7 @@ impl ScreenMirror {
             self.finished.insert(c.id, *c);
         }
         self.note_history(d.history, d.alternate_scroll, d.bracketed_paste);
+        self.alt_screen = d.alt_screen;
         self.learn_links(&d.links);
         self.reverse_video = d.reverse_video;
         self.mouse = d.mouse;

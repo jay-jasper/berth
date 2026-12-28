@@ -4272,7 +4272,14 @@ impl App {
         sidebar::prune_row_colors(&alive);
         let state = crate::ui_state::UiState {
             row_colors: sidebar::row_colors(),
-            sidebar_hidden: self.sidebar_hidden.borrow().iter().copied().collect(),
+            // 只存主窗口的：别的窗口重启后编号会变，存了也对不上。
+            sidebar_hidden: self
+                .sidebar_hidden
+                .borrow()
+                .iter()
+                .copied()
+                .filter(|w| *w == MAIN)
+                .collect(),
             rail_width: self.rail_width.get(),
         };
         if let Err(e) = crate::ui_state::save(&self.paths.data_dir.join("ui-state.toml"), &state) {
@@ -7257,7 +7264,13 @@ pub fn setup(shell: &NshShellHost) {
         asks: RefCell::new(HashMap::new()),
         composes: RefCell::new(HashMap::new()),
         shells: RefCell::new(HashMap::new()),
-        sidebar_hidden: RefCell::new(ui.sidebar_hidden.into_iter().collect()),
+        // 只认主窗口的（别的窗口重启后编号会变）。
+        sidebar_hidden: RefCell::new(
+            ui.sidebar_hidden
+                .into_iter()
+                .filter(|w| *w == MAIN)
+                .collect(),
+        ),
         runs: RefCell::new(HashMap::new()),
         shelf_dismissed: RefCell::new(HashMap::new()),
         change_counts: RefCell::new(HashMap::new()),

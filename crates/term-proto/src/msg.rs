@@ -2365,6 +2365,9 @@ pub struct ScreenSnapshot {
     /// 有书签的行（绝对行号，升序）。
     #[prost(uint64, repeated, tag = "15")]
     pub bookmarks: Vec<u64>,
+    /// 程序在备用屏上（vim、fzf、less 这类全屏的）。每一帧都带。
+    #[prost(bool, tag = "16")]
+    pub alt_screen: bool,
 }
 
 /// 程序改过的颜色：盖在窗口的主题上面。颜色是 `0xRRGGBB`。
@@ -2459,6 +2462,9 @@ pub struct ScreenDelta {
     /// 书签变了：现在的全部。
     #[prost(message, optional, tag = "17")]
     pub bookmarks: Option<BookmarkTable>,
+    /// 程序在备用屏上（vim、fzf、less 这类全屏的）。每一帧都带。
+    #[prost(bool, tag = "18")]
+    pub alt_screen: bool,
 }
 
 /// 订阅 / 退订一个 pane 的屏幕。重复订阅等于「下一帧给我快照」。
