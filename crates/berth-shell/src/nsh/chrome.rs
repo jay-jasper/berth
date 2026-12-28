@@ -19,12 +19,9 @@ pub(super) fn window_attributes(title_bar: TitleBar) -> nsh_core::desktop::Windo
             super::appearance::metrics().title_area
         };
         t.height = Some(px(h));
-        // macOS：红绿灯照带侧栏的系统应用（访达、邮件）离左边 18 pt，上下居中（按钮约 14 pt 高）。
+        // macOS：红绿灯自己画（`lights`），悬停才显示（窗口布局改版 spec §1）。
         if cfg!(target_os = "macos") {
-            t.controls_offset = Some(nsh_core::geometry::point(
-                px(18.0),
-                px(((h - 14.0) / 2.0).round()),
-            ));
+            t.controls = nsh_core::desktop::TitleBarControls::App;
         }
         a.title_bar = Some(t);
     }
@@ -192,6 +189,20 @@ fn tile_grid((w, h): (u32, u32)) -> (f32, f32, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::tile_grid;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_hides_system_controls() {
+        use berth_theme::form::TitleBar;
+        use nsh_core::desktop::TitleBarControls;
+        let a = super::window_attributes(TitleBar::Unified);
+        assert_eq!(a.title_bar.map(|t| t.controls), Some(TitleBarControls::App));
+        assert!(
+            super::window_attributes(TitleBar::System)
+                .title_bar
+                .is_none()
+        );
+    }
 
     #[test]
     fn tiles_cover_the_largest_screen_without_too_many_copies() {
