@@ -278,6 +278,160 @@ fn agent_badge(agent: &str, ring: Ring) -> AnyElement {
     wrap.into_element()
 }
 
+/// 侧栏的底色：有系统材质时只盖一部分，透出底下的毛玻璃（spec §5.9）。
+pub(super) fn sidebar_bg() -> Rgba {
+    match super::appearance::material() {
+        true => {
+            super::appearance::tok_alpha("bg.sidebar", super::appearance::tint_alpha(look().dark))
+        }
+        false => tok("bg.sidebar"),
+    }
+}
+
+/// 「＋」的新建菜单（窗口布局改版 spec §4）。
+pub(super) fn show_new_menu(handle: u32) {
+    show_menu(vec![
+        MenuItem::new(tr!("新建 pane"))
+            .on_select(move || sidebar_action(handle, SidebarAction::New)),
+        MenuItem::new(tr!("用命令新建…"))
+            .on_select(move || sidebar_action(handle, SidebarAction::NewWithCommand)),
+        MenuItem::new(tr!("添加仓库…"))
+            .on_select(move || sidebar_action(handle, SidebarAction::AddRepo)),
+    ]);
+}
+
+/// 侧栏标题行（窗口布局改版 spec §2）：平时是工作区名；鼠标进来，名字淡出、红绿灯淡入，
+/// 右端出「收起侧栏」「新建」。整行能拖动窗口。
+pub(super) fn sidebar_title(
+    handle: u32,
+    name: impl Fn() -> String + 'static,
+    hover: super::lights::HoverCtl,
+    lights_on: bool,
+) -> AnyElement {
+    use super::hover::HoverIn;
+    let h = hover.state;
+    let corner = move || h.get().corner;
+    let fade = super::lights::fade_ms();
+    let (enter, leave) = (hover.clone(), hover);
+    let name_view = view()
+        .absolute()
+        .left(px(16.0))
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .right(px(0.0))
+        .flex_row()
+        .items_center()
+        .opacity(move || if lights_on && corner() { 0.0_f32 } else { 1.0 })
+        .transition_opacity()
+        .duration(fade)
+        .child(dynamic(move || {
+            small(truncate_for_width(&name(), 28), "fg.secondary").into_element()
+        }));
+    let mut left = view().relative().flex_1().h_full().child(name_view);
+    if lights_on {
+        left = left.child(
+            view()
+                .absolute()
+                .left(px(16.0))
+                .top(px(14.0))
+                .child(super::lights::lights(corner)),
+        );
+    }
+    let buttons = view()
+        .flex_row()
+        .gap(px(2.0))
+        .pr(px(10.0))
+        .opacity(move || if corner() { 1.0_f32 } else { 0.0 })
+        .pointer_events(move || {
+            if corner() {
+                nsh_core::PointerEvents::Auto
+            } else {
+                nsh_core::PointerEvents::None
+            }
+        })
+        .transition_opacity()
+        .duration(fade)
+        .child(icon_button(
+            Icon::PanelLeft,
+            tr!("收起侧栏"),
+            move || sidebar_action(handle, SidebarAction::ToggleSidebar),
+        ))
+        .child(icon_button(Icon::Plus, tr!("新建"), move || {
+            show_new_menu(handle)
+        }));
+    view()
+        .h(px(40.0))
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .window_drag(true)
+        .on_mouse_enter(move |_: &MouseEvent| enter.feed(HoverIn::EnterCorner))
+        .on_mouse_leave(move |_: &MouseEvent| leave.feed(HoverIn::LeaveCorner))
+        .child(left)
+        .child(buttons)
+        .into_element()
+}
+
+/// 侧栏的搜索框：只过滤下面的行（不在 dynamic 里，刷新侧栏不丢焦点）。
+pub(super) fn sidebar_search(query: Signal<String>) -> AnyElement {
+    let m = metrics();
+    view()
+        .flex_none()
+        .px(px(10.0))
+        .pb(px(8.0))
+        .child(
+            nsh_core::element::input()
+                .h(px(26.0))
+                .px(px(8.0))
+                .rounded(px(m.input_radius.max(6.0)))
+                .bg(tok("hover"))
+                .text_color(tok("fg.primary"))
+                .text_size(px(fs_small()))
+                .placeholder(tr!("搜索").to_string())
+                .auto_correct(false)
+                .on_change(move |t: &str| query.set(t.to_owned())),
+        )
+        .into_element()
+}
+
+/// 按标题过滤侧栏（不分大小写）；分组标题只在组里还有行时留下。空查询原样返回。
+pub(super) fn filter_rows(entries: &[SidebarEntry], q: &str) -> Vec<SidebarEntry> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return entries.to_vec();
+    }
+    let hit = |s: &str| s.to_lowercase().contains(&q);
+    let mut out = Vec::new();
+    // 还没输出的分组标题：仓库一层、worktree / 目录一层。
+    let mut top: Option<SidebarEntry> = None;
+    let mut sub: Option<SidebarEntry> = None;
+    for e in entries {
+        match e {
+            SidebarEntry::Repo { .. }
+            | SidebarEntry::Others
+            | SidebarEntry::HostsTitle
+            | SidebarEntry::LocalTitle => {
+                top = Some(e.clone());
+                sub = None;
+            }
+            SidebarEntry::Worktree(_) | SidebarEntry::Folder { .. } => sub = Some(e.clone()),
+            SidebarEntry::Pane { row, .. } if hit(&row.label) => {
+                out.extend(top.take());
+                out.extend(sub.take());
+                out.push(e.clone());
+            }
+            SidebarEntry::Pane { .. } => {}
+            SidebarEntry::Host { name, rows, .. } => {
+                if hit(name) || rows.iter().any(|r| hit(&r.label)) {
+                    out.extend(top.take());
+                    out.push(e.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn sidebar_view(
     handle: u32,
     width: f32,
@@ -291,14 +445,7 @@ pub(super) fn sidebar_view(
         .flex_col()
         .gap(px(1.0))
         .px(px(6.0))
-        .py(px(6.0))
-        // 有系统材质时只盖七成，透出底下的毛玻璃（spec §5.9）。
-        .bg(match super::appearance::material() {
-            true => {
-                super::appearance::tok_alpha("bg.sidebar", super::appearance::tint_alpha(a.dark))
-            }
-            false => tok("bg.sidebar"),
-        })
+        .pb(px(6.0))
         .text_color(tok("fg.primary"))
         .text_size(px(a.form.ui_font_size));
     if !a.form.ui_font.is_empty() {
@@ -307,20 +454,6 @@ pub(super) fn sidebar_view(
     let Some(sb) = sidebar else {
         return col.child(small(status, "fg.secondary")).into_element();
     };
-    // 收件箱一行。
-    col = col.child(
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .rounded(px(a.form.radii().0.max(4.0)))
-            .hover(|s| s.bg(tok("hover")))
-            .child(icon(Icon::Inbox, 15.0, "status.waiting"))
-            .child(view().flex_1().child(text(sb.inbox_title.clone())))
-            .on_press(move |_: &()| sidebar_action(handle, SidebarAction::ToggleInbox)),
-    );
     let mut list = scroll().flex_1();
     if let Some(items) = sb.inbox {
         if items.is_empty() {
@@ -426,49 +559,59 @@ pub(super) fn sidebar_view(
     if let Some(line) = sb.status_line {
         col = col.child(view().px(px(8.0)).child(small(line, "fg.secondary")));
     }
-    // 底部：新建 pane、添加仓库、设置；连接状态。
+    // 没连上、放大了、有新版本：底部上面一行（连上了什么也不说，窗口布局改版 spec §4）。
+    if !sb.footer.is_empty() {
+        col = col.child(view().px(px(8.0)).child(small(sb.footer, "status.working")));
+    }
+    // 底部只放图标：收件箱（角标是未读数）、文件右栏、设置。
+    let unread = sb.inbox_unread;
+    let mut inbox = view()
+        .relative()
+        .child(icon_button(Icon::Inbox, &sb.inbox_title, move || {
+            sidebar_action(handle, SidebarAction::ToggleInbox)
+        }));
+    if unread > 0 {
+        inbox = inbox.child(
+            view()
+                .absolute()
+                .top(px(-2.0))
+                .right(px(-3.0))
+                .px(px(3.0))
+                .rounded(px(6.0))
+                .bg(tok("accent"))
+                .pointer_events(nsh_core::PointerEvents::None)
+                .child(
+                    text(if unread > 99 {
+                        "99+".to_string()
+                    } else {
+                        unread.to_string()
+                    })
+                    .text_size(px(9.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tok("bg.panel")),
+                ),
+        );
+    }
     col = col.child(
         view()
+            .h(px(40.0))
+            .flex_none()
             .flex_row()
             .items_center()
             .gap(px(2.0))
-            .pt(px(4.0))
-            .border_t(px(1.0))
-            .border_color(tok("stroke.subtle"))
-            .child(
-                view()
-                    .flex_1()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(6.0))
-                    .py(px(5.0))
-                    .rounded(px(a.form.radii().0.max(4.0)))
-                    .hover(|s| s.bg(tok("hover")))
-                    .child(icon(Icon::Plus, 14.0, "fg.secondary"))
-                    .child(text(tr!("新建 pane")))
-                    .on_press(move |_: &()| sidebar_action(handle, SidebarAction::New)),
-            )
-            // 新建是默认 shell；要别的命令从这里。
-            .child(icon_button(
-                Icon::ChevronDown,
-                tr!("用命令新建…"),
-                move || {
-                    show_menu(vec![MenuItem::new(tr!("用命令新建…")).on_select(
-                        move || sidebar_action(handle, SidebarAction::NewWithCommand),
-                    )]);
-                },
-            ))
-            .child(icon_button(
-                Icon::Folder,
-                tr!("添加仓库…"),
-                move || sidebar_action(handle, SidebarAction::AddRepo),
-            ))
+            .px(px(4.0))
+            .child(inbox)
+            .child(icon_button(Icon::Folder, tr!("文件栏"), move || {
+                sidebar_action(
+                    handle,
+                    SidebarAction::RailToggle(berth_theme::form::RailPanel::Files),
+                )
+            }))
+            .child(view().flex_1())
             .child(icon_button(Icon::Settings, tr!("设置"), move || {
                 sidebar_action(handle, SidebarAction::Settings)
             })),
     );
-    col = col.child(view().px(px(8.0)).child(small(sb.footer, "fg.tertiary")));
     // 水墨风格的「泊」印章：危险色描边的小方框、宋体（界面重做 spec §5.3）。
     if a.form.seal {
         col = col.child(
@@ -1443,12 +1586,6 @@ pub(super) fn pane_header(
             .child(tab_strip(handle, &h.tabs, &h.active_tab, TabsLayout::Bar))
             .into_element()
     });
-    // 侧栏开关。
-    bar = bar.child(icon_button(
-        Icon::PanelLeft,
-        tr!("显示或隐藏侧栏"),
-        move || sidebar_action(handle, SidebarAction::ToggleSidebar),
-    ));
     if !in_title {
         bar = bar
             .child(agent_badge(&h.agent, h.ring))
@@ -1542,6 +1679,62 @@ fn main_menu_button() -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pane(id: &str, label: &str, indent: bool) -> SidebarEntry {
+        SidebarEntry::Pane {
+            row: super::super::SidebarRow {
+                id: id.into(),
+                label: label.into(),
+                status: String::new(),
+                ring: Ring::Plain,
+                msg: String::new(),
+                hint: String::new(),
+                unread: false,
+                selected: false,
+                beside: false,
+                can_rest: false,
+                cards: Vec::new(),
+                ports: Vec::new(),
+                tasks: String::new(),
+                browser: String::new(),
+                agent: String::new(),
+                color: 0,
+            },
+            indent,
+        }
+    }
+
+    #[test]
+    fn filter_rows_keeps_groups_with_matches() {
+        let repo = |n: &str| SidebarEntry::Repo {
+            root: format!("/r/{n}"),
+            name: n.into(),
+            warnings: Vec::new(),
+        };
+        let all = vec![
+            repo("berth"),
+            pane("p1", "~/berth · zsh", true),
+            repo("atlas"),
+            pane("p2", "claude · 改 UI", true),
+            SidebarEntry::Others,
+            pane("p3", "vim notes", true),
+        ];
+        assert_eq!(filter_rows(&all, ""), all);
+        assert_eq!(filter_rows(&all, "  "), all);
+        let ids = |v: Vec<SidebarEntry>| -> Vec<String> {
+            v.into_iter()
+                .map(|e| match e {
+                    SidebarEntry::Pane { row, .. } => row.id,
+                    SidebarEntry::Repo { name, .. } => name,
+                    SidebarEntry::Others => "others".into(),
+                    _ => "?".into(),
+                })
+                .collect()
+        };
+        assert_eq!(ids(filter_rows(&all, "CLAUDE")), ["atlas", "p2"]);
+        assert_eq!(ids(filter_rows(&all, "vim")), ["others", "p3"]);
+        assert!(filter_rows(&all, "nothing").is_empty());
+    }
 
     /// 窄窗口：标题栏里的按钮按宽度收进「…」（界面重做 Review Focus 3）。
     #[test]

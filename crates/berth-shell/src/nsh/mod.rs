@@ -802,12 +802,15 @@ struct Sidebar {
     entries: Vec<SidebarEntry>,
     /// worktree 操作的失败提示（红色，在底部）。
     notices: Vec<String>,
-    /// 收件箱入口的文字（「收件箱 (3)」）与打开时的条目。
+    /// 收件箱入口的文字（「收件箱 (3)」）、未读数与打开时的条目。
     inbox_title: String,
+    inbox_unread: usize,
     inbox: Option<Vec<InboxRow>>,
     /// 选中 pane 的 agent 状态与来源。
     status_line: Option<String>,
     footer: String,
+    /// 侧栏标题行的名字（当前工作区）。
+    title: String,
 }
 
 /// 侧栏上的点击与新建弹层的结果。
@@ -1378,8 +1381,9 @@ pub type SidebarHandler = std::sync::Arc<dyn Fn(WindowHandle, SidebarAction) + S
 /// 任意线程调用：替换侧栏内容并重画。
 pub fn set_sidebar(
     w: WindowHandle,
+    title: String,
     entries: Vec<SidebarEntry>,
-    inbox: (String, Option<Vec<InboxRow>>),
+    inbox: (String, usize, Option<Vec<InboxRow>>),
     status_line: Option<String>,
     footer: String,
     notices: Vec<String>,
@@ -1388,9 +1392,11 @@ pub fn set_sidebar(
         entries,
         notices,
         inbox_title: inbox.0,
-        inbox: inbox.1,
+        inbox_unread: inbox.1,
+        inbox: inbox.2,
         status_line,
         footer,
+        title,
     };
     let mut cur = SIDEBAR.lock().expect("sidebar lock");
     if cur.get(&w.0) == Some(&next) {
@@ -3051,6 +3057,80 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
     }
 }
 
+/// 侧栏一整列（窗口布局改版 spec §4）：标题行、侧栏里的标签、搜索框、分组列表与底部。
+/// 搜索框不在 dynamic 里：侧栏一刷新（agent 一有输出就会）输入框不丢焦点。
+fn sidebar_column(
+    handle: u32,
+    width: f32,
+    state: Signal<View>,
+    hover: lights::HoverCtl,
+    query: Signal<String>,
+    hidden_title: bool,
+    lights_on: bool,
+) -> AnyElement {
+    let mut col = view()
+        .w(px(width))
+        .h_full()
+        .flex_col()
+        .bg(|| AdaptiveColor::from(sidebar_view::sidebar_bg()));
+    if hidden_title {
+        let name = computed(move || {
+            state
+                .get()
+                .sidebars
+                .get(&handle)
+                .map(|s| s.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "Berth".into())
+        });
+        col = col.child(sidebar_view::sidebar_title(
+            handle,
+            move || name.get(),
+            hover,
+            lights_on,
+        ));
+    } else {
+        col = col.child(view().h(px(8.0)).flex_none());
+    }
+    col.child(dynamic(move || {
+        // 标签放在侧栏里：竖排在侧栏顶部（界面重做 spec §5.2 tabs.place = sidebar）。
+        let v = state.get();
+        let Some(h) = v.headers.get(&handle) else {
+            return view().into_element();
+        };
+        let form = appearance::look().form.clone();
+        if !sidebar_view::tab_placement(&form, h.tabs.len()).2 {
+            return view().into_element();
+        }
+        view()
+            .flex_none()
+            .pb(px(6.0))
+            .child(sidebar_view::tab_strip(
+                handle,
+                &h.tabs,
+                &h.active_tab,
+                sidebar_view::TabsLayout::Column,
+            ))
+            .into_element()
+    }))
+    .child(sidebar_view::sidebar_search(query))
+    .child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+        let v = state.get();
+        // 主窗口才写状态文字。
+        let status = match handle {
+            0 => v.status.clone(),
+            _ => String::new(),
+        };
+        let q = query.get();
+        let sb = v.sidebars.get(&handle).cloned().map(|mut sb| {
+            sb.entries = sidebar_view::filter_rows(&sb.entries, &q);
+            sb
+        });
+        sidebar_view::sidebar_view(handle, width, status, sb)
+    })))
+    .into_element()
+}
+
 fn window_body(
     state: Signal<View>,
     layouts: Signal<Layouts>,
@@ -3068,50 +3148,25 @@ fn window_body(
     let header_width = signal(1200.0_f32);
     let hidden_title =
         *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
-    let sidebar = dynamic(move || {
-        let v = state.get();
-        // 主窗口才写状态文字。
-        let status = match handle {
-            0 => v.status.clone(),
-            _ => String::new(),
-        };
-        match crate::nsh_view::sidebar_width(layouts.get().get(&handle)) {
-            Some(w) => {
-                let mut col = view().flex_col().h_full();
-                // 隐藏了系统标题栏：macOS 的红绿灯在侧栏左上角，让出那一条，那一条能拖动窗口。
-                let top = nsh_core::element::desktop::title_bar().top.0;
-                if hidden_title && top > 0.0 {
-                    col = col.child(view().h(px(top)).flex_none().window_drag(true));
-                }
-                // 标签放在侧栏里：竖排在侧栏顶部（界面重做 spec §5.2 tabs.place = sidebar）。
-                if let Some(h) = v.headers.get(&handle) {
-                    let form = appearance::look().form.clone();
-                    if sidebar_view::tab_placement(&form, h.tabs.len()).2 {
-                        col = col.child(
-                            view()
-                                .flex_none()
-                                .border_b(px(1.0))
-                                .border_color(tok("stroke.subtle"))
-                                .child(sidebar_view::tab_strip(
-                                    handle,
-                                    &h.tabs,
-                                    &h.active_tab,
-                                    sidebar_view::TabsLayout::Column,
-                                )),
-                        );
-                    }
-                }
-                col.child(view().flex_1().child(sidebar_view::sidebar_view(
-                    handle,
-                    w,
-                    status,
-                    v.sidebars.get(&handle).cloned(),
-                )))
-                .into_element()
-            }
+    let hover = lights::HoverCtl::new();
+    let query = signal(String::new());
+    let lights_on = lights::app_lights(hidden_title);
+    let sidebar_w = computed(move || crate::nsh_view::sidebar_width(layouts.get().get(&handle)));
+    let sidebar = {
+        let hover = hover.clone();
+        dynamic(move || match sidebar_w.get() {
+            Some(w) => sidebar_column(
+                handle,
+                w,
+                state,
+                hover.clone(),
+                query,
+                hidden_title,
+                lights_on,
+            ),
             None => view().into_element(),
-        }
-    });
+        })
+    };
     // 只看这个窗口的：别的窗口换文件不重建这里（滚动位置不丢）。
     let file_gen = computed(move || review.files.get().get(&handle).copied().unwrap_or(0));
     let content = view()

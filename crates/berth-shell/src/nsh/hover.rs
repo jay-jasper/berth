@@ -38,7 +38,6 @@ pub(crate) enum HoverIn {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pending {
-    None,
     HideCorner,
     Peek,
     Unpeek,
@@ -108,7 +107,7 @@ impl HoverMachine {
                     match what {
                         Pending::Peek => self.state.peek = true,
                         Pending::Unpeek => self.state.peek = false,
-                        Pending::None | Pending::HideCorner => {}
+                        Pending::HideCorner => {}
                     }
                 }
                 None

@@ -96,7 +96,7 @@ pub(super) fn lights(shown: impl Fn() -> bool + Copy + 'static) -> AnyElement {
             .flex_row()
             .gap(px(8.0))
             .items_center()
-            .opacity(move || if shown() { 1.0 } else { 0.0 })
+            .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
             .pointer_events(move || {
                 if shown() {
                     nsh_core::PointerEvents::Auto

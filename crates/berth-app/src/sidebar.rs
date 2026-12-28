@@ -548,20 +548,24 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
 
 /// `covered`：放大了一栏时，被盖住的还有几栏。`update`：有这个新版本。
 pub fn footer(conn: ConnState, covered: usize, update: Option<&str>) -> String {
-    let text = match conn {
-        ConnState::Connected => tr!("已连接"),
-        ConnState::Disconnected => tr!("已断开，正在重连…"),
-        ConnState::Connecting => tr!("正在连接…"),
-        ConnState::Stopped => tr!("连不上，已停止重试（原因见上；改了配置会再试）"),
-    };
-    let mut text = text.to_string();
-    if covered > 0 {
-        text += &tr!(" · 已放大，还有 {covered} 栏", covered = covered);
+    // 连上了不说（窗口布局改版 spec §4）：只在没连上时给一行。
+    let mut parts: Vec<String> = Vec::new();
+    match conn {
+        ConnState::Connected => {}
+        ConnState::Disconnected => parts.push(tr!("已断开，正在重连…").to_string()),
+        ConnState::Connecting => parts.push(tr!("正在连接…").to_string()),
+        ConnState::Stopped => {
+            parts.push(tr!("连不上，已停止重试（原因见上；改了配置会再试）").to_string())
+        }
     }
+    if covered > 0 {
+        parts.push(tr!("已放大，还有 {covered} 栏", covered = covered));
+    }
+    let mut text = parts.join(" · ");
     if let Some(v) = update {
         text += &tr!("\n有新版本 {v}（berth update）", v = v);
     }
-    text
+    text.trim_start_matches('\n').to_string()
 }
 
 #[cfg(test)]
@@ -1192,11 +1196,16 @@ mod tests {
     }
 
     #[test]
+    fn footer_is_empty_when_connected() {
+        assert_eq!(footer(ConnState::Connected, 0, None), "");
+        assert!(footer(ConnState::Disconnected, 0, None).contains("已断开"));
+    }
+
+    #[test]
     fn footer_reflects_connection() {
-        assert_eq!(footer(ConnState::Connected, 0, None), "已连接");
         assert_eq!(
             footer(ConnState::Connected, 2, Some("9.0.0")),
-            "已连接 · 已放大，还有 2 栏\n有新版本 9.0.0（berth update）"
+            "已放大，还有 2 栏\n有新版本 9.0.0（berth update）"
         );
         assert_eq!(
             footer(ConnState::Disconnected, 0, None),
