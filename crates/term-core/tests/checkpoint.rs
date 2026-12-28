@@ -25,7 +25,16 @@ fn restore_with(a: &Terminal, limit: usize) -> Terminal {
 fn history(t: &Terminal) -> Vec<term_core::history::HistoryRow> {
     let range = t.stored_history();
     let n = (range.end - range.first) as usize;
-    (0..n).map(|i| t.history_row(i).unwrap()).collect()
+    (0..n)
+        .map(|i| {
+            let mut r = t.history_row(i).unwrap();
+            // 用时是按真时间量的：重放一遍不会一毫秒不差，不算在「原样回来」里。
+            if let Some(c) = r.command.as_mut() {
+                c.duration_ms = None;
+            }
+            r
+        })
+        .collect()
 }
 
 fn assert_same(a: &Terminal, b: &Terminal) {
