@@ -33,6 +33,7 @@ Commands:
   tab             标签：一个工作区里的终端、改动、文件标签（在 pane 里运行时只能动它所在的工作区）
   workspace       工作区：worktree 或普通目录，各有自己的一排标签
   theme           界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
+  style           界面风格（布局与造型）：列出、导入、导出风格文件
   doctor          诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
   skill           给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
   inbox           收件箱：列出（新到旧）；子命令标记已读 / 未读
@@ -1513,6 +1514,63 @@ Usage: berth theme import <FILE>
 
 Arguments:
   <FILE>  主题文件
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style`
+
+```text
+界面风格（布局与造型）：列出、导入、导出风格文件
+
+Usage: berth style <COMMAND>
+
+Commands:
+  ls      列出全部风格（* 是正在用的）
+  import  导入一个风格文件到配置目录的 styles/
+  export  把一个风格（内置的也行）存成文件；不给文件名就打到标准输出
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style ls`
+
+```text
+列出全部风格（* 是正在用的）
+
+Usage: berth style ls
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style import`
+
+```text
+导入一个风格文件到配置目录的 styles/
+
+Usage: berth style import <FILE>
+
+Arguments:
+  <FILE>  风格文件（.toml）
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style export`
+
+```text
+把一个风格（内置的也行）存成文件；不给文件名就打到标准输出
+
+Usage: berth style export <NAME> [FILE]
+
+Arguments:
+  <NAME>  风格的名字
+  [FILE]  写到这个文件
 
 Options:
   -h, --help  Print help

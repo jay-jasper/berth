@@ -23,6 +23,7 @@ mod review;
 mod run;
 mod shim;
 mod skill;
+mod style;
 mod tab;
 mod task;
 mod theme;

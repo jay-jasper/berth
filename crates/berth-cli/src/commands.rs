@@ -488,6 +488,13 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             crate::cli::ThemeCmd::Ls => crate::theme::ls(),
             crate::cli::ThemeCmd::Import { file } => crate::theme::import(&file),
         },
+        Cmd::Style { action } => match action {
+            crate::cli::StyleCmd::Ls => crate::style::ls(),
+            crate::cli::StyleCmd::Import { file } => crate::style::import(&file),
+            crate::cli::StyleCmd::Export { name, file } => {
+                crate::style::export(&name, file.as_deref())
+            }
+        },
         Cmd::Update => {
             use berth_client::update::{CURRENT, PAGE, check};
             match check().map_err(|msg| Fail { code: 1, msg })? {

@@ -83,10 +83,15 @@ pub fn builtin_styles() -> Vec<StyleFile> {
         .collect()
 }
 
-/// `styles/` 下的风格（按文件名排序，读不了的跳过）。
+/// 风格目录：主题目录（`resolve` 收到的 `dir`）旁边的 `styles/`。
+pub fn styles_dir_of(themes: &Path) -> std::path::PathBuf {
+    themes.with_file_name("styles")
+}
+
+/// `styles/` 下的风格（按文件名排序，读不了的跳过）。`dir` 是主题目录。
 pub fn user_styles(dir: Option<&Path>) -> Vec<StyleFile> {
     let Some(dir) = dir else { return Vec::new() };
-    let Ok(rd) = std::fs::read_dir(dir.join("styles")) else {
+    let Ok(rd) = std::fs::read_dir(styles_dir_of(dir)) else {
         return Vec::new();
     };
     let mut out: Vec<StyleFile> = rd
@@ -270,7 +275,7 @@ mod tests {
             "styles/mine.toml",
             "name = \"我的\"\n[shape]\nradius = 99\nbogus = 1\n[tabs]\nplace = 3\n",
         );
-        let (r, w) = resolve(&cfg_style("我的"), Some(&d), Os::MacOs);
+        let (r, w) = resolve(&cfg_style("我的"), Some(&d.join("themes")), Os::MacOs);
         assert_eq!(r.style, "我的");
         assert_eq!(r.form.radius, 20.0);
         assert_eq!(r.form.tabs_place, TabsPlace::Title);
@@ -281,7 +286,7 @@ mod tests {
     fn builtin_name_wins_over_user_file() {
         let d = tempdir_with("styles/x.toml", "name = \"玻璃\"\n[shape]\nradius = 3\n");
         assert_eq!(
-            resolve(&cfg_style("玻璃"), Some(&d), Os::MacOs)
+            resolve(&cfg_style("玻璃"), Some(&d.join("themes")), Os::MacOs)
                 .0
                 .form
                 .radius,

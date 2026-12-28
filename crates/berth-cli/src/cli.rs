@@ -185,6 +185,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: ThemeCmd,
     },
+    /// 界面风格（布局与造型）：列出、导入、导出风格文件
+    Style {
+        #[command(subcommand)]
+        action: StyleCmd,
+    },
     /// 诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
     Doctor {
         /// 另外把几份日志的末尾一起写进这个文件（主目录、用户名换掉），发不发由你
@@ -872,6 +877,24 @@ pub enum ThemeCmd {
     Import {
         /// 主题文件
         file: std::path::PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum StyleCmd {
+    /// 列出全部风格（* 是正在用的）
+    Ls,
+    /// 导入一个风格文件到配置目录的 styles/
+    Import {
+        /// 风格文件（.toml）
+        file: std::path::PathBuf,
+    },
+    /// 把一个风格（内置的也行）存成文件；不给文件名就打到标准输出
+    Export {
+        /// 风格的名字
+        name: String,
+        /// 写到这个文件
+        file: Option<std::path::PathBuf>,
     },
 }
 

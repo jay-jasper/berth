@@ -408,6 +408,11 @@ pub fn themes_dir() -> Option<PathBuf> {
     Some(default_path()?.parent()?.join("themes"))
 }
 
+/// 用户的风格文件放这里（界面重做 spec §5.2）：主题目录旁边的 `styles/`。
+pub fn styles_dir() -> Option<PathBuf> {
+    Some(default_path()?.parent()?.join("styles"))
+}
+
 /// 设置窗口改的一项的值。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
@@ -668,8 +673,9 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
                         .filter(|s| !s.is_empty())
                 };
                 match key.as_str() {
-                    "theme" | "form" => match text() {
+                    "theme" | "form" | "style" => match text() {
                         Some(t) if key == "theme" => c.appearance.theme = Some(t),
+                        Some(t) if key == "style" => c.appearance.style = Some(t),
                         Some(t) => c.appearance.form = Some(t),
                         None => warnings.push(tr!("appearance.{key} 要写成字符串", key = key)),
                     },
@@ -1127,6 +1133,21 @@ mod tests {
             assert_eq!(parse(&format!("[font]\n{bad}")).1.len(), 1, "{bad}");
         }
         assert_eq!(parse("font = 3").1, ["不认识 font"]);
+    }
+
+    /// 界面重做 spec §5.2：`style` 写风格，带点的键原样交给 resolve（引号写法）。
+    #[test]
+    fn appearance_style_and_dotted_keys() {
+        let (c, w) = parse("[appearance]\nstyle = \"水墨\"\n\"tabs.place\" = \"bar\"\n");
+        assert!(w.is_empty(), "{w:?}");
+        let c = c.unwrap();
+        assert_eq!(c.appearance.style.as_deref(), Some("水墨"));
+        assert_eq!(
+            c.appearance.overrides,
+            vec![("tabs.place".to_string(), toml::Value::String("bar".into()))]
+        );
+        let (c, _) = parse("[appearance]\nform = \"paper\"\n");
+        assert_eq!(c.unwrap().appearance.form.as_deref(), Some("paper"));
     }
 
     #[test]

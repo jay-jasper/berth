@@ -33,6 +33,7 @@ Commands:
   tab             Tabs: terminal, changes and file tabs of a workspace (inside a pane only its own workspace)
   workspace       Workspaces: worktrees or plain directories, each with its own row of tabs
   theme           Interface themes: list them, or import theme files from other apps (iTerm2, Ghostty, base16, Warp)
+  style           Interface styles (layout and shape): list, import, export style files
   doctor          Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
   skill           Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
   inbox           Inbox: list (newest first); subcommands mark read / unread
@@ -1513,6 +1514,63 @@ Usage: berth theme import <FILE>
 
 Arguments:
   <FILE>  Theme file
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style`
+
+```text
+Interface styles (layout and shape): list, import, export style files
+
+Usage: berth style <COMMAND>
+
+Commands:
+  ls      List all styles (* is the one in use)
+  import  Import a style file into styles/ in the config directory
+  export  Save a style (built-in ones too) to a file; without a file name, print it
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style ls`
+
+```text
+List all styles (* is the one in use)
+
+Usage: berth style ls
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style import`
+
+```text
+Import a style file into styles/ in the config directory
+
+Usage: berth style import <FILE>
+
+Arguments:
+  <FILE>  Style file (.toml)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth style export`
+
+```text
+Save a style (built-in ones too) to a file; without a file name, print it
+
+Usage: berth style export <NAME> [FILE]
+
+Arguments:
+  <NAME>  Name of the style
+  [FILE]  Write to this file
 
 Options:
   -h, --help  Print help
