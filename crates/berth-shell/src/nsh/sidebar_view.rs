@@ -1816,6 +1816,10 @@ mod tests {
     fn tabs_place_decides_where_tabs_draw() {
         use berth_theme::form::{TabShow, TabsPlace};
         let mut f = berth_theme::form::glass();
+        // 默认：侧栏就是标签栏，一个标签不画；文件、改动标签多了在侧栏顶部竖排。
+        assert_eq!(tab_placement(&f, 1), (false, false, false));
+        assert_eq!(tab_placement(&f, 2), (false, false, true));
+        f.tabs_place = TabsPlace::Title;
         assert_eq!(tab_placement(&f, 2), (true, false, false));
         f.tabs_place = TabsPlace::Bar;
         assert_eq!(tab_placement(&f, 2), (false, true, false));
