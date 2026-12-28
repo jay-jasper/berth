@@ -216,15 +216,16 @@ fn srgb_target_matches_linear_target() {
         b"\x1b[38;2;200;100;50m\x1b[48;2;10;120;240mA",
         1,
         1,
-        (8, 16),
+        (12, 20),
     );
     // 同一网格画进 Rgba8UnormSrgb 纹理再读回。
-    let size = (8, 16);
+    // 比网格大一圈：边上露出清屏色。
+    let size = (12, 20);
     let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
-            width: 8,
-            height: 16,
+            width: 12,
+            height: 20,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -243,7 +244,8 @@ fn srgb_target_matches_linear_target() {
     let target = FrameTarget::offscreen(view, size, wgpu::TextureFormat::Rgba8UnormSrgb);
     gpu.queue.submit([r.render(&grid, &target)]);
     let srgb = berth_render::readback::read_texture(&gpu, &tex, size);
-    for (x, y) in [(0, 0), (3, 6)] {
+    assert_eq!(linear.pixel(10, 18), Theme::default().bg, "clear colour");
+    for (x, y) in [(0, 0), (3, 6), (10, 18)] {
         let (a, b) = (linear.pixel(x, y), srgb.pixel(x, y));
         for c in 0..4 {
             assert!(a[c].abs_diff(b[c]) <= 1, "({x},{y}) {a:?} vs {b:?}");
@@ -714,4 +716,126 @@ fn shrunk_images_are_filtered_not_aliased() {
     );
     let red = f.pixel(4, 8)[0];
     assert!((40..=200).contains(&red), "got {red}");
+}
+
+/// 包一层测试字体：数各个方法被调用了几次，可以让 `resolve` 失败。
+#[derive(Default)]
+struct Calls {
+    resolve: usize,
+    rasterize: usize,
+    fail_resolve: bool,
+    bold: Vec<berth_render::font::FontId>,
+    fallback_bases: Vec<berth_render::font::FontId>,
+}
+
+struct Spy {
+    inner: TestFont,
+    calls: Rc<std::cell::RefCell<Calls>>,
+}
+
+impl berth_render::font::FontBackend for Spy {
+    fn resolve(
+        &mut self,
+        query: &berth_render::font::FontQuery,
+    ) -> Result<berth_render::font::FontId, berth_render::font::FontError> {
+        let mut calls = self.calls.borrow_mut();
+        calls.resolve += 1;
+        if calls.fail_resolve {
+            return Err(berth_render::font::FontError::NotFound("spy".into()));
+        }
+        self.inner.resolve(query)
+    }
+    fn styled(
+        &mut self,
+        base: berth_render::font::FontId,
+        style: berth_render::font::FontStyle,
+    ) -> berth_render::font::FontId {
+        let id = self.inner.styled(base, style);
+        if style == berth_render::font::FontStyle::Bold {
+            self.calls.borrow_mut().bold.push(id);
+        }
+        id
+    }
+    fn metrics(&self, font: berth_render::font::FontId) -> berth_render::font::FontMetrics {
+        self.inner.metrics(font)
+    }
+    fn glyph_index(&mut self, font: berth_render::font::FontId, c: char) -> Option<u32> {
+        self.inner.glyph_index(font, c)
+    }
+    fn fallback_for(
+        &mut self,
+        base: berth_render::font::FontId,
+        c: char,
+    ) -> Option<berth_render::font::FontId> {
+        self.calls.borrow_mut().fallback_bases.push(base);
+        self.inner.fallback_for(base, c)
+    }
+    fn rasterize(
+        &mut self,
+        glyph: berth_render::font::GlyphId,
+    ) -> Result<berth_render::font::RasterGlyph, berth_render::font::FontError> {
+        self.calls.borrow_mut().rasterize += 1;
+        self.inner.rasterize(glyph)
+    }
+}
+
+fn spy_renderer(gpu: &Rc<GpuContext>) -> (Renderer, Rc<std::cell::RefCell<Calls>>) {
+    let calls = Rc::new(std::cell::RefCell::new(Calls::default()));
+    let spy = Spy {
+        inner: TestFont::new(),
+        calls: calls.clone(),
+    };
+    let cfg = RendererConfig {
+        size_pt: 16.0,
+        ..config(1024)
+    };
+    let r = Renderer::new(gpu.clone(), Box::new(spy), cfg, 1.0).unwrap();
+    (r, calls)
+}
+
+#[test]
+fn a_glyph_is_rasterized_once_across_frames() {
+    let Some(gpu) = gpu() else { return };
+    let (mut r, calls) = spy_renderer(&gpu);
+    draw(&gpu, &mut r, "A中\x1b[1mA中".as_bytes(), 8, 1, (64, 16));
+    let first = calls.borrow().rasterize;
+    assert!(first > 0);
+    draw(&gpu, &mut r, "A中\x1b[1mA中".as_bytes(), 8, 1, (64, 16));
+    assert_eq!(
+        calls.borrow().rasterize,
+        first,
+        "second frame hits the cache"
+    );
+}
+
+#[test]
+fn bold_fallback_is_looked_up_from_the_bold_font() {
+    let Some(gpu) = gpu() else { return };
+    let (mut r, calls) = spy_renderer(&gpu);
+    calls.borrow_mut().fallback_bases.clear();
+    draw(&gpu, &mut r, "\x1b[1m中".as_bytes(), 2, 1, (16, 16));
+    let calls = calls.borrow();
+    let bold = *calls.bold.last().unwrap();
+    assert!(
+        calls.fallback_bases.contains(&bold),
+        "{:?} vs bold {bold:?}",
+        calls.fallback_bases
+    );
+}
+
+#[test]
+fn a_failed_scale_change_is_not_retried_every_frame() {
+    let Some(gpu) = gpu() else { return };
+    let (mut r, calls) = spy_renderer(&gpu);
+    let before = r.cell();
+    calls.borrow_mut().fail_resolve = true;
+    assert!(r.set_scale(2.0).is_err());
+    let tries = calls.borrow().resolve;
+    assert!(r.set_scale(2.0).is_ok(), "same scale again: nothing to do");
+    assert_eq!(calls.borrow().resolve, tries);
+    assert_eq!(r.cell(), before, "still the old fonts");
+    // 字体又能用了：换个缩放照常生效。
+    calls.borrow_mut().fail_resolve = false;
+    r.set_scale(1.0).unwrap();
+    assert_eq!(r.cell(), before);
 }

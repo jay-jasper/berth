@@ -85,3 +85,19 @@ fn private_use_char_has_no_fallback() {
     let id = f.resolve(&query(16.0)).unwrap();
     assert_eq!(f.fallback_for(id, '\u{10FFFD}'), None);
 }
+
+#[test]
+fn resolving_the_same_size_again_reuses_the_faces() {
+    let mut f = CoreTextFonts::new();
+    let small = f.resolve(&query(16.0)).unwrap();
+    let bold = f.styled(small, FontStyle::Bold);
+    let big = f.resolve(&query(32.0)).unwrap();
+    assert_ne!(small, big);
+    // 缩放来回换：不再每次开新的字体。
+    assert_eq!(f.resolve(&query(16.0)).unwrap(), small);
+    assert_eq!(f.styled(small, FontStyle::Bold), bold);
+    // 回退到同一个字体的两个字共用一个编号。
+    let a = f.fallback_for(small, '中').unwrap();
+    let b = f.fallback_for(small, '文').unwrap();
+    assert_eq!(a, b);
+}

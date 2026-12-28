@@ -29,6 +29,8 @@ pub struct CoreTextFonts {
     faces: Vec<Face>,
     styled: HashMap<(FontId, FontStyle), FontId>,
     fallbacks: HashMap<(FontId, char), Option<FontId>>,
+    /// 按（PostScript 名、字号）认已经开过的字体：换缩放、回退到同一字体时不再开新的（编号从不释放）。
+    opened: HashMap<(String, u64), FontId>,
 }
 
 impl CoreTextFonts {
@@ -42,13 +44,23 @@ impl CoreTextFonts {
 
     fn push(&mut self, font: CFRetained<CTFont>, size_px: CGFloat) -> FontId {
         // SAFETY: CTFont 是有效对象。
+        let key = (
+            unsafe { font.post_script_name() }.to_string(),
+            size_px.to_bits(),
+        );
+        if let Some(id) = self.opened.get(&key) {
+            return *id;
+        }
+        // SAFETY: CTFont 是有效对象。
         let family = unsafe { font.family_name() }.to_string();
         self.faces.push(Face {
             font,
             size_px,
             family,
         });
-        FontId(self.faces.len() as u32)
+        let id = FontId(self.faces.len() as u32);
+        self.opened.insert(key, id);
+        id
     }
 }
 

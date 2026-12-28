@@ -59,6 +59,7 @@ pub enum GpuError {
 impl GpuContext {
     pub fn new(opts: &GpuOptions) -> Result<GpuContext, GpuError> {
         let mut tried = Vec::new();
+        let mut last_err = None;
         let passes: &[bool] = if opts.allow_software {
             &[false, true]
         } else {
@@ -81,13 +82,31 @@ impl GpuContext {
                 let Ok(adapter) = pollster::block_on(request) else {
                     continue;
                 };
-                return Self::open(instance, adapter);
+                if let Some(e) = &last_err {
+                    log::warn!("gpu: falling back to {backends:?} after: {e}");
+                }
+                match Self::open(instance, adapter) {
+                    Ok(ctx) => {
+                        if ctx.info.software || force_fallback_adapter {
+                            log::warn!(
+                                "gpu: using software adapter {} ({:?}); rendering will be slow",
+                                ctx.info.name,
+                                ctx.info.backend
+                            );
+                        }
+                        return Ok(ctx);
+                    }
+                    Err(e) => {
+                        log::warn!("gpu: {e}; trying next adapter");
+                        last_err = Some(e);
+                    }
+                }
             }
         }
-        Err(GpuError::NoAdapter {
+        Err(last_err.unwrap_or(GpuError::NoAdapter {
             tried,
             allow_software: opts.allow_software,
-        })
+        }))
     }
 
     fn open(instance: wgpu::Instance, adapter: wgpu::Adapter) -> Result<GpuContext, GpuError> {

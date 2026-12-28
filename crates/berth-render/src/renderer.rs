@@ -142,8 +142,29 @@ impl Fonts {
     }
 }
 
-/// 缓存的键：文字、样式、是不是几格合起来问的。
-type GlyphCache = HashMap<(String, FontStyle, bool), Option<PlacedGlyph>>;
+/// 字形缓存：单个码点按 `char` 查（每格每帧不分配）；簇和几格合起来的按文字、样式、是否合起来查。
+#[derive(Default)]
+struct GlyphCache {
+    chars: HashMap<(char, FontStyle), Option<PlacedGlyph>>,
+    texts: HashMap<(String, FontStyle, bool), Option<PlacedGlyph>>,
+}
+
+impl GlyphCache {
+    fn len(&self) -> usize {
+        self.chars.len() + self.texts.len()
+    }
+
+    fn clear(&mut self) {
+        self.chars.clear();
+        self.texts.clear();
+    }
+
+    /// 忘掉「没有这个字形」的记录。
+    fn forget_missing(&mut self) {
+        self.chars.retain(|_, g| g.is_some());
+        self.texts.retain(|_, g| g.is_some());
+    }
+}
 
 /// 字形查找：sprite → 本字体 → 回退字体；结果进缓存，写满图集时记下标志（不缓存）。
 struct Lookup<'a> {
@@ -172,7 +193,8 @@ impl Lookup<'_> {
         let (font, index, slanted) = match f.backend.glyph_index(font, c) {
             Some(i) => (font, i, slanted),
             None => {
-                let fb = f.backend.fallback_for(f.base, c)?;
+                // 按样式字体找回退：粗体的中文也要粗的；格子尺寸仍按 base 算。
+                let fb = f.backend.fallback_for(font, c)?;
                 (fb, f.backend.glyph_index(fb, c)?, false)
             }
         };
@@ -204,7 +226,7 @@ impl Lookup<'_> {
         // 再按簇里各个字的回退字体试；变体选择符、ZWJ 自己不是字。找回退字体不便宜，用到才找。
         let ignorable = |c: char| matches!(c, '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
         for c in text.chars().filter(|c| !ignorable(*c)) {
-            if let Some(font) = self.fonts.backend.fallback_for(self.fonts.base, c)
+            if let Some(font) = self.fonts.backend.fallback_for(own, c)
                 && let Some(g) = self.shaped(text, font, single, &mut tried)
             {
                 return Some((g, false));
@@ -284,8 +306,16 @@ impl Lookup<'_> {
         joined: bool,
         raster: impl FnOnce(&mut Self) -> Option<Raster>,
     ) -> Option<PlacedGlyph> {
-        let key = (text.to_owned(), style, joined);
-        if let Some(hit) = self.cache.get(&key) {
+        let mut chars = text.chars();
+        let single = match (chars.next(), chars.next()) {
+            (Some(c), None) if !joined => Some(c),
+            _ => None,
+        };
+        let hit = match single {
+            Some(c) => self.cache.chars.get(&(c, style)),
+            None => self.cache.texts.get(&(text.to_owned(), style, joined)),
+        };
+        if let Some(hit) = hit {
             return *hit;
         }
         // 已经写满、这一遍要重来：后面的不用白画。
@@ -306,7 +336,13 @@ impl Lookup<'_> {
         }
         let raster = raster(self);
         let placed = self.place(raster).ok()?;
-        self.cache.insert(key, placed);
+        match single {
+            Some(c) => self.cache.chars.insert((c, style), placed),
+            None => self
+                .cache
+                .texts
+                .insert((text.to_owned(), style, joined), placed),
+        };
         placed
     }
 }
@@ -482,7 +518,7 @@ impl Renderer {
             scale,
             fonts,
             atlas,
-            cache: HashMap::new(),
+            cache: GlyphCache::default(),
             module,
             layout,
             pipelines: HashMap::new(),
@@ -520,11 +556,15 @@ impl Renderer {
         if (scale - self.scale).abs() < 1e-9 {
             return Ok(());
         }
-        self.fonts.rescale(&self.cfg, scale)?;
+        let result = self.fonts.rescale(&self.cfg, scale);
+        if result.is_err() {
+            // 回到原来的字体；缩放照新的记下，不每帧重试（同 set_chrome）。
+            let _ = self.fonts.rescale(&self.cfg, self.scale);
+        }
         self.scale = scale;
         self.atlas.clear();
         self.cache.clear();
-        Ok(())
+        result
     }
 
     /// 换行高与压暗程度（外观）；行高变了重新算格子并清空图集。
@@ -664,7 +704,7 @@ impl Renderer {
         /// 「没有这个字形」的记录不占图集，不会随清空丢掉：太多了就忘掉。
         const MAX_CACHED: usize = 100_000;
         if self.cache.len() > MAX_CACHED {
-            self.cache.retain(|_, g| g.is_some());
+            self.cache.forget_missing();
         }
         /// 一帧最多花多久塑形。
         const SHAPING: Duration = Duration::from_millis(8);

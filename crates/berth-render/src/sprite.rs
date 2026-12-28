@@ -99,13 +99,17 @@ fn draw_lines(cv: &mut Canvas, a: Arms, light: u32) {
 
 /// 覆盖整格的灰度位图（放在格子原点）；不认识的字符返回 None，交给字体。
 pub fn sprite(c: char, cell: CellMetrics) -> Option<RasterGlyph> {
+    let arms = line_arms(c);
+    if arms.is_none() && !matches!(c, '█' | '▀' | '▄' | '▌' | '▐') {
+        return None;
+    }
     let (w, h) = (cell.width, cell.height);
     let mut cv = Canvas {
         w,
         h,
         px: vec![0; (w * h) as usize],
     };
-    if let Some(a) = line_arms(c) {
+    if let Some(a) = arms {
         let light = ((w as f32 / 8.0).round() as u32).max(1);
         draw_lines(&mut cv, a, light);
     } else {
@@ -115,7 +119,7 @@ pub fn sprite(c: char, cell: CellMetrics) -> Option<RasterGlyph> {
             '▄' => cv.fill(0, w, h / 2, h),
             '▌' => cv.fill(0, w / 2, 0, h),
             '▐' => cv.fill(w / 2, w, 0, h),
-            _ => return None,
+            _ => unreachable!(),
         }
     }
     Some(RasterGlyph {
