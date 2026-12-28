@@ -573,9 +573,20 @@ impl Client {
     }
 
     pub fn capture(&mut self, pane: &str, lines: u32) -> Result<String, ClientError> {
+        self.capture_with(pane, lines, false)
+    }
+
+    /// `keep_blank`：屏幕末尾的空行也要（旧 daemon 不认，照旧去掉）。
+    pub fn capture_with(
+        &mut self,
+        pane: &str,
+        lines: u32,
+        keep_blank: bool,
+    ) -> Result<String, ClientError> {
         let req = request::Req::Capture(Capture {
             pane: pane.into(),
             lines,
+            keep_blank,
         });
         match self.request(req, Duration::from_secs(30))? {
             response::Resp::CaptureText(t) => Ok(t),

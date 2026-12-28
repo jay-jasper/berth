@@ -909,6 +909,9 @@ pub struct Capture {
     /// 0 = 整个当前屏幕。
     #[prost(uint32, tag = "2")]
     pub lines: u32,
+    /// 屏幕末尾的空行也带上（tmux shim 按行号裁）。旧 daemon 不认：照旧去掉。
+    #[prost(bool, tag = "3")]
+    pub keep_blank: bool,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

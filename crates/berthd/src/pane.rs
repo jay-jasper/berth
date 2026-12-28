@@ -397,6 +397,11 @@ impl PaneTerm {
     /// 逐行文本：去掉行尾空白与末尾空行。`lines == 0`：当前屏幕；`lines > 0`：最后 `lines` 行——
     /// 屏幕上的不够时接着从滚动历史里往前取（滚出屏幕的输出也拿得到）。
     pub fn capture(&self, lines: u32) -> String {
+        self.capture_with(lines, false)
+    }
+
+    /// `keep_blank`：屏幕末尾的空行也留着（tmux shim 按行号裁要屏幕的每一行都在）。
+    pub fn capture_with(&self, lines: u32, keep_blank: bool) -> String {
         let text = |cells: &[term_core::RenderCell]| -> String {
             cells
                 .iter()
@@ -408,7 +413,7 @@ impl PaneTerm {
         let grid = self.term.snapshot();
         let cols = usize::from(grid.cols);
         let mut rows: Vec<String> = grid.cells.chunks(cols.max(1)).map(text).collect();
-        while rows.last().is_some_and(String::is_empty) {
+        while !keep_blank && rows.last().is_some_and(String::is_empty) {
             rows.pop();
         }
         if lines == 0 {
@@ -463,6 +468,29 @@ mod tests {
         assert!(PaneTerm::from_checkpoint(&info, 0, &ck(999)).is_none());
         // 不是这个进程的（同一个 pane 换过进程）。
         assert!(PaneTerm::from_checkpoint(&info, 0, &ck(5001)).is_none());
+    }
+
+    /// tmux 的行号要屏幕的每一行都在：末尾的空行也留着，历史取多少就是多少。
+    #[test]
+    fn capture_can_keep_blank_rows_for_tmux_numbering() {
+        let info = HolderInfo {
+            version: 1,
+            root_pid: 1,
+            cols: 20,
+            rows: 4,
+            output_start: 0,
+            history_end: 0,
+            exited: None,
+        };
+        let mut t = PaneTerm::new_fresh(&info, 1 << 20);
+        t.feed(0, b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\n\x1b[2J\x1b[Hx");
+        assert_eq!(t.capture(0), "x");
+        assert_eq!(t.capture_with(0, true), "x\n\n\n");
+        // 屏幕 4 行 + 历史 2 行。
+        let got = t.capture_with(6, true);
+        let lines: Vec<&str> = got.split('\n').collect();
+        assert_eq!(lines.len(), 6, "{got:?}");
+        assert_eq!(lines[2], "x");
     }
 
     use super::*;

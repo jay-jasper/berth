@@ -3569,7 +3569,7 @@ impl Daemon {
                     self.panes
                         .get(&id)
                         .and_then(|rt| rt.term.as_ref())
-                        .map(|t| t.capture(c.lines))
+                        .map(|t| t.capture_with(c.lines, c.keep_blank))
                         .unwrap_or_default(),
                 ),
                 Err((reason, message)) => response::Resp::Error(Rejected {

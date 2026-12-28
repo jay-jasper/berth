@@ -786,6 +786,8 @@ fn v1() -> Vec<(&'static str, Frame)> {
                 req: Some(request::Req::Capture(Capture {
                     pane: s("p1"),
                     lines: 10,
+                    // 后加的字段：旧样本不带（字节不变）。
+                    keep_blank: false,
                 })),
             }),
         ),
@@ -2233,6 +2235,17 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                     tab: s("t1"),
                 }],
             })),
+        ),
+        (
+            "Request.Capture.keep_blank",
+            Frame::Request(Request {
+                req_id: 3,
+                req: Some(request::Req::Capture(Capture {
+                    pane: s("p1"),
+                    lines: 10,
+                    keep_blank: true,
+                })),
+            }),
         ),
         (
             "Command.NewPane.tab",
