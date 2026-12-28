@@ -368,6 +368,8 @@ pub struct App {
     composes: RefCell<HashMap<WindowId, berth_ui_model::compose::Compose>>,
     /// 现代输入框：每个 pane 一个（草稿、历史、候选）。
     shells: RefCell<HashMap<String, berth_ui_model::shell_input::ShellInput>>,
+    /// 侧栏收起来的窗口（标题栏的侧栏开关）。
+    sidebar_hidden: RefCell<HashSet<WindowId>>,
     /// 各窗口上一次看到的「shell 在等输入」：变了才重画表单。
     shell_ready: RefCell<HashMap<WindowId, bool>>,
     /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
@@ -3169,6 +3171,15 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::PopupClosed => self.focus_canvas(w),
+            SidebarAction::ToggleSidebar => {
+                {
+                    let mut hidden = self.sidebar_hidden.borrow_mut();
+                    if !hidden.remove(&win) {
+                        hidden.insert(win);
+                    }
+                }
+                self.rearranged(win);
+            }
             SidebarAction::SplitRight => self.split(w, Axis::Horizontal, None),
             SidebarAction::SplitDown => self.split(w, Axis::Vertical, None),
             SidebarAction::Compose(pane) => {
@@ -4383,7 +4394,10 @@ impl App {
     fn apply_layout(&self, win: WindowId) {
         let tree = self.splits.borrow().layout(win);
         if let Some(tree) = tree {
-            let sidebar_pt = Some(self.settings.borrow().appearance.form.sidebar_width);
+            let sidebar_pt = match self.sidebar_hidden.borrow().contains(&win) {
+                true => None,
+                false => Some(self.settings.borrow().appearance.form.sidebar_width),
+            };
             self.shell
                 .apply_layout(handle(win), &Layout { sidebar_pt, tree });
         }
@@ -6700,6 +6714,7 @@ pub fn setup(shell: &NshShellHost) {
         asks: RefCell::new(HashMap::new()),
         composes: RefCell::new(HashMap::new()),
         shells: RefCell::new(HashMap::new()),
+        sidebar_hidden: RefCell::new(HashSet::new()),
         shell_ready: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),

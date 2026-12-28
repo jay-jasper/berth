@@ -38,9 +38,12 @@ pub enum Icon {
     Server,
     Palette,
     Menu,
+    PanelLeft,
+    PanelRight,
+    GitCompare,
 }
 
-pub const ALL: [Icon; 30] = [
+pub const ALL: [Icon; 33] = [
     Icon::Plus,
     Icon::More,
     Icon::Settings,
@@ -71,6 +74,9 @@ pub const ALL: [Icon; 30] = [
     Icon::Server,
     Icon::Palette,
     Icon::Menu,
+    Icon::PanelLeft,
+    Icon::PanelRight,
+    Icon::GitCompare,
 ];
 
 impl Icon {
@@ -107,6 +113,9 @@ impl Icon {
             Icon::Server => "server",
             Icon::Palette => "palette",
             Icon::Menu => "menu",
+            Icon::PanelLeft => "panel-left",
+            Icon::PanelRight => "panel-right",
+            Icon::GitCompare => "git-compare",
         }
     }
 

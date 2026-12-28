@@ -1388,3 +1388,4 @@
 "提示：和内置风格「{name}」重名，选它时用的是内置的" = "Note: same name as the built-in style \"{name}\"; choosing it picks the built-in one"
 "没有叫「{name}」的风格" = "No style named \"{name}\""
 "风格文件超过 256 KiB" = "The style file is larger than 256 KiB"
+"显示或隐藏侧栏" = "Show or hide the sidebar"

@@ -743,6 +743,8 @@ struct Sidebar {
 /// 侧栏上的点击与新建弹层的结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SidebarAction {
+    /// 标题栏的侧栏开关：这个窗口的侧栏收起 / 放出来。
+    ToggleSidebar,
     Select(String),
     Close(String),
     /// 点了 pane 行的「并」：放到当前栏的右边（分屏）。
@@ -2858,6 +2860,8 @@ fn window_body(
         .clone()
         .unwrap_or_else(|| appearance::look().form.clone());
     let floating = form.panels == berth_theme::form::Panels::Floating;
+    // 顶栏多宽：窄了把右边的按钮收进「…」。
+    let header_width = signal(1200.0_f32);
     let hidden_title =
         *TITLE_BAR.lock().expect("title bar lock") != berth_theme::form::TitleBar::System;
     let sidebar = dynamic(move || {
@@ -2874,6 +2878,24 @@ fn window_body(
                 let top = nsh_core::element::desktop::title_bar().top.0;
                 if hidden_title && top > 0.0 {
                     col = col.child(view().h(px(top)).flex_none().window_drag(true));
+                }
+                // 标签放在侧栏里：竖排在侧栏顶部（界面重做 spec §5.2 tabs.place = sidebar）。
+                if let Some(h) = v.headers.get(&handle) {
+                    let form = appearance::look().form.clone();
+                    if sidebar_view::tab_placement(&form, h.tabs.len()).2 {
+                        col = col.child(
+                            view()
+                                .flex_none()
+                                .border_b(px(1.0))
+                                .border_color(tok("stroke.subtle"))
+                                .child(sidebar_view::tab_strip(
+                                    handle,
+                                    &h.tabs,
+                                    &h.active_tab,
+                                    sidebar_view::TabsLayout::Column,
+                                )),
+                        );
+                    }
                 }
                 col.child(view().flex_1().child(sidebar_view::sidebar_view(
                     handle,
@@ -2899,7 +2921,12 @@ fn window_body(
         // 窗口里画的菜单栏：Linux 上系统不显示应用菜单，总是画；Windows 隐藏了标题栏时画（spec §5.9）。
         .child(dynamic(menu_bar_row))
         .child(dynamic(move || {
-            sidebar_view::pane_header(handle, state.get().headers.get(&handle).cloned())
+            sidebar_view::pane_header(
+                handle,
+                state.get().headers.get(&handle).cloned(),
+                header_width,
+                view().into_element(),
+            )
         }))
         .child(
             view()

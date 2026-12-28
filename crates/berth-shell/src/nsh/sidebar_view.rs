@@ -1006,18 +1006,65 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
     }
 }
 
+/// 标题栏右边的按钮有几个（分屏左右、分屏上下、看改动、写长消息）。
+const HEADER_BUTTONS: usize = 4;
+
+/// 标题栏里还能直接放几个按钮，其余收进「…」（界面重做 Review Focus 3）：
+/// 两头各留 120pt（红绿灯 / 侧栏开关、右栏图标），每个标签至少 90pt，「+」与「…」30pt，按钮 26pt 一个。
+pub fn fold_buttons(width: f32, tabs: usize) -> usize {
+    let room = width - 240.0 - tabs as f32 * 90.0 - 30.0;
+    ((room / 26.0).floor().max(0.0) as usize).min(HEADER_BUTTONS)
+}
+
+/// 标签画在哪：(标题栏里, 独立一条, 侧栏顶部)；都不是 = 不显示。
+pub fn tab_placement(form: &berth_theme::Form, tabs: usize) -> (bool, bool, bool) {
+    use berth_theme::form::{TabShow, TabsPlace};
+    let shown = tabs > 0 && (form.tab_bar_show == TabShow::Always || tabs >= 2);
+    (
+        shown && form.tabs_place == TabsPlace::Title,
+        shown && form.tabs_place == TabsPlace::Bar,
+        shown && form.tabs_place == TabsPlace::Sidebar,
+    )
+}
+
 /// 标签栏（工作区与标签页规格 5.5）：每个标签一个，当前的高亮；右边新开。中键关掉，悬停出关闭按钮。
 /// 正在拖的标签（拖放带着的值）。
 struct DraggedTab(String);
 
+/// 标签怎么摆：标题栏里一串、独立一条平分宽度、侧栏里竖排。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TabsLayout {
+    Title,
+    Bar,
+    Column,
+}
+
 /// `full`：铺满一排（各个标签平分宽度、字居中、悬停才出关闭）；不是就是挤在标题行里的一串。
-fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> AnyElement {
+pub(super) fn tab_strip(
+    handle: u32,
+    tabs: &[super::TabChip],
+    active: &str,
+    layout: TabsLayout,
+) -> AnyElement {
     use super::TabIcon;
-    let mut strip = view().flex_row().items_center().gap(px(2.0)).min_w(px(0.0));
+    use berth_theme::form::{Edge, TabsShape};
+    let full = layout == TabsLayout::Bar;
+    let column = layout == TabsLayout::Column;
+    let form = look().form.clone();
+    let mut strip = match column {
+        true => view().flex_col().gap(px(1.0)).px(px(6.0)).py(px(4.0)),
+        false => view()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .min_w(px(0.0))
+            .overflow_hidden(),
+    };
     if full {
         strip = strip.flex_1().px(px(6.0));
     }
-    for t in tabs {
+    let count = tabs.len();
+    for (i, t) in tabs.iter().enumerate() {
         let current = t.id == active;
         let (select, close, menu_tab) = (t.id.clone(), t.id.clone(), t.id.clone());
         let (drag_tab, drop_onto) = (t.id.clone(), t.id.clone());
@@ -1088,16 +1135,38 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> 
             })
             .child(lead)
             .child(
-                text(truncate_for_width(&t.title, 24)).text_color(tok(if current {
-                    "fg.primary"
-                } else {
-                    "fg.secondary"
-                })),
+                text(truncate_for_width(&t.title, if column { 28 } else { 24 })).text_color(tok(
+                    match (current, form.tabs_shape) {
+                        (true, TabsShape::Pill) => "fg.on_accent",
+                        (true, _) => "fg.primary",
+                        (false, _) => "fg.secondary",
+                    },
+                )),
             );
-        if current {
-            chip_view = chip_view.bg(tok("bg.raised"));
-        } else {
-            chip_view = chip_view.hover(|s| s.bg(tok("hover")));
+        // 选中的样子（界面重做 spec §5.1）：平贴 = 淡底 + 2pt 强调条；胶囊 = 填强调色；下划线 = 只有 2pt 线。
+        let bar_edge = form.tabs_accent;
+        chip_view = match (current, form.tabs_shape) {
+            (true, TabsShape::Flush) => {
+                let v = chip_view.bg(tok("bg.raised"));
+                match (column, bar_edge) {
+                    (true, _) => v.border_l(px(2.0)).border_color(tok("accent")),
+                    (false, Edge::Top) => v.border_t(px(2.0)).border_color(tok("accent")),
+                    (false, Edge::Bottom) => v.border_b(px(2.0)).border_color(tok("accent")),
+                }
+            }
+            (true, TabsShape::Pill) => chip_view.rounded(px(999.0)).bg(tok("accent")),
+            (true, TabsShape::Underline) => match column {
+                true => chip_view.border_l(px(2.0)).border_color(tok("accent")),
+                false => chip_view
+                    .rounded(px(0.0))
+                    .border_b(px(2.0))
+                    .border_color(tok("accent")),
+            },
+            (false, TabsShape::Pill) => chip_view.rounded(px(999.0)).hover(|s| s.bg(tok("hover"))),
+            (false, _) => chip_view.hover(|s| s.bg(tok("hover"))),
+        };
+        if column {
+            chip_view = chip_view.w_full();
         }
         if !t.status.is_empty() {
             chip_view = chip_view.child(small(t.status.clone(), "fg.tertiary"));
@@ -1105,13 +1174,13 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> 
         let close_button = icon_button(Icon::X, tr!("关闭标签"), move || {
             sidebar_action(handle, SidebarAction::TabClose(close.clone()))
         });
-        chip_view = match full {
+        chip_view = match full || column {
             // 平分宽度；关闭按钮悬停才出来（照 Safari、终端.app）。
             true => chip_view
                 .group()
                 .flex_1()
                 .min_w(px(90.0))
-                .justify_center()
+                .when(!column, |v| v.justify_center())
                 .child(
                     view()
                         .opacity(0.0)
@@ -1120,6 +1189,20 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> 
                 ),
             false => chip_view.child(close_button),
         };
+        // 未选中的两个之间一条细线；选中的两边不画（平贴的标题栏、独立一条）。
+        if !column && form.tabs_shape == TabsShape::Flush {
+            let next_current = tabs.get(i + 1).is_some_and(|n| n.id == active);
+            if i + 1 < count && !current && !next_current {
+                strip = strip.child(chip_view).child(
+                    view()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .flex_none()
+                        .bg(tok("stroke.subtle")),
+                );
+                continue;
+            }
+        }
         strip = strip.child(chip_view);
     }
     strip
@@ -1129,12 +1212,25 @@ fn tab_strip(handle: u32, tabs: &[super::TabChip], active: &str, full: bool) -> 
         .into_element()
 }
 
-/// 内容区顶栏：标签（或 pane 的名字与状态）、分支；右边分屏、看改动、写长消息。
-pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyElement {
+/// 内容区顶栏（界面重做 spec §5.1）：标题栏就是标签栏——侧栏开关、标签（或 pane 的名字与状态）、分支；
+/// 右边分屏、看改动、写长消息（窄了收进「…」），再右边是右栏图标（`rail` 给的）。
+/// `width`：这一条现在多宽（`on_layout` 写进来，决定收几个按钮）。
+pub(super) fn pane_header(
+    handle: u32,
+    h: Option<super::PaneHeader>,
+    width: Signal<f32>,
+    rail: AnyElement,
+) -> AnyElement {
     let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
     let hidden = title_bar != berth_theme::form::TitleBar::System;
     let edges = nsh_core::element::desktop::title_bar();
     let height = header_height(title_bar, edges.top.0);
+    let track = move |b: &nsh_core::geometry::Bounds<Points>| {
+        let w = b.size.width.0;
+        if (w - width.get_untracked()).abs() > 4.0 {
+            width.set(w);
+        }
+    };
     let Some(h) = h else {
         // 还没有 pane：隐藏了标题栏时仍留一条能拖动窗口的，系统的窗口按钮在里面，画布不能顶上来盖住它们。
         return match hidden {
@@ -1161,6 +1257,7 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
         };
     };
     let (rv, cp) = (h.pane.clone(), h.pane.clone());
+    let form = look().form.clone();
     let mut bar = view()
         .h(px(height))
         .flex_none()
@@ -1168,16 +1265,18 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
         .items_center()
         .gap(px(8.0))
         .px(px(10.0))
-        .border_b(px(1.0))
-        .border_color(tok("stroke.subtle"));
-    // 标签栏放哪、显不显示：照外观里的设置（铺满一排 / 放在标题行 / 不显示；总是 / 两个以上）。
-    let form = look().form.clone();
-    use berth_theme::form::{TabBar, TabShow};
-    let shown = !h.tabs.is_empty()
-        && form.tab_bar != TabBar::Hidden
-        && (form.tab_bar_show == TabShow::Always || h.tabs.len() >= 2);
-    let in_title = shown && form.tab_bar == TabBar::TitleRow;
-    let below = shown && form.tab_bar == TabBar::Bar;
+        .on_layout(track);
+    bar = match form.separators {
+        berth_theme::form::Separators::None => bar,
+        berth_theme::form::Separators::Rule => {
+            bar.border_b(px(2.0)).border_color(tok("fg.primary"))
+        }
+        berth_theme::form::Separators::Hairline => {
+            bar.border_b(px(1.0)).border_color(tok("stroke.subtle"))
+        }
+    };
+    // 标签放哪、显不显示：照风格（标题栏里 / 独立一条 / 侧栏 / 不显示；总是 / 两个以上）。
+    let (in_title, below, _in_sidebar) = tab_placement(&form, h.tabs.len());
     let tab_row = below.then(|| {
         view()
             .h(px(metrics().button_height + 8.0))
@@ -1186,9 +1285,15 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             .items_center()
             .border_b(px(1.0))
             .border_color(tok("stroke.subtle"))
-            .child(tab_strip(handle, &h.tabs, &h.active_tab, true))
+            .child(tab_strip(handle, &h.tabs, &h.active_tab, TabsLayout::Bar))
             .into_element()
     });
+    // 侧栏开关。
+    bar = bar.child(icon_button(
+        Icon::PanelLeft,
+        tr!("显示或隐藏侧栏"),
+        move || sidebar_action(handle, SidebarAction::ToggleSidebar),
+    ));
     if !in_title {
         bar = bar
             .child(agent_badge(&h.agent, h.ring))
@@ -1198,14 +1303,13 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
         }
     } else {
-        bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab, false));
+        bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab, TabsLayout::Title));
     }
     if !h.branch.is_empty() {
         bar = bar
             .child(icon(Icon::Branch, 12.0, "fg.tertiary"))
             .child(small(truncate_for_width(&h.branch, 30), "fg.tertiary"));
     }
-    // 隐藏了系统标题栏：顶栏能拖动窗口，右边让出 Windows / Linux 的窗口按钮。
     // 隐藏了系统标题栏：顶栏能拖动窗口，两边让出系统的窗口按钮（侧栏在右时 macOS 的红绿灯在这一条的左边）。
     if hidden {
         bar = bar
@@ -1213,27 +1317,45 @@ pub(super) fn pane_header(handle: u32, h: Option<super::PaneHeader>) -> AnyEleme
             .pl(px(10.0 + edges.left.0))
             .pr(px(10.0 + edges.right.0));
     }
-    let bar = bar
-        .child(view().flex_1())
-        .child(icon_button(
-            Icon::SplitRight,
-            tr!("向右分屏"),
-            move || sidebar_action(handle, SidebarAction::SplitRight),
-        ))
-        .child(icon_button(
-            Icon::SplitDown,
-            tr!("向下分屏"),
-            move || sidebar_action(handle, SidebarAction::SplitDown),
-        ))
-        .child(icon_button(Icon::Diff, tr!("看改动"), move || {
-            sidebar_action(handle, SidebarAction::Review(rv.clone()))
-        }))
-        .child(icon_button(
+    // 右边的按钮：放得下几个放几个，其余进「…」。
+    let tabs_here = if in_title { h.tabs.len() } else { 1 };
+    let keep = fold_buttons(width.get(), tabs_here);
+    let buttons: Vec<(Icon, &'static str, SidebarAction)> = vec![
+        (Icon::SplitRight, tr!("向右分屏"), SidebarAction::SplitRight),
+        (Icon::SplitDown, tr!("向下分屏"), SidebarAction::SplitDown),
+        (Icon::Diff, tr!("看改动"), SidebarAction::Review(rv)),
+        (
             Icon::Compose,
             tr!("写一段长的再发给 agent"),
-            move || sidebar_action(handle, SidebarAction::Compose(cp.clone())),
-        ))
-        .child(main_menu_button());
+            SidebarAction::Compose(cp),
+        ),
+    ];
+    let mut bar = bar.child(view().flex_1());
+    let mut folded = Vec::new();
+    for (i, (ic, label, action)) in buttons.into_iter().enumerate() {
+        if i < keep {
+            bar = bar.child(icon_button(ic, label, move || {
+                sidebar_action(handle, action.clone())
+            }));
+        } else {
+            folded.push((label, action));
+        }
+    }
+    if !folded.is_empty() {
+        bar = bar.child(icon_button(Icon::More, tr!("更多"), move || {
+            show_menu(
+                folded
+                    .iter()
+                    .map(|(label, action)| {
+                        let action = action.clone();
+                        MenuItem::new(label.to_string())
+                            .on_select(move || sidebar_action(handle, action.clone()))
+                    })
+                    .collect(),
+            )
+        }));
+    }
+    let bar = bar.child(rail).child(main_menu_button());
     match tab_row {
         Some(row) => view()
             .flex_col()
@@ -1258,6 +1380,31 @@ fn main_menu_button() -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 窄窗口：标题栏里的按钮按宽度收进「…」（界面重做 Review Focus 3）。
+    #[test]
+    fn title_bar_overflow_folds_buttons() {
+        assert_eq!(fold_buttons(1200.0, 3), 4);
+        assert!(fold_buttons(640.0, 3) < 4);
+        assert_eq!(fold_buttons(400.0, 8), 0);
+    }
+
+    /// 标签放哪：标题栏里只占一行；独立一条才多一行；侧栏里的不在顶栏画。
+    #[test]
+    fn tabs_place_decides_where_tabs_draw() {
+        use berth_theme::form::{TabShow, TabsPlace};
+        let mut f = berth_theme::form::glass();
+        assert_eq!(tab_placement(&f, 2), (true, false, false));
+        f.tabs_place = TabsPlace::Bar;
+        assert_eq!(tab_placement(&f, 2), (false, true, false));
+        f.tabs_place = TabsPlace::Sidebar;
+        assert_eq!(tab_placement(&f, 2), (false, false, true));
+        f.tabs_place = TabsPlace::Hidden;
+        assert_eq!(tab_placement(&f, 2), (false, false, false));
+        f.tabs_place = TabsPlace::Title;
+        f.tab_bar_show = TabShow::Multiple;
+        assert_eq!(tab_placement(&f, 1), (false, false, false));
+    }
 
     #[test]
     fn header_is_as_tall_as_the_hidden_title_bar() {
