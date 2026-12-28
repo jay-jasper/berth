@@ -1,0 +1,22 @@
+# 锐利：零圆角、粗线分区、大写小标签、高对比。
+name = "锐利"
+name_en = "Modernist"
+pairs_with = "墨"
+
+[window]
+material = false
+
+[shape]
+radius = 0
+shadow = "none"
+separators = "rule"
+
+[tabs]
+shape = "underline"
+accent_edge = "bottom"
+
+[sidebar]
+row_style = "plain"
+
+[composer]
+style = "bare"

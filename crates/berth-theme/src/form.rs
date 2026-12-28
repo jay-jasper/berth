@@ -1,4 +1,5 @@
-//! 造型（spec §5.3–5.5）：形状、疏密、标题栏、字体、终端与侧栏的细节。五个预设，每项都能单独改，都有上下限。
+//! 造型与布局（主题 spec §5.3–5.5、界面重做 spec §5.2）：形状、疏密、标题栏、字体、终端、侧栏、标签、右栏、输入框、
+//! 命令块。内置的「风格」文件（`style.rs`）在玻璃的默认值上改；每项都能单独改，都有上下限。
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TitleBar {
@@ -72,6 +73,123 @@ pub enum SidebarSide {
     Right,
 }
 
+/// 标签放哪（界面重做 spec §5.2 `tabs.place`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabsPlace {
+    /// 标题栏里，和红绿灯同一条中线。
+    Title,
+    /// 独立一条（标题区下面）。
+    Bar,
+    /// 竖排在侧栏顶部。
+    Sidebar,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabsShape {
+    /// 平贴：选中的一层淡底色 + 一道强调色条。
+    Flush,
+    /// 胶囊：选中的填强调色。
+    Pill,
+    /// 只有下划线。
+    Underline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Bottom,
+}
+
+/// 侧栏任务行的样子。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowStyle {
+    /// 左边 3pt 彩条。
+    Stripe,
+    /// 选中整行填色。
+    Filled,
+    Plain,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RailPanel {
+    Changes,
+    Files,
+    Ports,
+    Sessions,
+}
+
+impl RailPanel {
+    pub const ALL: [RailPanel; 4] = [
+        RailPanel::Changes,
+        RailPanel::Files,
+        RailPanel::Ports,
+        RailPanel::Sessions,
+    ];
+    pub fn key(self) -> &'static str {
+        match self {
+            RailPanel::Changes => "changes",
+            RailPanel::Files => "files",
+            RailPanel::Ports => "ports",
+            RailPanel::Sessions => "sessions",
+        }
+    }
+}
+
+/// 右栏的图标放哪。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RailIcons {
+    Title,
+    Edge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposerStyle {
+    /// 贴边，上面一条细线（照 Warp）。
+    Warp,
+    /// 浮起卡片。
+    Card,
+    /// 无框。
+    Bare,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlocksStyle {
+    /// 左边条。
+    Edge,
+    /// 每块一张卡片。
+    Card,
+    /// 只有块间分隔线。
+    Line,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlocksMeta {
+    Hover,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Separators {
+    Hairline,
+    /// 2pt 粗线。
+    Rule,
+    /// 只靠留白。
+    None,
+}
+
+/// 窗口背景从哪来（`window.background`）；晕染、图片的参数在 `Form` 的 `wash_*`、`image_*` 里。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background {
+    /// 用配色里的背景。
+    Theme,
+    Solid,
+    Gradient,
+    /// 程序生成的水墨晕染。
+    Wash,
+    Image,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Form {
     pub title_bar: TitleBar,
@@ -97,6 +215,39 @@ pub struct Form {
     pub motion: bool,
     pub tab_bar: TabBar,
     pub tab_bar_show: TabShow,
+    // —— 界面重做 spec §5.2 ——
+    /// 侧栏、标题栏透出桌面（按配色染色）。
+    pub material: bool,
+    /// 侧栏、内容区、终端底色的不透明度：小于 1 时背景层透上来。
+    pub surface_opacity: f32,
+    pub background: Background,
+    /// 晕染用的颜色：配色里的名字（accent、accent2…）或 #rrggbb。
+    pub wash_colors: Vec<String>,
+    pub wash_strength: f32,
+    pub image: String,
+    pub image_opacity: f32,
+    pub image_blur: f32,
+    /// 标题字体；空 = 同 `ui_font`；`serif-cjk` = 系统宋体。
+    pub heading_font: String,
+    pub separators: Separators,
+    pub tabs_place: TabsPlace,
+    pub tabs_shape: TabsShape,
+    pub tabs_accent: Edge,
+    pub row_style: RowStyle,
+    pub row_lines: u8,
+    pub rail_enabled: bool,
+    pub rail_panels: Vec<RailPanel>,
+    pub rail_icons: RailIcons,
+    pub rail_width: f32,
+    pub composer_style: ComposerStyle,
+    /// dir、branch、changes 的子集，按显示顺序。
+    pub composer_chips: Vec<String>,
+    pub composer_hints: bool,
+    pub blocks_style: BlocksStyle,
+    pub blocks_meta: BlocksMeta,
+    pub agent_mark: bool,
+    /// 侧栏底部的「泊」印章。
+    pub seal: bool,
 }
 
 /// 可调参数的范围（Global Constraints）：(键, 最小, 最大)。
@@ -110,9 +261,17 @@ pub const RANGES: &[(&str, f32, f32)] = &[
     ("terminal_padding", 0.0, 24.0),
     ("sidebar_width", 160.0, 360.0),
     ("window_opacity", 0.6, 1.0),
+    ("window.surface_opacity", 0.5, 1.0),
+    ("window.wash_strength", 0.0, 1.0),
+    ("window.image_opacity", 0.0, 1.0),
+    ("window.blur", 0.0, 40.0),
+    ("sidebar.row_lines", 1.0, 5.0),
+    ("rail.width", 220.0, 520.0),
 ];
 
-pub const SIDEBAR_ROWS: [&str; 4] = ["branch", "port", "dir", "latest"];
+pub const SIDEBAR_ROWS: [&str; 5] = ["branch", "port", "dir", "latest", "agent"];
+pub const COMPOSER_CHIPS: [&str; 3] = ["dir", "branch", "changes"];
+/// 旧的五个造型预设名（现在是同名的风格文件）。
 pub const PRESETS: [&str; 5] = ["flat", "floating", "paper", "sharp", "compact"];
 
 impl Form {
@@ -123,35 +282,59 @@ impl Form {
     }
 }
 
-/// 一个预设，套上平台规范的默认（spec §5.9）：界面字号 macOS / Linux 13、Windows 14 且用 Segoe UI；
-/// macOS 的分隔线 0.5 pt。用户写了的照用户的（`resolve` 之后套）。
+/// 一个风格（内置名或旧预设名），套上平台规范的默认（主题 spec §5.9）：界面字号 macOS / Linux 13、Windows 14
+/// 且用 Segoe UI；macOS 的分隔线 0.5 pt。风格自己写了字号、字体的照风格。
 pub fn preset_for(name: &str, os: crate::Os) -> Option<Form> {
-    let mut f = preset(name)?;
-    // 界面字号：平台的正文字号（原生风格 spec §1）。
-    f.ui_font_size = crate::metrics::for_os(os).body;
+    let s = crate::style::find_style(name, None)?;
+    let mut f = glass();
+    for (k, v) in &s.values {
+        let _ = crate::resolve::apply_key(&mut f, k, v);
+    }
+    platform(&mut f, os, &s.values);
+    Some(f)
+}
+
+/// 平台的最后调整；`set` 是风格写了的键（写了的不动）。
+pub fn platform(f: &mut Form, os: crate::Os, set: &[(String, toml::Value)]) {
+    let has = |k: &str| set.iter().any(|(n, _)| n == k);
+    if !has("shape.ui_font_size") {
+        // 界面字号：平台的正文字号（原生风格 spec §1）。
+        f.ui_font_size = crate::metrics::for_os(os).body;
+    }
     match os {
         crate::Os::MacOs => {
-            if f.border > 0.0 {
+            if f.border > 0.0 && f.border <= 1.0 {
                 f.border = 0.5;
             }
         }
         crate::Os::Windows => {
-            // Windows 11 的界面字体；没装的机器上系统自己退回 Segoe UI。
-            f.ui_font = "Segoe UI Variable".into();
+            if !has("shape.ui_font") {
+                // Windows 11 的界面字体；没装的机器上系统自己退回 Segoe UI。
+                f.ui_font = "Segoe UI Variable".into();
+            }
         }
         crate::Os::Linux => {}
+    }
+}
+
+/// 一个风格不套平台调整（测试、预览用）。
+pub fn preset(name: &str) -> Option<Form> {
+    let s = crate::style::find_style(name, None)?;
+    let mut f = glass();
+    for (k, v) in &s.values {
+        let _ = crate::resolve::apply_key(&mut f, k, v);
     }
     Some(f)
 }
 
-/// 一个预设（spec §5.3 的表；其余项用 §5.5 的默认）。
-pub fn preset(name: &str) -> Option<Form> {
-    let base = Form {
+/// 玻璃风格（默认）的全部值：风格文件没写的键都取这里。
+pub fn glass() -> Form {
+    Form {
         title_bar: TitleBar::Unified,
         panels: Panels::Flat,
         gap: 0.0,
-        radius: 6.0,
-        shadow: Shadow::None,
+        radius: 8.0,
+        shadow: Shadow::Small,
         border: 1.0,
         density: Density::Standard,
         ui_font: String::new(),
@@ -159,47 +342,45 @@ pub fn preset(name: &str) -> Option<Form> {
         line_height: 1.2,
         // 竖线光标（照 Warp、现在的编辑器）。
         cursor_style: CursorStyle::Bar,
-        cursor_blink: false,
-        inactive_dim: 0.25,
+        cursor_blink: true,
+        inactive_dim: 0.15,
         terminal_padding: 10.0,
         sidebar_side: SidebarSide::Left,
-        sidebar_width: 220.0,
-        sidebar_rows: vec!["branch".into(), "port".into(), "latest".into()],
+        sidebar_width: 230.0,
+        sidebar_rows: ["branch", "dir", "latest", "agent", "port"]
+            .map(String::from)
+            .to_vec(),
         window_opacity: 1.0,
         motion: true,
-        tab_bar: TabBar::Bar,
+        tab_bar: TabBar::TitleRow,
         tab_bar_show: TabShow::Always,
-    };
-    Some(match name {
-        "flat" => base,
-        "floating" => Form {
-            panels: Panels::Floating,
-            gap: 10.0,
-            radius: 12.0,
-            shadow: Shadow::Medium,
-            ..base
-        },
-        "paper" => Form {
-            panels: Panels::Floating,
-            gap: 8.0,
-            radius: 10.0,
-            shadow: Shadow::Small,
-            border: 0.0,
-            density: Density::Comfortable,
-            ..base
-        },
-        "sharp" => Form {
-            radius: 0.0,
-            ..base
-        },
-        "compact" => Form {
-            title_bar: TitleBar::Compact,
-            radius: 4.0,
-            density: Density::Compact,
-            ..base
-        },
-        _ => return None,
-    })
+        material: true,
+        surface_opacity: 1.0,
+        background: Background::Theme,
+        wash_colors: vec!["accent".into(), "accent2".into()],
+        wash_strength: 0.6,
+        image: String::new(),
+        image_opacity: 1.0,
+        image_blur: 0.0,
+        heading_font: String::new(),
+        separators: Separators::Hairline,
+        tabs_place: TabsPlace::Title,
+        tabs_shape: TabsShape::Flush,
+        tabs_accent: Edge::Top,
+        row_style: RowStyle::Stripe,
+        row_lines: 3,
+        rail_enabled: true,
+        rail_panels: RailPanel::ALL.to_vec(),
+        rail_icons: RailIcons::Title,
+        rail_width: 280.0,
+        composer_style: ComposerStyle::Warp,
+        composer_chips: COMPOSER_CHIPS.map(String::from).to_vec(),
+        composer_hints: true,
+        blocks_style: BlocksStyle::Edge,
+        blocks_meta: BlocksMeta::Hover,
+        agent_mark: true,
+        seal: false,
+    }
 }
 
 #[cfg(test)]

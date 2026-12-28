@@ -163,7 +163,7 @@ pub fn initial(cfg: &AppearanceConfig, r: &berth_theme::Resolved) -> Values {
     put("ui_font_size", num(f.ui_font_size));
     put("sidebar_width", num(f.sidebar_width));
     put("ui_font", f.ui_font.clone());
-    for row in ["latest", "port", "dir"] {
+    for row in berth_theme::form::SIDEBAR_ROWS {
         put(
             &format!("row_{row}"),
             if f.sidebar_rows.iter().any(|r| r == row) {
@@ -200,7 +200,8 @@ fn setting(key: &str, v: &str) -> Option<Setting> {
 }
 
 fn rows(v: &Values) -> Vec<String> {
-    ["port", "dir", "latest"]
+    // 页面上没开关的（分支、agent 状态）也照原值写回，不丢。
+    berth_theme::form::SIDEBAR_ROWS
         .into_iter()
         .filter(|r| v.get(&format!("row_{r}")).is_some_and(|x| x == "1"))
         .map(str::to_string)
@@ -587,6 +588,8 @@ pub fn form(
         toggle("row_latest", tr!("agent 最新的一句话"), values),
         toggle("row_port", tr!("端口"), values),
         toggle("row_dir", tr!("目录"), values),
+        toggle("row_branch", tr!("分支"), values),
+        toggle("row_agent", tr!("agent 状态"), values),
         Item::Input {
             key: "ui_font".into(),
             label: tr!("界面字体（空着 = 系统的）").into(),
@@ -676,7 +679,7 @@ mod tests {
         let mut p = page(AppearanceConfig::default());
         assert_eq!(p.edits(|_| None), Vec::new());
         pick(&mut p, "radius", "4");
-        pick(&mut p, "row_dir", "1");
+        pick(&mut p, "row_dir", "0");
         assert_eq!(
             p.edits(|_| None),
             vec![
@@ -684,7 +687,11 @@ mod tests {
                 (
                     "appearance",
                     "sidebar_rows",
-                    Setting::List(vec!["port".into(), "dir".into(), "latest".into()])
+                    Setting::List(
+                        ["branch", "port", "latest", "agent"]
+                            .map(String::from)
+                            .to_vec()
+                    )
                 ),
             ]
         );

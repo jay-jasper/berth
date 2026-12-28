@@ -1,0 +1,4 @@
+# 玻璃（默认）：像 macOS 自带应用。值就是 form.rs 的 glass()，这里只写名字。
+name = "玻璃"
+name_en = "Glass"
+pairs_with = "系统"

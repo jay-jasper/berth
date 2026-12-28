@@ -9,6 +9,7 @@ pub mod import;
 pub mod metrics;
 pub mod model;
 pub mod resolve;
+pub mod style;
 
 pub use builtin::{DEFAULT_THEME, ICONS, builtins, find_builtin};
 pub use color::Rgba;

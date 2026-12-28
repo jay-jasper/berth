@@ -1,0 +1,12 @@
+# 旧造型预设「浮起」：两张卡片，留缝、阴影。
+name = "浮起"
+name_en = "Floating"
+
+[window]
+panels = "floating"
+gap = 10
+material = false
+
+[shape]
+radius = 12
+shadow = "medium"

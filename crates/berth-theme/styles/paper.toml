@@ -1,0 +1,14 @@
+# 旧造型预设「纸面」：浮起、无边框、宽松。
+name = "纸面"
+name_en = "Paper"
+
+[window]
+panels = "floating"
+gap = 8
+material = false
+
+[shape]
+radius = 10
+shadow = "small"
+border = 0
+density = "comfortable"

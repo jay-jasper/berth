@@ -1,0 +1,21 @@
+# 圆润：大圆角、胶囊、浮起卡片、个性标题字体、暖纸面。
+name = "圆润"
+name_en = "Rounded"
+pairs_with = "陶"
+
+[window]
+material = false
+
+[shape]
+radius = 16
+shadow = "medium"
+heading_font = "display"
+
+[tabs]
+shape = "pill"
+
+[composer]
+style = "card"
+
+[blocks]
+style = "card"

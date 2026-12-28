@@ -1,0 +1,20 @@
+# 水墨（中国风）：半透明宣纸、水墨晕染背景、宋体标题、印章。
+name = "水墨"
+name_en = "Ink Wash"
+pairs_with = "靛青·海棠"
+
+[window]
+material = false
+surface_opacity = 0.82
+background = "wash"
+wash_colors = ["accent", "accent2"]
+wash_strength = 0.6
+
+[shape]
+radius = 6
+heading_font = "serif-cjk"
+seal = true
+
+[tabs]
+shape = "underline"
+accent_edge = "bottom"

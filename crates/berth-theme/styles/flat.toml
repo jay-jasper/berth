@@ -1,0 +1,7 @@
+# 旧造型预设「扁平」（现在是风格）：铺满、细线、小圆角。
+name = "扁平"
+name_en = "Flat"
+
+[shape]
+radius = 6
+shadow = "none"

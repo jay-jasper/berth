@@ -1,6 +1,6 @@
 //! 配置里的 `[appearance]` → 用哪个主题、什么造型（spec §5.6）。数值夹在范围里，出问题的写进警告。
 
-use crate::form::{Form, preset_for};
+use crate::form::Form;
 use crate::{ThemeFile, Tokens};
 use std::path::Path;
 
@@ -31,6 +31,9 @@ impl Os {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppearanceConfig {
     pub theme: Option<String>,
+    /// 风格（界面重做 spec §5.2）；没写时看 `form`（旧名）。
+    pub style: Option<String>,
+    /// 旧的造型预设名：现在当作风格名。
     pub form: Option<String>,
     pub icon_follows_theme: bool,
     /// `[appearance]` 里其余的键（造型参数），原样交给 `resolve` 校验。
@@ -90,6 +93,10 @@ pub struct Resolved {
     pub theme: ThemeFile,
     pub tokens: Tokens,
     pub form: Form,
+    /// 实际用的风格名。
+    pub style: String,
+    /// 这个风格推荐的配色。
+    pub pairs_with: Option<String>,
 }
 
 /// themes 目录里的主题：(文件名不带扩展名, 主题)，按文件名排序。读不了的跳过。
@@ -159,7 +166,83 @@ fn shown(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(60).collect()
 }
 
-/// 一项造型参数；返回 Err(原因) 时这一项不改。
+/// 风格文件的 `节.键` → 原来就有的平铺键名（旧配置照旧能用）。
+const DOTTED: &[(&str, &str)] = &[
+    ("window.title_bar", "title_bar"),
+    ("window.panels", "panels"),
+    ("window.gap", "gap"),
+    ("window.opacity", "window_opacity"),
+    ("shape.radius", "radius"),
+    ("shape.density", "density"),
+    ("shape.shadow", "shadow"),
+    ("shape.border", "border"),
+    ("shape.ui_font", "ui_font"),
+    ("shape.ui_font_size", "ui_font_size"),
+    ("shape.motion", "motion"),
+    ("tabs.show", "tab_bar_show"),
+    ("sidebar.side", "sidebar_position"),
+    ("sidebar.width", "sidebar_width"),
+    ("sidebar.rows", "sidebar_rows"),
+    ("terminal.padding", "terminal_padding"),
+    ("terminal.line_height", "line_height"),
+    ("terminal.cursor", "cursor_style"),
+    ("terminal.cursor_blink", "cursor_blink"),
+    ("terminal.inactive_dim", "inactive_dim"),
+];
+
+/// 一个键在风格里叫什么（`节.键`）：旧的平铺键名换成新名；`tab_bar` 换成 `tabs.place`。
+/// 设置页「换风格清掉覆盖」用它判断哪些键属于风格。
+pub fn style_key(key: &str) -> Option<&'static str> {
+    if key == "tab_bar" {
+        return Some("tabs.place");
+    }
+    DOTTED
+        .iter()
+        .find(|(d, flat)| *d == key || *flat == key)
+        .map(|(d, _)| *d)
+        .or_else(|| STYLE_ONLY.iter().find(|k| **k == key).copied())
+}
+
+/// 只有新名字的键。
+const STYLE_ONLY: &[&str] = &[
+    "window.material",
+    "window.surface_opacity",
+    "window.background",
+    "window.wash_colors",
+    "window.wash_strength",
+    "window.image",
+    "window.image_opacity",
+    "window.blur",
+    "shape.heading_font",
+    "shape.separators",
+    "shape.seal",
+    "tabs.place",
+    "tabs.shape",
+    "tabs.accent_edge",
+    "sidebar.row_style",
+    "sidebar.row_lines",
+    "rail.enabled",
+    "rail.panels",
+    "rail.icons",
+    "rail.width",
+    "composer.style",
+    "composer.chips",
+    "composer.hints",
+    "blocks.style",
+    "blocks.meta",
+    "blocks.agent_mark",
+];
+
+/// 一项造型 / 布局参数（旧的平铺键名或风格的 `节.键`）；返回 Err(原因) 时这一项不改。
+pub fn apply_key(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
+    let key = DOTTED
+        .iter()
+        .find(|(d, _)| *d == key)
+        .map(|(_, flat)| *flat)
+        .unwrap_or(key);
+    apply(form, key, v)
+}
+
 fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
     use crate::form::*;
     let num = || {
@@ -170,6 +253,21 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
     };
     let word = || v.as_str().map(str::to_string).ok_or("a string".to_string());
     let flag = || v.as_bool().ok_or("true or false".to_string());
+    let list = |opts: &[&str]| -> Result<Vec<String>, String> {
+        let items = v.as_array().ok_or("a list")?;
+        let mut out = Vec::new();
+        let mut bad = Vec::new();
+        for i in items {
+            match i.as_str() {
+                Some(r) if opts.contains(&r) => out.push(r.to_string()),
+                other => bad.push(shown(other.unwrap_or("?"))),
+            }
+        }
+        match bad.is_empty() {
+            true => Ok(out),
+            false => Err(format!("unknown {} ({})", bad.join(", "), opts.join(", "))),
+        }
+    };
     let pick = |opts: &[&str]| -> Result<String, String> {
         let w = word()?;
         if opts.contains(&w.as_str()) {
@@ -202,19 +300,126 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
             }
         }
         "density" => {
-            form.density = match pick(&["compact", "standard", "comfortable"])?.as_str() {
+            // roomy 是风格文件里的叫法，和 comfortable 一样。
+            form.density = match pick(&["compact", "standard", "comfortable", "roomy"])?.as_str() {
                 "compact" => Density::Compact,
                 "standard" => Density::Standard,
                 _ => Density::Comfortable,
             }
         }
         "tab_bar" => {
-            form.tab_bar = match pick(&["bar", "title_row", "hidden"])?.as_str() {
-                "bar" => crate::form::TabBar::Bar,
-                "title_row" => crate::form::TabBar::TitleRow,
-                _ => crate::form::TabBar::Hidden,
+            form.tabs_place = match pick(&["bar", "title_row", "hidden"])?.as_str() {
+                "bar" => TabsPlace::Bar,
+                "title_row" => TabsPlace::Title,
+                _ => TabsPlace::Hidden,
+            };
+            form.tab_bar = tab_bar_of(form.tabs_place);
+        }
+        "tabs.place" => {
+            form.tabs_place = match pick(&["title", "bar", "sidebar", "hidden"])?.as_str() {
+                "title" => TabsPlace::Title,
+                "bar" => TabsPlace::Bar,
+                "sidebar" => TabsPlace::Sidebar,
+                _ => TabsPlace::Hidden,
+            };
+            form.tab_bar = tab_bar_of(form.tabs_place);
+        }
+        "tabs.shape" => {
+            form.tabs_shape = match pick(&["flush", "pill", "underline"])?.as_str() {
+                "flush" => TabsShape::Flush,
+                "pill" => TabsShape::Pill,
+                _ => TabsShape::Underline,
             }
         }
+        "tabs.accent_edge" => {
+            form.tabs_accent = match pick(&["top", "bottom"])?.as_str() {
+                "top" => Edge::Top,
+                _ => Edge::Bottom,
+            }
+        }
+        "window.material" => form.material = flag()?,
+        "window.background" => {
+            form.background = match pick(&["theme", "solid", "gradient", "wash", "image"])?.as_str()
+            {
+                "theme" => Background::Theme,
+                "solid" => Background::Solid,
+                "gradient" => Background::Gradient,
+                "wash" => Background::Wash,
+                _ => Background::Image,
+            }
+        }
+        "window.wash_colors" => {
+            let items = v.as_array().ok_or("a list")?;
+            let names: Vec<String> = items
+                .iter()
+                .filter_map(|i| i.as_str().map(|s| shown(s.trim())))
+                .filter(|s| !s.is_empty())
+                .take(4)
+                .collect();
+            if names.is_empty() {
+                return Err("a list of colour names or #rrggbb".into());
+            }
+            form.wash_colors = names;
+        }
+        "window.image" => form.image = word()?.trim().chars().take(1000).collect(),
+        "shape.heading_font" => form.heading_font = word()?.trim().chars().take(100).collect(),
+        "shape.separators" => {
+            form.separators = match pick(&["hairline", "rule", "none"])?.as_str() {
+                "hairline" => Separators::Hairline,
+                "rule" => Separators::Rule,
+                _ => Separators::None,
+            }
+        }
+        "shape.seal" => form.seal = flag()?,
+        "sidebar.row_style" => {
+            form.row_style = match pick(&["stripe", "filled", "plain"])?.as_str() {
+                "stripe" => RowStyle::Stripe,
+                "filled" => RowStyle::Filled,
+                _ => RowStyle::Plain,
+            }
+        }
+        "rail.enabled" => form.rail_enabled = flag()?,
+        "rail.panels" => {
+            let keys = RailPanel::ALL.map(|p| p.key());
+            let got = list(&keys);
+            // 认得的照用，认不得的另说。
+            if let Ok(names) = &got {
+                form.rail_panels = names
+                    .iter()
+                    .filter_map(|n| RailPanel::ALL.into_iter().find(|p| p.key() == n))
+                    .collect();
+            }
+            got?;
+        }
+        "rail.icons" => {
+            form.rail_icons = match pick(&["title", "edge"])?.as_str() {
+                "title" => RailIcons::Title,
+                _ => RailIcons::Edge,
+            }
+        }
+        "composer.style" => {
+            form.composer_style = match pick(&["warp", "card", "bare"])?.as_str() {
+                "warp" => ComposerStyle::Warp,
+                "card" => ComposerStyle::Card,
+                _ => ComposerStyle::Bare,
+            }
+        }
+        "composer.chips" => form.composer_chips = list(&COMPOSER_CHIPS)?,
+        "composer.hints" => form.composer_hints = flag()?,
+        "blocks.style" => {
+            form.blocks_style = match pick(&["edge", "card", "line"])?.as_str() {
+                "edge" => BlocksStyle::Edge,
+                "card" => BlocksStyle::Card,
+                _ => BlocksStyle::Line,
+            }
+        }
+        "blocks.meta" => {
+            form.blocks_meta = match pick(&["hover", "always"])?.as_str() {
+                "hover" => BlocksMeta::Hover,
+                _ => BlocksMeta::Always,
+            }
+        }
+        "blocks.agent_mark" => form.agent_mark = flag()?,
         "tab_bar_show" => {
             form.tab_bar_show = match pick(&["always", "multiple"])?.as_str() {
                 "always" => crate::form::TabShow::Always,
@@ -275,6 +480,12 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
                 "inactive_dim" => form.inactive_dim = clamped,
                 "terminal_padding" => form.terminal_padding = clamped,
                 "sidebar_width" => form.sidebar_width = clamped,
+                "window.surface_opacity" => form.surface_opacity = clamped,
+                "window.wash_strength" => form.wash_strength = clamped,
+                "window.image_opacity" => form.image_opacity = clamped,
+                "window.blur" => form.image_blur = clamped,
+                "sidebar.row_lines" => form.row_lines = clamped.round() as u8,
+                "rail.width" => form.rail_width = clamped,
                 _ => form.window_opacity = clamped,
             }
             if clamped != n {
@@ -283,6 +494,194 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn tab_bar_of(p: crate::form::TabsPlace) -> crate::form::TabBar {
+    use crate::form::{TabBar, TabsPlace};
+    match p {
+        TabsPlace::Title => TabBar::TitleRow,
+        TabsPlace::Bar => TabBar::Bar,
+        TabsPlace::Sidebar | TabsPlace::Hidden => TabBar::Hidden,
+    }
+}
+
+/// 一个 `Form` 的全部风格键（`节.键`，按节排好）：存为 / 导出、设置页比较「和风格不同」用。
+/// 每个值都能原样交给 `apply_key`。
+pub fn form_values(f: &Form) -> Vec<(String, toml::Value)> {
+    use crate::form::*;
+    use toml::Value as V;
+    let s = |x: &str| V::String(x.to_string());
+    let n = |x: f32| V::Float(f64::from((x * 100.0).round() / 100.0));
+    let strs = |xs: &[String]| V::Array(xs.iter().map(|x| s(x)).collect());
+    let out: Vec<(&str, V)> = vec![
+        (
+            "window.title_bar",
+            s(match f.title_bar {
+                TitleBar::System => "system",
+                TitleBar::Unified => "unified",
+                TitleBar::Compact => "compact",
+            }),
+        ),
+        (
+            "window.panels",
+            s(match f.panels {
+                Panels::Flat => "flat",
+                Panels::Floating => "floating",
+            }),
+        ),
+        ("window.gap", n(f.gap)),
+        ("window.opacity", n(f.window_opacity)),
+        ("window.material", V::Boolean(f.material)),
+        ("window.surface_opacity", n(f.surface_opacity)),
+        (
+            "window.background",
+            s(match f.background {
+                Background::Theme => "theme",
+                Background::Solid => "solid",
+                Background::Gradient => "gradient",
+                Background::Wash => "wash",
+                Background::Image => "image",
+            }),
+        ),
+        ("window.wash_colors", strs(&f.wash_colors)),
+        ("window.wash_strength", n(f.wash_strength)),
+        ("window.image", s(&f.image)),
+        ("window.image_opacity", n(f.image_opacity)),
+        ("window.blur", n(f.image_blur)),
+        ("shape.radius", n(f.radius)),
+        (
+            "shape.density",
+            s(match f.density {
+                Density::Compact => "compact",
+                Density::Standard => "standard",
+                Density::Comfortable => "comfortable",
+            }),
+        ),
+        (
+            "shape.shadow",
+            s(match f.shadow {
+                Shadow::None => "none",
+                Shadow::Small => "small",
+                Shadow::Medium => "medium",
+                Shadow::Large => "large",
+            }),
+        ),
+        ("shape.border", n(f.border)),
+        (
+            "shape.separators",
+            s(match f.separators {
+                Separators::Hairline => "hairline",
+                Separators::Rule => "rule",
+                Separators::None => "none",
+            }),
+        ),
+        ("shape.ui_font", s(&f.ui_font)),
+        ("shape.heading_font", s(&f.heading_font)),
+        ("shape.ui_font_size", n(f.ui_font_size)),
+        ("shape.motion", V::Boolean(f.motion)),
+        ("shape.seal", V::Boolean(f.seal)),
+        (
+            "tabs.place",
+            s(match f.tabs_place {
+                TabsPlace::Title => "title",
+                TabsPlace::Bar => "bar",
+                TabsPlace::Sidebar => "sidebar",
+                TabsPlace::Hidden => "hidden",
+            }),
+        ),
+        (
+            "tabs.show",
+            s(match f.tab_bar_show {
+                TabShow::Always => "always",
+                TabShow::Multiple => "multiple",
+            }),
+        ),
+        (
+            "tabs.shape",
+            s(match f.tabs_shape {
+                TabsShape::Flush => "flush",
+                TabsShape::Pill => "pill",
+                TabsShape::Underline => "underline",
+            }),
+        ),
+        (
+            "tabs.accent_edge",
+            s(match f.tabs_accent {
+                Edge::Top => "top",
+                Edge::Bottom => "bottom",
+            }),
+        ),
+        (
+            "sidebar.side",
+            s(match f.sidebar_side {
+                SidebarSide::Left => "left",
+                SidebarSide::Right => "right",
+            }),
+        ),
+        ("sidebar.width", n(f.sidebar_width)),
+        ("sidebar.rows", strs(&f.sidebar_rows)),
+        (
+            "sidebar.row_style",
+            s(match f.row_style {
+                RowStyle::Stripe => "stripe",
+                RowStyle::Filled => "filled",
+                RowStyle::Plain => "plain",
+            }),
+        ),
+        ("sidebar.row_lines", V::Integer(i64::from(f.row_lines))),
+        ("rail.enabled", V::Boolean(f.rail_enabled)),
+        (
+            "rail.panels",
+            V::Array(f.rail_panels.iter().map(|p| s(p.key())).collect()),
+        ),
+        (
+            "rail.icons",
+            s(match f.rail_icons {
+                RailIcons::Title => "title",
+                RailIcons::Edge => "edge",
+            }),
+        ),
+        ("rail.width", n(f.rail_width)),
+        (
+            "composer.style",
+            s(match f.composer_style {
+                ComposerStyle::Warp => "warp",
+                ComposerStyle::Card => "card",
+                ComposerStyle::Bare => "bare",
+            }),
+        ),
+        ("composer.chips", strs(&f.composer_chips)),
+        ("composer.hints", V::Boolean(f.composer_hints)),
+        (
+            "blocks.style",
+            s(match f.blocks_style {
+                BlocksStyle::Edge => "edge",
+                BlocksStyle::Card => "card",
+                BlocksStyle::Line => "line",
+            }),
+        ),
+        (
+            "blocks.meta",
+            s(match f.blocks_meta {
+                BlocksMeta::Hover => "hover",
+                BlocksMeta::Always => "always",
+            }),
+        ),
+        ("blocks.agent_mark", V::Boolean(f.agent_mark)),
+        ("terminal.padding", n(f.terminal_padding)),
+        ("terminal.line_height", n(f.line_height)),
+        (
+            "terminal.cursor",
+            s(match f.cursor_style {
+                CursorStyle::Block => "block",
+                CursorStyle::Bar => "bar",
+                CursorStyle::Underline => "underline",
+            }),
+        ),
+        ("terminal.cursor_blink", V::Boolean(f.cursor_blink)),
+        ("terminal.inactive_dim", n(f.inactive_dim)),
+    ];
+    out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 /// 没写 `form` 时这个主题配哪个造型预设。
@@ -296,7 +695,18 @@ pub fn default_form(theme: &str) -> &'static str {
 
 pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved, Vec<String>) {
     let mut w = Vec::new();
-    let name = cfg.theme.as_deref().unwrap_or(crate::DEFAULT_THEME);
+    // 风格「连配色一起存」时带的配色：没写 theme 时用它。
+    let style_theme = cfg
+        .style
+        .as_deref()
+        .or(cfg.form.as_deref())
+        .and_then(|n| crate::style::find_style(n, dir))
+        .and_then(|s| s.theme);
+    let name = cfg
+        .theme
+        .as_deref()
+        .or(style_theme.as_deref())
+        .unwrap_or(crate::DEFAULT_THEME);
     let system = name == SYSTEM_THEME.0 || name.eq_ignore_ascii_case(SYSTEM_THEME.1);
     let found = match system {
         // 还没读到系统的外观：先按浅色、主题自己的强调色。
@@ -311,21 +721,35 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         ));
         crate::find_builtin(crate::DEFAULT_THEME).expect("default theme is built in")
     });
-    let default_form = default_form(&theme.name);
-    let mut form = match cfg.form.as_deref().map(|f| (f, preset_for(f, os))) {
-        Some((_, Some(f))) => f,
-        Some((bad, None)) => {
-            w.push(format!(
-                "appearance.form: {} ({})",
-                shown(bad),
-                crate::form::PRESETS.join(" / ")
-            ));
-            preset_for(default_form, os).expect("preset")
+    // 风格：写了 style 用它，否则旧的 form，再否则主题配的旧预设（晚霞、纸面），最后玻璃。
+    let wanted =
+        cfg.style
+            .as_deref()
+            .or(cfg.form.as_deref())
+            .unwrap_or(match default_form(&theme.name) {
+                "flat" => crate::style::DEFAULT_STYLE,
+                other => other,
+            });
+    let style = crate::style::find_style(wanted, dir).unwrap_or_else(|| {
+        w.push(format!(
+            "appearance.style: no style named {}; using {}",
+            shown(wanted),
+            crate::style::DEFAULT_STYLE
+        ));
+        crate::style::find_style(crate::style::DEFAULT_STYLE, None).expect("default style")
+    });
+    let mut form = crate::form::glass();
+    for (k, v) in &style.values {
+        if let Err(why) = apply_key(&mut form, k, v) {
+            w.push(match why.as_str() {
+                "" => format!("style {}: unknown key {}", style.name, shown(k)),
+                why => format!("style {}: {}: {why}", style.name, shown(k)),
+            });
         }
-        None => preset_for(default_form, os).expect("preset"),
-    };
+    }
+    crate::form::platform(&mut form, os, &style.values);
     for (k, v) in &cfg.overrides {
-        if let Err(why) = apply(&mut form, k, v) {
+        if let Err(why) = apply_key(&mut form, k, v) {
             w.push(match why.as_str() {
                 "" => format!("appearance: unknown key {}", shown(k)),
                 why => format!("appearance.{}: {why}", shown(k)),
@@ -350,6 +774,8 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
             theme,
             tokens,
             form,
+            style: style.name,
+            pairs_with: style.pairs_with,
         },
         w,
     )
@@ -367,6 +793,7 @@ mod tests {
     ) -> AppearanceConfig {
         AppearanceConfig {
             theme: theme.map(str::to_string),
+            style: None,
             form: form.map(str::to_string),
             icon_follows_theme: false,
             overrides: kv.iter().map(|(k, v)| (k.to_string(), v.clone())).collect(),
@@ -500,7 +927,8 @@ mod tests {
         let (r, _) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
         assert_eq!(
             (r.form.tab_bar, r.form.tab_bar_show),
-            (TabBar::Bar, TabShow::Always)
+            // 界面重做：默认标签在标题栏里。
+            (TabBar::TitleRow, TabShow::Always)
         );
         let (r, w) = resolve(
             &cfg(
@@ -624,7 +1052,7 @@ mod tests {
             None,
             Os::MacOs,
         );
-        assert_eq!(r.form.radius, crate::form::preset("flat").unwrap().radius);
+        assert_eq!(r.form.radius, crate::form::glass().radius);
         assert_eq!(w.len(), 1);
     }
 

@@ -1075,6 +1075,7 @@ mod tests {
                 keys: vec![("new_pane".into(), "cmd+shift+n".into())],
                 appearance: berth_theme::AppearanceConfig {
                     theme: Some("纸面".into()),
+                    style: None,
                     form: None,
                     icon_follows_theme: true,
                     overrides: vec![("radius".into(), toml::Value::Integer(4))],

@@ -1,0 +1,7 @@
+# 旧造型预设「锐角」（原名 sharp）：零圆角，其余同扁平。
+name = "锐角"
+name_en = "Square"
+
+[shape]
+radius = 0
+shadow = "none"

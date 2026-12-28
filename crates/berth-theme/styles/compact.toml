@@ -1,0 +1,11 @@
+# 旧造型预设「紧凑」：矮标题栏、紧凑行距。
+name = "紧凑"
+name_en = "Compact"
+
+[window]
+title_bar = "compact"
+
+[shape]
+radius = 4
+shadow = "none"
+density = "compact"
