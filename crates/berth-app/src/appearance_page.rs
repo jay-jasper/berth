@@ -630,18 +630,17 @@ pub fn form(page: &Page, os: Os) -> Form {
     ));
 
     // —— 自定义 ——
-    let group =
-        |title: &str, list: Vec<(Option<(&str, &str)>, Item)>, items: &mut Vec<Item>| {
-            items.push(Item::Muted(title.to_string()));
-            for (key, item) in list {
-                items.push(item);
-                if let Some((k, label)) = key
-                    && changed(k)
-                {
-                    items.push(reset(k, label));
-                }
+    let group = |title: &str, list: Vec<(Option<(&str, &str)>, Item)>, items: &mut Vec<Item>| {
+        items.push(Item::Muted(title.to_string()));
+        for (key, item) in list {
+            items.push(item);
+            if let Some((k, label)) = key
+                && changed(k)
+            {
+                items.push(reset(k, label));
             }
-        };
+        }
+    };
     let text_item = |s: &str| (None, Item::Text(s.to_string()));
     let mut window = vec![
         text_item(tr!("标题栏（重启 Berth 后生效）")),

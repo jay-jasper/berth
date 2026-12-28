@@ -96,43 +96,63 @@ All of them can be changed on the Shortcuts page of Settings or under `[keys]`, 
 - **Data and logs**: `~/Library/Application Support/Berth` on macOS, `%LOCALAPPDATA%\Berth` on Windows, `~/.local/share/berth` on
   Linux. The daemon's log is `logs/berthd.log` in there.
 
-## Appearance and themes
+## Appearance: styles and colours
 
-- **Switching themes**: Settings (`Cmd+,` / `Ctrl+Shift+,`) → "Appearance…". The swatches hold 17 built-in themes (Dusk, Afterglow,
-  Paper, Harbor, Mint, Ocean, Grape, Ink, Sakura, plus Nord, Solarized, Dracula, Catppuccin, Gruvbox, Tokyo Night); click one and it
-  applies at once. "Save" writes the config; "Cancel" or Esc goes back. With "Dock icon follows the theme" on, a theme paired with an
-  icon set changes the icon too.
-- **Importing themes from other apps**: the last swatch "+ Import…", or `berth theme import <file>`. iTerm2 `.itermcolors` (XML),
-  Ghostty, base16 (YAML), Warp (YAML) and Berth's own TOML are recognised by content. Imported themes live in `themes/` in the config
-  directory and can be edited by hand. `berth theme ls` lists them all.
-- **Form**: five presets (Flat, Floating, Paper, Sharp, Compact), each adjustable: title bar (system / unified / compact), panels
-  (edge to edge / floating), shadow, density, corner radius, panel gap, terminal padding, dimming of unfocused splits, terminal line
-  height, interface font and size, sidebar width and side, cursor (style, blink), what each sidebar row shows, motion, window opacity
-  (macOS only, applies to new windows). Title bar, panels and sidebar
-  side take effect after restarting Berth; the rest at once. On Windows and Linux, "unified" and "compact" are marked
-  experimental (not yet verified on real machines).
+> The layout is new: the title bar is the tab bar, sidebar task rows have colour stripes, and there is a side panel. To get the old
+> look back: Settings → Appearance → Tabs "Own row", and turn the side panel off.
+
+Appearance has two parts you can mix freely: a **style** (layout and shape) and **colours**. Settings (`Cmd+,` / `Ctrl+Shift+,`) →
+"Appearance"; a click applies at once.
+
+- **Styles**: four new ones — **Glass** (default, like built-in macOS apps: frosted sidebar, hairlines), **Rounded** (large radii, pill
+  tabs, floating cards, a display heading font), **Modernist** (no radius, bold rules, high contrast), **Ink Wash** (translucent paper,
+  a generated ink-wash background, serif headings, the 泊 seal) — plus the old Flat, Floating, Paper, Square and Compact.
+  "Use this style's suggested colours" switches to the colours it pairs with. Switching style changes only the style: layout items you
+  changed yourself are cleared and an "Undo" row brings them back; colours stay.
+- **Colours** are grouped by family: Berth originals (Dusk, Afterglow, Paper… Terracotta), **Chinese traditional** (Orange & Dusk,
+  Night Blue & Faded Rose, Autumn Gold & Ink Plum, Indigo & Begonia, Starry Night), classics (Nord, Solarized, Dracula, Catppuccin,
+  Gruvbox, Tokyo Night) and imported ones. Frosted glass is tinted with whichever colours you pick.
+- **Customising** (grouped): window and background (title bar, panels, frosted glass, background: from the colours / solid / gradient /
+  ink wash / image, panel opacity), shape (radius, density, shadow, separators, interface and heading fonts, size, motion, seal), tabs
+  (title bar / own row / sidebar / hidden; flush / pill / underline), sidebar (side, width, task rows: stripe / filled / plain, what each
+  row shows, lines per row), side panel (on/off, where the icons go, width, which panels), input box (docked / floating card / bare, chips,
+  key hints), command blocks (edge bar / cards / lines only, duration on hover or always, ✦ on agent-written commands) and terminal
+  (padding, line height, cursor, blink, dimming). Items that differ from the style get "↺" to reset them.
+- **My styles**: "Save as my style" (optionally with the colours) writes into `styles/` in the config directory; "Export to a file…" saves
+  one elsewhere to share; the swatches' "+ Import…" accepts style files. CLI: `berth style ls`, `berth style import <file>`,
+  `berth style export <name> [file]`.
+- **Side panel**: four icons at the right of the title bar — changes (files this pane changed with line counts; click to review), files
+  (current directory; click a folder to enter it, a file to open a file tab), ports, sessions (agents in this window; click to jump).
+  Click again to close.
 - **In the config file**:
 
   ```toml
   [appearance]
-  theme = "Afterglow"     # Chinese name, English name, or a file name in themes/
-  form = "floating"       # flat | floating | paper | sharp | compact
+  style = "Ink Wash"          # Chinese name, English name, or a file in styles/ (the old form = "floating" still works)
+  theme = "Indigo & Begonia"  # colours
   icon_follows_theme = true
-  radius = 12             # 0–20
-  gap = 10                # 0–16
-  terminal_padding = 8    # 0–24 (at least 0.3 × radius when floating)
-  inactive_dim = 0.25     # 0–0.6
-  line_height = 1.2       # 1.0–1.6
-  ui_font_size = 13       # 11–16
-  sidebar_width = 220     # 160–360
-  sidebar_position = "left"
-  sidebar_rows = ["latest", "port"]   # latest, port, dir
-  title_bar = "unified"   # system | unified | compact
-  cursor_style = "block"  # block | bar | underline
+  # Per-item overrides use the style file's "section.key" (quoted):
+  "tabs.place" = "bar"        # title | bar | sidebar | hidden
+  "shape.radius" = 10         # 0–20
+  "sidebar.rows" = ["agent", "latest", "dir"]
+  "composer.style" = "card"   # warp | card | bare
   ```
 
-  Out-of-range values are clamped, invalid ones ignored, and both reported in the status line. Imported themes too dark to read are
-  lightened automatically (also reported). `[colors]` still overrides individual terminal colors on top of the theme.
+  The old flat keys (`radius = 12`, `tab_bar = "bar"`, `sidebar_rows = [...]`) still work. Out-of-range values are clamped and invalid
+  ones ignored; when the config has problems a "⚠ Config N" badge appears at the bottom of the sidebar — click it for the list.
+  `[colors]` still overrides individual terminal colours on top of the theme.
+- **Writing your own style**: `styles/mine.toml`, only what differs from Glass:
+
+  ```toml
+  name = "Mine"
+  pairs_with = "Ink"
+  [shape]
+  radius = 4
+  separators = "rule"
+  [tabs]
+  shape = "underline"
+  ```
+
 - **Writing your own theme**: `themes/my-theme.toml`, three colors at minimum:
 
   ```toml

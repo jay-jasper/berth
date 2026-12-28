@@ -82,39 +82,56 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
 - **数据与日志**：macOS `~/Library/Application Support/Berth`，Windows `%LOCALAPPDATA%\Berth`，Linux `~/.local/share/berth`。
   daemon 的日志是里面的 `logs/berthd.log`。
 
-## 外观与主题
+## 外观：风格与配色
 
-- **换主题**：设置（`Cmd+,` / `Ctrl+Shift+,`）→「外观…」。色板里是内置的 17 套（暮色、晚霞、纸面、港湾、薄荷、深海、葡萄、墨、樱，
-  以及 Nord、Solarized、Dracula、Catppuccin、Gruvbox、Tokyo Night），点一下立刻换；「保存」写进配置，「取消」或 Esc 回到原来的样子。
-  「程序坞图标跟着主题换」开着时，换成与图标成对的主题会顺手换图标。
-- **导入别家的主题**：色板最后一块「＋ 导入…」，或命令行 `berth theme import <文件>`。认 iTerm2 的 `.itermcolors`（XML）、Ghostty、
-  base16（YAML）、Warp（YAML）与 Berth 自己的 TOML，按内容判断格式。导入的主题放在配置目录的 `themes/` 里，能手改。`berth theme ls` 列出全部。
-- **造型**：平铺、浮起、纸片、锐利、紧凑五个预设，选了还能逐项改：标题栏（系统 / 融合 / 紧凑）、面板（铺满 / 浮起）、阴影、密度、
-  圆角、面板间距、终端留白、没选中的栏变暗、终端行高、界面字号与字体、侧栏宽度与位置、光标（样式、闪烁）、侧栏每行显示什么、动效、
-  窗口不透明度（只在 macOS，新开的窗口生效）。
-  标题栏、面板、侧栏位置改了要重启 Berth；其余立刻生效。Windows、Linux 上「融合」「紧凑」标着实验（没有实机验收过）。
+> 界面布局换新了：标题栏就是标签栏，侧栏任务行带彩条，多了右栏。想回到旧的样子：设置 → 外观 →「标签」选「独立一条」、关掉「右栏」。
+
+外观分两样，可以任意搭配：**风格**管布局与造型，**配色**管颜色。设置（`Cmd+,` / `Ctrl+Shift+,`）→「外观」，点一下立刻换。
+
+- **风格**：内置四套新的——**玻璃**（默认，像 macOS 自带应用：毛玻璃侧栏、细线）、**圆润**（大圆角、胶囊标签、浮起卡片、
+  个性标题字体）、**锐利**（零圆角、粗线、高对比）、**水墨**（半透明宣纸、程序生成的水墨晕染背景、宋体标题、「泊」印章）；
+  另有原来的扁平、浮起、纸面、锐角、紧凑。卡片下面「用这个风格推荐的配色」一键换成搭它的配色。
+  换风格只换风格：你单独改过的布局项会清掉，页上出「撤销」，点了原样回来；配色不动。
+- **配色**：按家族分组——Berth 原创（暮色、晚霞、纸面……、陶）、**中国风**（香橙·暮紫、夜青·褪绯、秋金·墨紫、靛青·海棠、星夜，
+  用中国传统色）、经典（Nord、Solarized、Dracula、Catppuccin、Gruvbox、Tokyo Night）、导入的。
+  毛玻璃在任何配色下都按那个配色染色。
+- **自定义**（分组）：窗口与背景（标题栏、面板、毛玻璃、背景：跟配色 / 纯色 / 渐变 / 水墨晕染 / 图片、面板不透明度）、
+  造型（圆角、密度、阴影、分隔线、界面与标题字体、字号、动效、印章）、标签（标题栏里 / 独立一条 / 侧栏里 / 不显示；平贴 / 胶囊 / 下划线）、
+  侧栏（左右、宽度、任务行：彩条 / 填色 / 无、每行显示什么、最多几行）、右栏（开关、图标放哪、宽度、哪几个面板）、
+  输入框（贴边 / 浮起卡片 / 无框、胶囊、按键提示）、命令块（边条 / 卡片 / 只有分隔线、用时悬停写还是总是写、agent 写的命令带 ✦）、
+  终端（留白、行高、光标、闪烁、没选中的栏变暗）。和风格不同的项后面有「↺」回到风格的值。
+- **我的风格**：起个名字「存为我的风格」（可勾「连配色一起存」），放进配置目录的 `styles/`；「导出成文件…」存到别处分享；
+  色板的「＋ 导入…」认得风格文件。命令行：`berth style ls`、`berth style import <文件>`、`berth style export <名字> [文件]`。
+- **右栏**：标题栏右边四个图标——改动（这个 pane 改了哪些文件、增删几行，点了开审查）、文件（当前目录，点目录进去、点文件开文件标签）、
+  端口、会话（这个窗口的 agent，点了跳过去）。再点一次收起。
 - **写在配置里**：
 
   ```toml
   [appearance]
-  theme = "晚霞"          # 中文名、英文名或 themes/ 里的文件名
-  form = "floating"       # flat | floating | paper | sharp | compact
+  style = "水墨"            # 风格：中文名、英文名或 styles/ 里的文件名（旧的 form = "floating" 照旧能用）
+  theme = "靛青·海棠"        # 配色
   icon_follows_theme = true
-  radius = 12             # 0–20
-  gap = 10                # 0–16
-  terminal_padding = 8    # 0–24（浮起时至少是圆角的 0.3 倍）
-  inactive_dim = 0.25     # 0–0.6
-  line_height = 1.2       # 1.0–1.6
-  ui_font_size = 13       # 11–16
-  sidebar_width = 220     # 160–360
-  sidebar_position = "left"
-  sidebar_rows = ["latest", "port"]   # latest、port、dir
-  title_bar = "unified"   # system | unified | compact
-  cursor_style = "block"  # block | bar | underline
+  # 逐项改，键名就是风格文件里的「节.键」（要加引号）：
+  "tabs.place" = "bar"      # title | bar | sidebar | hidden
+  "shape.radius" = 10       # 0–20
+  "sidebar.rows" = ["agent", "latest", "dir"]
+  "composer.style" = "card" # warp | card | bare
   ```
 
-  超出范围的按边界值用，写错的不用；都会在状态行说。导入的主题颜色太暗看不清时会自动调亮（也会说）。
-  `[colors]` 照旧可以单独改终端的几种颜色，优先于主题。
+  旧的平铺写法（`radius = 12`、`tab_bar = "bar"`、`sidebar_rows = [...]`）照旧有效。超出范围的按边界值用，写错的不用；
+  配置有问题时侧栏底部出「⚠ 配置 N」，点了看每一条。`[colors]` 照旧可以单独改终端的几种颜色，优先于配色。
+- **自己写风格**：`styles/我的.toml`，只写和玻璃不一样的：
+
+  ```toml
+  name = "我的"
+  pairs_with = "墨"
+  [shape]
+  radius = 4
+  separators = "rule"
+  [tabs]
+  shape = "underline"
+  ```
+
 - **自己写主题**：`themes/我的主题.toml`，最少三种颜色：
 
   ```toml
