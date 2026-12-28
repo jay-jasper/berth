@@ -38,6 +38,7 @@ use crate::types::{
 pub mod appearance;
 pub mod chat_view;
 mod chrome;
+mod hover;
 pub mod file_find;
 mod icon_paths;
 pub mod icons;
