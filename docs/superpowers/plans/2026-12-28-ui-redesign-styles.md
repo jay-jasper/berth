@@ -58,7 +58,7 @@
 - 旧键映射（`apply` 里）：`tab_bar = "bar"|"title_row"|"hidden"` → `tabs.place = bar|title|hidden`；`tab_bar_show` → `tabs.show`；`sidebar_position` → `sidebar.side`；`sidebar_width` → `sidebar.width`；`sidebar_rows` → `sidebar.rows`；`radius/border/density/shadow/ui_font/ui_font_size/motion` → `shape.*`；`terminal_padding/line_height/cursor_style/cursor_blink/inactive_dim` → `terminal.*`；`window_opacity/title_bar/panels/gap` → `window.*`。
 - `sidebar.rows` 合法值：`branch`、`dir`、`latest`、`agent`、`port`（旧的四个 + `agent`）。
 
-- [ ] **Step 1: 写失败的测试**（`style.rs`）
+- [x] **Step 1: 写失败的测试**（`style.rs`）
 
 ```rust
 #[test] fn builtin_styles_parse_and_cover_the_spec() {
@@ -116,13 +116,13 @@
 ```
 （`cfg_style`、`cfg_kv`、`tempdir_with` 是 tests 里的小助手：唯一名字的临时目录。）
 
-- [ ] **Step 2: 跑，确认失败**　Run: `cargo test -q -p berth-theme` 　Expected: 编译失败（`builtin_styles`、`TabsPlace` 不存在）。
+- [x] **Step 2: 跑，确认失败**　Run: `cargo test -q -p berth-theme` 　Expected: 编译失败（`builtin_styles`、`TabsPlace` 不存在）。
 
-- [ ] **Step 3: 实现**：照 Interfaces 加类型与函数；九个风格文件的值照 spec §5.2–5.3 的表（玻璃 = §5.2 示例里的值；五个旧预设只写原 `preset()` 里不同的造型键，`sharp` 的中文名改「锐角」避免和「锐利」撞；`compact` 写 `shape.density = "compact"`）；`preset_for` 改成先 `find_style` 再套平台调整；`resolve` 顺序：风格 → `overrides` → 平台；`warnings` 文案沿用现有格式 `appearance.<键>: …`。
+- [x] **Step 3: 实现**：照 Interfaces 加类型与函数；九个风格文件的值照 spec §5.2–5.3 的表（玻璃 = §5.2 示例里的值；五个旧预设只写原 `preset()` 里不同的造型键，`sharp` 的中文名改「锐角」避免和「锐利」撞；`compact` 写 `shape.density = "compact"`）；`preset_for` 改成先 `find_style` 再套平台调整；`resolve` 顺序：风格 → `overrides` → 平台；`warnings` 文案沿用现有格式 `appearance.<键>: …`。
 
-- [ ] **Step 4: 跑，确认通过**　Run: `cargo test -q -p berth-theme` 　Expected: 全过（含原有测试；原 `presets_match_the_spec_table` 改成对风格文件）。
+- [x] **Step 4: 跑，确认通过**　Run: `cargo test -q -p berth-theme` 　Expected: 全过（含原有测试；原 `presets_match_the_spec_table` 改成对风格文件）。
 
-- [ ] **Step 5: 提交**　`git commit -m "feat(theme): 风格文件——四套新风格与五个旧预设、节.键 覆盖、旧键兼容"`
+- [x] **Step 5: 提交**　`git commit -m "feat(theme): 风格文件——四套新风格与五个旧预设、节.键 覆盖、旧键兼容"`
 
 ### Task 2: 配置与 `berth style` 命令
 
@@ -137,11 +137,11 @@
 - Consumes: Task 1 的 `parse_style`、`list_styles`、`find_style`、`style_text`。
 - Produces: `berth_client::config::styles_dir(paths: &Paths) -> PathBuf`（配置目录下 `styles/`）；`import` 校验能 `parse_style`、按 `name` 取文件名（`slug`），重名加 `-2`；`export` 写出 `style_text`（内置风格也能导出）。
 
-- [ ] **Step 1: 失败测试**：`config.rs` `appearance_style_and_dotted_keys`：`[appearance]\nstyle = "水墨"\n"tabs.place" = "bar"` → `c.appearance.style == Some("水墨")`、`overrides` 含 `("tabs.place", "bar")`、无警告；`form = "paper"` → `style == Some("paper")`。`tests/style.rs`：临时 `BERTH_CONFIG`，`berth style import <合成文件>` 后 `berth style ls` 输出含它的名字；`berth style export 玻璃 out.toml` 生成的文件 `parse_style` 成功；导入坏文件退出码非 0、提示含「风格文件」。
-- [ ] **Step 2: 跑，确认失败**　`cargo test -q -p berth-client appearance_style; cargo test -q -p berth-cli --test style` → 失败。
-- [ ] **Step 3: 实现**（照 `theme ls / import` 的写法与输出格式）。
-- [ ] **Step 4: 跑通过**；更新 CLI 文档与 i18n；`cargo test -q -p berth-i18n --test complete` 过。
-- [ ] **Step 5: 提交** `feat(cli): berth style ls / import / export；配置认 [appearance] style`
+- [x] **Step 1: 失败测试**：`config.rs` `appearance_style_and_dotted_keys`：`[appearance]\nstyle = "水墨"\n"tabs.place" = "bar"` → `c.appearance.style == Some("水墨")`、`overrides` 含 `("tabs.place", "bar")`、无警告；`form = "paper"` → `style == Some("paper")`。`tests/style.rs`：临时 `BERTH_CONFIG`，`berth style import <合成文件>` 后 `berth style ls` 输出含它的名字；`berth style export 玻璃 out.toml` 生成的文件 `parse_style` 成功；导入坏文件退出码非 0、提示含「风格文件」。
+- [x] **Step 2: 跑，确认失败**　`cargo test -q -p berth-client appearance_style; cargo test -q -p berth-cli --test style` → 失败。
+- [x] **Step 3: 实现**（照 `theme ls / import` 的写法与输出格式）。
+- [x] **Step 4: 跑通过**；更新 CLI 文档与 i18n；`cargo test -q -p berth-i18n --test complete` 过。
+- [x] **Step 5: 提交** `feat(cli): berth style ls / import / export；配置认 [appearance] style`
 
 ### Task 3: 配色家族与中国风、「陶」
 
@@ -166,11 +166,11 @@
 
   终端 16 色：从种子按现有 `derive` 规则生成后，`ansi[4]/[12]`（蓝）、`[5]/[13]`（品红）的色相向 accent2、靛青、晶石紫靠；具体值由实现者调到过对比度检查。每个中国风配色 `[backdrop] kind = "gradient"`，两团光晕用 accent 与 accent2（alpha 0.25），给不用水墨的风格也有一点意思。
 
-- [ ] **Step 1: 失败测试**：`chinese_family_has_five_themes`（`family == "中国风"` 的内置主题恰好 5 个，名字如上表）；`builtin_contrast_floors`（所有内置主题：`contrast(text, background) >= 7.0`、`contrast(accent, background) >= 3.0`，用 `color.rs` 现有对比度函数）；`every_builtin_has_a_family`。
-- [ ] **Step 2: 跑失败**　`cargo test -q -p berth-theme`。
-- [ ] **Step 3: 实现**（表里加深 / 提亮的底色若过不了 7:1，按对比度再调深 / 浅，在文件里注释最终值来源「色卡原值 → 为对比度调整」）。
-- [ ] **Step 4: 跑通过**。
-- [ ] **Step 5: 提交** `feat(theme): 配色家族；中国风五套（香橙·暮紫、夜青·褪绯、秋金·墨紫、靛青·海棠、星夜）与「陶」`
+- [x] **Step 1: 失败测试**：`chinese_family_has_five_themes`（`family == "中国风"` 的内置主题恰好 5 个，名字如上表）；`builtin_contrast_floors`（所有内置主题：`contrast(text, background) >= 7.0`、`contrast(accent, background) >= 3.0`，用 `color.rs` 现有对比度函数）；`every_builtin_has_a_family`。
+- [x] **Step 2: 跑失败**　`cargo test -q -p berth-theme`。
+- [x] **Step 3: 实现**（表里加深 / 提亮的底色若过不了 7:1，按对比度再调深 / 浅，在文件里注释最终值来源「色卡原值 → 为对比度调整」）。
+- [x] **Step 4: 跑通过**。
+- [x] **Step 5: 提交** `feat(theme): 配色家族；中国风五套（香橙·暮紫、夜青·褪绯、秋金·墨紫、靛青·海棠、星夜）与「陶」`
 
 ### Task 4: 标题栏 = 标签栏（四种标签位置）与顶栏按钮
 
@@ -185,11 +185,11 @@
 - Produces: `pub(super) fn title_row(handle: u32, h: Option<PaneHeader>, form: &Form, width: f32) -> AnyElement`（标签 + 右侧按钮组 + 右栏图标位）；`pub fn fold_buttons(width: f32, tabs: usize) -> usize`（纯函数：返回标题栏里还能直接显示的按钮数，其余进「…」）。
 - 顶栏原有按钮（分屏左右、分屏上下、看改动、写长消息）挪到标题栏右边、右栏图标左边；`fold_buttons` 决定折叠。
 
-- [ ] **Step 1: 失败测试**：`title_bar_overflow_folds_buttons`：`fold_buttons(1200.0, 3) == 4`、`fold_buttons(640.0, 3) < 4`、`fold_buttons(400.0, 8) == 0`；`header_height_is_one_row_when_tabs_in_title`（`tabs_place == Title` 时 `header_height` 等于 `title_area`，`Bar` 时多一行）。
-- [ ] **Step 2: 跑失败**　`cargo test -q -p berth-shell`。
-- [ ] **Step 3: 实现**：`Title`：一条 28pt（取 `metrics().title_area`）里红绿灯区 + 侧栏开关 + 标签（可横滚）+ 按钮组 + 右栏图标；`Bar`：现在的铺满一排；`Sidebar`：标签竖排列在侧栏顶部（每个一行，图标 + 标题 + ×）；`Hidden`：不画。选中标签：`Flush` 底色 `tok("bg.hover")` 的一层 + 2pt `accent` 条（`tabs_accent` 顶 / 底）；`Pill`：选中填 `accent`、字 `fg.on_accent`；`Underline`：只有 2pt 下划线。未选中之间 1px `stroke.subtle`，选中两侧不画。右键菜单、拖动换顺序、双击空白新建照旧（复用现有 handler）。
-- [ ] **Step 4: 跑通过**；`cargo build -q -p berth-app`。
-- [ ] **Step 5: 提交** `feat(ui): 标题栏就是标签栏；标签可放标题栏 / 独立一条 / 侧栏 / 不显示`
+- [x] **Step 1: 失败测试**：`title_bar_overflow_folds_buttons`：`fold_buttons(1200.0, 3) == 4`、`fold_buttons(640.0, 3) < 4`、`fold_buttons(400.0, 8) == 0`；`header_height_is_one_row_when_tabs_in_title`（`tabs_place == Title` 时 `header_height` 等于 `title_area`，`Bar` 时多一行）。
+- [x] **Step 2: 跑失败**　`cargo test -q -p berth-shell`。
+- [x] **Step 3: 实现**：`Title`：一条 28pt（取 `metrics().title_area`）里红绿灯区 + 侧栏开关 + 标签（可横滚）+ 按钮组 + 右栏图标；`Bar`：现在的铺满一排；`Sidebar`：标签竖排列在侧栏顶部（每个一行，图标 + 标题 + ×）；`Hidden`：不画。选中标签：`Flush` 底色 `tok("bg.hover")` 的一层 + 2pt `accent` 条（`tabs_accent` 顶 / 底）；`Pill`：选中填 `accent`、字 `fg.on_accent`；`Underline`：只有 2pt 下划线。未选中之间 1px `stroke.subtle`，选中两侧不画。右键菜单、拖动换顺序、双击空白新建照旧（复用现有 handler）。
+- [x] **Step 4: 跑通过**；`cargo build -q -p berth-app`。
+- [x] **Step 5: 提交** `feat(ui): 标题栏就是标签栏；标签可放标题栏 / 独立一条 / 侧栏 / 不显示`
 
 ### Task 5: 侧栏任务行、工作区颜色、配置警告小标
 
@@ -205,11 +205,11 @@
 - 行样式：`Stripe` 左 3pt 圆角竖条（`row_colors[i]`，选中 alpha 1.0，否则 0.35）；`Filled` 选中整行 `row_colors[i]` alpha 0.15 底；`Plain` 无。
 - 配置警告：侧栏底部「⚠ 配置 N」小标（`N` = 警告条数），点了 `ShowConfigWarnings` → 打开设置窗口「通用」页并显示警告列表；侧栏状态文字不再含配置警告。
 
-- [ ] **Step 1: 失败测试**：`row_color_is_stable`（`row_color_index("berth") == row_color_index("berth")`、六个不同名字至少三种颜色）；`detail_lines_follow_order_and_cap`（`rows = ["agent","branch","dir"]`、`max = 2` → 两行，第一行是 agent）；`config_warnings_leave_the_status_line`（app 侧：有两条配置警告时侧栏状态不含「配置」，小标计数为 2）。
-- [ ] **Step 2: 跑失败**。
-- [ ] **Step 3: 实现**。
-- [ ] **Step 4: 跑通过**（`cargo test -q -p berth-shell -p berth-app`）。
-- [ ] **Step 5: 提交** `feat(ui): 侧栏任务行——彩条、多行字段、工作区颜色；配置警告收进小标`
+- [x] **Step 1: 失败测试**：`row_color_is_stable`（`row_color_index("berth") == row_color_index("berth")`、六个不同名字至少三种颜色）；`detail_lines_follow_order_and_cap`（`rows = ["agent","branch","dir"]`、`max = 2` → 两行，第一行是 agent）；`config_warnings_leave_the_status_line`（app 侧：有两条配置警告时侧栏状态不含「配置」，小标计数为 2）。
+- [x] **Step 2: 跑失败**。
+- [x] **Step 3: 实现**。
+- [x] **Step 4: 跑通过**（`cargo test -q -p berth-shell -p berth-app`）。
+- [x] **Step 5: 提交** `feat(ui): 侧栏任务行——彩条、多行字段、工作区颜色；配置警告收进小标`
 
 ### Task 6: 输入框样式、上下文胶囊、失败条
 
@@ -222,9 +222,9 @@
 - Produces: `pub fn shell_form(pane: &str, v: View, chips: &[(String, String)], hints: bool) -> Form`；`pub fn failure_shelf(exit: i32, command: &str) -> Form`（一行：「失败：exit N · 命令 · [交给 agent] ×」，按钮动作走现有 `CommandKey` 的「交给 agent」）。
 - 失败条：上一条命令失败且输入框出现时显示在输入框上方；× 或下一条命令开始就收起；`composer_chips` 为空时不出胶囊行；`hints = false` 时不出按键提示行。
 
-- [ ] **Step 1: 失败测试**：`shell_form_has_chips_and_hints`（`chips` 两个 → items 第一项是 `Item::Chips` 且长度 2；`hints=false` → 没有提示行 Muted 文本）；`failure_shelf_names_exit_and_command`（`failure_shelf(1, "cargo test")` 文本含 `exit 1`、`cargo test`，有一个动作是交给 agent）。
-- [ ] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**。 - [ ] **Step 4: 跑通过**。
-- [ ] **Step 5: 提交** `feat(term): 输入框三种样式、上下文胶囊、失败条`
+- [x] **Step 1: 失败测试**：`shell_form_has_chips_and_hints`（`chips` 两个 → items 第一项是 `Item::Chips` 且长度 2；`hints=false` → 没有提示行 Muted 文本）；`failure_shelf_names_exit_and_command`（`failure_shelf(1, "cargo test")` 文本含 `exit 1`、`cargo test`，有一个动作是交给 agent）。
+- [x] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**。 - [ ] **Step 4: 跑通过**。
+- [x] **Step 5: 提交** `feat(term): 输入框三种样式、上下文胶囊、失败条`
 
 ### Task 7: 命令块三种外观、用时显示方式、agent 记号
 
@@ -239,9 +239,9 @@
 - 画法：`Edge` = 现在的左边条 + 块间线；`Card` = 每块一层 `toward(bg, fg, 0.04)` 的底、上下各留半行、四角按 `radii().0`；`Line` = 只有块间 1px 线、无左边条。用时 / 退出码：`meta_always` 或 `hovered` 才画（失败的退出码始终画）。`agent` 时提示符行最左画「✦」（accent 色）。
 - `from_agent`：`AskAgent` 回填后用户没改动就 `Send` → `true`；改过一个字就 `false`。
 
-- [ ] **Step 1: 失败测试**：`line_style_has_no_edge_bar`（`BlockLook::Line` 时 `KIND_SOLID` 实例里没有宽 2px 的竖条）；`card_style_paints_a_plate`（`Card` 比 `Edge` 多一个铺满块的实例）；`meta_only_on_hover_unless_always`（成功 3.2s 的块：`hovered=false, meta_always=false` 不画用时字形，`hovered=true` 画）；`agent_mark_glyph`（`agent=true` 多一个字形）；`run_from_agent_only_when_unchanged`（ShellInput：Fill 后直接 Send → `from_agent=true`；Fill 后 Typed 再 Send → `false`）。
-- [ ] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**。 - [ ] **Step 4: 跑通过**（`cargo test -q -p berth-render --test batch -p berth-ui-model`）。
-- [ ] **Step 5: 提交** `feat(term): 命令块三种外观；用时悬停显示；agent 写的命令带 ✦`
+- [x] **Step 1: 失败测试**：`line_style_has_no_edge_bar`（`BlockLook::Line` 时 `KIND_SOLID` 实例里没有宽 2px 的竖条）；`card_style_paints_a_plate`（`Card` 比 `Edge` 多一个铺满块的实例）；`meta_only_on_hover_unless_always`（成功 3.2s 的块：`hovered=false, meta_always=false` 不画用时字形，`hovered=true` 画）；`agent_mark_glyph`（`agent=true` 多一个字形）；`run_from_agent_only_when_unchanged`（ShellInput：Fill 后直接 Send → `from_agent=true`；Fill 后 Typed 再 Send → `false`）。
+- [x] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**。 - [ ] **Step 4: 跑通过**（`cargo test -q -p berth-render --test batch -p berth-ui-model`）。
+- [x] **Step 5: 提交** `feat(term): 命令块三种外观；用时悬停显示；agent 写的命令带 ✦`
 
 ### Task 8: 四套风格落地——染色毛玻璃、水墨晕染、字体、印章、分隔线
 
@@ -259,9 +259,9 @@
 - 水墨：`wash_rgba` 在纸色上画 `colors.len().min(4)` 团色（锚点：左下 (0.15,0.85)、右上 (0.85,0.2)、可选中下、左上），每团半径 0.35–0.5（相对短边），边缘用 2 层值噪声扰动半径，再叠 0.03 强度的纸纹噪声；`strength` 乘色团不透明度。同输入同输出（`seed` 固定）。
 - 透明面：`surface_opacity < 1` 时侧栏、内容区、终端背景（`term_bg`）的 alpha 取它，背景层透上来。
 
-- [ ] **Step 1: 失败测试**：`wash_is_deterministic_and_tinted`（同参数两次结果相等；左下角像素比纸色更接近 colors[0]）；`wash_strength_zero_is_paper`（`strength=0` 全图等于纸色 ±2）；`material_follows_the_style`（玻璃风格 + 「墨」配色 → `material()` 为真；锐利 → 假）；`heading_family_falls_back`（`"serif-cjk"` 在 macOS → `"Songti SC"`）。
-- [ ] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**（选字体：OFL、≤300 KB、粗体可读，写进声明）。 - [ ] **Step 4: 跑通过**；`cargo deny check` 干净。
-- [ ] **Step 5: 提交** `feat(ui): 四套风格——染色毛玻璃、水墨晕染、个性标题字体、印章与粗线`
+- [x] **Step 1: 失败测试**：`wash_is_deterministic_and_tinted`（同参数两次结果相等；左下角像素比纸色更接近 colors[0]）；`wash_strength_zero_is_paper`（`strength=0` 全图等于纸色 ±2）；`material_follows_the_style`（玻璃风格 + 「墨」配色 → `material()` 为真；锐利 → 假）；`heading_family_falls_back`（`"serif-cjk"` 在 macOS → `"Songti SC"`）。
+- [x] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**（选字体：OFL、≤300 KB、粗体可读，写进声明）。 - [ ] **Step 4: 跑通过**；`cargo deny check` 干净。
+- [x] **Step 5: 提交** `feat(ui): 四套风格——染色毛玻璃、水墨晕染、个性标题字体、印章与粗线`
 
 ### Task 9: 右栏四个面板
 
@@ -276,9 +276,9 @@
 - Produces: `pub fn list_dir(dir: &Path, show_ignored: bool, cap: usize) -> (Vec<FileEntry>, bool /*truncated*/)`，`pub struct FileEntry { pub name: String, pub dir: bool, pub depth: u8 }`（只列一层，展开时再列；隐藏 `.git`；`show_ignored=false` 时用 berth-git 现有的忽略判定）；`pub fn changes_rows(summary: &DiffSummary) -> Vec<ChangeRow>`（`ChangeRow { path, added, removed }`）；`RAIL_FILE_CAP: usize = 2000`。
 - 远端窗口：文件面板走现有远端读目录请求（没有就显示「远端窗口暂不支持文件面板」，不报错）。
 
-- [ ] **Step 1: 失败测试**：`files_panel_caps_large_dirs`（临时目录 2100 个文件 → 2000 项、`truncated = true`）；`files_panel_hides_git_dir`；`changes_panel_outside_git`（非仓库目录 → 空列表 + 说明文字「这个目录不是 git 仓库」）；`ports_and_sessions_rows`（给两个端口、一个等回答 → 行数正确）。
-- [ ] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**（图标：改动 = GitCompare、文件 = Folder、端口 = Server、会话 = Inbox；`rail_icons = Title` 放标题栏右边，`Edge` 放右栏自己的竖条；再点当前图标收起）。 - [ ] **Step 4: 跑通过**。
-- [ ] **Step 5: 提交** `feat(ui): 右栏——改动、文件、端口、会话`
+- [x] **Step 1: 失败测试**：`files_panel_caps_large_dirs`（临时目录 2100 个文件 → 2000 项、`truncated = true`）；`files_panel_hides_git_dir`；`changes_panel_outside_git`（非仓库目录 → 空列表 + 说明文字「这个目录不是 git 仓库」）；`ports_and_sessions_rows`（给两个端口、一个等回答 → 行数正确）。
+- [x] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**（图标：改动 = GitCompare、文件 = Folder、端口 = Server、会话 = Inbox；`rail_icons = Title` 放标题栏右边，`Edge` 放右栏自己的竖条；再点当前图标收起）。 - [ ] **Step 4: 跑通过**。
+- [x] **Step 5: 提交** `feat(ui): 右栏——改动、文件、端口、会话`
 
 ### Task 10: 外观设置页重排、换风格规则、存为 / 导出 / 导入
 
@@ -294,9 +294,9 @@
 - Produces: 页面顺序：风格卡片 → 「用推荐配色」按钮 → 按家族分组的配色色板 → 自定义（折叠组：窗口与背景、造型、标签、侧栏、右栏、输入框、命令块、终端；每项和风格值不同时旁边「↺」）→「存为我的风格…」（勾选「连配色一起存」）、「导出…」、「导入…」、「全部恢复为风格默认」。
 - 换风格：写 `style = 新名`，`clear_style_overrides` 删掉所有属于风格的覆盖键（Task 1 的 `节.键` 与旧键名都算；`theme`、`icon_follows_theme` 不算），返回删掉的；界面底部提示「已恢复为「X」的值 · 撤销」6 秒，撤销 = `restore_overrides`。
 
-- [ ] **Step 1: 失败测试**：`undo_restores_cleared_overrides`（配置含 `"shape.radius" = 12`、`sidebar_rows = ["dir"]`、`theme = "墨"` → 清掉两个、`theme` 还在；`restore` 后文本与原来一致，包括数组）；`page_groups_themes_by_family`（色板分组标题顺序 = `families()` 里有主题的那些）；`reset_marks_only_changed_keys`（只改了 `shape.radius` → 只有它旁边有 ↺）；`save_style_with_theme_writes_theme_key`。
-- [ ] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**。 - [ ] **Step 4: 跑通过**（`cargo test -q -p berth-app -p berth-client`）。
-- [ ] **Step 5: 提交** `feat(ui): 外观页重排——风格卡片、配色家族、分组自定义、存为 / 导出 / 导入`
+- [x] **Step 1: 失败测试**：`undo_restores_cleared_overrides`（配置含 `"shape.radius" = 12`、`sidebar_rows = ["dir"]`、`theme = "墨"` → 清掉两个、`theme` 还在；`restore` 后文本与原来一致，包括数组）；`page_groups_themes_by_family`（色板分组标题顺序 = `families()` 里有主题的那些）；`reset_marks_only_changed_keys`（只改了 `shape.radius` → 只有它旁边有 ↺）；`save_style_with_theme_writes_theme_key`。
+- [x] **Step 2: 跑失败**。 - [ ] **Step 3: 实现**。 - [ ] **Step 4: 跑通过**（`cargo test -q -p berth-app -p berth-client`）。
+- [x] **Step 5: 提交** `feat(ui): 外观页重排——风格卡片、配色家族、分组自定义、存为 / 导出 / 导入`
 
 ### Task 11: 现有功能核对、文档、收尾
 
@@ -305,7 +305,7 @@
 - Modify: `crates/berth-i18n/en.toml`（补齐）
 - Test: 全量
 
-- [ ] **Step 1**：照 spec §6 清单逐项在代码里确认入口还在（侧栏新建 / 用命令新建 / 文件夹 / 设置、右键菜单、收件箱、远端分组、标签菜单与拖动、分屏、看改动、写长消息、命令块菜单与 ⌘↑↓、输入框四件、Chat / 浏览器 / 文件标签、设置各页、窗口透明度、减少动态效果、读屏标签）；缺的补上，结果写进 ledger。
-- [ ] **Step 2**：`cargo fmt --all --check && cargo clippy -q --workspace --all-targets -- -D warnings && cargo test -q --workspace`　Expected: 全过（已知偶发：term-core 吞吐、cli attach 计时）。
-- [ ] **Step 3**：`cargo test -q -p berth-i18n --test complete`、`cargo deny check`、`cargo metadata -q --format-version 1 --manifest-path fuzz/Cargo.toml` 过。
-- [ ] **Step 4**：提交 `docs: 外观——风格、配色家族、自定义与 berth style`；push；`gh workflow run ci --ref main -R jay-jasper/berth`。
+- [x] **Step 1**：照 spec §6 清单逐项在代码里确认入口还在（侧栏新建 / 用命令新建 / 文件夹 / 设置、右键菜单、收件箱、远端分组、标签菜单与拖动、分屏、看改动、写长消息、命令块菜单与 ⌘↑↓、输入框四件、Chat / 浏览器 / 文件标签、设置各页、窗口透明度、减少动态效果、读屏标签）；缺的补上，结果写进 ledger。
+- [x] **Step 2**：`cargo fmt --all --check && cargo clippy -q --workspace --all-targets -- -D warnings && cargo test -q --workspace`　Expected: 全过（已知偶发：term-core 吞吐、cli attach 计时）。
+- [x] **Step 3**：`cargo test -q -p berth-i18n --test complete`、`cargo deny check`、`cargo metadata -q --format-version 1 --manifest-path fuzz/Cargo.toml` 过。
+- [x] **Step 4**：提交 `docs: 外观——风格、配色家族、自定义与 berth style`；push；`gh workflow run ci --ref main -R jay-jasper/berth`。
