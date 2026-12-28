@@ -246,7 +246,9 @@ fn undo_alias_does_not_cross_workspaces() {
         snap.workspaces
             .iter()
             .find(|w| {
-                w.tabs.iter().any(|t| format!("{t:?}").contains(&format!("\"{p}\"")))
+                w.tabs
+                    .iter()
+                    .any(|t| format!("{t:?}").contains(&format!("\"{p}\"")))
             })
             .map(|w| w.path.clone())
     };

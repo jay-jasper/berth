@@ -148,13 +148,7 @@ mod tests {
         );
         assert_eq!(ok("{\"message\":\"Not Found\"}\n404"), None);
         assert_eq!(ok("{\"tag_name\":\"v9.0.0-beta.1\"}\n200"), None);
-        for bad in [
-            "",
-            "{}\n200",
-            "<html>\n200",
-            "x\n500",
-            "{}\n403",
-        ] {
+        for bad in ["", "{}\n200", "<html>\n200", "x\n500", "{}\n403"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

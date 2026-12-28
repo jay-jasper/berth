@@ -191,7 +191,10 @@ mod tests {
         // 这里的工作目录没有 release/update-key.pub 对得上的公钥：用不在仓库的目录跑签名那一步。
         let sig = hex(&key.sign(json.as_bytes()).to_bytes());
         let got = verify(json.as_bytes(), &sig, &key.verifying_key().to_bytes()).unwrap();
-        assert!(got.issued > 1_700_000_000, "manifest carries its issue time");
+        assert!(
+            got.issued > 1_700_000_000,
+            "manifest carries its issue time"
+        );
         let a = got.asset_for("macos", "aarch64").unwrap();
         assert_eq!(a.kind, "app-tar");
         assert_eq!(a.size, 5);

@@ -84,7 +84,10 @@ pub fn remember(data_dir: &std::path::Path, m: &Manifest) -> Result<(), String> 
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let (v, at) = text.trim().split_once(' ').unwrap_or(("", ""));
     let seen = crate::update::numbers(v).map(|n| (n, at.parse().unwrap_or(0u64)));
-    let got = (crate::update::numbers(&m.version).ok_or("bad version")?, m.issued);
+    let got = (
+        crate::update::numbers(&m.version).ok_or("bad version")?,
+        m.issued,
+    );
     match seen {
         Some(seen) if got < seen => Err(format!(
             "manifest {} (issued {}) is older than one seen before ({v}, issued {at})",
@@ -377,9 +380,15 @@ mod tests {
         assert!(remember(&dir, &at("1.2.0", 100)).is_ok());
         assert!(remember(&dir, &at("1.2.0", 100)).is_ok(), "same one again");
         assert!(remember(&dir, &at("1.1.9", 900)).is_err(), "older version");
-        assert!(remember(&dir, &at("1.2.0", 99)).is_err(), "same version, older issue");
+        assert!(
+            remember(&dir, &at("1.2.0", 99)).is_err(),
+            "same version, older issue"
+        );
         assert!(remember(&dir, &at("1.3.0", 1)).is_ok());
-        assert!(remember(&dir, &at("1.2.0", 100)).is_err(), "highest seen is kept");
+        assert!(
+            remember(&dir, &at("1.2.0", 100)).is_err(),
+            "highest seen is kept"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
