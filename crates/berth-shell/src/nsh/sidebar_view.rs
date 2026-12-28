@@ -475,6 +475,7 @@ pub(super) fn sidebar_view(
     let cols = cols_for(width);
     let mut col = view()
         .w(px(width))
+        .h_full()
         .flex_col()
         .gap(px(1.0))
         .px(px(6.0))

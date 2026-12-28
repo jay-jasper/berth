@@ -3335,9 +3335,15 @@ fn window_body(
                 .into_element(),
         )
     };
+    // 鼠标直接从标题行、浮出的侧栏移出窗口时，它们不一定收到离开：窗口这一层也收一次。
+    let (gone_a, gone_b) = (hover.clone(), hover.clone());
     let mut root = view()
         .flex_1()
         .relative()
+        .on_mouse_leave(move |_: &MouseEvent| {
+            gone_a.feed(hover::HoverIn::LeaveCorner);
+            gone_b.feed(hover::HoverIn::LeaveSide);
+        })
         // 闭包：换主题时跟着变（根视图本身不重建）。
         .text_color(|| AdaptiveColor::from(tok("fg.primary")));
     // 浮起、或风格要透明面（水墨）：窗口底下垫背景层（渐变、晕染、图片）。
