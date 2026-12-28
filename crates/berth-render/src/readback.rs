@@ -52,6 +52,15 @@ pub struct Readback {
     serial: u64,
 }
 
+fn readback_buffer(gpu: &GpuContext, size: u64) -> wgpu::Buffer {
+    gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("berth readback"),
+        size,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    })
+}
+
 impl Readback {
     pub fn new(gpu: &GpuContext, size_px: (u32, u32)) -> Readback {
         let (width, height) = (size_px.0.max(1), size_px.1.max(1));
@@ -72,12 +81,7 @@ impl Readback {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let stride = padded_stride(width);
         let slot = || Slot {
-            buffer: gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("berth readback"),
-                size: stride as u64 * height as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            }),
+            buffer: readback_buffer(gpu, stride as u64 * height as u64),
             state: Arc::new(AtomicU8::new(IDLE)),
             serial: 0,
         };
@@ -118,7 +122,8 @@ impl Readback {
         let (width, height) = self.size;
         let slot = &mut self.slots[index];
         if slot.state.load(Ordering::Acquire) == FAILED {
-            slot.buffer.unmap();
+            // 映射失败的缓冲没映射上，unmap 会报校验错误；换一块新的。
+            slot.buffer = readback_buffer(gpu, slot.buffer.size());
         }
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
