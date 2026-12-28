@@ -374,6 +374,8 @@ pub struct App {
     runs: RefCell<HashMap<String, (u64, String)>>,
     /// 失败条点了「×」：那一次（`runs` 的序号）不再出。
     shelf_dismissed: RefCell<HashMap<String, u64>>,
+    /// 各窗口开着的右栏：哪个面板、文件面板在看哪个目录（None = pane 的当前目录）。
+    rail_open: RefCell<HashMap<WindowId, (berth_theme::form::RailPanel, Option<String>)>>,
     /// 各窗口上一次看到的「shell 在等输入」：变了才重画表单。
     shell_ready: RefCell<HashMap<WindowId, bool>>,
     /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
@@ -1574,6 +1576,23 @@ impl App {
         self.sync_tabs(&model, &splits);
         if self.smoke && !model.repos().is_empty() && !self.smoke_tree_seen.replace(true) {
             println!("berth: smoke worktree tree");
+        }
+        // 右栏的端口、会话跟着侧栏的数据刷新（便宜：不问 daemon）。
+        let light: Vec<WindowId> = self
+            .rail_open
+            .borrow()
+            .iter()
+            .filter(|(_, (p, _))| {
+                matches!(
+                    p,
+                    berth_theme::form::RailPanel::Ports | berth_theme::form::RailPanel::Sessions
+                )
+            })
+            .map(|(w, _)| *w)
+            .collect();
+        drop((model, splits));
+        for w in light {
+            self.load_rail(w);
         }
     }
 
@@ -3202,6 +3221,37 @@ impl App {
                 self.focus_canvas(w);
             }
             SidebarAction::PopupClosed => self.focus_canvas(w),
+            SidebarAction::RailToggle(p) => {
+                let close = self
+                    .rail_open
+                    .borrow()
+                    .get(&win)
+                    .is_some_and(|(o, _)| *o == p);
+                if close {
+                    self.rail_open.borrow_mut().remove(&win);
+                    berth_shell::nsh::set_rail(handle(win), None);
+                } else {
+                    self.rail_open.borrow_mut().insert(win, (p, None));
+                    self.load_rail(win);
+                }
+            }
+            SidebarAction::RailRefresh => self.load_rail(win),
+            SidebarAction::RailOpenFile(path) => {
+                if std::path::Path::new(&path).is_dir() {
+                    if let Some(open) = self.rail_open.borrow_mut().get_mut(&win) {
+                        open.1 = Some(path);
+                    }
+                    self.load_rail(win);
+                } else {
+                    self.open_file(win, path, 0);
+                }
+            }
+            SidebarAction::RailOpenReview(_path) => {
+                // shortcut: 审查窗口开好之后不跳到那个文件（新开的标签要等 daemon 回来）；只打开。
+                if let Some(pane) = self.model.borrow().selected(w).map(str::to_string) {
+                    self.open_review(win, pane);
+                }
+            }
             SidebarAction::SetRowColor { id, color } => {
                 sidebar::set_row_color(&id, color);
                 self.update_sidebar();
@@ -4054,6 +4104,109 @@ impl App {
                 }));
             }
         });
+    }
+
+    /// 读右栏开着的那个面板（界面重做 spec §5.6）：改动问 daemon（只要文件列表），文件在后台列目录，
+    /// 端口、会话从侧栏的数据来。
+    fn load_rail(&self, win: WindowId) {
+        use berth_shell::nsh::rail_view::{RailData, RailRows};
+        use berth_theme::form::RailPanel;
+        let Some((panel, dir)) = self.rail_open.borrow().get(&win).cloned() else {
+            return;
+        };
+        let h = handle(win);
+        let active = self.active(win);
+        let set =
+            move |rows: RailRows| berth_shell::nsh::set_rail(h, Some(RailData { panel, rows }));
+        let model = self.model.borrow();
+        let pane = model.selected(active).map(str::to_string);
+        match panel {
+            RailPanel::Changes => {
+                let Some(pane) = pane else {
+                    return set(RailRows::Changes {
+                        rows: Vec::new(),
+                        note: Some(tr!("没有选中的 pane").to_string()),
+                    });
+                };
+                set(RailRows::Loading);
+                let at = self.daemon_at();
+                std::thread::spawn(move || {
+                    let req = term_proto::msg::request::Req::Diff(term_proto::msg::DiffRequest {
+                        pane,
+                        base: Some(term_proto::msg::diff_request::Base::LatestTurn(true)),
+                        stat_only: true,
+                        ..Default::default()
+                    });
+                    let rows = match crate::review::request_once(&at, req) {
+                        Ok(term_proto::msg::response::Resp::Diff(r)) => RailRows::Changes {
+                            rows: crate::rail::changes_rows(&r),
+                            note: crate::rail::changes_note(Ok(&r)),
+                        },
+                        Ok(term_proto::msg::response::Resp::Error(e)) => RailRows::Changes {
+                            rows: Vec::new(),
+                            note: crate::rail::changes_note(Err(&e.message)),
+                        },
+                        Ok(_) => RailRows::Changes {
+                            rows: Vec::new(),
+                            note: crate::rail::changes_note(Err("?")),
+                        },
+                        Err(e) => RailRows::Changes {
+                            rows: Vec::new(),
+                            note: crate::rail::changes_note(Err(&e)),
+                        },
+                    };
+                    set(rows);
+                });
+            }
+            RailPanel::Files => {
+                // 远端窗口：读的是这台机器的目录，没意义。
+                if self.remote.is_some() {
+                    return set(RailRows::Files {
+                        dir: String::new(),
+                        entries: Vec::new(),
+                        truncated: false,
+                        note: Some(tr!("远端窗口暂不支持文件面板").to_string()),
+                    });
+                }
+                let dir = dir.unwrap_or_else(|| {
+                    pane.as_deref()
+                        .and_then(|id| model.panes().iter().find(|p| p.id == id))
+                        .map(|p| p.cwd.clone())
+                        .unwrap_or_default()
+                });
+                std::thread::spawn(move || {
+                    let (entries, truncated) = crate::rail::list_dir(
+                        std::path::Path::new(&dir),
+                        crate::rail::RAIL_FILE_CAP,
+                    );
+                    let note = (entries.is_empty()).then(|| tr!("空目录或读不了").to_string());
+                    set(RailRows::Files {
+                        dir,
+                        entries,
+                        truncated,
+                        note,
+                    });
+                });
+            }
+            RailPanel::Ports => {
+                let ports = sidebar::rows(&model, win)
+                    .into_iter()
+                    .flat_map(|r| r.ports)
+                    .collect();
+                set(RailRows::Ports(ports));
+            }
+            RailPanel::Sessions => {
+                let rows = sidebar::rows(&model, win)
+                    .into_iter()
+                    .filter(|r| !r.agent.is_empty())
+                    .map(|r| {
+                        let waiting = r.ring == berth_shell::nsh::Ring::Attention;
+                        (r.id, r.label, r.status, waiting)
+                    })
+                    .collect();
+                set(RailRows::Sessions(rows));
+            }
+        }
     }
 
     /// 现代输入框上面的胶囊（界面重做 spec §5.1）：照风格的 `composer.chips` 顺序；拿不到的不出。
@@ -6855,6 +7008,7 @@ pub fn setup(shell: &NshShellHost) {
         sidebar_hidden: RefCell::new(HashSet::new()),
         runs: RefCell::new(HashMap::new()),
         shelf_dismissed: RefCell::new(HashMap::new()),
+        rail_open: RefCell::new(HashMap::new()),
         shell_ready: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),

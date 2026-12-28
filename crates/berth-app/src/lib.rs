@@ -18,6 +18,7 @@ pub mod message;
 pub mod notice;
 pub mod palette;
 pub mod prefs;
+pub mod rail;
 pub mod review;
 pub mod settings;
 pub mod settings_pages;

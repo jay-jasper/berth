@@ -65,6 +65,7 @@ fn labeled_row(label: String, control: AnyElement) -> AnyElement {
         .child(control)
         .into_element()
 }
+pub mod rail_view;
 pub mod sidebar_view;
 #[cfg(target_os = "macos")]
 mod uiqueue;
@@ -658,6 +659,22 @@ pub enum TabIcon {
 }
 
 static HEADERS: Mutex<BTreeMap<u32, PaneHeader>> = Mutex::new(BTreeMap::new());
+/// 各窗口开着的右栏（界面重做 spec §5.6）。
+static RAILS: Mutex<BTreeMap<u32, rail_view::RailData>> = Mutex::new(BTreeMap::new());
+
+/// 任意线程调用：这个窗口的右栏（None = 收起）。
+pub fn set_rail(w: WindowHandle, data: Option<rail_view::RailData>) {
+    let mut cur = RAILS.lock().expect("rail lock");
+    if cur.get(&w.0) == data.as_ref() {
+        return;
+    }
+    match data {
+        Some(d) => cur.insert(w.0, d),
+        None => cur.remove(&w.0),
+    };
+    drop(cur);
+    wake_engine();
+}
 
 /// 任意线程调用：换某个窗口的顶栏（None = 没有 pane）。
 pub fn set_header(w: WindowHandle, h: Option<PaneHeader>) {
@@ -760,6 +777,13 @@ struct Sidebar {
 pub enum SidebarAction {
     /// 标题栏的侧栏开关：这个窗口的侧栏收起 / 放出来。
     ToggleSidebar,
+    /// 右栏：点了一个面板的图标（开着的再点一次收起）。
+    RailToggle(berth_theme::form::RailPanel),
+    RailRefresh,
+    /// 文件面板点了一项：目录就列它，文件就开文件标签。
+    RailOpenFile(String),
+    /// 改动面板点了一个文件：打开审查窗口定位到它。
+    RailOpenReview(String),
     /// 侧栏任务行换颜色（0–5）。
     SetRowColor {
         id: String,
@@ -1572,6 +1596,7 @@ struct View {
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
     headers: BTreeMap<u32, PaneHeader>,
+    rails: BTreeMap<u32, rail_view::RailData>,
 }
 
 /// 审查窗口的三部分各自一个信号：输入框所在的正文只在正文变化时重建。
@@ -1617,6 +1642,7 @@ fn current_view() -> View {
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
         headers: HEADERS.lock().expect("header lock").clone(),
+        rails: RAILS.lock().expect("rail lock").clone(),
     }
 }
 
@@ -3015,49 +3041,68 @@ fn window_body(
         // 窗口里画的菜单栏：Linux 上系统不显示应用菜单，总是画；Windows 隐藏了标题栏时画（spec §5.9）。
         .child(dynamic(menu_bar_row))
         .child(dynamic(move || {
+            let v = state.get();
+            let open = v.rails.get(&handle).map(|r| r.panel);
             sidebar_view::pane_header(
                 handle,
-                state.get().headers.get(&handle).cloned(),
+                v.headers.get(&handle).cloned(),
                 header_width,
-                view().into_element(),
+                rail_view::rail_icons(handle, open),
             )
         }))
         .child(
+            // 右栏：分屏的右边（标题栏下面）；开着才占地方。
             view()
                 .flex_1()
-                .relative()
-                .child(body)
-                // 当前标签是文件：同样盖在上面。
-                .child(dynamic(move || {
-                    file_gen.get();
-                    match file_of(handle) {
-                        Some(f) => view()
-                            .absolute()
-                            .top(px(0.0))
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .bottom(px(0.0))
-                            .flex_col()
-                            .bg(tok("bg.panel"))
-                            .child(file_view(handle, f))
-                            .into_element(),
-                        None => view().into_element(),
-                    }
-                }))
-                // 当前标签是改动：盖在分屏上面（画布留着，切回来不用重建）。
-                .child(dynamic(move || {
-                    if !review.file_lists.get().contains_key(&handle) {
-                        return view().into_element();
-                    }
+                .flex_row()
+                .min_h(px(0.0))
+                .child(
                     view()
-                        .absolute()
-                        .top(px(0.0))
-                        .left(px(0.0))
-                        .right(px(0.0))
-                        .bottom(px(0.0))
-                        .flex_col()
-                        .child(review_view(handle, review))
-                        .into_element()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .relative()
+                        .child(body)
+                        // 当前标签是文件：同样盖在上面。
+                        .child(dynamic(move || {
+                            file_gen.get();
+                            match file_of(handle) {
+                                Some(f) => view()
+                                    .absolute()
+                                    .top(px(0.0))
+                                    .left(px(0.0))
+                                    .right(px(0.0))
+                                    .bottom(px(0.0))
+                                    .flex_col()
+                                    .bg(tok("bg.panel"))
+                                    .child(file_view(handle, f))
+                                    .into_element(),
+                                None => view().into_element(),
+                            }
+                        }))
+                        // 当前标签是改动：盖在分屏上面（画布留着，切回来不用重建）。
+                        .child(dynamic(move || {
+                            if !review.file_lists.get().contains_key(&handle) {
+                                return view().into_element();
+                            }
+                            view()
+                                .absolute()
+                                .top(px(0.0))
+                                .left(px(0.0))
+                                .right(px(0.0))
+                                .bottom(px(0.0))
+                                .flex_col()
+                                .child(review_view(handle, review))
+                                .into_element()
+                        })),
+                )
+                .child(dynamic(move || {
+                    let v = state.get();
+                    match v.rails.get(&handle) {
+                        Some(d) if appearance::look().form.rail_enabled => {
+                            rail_view::rail_panel(handle, d, appearance::look().form.rail_width)
+                        }
+                        _ => view().into_element(),
+                    }
                 })),
         );
     let (sidebar, content) = if floating {
