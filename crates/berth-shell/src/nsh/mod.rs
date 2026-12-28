@@ -662,6 +662,20 @@ static HEADERS: Mutex<BTreeMap<u32, PaneHeader>> = Mutex::new(BTreeMap::new());
 /// 各窗口开着的右栏（界面重做 spec §5.6）。
 static RAILS: Mutex<BTreeMap<u32, rail_view::RailData>> = Mutex::new(BTreeMap::new());
 
+thread_local! {
+    static RAILS_SIGNAL: std::cell::RefCell<Option<Signal<BTreeMap<u32, rail_view::RailData>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 这个窗口开着的右栏（engine 线程上、根视图建好之后）。
+fn rail_of(handle: u32) -> Option<rail_view::RailData> {
+    RAILS_SIGNAL.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|r| r.get().get(&handle).cloned())
+    })
+}
+
 /// 任意线程调用：这个窗口的右栏（None = 收起）。
 pub fn set_rail(w: WindowHandle, data: Option<rail_view::RailData>) {
     let mut cur = RAILS.lock().expect("rail lock");
@@ -1613,7 +1627,6 @@ struct View {
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
     headers: BTreeMap<u32, PaneHeader>,
-    rails: BTreeMap<u32, rail_view::RailData>,
 }
 
 /// 审查窗口的三部分各自一个信号：输入框所在的正文只在正文变化时重建。
@@ -1659,7 +1672,6 @@ fn current_view() -> View {
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
         headers: HEADERS.lock().expect("header lock").clone(),
-        rails: RAILS.lock().expect("rail lock").clone(),
     }
 }
 
@@ -1680,6 +1692,9 @@ pub fn BerthRoot() -> impl IntoElement {
     *WAKE.lock().expect("wake lock") = Some(tx);
     let state = signal(current_view());
     let layouts = signal(current_layouts());
+    // 右栏单独一个信号：侧栏刷新（agent 一有输出就会）不重建右栏的几百行（界面重做审查 I3）。
+    let rails = signal(RAILS.lock().expect("rail lock").clone());
+    RAILS_SIGNAL.with(|s| *s.borrow_mut() = Some(rails));
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
@@ -1786,6 +1801,10 @@ pub fn BerthRoot() -> impl IntoElement {
             let l = current_layouts();
             if layouts.get() != l {
                 layouts.set(l);
+            }
+            let r = RAILS.lock().expect("rail lock").clone();
+            if rails.get() != r {
+                rails.set(r);
             }
             let list = window_list(&next);
             if windows.get() != list {
@@ -3059,7 +3078,7 @@ fn window_body(
         .child(dynamic(menu_bar_row))
         .child(dynamic(move || {
             let v = state.get();
-            let open = v.rails.get(&handle).map(|r| r.panel);
+            let open = rail_of(handle).map(|r| r.panel);
             sidebar_view::pane_header(
                 handle,
                 v.headers.get(&handle).cloned(),
@@ -3112,14 +3131,11 @@ fn window_body(
                                 .into_element()
                         })),
                 )
-                .child(dynamic(move || {
-                    let v = state.get();
-                    match v.rails.get(&handle) {
-                        Some(d) if appearance::look().form.rail_enabled => {
-                            rail_view::rail_panel(handle, d, appearance::look().form.rail_width)
-                        }
-                        _ => view().into_element(),
+                .child(dynamic(move || match rail_of(handle) {
+                    Some(d) if appearance::look().form.rail_enabled => {
+                        rail_view::rail_panel(handle, &d, appearance::look().form.rail_width)
                     }
+                    _ => view().into_element(),
                 })),
         );
     let (sidebar, content) = if floating {

@@ -326,6 +326,8 @@ pub struct App {
     next_sheet: Cell<u64>,
     /// 正在后台模糊的背景图（同一张不重复做）。
     blurring: RefCell<Option<(std::path::PathBuf, f32)>>,
+    /// 正在后台做的水墨晕染。
+    washing: RefCell<Option<std::path::PathBuf>>,
     /// 光标闪烁：现在是暗的那半拍；定时器在跑。
     blink_off: Cell<bool>,
     blink_running: Cell<bool>,
@@ -2471,6 +2473,7 @@ impl App {
     fn look_changed(self: &Rc<App>) {
         self.settings.borrow().apply(&mut self.model.borrow_mut());
         self.blur_backdrop();
+        self.make_wash();
         self.apply(Event::ThemeChanged);
         // 侧栏宽度在布局里：每个窗口重新下发一次。
         let windows: Vec<WindowId> = self.splits.borrow().windows();
@@ -2478,6 +2481,32 @@ impl App {
             self.apply_layout(win);
         }
         self.redraw_all();
+    }
+
+    /// 风格要水墨晕染、还没做好：后台做一张（缓存在数据目录的 cache/wash），好了再换上。同一张不重复做。
+    fn make_wash(&self) {
+        let Some(want) = self.settings.borrow().wash_want.clone() else {
+            return;
+        };
+        if self.washing.borrow().as_ref() == Some(&want.path) {
+            return;
+        }
+        *self.washing.borrow_mut() = Some(want.path.clone());
+        std::thread::spawn(move || {
+            let made = crate::backdrop_blur::make_wash(&want);
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    a.washing.borrow_mut().take();
+                    match made {
+                        Ok(()) => {
+                            a.settings.borrow_mut().relook();
+                            a.look_changed();
+                        }
+                        Err(e) => log::warn!("wash backdrop: {e}"),
+                    }
+                });
+            }));
+        });
     }
 
     /// 主题的背景图要模糊、还没有模糊好的：后台做一张（缓存在数据目录的 cache/backdrop），好了再换上。
@@ -4208,6 +4237,18 @@ impl App {
         let active = self.active(win);
         let set =
             move |rows: RailRows| berth_shell::nsh::set_rail(h, Some(RailData { panel, rows }));
+        // 后台读完的：那时这个窗口还开着同一个面板、同一个目录才换上（关掉了、换了面板就丢掉，界面重做审查 I4）。
+        let asked = dir.clone();
+        let later = move |rows: RailRows| {
+            let asked = asked.clone();
+            post_ui(Box::new(move || {
+                with_app(|a| {
+                    if a.rail_open.borrow().get(&win) == Some(&(panel, asked)) {
+                        berth_shell::nsh::set_rail(h, Some(RailData { panel, rows }));
+                    }
+                })
+            }));
+        };
         let model = self.model.borrow();
         let pane = model.selected(active).map(str::to_string);
         match panel {
@@ -4245,7 +4286,7 @@ impl App {
                             note: crate::rail::changes_note(Err(&e)),
                         },
                     };
-                    set(rows);
+                    later(rows);
                 });
             }
             RailPanel::Files => {
@@ -4270,7 +4311,7 @@ impl App {
                         crate::rail::RAIL_FILE_CAP,
                     );
                     let note = (entries.is_empty()).then(|| tr!("空目录或读不了").to_string());
-                    set(RailRows::Files {
+                    later(RailRows::Files {
                         dir,
                         entries,
                         truncated,
@@ -7083,6 +7124,7 @@ pub fn setup(shell: &NshShellHost) {
         sheets: RefCell::new(HashMap::new()),
         next_sheet: Cell::new(0),
         blurring: RefCell::new(None),
+        washing: RefCell::new(None),
         blink_off: Cell::new(false),
         blink_running: Cell::new(false),
         canvases: RefCell::new(HashMap::new()),

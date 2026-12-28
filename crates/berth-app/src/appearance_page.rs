@@ -79,6 +79,16 @@ fn values_of(f: &berth_theme::Form) -> Values {
     v
 }
 
+/// 个人偏好（字号、终端的留白行高光标……）：换风格时不清（spec §5.7「配色、字号这类不属于风格的不动」）。
+fn personal(k: &str) -> bool {
+    style_key(k).is_some_and(|d| d == "shape.ui_font_size" || d.starts_with("terminal."))
+}
+
+/// 换风格时要清掉的键：属于风格、又不是个人偏好的。
+fn clears(k: &str) -> bool {
+    style_key(k).is_some() && !personal(k)
+}
+
 /// 页上一个键属于哪个风格键（`sidebar.rows:dir` → `sidebar.rows`）。
 fn base_key(k: &str) -> &str {
     k.split_once(':').map_or(k, |(b, _)| b)
@@ -268,6 +278,12 @@ impl Page {
             }
             if k == "style" {
                 self.clear_overrides();
+                // 「连配色一起存」的风格：配色也跟着换（和点「用推荐配色」一样）。
+                if let Some(t) =
+                    berth_theme::style::find_style(v, self.dir.as_deref()).and_then(|s| s.theme)
+                {
+                    self.touched.insert("theme".into(), t);
+                }
             }
             self.touched.insert(k.clone(), v.clone());
         }
@@ -288,12 +304,12 @@ impl Page {
                     .config
                     .overrides
                     .iter()
-                    .filter(|(o, _)| style_key(o).is_some())
+                    .filter(|(o, _)| clears(o))
                     .cloned()
                     .collect();
                 for (tk, tv) in self.touched.iter() {
                     let b = base_key(tk);
-                    if style_key(b).is_some()
+                    if clears(b)
                         && !cleared.iter().any(|(c, _)| c == b)
                         && let Some(val) = typed(b, tv, &self.values)
                     {
@@ -301,8 +317,7 @@ impl Page {
                     }
                 }
                 let old = self.values.get("style").cloned().unwrap_or_default();
-                self.touched
-                    .retain(|tk, _| style_key(base_key(tk)).is_none());
+                self.touched.retain(|tk, _| !clears(base_key(tk)));
                 self.restore.clear();
                 self.undo = (!cleared.is_empty()).then_some((old, cleared));
             }
@@ -398,7 +413,7 @@ impl Page {
         if let Some(s) = self.touched.get("style") {
             cfg.style = Some(s.clone());
             cfg.form = None;
-            cfg.overrides.retain(|(o, _)| style_key(o).is_none());
+            cfg.overrides.retain(|(o, _)| !clears(o));
         }
         for (k, v) in &self.restore {
             cfg.overrides.retain(|(o, _)| style_key(o) != style_key(k));
@@ -446,6 +461,7 @@ impl Page {
         if t("style").is_some() {
             for (o, _) in &self.config.overrides {
                 if let Some(k) = style_key(o)
+                    && clears(o)
                     && !mine.contains(&k)
                     && !restored.contains(&k)
                 {
@@ -1177,6 +1193,56 @@ mod tests {
             berth_theme::form::CursorStyle::Block
         );
         assert_eq!(back.style, "玻璃");
+    }
+
+    /// 换风格不动字号、终端这些个人偏好（spec §5.7）。
+    #[test]
+    fn switching_style_keeps_personal_preferences() {
+        let cfg = AppearanceConfig {
+            overrides: vec![
+                ("ui_font_size".into(), toml::Value::Integer(15)),
+                ("cursor_style".into(), toml::Value::String("block".into())),
+                ("terminal.padding".into(), toml::Value::Integer(4)),
+                ("shape.radius".into(), toml::Value::Integer(12)),
+            ],
+            ..Default::default()
+        };
+        let mut p = page(cfg);
+        pick(&mut p, "style", "锐利");
+        let r = resolved(&p.draft());
+        assert_eq!(r.form.ui_font_size, 15.0);
+        assert_eq!(r.form.cursor_style, berth_theme::form::CursorStyle::Block);
+        assert_eq!(r.form.terminal_padding, 4.0);
+        assert_eq!(r.form.radius, 0.0);
+        let edits = p.edits(|_| None);
+        assert!(
+            !edits
+                .iter()
+                .any(|(_, k, s)| k == "ui_font_size" && *s == Setting::Remove)
+        );
+    }
+
+    /// 连配色一起存的风格：选它时配色也跟着换（即使配置里已经写了 theme）。
+    #[test]
+    fn a_style_with_colours_brings_them_back() {
+        let dir = std::env::temp_dir().join(format!("berth-ap-style-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("styles")).unwrap();
+        std::fs::write(
+            dir.join("styles/m.toml"),
+            "name = \"带色\"\ntheme = \"墨\"\n[shape]\nradius = 3\n",
+        )
+        .unwrap();
+        let cfg = AppearanceConfig {
+            theme: Some("港湾".into()),
+            ..Default::default()
+        };
+        let mut p = Page::open(cfg, Some(dir.join("themes")), swatches(None, None));
+        pick(&mut p, "style", "带色");
+        let r = berth_theme::resolve(&p.draft(), Some(&dir.join("themes")), Os::MacOs).0;
+        assert_eq!(r.theme.name, "墨");
+        assert_eq!(r.form.radius, 3.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

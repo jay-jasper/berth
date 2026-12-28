@@ -6,7 +6,7 @@ use berth_i18n::tr;
 pub use berth_shell::nsh::rail_view::{ChangeRow, FileEntry};
 
 /// 文件面板一个目录最多列这么多项。
-pub const RAIL_FILE_CAP: usize = 2000;
+pub const RAIL_FILE_CAP: usize = 500;
 
 /// 一个目录里的项：目录在前，各自按名字排；不列 `.git`。最多 `cap` 项，多了第二个值是 true。
 /// shortcut: 还不按 .gitignore 过滤（spec 说可开关）；要的话接 berth-git 的忽略判定。
@@ -73,11 +73,12 @@ mod tests {
     #[test]
     fn files_panel_caps_large_dirs() {
         let d = fresh("cap");
-        for i in 0..2100 {
+        for i in 0..600 {
             std::fs::write(d.join(format!("f{i:04}.txt")), "").unwrap();
         }
         let (entries, truncated) = list_dir(&d, RAIL_FILE_CAP);
-        assert_eq!(entries.len(), 2000);
+        // 列多了侧栏每刷新一次都要重建（界面重做审查 I3）：最多 500 项。
+        assert_eq!(entries.len(), 500);
         assert!(truncated);
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -19,6 +19,10 @@ pub struct Settings {
     pub problem: String,
     /// 每一条配置警告（侧栏小标的数、点开看的详情）。
     pub warnings: Vec<String>,
+    /// 要做的水墨晕染（还没做好的）。
+    pub wash_want: Option<crate::backdrop_blur::WashTarget>,
+    /// 上一次算外观用的配置（`relook`）。
+    last_look: berth_theme::AppearanceConfig,
     /// 依次尝试的字体：用户写的在前，平台默认的在后（写错了名字也有字可画）。
     pub families: Vec<String>,
     pub theme: Theme,
@@ -38,6 +42,8 @@ impl Settings {
             themes_seen: Vec::new(),
             config: None,
             problem: String::new(),
+            wash_want: None,
+            last_look: Default::default(),
             warnings: Vec::new(),
             families: default_families(),
             theme: Theme::default(),
@@ -162,6 +168,11 @@ impl Settings {
                 .join("cache"),
         };
         resolved.theme.backdrop = crate::backdrop_blur::style_backdrop(&resolved, &cache);
+        // 要水墨晕染、还没做好：记下来，app 在后台做。
+        self.wash_want = (resolved.form.background == berth_theme::form::Background::Wash)
+            .then(|| crate::backdrop_blur::wash_target(&resolved, &cache))
+            .filter(|t| !t.path.is_file());
+        self.last_look = appearance.clone();
         self.theme = theme(&self.config(), &resolved.tokens.term);
         // 窗口半透明：终端不清成实色，透出下面半透明的面板（只这一层带透明度，不叠几层）。格子自己的底色不变。
         // 风格的透明面（水墨）：终端也透一点，透出底下的晕染。
@@ -175,6 +186,12 @@ impl Settings {
         };
         self.appearance = resolved;
         warnings
+    }
+
+    /// 照上一次的外观再算一遍（后台做好的水墨晕染换上）。
+    pub fn relook(&mut self) {
+        let last = self.last_look.clone();
+        let _ = self.set_look(&last);
     }
 
     /// 外观页的预览：照草稿算，不写文件（调用方再 `apply`、重画）。

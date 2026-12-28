@@ -239,7 +239,7 @@ pub(super) fn rail_panel(handle: u32, data: &RailData, width: f32) -> AnyElement
                 }));
             }
             if *truncated {
-                list = list.child(note(tr!("只列了前 2000 项").to_string()));
+                list = list.child(note(tr!("只列了前 500 项").to_string()));
             }
         }
         RailRows::Ports(ports) => {

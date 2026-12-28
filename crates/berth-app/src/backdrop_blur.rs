@@ -45,40 +45,66 @@ pub fn style_backdrop(r: &berth_theme::Resolved, cache: &Path) -> berth_theme::B
             blur: f.image_blur,
         },
         Background::Image => r.theme.backdrop.clone(),
-        Background::Wash => match wash(r, cache) {
-            Ok(path) => Backdrop::Image {
-                path,
+        // 做好了的用它；还没有：先用配色自己的背景，`App::make_wash` 在后台做好再换上（界面重做审查 I5）。
+        Background::Wash => match wash_target(r, cache) {
+            t if t.path.is_file() => Backdrop::Image {
+                path: t.path,
                 fit: Fit::Fill,
                 opacity: 1.0,
                 blur: 0.0,
             },
-            Err(e) => {
-                log::warn!("wash backdrop: {e}");
-                r.theme.backdrop.clone()
-            }
+            _ => r.theme.backdrop.clone(),
         },
     }
 }
 
-/// 水墨晕染的 PNG：同样的颜色、纸色、浓淡只做一次（1280×800，铺满时缩放）。
-fn wash(r: &berth_theme::Resolved, cache: &Path) -> Result<PathBuf, String> {
+/// 一张水墨晕染：放在哪、照什么颜色做。
+#[derive(Clone, Debug, PartialEq)]
+pub struct WashTarget {
+    pub path: PathBuf,
+    pub colors: Vec<berth_theme::Rgba>,
+    pub paper: berth_theme::Rgba,
+    pub strength: f32,
+}
+
+/// 这个外观要的晕染（同样的颜色、纸色、浓淡是同一个文件）。
+pub fn wash_target(r: &berth_theme::Resolved, cache: &Path) -> WashTarget {
     let colors = berth_theme::wash::wash_colors(&r.form.wash_colors, &r.theme);
     let paper = r.theme.seeds.background;
     let key = format!("{colors:?}|{paper:?}|{}", r.form.wash_strength);
-    let out = cache.join("wash").join(format!(
-        "{:016x}.png",
-        berth_client::paths::fnv1a(key.as_bytes())
-    ));
-    if out.is_file() {
-        return Ok(out);
+    WashTarget {
+        path: cache.join("wash").join(format!(
+            "{:016x}.png",
+            berth_client::paths::fnv1a(key.as_bytes())
+        )),
+        colors,
+        paper,
+        strength: r.form.wash_strength,
     }
+}
+
+/// 做一张晕染（慢：后台线程上调）：1280×800，先写到旁边再改名（半截的文件不会被当成做好了的）；
+/// 目录里只留最近的 8 张。
+pub fn make_wash(t: &WashTarget) -> Result<(), String> {
     let (w, h) = (1280, 800);
-    let px = berth_theme::wash::wash_rgba(w, h, &colors, paper, r.form.wash_strength, 7);
-    if let Some(dir) = out.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let px = berth_theme::wash::wash_rgba(w, h, &t.colors, t.paper, t.strength, 7);
+    let dir = t.path.parent().ok_or("no cache dir")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = t.path.with_extension(format!("tmp{}", std::process::id()));
+    write_png(&tmp, w, h, &px)?;
+    std::fs::rename(&tmp, &t.path).map_err(|e| format!("{}: {e}", t.path.display()))?;
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut old: Vec<(std::time::SystemTime, PathBuf)> = rd
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        old.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+        for (_, p) in old.into_iter().skip(8) {
+            let _ = std::fs::remove_file(p);
+        }
     }
-    write_png(&out, w, h, &px)?;
-    Ok(out)
+    Ok(())
 }
 
 /// 模糊过的图在缓存里的路径；还没有就做一张（慢：放在后台线程上调）。`cache` 下面的 `backdrop/` 里。
@@ -360,5 +386,38 @@ mod tests {
         let start = std::time::Instant::now();
         blurred(&src, 1e9, &d.join("cache")).unwrap();
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod wash_tests {
+    use super::*;
+
+    /// 晕染还没做好：先用配色自己的背景；做好之后换上图（界面重做审查 I5）。
+    #[test]
+    fn wash_waits_for_the_background_thread() {
+        let cache = std::env::temp_dir().join(format!("berth-wash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let cfg = berth_theme::AppearanceConfig {
+            style: Some("水墨".into()),
+            theme: Some("靛青·海棠".into()),
+            ..Default::default()
+        };
+        let r = berth_theme::resolve(&cfg, None, berth_theme::Os::MacOs).0;
+        assert_eq!(style_backdrop(&r, &cache), r.theme.backdrop);
+        let t = wash_target(&r, &cache);
+        make_wash(&t).unwrap();
+        assert!(matches!(
+            style_backdrop(&r, &cache),
+            berth_theme::Backdrop::Image { path, .. } if path == t.path
+        ));
+        // 没有留下半截的临时文件。
+        let left: Vec<_> = std::fs::read_dir(t.path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        let _ = std::fs::remove_dir_all(&cache);
     }
 }

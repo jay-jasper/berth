@@ -1133,9 +1133,10 @@ pub(super) fn header_height(title_bar: berth_theme::form::TitleBar, reported_top
 const HEADER_BUTTONS: usize = 4;
 
 /// 标题栏里还能直接放几个按钮，其余收进「…」（界面重做 Review Focus 3）：
-/// 两头各留 120pt（红绿灯 / 侧栏开关、右栏图标），每个标签至少 90pt，「+」与「…」30pt，按钮 26pt 一个。
-pub fn fold_buttons(width: f32, tabs: usize) -> usize {
-    let room = width - 240.0 - tabs as f32 * 90.0 - 30.0;
+/// 两头各留 120pt（侧栏开关、右栏图标），每个标签约 140pt（24 个字、图标、关闭），「+」与「…」30pt，
+/// `extra` 是别的占地方的（红绿灯让出的、分支名、不在标题栏时 pane 的名字），按钮 26pt 一个。
+pub fn fold_buttons(width: f32, tabs: usize, extra: f32) -> usize {
+    let room = width - 240.0 - extra - tabs as f32 * 140.0 - 30.0;
     ((room / 26.0).floor().max(0.0) as usize).min(HEADER_BUTTONS)
 }
 
@@ -1290,6 +1291,9 @@ pub(super) fn tab_strip(
         };
         if column {
             chip_view = chip_view.w_full();
+        } else if !full {
+            // 标题栏里：挤不下时每个标签缩到 60pt（字截断），不把后面的挤出去。
+            chip_view = chip_view.flex_shrink(1.0).min_w(px(60.0)).overflow_hidden();
         }
         if !t.status.is_empty() {
             chip_view = chip_view.child(small(t.status.clone(), "fg.tertiary"));
@@ -1328,11 +1332,23 @@ pub(super) fn tab_strip(
         }
         strip = strip.child(chip_view);
     }
-    strip
-        .child(icon_button(Icon::Plus, tr!("新标签"), move || {
-            sidebar_action(handle, SidebarAction::TabNew)
-        }))
-        .into_element()
+    // 「+」不在会被裁掉的那一段里：标签再多也点得到。
+    let plus = icon_button(Icon::Plus, tr!("新标签"), move || {
+        sidebar_action(handle, SidebarAction::TabNew)
+    });
+    match column {
+        true => strip.child(plus).into_element(),
+        false => view()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .min_w(px(0.0))
+            .when(full, |v| v.flex_1())
+            .when(!full, |v| v.flex_shrink(1.0))
+            .child(strip.flex_shrink(1.0))
+            .child(view().flex_none().child(plus))
+            .into_element(),
+    }
 }
 
 /// 内容区顶栏（界面重做 spec §5.1）：标题栏就是标签栏——侧栏开关、标签（或 pane 的名字与状态）、分支；
@@ -1440,9 +1456,16 @@ pub(super) fn pane_header(
             .pl(px(10.0 + edges.left.0))
             .pr(px(10.0 + edges.right.0));
     }
-    // 右边的按钮：放得下几个放几个，其余进「…」。
-    let tabs_here = if in_title { h.tabs.len() } else { 1 };
-    let keep = fold_buttons(width.get(), tabs_here);
+    // 右边的按钮：放得下几个放几个，其余进「…」。分支名、红绿灯、不在标题栏时的 pane 名字也占地方（一个字约 7pt）。
+    let tabs_here = if in_title { h.tabs.len() } else { 0 };
+    let mut extra = edges.left.0 + edges.right.0;
+    if !h.branch.is_empty() {
+        extra += 20.0 + 7.0 * h.branch.chars().count().min(30) as f32;
+    }
+    if !in_title {
+        extra += 30.0 + 7.0 * h.label.chars().count().min(40) as f32;
+    }
+    let keep = fold_buttons(width.get(), tabs_here, extra);
     let buttons: Vec<(Icon, &'static str, SidebarAction)> = vec![
         (Icon::SplitRight, tr!("向右分屏"), SidebarAction::SplitRight),
         (Icon::SplitDown, tr!("向下分屏"), SidebarAction::SplitDown),
@@ -1507,9 +1530,13 @@ mod tests {
     /// 窄窗口：标题栏里的按钮按宽度收进「…」（界面重做 Review Focus 3）。
     #[test]
     fn title_bar_overflow_folds_buttons() {
-        assert_eq!(fold_buttons(1200.0, 3), 4);
-        assert!(fold_buttons(640.0, 3) < 4);
-        assert_eq!(fold_buttons(400.0, 8), 0);
+        assert_eq!(fold_buttons(1200.0, 3, 0.0), 4);
+        assert!(fold_buttons(640.0, 3, 0.0) < 4);
+        assert_eq!(fold_buttons(400.0, 8, 0.0), 0);
+        // 一个标签实际能有 24 个字加图标、关闭（约 140pt）；700pt 放三个标签就没地方放全部按钮了。
+        assert!(fold_buttons(700.0, 3, 0.0) < 4);
+        // 分支名、红绿灯也占地方。
+        assert!(fold_buttons(1000.0, 3, 240.0) < fold_buttons(1000.0, 3, 0.0));
     }
 
     /// 标签放哪：标题栏里只占一行；独立一条才多一行；侧栏里的不在顶栏画。
