@@ -409,6 +409,7 @@ pub fn rows(model: &AppModel, window: WindowId) -> Vec<SidebarRow> {
             SidebarRow {
                 id: p.id.clone(),
                 color: row_color(p),
+                shortcut: String::new(),
                 label: label(p),
                 status: if p.asleep {
                     tr!("☾ 休眠").into()
@@ -544,6 +545,36 @@ pub fn entries(model: &AppModel, window: WindowId) -> Vec<SidebarEntry> {
             Node::Others => Some(SidebarEntry::Others),
         })
         .collect()
+}
+
+/// 侧栏前九个 pane 标上切换快捷键（窗口布局改版 spec §4）。`on`：工作区只有一个标签时
+/// ⌘1…⌘9 切的是侧栏的 pane（`nth_pane`）；有多个标签时它们照旧切标签，pane 行不标。
+pub fn number_rows(entries: &mut [SidebarEntry], on: bool) {
+    let mut n = 0u8;
+    for e in entries {
+        if let SidebarEntry::Pane { row, .. } = e {
+            row.shortcut.clear();
+            if on && n < 9 {
+                n += 1;
+                row.shortcut = if cfg!(target_os = "macos") {
+                    format!("⌘{n}")
+                } else {
+                    format!("Ctrl+{n}")
+                };
+            }
+        }
+    }
+}
+
+/// 侧栏里第 `i` 个 pane（从 0 数）。
+pub fn nth_pane(entries: &[SidebarEntry], i: usize) -> Option<String> {
+    entries
+        .iter()
+        .filter_map(|e| match e {
+            SidebarEntry::Pane { row, .. } => Some(row.id.clone()),
+            _ => None,
+        })
+        .nth(i)
 }
 
 /// `covered`：放大了一栏时，被盖住的还有几栏。`update`：有这个新版本。
@@ -1192,6 +1223,41 @@ mod tests {
         assert_eq!(
             feed_cards(&m, "p1aaaaaaaa")[0].summary.chars().count(),
             CARD_MAX + 1
+        );
+    }
+
+    #[test]
+    fn number_rows_marks_first_nine_panes() {
+        let mut m_panes = Vec::new();
+        for i in 0..11 {
+            m_panes.push(pane(&format!("p{i:02}aaaaaa"), "/bin/zsh", true, None, i));
+        }
+        let m = model(m_panes);
+        let mut e = entries(&m, 1);
+        number_rows(&mut e, true);
+        let keys: Vec<String> = e
+            .iter()
+            .filter_map(|x| match x {
+                SidebarEntry::Pane { row, .. } => Some(row.shortcut.clone()),
+                _ => None,
+            })
+            .collect();
+        let k = |n: u8| {
+            if cfg!(target_os = "macos") {
+                format!("⌘{n}")
+            } else {
+                format!("Ctrl+{n}")
+            }
+        };
+        assert_eq!(keys[0], k(1));
+        assert_eq!(keys[8], k(9));
+        assert_eq!(keys[9], "");
+        assert_eq!(nth_pane(&e, 1).as_deref(), Some("p01aaaaaa"));
+        assert_eq!(nth_pane(&e, 20), None);
+        number_rows(&mut e, false);
+        assert!(
+            e.iter()
+                .all(|x| !matches!(x, SidebarEntry::Pane { row, .. } if !row.shortcut.is_empty()))
         );
     }
 

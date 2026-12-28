@@ -198,10 +198,16 @@ fn group_header(label: &str, buttons: Vec<AnyElement>) -> AnyElement {
             }
             view().flex_1().child(t)
         });
+    // 行尾按钮悬停才出（窗口布局改版 spec §4）。
+    let mut acts = view()
+        .flex_row()
+        .gap(px(2.0))
+        .opacity(0.0)
+        .group_hover(|s| s.opacity(1.0));
     for b in buttons {
-        row = row.child(b);
+        acts = acts.child(b);
     }
-    row.into_element()
+    row.group().child(acts).into_element()
 }
 
 /// 状态 → 图标与令牌（spec §6：颜色加形状）。
@@ -1145,7 +1151,29 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         );
         show_menu(items);
     }));
-    first = first.child(acts);
+    let xid = id.clone();
+    acts = acts.child(icon_button(Icon::X, tr!("关闭"), move || {
+        sidebar_action(handle, SidebarAction::Close(xid.clone()))
+    }));
+    // 快捷键提示：平时在行尾，悬停时让位给操作按钮（窗口布局改版 spec §4）。
+    // 操作按钮悬停时浮在提示上面（不占行宽，名字不被挤短）。
+    if row.shortcut.is_empty() {
+        first = first.child(acts);
+    } else {
+        first = first.child(
+            view()
+                .relative()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .child(
+                    view()
+                        .group_hover(|s| s.opacity(0.0))
+                        .child(small(row.shortcut.clone(), "fg.tertiary")),
+                )
+                .child(acts.absolute().right(px(0.0)).top(px(-3.0))),
+        );
+    }
     let mut body = view()
         .flex_1()
         .flex_col()
@@ -1699,6 +1727,7 @@ mod tests {
                 browser: String::new(),
                 agent: String::new(),
                 color: 0,
+                shortcut: String::new(),
             },
             indent,
         }
@@ -1823,6 +1852,7 @@ mod tests {
             browser: String::new(),
             agent: String::new(),
             color: 0,
+            shortcut: String::new(),
         };
         let rows = |r: &[&str]| r.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         // 端口不在这几行：另画成能点的胶囊。

@@ -1480,6 +1480,7 @@ impl App {
             });
             berth_shell::nsh::set_header(handle(win), header);
             sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
+            sidebar::number_rows(&mut entries, self.one_tab(&model, win));
             let title = self
                 .tabs
                 .borrow()
@@ -5323,8 +5324,28 @@ impl App {
         }
     }
 
-    /// 当前工作区的第 `i` 个标签（从 0 数）；没有那么多就不动。
+    /// 窗口的当前工作区最多一个标签：这时 ⌘1…⌘9 切侧栏的 pane（窗口布局改版 spec §4）。
+    fn one_tab(&self, model: &AppModel, win: WindowId) -> bool {
+        self.tabs
+            .borrow()
+            .current(win)
+            .and_then(|(ws, _)| model.workspace(ws))
+            .is_none_or(|w| w.tabs.len() <= 1)
+    }
+
+    /// 当前工作区的第 `i` 个标签（从 0 数）；没有那么多就不动。只有一个标签时是侧栏的第 `i` 个 pane。
     fn nth_tab(self: &Rc<App>, win: WindowId, i: usize) {
+        let pane = {
+            let model = self.model.borrow();
+            match self.one_tab(&model, win) {
+                true => sidebar::nth_pane(&sidebar::entries(&model, win), i),
+                false => None,
+            }
+        };
+        if let Some(p) = pane {
+            self.select_pane(win, p);
+            return;
+        }
         let target = {
             let tabs = self.tabs.borrow();
             let model = self.model.borrow();

@@ -567,6 +567,8 @@ pub struct SidebarRow {
     pub agent: String,
     /// 行的颜色（0–5，侧栏的彩条）：没改过时照名字散列（`row_color_index`）。
     pub color: u8,
+    /// 切到它的快捷键（「⌘1」）；空 = 没有。
+    pub shortcut: String,
 }
 
 /// Feed 卡片上的一个按钮（S2b）。
