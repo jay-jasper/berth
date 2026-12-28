@@ -521,7 +521,7 @@ fn dispatch(args: &[String], paths: &Paths) -> Result<(), Fail> {
             let panes = c.snapshot().panes.clone();
             let id = ctx.target(o.value('t'), &panes)?;
             let rows = panes.iter().find(|p| p.id == id).map_or(0, |p| p.rows);
-            let text = c.capture(&id, history_lines(o.value('S'), rows))?;
+            let text = c.capture_with(&id, history_lines(o.value('S'), rows), true)?;
             let text = end_at(text, o.value('E'), o.value('S'), rows);
             if o.has('p') {
                 println!("{text}");
@@ -633,9 +633,10 @@ fn history_lines(start: Option<&str>, rows: u32) -> u32 {
 }
 
 /// `-S` 非负（从屏幕第几行开始）与 `-E`（到屏幕第几行，负数在历史里）：按行号裁。行号以屏幕第一行为 0。
-// shortcut: 抓回来的文本去掉了末尾空行，屏幕没满时 -E 指向空行的部分自然没有；够 agent teams 用。
+/// 抓的时候要了屏幕末尾的空行（`keep_blank`），最后 `rows` 行就是屏幕；旧 daemon 会去掉它们，那时屏幕没满的行号会偏。
 fn end_at(text: String, end: Option<&str>, start: Option<&str>, rows: u32) -> String {
-    let lines: Vec<&str> = text.lines().collect();
+    // 不用 lines()：它会吞掉最后一个空行。
+    let lines: Vec<&str> = text.split('\n').collect();
     // 第一行在 tmux 行号里是几：只要屏幕时是 0，带历史时是 -(历史行数)。
     let history = lines.len() as i64 - i64::from(rows).min(lines.len() as i64);
     let first = if history_lines(start, rows) == 0 {
@@ -679,6 +680,10 @@ mod tests {
         assert_eq!(end_at(t(), Some("0"), Some("-1"), 3), "b\nc");
         assert_eq!(end_at("c\nd\ne".into(), Some("1"), Some("1"), 3), "d");
         assert_eq!(end_at("c\nd\ne".into(), None, None, 3), "c\nd\ne");
+        // 屏幕末尾两行空（daemon 带上了）：历史 2 行的行号照样对。
+        let blank = || "a\nb\nc\n\n".to_string();
+        assert_eq!(end_at(blank(), Some("0"), Some("-1"), 3), "b\nc");
+        assert_eq!(end_at(blank(), Some("-1"), Some("-2"), 3), "a\nb");
     }
 
     use super::*;

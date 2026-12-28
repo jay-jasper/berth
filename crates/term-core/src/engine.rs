@@ -334,6 +334,8 @@ pub struct Modes {
     pub cursor_blink: bool,
     /// 光标的形状（DECSCUSR）。
     pub cursor_shape: CursorShape,
+    /// 形状是程序用 DECSCUSR 1–6 明说的；false = 默认（没设或 DECSCUSR 0），界面可以照外观设置画。
+    pub cursor_explicit: bool,
     /// 制表位不是默认的每 8 列（程序自己设过）。
     pub custom_tabs: bool,
     /// 左右边距模式（`?69`）开着时的左右边距（0 起，闭区间）。

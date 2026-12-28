@@ -25,6 +25,8 @@ pub struct Asset {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     pub version: String,
+    /// 签发时间（Unix 秒，在签名里）；旧清单没有这一项，是 0。
+    pub issued: u64,
     pub notes: String,
     pub assets: Vec<Asset>,
 }
@@ -75,6 +77,31 @@ pub fn verify(json: &[u8], sig_hex: &str, key: &[u8; 32]) -> Result<Manifest, St
     parse(json)
 }
 
+/// 记着见过的最新清单（`data_dir/update-seen`：版本与签发时间）；比它旧的不认：
+/// 拦住有人拿以前签过的清单重放、把用户留在旧版本上。见过的更新就记下来。
+pub fn remember(data_dir: &std::path::Path, m: &Manifest) -> Result<(), String> {
+    let file = data_dir.join("update-seen");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let (v, at) = text.trim().split_once(' ').unwrap_or(("", ""));
+    let seen = crate::update::numbers(v).map(|n| (n, at.parse().unwrap_or(0u64)));
+    let got = (
+        crate::update::numbers(&m.version).ok_or("bad version")?,
+        m.issued,
+    );
+    match seen {
+        Some(seen) if got < seen => Err(format!(
+            "manifest {} (issued {}) is older than one seen before ({v}, issued {at})",
+            m.version, m.issued
+        )),
+        Some(seen) if got == seen => Ok(()),
+        // 记不下不挡更新：只是这次少了一层防重放。
+        _ => {
+            let _ = std::fs::write(&file, format!("{} {}", m.version, m.issued));
+            Ok(())
+        }
+    }
+}
+
 /// 不验签地读清单（只给签名工具在签之前列内容用）。
 pub fn parse_unsigned(json: &[u8]) -> Result<Manifest, String> {
     parse(json)
@@ -112,6 +139,7 @@ fn parse(json: &[u8]) -> Result<Manifest, String> {
         .collect();
     Ok(Manifest {
         version,
+        issued: v["issued"].as_u64().unwrap_or(0),
         notes: text(&v, "notes").chars().take(4000).collect(),
         assets,
     })
@@ -160,6 +188,7 @@ pub fn fetch_signed() -> Result<Option<Manifest>, String> {
     let json = get(MANIFEST_URL)?;
     let sig = get(&format!("{MANIFEST_URL}.sig"))?;
     let m = verify(&json, &String::from_utf8_lossy(&sig), &key)?;
+    remember(&crate::paths::Paths::from_env().data_dir, &m)?;
     Ok(newer(&m.version, crate::update::CURRENT).then_some(m))
 }
 
@@ -322,6 +351,44 @@ mod tests {
         );
         assert_eq!(file_name("https://h/x/..").as_deref(), None);
         assert_eq!(file_name("https://h/x/a%2Fb").as_deref(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn issued_is_optional_and_older_manifests_are_refused_after_a_newer_one() {
+        let k = key(7);
+        let public = k.verifying_key().to_bytes();
+        // 没有 issued 的旧清单照样验得过。
+        assert_eq!(
+            verify(JSON.as_bytes(), &sig(&k, JSON.as_bytes()), &public)
+                .unwrap()
+                .issued,
+            0
+        );
+        let at = |v: &str, issued: u64| {
+            let json = JSON.replace("9.9.9", v).replacen(
+                "\"notes\"",
+                &format!("\"issued\":{issued},\"notes\""),
+                1,
+            );
+            verify(json.as_bytes(), &sig(&k, json.as_bytes()), &public).unwrap()
+        };
+        assert_eq!(at("1.0.0", 5).issued, 5);
+        let dir = std::env::temp_dir().join(format!("berth-seen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(remember(&dir, &at("1.2.0", 100)).is_ok());
+        assert!(remember(&dir, &at("1.2.0", 100)).is_ok(), "same one again");
+        assert!(remember(&dir, &at("1.1.9", 900)).is_err(), "older version");
+        assert!(
+            remember(&dir, &at("1.2.0", 99)).is_err(),
+            "same version, older issue"
+        );
+        assert!(remember(&dir, &at("1.3.0", 1)).is_ok());
+        assert!(
+            remember(&dir, &at("1.2.0", 100)).is_err(),
+            "highest seen is kept"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

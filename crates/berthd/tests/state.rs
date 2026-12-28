@@ -201,3 +201,56 @@ fn undoing_a_closed_tab_brings_its_panes_back_together() {
     let tabs: usize = s.snapshot().workspaces.iter().map(|w| w.tabs.len()).sum();
     assert_eq!(tabs, 1, "both panes back in one tab");
 }
+
+/// 撤销关闭时顺着“标签改名”一路找到底：中间那个标签也没了，还是回到最后那个。
+#[test]
+fn undo_follows_the_tab_alias_chain_to_the_end() {
+    let mut s = State::new("i1".into(), 16);
+    let mut a = rec("a");
+    a.cwd = "/nowhere-a".into();
+    let mut b = rec("b");
+    b.cwd = "/nowhere-a".into();
+    s.upsert(a.clone());
+    let tab = s.snapshot().workspaces[0].tabs[0].id.clone();
+    s.hint_tab("b", &tab);
+    s.upsert(b.clone());
+    s.close("a", 10);
+    s.close("b", 10);
+    s.upsert(a.clone()); // T1 → T2
+    s.close("a", 10);
+    s.upsert(a); // T2 → T3
+    s.upsert(b);
+    let tabs: usize = s.snapshot().workspaces.iter().map(|w| w.tabs.len()).sum();
+    assert_eq!(tabs, 1, "b follows T1 → T2 → T3");
+}
+
+/// 别名指到了别的工作区的标签：不跟过去，在自己的工作区开。
+#[test]
+fn undo_alias_does_not_cross_workspaces() {
+    let mut s = State::new("i1".into(), 16);
+    let mut a = rec("a");
+    a.cwd = "/nowhere-a".into();
+    let mut b = rec("b");
+    b.cwd = "/nowhere-a".into();
+    s.upsert(a.clone());
+    let tab = s.snapshot().workspaces[0].tabs[0].id.clone();
+    s.hint_tab("b", &tab);
+    s.upsert(b.clone());
+    s.close("a", 10);
+    s.close("b", 10);
+    a.cwd = "/nowhere-b".into();
+    s.upsert(a); // 回到了另一个工作区：T1 → 那边的 T2
+    s.upsert(b);
+    let snap = s.snapshot();
+    let ws_of = |p: &str| {
+        snap.workspaces
+            .iter()
+            .find(|w| {
+                w.tabs
+                    .iter()
+                    .any(|t| format!("{t:?}").contains(&format!("\"{p}\"")))
+            })
+            .map(|w| w.path.clone())
+    };
+    assert_eq!(ws_of("b").as_deref(), Some("/nowhere-a"));
+}

@@ -116,6 +116,8 @@ pub(crate) struct Screen {
     pub cursor_blink: bool,
     /// 光标的形状（DECSCUSR）。
     pub cursor_shape: CursorShape,
+    /// DECSCUSR 1–6 设过（0 与 RIS 清掉）。
+    pub cursor_explicit: bool,
     pub synchronized_output: bool,
     /// DEC 2026 结束（从开到关）的次数：一块输出里「结束又开始」也能被看出来。
     pub sync_ends: u64,
@@ -198,6 +200,7 @@ impl Screen {
             reverse_video: false,
             cursor_blink: false,
             cursor_shape: CursorShape::Block,
+            cursor_explicit: false,
             synchronized_output: false,
             sync_ends: 0,
             modify_other_keys: 0,
@@ -836,6 +839,7 @@ impl Screen {
         self.app_keypad = false;
         self.cursor_shape = CursorShape::Block;
         self.cursor_blink = false;
+        self.cursor_explicit = false;
         self.scroll_top = 0;
         self.scroll_bottom = self.rows() - 1;
         self.pen = Pen::DEFAULT;
@@ -1210,6 +1214,7 @@ impl Screen {
         };
         self.cursor_shape = shape;
         self.cursor_blink = blink;
+        self.cursor_explicit = style != 0;
         self.mark_cursor();
     }
 

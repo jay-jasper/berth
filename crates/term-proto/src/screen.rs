@@ -152,6 +152,7 @@ pub fn cursor_of(term: &Terminal) -> ScreenCursor {
         } as i32,
         visible: !modes.cursor_hidden,
         blink: modes.cursor_blink,
+        explicit: modes.cursor_explicit,
     }
 }
 
@@ -735,6 +736,18 @@ mod tests {
             })
             .flatten()
             .collect()
+    }
+
+    #[test]
+    fn the_cursor_says_whether_its_style_was_set_explicitly() {
+        let cursor = |s: &[u8]| {
+            let mut t = Terminal::new(20, 3);
+            t.feed(s, &mut Vec::new());
+            cursor_of(&t)
+        };
+        assert!(!cursor(b"").explicit && !cursor(b"\x1b[0 q").explicit);
+        let c = cursor(b"\x1b[1 q");
+        assert!(c.explicit && c.blink && c.shape == CursorShape::Block as i32);
     }
 
     #[test]

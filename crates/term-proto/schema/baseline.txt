@@ -308,6 +308,7 @@ Request 28 len
 Request 29 len
 Request.10 1 len
 Request.10 2 varint
+Request.10 3 varint
 Request.11 1 len
 Request.11 2 len
 Request.11 3 varint
@@ -755,6 +756,7 @@ ScreenDelta.6.3 1 varint
 ScreenDelta.6.3 2 varint
 ScreenDelta.6.3 3 varint
 ScreenDelta.6.3 5 varint
+ScreenDelta.6.3 6 varint
 ScreenSnapshot 1 len
 ScreenSnapshot 10 len
 ScreenSnapshot 11 len

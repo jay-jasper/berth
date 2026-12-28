@@ -70,7 +70,7 @@ fn sign(key: &Path, manifest: &Path) -> Result<(), String> {
     let json = std::fs::read(manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
     // 签之前把要担保的东西摆出来，等人确认。
     let m = berth_client::update_manifest::parse_unsigned(&json)?;
-    eprintln!("version {}", m.version);
+    eprintln!("version {} issued {}", m.version, m.issued);
     for a in &m.assets {
         eprintln!(
             "  {} {} {} {} bytes sha256 {}",
@@ -151,8 +151,13 @@ fn manifest(version: &str, base: &str, files: &[&str]) -> Result<String, String>
         return Err("no release files matched berth-<version>-<platform>-<arch>.<ext>".into());
     }
     let notes = format!("Berth {version}");
+    // 签发时间进签名：应用记着见过的最新一份，拿旧清单重放就不认。
+    let issued = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
     Ok(serde_json::to_string_pretty(&serde_json::json!({
-        "version": version, "notes": notes, "assets": assets
+        "version": version, "issued": issued, "notes": notes, "assets": assets
     }))
     .expect("json"))
 }
@@ -186,6 +191,10 @@ mod tests {
         // 这里的工作目录没有 release/update-key.pub 对得上的公钥：用不在仓库的目录跑签名那一步。
         let sig = hex(&key.sign(json.as_bytes()).to_bytes());
         let got = verify(json.as_bytes(), &sig, &key.verifying_key().to_bytes()).unwrap();
+        assert!(
+            got.issued > 1_700_000_000,
+            "manifest carries its issue time"
+        );
         let a = got.asset_for("macos", "aarch64").unwrap();
         assert_eq!(a.kind, "app-tar");
         assert_eq!(a.size, 5);
