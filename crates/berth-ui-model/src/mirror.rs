@@ -62,6 +62,8 @@ pub struct ScreenMirror {
     bracketed_paste: bool,
     /// 程序在备用屏上（全屏程序）。
     alt_screen: bool,
+    /// 光标形状是程序明说的。
+    cursor_explicit: bool,
     /// 翻看时用的历史行。没人翻看时是空的。
     pub(crate) cache: HistoryCache,
     /// 各个翻看的窗口附近、值得留着的行。没人翻看时是空的。
@@ -81,6 +83,11 @@ impl ScreenMirror {
     /// 光标的形状，以及闪不闪。
     pub fn cursor_style(&self) -> (CursorShape, bool) {
         (self.cursor_shape, self.cursor_blink)
+    }
+
+    /// 形状是程序用 DECSCUSR 1–6 明说的（false = 默认，照外观设置画；旧 daemon 总是 false）。
+    pub fn cursor_explicit(&self) -> bool {
+        self.cursor_explicit
     }
 
     /// 整屏反显（`?5`）：默认的前景与背景对调着画。
@@ -411,6 +418,7 @@ impl ScreenMirror {
             _ => CursorShape::Block,
         };
         self.cursor_blink = c.blink;
+        self.cursor_explicit = c.explicit;
     }
 }
 

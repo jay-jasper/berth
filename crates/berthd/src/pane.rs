@@ -162,12 +162,26 @@ fn own_berth(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
     if gone
         && let Some(mine) = std::env::current_exe()
             .ok()
-            .map(|e| e.with_file_name(name))
+            .map(|e| plain(&e.with_file_name(name)))
             .filter(|p| p.exists())
     {
         argv[0] = mine.into();
     }
     argv
+}
+
+/// Windows 上 `current_exe` 可能给 `\\?\` 开头的写法：放进命令行时去掉（shell、别的程序不一定认）。
+fn plain(p: &Path) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\")
+            && !rest.starts_with("UNC")
+        {
+            return std::path::PathBuf::from(rest);
+        }
+    }
+    p.to_path_buf()
 }
 
 /// 安装持有进程副本并拉起它（阻塞：调用方放进 `spawn_blocking`）。

@@ -1114,7 +1114,10 @@ mod tests {
             ("Q1", &["A"], false),
             ("Q2", &["B"], false),
         ])]);
-        assert_eq!(feed_cards(&m, "p1aaaaaaaa")[0].buttons[0].1, FeedChoice::Form);
+        assert_eq!(
+            feed_cards(&m, "p1aaaaaaaa")[0].buttons[0].1,
+            FeedChoice::Form
+        );
     }
 
     #[test]

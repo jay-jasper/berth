@@ -6292,7 +6292,11 @@ fn draw_app(
             let palette = colors.palette.iter().map(|p| (p.index, p.rgb));
             (
                 Decor {
-                    cursor: cursor_shape(m.cursor_style(), &app.settings.borrow().appearance.form),
+                    cursor: cursor_shape(
+                        m.cursor_style(),
+                        m.cursor_explicit(),
+                        &app.settings.borrow().appearance.form,
+                    ),
                     reverse_video: m.reverse_video(),
                     selection: app.model.borrow().selected_cells(w),
                     link: app.model.borrow().link_cells(w),
@@ -6492,15 +6496,16 @@ fn chord(c: char, shift: bool) -> Chord {
     }
 }
 
-/// 光标的形状：程序设过（DECSCUSR）的照程序；还是默认的常亮方块时照外观设置。
+/// 光标的形状：程序明说过（DECSCUSR 1–6）的照程序；默认（没设、DECSCUSR 0）照外观设置。
+/// 旧 daemon 不说明说没明说（`explicit` 总是 false）：竖线、下划线一定是程序要的，照程序；方块当默认。
 fn cursor_shape(
     (shape, _blink): (term_core::engine::CursorShape, bool),
+    explicit: bool,
     form: &berth_theme::Form,
 ) -> term_core::engine::CursorShape {
     use berth_theme::form::CursorStyle;
     use term_core::engine::CursorShape;
-    // 方块是默认（DECSCUSR 0、1、2）：照外观的样式；程序明说了竖线、下划线的照程序。
-    if shape != CursorShape::Block {
+    if explicit || shape != CursorShape::Block {
         return shape;
     }
     match form.cursor_style {
@@ -7781,18 +7786,23 @@ mod tests {
             cursor_style: berth_theme::form::CursorStyle::Bar,
             ..berth_theme::form::preset("flat").unwrap()
         };
-        // 程序要的是「默认（闪烁的）方块」：照外观的样式。
+        // 默认的方块（没设、DECSCUSR 0）：照外观的样式。
         assert_eq!(
-            super::cursor_shape((CursorShape::Block, true), &form),
+            super::cursor_shape((CursorShape::Block, true), false, &form),
             CursorShape::Bar
         );
         assert_eq!(
-            super::cursor_shape((CursorShape::Block, false), &form),
+            super::cursor_shape((CursorShape::Block, false), false, &form),
             CursorShape::Bar
+        );
+        // 程序明说了方块（vim 的普通模式 DECSCUSR 1、2）：照程序，不变竖线。
+        assert_eq!(
+            super::cursor_shape((CursorShape::Block, true), true, &form),
+            CursorShape::Block
         );
         // 程序明说了别的形状：照程序。
         assert_eq!(
-            super::cursor_shape((CursorShape::Underline, true), &form),
+            super::cursor_shape((CursorShape::Underline, true), false, &form),
             CursorShape::Underline
         );
     }
