@@ -1,0 +1,233 @@
+//! 通用弹窗框（设计基础 spec §4）：压暗层、卡片（实色或玻璃）、进场与退场动画。
+//! 表单弹窗、确认框、新建弹层都用它；退场时调用方把最后一份内容按 `Stage::Leave` 再画一次，
+//! 放完动画（`LEAVE_MS`）再拿掉。
+
+use berth_theme::form::{DialogLook, DialogMotion};
+use nsh_core::prelude::*;
+
+use super::appearance::{look, metrics, motion_on, tok, tok_alpha};
+
+/// 弹窗走到哪一步。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stage {
+    Enter,
+    Shown,
+    Leave,
+}
+
+/// 退场动画多长（毫秒）。
+pub(super) const LEAVE_MS: u64 = 140;
+
+/// 卡片的姿态：往下多少、横纵缩放、透明度。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Pose {
+    pub dy: f32,
+    pub sx: f32,
+    pub sy: f32,
+    pub alpha: f32,
+}
+
+pub(super) fn pose(stage: Stage, motion: DialogMotion, motion_on: bool) -> Pose {
+    let p = match (stage, motion) {
+        (Stage::Shown, _) => (0.0, 1.0, 1.0, 1.0),
+        (Stage::Enter, DialogMotion::Drop) => (-6.0, 0.94, 0.90, 0.0),
+        (Stage::Enter, DialogMotion::Pop) => (-4.0, 0.97, 0.97, 0.0),
+        (Stage::Leave, _) => (0.0, 0.97, 0.97, 0.0),
+    };
+    // 关了动画：不动、不缩，只是出现 / 消失。
+    let (dy, sx, sy) = if motion_on {
+        (p.0, p.1, p.2)
+    } else {
+        (0.0, 1.0, 1.0)
+    };
+    Pose {
+        dy,
+        sx,
+        sy,
+        alpha: p.3,
+    }
+}
+
+/// 这一次画从哪一步开始：同一个弹窗（id 没变、还开着）接着显示；换了一个、或者刚才在退场，重新进场。
+pub(super) fn next_stage(prev: Option<(&str, Stage)>, id: &str) -> Stage {
+    match prev {
+        Some((p, Stage::Enter | Stage::Shown)) if p == id => Stage::Shown,
+        _ => Stage::Enter,
+    }
+}
+
+/// 弹窗卡片：宽、圆角、内边距、材质照风格。
+pub(super) fn card() -> nsh_core::element::View {
+    let a = look();
+    let m = metrics();
+    let base = view()
+        .w(px(berth_theme::metrics::DIALOG_WIDTH))
+        .max_w(relative(0.92))
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(16.0))
+        .rounded(px(m.card_radius))
+        .shadow_lg()
+        .border(px(0.5))
+        .border_color(tok("stroke.subtle"))
+        .text_color(tok("fg.primary"))
+        .text_size(px(a.form.ui_font_size));
+    match a.form.dialog_look {
+        DialogLook::Solid => base.bg(tok("bg.overlay")),
+        // 玻璃：半透明加背景模糊（模糊不了底下原生画的终端时，62% 的白仍然看得清字）。
+        DialogLook::Glass => base
+            .bg(tok_alpha("bg.overlay", 0.62))
+            .backdrop_blur(px(30.0)),
+    }
+}
+
+/// 把卡片放进覆盖层：上面一层压暗，卡片从标题栏下方出来，按 `stage` 进场 / 退场。
+pub(super) fn frame(card: nsh_core::element::View, stage: Stage) -> AnyElement {
+    let motion = look().form.dialog_motion;
+    let on = motion_on();
+    let (start, end) = match stage {
+        Stage::Enter => (Stage::Enter, Stage::Shown),
+        Stage::Shown => (Stage::Shown, Stage::Shown),
+        Stage::Leave => (Stage::Shown, Stage::Leave),
+    };
+    let now = signal(start);
+    if start != end {
+        // 先按起点画出来，下一轮换成终点：中间的变化由 transition 补出来。
+        set_timeout(std::time::Duration::ZERO, move || now.set(end));
+    }
+    let p = move || pose(now.get(), motion, on);
+    let card = card
+        .translate_y(move || px(p().dy))
+        .scale_x(move || p().sx)
+        .scale_y(move || p().sy)
+        .opacity(move || p().alpha)
+        .origin_top()
+        .transition_all();
+    let card = match (end, motion, on) {
+        (_, _, false) => card.duration(if end == Stage::Leave { 100.0 } else { 120.0 }),
+        (Stage::Leave, _, _) => card.duration(LEAVE_MS as f32).ease_in(),
+        (_, DialogMotion::Drop, _) => {
+            card.ease_spring(nsh_core::element::Spring::new(320.0).damping_ratio(0.8))
+        }
+        (_, DialogMotion::Pop, _) => card.duration(180.0).ease_out(),
+    };
+    let scrim = view()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .bg(tok_alpha("bg.window", 0.35))
+        .pointer_events(nsh_core::PointerEvents::None)
+        .opacity(move || {
+            if now.get() == Stage::Shown {
+                1.0_f32
+            } else {
+                0.0
+            }
+        })
+        .transition_opacity()
+        .duration(if end == Stage::Leave {
+            LEAVE_MS as f32
+        } else {
+            150.0
+        });
+    let top = if cfg!(target_os = "macos") {
+        metrics().title_area + 6.0
+    } else {
+        56.0
+    };
+    overlay()
+        .left_0()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .child(scrim)
+        .child(
+            view()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(top))
+                .flex_row()
+                .justify_center()
+                // 退场中的卡片不接点击（新弹窗可以直接顶上）。
+                .pointer_events(move || match now.get() {
+                    Stage::Leave => nsh_core::PointerEvents::None,
+                    _ => nsh_core::PointerEvents::BoxNone,
+                })
+                .child(card),
+        )
+        .into_element()
+}
+
+/// 自己画的按钮（macOS 也不用 AppKit 的，好照风格画胶囊）。回车、Esc 照表单原来的规则，不在这里接。
+pub(super) fn button(
+    label: &str,
+    kind: crate::form::ButtonKind,
+    enabled: bool,
+    on_press: impl Fn() + 'static,
+) -> AnyElement {
+    use crate::form::ButtonKind;
+    let m = metrics();
+    let (bg, fg, hover) = match kind {
+        ButtonKind::Primary => ("accent", "fg.on_accent", "accent2"),
+        ButtonKind::Danger => ("status.error", "fg.on_accent", "status.error"),
+        ButtonKind::Secondary => ("hover", "fg.primary", "pressed"),
+    };
+    let mut el = view()
+        .h(px(m.button_height))
+        .min_w(px(m.button_min_w))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .px(px(m.button_pad_x))
+        .rounded(px(m.button_radius))
+        .bg(tok(bg))
+        .focusable(enabled)
+        .label(label.to_string())
+        .child(
+            text(label.to_string())
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(tok(fg)),
+        );
+    if enabled {
+        el = el
+            .hover(move |s| s.bg(tok(hover)))
+            .active(|s| s.scale(0.96))
+            .transition_transform()
+            .duration(100.0)
+            .on_press(move |_: &()| on_press());
+    } else {
+        el = el.opacity(0.45);
+    }
+    el.into_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_enters_squashed_and_settles() {
+        let p = pose(Stage::Enter, DialogMotion::Drop, true);
+        assert_eq!((p.dy, p.sx, p.sy, p.alpha), (-6.0, 0.94, 0.90, 0.0));
+        let s = pose(Stage::Shown, DialogMotion::Drop, true);
+        assert_eq!((s.dy, s.sx, s.sy, s.alpha), (0.0, 1.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn no_motion_only_fades() {
+        let p = pose(Stage::Enter, DialogMotion::Drop, false);
+        assert_eq!((p.dy, p.sx, p.sy, p.alpha), (0.0, 1.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn dialog_pose_restarts_on_new_id() {
+        assert_eq!(next_stage(Some(("a", Stage::Leave)), "b"), Stage::Enter);
+        assert_eq!(next_stage(Some(("a", Stage::Leave)), "a"), Stage::Enter);
+        assert_eq!(next_stage(Some(("a", Stage::Shown)), "a"), Stage::Shown);
+        assert_eq!(next_stage(None, "a"), Stage::Enter);
+    }
+}

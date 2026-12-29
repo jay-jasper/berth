@@ -38,6 +38,7 @@ use crate::types::{
 pub mod appearance;
 pub mod chat_view;
 mod chrome;
+mod dialog;
 pub mod file_find;
 mod hover;
 mod icon_paths;
@@ -1948,7 +1949,13 @@ pub fn BerthRoot() -> impl IntoElement {
             vec![
                 window_body(state, layouts, rs, 0),
                 dynamic(move || popup_for(&popups.get(), 0)),
-                dynamic(move || form_for(&forms.get(), 0)),
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        form_for(&forms.get(), 0, tick)
+                    })
+                },
                 dynamic(move || match prefs.get() {
                     Some((h, title)) => prefs_window(h, title, forms, prefs_raise),
                     None => view().into_element(),
@@ -1984,17 +1991,62 @@ fn popup_for(popups: &BTreeMap<u32, String>, handle: u32) -> AnyElement {
     }
 }
 
-fn form_for(forms: &Forms, handle: u32) -> AnyElement {
-    match forms.get(&handle) {
-        Some((form, picks)) => form_popup(handle, form.clone(), picks.clone(), false),
-        None => view().into_element(),
+/// 上一次画的弹窗：(表单, 选择, 走到哪一步)。
+type LastForm = (Form, BTreeMap<String, String>, dialog::Stage);
+
+thread_local! {
+    /// 每个窗口上一次画的弹窗。关掉时拿它再画一次退场。
+    static LAST_FORM: std::cell::RefCell<BTreeMap<u32, LastForm>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// 居中弹窗：同一个表单更新时不重放进场；关掉时按退场再画一次，`dialog::LEAVE_MS` 后由 `tick` 叫回来拿掉。
+fn form_for(forms: &Forms, handle: u32, tick: Signal<u32>) -> AnyElement {
+    let prev = LAST_FORM.with(|l| {
+        l.borrow()
+            .get(&handle)
+            .map(|(f, p, st)| (f.clone(), p.clone(), *st))
+    });
+    match (forms.get(&handle), prev) {
+        (Some((form, picks)), prev) => {
+            let stage = dialog::next_stage(
+                prev.as_ref().map(|(f, _, st)| (f.id.as_str(), *st)),
+                &form.id,
+            );
+            LAST_FORM.with(|l| {
+                l.borrow_mut()
+                    .insert(handle, (form.clone(), picks.clone(), dialog::Stage::Shown))
+            });
+            form_popup(handle, form.clone(), picks.clone(), false, stage)
+        }
+        (None, Some((form, picks, st))) if st != dialog::Stage::Leave => {
+            LAST_FORM.with(|l| {
+                l.borrow_mut()
+                    .insert(handle, (form.clone(), picks.clone(), dialog::Stage::Leave))
+            });
+            set_timeout(
+                std::time::Duration::from_millis(dialog::LEAVE_MS),
+                move || tick.update(|n| *n = n.wrapping_add(1)),
+            );
+            form_popup(handle, form, picks, false, dialog::Stage::Leave)
+        }
+        (None, _) => {
+            LAST_FORM.with(|l| l.borrow_mut().remove(&handle));
+            view().into_element()
+        }
     }
 }
 
 /// 设置窗口里的表单：偏好设置的样子（原生风格 spec §3）。
 fn prefs_form_for(forms: &Forms, handle: u32) -> AnyElement {
     match forms.get(&handle) {
-        Some((form, picks)) => form_popup(handle, form.clone(), picks.clone(), true),
+        Some((form, picks)) => form_popup(
+            handle,
+            form.clone(),
+            picks.clone(),
+            true,
+            dialog::Stage::Shown,
+        ),
         None => view().into_element(),
     }
 }
@@ -2115,7 +2167,13 @@ fn shift_held(tracked: bool) -> bool {
 }
 
 /// 表单弹层：和新建 pane 的弹层同一个位置。输入框的文字存在 `FORM_TEXTS` 里，表单重画时找回。
-fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: bool) -> AnyElement {
+fn form_popup(
+    handle: u32,
+    form: Form,
+    picks: BTreeMap<String, String>,
+    prefs: bool,
+    stage: dialog::Stage,
+) -> AnyElement {
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
@@ -2188,7 +2246,7 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             .left(px(left))
             .right(px(12.0))
             .bottom(px(12.0)),
-        (false, false) => panel.w(px(480.0)).max_w(px(520.0)),
+        (false, false) => dialog::card(),
     };
     // 有多行输入框的才收文件；拖到弹层的哪里都行。
     let area_ref = nsh_core::element::element_ref();
@@ -2519,14 +2577,23 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
                 action,
                 current,
             } => {
+                // 选项行照侧栏的行样子（水滴：高 26 的胶囊，当前项是白胶囊）。
+                let style = look.form.row_style;
+                let (fill, radius) = sidebar_view::row_fill(style, current, m.sidebar_row);
                 let mut row = view()
-                    .px(px(8.0))
-                    .py(px(5.0))
-                    .rounded(px(m.sidebar_radius))
+                    .min_h(px(m.sidebar_row))
+                    .flex_row()
+                    .items_center()
+                    .px(px(10.0))
+                    .rounded(px(radius))
                     .hover(|s| s.bg(tok("hover")))
                     .child(text(label));
-                if current {
-                    row = row.bg(tok("selected"));
+                match (fill, current) {
+                    (Some(bg), true) if style == berth_theme::form::RowStyle::Pill => {
+                        row = row.bg(tok(bg)).shadow_xs();
+                    }
+                    (_, true) => row = row.bg(tok("selected")),
+                    _ => {}
                 }
                 col.child(row.on_press(move |_: &()| form_submit(handle, &action)))
             }
@@ -2982,8 +3049,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         if prefs && (b.action == CANCEL || b.action == form.submit) {
             continue;
         }
-        // macOS：AppKit 的按钮（默认按钮是强调色、回车按它；危险的标红）。
-        if native {
+        // 设置窗口在 macOS 上仍用 AppKit 的按钮；弹窗自己画（设计基础 spec §4）。
+        if native && prefs {
             let action = b.action.clone();
             let kind = match kind {
                 ButtonKind::Primary => "primary",
@@ -3009,27 +3076,10 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
             );
             continue;
         }
-        let (bg, fg, hover) = match kind {
-            ButtonKind::Primary => ("accent", "fg.on_accent", "accent2"),
-            ButtonKind::Danger => ("status.error", "fg.on_accent", "status.error"),
-            ButtonKind::Secondary => ("hover", "fg.primary", "pressed"),
-        };
-        let mut el = view()
-            .h(px(m.button_height))
-            .justify_center()
-            .px(px(m.button_pad_x + 4.0))
-            .rounded(px(m.button_radius))
-            .bg(tok(bg))
-            .child(text(b.label.clone()).text_color(tok(fg)));
-        if b.enabled {
-            let action = b.action.clone();
-            el = el
-                .hover(move |s| s.bg(tok(hover)))
-                .on_press(move |_: &()| form_submit(handle, &action));
-        } else {
-            el = el.opacity(0.45);
-        }
-        buttons = buttons.child(el);
+        let action = b.action.clone();
+        buttons = buttons.child(dialog::button(&b.label, kind, b.enabled, move || {
+            form_submit(handle, &action)
+        }));
     }
     let dialog = match (nav, tall) {
         (Some(nav), _) => head.flex_row().gap(px(16.0)).child(nav).child(
@@ -3058,19 +3108,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
         true => overlay().child(dialog).into_element(),
         // 覆盖层本身横着铺满窗口（它是固定定位的盒子，自己没有宽度：里面再套一层 left/right 0 是零宽，
         // 对话框会以窗口左边为中心、一半在窗口外面）。
-        // macOS：像 sheet 一样贴着标题栏下面出来；别处离顶上留一点。
-        false => overlay()
-            .left_0()
-            .right_0()
-            .top(px(if cfg!(target_os = "macos") {
-                metrics().title_area + 6.0
-            } else {
-                56.0
-            }))
-            .flex_row()
-            .justify_center()
-            .child(dialog)
-            .into_element(),
+        // macOS：像 sheet 一样贴着标题栏下面出来；别处离顶上留一点（dialog::frame 管位置和动画）。
+        false => dialog::frame(dialog, stage),
     }
 }
 
@@ -3665,7 +3704,13 @@ fn extra_window(
             vec![
                 window_body(state, layouts, rs, handle),
                 dynamic(move || popup_for(&popups.get(), handle)),
-                dynamic(move || form_for(&forms.get(), handle)),
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        form_for(&forms.get(), handle, tick)
+                    })
+                },
             ]
         })
         .into_element()
