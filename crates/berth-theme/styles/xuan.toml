@@ -1,0 +1,25 @@
+# 宣纸：暖纸面、宋体标题、朱红，选中是左边一道红线（第 2 段 spec）。
+name = "宣纸"
+name_en = "Xuan"
+pairs_with = "宣纸"
+
+[window]
+material = false
+
+[shape]
+radius = 4
+controls = "tight"
+heading_font = "serif-cjk"
+
+[dialog]
+look = "solid"
+motion = "pop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+shape = "underline"
+
+[sidebar]
+row_style = "stripe"
+row_lines = 1

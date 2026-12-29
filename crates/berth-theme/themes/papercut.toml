@@ -1,0 +1,28 @@
+# Berth 原创：「新剪纸」风格的配色（第 2 段 spec）。
+name = "新剪纸"
+name_en = "Papercut"
+family = "Berth 风格"
+appearance = "light"
+
+[seeds]
+background = "#f6f1e9"
+text = "#2a2421"
+accent = "#c8372d"
+accent2 = "#a8741f"
+success = "#2f8a4e"
+warning = "#a87a12"
+danger = "#c8453b"
+
+[overrides]
+"bg.sidebar" = "#efe8dc"
+"bg.overlay" = "#fffdf9"
+"fg.secondary" = "#6e655c"
+"fg.tertiary" = "#a69c90"
+
+[terminal]
+background = "#f6f1e9"
+foreground = "#2a2421"
+palette = [
+  "#2a2e2c", "#c4453b", "#2f8a3e", "#946f10", "#2f6fb3", "#9a46ad", "#1f8383", "#6f7672",
+  "#646b67", "#c9473c", "#2f8f40", "#946f10", "#2f72b8", "#9a46ad", "#1f8585", "#7a817d",
+]

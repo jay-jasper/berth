@@ -1,0 +1,27 @@
+# Berth 原创：「素白」风格的配色（第 2 段 spec）。
+name = "素白"
+name_en = "Plain"
+family = "Berth 风格"
+appearance = "light"
+
+[seeds]
+background = "#ffffff"
+text = "#111111"
+accent = "#111111"
+accent2 = "#5a5a60"
+success = "#2f8a4e"
+warning = "#a87a12"
+danger = "#c8453b"
+
+[overrides]
+"bg.sidebar" = "#f7f7f8"
+"fg.secondary" = "#666666"
+"fg.tertiary" = "#a0a0a6"
+
+[terminal]
+background = "#ffffff"
+foreground = "#1a1a1a"
+palette = [
+  "#2a2e2c", "#c4453b", "#2f8a3e", "#946f10", "#2f6fb3", "#9a46ad", "#1f8383", "#6f7672",
+  "#646b67", "#c9473c", "#2f8f40", "#946f10", "#2f72b8", "#9a46ad", "#1f8585", "#7a817d",
+]

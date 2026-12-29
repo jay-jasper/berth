@@ -37,6 +37,12 @@ const FILES: &[&str] = &[
     include_str!("../themes/sakura.toml"),
     include_str!("../themes/liquid.toml"),
     include_str!("../themes/liquid-dark.toml"),
+    include_str!("../themes/night.toml"),
+    include_str!("../themes/xuan.toml"),
+    include_str!("../themes/plain.toml"),
+    include_str!("../themes/aurora.toml"),
+    include_str!("../themes/papercut.toml"),
+    include_str!("../themes/glassmorph.toml"),
     include_str!("../themes/tao.toml"),
     include_str!("../themes/xiangcheng-muzi.toml"),
     include_str!("../themes/yeqing-tuifei.toml"),
@@ -114,6 +120,18 @@ mod tests {
             assert!(text >= 7.0, "{}: text {text}", t.name);
             let accent = crate::color::contrast(s.accent, s.background);
             assert!(accent >= 3.0, "{}: accent {accent}", t.name);
+        }
+    }
+
+    /// 风格配的配色也是原创的：对比度本来就要够。
+    #[test]
+    fn style_palettes_need_no_contrast_fixes() {
+        for t in builtins()
+            .iter()
+            .filter(|t| t.family.as_deref() == Some("Berth 风格"))
+        {
+            let (_, w) = crate::derive(t);
+            assert!(w.is_empty(), "{}: {w:?}", t.name);
         }
     }
 

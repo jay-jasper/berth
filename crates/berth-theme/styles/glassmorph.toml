@@ -1,0 +1,27 @@
+# 玻璃拟态：饱和的彩色光晕底、半透明白玻璃、亮边、靛紫渐变按钮（第 2 段 spec）。
+name = "玻璃拟态"
+name_en = "Glassmorph"
+pairs_with = "玻璃拟态"
+
+[window]
+material = false
+surface_opacity = 0.32
+background = "theme"
+
+[shape]
+radius = 16
+controls = "tight"
+pills = true
+gradient_buttons = true
+
+[dialog]
+look = "glass"
+motion = "drop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "pill"
+row_lines = 1

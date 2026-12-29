@@ -1,0 +1,25 @@
+# 极光：淡彩渐变底、很薄的半透明白、按钮纯色（第 2 段 spec）。
+name = "极光"
+name_en = "Aurora"
+pairs_with = "极光"
+
+[window]
+material = false
+surface_opacity = 0.55
+background = "theme"
+
+[shape]
+radius = 9
+controls = "tight"
+
+[dialog]
+look = "glass"
+motion = "drop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "pill"
+row_lines = 1

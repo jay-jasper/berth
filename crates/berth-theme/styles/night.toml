@@ -1,0 +1,23 @@
+# 夜航：深石墨、紫蓝强调、紧凑利落（第 2 段 spec）。
+name = "夜航"
+name_en = "Night"
+pairs_with = "夜航"
+
+[window]
+material = false
+
+[shape]
+radius = 6
+controls = "tight"
+
+[dialog]
+look = "solid"
+motion = "pop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "filled"
+row_lines = 1

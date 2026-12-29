@@ -1,0 +1,27 @@
+# Berth 原创：「夜航」风格的配色（第 2 段 spec）。
+name = "夜航"
+name_en = "Night"
+family = "Berth 风格"
+appearance = "dark"
+
+[seeds]
+background = "#141517"
+text = "#ececee"
+accent = "#7b7cf5"
+accent2 = "#5fb3d9"
+success = "#5cbf7a"
+warning = "#d9a441"
+danger = "#e86a6a"
+
+[overrides]
+"bg.sidebar" = "#1a1b1e"
+"fg.secondary" = "#9a9ba1"
+"fg.tertiary" = "#66676e"
+
+[terminal]
+background = "#141517"
+foreground = "#dcdce0"
+palette = [
+  "#3a3b40", "#ef6b73", "#7dcf8e", "#e6c06b", "#7b9cf5", "#c792ea", "#6cc9d6", "#c8c8ce",
+  "#6a6b72", "#ff8a91", "#98e0a7", "#f2d38a", "#98b4ff", "#d8aaf2", "#8ad9e3", "#f0f0f4",
+]

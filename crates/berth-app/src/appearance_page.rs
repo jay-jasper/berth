@@ -671,6 +671,7 @@ pub fn form(page: &Page, os: Os) -> Form {
     for (i, (family, options)) in groups.into_iter().enumerate() {
         items.push(Item::Muted(match family {
             "Berth 原创" => tr!("配色 · Berth 原创").to_string(),
+            "Berth 风格" => tr!("配色 · 风格配色").to_string(),
             "中国风" => tr!("配色 · 中国风").to_string(),
             "经典" => tr!("配色 · 经典").to_string(),
             _ => tr!("配色 · 导入的").to_string(),
@@ -1400,7 +1401,15 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(heads, ["配色 · Berth 原创", "配色 · 中国风", "配色 · 经典"]);
+        assert_eq!(
+            heads,
+            [
+                "配色 · Berth 原创",
+                "配色 · 风格配色",
+                "配色 · 中国风",
+                "配色 · 经典"
+            ]
+        );
     }
 
     #[test]

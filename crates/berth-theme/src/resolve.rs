@@ -128,8 +128,8 @@ pub fn user_themes(dir: Option<&Path>) -> Vec<(String, ThemeFile)> {
 }
 
 /// 配色家族，设置页按这个顺序分组（界面重做 spec §5.4）。
-pub fn families() -> [&'static str; 4] {
-    ["Berth 原创", "中国风", "经典", "导入的"]
+pub fn families() -> [&'static str; 5] {
+    ["Berth 原创", "Berth 风格", "中国风", "经典", "导入的"]
 }
 
 /// 全部主题：(名字, 英文名, 是不是内置, 家族)。内置在前（色板顺序），导入的按文件名。

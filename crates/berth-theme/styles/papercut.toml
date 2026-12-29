@@ -1,0 +1,25 @@
+# 新剪纸：纸片叠层（两层投影）、剪纸红、落地页一朵很淡的窗花（第 2 段 spec）。
+name = "新剪纸"
+name_en = "Papercut"
+pairs_with = "新剪纸"
+
+[window]
+material = false
+
+[shape]
+radius = 10
+controls = "tight"
+depth = "paper"
+decor = "chuanghua"
+
+[dialog]
+look = "solid"
+motion = "pop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "pill"
+row_lines = 1

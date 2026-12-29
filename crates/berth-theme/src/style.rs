@@ -21,8 +21,14 @@ pub struct StyleFile {
     pub stem: String,
 }
 
-const BUILTIN: [(&str, &str); 10] = [
+const BUILTIN: [(&str, &str); 16] = [
     ("liquid", include_str!("../styles/liquid.toml")),
+    ("night", include_str!("../styles/night.toml")),
+    ("xuan", include_str!("../styles/xuan.toml")),
+    ("plain", include_str!("../styles/plain.toml")),
+    ("aurora", include_str!("../styles/aurora.toml")),
+    ("papercut", include_str!("../styles/papercut.toml")),
+    ("glassmorph", include_str!("../styles/glassmorph.toml")),
     ("glass", include_str!("../styles/glass.toml")),
     ("organic", include_str!("../styles/organic.toml")),
     ("modernist", include_str!("../styles/modernist.toml")),
@@ -273,12 +279,18 @@ mod tests {
             .form;
             assert_eq!(f.tabs_place, TabsPlace::Sidebar, "{}", st.name);
             assert_eq!(f.tab_bar_show, TabShow::Multiple, "{}", st.name);
-            let row = match st.name == DEFAULT_STYLE {
-                true => RowStyle::Pill,
-                false => RowStyle::Plain,
-            };
-            assert_eq!(f.row_style, row, "{}", st.name);
+            // 行的样子各套不同（第 2 段：胶囊、彩条、填色、无）；都是单行。
+            let _: RowStyle = f.row_style;
             assert_eq!(f.row_lines, 1, "{}", st.name);
+        }
+    }
+
+    #[test]
+    fn round_two_styles_exist() {
+        for n in ["夜航", "宣纸", "素白", "极光", "新剪纸", "玻璃拟态"] {
+            let s = find_style(n, None).unwrap_or_else(|| panic!("{n}"));
+            let pair = s.pairs_with.clone().unwrap();
+            assert!(crate::find_builtin(&pair).is_some(), "{n}: {pair}");
         }
     }
 

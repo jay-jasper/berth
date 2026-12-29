@@ -1,0 +1,35 @@
+# Berth 原创：「极光」风格的配色（第 2 段 spec）。
+name = "极光"
+name_en = "Aurora"
+family = "Berth 风格"
+appearance = "light"
+
+[seeds]
+background = "#f3f1f8"
+text = "#221d2b"
+accent = "#7a5af5"
+accent2 = "#d9609e"
+success = "#2f8a4e"
+warning = "#a87a12"
+danger = "#c8453b"
+
+[overrides]
+"fg.secondary" = "#615a6e"
+"fg.tertiary" = "#9b94a8"
+
+[backdrop]
+kind = "gradient"
+angle = 160
+stops = ["#f5f2fb", "#eef1fa"]
+glows = [
+  { color = "#f5d9e840", x = 0.85, y = 0.1, radius = 0.8 },
+  { color = "#cfe3fb40", x = 0.1, y = 1.0, radius = 0.8 },
+]
+
+[terminal]
+background = "#f3f1f8"
+foreground = "#221d2b"
+palette = [
+  "#2a2e2c", "#c4453b", "#2f8a3e", "#946f10", "#2f6fb3", "#9a46ad", "#1f8383", "#6f7672",
+  "#646b67", "#c9473c", "#2f8f40", "#946f10", "#2f72b8", "#9a46ad", "#1f8585", "#7a817d",
+]

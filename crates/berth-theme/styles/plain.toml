@@ -1,0 +1,24 @@
+# 素白：纯白纯黑，没有阴影装饰，只靠字重和间距分层级（第 2 段 spec）。
+name = "素白"
+name_en = "Plain"
+pairs_with = "素白"
+
+[window]
+material = false
+
+[shape]
+radius = 6
+shadow = "none"
+controls = "tight"
+
+[dialog]
+look = "solid"
+motion = "pop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "filled"
+row_lines = 1
