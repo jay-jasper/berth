@@ -24,7 +24,7 @@ pub fn pages() -> Vec<(&'static str, &'static str)> {
         ("appearance", tr!("外观")),
         ("terminal", tr!("终端")),
         ("agents", tr!("Agent")),
-        ("notify", tr!("通知")),
+        ("notify", tr!("消息通知")),
         ("keys", tr!("快捷键")),
         ("remotes", tr!("远端机器")),
         ("remote", tr!("远程控制")),

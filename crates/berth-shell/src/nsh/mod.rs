@@ -2708,7 +2708,11 @@ fn form_popup(
                             last_text = label.clone();
                             row_saved.push(std::mem::replace(
                                 &mut col,
-                                view().flex_row().items_center().justify_end().w(px(260.0)),
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_end()
+                                    .max_w(px(260.0)),
                             ));
                             queue.push_front(Work::RowEnd { label, help, tag });
                             queue.push_front(Work::Item(*control));
@@ -2871,7 +2875,7 @@ fn form_popup(
                     });
                 // 画在设置行里：行的左边已经有标签，框上方不再写一遍（读屏照样念到）。
                 if !row_saved.is_empty() {
-                    col.child(field.w_full().label(label))
+                    col.child(field.w(px(220.0)).label(label))
                 } else {
                     // 字段的标签在框上方：10.5、灰色、离框 3pt（照 AgentTerm）。
                     col.child(

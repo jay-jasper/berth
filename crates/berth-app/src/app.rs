@@ -7704,6 +7704,10 @@ pub fn setup(shell: &NshShellHost) {
     dock_icon(&app.settings.borrow().app_icon());
     app.connect();
     app.blur_backdrop();
+    // 调试版：带着 BERTH_OPEN_SETTINGS 启动直接开设置窗口（截图核对用，发布版没有）。
+    if cfg!(debug_assertions) && std::env::var_os("BERTH_OPEN_SETTINGS").is_some() {
+        app.open_prefs();
+    }
     if app.remote.is_none() {
         app.update_on_start();
         app.watch_hosts();

@@ -1536,3 +1536,4 @@
 "写到 ~/.claude/skills/berth（装了 Codex 也写一份），agent 就会用 berth 开 pane、看改动。以后也能运行 berth skill install。" = "Writes ~/.claude/skills/berth (and a copy for Codex if installed) so agents use berth to open panes and see changes. You can also run berth skill install later."
 "重启后生效" = "After restart"
 "新 pane 生效" = "New panes"
+"消息通知" = "Notifications"
