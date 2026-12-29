@@ -935,15 +935,38 @@ fn composer_inset(handle: u32) -> f32 {
     })
 }
 
-/// 记下窗口 `handle` 底部输入框占的高度（差不到 1 点不动，免得来回重排）。
+/// 排着要写进 `COMPOSER_SIGNAL` 的高度：画的时候（effect、排版回调里）不写信号，留给 engine 下一轮写。
+static COMPOSER_PENDING: Mutex<BTreeMap<u32, f32>> = Mutex::new(BTreeMap::new());
+
+/// 记下窗口 `handle` 底部输入框占的高度（下一轮生效）。
 fn set_composer_inset(handle: u32, h: f32) {
+    let differs = COMPOSER_SIGNAL.with(|s| {
+        s.borrow().as_ref().is_some_and(|c| {
+            (c.get_untracked().get(&handle).copied().unwrap_or(0.0) - h).abs() >= 1.0
+        })
+    });
+    let mut pending = COMPOSER_PENDING.lock().expect("composer lock");
+    if differs || pending.contains_key(&handle) {
+        pending.insert(handle, h);
+        drop(pending);
+        wake_engine();
+    }
+}
+
+/// engine 线程、每一轮开头：把排着的高度写进信号（差不到 1 点不动，免得来回重排）。
+fn apply_composer_insets() {
+    let pending: Vec<_> = std::mem::take(&mut *COMPOSER_PENDING.lock().expect("composer lock"))
+        .into_iter()
+        .collect();
     COMPOSER_SIGNAL.with(|s| {
         if let Some(c) = s.borrow().as_ref() {
-            let old = c.get_untracked().get(&handle).copied().unwrap_or(0.0);
-            if (old - h).abs() >= 1.0 {
-                c.update(|m| {
-                    m.insert(handle, h);
-                });
+            for (handle, h) in pending {
+                let old = c.get_untracked().get(&handle).copied().unwrap_or(0.0);
+                if (old - h).abs() >= 1.0 {
+                    c.update(|m| {
+                        m.insert(handle, h);
+                    });
+                }
             }
         }
     });
@@ -2250,6 +2273,7 @@ pub fn BerthRoot() -> impl IntoElement {
                 raises.set(rs);
             }
             start_picks();
+            apply_composer_insets();
             start_composer_focus();
             start_canvas_menus();
             start_confirms();
