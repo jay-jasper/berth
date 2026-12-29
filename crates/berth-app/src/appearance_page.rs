@@ -890,13 +890,41 @@ pub fn form(page: &Page, os: Os) -> Form {
                 Some(("shape.controls", tr!("控件尺寸"))),
                 chips(
                     "shape.controls",
-                    &[("native", tr!("照系统")), ("tight", tr!("紧凑"))],
+                    &[
+                        ("native", tr!("照系统")),
+                        ("tight", tr!("紧凑")),
+                        ("compact", tr!("最紧")),
+                    ],
                     values,
                 ),
             ),
             (
                 Some(("shape.pills", tr!("胶囊形"))),
                 toggle("shape.pills", tr!("按钮、输入框、行都是胶囊形"), values),
+            ),
+            (
+                Some(("shape.depth", tr!("层次"))),
+                chips(
+                    "shape.depth",
+                    &[("flat", tr!("平")), ("paper", tr!("纸片叠层"))],
+                    values,
+                ),
+            ),
+            (
+                Some(("shape.decor", tr!("装饰"))),
+                chips(
+                    "shape.decor",
+                    &[("none", tr!("无")), ("chuanghua", tr!("窗花"))],
+                    values,
+                ),
+            ),
+            (
+                Some(("shape.gradient_buttons", tr!("渐变主按钮"))),
+                toggle(
+                    "shape.gradient_buttons",
+                    tr!("主按钮用两种强调色的渐变"),
+                    values,
+                ),
             ),
             (
                 Some(("dialog.look", tr!("弹窗材质"))),

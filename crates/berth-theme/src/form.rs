@@ -118,6 +118,15 @@ pub enum RowStyle {
 pub enum Controls {
     Native,
     Tight,
+    /// 最密：按钮 22、行 22、输入框 24（紧凑风格）。
+    Compact,
+}
+
+/// 层次怎么表现：平的，还是像叠起来的纸片（两层投影、下面垫纸边）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    Flat,
+    Paper,
 }
 
 /// 弹窗卡片的材质。
@@ -279,6 +288,11 @@ pub struct Form {
     pub pills: bool,
     pub dialog_look: DialogLook,
     pub dialog_motion: DialogMotion,
+    pub depth: Depth,
+    /// 内容区空白处的装饰：空 = 没有；`chuanghua` = 一朵很淡的窗花。
+    pub decor: String,
+    /// 主按钮用强调色到第二强调色的渐变。
+    pub gradient_buttons: bool,
 }
 
 /// 可调参数的范围（Global Constraints）：(键, 最小, 最大)。
@@ -435,6 +449,9 @@ pub fn glass() -> Form {
         pills: false,
         dialog_look: DialogLook::Solid,
         dialog_motion: DialogMotion::Pop,
+        depth: Depth::Flat,
+        decor: String::new(),
+        gradient_buttons: false,
     }
 }
 

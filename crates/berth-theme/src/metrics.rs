@@ -67,12 +67,22 @@ pub const DIALOG_WIDTH: f32 = 400.0;
 /// 照风格调过的数值：`Tight` 收紧控件，`pills` 把按钮、输入框、行变成胶囊。其余照平台。
 pub fn for_form(os: Os, form: &crate::form::Form) -> Metrics {
     let mut m = for_os(os);
-    if form.controls == crate::form::Controls::Tight {
-        m.button_height = 24.0;
-        m.button_pad_x = 12.0;
-        m.button_min_w = 64.0;
-        m.input_height = 28.0;
-        m.sidebar_row = 26.0;
+    match form.controls {
+        crate::form::Controls::Native => {}
+        crate::form::Controls::Tight => {
+            m.button_height = 24.0;
+            m.button_pad_x = 12.0;
+            m.button_min_w = 64.0;
+            m.input_height = 28.0;
+            m.sidebar_row = 26.0;
+        }
+        crate::form::Controls::Compact => {
+            m.button_height = 22.0;
+            m.button_pad_x = 10.0;
+            m.button_min_w = 56.0;
+            m.input_height = 24.0;
+            m.sidebar_row = 22.0;
+        }
     }
     if form.pills {
         m.button_radius = m.button_height / 2.0;
@@ -196,6 +206,22 @@ mod tests {
                 m.card_radius
             ),
             (12.0, 14.0, 13.0, 18.0)
+        );
+    }
+
+    #[test]
+    fn compact_metrics() {
+        let mut f = crate::form::glass();
+        f.controls = crate::form::Controls::Compact;
+        let m = for_form(Os::MacOs, &f);
+        assert_eq!(
+            (
+                m.button_height,
+                m.sidebar_row,
+                m.input_height,
+                m.button_min_w
+            ),
+            (22.0, 22.0, 24.0, 56.0)
         );
     }
 

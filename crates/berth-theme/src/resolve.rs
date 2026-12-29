@@ -225,6 +225,9 @@ const STYLE_ONLY: &[&str] = &[
     "shape.seal",
     "shape.controls",
     "shape.pills",
+    "shape.depth",
+    "shape.decor",
+    "shape.gradient_buttons",
     "dialog.look",
     "dialog.motion",
     "tabs.place",
@@ -383,12 +386,26 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
         }
         "shape.seal" => form.seal = flag()?,
         "shape.controls" => {
-            form.controls = match pick(&["native", "tight"])?.as_str() {
+            form.controls = match pick(&["native", "tight", "compact"])?.as_str() {
                 "tight" => Controls::Tight,
+                "compact" => Controls::Compact,
                 _ => Controls::Native,
             }
         }
         "shape.pills" => form.pills = flag()?,
+        "shape.depth" => {
+            form.depth = match pick(&["flat", "paper"])?.as_str() {
+                "paper" => Depth::Paper,
+                _ => Depth::Flat,
+            }
+        }
+        "shape.decor" => {
+            form.decor = match pick(&["", "none", "chuanghua"])?.as_str() {
+                "chuanghua" => "chuanghua".into(),
+                _ => String::new(),
+            }
+        }
+        "shape.gradient_buttons" => form.gradient_buttons = flag()?,
         "dialog.look" => {
             form.dialog_look = match pick(&["solid", "glass"])?.as_str() {
                 "glass" => DialogLook::Glass,
@@ -621,9 +638,22 @@ pub fn form_values(f: &Form) -> Vec<(String, toml::Value)> {
             s(match f.controls {
                 Controls::Native => "native",
                 Controls::Tight => "tight",
+                Controls::Compact => "compact",
             }),
         ),
         ("shape.pills", V::Boolean(f.pills)),
+        (
+            "shape.depth",
+            s(match f.depth {
+                Depth::Flat => "flat",
+                Depth::Paper => "paper",
+            }),
+        ),
+        (
+            "shape.decor",
+            s(if f.decor.is_empty() { "none" } else { &f.decor }),
+        ),
+        ("shape.gradient_buttons", V::Boolean(f.gradient_buttons)),
         (
             "dialog.look",
             s(match f.dialog_look {
@@ -965,6 +995,36 @@ mod tests {
             apply_key(&mut f, k, &toml::Value::String(v.into())).unwrap();
         }
         apply_key(&mut f, "shape.pills", &toml::Value::Boolean(true)).unwrap();
+        apply_key(&mut f, "shape.depth", &toml::Value::String("paper".into())).unwrap();
+        apply_key(
+            &mut f,
+            "shape.decor",
+            &toml::Value::String("chuanghua".into()),
+        )
+        .unwrap();
+        apply_key(
+            &mut f,
+            "shape.gradient_buttons",
+            &toml::Value::Boolean(true),
+        )
+        .unwrap();
+        assert_eq!(
+            (f.depth, f.decor.as_str(), f.gradient_buttons),
+            (Depth::Paper, "chuanghua", true)
+        );
+        apply_key(
+            &mut f,
+            "shape.controls",
+            &toml::Value::String("compact".into()),
+        )
+        .unwrap();
+        assert_eq!(f.controls, Controls::Compact);
+        apply_key(
+            &mut f,
+            "shape.controls",
+            &toml::Value::String("tight".into()),
+        )
+        .unwrap();
         assert_eq!(
             (
                 f.controls,
@@ -1004,6 +1064,10 @@ mod tests {
                     DialogLook::Solid,
                     DialogMotion::Pop
                 ),
+                "{name}"
+            );
+            assert!(
+                f.depth == Depth::Flat && f.decor.is_empty() && !f.gradient_buttons,
                 "{name}"
             );
         }
