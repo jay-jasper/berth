@@ -9,7 +9,7 @@ surface_opacity = 0.32
 background = "theme"
 
 [shape]
-radius = 16
+radius = 20
 controls = "tight"
 pills = true
 gradient_buttons = true

@@ -110,6 +110,18 @@ pub(super) fn paper_shadow() -> Vec<BoxShadow> {
     vec![layer(1.0, 0.0, 0.0, 0.10), layer(6.0, 16.0, -6.0, 0.25)]
 }
 
+/// 玻璃顶边的那道亮线：卡片里面贴着上边一条 1pt 的白光（光打在材质上）。
+pub(super) fn glass_highlight() -> BoxShadow {
+    BoxShadow {
+        offset_x: px(0.0),
+        offset_y: px(1.0),
+        blur: px(0.0),
+        spread: px(0.0),
+        color: rgba(0xffffffd9).into(),
+        inset: true,
+    }
+}
+
 /// 弹窗卡片：宽、圆角、内边距、材质照风格。
 pub(super) fn card() -> nsh_core::element::View {
     let a = look();
@@ -135,7 +147,18 @@ pub(super) fn card() -> nsh_core::element::View {
         // 玻璃：半透明加背景模糊（模糊不了底下原生画的终端时，62% 的白仍然看得清字）。
         DialogLook::Glass => base
             .bg(tok_alpha("bg.overlay", 0.62))
-            .backdrop_blur(px(30.0)),
+            .backdrop_blur(px(30.0))
+            .shadow([
+                glass_highlight(),
+                BoxShadow {
+                    offset_x: px(0.0),
+                    offset_y: px(18.0),
+                    blur: px(40.0),
+                    spread: px(-10.0),
+                    color: tok_alpha("shadow", 0.28).into(),
+                    inset: false,
+                },
+            ]),
     }
 }
 
@@ -284,6 +307,13 @@ pub(super) fn button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_has_inner_top_highlight() {
+        let h = glass_highlight();
+        assert!(h.inset);
+        assert_eq!(h.offset_y, px(1.0));
+    }
 
     #[test]
     fn paper_shadow_has_two_layers() {

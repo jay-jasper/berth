@@ -66,9 +66,7 @@ impl Settings {
         }
         self.system = Some(look);
         let appearance = self.config().appearance;
-        // 跟着系统：写的是「系统」、默认外观、或者风格配的就是「系统」（玻璃）。
-        let follows = follows_system(&appearance, self.themes_dir().as_deref())
-            || self.appearance.theme.name == berth_theme::SYSTEM_THEME.0;
+        let follows = follows_system(&appearance, self.themes_dir().as_deref());
         if follows {
             let _ = self.set_look(&appearance);
         }
@@ -320,7 +318,16 @@ fn follows_system(a: &berth_theme::AppearanceConfig, dir: Option<&std::path::Pat
     let explicit = a.theme.as_deref().is_some_and(|t| {
         t == berth_theme::SYSTEM_THEME.0 || t.eq_ignore_ascii_case(berth_theme::SYSTEM_THEME.1)
     });
-    explicit || berth_theme::default_look(a, dir)
+    // 没写主题、风格配的就是「系统」（玻璃）。
+    let style_pair = a.theme.is_none()
+        && a.style
+            .as_deref()
+            .or(a.form.as_deref())
+            .and_then(|n| berth_theme::style::find_style(n, dir))
+            .is_some_and(|s| {
+                s.theme.is_none() && s.pairs_with.as_deref() == Some(berth_theme::SYSTEM_THEME.0)
+            });
+    explicit || style_pair || berth_theme::default_look(a, dir)
 }
 
 /// 启动时问一下系统是不是深色（强调色等界面报来）：macOS 的 `AppleInterfaceStyle`、Windows 的
@@ -400,6 +407,13 @@ mod tests {
         assert!(s.set_system(dark));
         assert_eq!(s.appearance.theme.name, berth_theme::LIQUID_DARK_THEME);
         assert!(s.appearance.form.pills);
+    }
+
+    /// 「玻璃」配的是「系统」：启动时就先问系统深浅（不先闪一下浅色）。
+    #[test]
+    fn glass_style_asks_system_at_start() {
+        let s = with("[appearance]\nstyle = \"玻璃\"\n");
+        assert!(s.system.is_some());
     }
 
     /// 「玻璃」配的是「系统」主题：没写主题时也跟着系统深浅走。
