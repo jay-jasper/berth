@@ -321,6 +321,23 @@ pub(super) fn title_row_height() -> f32 {
     header_height(title_bar, nsh_core::element::desktop::title_bar().top.0)
 }
 
+/// 选中行的底色令牌和圆角（设计基础 spec §2）：胶囊 = 选中的一颗 `bg.panel` 白胶囊；
+/// 彩条、无 = `selected`；填色用这一行自己的颜色，这里不给（调用方画）。
+pub(super) fn row_fill(
+    style: berth_theme::form::RowStyle,
+    selected: bool,
+    row_h: f32,
+) -> (Option<&'static str>, f32) {
+    use berth_theme::form::RowStyle;
+    let radius = metrics().sidebar_radius;
+    match (style, selected) {
+        (RowStyle::Pill, true) => (Some("bg.panel"), row_h / 2.0),
+        (RowStyle::Pill, false) => (None, row_h / 2.0),
+        (RowStyle::Stripe | RowStyle::Plain, true) => (Some("selected"), radius),
+        _ => (None, radius),
+    }
+}
+
 /// 侧栏标题行（窗口布局改版 spec §2）：没有字。平时收在顶上；鼠标到顶上，整列滑下来，
 /// 红绿灯和右端「收起侧栏」「新建」淡入；离开再滑回去。整行能拖动窗口。
 pub(super) fn sidebar_title(
@@ -1315,7 +1332,20 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
                 line = line.bg(tok("hover"));
             }
         }
-        RowStyle::Filled | RowStyle::Pill => {
+        RowStyle::Pill => {
+            let (bg, radius) = row_fill(RowStyle::Pill, row.selected, metrics().sidebar_row);
+            line = line.rounded(px(radius));
+            if let Some(bg) = bg {
+                line = line
+                    .bg(tok(bg))
+                    .shadow_xs()
+                    .border(px(0.5))
+                    .border_color(tok("stroke.subtle"));
+            } else if row.beside {
+                line = line.bg(tok("hover"));
+            }
+        }
+        RowStyle::Filled => {
             if row.selected {
                 line = line.bg(super::appearance::tok_alpha(row_color, 0.15));
             } else if row.beside {
@@ -1815,6 +1845,16 @@ fn main_menu_button() -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pill_row_is_selected_capsule() {
+        let (bg, radius) = row_fill(berth_theme::form::RowStyle::Pill, true, 26.0);
+        assert_eq!((bg, radius), (Some("bg.panel"), 13.0));
+        assert_eq!(
+            row_fill(berth_theme::form::RowStyle::Pill, false, 26.0).0,
+            None
+        );
+    }
 
     #[test]
     fn search_shows_on_hover_focus_or_query() {

@@ -144,7 +144,7 @@ mod motion_tests {
 
 /// 这个平台的界面数值（原生风格 spec §1）。
 pub(super) fn metrics() -> berth_theme::Metrics {
-    berth_theme::metrics::for_os(berth_theme::Os::current())
+    berth_theme::metrics::for_form(berth_theme::Os::current(), &look().form)
 }
 
 /// 正文字号：外观里的界面字号（默认是平台的正文字号）。

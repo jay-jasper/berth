@@ -28,6 +28,7 @@ pub enum Icon {
     Join,
     Search,
     ChevronDown,
+    Berth,
     ChevronRight,
     Trash,
     Retry,
@@ -43,7 +44,7 @@ pub enum Icon {
     GitCompare,
 }
 
-pub const ALL: [Icon; 33] = [
+pub const ALL: [Icon; 34] = [
     Icon::Plus,
     Icon::More,
     Icon::Settings,
@@ -64,6 +65,7 @@ pub const ALL: [Icon; 33] = [
     Icon::Join,
     Icon::Search,
     Icon::ChevronDown,
+    Icon::Berth,
     Icon::ChevronRight,
     Icon::Trash,
     Icon::Retry,
@@ -103,6 +105,7 @@ impl Icon {
             Icon::Join => "panel-right",
             Icon::Search => "search",
             Icon::ChevronDown => "chevron-down",
+            Icon::Berth => "berth",
             Icon::ChevronRight => "chevron-right",
             Icon::Trash => "trash",
             Icon::Retry => "refresh-cw",
@@ -164,9 +167,11 @@ pub fn tip(s: impl Into<String>) -> impl nsh_core::element::IntoTooltip {
 /// 图标按钮：22 pt 见方的点击区，悬停有底色，鼠标停住显示 `tip`。
 pub fn icon_button(i: Icon, tip_text: &str, on_press: impl Fn() + 'static) -> AnyElement {
     let radius = super::appearance::metrics().button_radius;
+    // 跟着风格的按钮高（紧凑 24 → 22，照系统时也是 22 上下）。
+    let side = (super::appearance::metrics().button_height - 2.0).clamp(20.0, 24.0);
     view()
-        .w(px(22.0))
-        .h(px(22.0))
+        .w(px(side))
+        .h(px(side))
         .flex_none()
         .items_center()
         .justify_center()
