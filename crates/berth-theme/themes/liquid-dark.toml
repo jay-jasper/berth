@@ -1,0 +1,42 @@
+# Berth 原创：水滴的深色版（第 2 段 spec），系统深色时默认外观用它。与 packaging/icons/night.svg 成对。
+name = "深色水滴"
+name_en = "Liquid Dark"
+family = "Berth 原创"
+appearance = "dark"
+pairs_with_icon = "night"
+
+[seeds]
+background = "#16191a"
+text = "#e3e8e5"
+accent = "#4fb39b"
+accent2 = "#6f9bd6"
+success = "#5cbf7a"
+warning = "#d9a441"
+danger = "#e0695e"
+
+[overrides]
+"bg.sidebar" = "#1b1f1f"
+"fg.secondary" = "#a3aca7"
+"fg.tertiary" = "#6f7873"
+
+[terminal]
+background = "#16191a"
+foreground = "#d7ddd9"
+palette = [
+  "#3a403d",
+  "#e0695e",
+  "#5cbf7a",
+  "#d9a441",
+  "#6f9bd6",
+  "#c084d8",
+  "#4fb3b3",
+  "#c9d0cc",
+  "#6f7873",
+  "#f07f74",
+  "#74d391",
+  "#e8b95c",
+  "#88b0e6",
+  "#d39be6",
+  "#66c7c7",
+  "#eef2f0",
+]

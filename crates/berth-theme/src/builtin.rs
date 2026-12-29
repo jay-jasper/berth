@@ -22,6 +22,9 @@ pub const DEFAULT_THEME: &str = "暮色";
 /// 默认风格（水滴）在浅色时配的主题。
 pub const LIQUID_THEME: &str = "水滴";
 
+/// 默认风格在系统深色时配的主题。
+pub const LIQUID_DARK_THEME: &str = "深色水滴";
+
 const FILES: &[&str] = &[
     include_str!("../themes/dusk.toml"),
     include_str!("../themes/afterglow.toml"),
@@ -33,6 +36,7 @@ const FILES: &[&str] = &[
     include_str!("../themes/ink.toml"),
     include_str!("../themes/sakura.toml"),
     include_str!("../themes/liquid.toml"),
+    include_str!("../themes/liquid-dark.toml"),
     include_str!("../themes/tao.toml"),
     include_str!("../themes/xiangcheng-muzi.toml"),
     include_str!("../themes/yeqing-tuifei.toml"),
@@ -70,8 +74,18 @@ pub fn find_builtin(name: &str) -> Option<ThemeFile> {
 mod tests {
     use super::*;
 
-    const ORIGINAL: [&str; 10] = [
-        "暮色", "晚霞", "纸面", "港湾", "薄荷", "深海", "葡萄", "墨", "樱", "水滴",
+    const ORIGINAL: [&str; 11] = [
+        "暮色",
+        "晚霞",
+        "纸面",
+        "港湾",
+        "薄荷",
+        "深海",
+        "葡萄",
+        "墨",
+        "樱",
+        "水滴",
+        "深色水滴",
     ];
 
     /// 界面重做 spec §5.4：中国风家族恰好五套。
@@ -123,12 +137,12 @@ mod tests {
         assert_eq!(builtins().len(), FILES.len());
     }
 
-    /// 原创的 10 套对比度本来就要够（不靠推导时调）；经典配色照官方的值，被调过可以。
+    /// 原创的 11 套对比度本来就要够（不靠推导时调）；经典配色照官方的值，被调过可以。
     #[test]
     fn originals_need_no_contrast_fixes() {
-        let names: Vec<String> = builtins().iter().take(10).map(|t| t.name.clone()).collect();
+        let names: Vec<String> = builtins().iter().take(11).map(|t| t.name.clone()).collect();
         assert_eq!(names, ORIGINAL);
-        for t in builtins().iter().take(10) {
+        for t in builtins().iter().take(11) {
             let (_, w) = crate::derive(t);
             assert!(w.is_empty(), "{}: {w:?}", t.name);
         }

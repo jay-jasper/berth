@@ -774,8 +774,15 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         .or(cfg.form.as_deref())
         .and_then(|n| crate::style::find_style(n, dir))
         .and_then(|s| s.theme);
+    // 选风格带上它的配对配色（第 2 段 spec）：浅色风格在系统深色时也保持浅色（用户是特意选的）。
+    let style_pair = cfg
+        .style
+        .as_deref()
+        .or(cfg.form.as_deref())
+        .and_then(|n| crate::style::find_style(n, dir))
+        .and_then(|s| s.pairs_with);
     let fallback = match (default_look(cfg, dir), cfg.system.is_some_and(|s| s.dark)) {
-        (true, true) => SYSTEM_THEME.0,
+        (true, true) => crate::LIQUID_DARK_THEME,
         (true, false) => crate::LIQUID_THEME,
         (false, _) => crate::DEFAULT_THEME,
     };
@@ -783,6 +790,7 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         .theme
         .as_deref()
         .or(style_theme.as_deref())
+        .or(style_pair.as_deref().filter(|_| !default_look(cfg, dir)))
         .unwrap_or(fallback);
     let system = name == SYSTEM_THEME.0 || name.eq_ignore_ascii_case(SYSTEM_THEME.1);
     let found = match system {
@@ -859,7 +867,10 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
     }
     let (tokens, tw) = crate::derive(&theme);
     // 内置主题的对比度调整不打扰用户（经典配色照官方的值）；导入的、自己写的才说。
-    if crate::find_builtin(&theme.name).as_ref() != Some(&theme) {
+    // 「系统」主题是内置的「纸面 / 墨」换了名字和强调色，也算内置。
+    let builtin_like =
+        theme.name == SYSTEM_THEME.0 || crate::find_builtin(&theme.name).as_ref() == Some(&theme);
+    if !builtin_like {
         w.extend(tw.into_iter().map(|t| format!("theme {}: {t}", theme.name)));
     }
     (
@@ -877,6 +888,35 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn style_brings_paired_theme() {
+        let cfg = AppearanceConfig {
+            style: Some("锐利".into()),
+            ..Default::default()
+        };
+        let r = resolve(&cfg, None, Os::MacOs).0;
+        let pair = crate::style::find_style("锐利", None)
+            .unwrap()
+            .pairs_with
+            .unwrap();
+        assert_eq!(r.theme.name, pair);
+    }
+
+    #[test]
+    fn light_style_stays_light_in_dark() {
+        let cfg = AppearanceConfig {
+            style: Some("水墨".into()),
+            system: Some(SystemLook {
+                dark: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let r = resolve(&cfg, None, Os::MacOs).0;
+        let pair = crate::style::find_style("水墨", None).unwrap().pairs_with;
+        assert_eq!(Some(r.theme.name.clone()), pair);
+    }
 
     #[test]
     fn liquid_is_the_default() {
@@ -899,7 +939,7 @@ mod tests {
             ..Default::default()
         };
         let r = resolve(&cfg, None, Os::MacOs).0;
-        assert_eq!((r.form.pills, r.theme.name.as_str()), (true, "系统"));
+        assert_eq!((r.form.pills, r.theme.name.as_str()), (true, "深色水滴"));
     }
 
     #[test]

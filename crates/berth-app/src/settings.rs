@@ -66,7 +66,9 @@ impl Settings {
         }
         self.system = Some(look);
         let appearance = self.config().appearance;
-        let follows = follows_system(&appearance, self.themes_dir().as_deref());
+        // 跟着系统：写的是「系统」、默认外观、或者风格配的就是「系统」（玻璃）。
+        let follows = follows_system(&appearance, self.themes_dir().as_deref())
+            || self.appearance.theme.name == berth_theme::SYSTEM_THEME.0;
         if follows {
             let _ = self.set_look(&appearance);
         }
@@ -396,8 +398,20 @@ mod tests {
             ..Default::default()
         };
         assert!(s.set_system(dark));
-        assert_eq!(s.appearance.theme.name, berth_theme::SYSTEM_THEME.0);
+        assert_eq!(s.appearance.theme.name, berth_theme::LIQUID_DARK_THEME);
         assert!(s.appearance.form.pills);
+    }
+
+    /// 「玻璃」配的是「系统」主题：没写主题时也跟着系统深浅走。
+    #[test]
+    fn glass_style_follows_system() {
+        let mut s = with("[appearance]\nstyle = \"玻璃\"\n");
+        let dark = berth_theme::SystemLook {
+            dark: true,
+            ..Default::default()
+        };
+        assert!(s.set_system(dark));
+        assert_eq!(s.appearance.theme.name, berth_theme::SYSTEM_THEME.0);
     }
 
     #[test]
