@@ -62,6 +62,47 @@ const NATIVE_SLIDER: &str = "berth.slider";
 const NATIVE_BUTTON: &str = "berth.button";
 
 /// 一行：左边说明，右边控件（macOS「系统设置」的一行）。
+/// 设置页头下面的分组跳转：每组一颗次要胶囊（组名 + 灰色项数），点了滚到那一组；⌘1–5 跳前五组。
+fn anchor_row(anchors: &[(String, usize)], refs: &[nsh_core::element::ElementRef]) -> AnyElement {
+    if anchors.len() < 2 {
+        return view().into_element();
+    }
+    let options = nsh_core::element::KeyOptions {
+        when: nsh_core::keymap::When::Always,
+        over_focused: nsh_core::keymap::OverFocused::Always,
+        ..Default::default()
+    };
+    let mut row = view().flex_row().flex_wrap().gap(px(6.0)).pt(px(10.0));
+    for (i, ((title, n), r)) in anchors.iter().zip(refs.iter().copied()).enumerate() {
+        let go = move || r.reveal(nsh_core::RevealOptions::default());
+        if i < 5 {
+            nsh_core::element::on_key_with(&format!("mod+{}", i + 1), options, move |_| go());
+        }
+        row = row.child(
+            view()
+                .h(px(24.0))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .rounded(px(99.0))
+                .bg(tok("hover"))
+                .border(px(0.5))
+                .border_color(tok("stroke.subtle"))
+                .focusable(true)
+                .label(title.clone())
+                .child(text(title.clone()).text_size(px(11.5)))
+                .child(
+                    text(n.to_string())
+                        .text_size(px(10.0))
+                        .text_color(tok("fg.tertiary")),
+                )
+                .on_press(move |_: &()| go()),
+        );
+    }
+    row.into_element()
+}
+
 fn labeled_row(label: String, control: AnyElement) -> AnyElement {
     view()
         .flex_row()
@@ -2356,6 +2397,23 @@ fn form_popup(
     stage: dialog::Stage,
 ) -> AnyElement {
     let page = !prefs && form.id.starts_with("page-");
+    // 设置页的分组跳转：组名、项数，和每组标题的 ref（点了滚过去）。
+    let anchor_list = match prefs {
+        true => controls::anchors(&form.items),
+        false => Vec::new(),
+    };
+    let mut section_refs: Vec<nsh_core::element::ElementRef> = Vec::new();
+    // 整页（欢迎页）：Esc 也算答过（焦点在分段、方块上时画布收不到 Esc）。
+    if page {
+        let options = nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            over_focused: nsh_core::keymap::OverFocused::Always,
+            ..Default::default()
+        };
+        nsh_core::element::on_key_with("escape", options, move |_| {
+            form_submit(handle, crate::form::CANCEL)
+        });
+    }
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
@@ -2659,7 +2717,10 @@ fn form_popup(
                     if !family.is_empty() {
                         title = title.font_family(family);
                     }
-                    outer = outer.child(view().pt(px(14.0)).pb(px(2.0)).child(title));
+                    let r = nsh_core::element::element_ref();
+                    section_refs.push(r);
+                    outer =
+                        outer.child(view().pt(px(14.0)).pb(px(2.0)).element_ref(&r).child(title));
                     continue;
                 }
                 FormItem::Row {
@@ -3623,7 +3684,8 @@ fn form_popup(
                                 text(summary)
                                     .text_size(px(11.0))
                                     .text_color(tok("fg.secondary")),
-                            ),
+                            )
+                            .child(anchor_row(&anchor_list, &section_refs)),
                     )
                     .child(
                         scroll()

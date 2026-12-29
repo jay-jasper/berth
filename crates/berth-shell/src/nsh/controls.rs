@@ -23,6 +23,24 @@ pub(super) fn use_segmented(options: &[(String, String)]) -> bool {
             <= 24
 }
 
+/// 设置页的分组跳转：每组的名字和项数（`Section` 后面跟着的 `Row` 数）。
+pub(super) fn anchors(items: &[crate::form::Item]) -> Vec<(String, usize)> {
+    use crate::form::Item;
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for i in items {
+        match i {
+            Item::Section(t) => out.push((t.clone(), 0)),
+            Item::Row { .. } => {
+                if let Some(last) = out.last_mut() {
+                    last.1 += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// 开关在读屏里的状态：开 / 关。
 pub(super) fn switch_state(on: bool) -> AccessibilityState {
     AccessibilityState {
@@ -185,6 +203,28 @@ mod tests {
         assert_eq!(switch_state(true).checked, Some(Checked::True));
         assert_eq!(switch_state(false).checked, Some(Checked::False));
         assert!(option_state(true).selected && !option_state(false).selected);
+    }
+
+    #[test]
+    fn anchors_count_rows_per_section() {
+        use crate::form::Item;
+        let row = || Item::Row {
+            label: "x".into(),
+            help: String::new(),
+            tag: String::new(),
+            control: Box::new(Item::Text("v".into())),
+        };
+        let items = vec![
+            Item::Section("a".into()),
+            row(),
+            row(),
+            Item::Section("b".into()),
+            row(),
+        ];
+        assert_eq!(
+            anchors(&items),
+            vec![("a".to_string(), 2), ("b".to_string(), 1)]
+        );
     }
 
     #[test]
