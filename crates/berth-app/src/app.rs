@@ -6105,6 +6105,14 @@ impl InputHandler for CanvasInput {
                         && at.0 >= 0
                     {
                         drop(canvases);
+                        // 右下角的「回到底部」。
+                        if a.model.borrow().scrolled(w) && jump_hit(grid, at.0 as u16, at.1) {
+                            a.apply(Event::Scroll {
+                                window: w,
+                                by: ScrollBy::Bottom,
+                            });
+                            return;
+                        }
                         match a.block_action_at(w, grid, at.0 as u16, at.1) {
                             Some(BlockClick::Rerun) => {
                                 a.apply(Event::SelectBlock { window: w, y: at.0 });
@@ -6530,6 +6538,7 @@ fn draw_app(
                     found,
                     found_now,
                     dimmed,
+                    jump: app.model.borrow().scrolled(w),
                     blocks: match app.settings.borrow().blocks() {
                         true => block_decor(
                             &app.model.borrow().blocks(w),
@@ -7111,6 +7120,12 @@ fn block_decor(
             actions: b.hovered || b.current,
         })
         .collect()
+}
+
+/// 第 (`y`, `x`) 格是不是右下角的「回到底部」（两格宽）。
+fn jump_hit(grid: (u16, u16), y: u16, x: u16) -> bool {
+    berth_render::batch::jump_cells(grid.0, grid.1)
+        .is_some_and(|(jx, jy)| y == jy && (x == jx || x == jx + 1))
 }
 
 /// 块头上点中了哪个：重跑、更多。
@@ -7850,6 +7865,14 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn jump_button_is_two_cells() {
+        assert!(super::jump_hit((80, 24), 22, 76));
+        assert!(super::jump_hit((80, 24), 22, 77));
+        assert!(!super::jump_hit((80, 24), 22, 78));
+        assert!(!super::jump_hit((80, 24), 21, 76));
+    }
 
     #[test]
     fn click_outside_actions_is_ignored() {

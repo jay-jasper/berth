@@ -37,6 +37,8 @@ pub struct Decor {
     pub dimmed: bool,
     /// 命令块（终端像 Mac 的 spec B7）：块之间一条细线，失败的左边一道红、在跑的一道光标色，选中的一块淡淡的底色。
     pub blocks: Vec<BlockDecor>,
+    /// 翻上去了：右下角画「回到底部」。
+    pub jump: bool,
 }
 
 /// 画面上的一个命令块：第 `top` 行到第 `end` 行之前。
@@ -109,6 +111,11 @@ pub fn block_label(b: &BlockDecor) -> Option<String> {
 pub fn block_actions_cols(cols: u16, len: u16) -> Option<(u16, u16)> {
     let from = cols.checked_sub(len + 1).filter(|f| *f > 0)?;
     Some((from + len - 3, from + len - 1))
+}
+
+/// 「回到底部」在哪：(左边那一格的列, 行)。两格宽，离右边 2 格、离底 1 行；画布太小就不画。
+pub fn jump_cells(cols: u16, rows: u16) -> Option<(u16, u16)> {
+    (cols >= 6 && rows >= 3).then(|| (cols - 4, rows - 2))
 }
 
 /// 「左边条」的颜色：失败红、在跑光标色；完成的很淡，悬停时深一点（照 AgentTerm）。
@@ -615,6 +622,28 @@ pub fn build_instances_decor(
                     });
                 }
             }
+        }
+    }
+    // 回到底部：两格宽的圆角底，中间一个「↓」。
+    if let Some((x, y)) = jump_cells(grid.cols, grid.rows).filter(|_| decor.jump) {
+        let (px, py) = (f32::from(x) * cw, f32::from(y) * ch);
+        out.push(Instance {
+            kind: KIND_ROUNDED | (((ch / 2.0).round() as u32).min(0xffff) << 16),
+            ..solid(px, py, 2.0 * cw, ch, toward(theme.bg, theme.fg, 0.12))
+        });
+        let mut buf = [0u8; 4];
+        if let Some(g) = glyphs.lookup('↓'.encode_utf8(&mut buf), FontStyle::Regular) {
+            out.push(Instance {
+                rect: [
+                    px + cw / 2.0 + g.left as f32,
+                    py + cell.baseline as f32 - g.top as f32,
+                    g.width as f32,
+                    g.height as f32,
+                ],
+                uv: g.uv,
+                color: toward(theme.fg, theme.bg, 0.25),
+                kind: if g.color { KIND_COLOR } else { KIND_GRAY },
+            });
         }
     }
     for y in decor.bookmarks.iter().filter(|y| **y < grid.rows) {

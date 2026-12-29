@@ -699,3 +699,20 @@ fn actions_cols_sit_at_the_right_edge() {
     };
     assert_eq!(block_label(&quiet).as_deref(), Some("↻ ⋯"));
 }
+
+/// 翻上去时右下角的「回到底部」：两格宽、倒数第二行；画了圆角底和「↓」。
+#[test]
+fn jump_to_bottom_sits_bottom_right() {
+    use berth_render::batch::jump_cells;
+    assert_eq!(jump_cells(80, 24), Some((76, 22)));
+    assert_eq!(jump_cells(3, 2), None);
+    let g = no_cursor(grid(b"", 20, 6));
+    let out = build_decor(
+        &g,
+        Decor {
+            jump: true,
+            ..Default::default()
+        },
+    );
+    assert!(out.iter().any(|i| i.kind & 0xff == 3 && i.rect[1] == 64.0));
+}
