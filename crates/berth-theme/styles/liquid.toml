@@ -4,7 +4,8 @@ name_en = "Liquid"
 pairs_with = "水滴"
 
 [window]
-material = true
+# 不用系统磨砂：磨砂透出桌面会发灰，侧栏和内容区对比太大（要无缝）。
+material = false
 
 [shape]
 controls = "tight"

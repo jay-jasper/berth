@@ -101,7 +101,7 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
     set_timeout(std::time::Duration::ZERO, move || up.set(true));
     let ready = l.state == LandingState::Ready;
     let (title, why) = heading(&l.state);
-    let mut mark = view().child(icon(Icon::Berth, 34.0, "accent")).mb(px(12.0));
+    let mut mark = view().child(icon(Icon::Berth, 52.0, "accent")).mb(px(6.0));
     if !ready && motion_on() {
         mark = mark.animate_pulse();
     }
@@ -113,6 +113,7 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
         .child(rise(
             view().child(
                 text(title)
+                    .text_center()
                     .text_size(px(17.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .letter_spacing(px(-0.2))
@@ -129,9 +130,12 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
     };
     if let Some(sub) = sub {
         col = col.child(rise(
-            view()
-                .mt(px(3.0))
-                .child(text(sub).text_size(px(11.5)).text_color(tok("fg.tertiary"))),
+            view().mt(px(3.0)).child(
+                text(sub)
+                    .text_center()
+                    .text_size(px(11.5))
+                    .text_color(tok("fg.tertiary")),
+            ),
             2,
             up,
         ));

@@ -2397,7 +2397,8 @@ fn form_popup(
         c.px(px(12.0))
             .py(px(10.0))
             .rounded(px(m.card_radius))
-            .bg(tok("hover"))
+            // 很淡的一层：分组只靠一点点底色和间距区分，不要深灰的框。
+            .bg(appearance::tok_alpha("fg.primary", 0.035))
             .into_element()
     };
     let mut outer = view().flex_col().gap(px(6.0));
@@ -3373,6 +3374,8 @@ fn window_body(
         .flex_1()
         .flex_col()
         .min_w(px(0.0))
+        // 顶栏和终端同一个底色：内容区看上去是一整块（设计基础：区块无缝、低对比）。
+        .bg(|| AdaptiveColor::from(appearance::term_bg()))
         // 窗口里画的菜单栏：Linux 上系统不显示应用菜单，总是画；Windows 隐藏了标题栏时画（spec §5.9）。
         .child(dynamic(menu_bar_row))
         .child(dynamic(move || {

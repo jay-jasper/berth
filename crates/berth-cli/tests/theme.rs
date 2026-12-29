@@ -34,7 +34,7 @@ fn import_then_list() {
     let ls = String::from_utf8(berth(&config, &["theme", "ls"]).stdout).unwrap();
     assert!(ls.contains("Night Owl") && ls.contains("暮色"), "{ls}");
     assert!(
-        ls.lines().any(|l| l.starts_with('*') && l.contains("暮色")),
+        ls.lines().any(|l| l.starts_with('*') && l.contains("水滴")),
         "{ls}"
     );
 

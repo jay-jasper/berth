@@ -15,7 +15,7 @@ warning = "#a87a12"
 danger = "#c8453b"
 
 [overrides]
-"bg.sidebar" = "#eaeeeb"
+"bg.sidebar" = "#eef1ef"
 "fg.secondary" = "#5c6460"
 "fg.tertiary" = "#9aa19d"
 

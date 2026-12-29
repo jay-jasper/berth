@@ -31,7 +31,7 @@ fn import_then_list() {
     let ls = String::from_utf8(berth(&config, &["style", "ls"]).stdout).unwrap();
     assert!(ls.contains("安静") && ls.contains("玻璃"), "{ls}");
     assert!(
-        ls.lines().any(|l| l.starts_with('*') && l.contains("玻璃")),
+        ls.lines().any(|l| l.starts_with('*') && l.contains("水滴")),
         "{ls}"
     );
 }
