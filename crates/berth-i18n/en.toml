@@ -150,8 +150,6 @@
 "没有打开链接：{why}" = "Didn't open the link: {why}"
 "没连上 daemon，不能分屏" = "Not connected to the daemon; can't split"
 "这一栏太小，不能再分" = "This pane is too small to split further"
-"没有 pane。按 Cmd+T 新建" = "No panes. Press Cmd+T for a new one"
-"没有 pane。按 Ctrl+Shift+T 新建" = "No panes. Press Ctrl+Shift+T for a new one"
 "daemon 已断开，正在重连…" = "Daemon disconnected, reconnecting…"
 "正在连接 daemon…" = "Connecting to the daemon…"
 "连不上，已停止重试" = "Can't connect; stopped retrying"
@@ -904,7 +902,6 @@
 "没有写键" = "No key given"
 "看不懂的修饰键：{other}" = "Unknown modifier: {other}"
 "看不懂的键：{key}" = "Unknown key: {key}"
-"没有 pane。按 {key} 新建" = "No panes. Press {key} to create one"
 "{table} 要写成一节 [{table}]" = "{table} must be a [{table}] section"
 
 # --- 欢迎弹层 ---
@@ -1506,3 +1503,5 @@
 "弹窗动画" = "Dialog motion"
 "轻弹" = "Pop"
 "水滴" = "Drop"
+"命令面板" = "Command palette"
+"泊于此，行于远。" = "Moor here. Sail far."

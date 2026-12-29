@@ -14,6 +14,7 @@ pub mod fonts;
 pub mod forward;
 pub mod images;
 pub mod input;
+pub mod landing;
 pub mod message;
 pub mod notice;
 pub mod palette;

@@ -44,6 +44,7 @@ mod hover;
 mod icon_paths;
 pub mod icons;
 pub mod key_record;
+mod landing;
 mod lights;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -713,6 +714,24 @@ pub fn set_rail(w: WindowHandle, data: Option<rail_view::RailData>) {
     }
     match data {
         Some(d) => cur.insert(w.0, d),
+        None => cur.remove(&w.0),
+    };
+    drop(cur);
+    wake_engine();
+}
+
+pub use landing::{Landing, LandingState};
+
+static LANDINGS: Mutex<BTreeMap<u32, Landing>> = Mutex::new(BTreeMap::new());
+
+/// 任意线程调用：换某个窗口的落地页（None = 有 pane，不显示）。
+pub fn set_landing(w: WindowHandle, l: Option<Landing>) {
+    let mut cur = LANDINGS.lock().expect("landing lock");
+    if cur.get(&w.0) == l.as_ref() {
+        return;
+    }
+    match l {
+        Some(l) => cur.insert(w.0, l),
         None => cur.remove(&w.0),
     };
     drop(cur);
@@ -1677,6 +1696,7 @@ struct View {
     status: String,
     sidebars: BTreeMap<u32, Sidebar>,
     headers: BTreeMap<u32, PaneHeader>,
+    landings: BTreeMap<u32, Landing>,
 }
 
 /// 审查窗口的三部分各自一个信号：输入框所在的正文只在正文变化时重建。
@@ -1722,6 +1742,7 @@ fn current_view() -> View {
         status: STATUS.lock().expect("status lock").clone(),
         sidebars: SIDEBAR.lock().expect("sidebar lock").clone(),
         headers: HEADERS.lock().expect("header lock").clone(),
+        landings: LANDINGS.lock().expect("landing lock").clone(),
     }
 }
 
@@ -3524,7 +3545,18 @@ fn window_body(
         berth_theme::form::SidebarSide::Left => row.child(sidebar).child(content),
         berth_theme::form::SidebarSide::Right => row.child(content).child(sidebar),
     };
+    // 落地页：只在它自己变了时重建（侧栏刷新不重放进场动画）。
+    let landing = computed(move || state.get().landings.get(&handle).cloned());
+    let side_right = form.sidebar_side == berth_theme::form::SidebarSide::Right;
     root.child(row)
+        .child(dynamic(move || match landing.get() {
+            Some(l) => {
+                let w = sidebar_w.get().unwrap_or(0.0);
+                let (left, right) = if side_right { (0.0, w) } else { (w, 0.0) };
+                landing::layer(handle, l, left, right)
+            }
+            None => view().into_element(),
+        }))
         .child(dynamic(move || match sidebar_w.get() {
             Some(_) => view().into_element(),
             None => collapsed_layers(handle, state, hover.clone(), query, hidden_title, lights_on),

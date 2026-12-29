@@ -1429,6 +1429,35 @@ impl App {
         });
     }
 
+    /// 这个窗口的落地页：没有 pane 时显示（连接中、断开、停止重试也在这里说）。
+    fn landing(&self, model: &AppModel, win: WindowId) -> Option<berth_shell::nsh::Landing> {
+        use berth_shell::nsh::LandingState as S;
+        if !model.panes().is_empty() {
+            return None;
+        }
+        let state = match model.conn() {
+            ConnState::Connected => S::Ready,
+            ConnState::Connecting => S::Connecting,
+            ConnState::Disconnected => S::Disconnected,
+            ConnState::Stopped => {
+                S::Stopped(tr!("原因写在侧栏的状态行；改了配置文件会再试").to_string())
+            }
+        };
+        let (table, _) = shortcuts(&self.settings.borrow().config().keys);
+        let (new_key, palette_key, settings_key) = landing_keys(&table, cfg!(target_os = "macos"));
+        Some(berth_shell::nsh::Landing {
+            state,
+            new_key,
+            palette_key,
+            settings_key,
+            notes: model
+                .toast_text(win)
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        })
+    }
+
     fn update_sidebar(&self) {
         // 选中的 pane 可能换成了 / 换掉了 Chat（借着的东西放下之后再看）。
         post_ui(Box::new(|| with_app(|a| a.sync_chats())));
@@ -1481,6 +1510,7 @@ impl App {
             berth_shell::nsh::set_header(handle(win), header);
             sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
             sidebar::number_rows(&mut entries, self.one_tab(&model, win));
+            berth_shell::nsh::set_landing(handle(win), self.landing(&model, win));
             set_sidebar(
                 handle(win),
                 entries,
@@ -6129,20 +6159,12 @@ fn dim(grid: &mut RenderGrid) {
     }
 }
 
-fn new_pane_hint(app: &App) -> String {
-    // `[keys]` 改了新建的键：照写的说。
-    let keys = app.settings.borrow().config().keys;
-    if let Some((_, key)) = keys.iter().find(|(a, _)| a == "new_tab" || a == "new_pane") {
-        return tr!("没有 pane。按 {key} 新建", key = key);
-    }
-    match ShortcutStyle::current() {
-        ShortcutStyle::MacCmd => tr!("没有 pane。按 Cmd+T 新建"),
-        ShortcutStyle::CtrlShift => tr!("没有 pane。按 Ctrl+Shift+T 新建"),
-    }
-    .to_string()
+/// 落地页上的三个键：新建 pane、命令面板、设置（照快捷键表，`[keys]` 改了跟着变）。
+fn landing_keys(table: &ShortcutTable, mac: bool) -> (String, String, String) {
+    let k = |id| crate::landing::key_label(table.chord_of(id), mac);
+    (k(NEW_PANE), k(COMMANDS), k(SETTINGS))
 }
 
-/// 这一帧要画的网格，以及它是否来自 pane 的镜像（冒烟用）。
 fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool) {
     let model = app.model.borrow();
     if let Some(mut g) = model.screen(w) {
@@ -6156,25 +6178,8 @@ fn frame_grid(app: &App, w: WindowId, cols: u16, rows: u16) -> (RenderGrid, bool
         }
         return (g, !stale);
     }
-    let grid = match model.conn() {
-        ConnState::Disconnected => message_grid(cols, rows, &[tr!("daemon 已断开，正在重连…")]),
-        ConnState::Connecting => message_grid(cols, rows, &[tr!("正在连接 daemon…")]),
-        ConnState::Stopped => message_grid(
-            cols,
-            rows,
-            &[
-                tr!("连不上，已停止重试"),
-                tr!("原因写在侧栏的状态行；改了配置文件会再试"),
-            ],
-        ),
-        ConnState::Connected if model.panes().is_empty() => {
-            let hint = new_pane_hint(app);
-            let mut lines = vec![hint.as_str()];
-            lines.extend(model.toast_text(w));
-            message_grid(cols, rows, &lines)
-        }
-        ConnState::Connected => message_grid(cols, rows, &[]),
-    };
+    // 没有画面可画：落地页（设计基础 spec §3）盖在上面写状态，画布留空。
+    let grid = message_grid(cols, rows, &[]);
     (grid, false)
 }
 
@@ -7604,6 +7609,18 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn landing_uses_rebound_key() {
+        let (table, _) = super::shortcuts(&[("new_pane".into(), "mod+shift+u".into())]);
+        assert_eq!(super::landing_keys(&table, true).0, "⇧⌘U");
+        let (table, _) = super::shortcuts(&[]);
+        let (new, palette, settings) = super::landing_keys(&table, true);
+        assert_eq!(
+            (new.as_str(), palette.as_str(), settings.as_str()),
+            ("⌘T", "⇧⌘P", "⌘,")
+        );
+    }
     use super::{dns_name, local_address, resolves_here};
 
     #[test]
