@@ -986,6 +986,14 @@ mod tests {
     }
 
     #[test]
+    fn new_icons_are_choosable() {
+        for n in ["bay", "night", "porcelain"] {
+            let c = parse(&format!("[app]\nicon = '{n}'")).0.unwrap();
+            assert_eq!(c.app_icon, n);
+        }
+    }
+
+    #[test]
     fn app_icons_match_the_theme_crate() {
         assert_eq!(APP_ICONS, berth_theme::ICONS);
     }
