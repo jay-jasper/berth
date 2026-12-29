@@ -388,6 +388,8 @@ pub struct App {
     rail_show_ignored: RefCell<HashSet<WindowId>>,
     /// 拖过的右栏宽度（存进 ui-state.toml）。
     rail_width: Cell<Option<u32>>,
+    /// 命令面板最近执行过的条目 id（存进 ui-state）。
+    palette_recent: RefCell<Vec<String>>,
     /// 各窗口上一次看到的「shell 在等输入」：变了才重画表单。
     shell_ready: RefCell<HashMap<WindowId, bool>>,
     /// 各系统窗口现在的弹层：(哪一栏的, id（空 = 没有）)。
@@ -4375,6 +4377,7 @@ impl App {
                 .filter(|w| *w == MAIN)
                 .collect(),
             rail_width: self.rail_width.get(),
+            palette_recent: self.palette_recent.borrow().clone(),
         };
         if let Err(e) = crate::ui_state::save(&self.paths.data_dir.join("ui-state.toml"), &state) {
             log::warn!("ui state: {e}");
@@ -6568,7 +6571,7 @@ fn fail(what: &str, e: &dyn std::fmt::Display) {
 }
 
 /// `[keys]` 能改的动作 → 快捷键编号（名字与 `config::KEY_ACTIONS` 一一对应）。
-const NAMED: [(&str, ShortcutId); 32] = [
+pub(crate) const NAMED: [(&str, ShortcutId); 32] = [
     ("open_file", OPEN_FILE),
     ("new_tab", NEW_PANE),
     ("close_tab", CLOSE_TAB),
@@ -7329,6 +7332,7 @@ pub fn setup(shell: &NshShellHost) {
         berth_shell::nsh::set_rail_width(w as f32);
     }
     let rail_width = Cell::new(ui.rail_width);
+    let palette_recent = RefCell::new(ui.palette_recent);
     let app = Rc::new(App {
         shell: shell.clone(),
         paths,
@@ -7387,6 +7391,7 @@ pub fn setup(shell: &NshShellHost) {
         rail_open: RefCell::new(HashMap::new()),
         rail_show_ignored: RefCell::new(HashSet::new()),
         rail_width,
+        palette_recent,
         shell_ready: RefCell::new(HashMap::new()),
         form_shown: RefCell::new(HashMap::new()),
         find_typed: Cell::new(0),

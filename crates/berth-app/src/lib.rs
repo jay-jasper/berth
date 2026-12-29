@@ -18,6 +18,7 @@ pub mod landing;
 pub mod message;
 pub mod notice;
 pub mod palette;
+pub mod palette_items;
 pub mod prefs;
 pub mod rail;
 pub mod review;

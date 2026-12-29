@@ -11,6 +11,8 @@ pub struct UiState {
     pub sidebar_hidden: Vec<u64>,
     /// 拖过的右栏宽度（点）；没拖过用风格的。
     pub rail_width: Option<u32>,
+    /// 命令面板里最近执行过的条目 id（最新的在前）。
+    pub palette_recent: Vec<String>,
 }
 
 pub fn load(path: &Path) -> UiState {
@@ -42,10 +44,21 @@ pub fn load(path: &Path) -> UiState {
         .get("rail_width")
         .and_then(|v| v.as_integer())
         .map(|n| n.clamp(220, 720) as u32);
+    let palette_recent = t
+        .get("palette_recent")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .take(20)
+                .collect()
+        })
+        .unwrap_or_default();
     UiState {
         row_colors,
         sidebar_hidden,
         rail_width,
+        palette_recent,
     }
 }
 
@@ -69,6 +82,15 @@ pub fn save(path: &Path, s: &UiState) -> Result<(), String> {
     if let Some(w) = s.rail_width {
         t.insert("rail_width".into(), toml::Value::Integer(i64::from(w)));
     }
+    t.insert(
+        "palette_recent".into(),
+        toml::Value::Array(
+            s.palette_recent
+                .iter()
+                .map(|x| toml::Value::String(x.clone()))
+                .collect(),
+        ),
+    );
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -89,6 +111,7 @@ mod tests {
             row_colors: vec![("p1".into(), 3), ("p 2".into(), 5)],
             sidebar_hidden: vec![1],
             rail_width: Some(300),
+            palette_recent: vec!["action:split_right".into(), "pane:p1".into()],
         };
         save(&path, &s).unwrap();
         let mut got = load(&path);

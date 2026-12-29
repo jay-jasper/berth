@@ -1516,3 +1516,8 @@
 "↑↓ 选择" = "↑↓ select"
 "↩ 执行" = "↩ run"
 "esc 关闭" = "esc close"
+"交给另一个 agent…" = "Hand off to another agent…"
+"连接远端机器…" = "Connect to a remote machine…"
+"切换风格：{name}" = "Switch style: {name}"
+"切换主题：{name}" = "Switch theme: {name}"
+"工作区" = "Workspace"
