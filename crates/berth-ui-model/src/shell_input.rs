@@ -36,6 +36,10 @@ pub enum Input {
     Written(Result<String, String>),
     /// ⌃R 搜到、挑中的历史：填进框里（不执行）。
     Fill(String),
+    /// 切到 Agent 模式（true）/ 终端模式：Agent 模式下回车把这句话交给 agent 写命令。
+    SetAgent(bool),
+    /// ⌘↩：只这一句交给 agent 写命令（不换模式）。
+    SendAgent,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +72,8 @@ pub struct View {
     pub arrows: bool,
     /// (一句话, 是不是错误)。
     pub status: (String, bool),
+    /// Agent 模式（回车交给 agent 写命令）。
+    pub agent: bool,
 }
 
 #[derive(Debug, Default)]
@@ -90,6 +96,8 @@ pub struct ShellInput {
     asking: bool,
     /// agent 刚写回来的命令（框里的字还和它一样时，执行出 `RunAgent`）。
     from_agent: Option<String>,
+    /// Agent 模式。
+    agent: bool,
 }
 
 /// UTF-16 位置 → 字节位置。
@@ -109,6 +117,16 @@ fn utf16_len(s: &str) -> usize {
 }
 
 impl ShellInput {
+    /// 把一句话交给 agent 写命令（正在等上一句时不再发）。
+    fn ask_agent(&mut self, ask: String) -> Vec<Output> {
+        if self.asking {
+            return Vec::new();
+        }
+        self.asking = true;
+        self.status = (berth_i18n::tr!("正在让 agent 写命令…").into(), false);
+        vec![Output::AskAgent(ask), Output::Redraw]
+    }
+
     pub fn view(&self) -> View {
         View {
             rev: self.rev,
@@ -118,6 +136,7 @@ impl ShellInput {
             picks: self.picks.clone(),
             current: self.pick_at,
             arrows: !self.picks.is_empty() || self.browsing.is_some() || self.text.is_empty(),
+            agent: self.agent,
             status: self.status.clone(),
         }
     }
@@ -170,15 +189,16 @@ impl ShellInput {
                     out.push(Output::Run(String::new()));
                     return out;
                 }
-                if let Some(ask) = text.strip_prefix('#') {
-                    if self.asking {
-                        return out;
-                    }
-                    self.asking = true;
-                    self.status = (berth_i18n::tr!("正在让 agent 写命令…").into(), false);
-                    out.push(Output::AskAgent(ask.trim().to_string()));
-                    out.push(Output::Redraw);
-                    return out;
+                // `#` 开头、或者 Agent 模式（agent 刚写回来的那条除外）：交给 agent 写命令。
+                // agent 刚写回来的（改过也算）：回车就执行。
+                let from_agent = self.from_agent.is_some();
+                let ask = match text.strip_prefix('#') {
+                    Some(a) => Some(a.trim().to_string()),
+                    None if self.agent && !from_agent => Some(text.clone()),
+                    None => None,
+                };
+                if let Some(ask) = ask {
+                    return self.ask_agent(ask);
                 }
                 self.history.retain(|h| *h != text);
                 self.history.insert(0, text.clone());
@@ -295,6 +315,20 @@ impl ShellInput {
                 }
                 out.push(Output::Redraw);
             }
+            Input::SetAgent(on) => {
+                self.agent = on;
+                out.push(Output::Redraw);
+            }
+            Input::SendAgent => {
+                let text = self.text.trim().to_string();
+                if text.is_empty() {
+                    return out;
+                }
+                let ask = text
+                    .strip_prefix('#')
+                    .map_or(text.clone(), |a| a.trim().to_string());
+                return self.ask_agent(ask);
+            }
             Input::Fill(text) => {
                 self.browsing = None;
                 self.picks.clear();
@@ -324,6 +358,52 @@ impl ShellInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Agent 模式：回车把这句话交给 agent 写命令；agent 写回来的命令再回车就执行（不再去问）。
+    #[test]
+    fn agent_mode_asks_then_runs_what_came_back() {
+        let mut s = ShellInput::default();
+        s.handle(Input::SetAgent(true));
+        assert!(s.view().agent);
+        typed(&mut s, "看看哪个目录最大");
+        let out = s.handle(Input::Send);
+        assert!(out.contains(&Output::AskAgent("看看哪个目录最大".into())));
+        s.handle(Input::Written(Ok("du -sh * | sort -h".into())));
+        let out = s.handle(Input::Send);
+        assert!(out.contains(&Output::RunAgent("du -sh * | sort -h".into())));
+    }
+
+    /// Agent 模式：agent 写回来的命令你改了几个字再回车，执行改过的（不再拿去问）。
+    #[test]
+    fn edited_agent_command_runs() {
+        let mut s = ShellInput::default();
+        s.handle(Input::SetAgent(true));
+        typed(&mut s, "看端口");
+        s.handle(Input::Send);
+        s.handle(Input::Written(Ok("lsof -i".into())));
+        typed(&mut s, "lsof -i :3000");
+        let out = s.handle(Input::Send);
+        assert!(
+            out.contains(&Output::Run("lsof -i :3000".into())),
+            "{out:?}"
+        );
+        // 执行过之后又是新的一句：交给 agent。
+        typed(&mut s, "再看内存");
+        assert!(
+            s.handle(Input::Send)
+                .contains(&Output::AskAgent("再看内存".into()))
+        );
+    }
+
+    /// 终端模式下 ⌘↩：只这一句交给 agent。
+    #[test]
+    fn send_agent_once_from_shell_mode() {
+        let mut s = ShellInput::default();
+        typed(&mut s, "列出端口");
+        let out = s.handle(Input::SendAgent);
+        assert!(out.contains(&Output::AskAgent("列出端口".into())));
+        assert!(!s.view().agent);
+    }
 
     fn typed(s: &mut ShellInput, text: &str) {
         let rev = s.view().rev;

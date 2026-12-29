@@ -255,6 +255,19 @@ impl std::fmt::Debug for Dropped {
 
 /// 取消（Esc、「取消」按钮）的动作名。
 pub const CANCEL: &str = "cancel";
+/// 现代输入框：切到 Agent 模式 / 终端模式；表单里用 `Choice { key: MODE_KEY }` 带着现在的模式。
+pub const SH_MODE_AGENT: &str = "shell.mode.agent";
+pub const SH_MODE_SHELL: &str = "shell.mode.shell";
+pub const MODE_KEY: &str = "shell.mode";
+/// 现代输入框：执行（回车、工具栏的 ↩）；上一条失败时的「交给 agent」「不用了」。
+pub const SH_SEND: &str = "shell.send";
+pub const SH_FIX: &str = "shell.fix";
+pub const SH_DISMISS: &str = "shell.dismiss";
+
+/// 这个选项画进失败提示条（只认它自己的两个按钮）。
+pub fn in_fail_strip(action: &str) -> bool {
+    action == SH_FIX || action == SH_DISMISS
+}
 
 /// 一次按钮按下：动作名与各输入项的当前值。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -480,5 +493,16 @@ mod number_tests {
         assert_eq!(super::number(0.25), "0.25");
         assert_eq!(super::number(1.2000001), "1.2");
         assert_eq!(super::number(0.95), "0.95");
+    }
+}
+
+#[cfg(test)]
+mod strip_tests {
+    /// 失败提示条只收它自己的两个按钮；补全候选等别的选项照常一行一行画。
+    #[test]
+    fn fail_strip_takes_only_its_actions() {
+        assert!(super::in_fail_strip(super::SH_FIX));
+        assert!(super::in_fail_strip(super::SH_DISMISS));
+        assert!(!super::in_fail_strip("shell.pick:0"));
     }
 }

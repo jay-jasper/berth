@@ -4105,12 +4105,19 @@ impl App {
                     self.update_sidebar();
                 } else if let Some(input) = crate::ask::shell_input(&submit) {
                     // 打进来、贴进来太多行：清掉输入框，转到「写长消息」的大框里接着编辑，发的还是这个 pane。
+                    // 只认现在这个框的字（换过框之后迟到的旧字不算）。
+                    let rev_now = self.shells.borrow().get(&pane).map(|s| s.view().rev);
                     let long = match &input {
-                        berth_ui_model::shell_input::Input::Typed { text, .. } => {
+                        berth_ui_model::shell_input::Input::Typed { rev, text, .. }
+                            if Some(*rev) == rev_now =>
+                        {
                             crate::ask::too_long_for_shell(text).then(|| text.clone())
                         }
                         _ => None,
                     };
+                    // 输入框得到 / 失去焦点也走这里：重画画布，提示符那几行跟着藏起 / 露出来。
+                    let v = self.active(w);
+                    post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(v)))));
                     match long {
                         Some(text) => {
                             self.shell(
@@ -6576,9 +6583,15 @@ fn draw_app(
                     dimmed,
                     jump: app.model.borrow().scrolled(w),
                     // 这一栏开着现代输入框：提示符那几行不画（照 Warp，不重复显示提示符）。
+                    // 只在输入框真有焦点、没翻上去、提示符确实在等输入时藏；点回终端打字就照常显示。
                     hide_from: app
                         .shell_shown(app.window(w))
                         .filter(|p| app.model.borrow().selected(w) == Some(p.as_str()))
+                        .filter(|_| berth_shell::nsh::form_typing(handle(app.window(w)).0))
+                        .filter(|_| {
+                            let m = app.model.borrow();
+                            m.prompt_ready(w) && !m.scrolled(w)
+                        })
                         .and_then(|_| prompt_top(&app.model.borrow().blocks(w))),
                     blocks: match app.settings.borrow().blocks() {
                         true => block_decor(
@@ -7196,7 +7209,7 @@ fn prompt_top(blocks: &[berth_ui_model::model::BlockSpan]) -> Option<u16> {
     use berth_ui_model::model::BlockState;
     blocks
         .last()
-        .filter(|b| b.state != BlockState::Running && b.exit.is_none())
+        .filter(|b| b.state != BlockState::Running && b.exit.is_none() && !b.continues)
         .map(|b| b.top)
 }
 
@@ -8001,6 +8014,10 @@ mod tests {
             super::prompt_top(&[span(4, BlockState::Running, None)]),
             None
         );
+        // 等输入的块顶在视口上面（接着上面的）：不藏，免得整屏都藏掉。
+        let mut cont = waiting;
+        cont.continues = true;
+        assert_eq!(super::prompt_top(&[done, cont]), None);
     }
 
     #[test]

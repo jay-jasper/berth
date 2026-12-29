@@ -833,7 +833,7 @@ pub fn history_form(query: &str, entries: &[term_proto::msg::HistoryEntry]) -> F
     }
 }
 
-pub const SH_SEND: &str = "shell.send";
+pub const SH_SEND: &str = berth_shell::form::SH_SEND;
 pub const SH_UP: &str = "shell.up";
 pub const SH_DOWN: &str = "shell.down";
 pub const SH_TAB: &str = "shell.tab";
@@ -842,8 +842,10 @@ pub const SH_TYPE: &str = "shell.type";
 /// `shell.pick:<第几个>`：点了一个候选。
 pub const SH_PICK: &str = "shell.pick:";
 /// 失败条的「交给 agent」、「×」（界面重做 spec §5.1）。
-pub const SH_FIX: &str = "shell.fix";
-pub const SH_DISMISS: &str = "shell.dismiss";
+pub const SH_FIX: &str = berth_shell::form::SH_FIX;
+pub const SH_DISMISS: &str = berth_shell::form::SH_DISMISS;
+/// ⌘↩：只这一句交给 agent 写命令。
+pub const SH_ASK: &str = "shell.ask";
 
 /// 现代输入框（终端像 Mac 的 spec B4–B6）：贴着 pane 底下。回车执行、Shift+回车换行、↑↓ 历史 / 候选、
 /// Tab 补全、→ 接受灰色建议、Esc 清空。
@@ -889,6 +891,15 @@ pub fn shell_form(
             current: i == v.current,
         });
     }
+    // 终端 / Agent 模式（照 AgentTerm）：外壳画在工具栏里，不当一行画。
+    items.push(Item::Choice {
+        key: berth_shell::form::MODE_KEY.into(),
+        options: vec![
+            ("shell".into(), tr!("›_ 终端").into()),
+            ("agent".into(), tr!("✦ Agent").into()),
+        ],
+        selected: if v.agent { "agent" } else { "shell" }.into(),
+    });
     items.push(Item::Area {
         key: format!("shell-{}", v.rev),
         initial: v.text,
@@ -901,6 +912,7 @@ pub fn shell_form(
         key("tab", SH_TAB),
         key("escape", CANCEL),
         key("ctrl+r", SH_SEARCH),
+        key("mod+enter", SH_ASK),
     ];
     if v.arrows {
         keys.extend([key("up", SH_UP), key("down", SH_DOWN)]);
@@ -915,8 +927,12 @@ pub fn shell_form(
             false,
         )),
         // 平时：一句简短的按键提示（写在输入框底部的工具栏里）；风格关了提示就不写。
+        (true, true) if hints && v.agent => Some((
+            tr!("↩ 交给 agent 写命令（写好先给你看）· ⌘↩ 也一样").into(),
+            false,
+        )),
         (true, true) if hints => Some((
-            tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索 · # 让 agent 写命令").into(),
+            tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索 · ⌘↩ 交给 agent").into(),
             false,
         )),
         (true, true) => None,
@@ -952,6 +968,9 @@ pub fn shell_input(s: &Submit) -> Option<berth_ui_model::shell_input::Input> {
         SH_DOWN => Input::Down,
         SH_TAB => Input::Tab,
         SH_GHOST => Input::AcceptGhost,
+        SH_ASK => Input::SendAgent,
+        berth_shell::form::SH_MODE_AGENT => Input::SetAgent(true),
+        berth_shell::form::SH_MODE_SHELL => Input::SetAgent(false),
         CANCEL => Input::Escape,
         SH_TYPE => {
             let (rev, text) = s
@@ -1162,6 +1181,43 @@ mod tests {
         assert!(!f.items.iter().any(|i| matches!(i, Item::Chips(_))));
         // 没有补全提示、建议时，按键提示关掉就不写。
         assert!(f.status.is_none());
+    }
+
+    /// 表单带着现在的模式（工具栏画「终端 / Agent」切换用）；两个切换按钮、⌘↩ 都认得。
+    #[test]
+    fn shell_form_carries_mode() {
+        let mut s = berth_ui_model::shell_input::ShellInput::default();
+        let mode = |f: &Form| {
+            f.items.iter().find_map(|i| match i {
+                Item::Choice { key, selected, .. } if key == berth_shell::form::MODE_KEY => {
+                    Some(selected.clone())
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(
+            mode(&shell_form("p1", s.view(), &[], true, None)).as_deref(),
+            Some("shell")
+        );
+        s.handle(berth_ui_model::shell_input::Input::SetAgent(true));
+        assert_eq!(
+            mode(&shell_form("p1", s.view(), &[], true, None)).as_deref(),
+            Some("agent")
+        );
+        let sub = |action: &str| Submit {
+            action: action.into(),
+            values: Default::default(),
+        };
+        use berth_ui_model::shell_input::Input;
+        assert_eq!(
+            shell_input(&sub(berth_shell::form::SH_MODE_AGENT)),
+            Some(Input::SetAgent(true))
+        );
+        assert_eq!(
+            shell_input(&sub(berth_shell::form::SH_MODE_SHELL)),
+            Some(Input::SetAgent(false))
+        );
+        assert_eq!(shell_input(&sub(SH_ASK)), Some(Input::SendAgent));
     }
 
     /// 上一条失败：输入框上面一条「失败：exit N · 命令」，能交给 agent、能关掉。

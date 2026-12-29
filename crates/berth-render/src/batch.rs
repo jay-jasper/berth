@@ -120,16 +120,6 @@ pub fn jump_cells(cols: u16, rows: u16) -> Option<(u16, u16)> {
     (cols >= 6 && rows >= 3).then(|| (cols - 4, rows - 2))
 }
 
-/// 「左边条」的颜色：失败红、在跑光标色；完成的很淡，悬停时深一点（照 AgentTerm）。
-pub fn edge_bar_color(theme: &Theme, failed: bool, running: bool, hovered: bool) -> [u8; 4] {
-    match (failed, running, hovered) {
-        (true, _, _) => theme.ansi[9],
-        (_, true, _) => theme.cursor,
-        (_, _, true) => toward(theme.bg, theme.fg, 0.22),
-        _ => toward(theme.bg, theme.fg, 0.08),
-    }
-}
-
 /// 用时的写法：`850ms`、`3.2s`、`2m 5s`、`1h 3m`。
 pub fn duration_label(ms: u64) -> String {
     match ms {
@@ -517,6 +507,20 @@ pub fn build_instances_decor(
             toward(theme.bg, theme.fg, 0.06),
         ));
     }
+    // 失败的块：整块很淡的红底（照 Warp；不画左边竖线）。
+    for b in decor
+        .blocks
+        .iter()
+        .filter(|b| b.failed && b.top < b.end.min(shown_rows))
+    {
+        out.push(solid(
+            0.0,
+            f32::from(b.top) * ch,
+            width,
+            f32::from(b.end.min(shown_rows) - b.top) * ch,
+            toward(theme.bg, theme.ansi[9], 0.08),
+        ));
+    }
     // 卡片样式：每块垫一层很淡的底（也在各格背景下面）。
     for b in decor
         .blocks
@@ -546,52 +550,37 @@ pub fn build_instances_decor(
     out.extend(fronts);
     out.extend(lines);
     out.extend(cursor_line);
-    if let Some(y) = decor.current.filter(|y| *y < grid.rows) {
-        out.push(solid(0.0, f32::from(y) * ch, 4.0 * thick, ch, theme.cursor));
-    }
-    // 失败的块自己有圆角竖线（左边条、卡片）：提示符那一行不再叠方的红条。
-    let barred = |y: u16| {
-        decor
-            .blocks
-            .iter()
-            .any(|b| b.failed && b.top == y && b.look != BlockLook::Line)
-    };
-    for y in decor
-        .failed
-        .iter()
-        .filter(|y| **y < grid.rows && !barred(**y))
-    {
-        let y = f32::from(*y) * ch;
-        out.push(solid(0.0, y, 2.0 * thick, ch, theme.ansi[9]));
+    // 没有命令块信息（shell 没装集成）时的兜底：失败行一道红、选中行一道光标色。有块时一律不画竖线。
+    if decor.blocks.is_empty() {
+        if let Some(y) = decor.current.filter(|y| *y < shown_rows) {
+            out.push(solid(0.0, f32::from(y) * ch, 4.0 * thick, ch, theme.cursor));
+        }
+        for y in decor.failed.iter().filter(|y| **y < shown_rows) {
+            out.push(solid(
+                0.0,
+                f32::from(*y) * ch,
+                2.0 * thick,
+                ch,
+                theme.ansi[9],
+            ));
+        }
     }
     for b in decor.blocks.iter().filter(|b| b.top < grid.rows) {
-        let (top, end) = (f32::from(b.top) * ch, f32::from(b.end.min(grid.rows)) * ch);
-        // 块间横线只在「只有线」「卡片」画法里画；「左边条」靠竖线和间距分块（照 AgentTerm）。
-        if !b.continues && b.top > 0 && b.look != BlockLook::Edge {
+        let top = f32::from(b.top) * ch;
+        // 块间横线：默认画法极淡（照 Warp，靠它和留白分块），「只有线」「卡片」深一点。
+        if !b.continues && b.top > 0 && b.top < shown_rows {
+            let strength = if b.look == BlockLook::Edge {
+                0.07
+            } else {
+                0.15
+            };
             out.push(solid(
                 0.0,
                 top,
                 width,
                 thick,
-                toward(theme.bg, theme.fg, 0.15),
+                toward(theme.bg, theme.fg, strength),
             ));
-        }
-        // 还在等输入的那一块（没跑、没结果）：不画竖线，免得从提示符一直拉到窗口底。
-        let waiting = !b.failed && !b.running && b.exit.is_none();
-        let bar = match (b.look, b.failed, b.running) {
-            (BlockLook::Line, _, _) => None,
-            (BlockLook::Card, false, false) => None,
-            _ if waiting => None,
-            _ => Some(edge_bar_color(theme, b.failed, b.running, b.hovered)),
-        };
-        if let Some(color) = bar {
-            // 上下各缩进 3、两头圆角：一节一节的细竖线，不连成一根长杆。
-            let inset = 3.0 * thick;
-            let h = (end - top - 2.0 * inset).max(thick);
-            out.push(Instance {
-                kind: KIND_ROUNDED | ((thick.round() as u32).min(0xffff) << 16),
-                ..solid(0.0, top + inset, 2.0 * thick, h, color)
-            });
         }
         // 块头：写在提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
         let label = block_label(b);

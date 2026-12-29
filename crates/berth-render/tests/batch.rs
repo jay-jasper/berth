@@ -424,7 +424,8 @@ fn a_hidden_half_flag_still_pairs() {
     assert_eq!(f.0, ["🇯🇵"]);
 }
 
-/// 命令块：块之间一条细线（接着上面输出的不画），失败的左边一道红（整块那么高），选中的一块淡淡的底色。
+/// 命令块（默认画法，照 Warp）：块之间一条极淡的横线（接着上面输出的不画），失败的整块垫很淡的红底，
+/// 选中的一块淡淡的底色；左边不画竖线。
 #[test]
 fn command_blocks_draw_separators_bars_and_the_current_tint() {
     use berth_render::batch::BlockDecor;
@@ -454,16 +455,20 @@ fn command_blocks_draw_separators_bars_and_the_current_tint() {
     let rects = solids(&out);
     // 选中的块：从第 2 行到底，整行宽。
     assert!(rects.contains(&[0.0, 32.0, 32.0, 32.0]), "{rects:?}");
-    // 「左边条」（默认）不画块间横线（照 AgentTerm，靠竖线和间距分块）。
+    // 块间一条极淡的横线（第 2 行顶上，整行宽、1 像素）。
+    assert!(rects.contains(&[0.0, 32.0, 32.0, 1.0]), "{rects:?}");
     assert!(
-        !rects.iter().any(|r| r[3] == 1.0 && r[2] == 32.0),
+        !rects.iter().any(|r| r[1] == 0.0 && r[3] == 1.0),
         "{rects:?}"
     );
-    // 失败的红条：上下各缩进 3、两头圆角。
+    // 失败的块：整块很淡的红底。
+    let wash = berth_render::batch::toward(theme.bg, theme.ansi[9], 0.08);
     assert!(
         out.iter()
-            .any(|i| i.rect == [0.0, 35.0, 2.0, 26.0] && i.color == theme.ansi[9])
+            .any(|i| i.rect == [0.0, 32.0, 32.0, 32.0] && i.color == wash),
+        "{rects:?}"
     );
+    assert_no_left_bar(&out);
 }
 
 /// 「只有线」画法：块之间一条细线（接着上面输出的不画）。
@@ -493,20 +498,48 @@ fn line_look_draws_separators() {
     );
 }
 
-/// 完成的块：竖线很淡；悬停时深一点。
+/// 左边不画竖线：哪种状态（跑着、失败、悬停、完成、选中）都不画（用户不要块前面的「|」）。
 #[test]
-fn finished_edge_bar_is_faint() {
-    use berth_render::batch::edge_bar_color;
-    let t = Theme::default();
-    assert_eq!(
-        edge_bar_color(&t, false, false, false),
-        berth_render::batch::toward(t.bg, t.fg, 0.08)
+fn no_left_bar_in_any_state() {
+    use berth_render::batch::BlockDecor;
+    let g = no_cursor(grid(b"", 4, 8));
+    let b = |top, f: fn(&mut BlockDecor)| {
+        let mut d = BlockDecor {
+            top,
+            end: top + 2,
+            exit: Some(0),
+            ..Default::default()
+        };
+        f(&mut d);
+        d
+    };
+    let out = build_decor(
+        &g,
+        Decor {
+            blocks: vec![
+                b(0, |d| d.running = true),
+                b(2, |d| d.failed = true),
+                b(4, |d| d.hovered = true),
+                b(6, |d| d.current = true),
+            ],
+            current: Some(6),
+            failed: vec![2],
+            ..Default::default()
+        },
     );
-    assert_eq!(
-        edge_bar_color(&t, false, false, true),
-        berth_render::batch::toward(t.bg, t.fg, 0.22)
+    assert_no_left_bar(&out);
+}
+
+fn assert_no_left_bar(out: &[berth_render::batch::Instance]) {
+    assert!(
+        !out.iter().any(|i| i.kind & 0xff != 1
+            && i.kind & 0xff != 2
+            && i.rect[0] == 0.0
+            && i.rect[2] <= 4.0
+            && i.rect[3] > 1.0),
+        "{:?}",
+        solids(out)
     );
-    assert_eq!(edge_bar_color(&t, true, false, false), t.ansi[9]);
 }
 
 /// 失败的块：提示符那一行最右边画退出码（那几格空着才画）。
@@ -600,8 +633,8 @@ fn line_style_has_no_edge_bar() {
         look: BlockLook::Edge,
         ..b
     };
-    // 竖线现在是圆角的一节（不再是纯色矩形）。
-    assert!(blocks_with(edge).iter().any(|i| i.rect[2] == 2.0));
+    // 默认画法现在也不画左边竖线（用户不要块前面的「|」）。
+    assert_no_left_bar(&blocks_with(edge));
 }
 
 /// blocks.style = card：每块垫一层底。
@@ -760,7 +793,10 @@ fn waiting_prompt_block_has_no_bar_or_tint() {
         },
     );
     assert!(!out.iter().any(|i| i.rect[2] == 2.0), "bar");
-    assert!(!solids(&out).iter().any(|r| r[2] == 32.0), "tint");
+    assert!(
+        !solids(&out).iter().any(|r| r[2] == 32.0 && r[3] > 1.0),
+        "tint"
+    );
 }
 
 /// 现代输入框开着：终端里提示符那几行（从 `hide_from` 起）不画字、不画光标（照 Warp，不重复显示提示符）。

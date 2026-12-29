@@ -108,11 +108,56 @@ fn composer_bar(
     handle: u32,
     area: nsh_core::element::ElementRef,
     status: Option<(String, bool)>,
-    submit: String,
+    agent: bool,
 ) -> AnyElement {
+    // 终端 / Agent：分段胶囊，点了切模式（每个 pane 各记各的）。
+    let modes = [
+        (
+            false,
+            tr!("›_ 终端").to_string(),
+            crate::form::SH_MODE_SHELL,
+        ),
+        (true, tr!("✦ Agent").to_string(), crate::form::SH_MODE_AGENT),
+    ];
+    let mut seg = view()
+        .flex_row()
+        .flex_none()
+        .p(px(2.0))
+        .mr(px(4.0))
+        .rounded(px(99.0))
+        .bg(tok("hover"));
+    for (on, label, action) in modes {
+        let current = on == agent;
+        let mut s = view()
+            .h(px(20.0))
+            .px(px(10.0))
+            .flex_row()
+            .items_center()
+            .rounded(px(99.0))
+            .focusable(true)
+            .label(label.clone())
+            .child(
+                text(label)
+                    .text_size(px(11.5))
+                    .font_weight(if current {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(tok(if current {
+                        "fg.primary"
+                    } else {
+                        "fg.secondary"
+                    })),
+            );
+        if current {
+            s = s.bg(tok("bg.panel")).shadow_xs();
+        }
+        seg = seg.child(s.on_press(move |_: &()| form_submit(handle, action)));
+    }
     let tool = |label: String, on: Box<dyn Fn()>| {
         view()
-            .h(px(24.0))
+            .h(px(22.0))
             .px(px(9.0))
             .flex_row()
             .items_center()
@@ -133,9 +178,10 @@ fn composer_bar(
         .items_center()
         .gap(px(4.0))
         .px(px(8.0))
-        .py(px(6.0))
+        .py(px(3.0))
         .border_t(px(0.5))
         .border_color(tok("stroke.subtle"))
+        .child(seg)
         .child(tool(
             tr!("@ 文件").to_string(),
             Box::new(move || pick_path_into(area)),
@@ -153,18 +199,18 @@ fn composer_bar(
         ))
         .child(
             view()
-                .w(px(26.0))
-                .h(px(26.0))
+                .w(px(22.0))
+                .h(px(22.0))
                 .flex_none()
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .rounded(px(13.0))
+                .rounded(px(11.0))
                 .bg(tok("accent"))
                 .focusable(true)
                 .label(tr!("执行").to_string())
                 .child(text("↩").text_color(tok("fg.on_accent")))
-                .on_press(move |_: &()| form_submit(handle, &submit)),
+                .on_press(move |_: &()| form_submit(handle, crate::form::SH_SEND)),
         )
         .into_element()
 }
@@ -806,6 +852,36 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// 各窗口底部的现代输入框占了多高（含离底边的空隙）：终端区按它在底部留白，不被卡片盖住。
+    static COMPOSER_SIGNAL: std::cell::RefCell<Option<Signal<BTreeMap<u32, f32>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// 窗口 `handle` 底部输入框占的高度（读了就跟着变）。
+fn composer_inset(handle: u32) -> f32 {
+    COMPOSER_SIGNAL.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|c| c.get().get(&handle).copied())
+            .unwrap_or(0.0)
+    })
+}
+
+/// 记下窗口 `handle` 底部输入框占的高度（差不到 1 点不动，免得来回重排）。
+fn set_composer_inset(handle: u32, h: f32) {
+    COMPOSER_SIGNAL.with(|s| {
+        if let Some(c) = s.borrow().as_ref() {
+            let old = c.get_untracked().get(&handle).copied().unwrap_or(0.0);
+            if (old - h).abs() >= 1.0 {
+                c.update(|m| {
+                    m.insert(handle, h);
+                });
+            }
+        }
+    });
+}
+
 /// 这个窗口开着的右栏（engine 线程上、根视图建好之后）。
 fn rail_of(handle: u32) -> Option<rail_view::RailData> {
     RAILS_SIGNAL.with(|s| {
@@ -1358,6 +1434,16 @@ fn attach(
 
 /// `FORM_PICKS` 里的保留名：现在哪个多行框有焦点（空 = 没有）。
 const FOCUS: &str = "\0focus";
+
+/// 窗口 `handle` 的弹层里有个多行框正有焦点（现代输入框在打字，不是点回了终端）。
+pub fn form_typing(handle: u32) -> bool {
+    FORM_PICKS
+        .lock()
+        .expect("form lock")
+        .get(&handle)
+        .and_then(|p| p.get(FOCUS))
+        .is_some_and(|k| !k.is_empty())
+}
 
 fn form_pick(handle: u32, key: &str, value: String) {
     FORM_PICKS
@@ -1919,6 +2005,7 @@ pub fn BerthRoot() -> impl IntoElement {
     // 右栏单独一个信号：侧栏刷新（agent 一有输出就会）不重建右栏的几百行（界面重做审查 I3）。
     let rails = signal(RAILS.lock().expect("rail lock").clone());
     RAILS_SIGNAL.with(|s| *s.borrow_mut() = Some(rails));
+    COMPOSER_SIGNAL.with(|s| *s.borrow_mut() = Some(signal(BTreeMap::new())));
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
@@ -2331,6 +2418,10 @@ fn form_for(forms: &Forms, handle: u32, tick: Signal<u32>) -> AnyElement {
     let now = forms
         .get(&handle)
         .map(|(f, p)| (f.id.clone(), (f.clone(), p.clone())));
+    // 没开现代输入框：终端区不再给它留底。
+    if !now.as_ref().is_some_and(|(id, _)| id.starts_with("shell-")) {
+        set_composer_inset(handle, 0.0);
+    }
     match dialog::staged(&LAST_FORM, handle, now, tick) {
         Some(((form, picks), stage)) => form_popup(handle, form, picks, false, stage),
         None => view().into_element(),
@@ -2484,6 +2575,12 @@ fn form_popup(
     let page = !prefs && form.id.starts_with("page-");
     // 现代输入框（照 Warp / AgentTerm）：贴底的卡片、小标签、自动变高的输入区、底部工具栏。
     let shell = !prefs && form.id.starts_with("shell-");
+    // 现代输入框的模式：工具栏里画「终端 / Agent」切换，这一项本身不当一行画。
+    let agent_mode = shell
+        && form.items.iter().any(|i| {
+            matches!(i, FormItem::Choice { key, selected, .. }
+                if key == crate::form::MODE_KEY && selected == "agent")
+        });
     let side_w = crate::nsh_view::sidebar_width(LAYOUTS.lock().expect("layout lock").get(&handle))
         .unwrap_or(0.0);
     // 设置页的分组跳转：组名、项数，和每组标题的 ref（点了滚过去）。
@@ -2546,6 +2643,10 @@ fn form_popup(
                 .left(px(l))
                 .right(px(r))
                 .bottom(px(10.0))
+                // 量自己多高：终端区底部照这个留白（加上离底边的 10 点、再空 6 点）。
+                .on_layout(move |b: &nsh_core::geometry::Bounds<Points>| {
+                    set_composer_inset(handle, b.size.height.0 + 16.0)
+                })
                 .gap(px(0.0))
                 .px(px(0.0))
                 .py(px(0.0))
@@ -2894,6 +2995,9 @@ fn form_popup(
         if let FormItem::Text(s) = &item {
             last_text = s.clone();
         }
+        if shell && matches!(&item, FormItem::Choice { key, .. } if key == crate::form::MODE_KEY) {
+            continue;
+        }
         // 现代输入框：上一条失败的提示和它的操作排成一行（照 AgentTerm 的失败提示条）。
         if shell {
             match &item {
@@ -2919,7 +3023,9 @@ fn form_popup(
                     );
                     continue;
                 }
-                FormItem::Pick { label, action, .. } if fail_row.is_some() => {
+                FormItem::Pick { label, action, .. }
+                    if fail_row.is_some() && crate::form::in_fail_strip(action) =>
+                {
                     let action = action.clone();
                     let link = text(label.clone())
                         .text_size(px(fs_small()))
@@ -2982,7 +3088,7 @@ fn form_popup(
                     );
                 }
                 col.child(match shell {
-                    true => row.px(px(12.0)).pt(px(9.0)),
+                    true => row.px(px(12.0)).pt(px(6.0)),
                     false => row,
                 })
             }
@@ -3113,13 +3219,13 @@ fn form_popup(
                 let lines = stored
                     .as_deref()
                     .unwrap_or(&initial)
-                    .lines()
+                    .split('\n')
                     .count()
                     .clamp(1, 8) as f32;
                 let base = match shell {
                     true => nsh_core::element::input()
                         .px(px(14.0))
-                        .py(px(7.0))
+                        .py(px(4.0))
                         .font_family("monospace")
                         .text_size(px(13.0))
                         .text_color(tok("fg.primary")),
@@ -3141,7 +3247,7 @@ fn form_popup(
                     .default_value(stored.unwrap_or(initial))
                     .selected_range((at, at))
                     .auto_focus(first)
-                    .h(px(if shell { lines * 20.0 + 14.0 } else { 140.0 }))
+                    .h(px(if shell { lines * 19.0 + 8.0 } else { 140.0 }))
                     .element_ref(&area_ref)
                     .on_composition_change(move |c: &nsh_core::element::Composition| {
                         let mut all = COMPOSING.lock().expect("composing lock");
@@ -3643,7 +3749,7 @@ fn form_popup(
             handle,
             area_ref,
             form.status.clone(),
-            submit.clone(),
+            agent_mode,
         ));
     } else if let Some((status, is_error)) = form.status {
         col = col.child(text(status).text_color(if is_error {
@@ -4989,6 +5095,9 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) ->
                 .flex_col()
                 .relative()
                 .p(|| px(appearance::look().form.terminal_padding))
+                // 底部给现代输入框让出高度（照 Warp：输出不钻到输入框下面）。
+                // shortcut: 上下分栏时上面那栏也留了底，等分栏常用了再只给贴底的栏留。
+                .pb(move || px(appearance::look().form.terminal_padding + composer_inset(handle)))
                 .bg(|| AdaptiveColor::from(appearance::term_bg()))
                 .child(
                     native(SURFACE_COMPONENT)
