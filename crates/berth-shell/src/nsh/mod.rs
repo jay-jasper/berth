@@ -38,6 +38,7 @@ use crate::types::{
 pub mod appearance;
 pub mod chat_view;
 mod chrome;
+mod controls;
 mod dialog;
 pub mod file_find;
 mod hover;
@@ -2266,32 +2267,35 @@ fn prefs_nav(handle: u32, pages: Vec<(String, String, bool)>) -> AnyElement {
     let mut col = view()
         .flex_col()
         .gap(px(2.0))
-        .w(px(190.0))
+        .w(px(230.0))
         .flex_none()
-        .pt(px(2.0))
-        .child(view().pb(px(8.0)).child(search));
+        .px(px(8.0))
+        .pt(px(12.0))
+        .child(view().pb(px(6.0)).child(search));
     for (label, action, current) in pages {
         let icon = page_icon(&action);
+        // 当前页是一颗淡强调色胶囊（照 AgentTerm）；行高 28、字 13 半粗。
         let mut b = view()
             .flex_row()
             .items_center()
-            .gap(px(10.0))
-            .h(px(m.sidebar_row))
-            .px(px(10.0))
-            .rounded(px(m.sidebar_radius))
+            .gap(px(8.0))
+            .h(px(28.0))
+            .px(px(12.0))
+            .rounded(px(m.sidebar_radius.max(14.0)))
             .hover(|s| s.bg(tok("hover")))
             .label(label.clone())
             .child(icons::icon(
                 icon,
-                16.0,
+                14.0,
                 if current { "accent" } else { "fg.secondary" },
             ))
-            .child(text(label));
+            .child(
+                text(label)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tok(if current { "accent" } else { "fg.secondary" })),
+            );
         if current {
-            b = b.bg(tok("selected"));
-            if m.sidebar_select == berth_theme::metrics::SelectLook::Bar {
-                b = b.border_l(px(3.0)).border_color(tok("accent"));
-            }
+            b = b.bg(tok("accent.soft"));
         }
         col = col.child(b.on_press(move |_: &()| form_submit(handle, &action)));
     }
@@ -2372,9 +2376,9 @@ fn form_popup(
         (true, _) => view()
             .flex_col()
             .gap(px(10.0))
-            .px(px(20.0))
-            .pt(px(10.0))
-            .pb(px(14.0))
+            .px(px(0.0))
+            .pt(px(0.0))
+            .pb(px(0.0))
             .w_full()
             .h_full()
             .text_color(tok("fg.primary"))
@@ -2475,14 +2479,64 @@ fn form_popup(
         }),
     };
     // 设置窗口：每一节（灰字的小标题开头）是一个圆角的分组框。
-    let group_box = |c: nsh_core::element::View| -> AnyElement {
-        c.px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(m.card_radius))
-            // 很淡的一层：分组只靠一点点底色和间距区分，不要深灰的框。
-            .bg(appearance::tok_alpha("fg.primary", 0.035))
+    // 一组一张卡片（照 AgentTerm）：很淡的底、0.5pt 细线；装的是设置行时不留内边距（行自己有）。
+    let group_box = |c: nsh_core::element::View, rows: bool| -> AnyElement {
+        let c = match rows {
+            true => c.gap(px(0.0)),
+            false => c.px(px(12.0)).py(px(10.0)),
+        };
+        c.rounded(px(m.card_radius.max(14.0)))
+            .bg(appearance::tok_alpha("fg.primary", 0.016))
+            .border(px(0.5))
+            .border_color(tok("stroke.subtle"))
             .into_element()
     };
+    // 设置行：标签在左、控件在右、说明在下；第二行起上面一条左缩进的细线。
+    let row_view =
+        |label: String, help: String, tag: String, ctl: AnyElement, first: bool| -> AnyElement {
+            let mut head = view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(text(label).font_weight(FontWeight::SEMIBOLD));
+            if !tag.is_empty() {
+                head = head.child(
+                    view()
+                        .px(px(6.0))
+                        .rounded(px(99.0))
+                        .border(px(0.5))
+                        .border_color(tok("stroke.strong"))
+                        .child(
+                            text(tag)
+                                .text_size(px(10.0))
+                                .text_color(tok("fg.secondary")),
+                        ),
+                );
+            }
+            let head = head.child(view().flex_1().min_w(px(12.0))).child(ctl);
+            let mut row = view()
+                .flex_col()
+                .gap(px(3.0))
+                .ml(px(18.0))
+                .pr(px(18.0))
+                .py(px(11.0))
+                .child(head);
+            if !help.is_empty() {
+                row = row.child(
+                    view().max_w(px(430.0)).child(
+                        text(help)
+                            .text_size(px(11.5))
+                            .text_color(tok("fg.secondary")),
+                    ),
+                );
+            }
+            if !first {
+                row = row.border_t(px(0.5)).border_color(tok("stroke.subtle"));
+            }
+            row.into_element()
+        };
+    let mut card_rows = 0usize;
+    let mut heading: Option<(String, String)> = None;
     let mut outer = view().flex_col().gap(px(6.0));
     let mut in_col = 0usize;
     let native = cfg!(target_os = "macos");
@@ -2522,6 +2576,12 @@ fn form_popup(
         .items
         .into_iter()
         .flat_map(|i| match i {
+            // 设置窗口按卡片和行画（下面），不摊开。
+            i @ (FormItem::Row { .. } | FormItem::Section(_) | FormItem::Heading { .. })
+                if prefs =>
+            {
+                vec![i]
+            }
             FormItem::Row {
                 label,
                 help,
@@ -2543,17 +2603,130 @@ fn form_popup(
             other => vec![other],
         })
         .collect();
-    for item in items {
+    // 设置行里的输入框、长下拉照原来的画法画进一个临时的行里，画完（RowEnd）再拼成一行。
+    enum Work {
+        Item(FormItem),
+        RowEnd {
+            label: String,
+            help: String,
+            tag: String,
+        },
+    }
+    let mut queue: std::collections::VecDeque<Work> = items.into_iter().map(Work::Item).collect();
+    let mut row_saved: Vec<nsh_core::element::View> = Vec::new();
+    while let Some(work) = queue.pop_front() {
+        let item = match work {
+            Work::Item(i) => i,
+            Work::RowEnd { label, help, tag } => {
+                let ctl = std::mem::replace(&mut col, row_saved.pop().expect("row saved"));
+                col = col.child(row_view(
+                    label,
+                    help,
+                    tag,
+                    ctl.into_element(),
+                    card_rows == 0,
+                ));
+                card_rows += 1;
+                in_col += 1;
+                continue;
+            }
+        };
+        let item = if prefs {
+            match item {
+                FormItem::Heading { title, summary } => {
+                    heading = Some((title, summary));
+                    continue;
+                }
+                FormItem::Section(t) => {
+                    if in_col > 0 {
+                        outer = outer.child(group_box(
+                            std::mem::replace(&mut col, view().flex_col().gap(px(10.0))),
+                            card_rows > 0,
+                        ));
+                        in_col = 0;
+                        card_rows = 0;
+                    }
+                    let mut title = text(t)
+                        .text_size(px(15.0))
+                        .font_weight(FontWeight::SEMIBOLD);
+                    let family =
+                        berth_theme::form::heading_family(&look.form, berth_theme::Os::current());
+                    if !family.is_empty() {
+                        title = title.font_family(family);
+                    }
+                    outer = outer.child(view().pt(px(14.0)).pb(px(2.0)).child(title));
+                    continue;
+                }
+                FormItem::Row {
+                    label,
+                    help,
+                    tag,
+                    control,
+                } => {
+                    let pick_to = |key: String| move |v: String| form_pick(handle, &key, v);
+                    let ctl: Option<AnyElement> = match control.as_ref() {
+                        FormItem::Toggle { key, on, .. } => {
+                            let on = picks.get(key).map_or(*on, |v| v == "1");
+                            let key = key.clone();
+                            Some(controls::switch(on, &label, move |on| {
+                                form_pick(handle, &key, if on { "1" } else { "0" }.to_string())
+                            }))
+                        }
+                        FormItem::Choice {
+                            key,
+                            options,
+                            selected,
+                        } => {
+                            let cur = picks.get(key).cloned().unwrap_or_else(|| selected.clone());
+                            Some(match controls::use_segmented(options) {
+                                true => controls::segmented(options, &cur, pick_to(key.clone())),
+                                false => controls::tiles(options, &cur, pick_to(key.clone())),
+                            })
+                        }
+                        FormItem::Select {
+                            key,
+                            options,
+                            selected,
+                        } if controls::use_tiles(options) => {
+                            let cur = picks.get(key).cloned().unwrap_or_else(|| selected.clone());
+                            Some(controls::tiles(options, &cur, pick_to(key.clone())))
+                        }
+                        _ => None,
+                    };
+                    match ctl {
+                        Some(ctl) => {
+                            col = col.child(row_view(label, help, tag, ctl, card_rows == 0));
+                            card_rows += 1;
+                            in_col += 1;
+                        }
+                        None => {
+                            last_text = label.clone();
+                            row_saved.push(std::mem::replace(
+                                &mut col,
+                                view().flex_row().items_center().max_w(px(260.0)),
+                            ));
+                            queue.push_front(Work::RowEnd { label, help, tag });
+                            queue.push_front(Work::Item(*control));
+                        }
+                    }
+                    continue;
+                }
+                other => other,
+            }
+        } else {
+            item
+        };
         if prefs {
             match &item {
                 FormItem::Pick { action, .. } if action.starts_with("page:") => continue,
                 FormItem::Muted(s) => {
                     if in_col > 0 {
-                        outer = outer.child(group_box(std::mem::replace(
-                            &mut col,
-                            view().flex_col().gap(px(10.0)),
-                        )));
+                        outer = outer.child(group_box(
+                            std::mem::replace(&mut col, view().flex_col().gap(px(10.0))),
+                            card_rows > 0,
+                        ));
                         in_col = 0;
+                        card_rows = 0;
                     }
                     // 一节的小标题：用风格的标题字体（圆润 Caprasimo、水墨宋体）。
                     let mut title = text(s.clone())
@@ -3228,7 +3401,7 @@ fn form_popup(
     }
     if prefs {
         if in_col > 0 {
-            outer = outer.child(group_box(col));
+            outer = outer.child(group_box(col, card_rows > 0));
         }
         col = outer;
     }
@@ -3284,14 +3457,62 @@ fn form_popup(
         }));
     }
     let dialog = match (nav, tall) {
-        (Some(nav), _) => head.flex_row().gap(px(16.0)).child(nav).child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap(px(10.0))
-                .child(scroll().flex_1().child(col))
-                .child(buttons),
-        ),
+        // 设置窗口（照 AgentTerm）：导航 | 1pt 细线 | 页面（页头：页名、概要，原来底部的按钮挪到右上）。
+        (Some(nav), _) => {
+            let page = match heading {
+                Some((title, summary)) => view()
+                    .flex_1()
+                    .flex_col()
+                    .min_w(px(0.0))
+                    .child(
+                        view()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .px(px(35.0))
+                            .pt(px(18.0))
+                            .pb(px(10.0))
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(12.0))
+                                    .child(
+                                        text(title)
+                                            .text_size(px(24.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .letter_spacing(px(-0.3)),
+                                    )
+                                    .child(view().flex_1())
+                                    .child(buttons),
+                            )
+                            .child(
+                                text(summary)
+                                    .text_size(px(11.0))
+                                    .text_color(tok("fg.secondary")),
+                            ),
+                    )
+                    .child(
+                        scroll()
+                            .flex_1()
+                            .child(view().px(px(35.0)).pb(px(30.0)).max_w(px(830.0)).child(col)),
+                    ),
+                // 没有页头的页（外观页）：照原来的边距。
+                None => view()
+                    .flex_1()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .px(px(20.0))
+                    .pt(px(10.0))
+                    .pb(px(14.0))
+                    .child(scroll().flex_1().child(col))
+                    .child(buttons),
+            };
+            head.flex_row()
+                .gap(px(0.0))
+                .child(nav)
+                .child(view().w(px(1.0)).h_full().bg(tok("stroke.subtle")))
+                .child(page)
+        }
         (None, true) => head.child(scroll().flex_1().child(col)).child(buttons),
         (None, false) => head.child(col).child(buttons),
     };
