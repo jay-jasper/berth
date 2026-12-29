@@ -8,6 +8,21 @@ pub enum Item {
     Text(String),
     /// 灰色的说明。
     Muted(String),
+    /// 设置页的一组：组名（下面的 `Row` 画在同一张卡片里）。
+    Section(String),
+    /// 设置页的一行：标签在左、控件在右、说明在下；`tag` 是标签旁的小标签（空 = 没有）。
+    /// `control` 是 `Toggle` / `Choice` / `Select` / `Input` 之一。
+    Row {
+        label: String,
+        help: String,
+        tag: String,
+        control: Box<Item>,
+    },
+    /// 页头：大标题和一行概要（设置页、欢迎页）。
+    Heading {
+        title: String,
+        summary: String,
+    },
     /// 红色的警告。
     Danger(String),
     /// 等宽、行距紧的字（终端里画的二维码之类）。
@@ -264,6 +279,11 @@ impl Form {
     pub fn defaults(&self) -> BTreeMap<String, String> {
         let mut out = BTreeMap::new();
         for item in &self.items {
+            // 设置行：值在它的控件里。
+            let item = match item {
+                Item::Row { control, .. } => control.as_ref(),
+                other => other,
+            };
             match item {
                 Item::Input { key, initial, .. } => {
                     out.insert(key.clone(), initial.clone());
@@ -294,6 +314,9 @@ impl Form {
                 }
                 Item::Text(_)
                 | Item::Muted(_)
+                | Item::Section(_)
+                | Item::Row { .. }
+                | Item::Heading { .. }
                 | Item::Danger(_)
                 | Item::Mono(_)
                 | Item::Chips(_)

@@ -2517,7 +2517,33 @@ fn form_popup(
         }
         first
     };
-    for item in form.items {
+    // 设置行、节、页头：先摊成原来的几种条目（Task 2 再按卡片和行画）。
+    let items: Vec<FormItem> = form
+        .items
+        .into_iter()
+        .flat_map(|i| match i {
+            FormItem::Row {
+                label,
+                help,
+                control,
+                ..
+            } => {
+                let mut v = Vec::new();
+                if !matches!(*control, FormItem::Toggle { .. } | FormItem::Input { .. }) {
+                    v.push(FormItem::Text(label));
+                }
+                v.push(*control);
+                if !help.is_empty() {
+                    v.push(FormItem::Text(help));
+                }
+                v
+            }
+            FormItem::Section(t) => vec![FormItem::Muted(t)],
+            FormItem::Heading { .. } => Vec::new(),
+            other => vec![other],
+        })
+        .collect();
+    for item in items {
         if prefs {
             match &item {
                 FormItem::Pick { action, .. } if action.starts_with("page:") => continue,
@@ -2550,6 +2576,8 @@ fn form_popup(
             last_text = s.clone();
         }
         col = match item {
+            // 上面已经摊开了。
+            FormItem::Section(_) | FormItem::Row { .. } | FormItem::Heading { .. } => col,
             FormItem::Text(s) => col.child(text(s)),
             FormItem::Muted(s) => col.child(text(s).text_color(tok("fg.secondary"))),
             FormItem::Danger(s) => col.child(text(s).text_color(tok("status.error"))),

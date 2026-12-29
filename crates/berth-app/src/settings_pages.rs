@@ -33,6 +33,14 @@ pub fn pages() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// 页的名字（页头用）。
+fn page_title(page: &str) -> &'static str {
+    pages()
+        .into_iter()
+        .find(|(id, _)| *id == page)
+        .map_or("", |(_, name)| name)
+}
+
 /// 设置项的类型：控件与「表单的字 ↔ 配置的值」。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -479,14 +487,12 @@ fn items_of(f: &Field, typed: Option<&Submit>) -> Vec<Item> {
             initial: value,
         },
     };
-    let mut out = Vec::new();
-    // 几选一、下拉自己不带名字：前面一行。
-    if matches!(f.kind, Kind::Choice(_) | Kind::Select(_)) {
-        out.push(Item::Text(f.label.1.into()));
-    }
-    out.push(control);
-    out.push(Item::Muted(f.desc.1.into()));
-    out
+    vec![Item::Row {
+        label: f.label.1.into(),
+        help: f.desc.1.into(),
+        tag: String::new(),
+        control: Box::new(control),
+    }]
 }
 
 /// 一页的表单（页名列表放在最前面，由调用方插）。`query` 非空：所有数据页里匹配的项。
@@ -515,8 +521,19 @@ pub fn form(
             "大部分设置都在左边各页里；结构复杂的（终端的 16 色、[keys] 以外的快捷方式、仓库的 berth.toml）在配置文件里改。"
         ).into()));
     }
+    let count: usize = shown.iter().map(|(_, s)| s.fields.len()).sum();
+    items.insert(
+        0,
+        Item::Heading {
+            title: match searching {
+                true => tr!("搜索结果").to_string(),
+                false => page_title(page).to_string(),
+            },
+            summary: tr!("{n} 项 · {m} 组", n = count, m = shown.len()).to_string(),
+        },
+    );
     for (title, s) in &shown {
-        items.push(Item::Muted(title.clone()));
+        items.push(Item::Section(title.clone()));
         for f in &s.fields {
             items.extend(items_of(f, typed));
         }
@@ -676,6 +693,34 @@ pub fn edits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_items_are_rows() {
+        let f = form("general", &Config::default(), None, None, "");
+        assert!(matches!(f.items.first(), Some(Item::Heading { .. })));
+        assert!(f.items.iter().any(|i| matches!(i, Item::Section(_))));
+        let rows = f
+            .items
+            .iter()
+            .filter(|i| matches!(i, Item::Row { .. }))
+            .count();
+        let fields: usize = sections("general", &Config::default())
+            .iter()
+            .map(|s| s.fields.len())
+            .sum();
+        assert_eq!(rows, fields);
+        assert!(f.items.iter().all(|i| !matches!(
+            i,
+            Item::Toggle { .. } | Item::Choice { .. } | Item::Input { .. }
+        )));
+    }
+
+    #[test]
+    fn search_results_use_rows() {
+        let f = form("general", &Config::default(), None, None, "语言");
+        assert!(matches!(f.items.first(), Some(Item::Heading { .. })));
+        assert!(f.items.iter().any(|i| matches!(i, Item::Row { .. })));
+    }
 
     fn submit(pairs: &[(&str, &str)]) -> Submit {
         Submit {
