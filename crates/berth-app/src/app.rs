@@ -1875,19 +1875,12 @@ impl App {
         if !self.settings.borrow().blocks() {
             return None;
         }
-        let (cols, rows) = grid;
         let decor = block_decor(
             &self.model.borrow().blocks(w),
             &self.settings.borrow().appearance.form,
         );
-        let d = decor
-            .iter()
-            .find(|d| d.actions && !d.continues && d.top == y)?;
-        let len = berth_render::batch::block_label(d)?.chars().count() as u16;
-        let from = cols.checked_sub(len + 1)?;
-        let shown = frame_grid(self, w, cols, rows).0;
-        let blank = (from..cols).all(|c| matches!(shown.cell(c, y).text(), "" | " "));
-        blank.then(|| block_click(cols, len, x)).flatten()
+        let shown = frame_grid(self, w, grid.0, grid.1).0;
+        block_hit(&shown, &decor, y, x)
     }
 
     fn block_menu(self: &Rc<App>, w: WindowId, y: i32) {
@@ -6119,7 +6112,12 @@ impl InputHandler for CanvasInput {
                     {
                         drop(canvases);
                         // 右下角的「回到底部」。
-                        if a.model.borrow().scrolled(w) && jump_hit(grid, at.0 as u16, at.1) {
+                        // 按画面网格（pane）的大小找按钮：和画的时候一致。
+                        let shown_dims = {
+                            let g = frame_grid(a, w, grid.0, grid.1).0;
+                            (g.cols, g.rows)
+                        };
+                        if a.model.borrow().scrolled(w) && jump_hit(shown_dims, at.0 as u16, at.1) {
                             a.apply(Event::Scroll {
                                 window: w,
                                 by: ScrollBy::Bottom,
@@ -7130,9 +7128,31 @@ fn block_decor(
             current: b.current,
             exit: b.exit,
             duration_ms: b.duration_ms,
-            actions: b.hovered || b.current,
+            // 正在跑的不给：点 ↻ 会把命令打进正在跑的程序。
+            actions: (b.hovered || b.current) && b.state != BlockState::Running,
         })
         .collect()
+}
+
+/// 画面网格 `shown`（pane 自己的大小，不是窗口的）上第 (`y`, `x`) 格是不是某块头上的「↻ ⋯」。
+/// 越出网格的行、列不算（窗口刚缩放、或 attach 的客户端定了 pane 大小时，两者会不一样）。
+fn block_hit(
+    shown: &RenderGrid,
+    decor: &[berth_render::batch::BlockDecor],
+    y: u16,
+    x: u16,
+) -> Option<BlockClick> {
+    let cols = shown.cols;
+    if y >= shown.rows || x >= cols {
+        return None;
+    }
+    let d = decor
+        .iter()
+        .find(|d| d.actions && !d.continues && d.top == y)?;
+    let len = berth_render::batch::block_label(d)?.chars().count() as u16;
+    let from = cols.checked_sub(len + 1)?;
+    let blank = (from..cols).all(|c| matches!(shown.cell(c, y).text(), "" | " "));
+    blank.then(|| block_click(cols, len, x)).flatten()
 }
 
 /// 第 (`y`, `x`) 格是不是右下角的「回到底部」（两格宽）。
@@ -7878,6 +7898,46 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// 判断点击用画面网格自己的大小（pane 的），不用窗口的：越界不读、不崩。
+    #[test]
+    fn block_hit_stays_inside_the_shown_grid() {
+        let shown = crate::message::message_grid(20, 4, &[]);
+        let d = berth_render::batch::BlockDecor {
+            top: 3,
+            end: 4,
+            actions: true,
+            ..Default::default()
+        };
+        // 标签 "↻ ⋯" 3 个字：20 列时从 16 起，↻ 在 16，⋯ 在 18。
+        assert_eq!(
+            super::block_hit(&shown, &[d], 3, 16),
+            Some(super::BlockClick::Rerun)
+        );
+        // 窗口比 pane 宽：点在 pane 外面的列、行，不算也不崩。
+        assert_eq!(super::block_hit(&shown, &[d], 3, 30), None);
+        assert_eq!(super::block_hit(&shown, &[d], 9, 16), None);
+    }
+
+    /// 正在跑的块不给「↻ ⋯」：点了会把命令打进正在跑的程序。
+    #[test]
+    fn running_blocks_get_no_actions() {
+        use berth_ui_model::model::{BlockSpan, BlockState};
+        let span = |state| BlockSpan {
+            top: 0,
+            end: 2,
+            state,
+            continues: false,
+            current: false,
+            exit: None,
+            duration_ms: None,
+            hovered: true,
+            agent: false,
+        };
+        let form = berth_theme::form::glass();
+        assert!(!super::block_decor(&[span(BlockState::Running)], &form)[0].actions);
+        assert!(super::block_decor(&[span(BlockState::Done)], &form)[0].actions);
+    }
 
     #[test]
     fn jump_button_is_two_cells() {

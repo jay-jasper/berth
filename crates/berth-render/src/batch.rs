@@ -557,7 +557,18 @@ pub fn build_instances_decor(
     if let Some(y) = decor.current.filter(|y| *y < grid.rows) {
         out.push(solid(0.0, f32::from(y) * ch, 4.0 * thick, ch, theme.cursor));
     }
-    for y in decor.failed.iter().filter(|y| **y < grid.rows) {
+    // 失败的块自己有圆角竖线（左边条、卡片）：提示符那一行不再叠方的红条。
+    let barred = |y: u16| {
+        decor
+            .blocks
+            .iter()
+            .any(|b| b.failed && b.top == y && b.look != BlockLook::Line)
+    };
+    for y in decor
+        .failed
+        .iter()
+        .filter(|y| **y < grid.rows && !barred(**y))
+    {
         let y = f32::from(*y) * ch;
         out.push(solid(0.0, y, 2.0 * thick, ch, theme.ansi[9]));
     }

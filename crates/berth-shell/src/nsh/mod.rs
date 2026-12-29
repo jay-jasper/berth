@@ -676,6 +676,8 @@ pub struct WorktreeLine {
 /// 内容区顶栏（界面改版 spec §6）：当前 pane 的信息。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneHeader {
+    /// agent 在请求权限（不是问问题、要登录）：顶栏出批准按钮。
+    pub permission: bool,
     pub pane: String,
     pub label: String,
     pub agent: String,

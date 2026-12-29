@@ -241,7 +241,11 @@ pub fn header(model: &AppModel, window: WindowId) -> Option<PaneHeader> {
         .find(|w| !p.worktree.is_empty() && w.id == p.worktree)
         .map(|w| clean(&w.branch))
         .unwrap_or_default();
+    let permission = p.status.as_ref().is_some_and(|s| {
+        s.state == AgentState::Blocked && s.kind == Some(AgentBlockedKind::Permission)
+    });
     Some(PaneHeader {
+        permission,
         pane: p.id.clone(),
         label: label(p),
         agent: agent_of(p),

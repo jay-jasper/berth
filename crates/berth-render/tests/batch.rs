@@ -716,3 +716,28 @@ fn jump_to_bottom_sits_bottom_right() {
     );
     assert!(out.iter().any(|i| i.kind & 0xff == 3 && i.rect[1] == 64.0));
 }
+
+/// 失败的块有自己的圆角竖线：提示符那一行不再叠一道方的红条。
+#[test]
+fn failed_block_has_no_square_prompt_bar() {
+    use berth_render::batch::BlockDecor;
+    let g = no_cursor(grid(b"", 4, 4));
+    let out = build_decor(
+        &g,
+        Decor {
+            failed: vec![2],
+            blocks: vec![BlockDecor {
+                top: 2,
+                end: 4,
+                failed: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    assert!(
+        !solids(&out).contains(&[0.0, 32.0, 2.0, 16.0]),
+        "{:?}",
+        solids(&out)
+    );
+}

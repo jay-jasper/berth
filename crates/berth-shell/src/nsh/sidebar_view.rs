@@ -245,8 +245,8 @@ fn agent_tile(agent: &str) -> (u32, String) {
 
 /// pane 行左边 20 pt 的方块：agent 首字母或终端图标，右下角状态点。
 /// agent 在等你确认：顶栏上出批准按钮（终端区 spec §3）。返回 agent 名；不是 agent、没在等 = None。
-pub(super) fn approval_text(agent: &str, ring: Ring) -> Option<String> {
-    (!agent.is_empty() && ring == Ring::Attention).then(|| agent.to_string())
+pub(super) fn approval_text(agent: &str, permission: bool) -> Option<String> {
+    (!agent.is_empty() && permission).then(|| agent.to_string())
 }
 
 /// 顶栏右边的批准条：呼吸的点、「{agent} 等你确认」、↑ ↓ ↩ 允许（往 pane 里写对应的按键）。
@@ -1838,16 +1838,16 @@ pub(super) fn pane_header(
         bar = bar
             .child(header_mark(&h.agent))
             .child(text(truncate_for_width(&h.label, 40)).text_color(tok("fg.primary")));
-        match approval_text(&h.agent, h.ring) {
-            Some(agent) => bar = bar.child(approval_bar(handle, &h.pane, &agent)),
-            None if !h.status.is_empty() => {
-                let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
-                bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
-            }
-            None => {}
+        if approval_text(&h.agent, h.permission).is_none() && !h.status.is_empty() {
+            let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
+            bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
         }
     } else {
         bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab, TabsLayout::Title));
+    }
+    // agent 请求权限：批准条（标签在标题栏里时也显示）。
+    if let Some(agent) = approval_text(&h.agent, h.permission) {
+        bar = bar.child(approval_bar(handle, &h.pane, &agent));
     }
     if !h.branch.is_empty() {
         bar = bar
@@ -1944,12 +1944,10 @@ mod tests {
 
     #[test]
     fn only_waiting_agents_get_approval() {
-        assert_eq!(
-            approval_text("claude", Ring::Attention).as_deref(),
-            Some("claude")
-        );
-        assert_eq!(approval_text("claude", Ring::Working), None);
-        assert_eq!(approval_text("", Ring::Attention), None);
+        // 只在请求权限时（不是问问题、要登录）。
+        assert_eq!(approval_text("claude", true).as_deref(), Some("claude"));
+        assert_eq!(approval_text("claude", false), None);
+        assert_eq!(approval_text("", true), None);
     }
 
     #[test]
