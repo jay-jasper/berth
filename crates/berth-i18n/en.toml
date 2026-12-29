@@ -905,10 +905,8 @@
 "{table} 要写成一节 [{table}]" = "{table} must be a [{table}] section"
 
 # --- 欢迎弹层 ---
-"Berth 是终端，也是 agent 的工作台：每个 agent 一个 pane，侧栏看谁在忙、谁在等你。" = "Berth is a terminal and a workbench for agents: one pane per agent, and the sidebar shows who is busy and who is waiting for you."
 "skill 没装上：{why}" = "Skill not installed: {why}"
 "skill 装好了" = "Skill installed"
-"以后都能改：语言在设置里，skill 也可以运行 berth skill install 装。" = "You can change these later: language in Settings, and the skill with berth skill install."
 "写一段长的再发给 agent" = "Write a longer message for an agent"
 "向右分屏" = "Split right"
 "开始" = "Start"
@@ -916,8 +914,6 @@
 "打开设置" = "Open settings"
 "新建 pane" = "New pane"
 "欢迎使用 Berth" = "Welcome to Berth"
-"给 Claude Code 装 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md，装了 Codex 也写一份）：agent 就会用 berth 开 pane、看改动" = "Install the berth skill for Claude Code (writes ~/.claude/skills/berth/SKILL.md, and a copy for Codex if installed) so agents use berth to open panes and see changes"
-"跳过" = "Skip"
 
 # --- berth doctor ---
 "shell 集成" = "shell integration"
@@ -1533,3 +1529,8 @@
 "配色 · 风格配色" = "Colors · Style palettes"
 "{n} 项 · {m} 组" = "{n} items · {m} groups"
 "搜索结果" = "Search results"
+"开始之前" = "Before you start"
+"给 Claude Code 装 berth 技能" = "Install the berth skill for Claude Code"
+"常用快捷键" = "Handy shortcuts"
+"泊于此，行于远。终端，也是 agent 的工作台。" = "Moor here. Sail far. A terminal, and a workbench for agents."
+"写到 ~/.claude/skills/berth（装了 Codex 也写一份），agent 就会用 berth 开 pane、看改动。以后也能运行 berth skill install。" = "Writes ~/.claude/skills/berth (and a copy for Codex if installed) so agents use berth to open panes and see changes. You can also run berth skill install later."

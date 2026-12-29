@@ -2351,6 +2351,7 @@ fn form_popup(
     prefs: bool,
     stage: dialog::Stage,
 ) -> AnyElement {
+    let page = !prefs && form.id.starts_with("page-");
     let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
     let submit = form.submit.clone();
     let (submit_shift, change) = (form.submit_shift.clone(), form.change.clone());
@@ -2578,7 +2579,7 @@ fn form_popup(
         .flat_map(|i| match i {
             // 设置窗口按卡片和行画（下面），不摊开。
             i @ (FormItem::Row { .. } | FormItem::Section(_) | FormItem::Heading { .. })
-                if prefs =>
+                if prefs || page =>
             {
                 vec![i]
             }
@@ -2631,7 +2632,7 @@ fn form_popup(
                 continue;
             }
         };
-        let item = if prefs {
+        let item = if prefs || page {
             match item {
                 FormItem::Heading { title, summary } => {
                     heading = Some((title, summary));
@@ -3409,7 +3410,7 @@ fn form_popup(
             }
         };
     }
-    if prefs {
+    if prefs || page {
         if in_col > 0 {
             outer = outer.child(group_box(col, card_rows > 0));
         }
@@ -3428,7 +3429,16 @@ fn form_popup(
         .justify_end()
         .gap(px(8.0))
         .pt(px(4.0));
-    for (b, kind) in form.buttons.into_iter().zip(kinds) {
+    let mut all_buttons: Vec<_> = form.buttons.into_iter().zip(kinds).collect();
+    // 整页：除了最后两个，前面的按钮画成常用操作块。
+    let page_tiles: Vec<_> = match page {
+        true => {
+            let n = all_buttons.len().saturating_sub(2);
+            all_buttons.drain(..n).collect()
+        }
+        false => Vec::new(),
+    };
+    for (b, kind) in all_buttons {
         use crate::form::ButtonKind;
         // 设置窗口改了就存：没有「取消 / 保存」（Esc、关窗口照旧）。
         if prefs && (b.action == CANCEL || b.action == form.submit) {
@@ -3465,6 +3475,100 @@ fn form_popup(
         buttons = buttons.child(dialog::button(&b.label, kind, b.enabled, None, move || {
             form_submit(handle, &action)
         }));
+    }
+    // 欢迎页这样的整页（表单 id 以 `page-` 开头）：铺在内容区（左边让开侧栏），不进弹窗框。
+    if page {
+        let side =
+            crate::nsh_view::sidebar_width(LAYOUTS.lock().expect("layout lock").get(&handle))
+                .unwrap_or(0.0);
+        let (title, summary) = heading.clone().unwrap_or_default();
+        let mark = view()
+            .w(px(64.0))
+            .h(px(64.0))
+            .rounded(px(18.0))
+            .bg_linear_to_b()
+            .gradient_from(tok("accent"))
+            .gradient_to(tok("accent2"))
+            .shadow_md()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .child(icons::icon(icons::Icon::Berth, 38.0, "fg.on_accent"));
+        let mut quick = view()
+            .flex_row()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(10.0))
+            .mt(px(26.0));
+        for (i, (b, _)) in page_tiles.into_iter().enumerate() {
+            let action = b.action.clone();
+            let first = i == 0;
+            let tile = view()
+                .w(px(180.0))
+                .min_h(px(48.0))
+                .px(px(14.0))
+                .flex_row()
+                .items_center()
+                .rounded(px(m.card_radius.max(14.0)))
+                .bg(if first {
+                    tok("accent")
+                } else {
+                    appearance::tok_alpha("fg.primary", 0.016)
+                })
+                .border(px(0.5))
+                .border_color(tok("stroke.subtle"))
+                .focusable(true)
+                .label(b.label.clone())
+                .hover(|s| s.opacity(0.9))
+                .child(
+                    text(b.label.clone())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tok(if first { "fg.on_accent" } else { "fg.primary" })),
+                );
+            quick = quick.child(tile.on_press(move |_: &()| form_submit(handle, &action)));
+        }
+        let body = view()
+            .w(px(560.0))
+            .max_w(relative(0.92))
+            .flex_col()
+            .items_center()
+            .child(mark)
+            .child(
+                view().mt(px(16.0)).child(
+                    text(title)
+                        .text_size(px(24.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .letter_spacing(px(-0.3)),
+                ),
+            )
+            .child(
+                view()
+                    .mt(px(2.0))
+                    .child(text(summary).text_color(tok("fg.secondary"))),
+            )
+            .child(quick)
+            .child(view().w_full().mt(px(16.0)).child(col))
+            .child(view().w_full().mt(px(12.0)).child(buttons));
+        return overlay()
+            .left(px(side))
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .bg(|| AdaptiveColor::from(appearance::term_bg()))
+            .text_color(tok("fg.primary"))
+            .text_size(px(look.form.ui_font_size))
+            .child(
+                scroll().w_full().h_full().child(
+                    view()
+                        .w_full()
+                        .flex_col()
+                        .items_center()
+                        .pt(px(64.0))
+                        .pb(px(40.0))
+                        .child(body),
+                ),
+            )
+            .into_element();
     }
     let dialog = match (nav, tall) {
         // 设置窗口（照 AgentTerm）：导航 | 1pt 细线 | 页面（页头：页名、概要，原来底部的按钮挪到右上）。

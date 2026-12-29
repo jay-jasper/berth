@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 
 pub const START: &str = "welcome.start";
 pub const SETTINGS: &str = "welcome.settings";
+/// 欢迎页上的三块常用操作。
+pub const NEW: &str = "welcome.new";
+pub const REPO: &str = "welcome.repo";
+pub const PALETTE: &str = "welcome.palette";
 
 /// 答过欢迎弹层的记号。
 pub fn marker(data_dir: &Path) -> PathBuf {
@@ -32,45 +36,57 @@ pub fn form(language: &str) -> Form {
         tr!("命令面板"),
         tr!("设置"),
     ];
-    let mut items = vec![Item::Text(
-        tr!("Berth 是终端，也是 agent 的工作台：每个 agent 一个 pane，侧栏看谁在忙、谁在等你。")
+    // 欢迎页（设置与弹窗重做 spec §2）：铺在内容区，不是弹窗；id 的 `page-` 前缀告诉外壳这么画。
+    let mut items = vec![
+        Item::Heading {
+            title: tr!("欢迎使用 Berth").into(),
+            summary: tr!("泊于此，行于远。终端，也是 agent 的工作台。").into(),
+        },
+        Item::Section(tr!("开始之前").into()),
+        Item::Row {
+            label: tr!("界面语言").into(),
+            help: String::new(),
+            tag: String::new(),
+            control: Box::new(Item::Choice {
+                key: "language".into(),
+                options: vec![
+                    ("auto".into(), tr!("跟系统").into()),
+                    ("zh".into(), "中文".into()),
+                    ("en".into(), "English".into()),
+                ],
+                selected: language.into(),
+            }),
+        },
+        Item::Row {
+            label: tr!("给 Claude Code 装 berth 技能").into(),
+            help: tr!(
+                "写到 ~/.claude/skills/berth（装了 Codex 也写一份），agent 就会用 berth 开 pane、看改动。以后也能运行 berth skill install。"
+            )
             .into(),
-    )];
+            tag: String::new(),
+            control: Box::new(Item::Toggle {
+                key: "skill".into(),
+                label: tr!("给 Claude Code 装 berth 技能").into(),
+                on: false,
+            }),
+        },
+        Item::Section(tr!("常用快捷键").into()),
+    ];
     items.extend(
         keys.iter()
             .zip(what)
             .map(|(k, w)| Item::Muted(format!("{k}  {w}"))),
     );
-    items.extend([
-        Item::Text(tr!("语言").into()),
-        Item::Choice {
-            key: "language".into(),
-            options: vec![
-                ("auto".into(), tr!("跟系统").into()),
-                ("zh".into(), "中文".into()),
-                ("en".into(), "English".into()),
-            ],
-            selected: language.into(),
-        },
-        Item::Toggle {
-            key: "skill".into(),
-            label: tr!(
-                "给 Claude Code 装 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md，装了 Codex 也写一份）：agent 就会用 berth 开 pane、看改动"
-            )
-            .into(),
-            on: false,
-        },
-        Item::Muted(
-            tr!("以后都能改：语言在设置里，skill 也可以运行 berth skill install 装。").into(),
-        ),
-    ]);
     Form {
-        id: "welcome".into(),
+        id: "page-welcome".into(),
         title: tr!("欢迎使用 Berth").into(),
         items,
         status: None,
+        // 前三个画成常用操作块，最后两个在底部右边。
         buttons: vec![
-            Button::new(tr!("跳过"), CANCEL),
+            Button::new(tr!("新建 pane"), NEW),
+            Button::new(tr!("添加仓库…"), REPO),
+            Button::new(tr!("命令面板"), PALETTE),
             Button::new(tr!("打开设置"), SETTINGS),
             Button::new(tr!("开始"), START),
         ],
@@ -133,6 +149,17 @@ pub fn install_skill() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn welcome_is_a_page() {
+        let f = form("auto");
+        assert!(f.id.starts_with("page-"));
+        assert!(matches!(f.items.first(), Some(Item::Heading { .. })));
+        for a in [NEW, REPO, PALETTE] {
+            assert!(f.buttons.iter().any(|b| b.action == a), "{a}");
+        }
+        assert!(f.items.iter().any(|i| matches!(i, Item::Section(_))));
+    }
 
     #[test]
     fn skipping_changes_nothing() {

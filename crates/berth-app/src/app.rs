@@ -3016,8 +3016,17 @@ impl App {
 
     /// 欢迎弹层的按钮：哪个都算答过（留记号）；开始、打开设置时照选的改语言、装 skill。
     fn welcome_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
-        use crate::welcome::{SETTINGS, START};
-        if ![berth_shell::form::CANCEL, START, SETTINGS].contains(&submit.action.as_str()) {
+        use crate::welcome::{NEW, PALETTE, REPO, SETTINGS, START};
+        if ![
+            berth_shell::form::CANCEL,
+            START,
+            SETTINGS,
+            NEW,
+            REPO,
+            PALETTE,
+        ]
+        .contains(&submit.action.as_str())
+        {
             return;
         }
         let current = self.settings.borrow().config().language;
@@ -3043,8 +3052,13 @@ impl App {
                 post_ui(Box::new(move || set_status(&said)));
             });
         }
-        if submit.action == SETTINGS {
-            self.open_prefs();
+        let win = self.window(w);
+        match submit.action.as_str() {
+            SETTINGS => self.open_prefs(),
+            NEW => self.on_sidebar(win, SidebarAction::New),
+            REPO => self.on_sidebar(win, SidebarAction::AddRepo),
+            PALETTE => run_shortcut(self, COMMANDS, w),
+            _ => {}
         }
     }
 
