@@ -27,9 +27,10 @@ pub const WITH_THEME: &str = "style_with_theme";
 pub type Values = BTreeMap<String, String>;
 
 /// 列表键在页上是一排开关：`键:选项`。
-const LISTS: [(&str, &[&str]); 3] = [
+const LISTS: [(&str, &[&str]); 4] = [
     ("sidebar.rows", &berth_theme::form::SIDEBAR_ROWS),
     ("composer.chips", &berth_theme::form::COMPOSER_CHIPS),
+    ("composer.tools", &berth_theme::form::COMPOSER_TOOLS),
     ("rail.panels", &["changes", "files", "ports", "sessions"]),
 ];
 
@@ -288,6 +289,7 @@ impl Page {
         self.lists = BTreeMap::from([
             ("sidebar.rows".to_string(), r.form.sidebar_rows.clone()),
             ("composer.chips".to_string(), r.form.composer_chips.clone()),
+            ("composer.tools".to_string(), r.form.composer_tools.clone()),
             (
                 "rail.panels".to_string(),
                 r.form
@@ -1106,6 +1108,21 @@ pub fn form(page: &Page, os: Os) -> Form {
         composer.push((
             None,
             toggle(&format!("composer.chips:{opt}"), label, values),
+        ));
+    }
+    // 底部工具栏放哪几样（第一样带小标题）。
+    for (i, (opt, label)) in [
+        ("mode", tr!("终端 / Agent 切换")),
+        ("file", tr!("@ 文件")),
+        ("commands", tr!("/ 命令")),
+        ("send", tr!("执行按钮")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        composer.push((
+            (i == 0).then(|| ("composer.tools", tr!("底部工具栏"))),
+            toggle(&format!("composer.tools:{opt}"), label, values),
         ));
     }
     group(tr!("输入框"), composer, &mut items);

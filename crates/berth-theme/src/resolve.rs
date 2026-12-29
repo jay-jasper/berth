@@ -242,6 +242,7 @@ const STYLE_ONLY: &[&str] = &[
     "composer.style",
     "composer.chips",
     "composer.hints",
+    "composer.tools",
     "blocks.style",
     "blocks.meta",
     "blocks.agent_mark",
@@ -459,6 +460,13 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
             }
         }
         "composer.hints" => form.composer_hints = flag()?,
+        "composer.tools" => {
+            let (names, why) = list(&COMPOSER_TOOLS)?;
+            form.composer_tools = names;
+            if let Some(why) = why {
+                return Err(why);
+            }
+        }
         "blocks.style" => {
             form.blocks_style = match pick(&["edge", "card", "line"])?.as_str() {
                 "edge" => BlocksStyle::Edge,
@@ -741,6 +749,7 @@ pub fn form_values(f: &Form) -> Vec<(String, toml::Value)> {
         ),
         ("composer.chips", strs(&f.composer_chips)),
         ("composer.hints", V::Boolean(f.composer_hints)),
+        ("composer.tools", strs(&f.composer_tools)),
         (
             "blocks.style",
             s(match f.blocks_style {
@@ -1239,6 +1248,33 @@ mod tests {
         assert!(w.is_empty(), "{w:?}");
         let (_, w) = resolve(
             &cfg(None, None, &[("tab_bar", "sideways".into())]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(w.len(), 1);
+    }
+
+    /// 输入框底部工具栏放哪几样：默认全放；能只留几样；写错的名字警告。
+    #[test]
+    fn composer_tools_are_settable() {
+        let (r, _) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
+        assert_eq!(r.form.composer_tools, ["mode", "file", "commands", "send"]);
+        let list = |v: &[&str]| {
+            toml::Value::Array(
+                v.iter()
+                    .map(|s| toml::Value::String(s.to_string()))
+                    .collect(),
+            )
+        };
+        let (r, w) = resolve(
+            &cfg(None, None, &[("composer.tools", list(&["send", "file"]))]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(r.form.composer_tools, ["send", "file"]);
+        assert!(w.is_empty(), "{w:?}");
+        let (_, w) = resolve(
+            &cfg(None, None, &[("composer.tools", list(&["rocket"]))]),
             None,
             Os::MacOs,
         );

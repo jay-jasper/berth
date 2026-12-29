@@ -928,11 +928,21 @@ pub fn shell_form(
         )),
         // 平时：一句简短的按键提示（写在输入框底部的工具栏里）；风格关了提示就不写。
         (true, true) if hints && v.agent => Some((
-            tr!("↩ 交给 agent 写命令（写好先给你看）· ⌘↩ 也一样").into(),
+            if cfg!(target_os = "macos") {
+                tr!("↩ 交给 agent 写命令（写好先给你看）· ! 开头直接执行 · ⌘I 切回终端").into()
+            } else {
+                tr!("Enter 交给 agent 写命令（写好先给你看）· ! 开头直接执行 · Ctrl+I 切回终端")
+                    .into()
+            },
             false,
         )),
         (true, true) if hints => Some((
-            tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索 · ⌘↩ 交给 agent").into(),
+            if cfg!(target_os = "macos") {
+                tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索 · ⌘↩ 交给 agent · ⌘I 切到 Agent").into()
+            } else {
+                tr!("↑↓ 历史 · Tab 补全 · Ctrl+R 搜索 · Ctrl+Enter 交给 agent · Ctrl+I 切到 Agent")
+                    .into()
+            },
             false,
         )),
         (true, true) => None,
@@ -951,7 +961,22 @@ pub fn shell_form(
     }
 }
 
-/// 表单的一个动作对现代输入框意味着什么。
+/// 远程窗口：拿掉现代输入框里和 agent 有关的——「终端 / Agent」那一项（工具栏就不画切换）、⌘↩、
+/// 失败条上的「交给 agent」。
+pub fn drop_mode(form: &mut Form) {
+    form.keys.retain(|(_, a)| a != SH_ASK);
+    // 按键提示里也不提 agent。
+    if let Some((text, false)) = &form.status
+        && text.contains("agent")
+    {
+        form.status = Some((tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索").into(), false));
+    }
+    form.items.retain(|i| {
+        !matches!(i, Item::Choice { key, .. } if key == berth_shell::form::MODE_KEY)
+            && !matches!(i, Item::Pick { action, .. } if action == SH_FIX)
+    });
+}
+
 /// 现代输入框最多放几行；再多就转到「写长消息」的大框里。
 const SHELL_MAX_LINES: usize = 8;
 
@@ -960,6 +985,7 @@ pub fn too_long_for_shell(text: &str) -> bool {
     text.lines().count() > SHELL_MAX_LINES
 }
 
+/// 表单的一个动作对现代输入框意味着什么。
 pub fn shell_input(s: &Submit) -> Option<berth_ui_model::shell_input::Input> {
     use berth_ui_model::shell_input::Input;
     Some(match s.action.as_str() {
@@ -1218,6 +1244,29 @@ mod tests {
             Some(Input::SetAgent(false))
         );
         assert_eq!(shell_input(&sub(SH_ASK)), Some(Input::SendAgent));
+    }
+
+    /// 远程窗口：表单里没有模式那一项。
+    #[test]
+    fn remote_form_has_no_mode() {
+        let v = berth_ui_model::shell_input::ShellInput::default().view();
+        let mut f = shell_form("p1", v, &[], true, None);
+        drop_mode(&mut f);
+        assert!(
+            !f.items.iter().any(
+                |i| matches!(i, Item::Choice { key, .. } if key == berth_shell::form::MODE_KEY)
+            )
+        );
+        // 交给 agent 的快捷键、失败条上的「交给 agent」也拿掉。
+        assert!(!f.keys.iter().any(|(_, a)| a == SH_ASK));
+        let v = berth_ui_model::shell_input::ShellInput::default().view();
+        let mut f = shell_form("p1", v, &[], true, Some((1, "make".into())));
+        drop_mode(&mut f);
+        assert!(
+            !f.items
+                .iter()
+                .any(|i| matches!(i, Item::Pick { action, .. } if action == SH_FIX))
+        );
     }
 
     /// 上一条失败：输入框上面一条「失败：exit N · 命令」，能交给 agent、能关掉。

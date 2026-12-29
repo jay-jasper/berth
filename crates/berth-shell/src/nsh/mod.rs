@@ -103,68 +103,119 @@ fn anchor_row(anchors: &[(String, usize)], refs: &[nsh_core::element::ElementRef
     row.into_element()
 }
 
-/// 现代输入框底部的工具栏（照 Warp）：左边「@ 文件」「/ 命令」，中间一句状态或按键提示，右边发送。
+/// 现代输入框底部的工具栏（照 Warp）：放哪几样照外观的 `composer.tools`（终端 / Agent 切换、@ 文件、
+/// / 命令、执行按钮），中间一句状态或按键提示。`agent`：None = 这里不给切（远程窗口）。
+/// `typing`：输入框有焦点时，工具栏的快捷键（⌘I 切换、⌘⇧O 选文件）归它。
 fn composer_bar(
     handle: u32,
     area: nsh_core::element::ElementRef,
     status: Option<(String, bool)>,
-    agent: bool,
+    agent: Option<bool>,
+    typing: bool,
 ) -> AnyElement {
-    // 终端 / Agent：分段胶囊，点了切模式（每个 pane 各记各的）。
-    let modes = [
-        (
-            false,
-            tr!("›_ 终端").to_string(),
-            crate::form::SH_MODE_SHELL,
-        ),
-        (true, tr!("✦ Agent").to_string(), crate::form::SH_MODE_AGENT),
-    ];
-    let mut seg = view()
-        .flex_row()
-        .flex_none()
-        .p(px(2.0))
-        .mr(px(4.0))
-        .rounded(px(99.0))
-        .bg(tok("hover"));
-    for (on, label, action) in modes {
-        let current = on == agent;
-        let mut s = view()
-            .h(px(20.0))
-            .px(px(10.0))
-            .flex_row()
-            .items_center()
-            .rounded(px(99.0))
-            .focusable(true)
-            .label(label.clone())
-            .child(
-                text(label)
-                    .text_size(px(11.5))
-                    .font_weight(if current {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(tok(if current {
-                        "fg.primary"
-                    } else {
-                        "fg.secondary"
-                    })),
-            );
-        if current {
-            s = s.bg(tok("bg.panel")).shadow_xs();
+    let tools = appearance::look().form.composer_tools.clone();
+    let has = |t: &str| tools.iter().any(|x| x == t);
+    let motion = if appearance::motion_on() { 160.0 } else { 0.0 };
+    // 点完工具栏把焦点还给输入框：回车、↑ 接着归输入框。
+    let back = move || area.focus();
+    let toggle = move |to: bool| {
+        form_submit(
+            handle,
+            if to {
+                crate::form::SH_MODE_AGENT
+            } else {
+                crate::form::SH_MODE_SHELL
+            },
+        );
+        back();
+    };
+    if typing {
+        let options = nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            over_focused: nsh_core::keymap::OverFocused::Always,
+            ..Default::default()
+        };
+        if let Some(on) = agent {
+            nsh_core::element::on_key_with("mod+i", options, move |_| toggle(!on));
         }
-        seg = seg.child(s.on_press(move |_: &()| form_submit(handle, action)));
+        // 别的平台 Ctrl+Shift+O 是「打开文件」：选文件的快捷键只在 macOS 上给。
+        if cfg!(target_os = "macos") {
+            nsh_core::element::on_key_with("mod+shift+o", options, move |_| pick_path_into(area));
+        }
     }
-    let tool = |label: String, on: Box<dyn Fn()>| {
+    let mut bar = view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .py(px(3.0))
+        .border_t(px(0.5))
+        .border_color(tok("stroke.subtle"));
+    // 终端 / Agent：分段胶囊（每个 pane 各记各的），选中的一格浮起来，颜色过渡。
+    if let (Some(on), true) = (agent, has("mode")) {
+        let mut seg = view()
+            .flex_row()
+            .flex_none()
+            .p(px(2.0))
+            .mr(px(4.0))
+            .rounded(px(99.0))
+            .bg(tok("hover"));
+        for (mode, label) in [
+            (false, tr!("›_ 终端").to_string()),
+            (true, tr!("✦ Agent").to_string()),
+        ] {
+            let current = mode == on;
+            let tip = format!("{label}  {}", kbd("⌘I", "Ctrl+I"));
+            seg = seg.child(
+                view()
+                    .h(px(20.0))
+                    .px(px(10.0))
+                    .flex_row()
+                    .items_center()
+                    .rounded(px(99.0))
+                    .bg(appearance::tok_alpha(
+                        "bg.panel",
+                        if current { 1.0 } else { 0.0 },
+                    ))
+                    .transition_all()
+                    .duration(motion)
+                    .focusable(true)
+                    .label(tip.clone())
+                    .tooltip(icons::tip(tip))
+                    .child(
+                        text(label)
+                            .text_size(px(11.5))
+                            .font_weight(if current {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(tok(if current {
+                                "fg.primary"
+                            } else {
+                                "fg.secondary"
+                            })),
+                    )
+                    .on_press(move |_: &()| toggle(mode)),
+            );
+        }
+        bar = bar.child(seg);
+    }
+    let tool = |label: String, key: &str, on: Box<dyn Fn()>| {
+        let tip = format!("{label}  {key}").trim_end().to_string();
         view()
             .h(px(22.0))
             .px(px(9.0))
             .flex_row()
             .items_center()
+            .gap(px(5.0))
             .rounded(px(99.0))
             .hover(|s| s.bg(tok("hover")))
+            .transition_all()
+            .duration(motion)
             .focusable(true)
-            .label(label.clone())
+            .label(tip.clone())
+            .tooltip(icons::tip(tip))
             .child(
                 text(label)
                     .text_size(px(11.5))
@@ -172,32 +223,31 @@ fn composer_bar(
             )
             .on_press(move |_: &()| on())
     };
-    let (note, error) = status.unwrap_or_default();
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .px(px(8.0))
-        .py(px(3.0))
-        .border_t(px(0.5))
-        .border_color(tok("stroke.subtle"))
-        .child(seg)
-        .child(tool(
+    if has("file") {
+        bar = bar.child(tool(
             tr!("@ 文件").to_string(),
+            kbd("⌘⇧O", ""),
             Box::new(move || pick_path_into(area)),
-        ))
-        .child(tool(
+        ));
+    }
+    if has("commands") {
+        bar = bar.child(tool(
             tr!("/ 命令").to_string(),
+            kbd("⌘⇧P", "Ctrl+Shift+P"),
             Box::new(move || sidebar_action(handle, SidebarAction::OpenPalette)),
-        ))
-        .child(view().flex_1().min_w(px(0.0)).px(px(6.0)).child(
-            text(note).text_size(px(10.5)).text_color(tok(if error {
-                "status.error"
-            } else {
-                "fg.tertiary"
-            })),
-        ))
-        .child(
+        ));
+    }
+    let (note, error) = status.unwrap_or_default();
+    bar = bar.child(view().flex_1().min_w(px(0.0)).px(px(6.0)).child(
+        text(note).text_size(px(10.5)).text_color(tok(if error {
+            "status.error"
+        } else {
+            "fg.tertiary"
+        })),
+    ));
+    if has("send") {
+        let tip = format!("{}  {}", tr!("执行"), kbd("↩", "Enter"));
+        bar = bar.child(
             view()
                 .w(px(22.0))
                 .h(px(22.0))
@@ -207,12 +257,29 @@ fn composer_bar(
                 .justify_center()
                 .rounded(px(11.0))
                 .bg(tok("accent"))
+                .hover(|s| s.opacity(0.85))
+                .transition_all()
+                .duration(motion)
                 .focusable(true)
-                .label(tr!("执行").to_string())
+                .label(tip.clone())
+                .tooltip(icons::tip(tip))
                 .child(text("↩").text_color(tok("fg.on_accent")))
-                .on_press(move |_: &()| form_submit(handle, crate::form::SH_SEND)),
-        )
-        .into_element()
+                .on_press(move |_: &()| {
+                    form_submit(handle, crate::form::SH_SEND);
+                    back();
+                }),
+        );
+    }
+    bar.into_element()
+}
+
+/// 快捷键的写法：macOS 用符号，别的平台写 Ctrl（空 = 那个平台没有这个快捷键）。
+fn kbd(mac: &'static str, other: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        other
+    }
 }
 
 /// 「@ 文件」：系统的选文件框，选了就把路径（有空白、引号的加引号）插进输入框。
@@ -1435,16 +1502,6 @@ fn attach(
 /// `FORM_PICKS` 里的保留名：现在哪个多行框有焦点（空 = 没有）。
 const FOCUS: &str = "\0focus";
 
-/// 窗口 `handle` 的弹层里有个多行框正有焦点（现代输入框在打字，不是点回了终端）。
-pub fn form_typing(handle: u32) -> bool {
-    FORM_PICKS
-        .lock()
-        .expect("form lock")
-        .get(&handle)
-        .and_then(|p| p.get(FOCUS))
-        .is_some_and(|k| !k.is_empty())
-}
-
 fn form_pick(handle: u32, key: &str, value: String) {
     FORM_PICKS
         .lock()
@@ -1543,6 +1600,41 @@ fn start_canvas_menus() {
             })
             .collect();
         sidebar_view::popup(items);
+    }
+}
+
+/// 排着要把焦点还给现代输入框的窗口，和要先打进去的字。
+static COMPOSER_FOCUS: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    /// 各窗口现代输入框的多行框（engine 线程；画输入框时记下）。
+    static COMPOSER_AREAS: RefCell<BTreeMap<u32, nsh_core::element::ElementRef>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+/// 任意线程：把焦点还给窗口 `w` 的现代输入框（点了终端区、在终端区打了字时）；`text` 先插进去。
+pub fn focus_composer(w: WindowHandle, text: String) {
+    COMPOSER_FOCUS
+        .lock()
+        .expect("composer lock")
+        .push((w.0, text));
+    wake_engine();
+}
+
+/// engine 线程：把排着的焦点还给输入框。
+fn start_composer_focus() {
+    let asks: Vec<_> = COMPOSER_FOCUS
+        .lock()
+        .expect("composer lock")
+        .drain(..)
+        .collect();
+    for (handle, text) in asks {
+        if let Some(area) = COMPOSER_AREAS.with(|a| a.borrow().get(&handle).copied()) {
+            area.focus();
+            if !text.is_empty() {
+                area.insert_text(text);
+            }
+        }
     }
 }
 
@@ -2158,6 +2250,7 @@ pub fn BerthRoot() -> impl IntoElement {
                 raises.set(rs);
             }
             start_picks();
+            start_composer_focus();
             start_canvas_menus();
             start_confirms();
             let c = current_confirms();
@@ -2576,11 +2669,17 @@ fn form_popup(
     // 现代输入框（照 Warp / AgentTerm）：贴底的卡片、小标签、自动变高的输入区、底部工具栏。
     let shell = !prefs && form.id.starts_with("shell-");
     // 现代输入框的模式：工具栏里画「终端 / Agent」切换，这一项本身不当一行画。
-    let agent_mode = shell
-        && form.items.iter().any(|i| {
-            matches!(i, FormItem::Choice { key, selected, .. }
-                if key == crate::form::MODE_KEY && selected == "agent")
-        });
+    // 没有这一项（远程窗口）：不给切。
+    let mode = shell
+        .then(|| {
+            form.items.iter().find_map(|i| match i {
+                FormItem::Choice { key, selected, .. } if key == crate::form::MODE_KEY => {
+                    Some(selected == "agent")
+                }
+                _ => None,
+            })
+        })
+        .flatten();
     let side_w = crate::nsh_view::sidebar_width(LAYOUTS.lock().expect("layout lock").get(&handle))
         .unwrap_or(0.0);
     // 设置页的分组跳转：组名、项数，和每组标题的 ref（点了滚过去）。
@@ -2634,28 +2733,40 @@ fn form_popup(
             .text_size(px(look.form.ui_font_size)),
         // 现代输入框：照风格（界面重做 spec §5.1）——贴边、浮起卡片、无框。
         (false, true) if shell => {
-            let (l, r) = match look.form.sidebar_side {
-                berth_theme::form::SidebarSide::Right => (12.0, side_w + 12.0),
-                berth_theme::form::SidebarSide::Left => (side_w + 12.0, 12.0),
+            use berth_theme::form::ComposerStyle;
+            // 贴边：整条贴着底边，顶上一条细线；浮起卡片 / 无框：离边 12 点浮着（无框不画边和阴影）。
+            let gap = match look.form.composer_style {
+                ComposerStyle::Warp => 0.0,
+                _ => 12.0,
             };
-            panel
+            let (l, r) = match look.form.sidebar_side {
+                berth_theme::form::SidebarSide::Right => (gap, side_w + gap),
+                berth_theme::form::SidebarSide::Left => (side_w + gap, gap),
+            };
+            let lift = if gap > 0.0 { 10.0 } else { 0.0 };
+            let card = panel
                 .absolute()
                 .left(px(l))
                 .right(px(r))
-                .bottom(px(10.0))
-                // 量自己多高：终端区底部照这个留白（加上离底边的 10 点、再空 6 点）。
+                .bottom(px(lift))
+                // 量自己多高：终端区底部照这个留白（加上离底边的距离、再空 6 点）。
                 .on_layout(move |b: &nsh_core::geometry::Bounds<Points>| {
-                    set_composer_inset(handle, b.size.height.0 + 16.0)
+                    set_composer_inset(handle, b.size.height.0 + lift + 6.0)
                 })
                 .gap(px(0.0))
                 .px(px(0.0))
                 .py(px(0.0))
-                .rounded(px(look.form.radii().2.max(12.0)))
-                .border(px(0.5))
-                .border_color(tok("stroke.strong"))
-                .shadow_sm()
-                // 和终端同底色，靠细边和阴影浮起来（bg.overlay 在浅色配色里偏灰）。
-                .bg(|| AdaptiveColor::from(appearance::term_bg()))
+                // 和终端同底色（bg.overlay 在浅色配色里偏灰）。
+                .bg(|| AdaptiveColor::from(appearance::term_bg()));
+            match look.form.composer_style {
+                ComposerStyle::Warp => card.border_t(px(0.5)).border_color(tok("stroke.subtle")),
+                ComposerStyle::Card => card
+                    .rounded(px(look.form.radii().2.max(12.0)))
+                    .border(px(0.5))
+                    .border_color(tok("stroke.strong"))
+                    .shadow_sm(),
+                ComposerStyle::Bare => card.rounded(px(look.form.radii().2.max(12.0))),
+            }
         }
         (false, true) => panel
             .absolute()
@@ -2666,6 +2777,9 @@ fn form_popup(
     };
     // 有多行输入框的才收文件；拖到弹层的哪里都行。
     let area_ref = nsh_core::element::element_ref();
+    if shell {
+        COMPOSER_AREAS.with(|a| a.borrow_mut().insert(handle, area_ref));
+    }
     let area = form.items.iter().find_map(|i| match i {
         FormItem::Area { key, paths, .. } => Some((key.clone(), *paths)),
         _ => None,
@@ -3749,7 +3863,8 @@ fn form_popup(
             handle,
             area_ref,
             form.status.clone(),
-            agent_mode,
+            mode,
+            typing,
         ));
     } else if let Some((status, is_error)) = form.status {
         col = col.child(text(status).text_color(if is_error {
@@ -4190,7 +4305,7 @@ fn window_body(
                     .h_full()
                     .relative()
                     .child(dynamic(move || match layouts.get().get(&handle) {
-                        Some(l) => tree(handle, &l.tree, Vec::new(), review.chats),
+                        Some(l) => tree(handle, &l.tree, Vec::new(), review.chats, true),
                         None => text("starting…").into_element(),
                     }))
                     // 当前标签是文件：同样盖在上面。
@@ -5084,7 +5199,14 @@ fn review_body(handle: u32, rows: Vec<BodyRow>) -> AnyElement {
 type List = nsh_core::element::Scroll;
 
 /// `path`：从根往下第几个孩子，拖完分隔条时说明是哪一层。
-fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) -> AnyElement {
+/// `bottom`：这一块贴着窗口底边（只有它给底部的输入框留白）。
+fn tree(
+    handle: u32,
+    node: &LayoutTree,
+    path: Vec<usize>,
+    chats: Signal<u64>,
+    bottom: bool,
+) -> AnyElement {
     match node {
         // 画布四周留白（外观的 terminal_padding），颜色同终端背景；浮起时它让画布离卡片的圆角足够远。
         // 显示 Chat 的槽位：卡片视图盖在画布上面（画布留着，换回终端不用重建）。
@@ -5096,8 +5218,10 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) ->
                 .relative()
                 .p(|| px(appearance::look().form.terminal_padding))
                 // 底部给现代输入框让出高度（照 Warp：输出不钻到输入框下面）。
-                // shortcut: 上下分栏时上面那栏也留了底，等分栏常用了再只给贴底的栏留。
-                .pb(move || px(appearance::look().form.terminal_padding + composer_inset(handle)))
+                .pb(move || {
+                    let inset = if bottom { composer_inset(handle) } else { 0.0 };
+                    px(appearance::look().form.terminal_padding + inset)
+                })
                 .bg(|| AdaptiveColor::from(appearance::term_bg()))
                 .child(
                     native(SURFACE_COMPONENT)
@@ -5144,14 +5268,17 @@ fn tree(handle: u32, node: &LayoutTree, path: Vec<usize>, chats: Signal<u64>) ->
                     resized(handle, at.clone(), sizes);
                 })
                 .flex_1();
+            let last = children.len().saturating_sub(1);
             for (i, (child, size)) in children.iter().zip(sizes_pt).enumerate() {
+                // 上下分：只有最下面那块贴底；左右分：都贴底。
+                let bottom = bottom && (*axis == Axis::Horizontal || i == last);
                 let mut path = path.clone();
                 path.push(i);
                 let panel = match size {
                     Some(s) => resizable_panel().size(px(*s)),
                     None => resizable_panel(),
                 };
-                group = group.child(panel.child(tree(handle, child, path, chats)));
+                group = group.child(panel.child(tree(handle, child, path, chats, bottom)));
             }
             group.into_element()
         }

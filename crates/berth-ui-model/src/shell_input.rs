@@ -194,11 +194,24 @@ impl ShellInput {
                 let from_agent = self.from_agent.is_some();
                 let ask = match text.strip_prefix('#') {
                     Some(a) => Some(a.trim().to_string()),
-                    None if self.agent && !from_agent => Some(text.clone()),
+                    None if self.agent && !from_agent && !text.starts_with('!') => {
+                        Some(text.clone())
+                    }
                     None => None,
                 };
                 if let Some(ask) = ask {
                     return self.ask_agent(ask);
+                }
+                // Agent 模式里 `!` 开头：跳过 agent 直接执行。
+                let text = match text.strip_prefix('!') {
+                    Some(cmd) if self.agent && !from_agent => cmd.trim_start().to_string(),
+                    _ => text,
+                };
+                // 只有一个 `!`：和空着回车一样，不往历史里记空的。
+                if text.is_empty() {
+                    self.remount(String::new());
+                    out.push(Output::Run(String::new()));
+                    return out;
                 }
                 self.history.retain(|h| *h != text);
                 self.history.insert(0, text.clone());
@@ -392,6 +405,44 @@ mod tests {
         assert!(
             s.handle(Input::Send)
                 .contains(&Output::AskAgent("再看内存".into()))
+        );
+    }
+
+    /// Agent 模式里 `!` 开头：跳过 agent，直接执行后面的命令（记进历史的是命令本身）。
+    #[test]
+    fn bang_runs_directly_in_agent_mode() {
+        let mut s = ShellInput::default();
+        s.handle(Input::SetAgent(true));
+        typed(&mut s, "!ls -la");
+        let out = s.handle(Input::Send);
+        assert!(out.contains(&Output::Run("ls -la".into())), "{out:?}");
+        // 终端模式里 `!` 原样交给 shell（bash 的 `!!` 等照常）。
+        s.handle(Input::SetAgent(false));
+        typed(&mut s, "!!");
+        assert!(s.handle(Input::Send).contains(&Output::Run("!!".into())));
+    }
+
+    /// 只打一个 `!`：和空着回车一样（换一行提示符），不往历史里记空的。
+    #[test]
+    fn lone_bang_records_nothing() {
+        let mut s = ShellInput::default();
+        s.handle(Input::SetAgent(true));
+        typed(&mut s, "! ");
+        assert!(s.handle(Input::Send).contains(&Output::Run(String::new())));
+        assert!(s.history.is_empty(), "{:?}", s.history);
+    }
+
+    /// agent 写回来的命令以 `!` 开头（比如 bash 的历史展开）：原样执行，不剥掉。
+    #[test]
+    fn agent_command_keeps_its_bang() {
+        let mut s = ShellInput::default();
+        s.handle(Input::SetAgent(true));
+        typed(&mut s, "重跑上一条");
+        s.handle(Input::Send);
+        s.handle(Input::Written(Ok("!!".into())));
+        assert!(
+            s.handle(Input::Send)
+                .contains(&Output::RunAgent("!!".into()))
         );
     }
 

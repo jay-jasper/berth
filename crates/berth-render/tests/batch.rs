@@ -820,3 +820,40 @@ fn rows_under_the_composer_are_hidden() {
     assert_eq!(glyphs(Some(1)), 2);
     assert!(all > 2);
 }
+
+/// 藏起的行上不留块的底：卡片底、选中底色、失败红底都截到 `hide_from` 为止。
+#[test]
+fn block_backgrounds_stop_at_hidden_rows() {
+    use berth_render::batch::{BlockDecor, BlockLook};
+    let g = no_cursor(grid(b"", 4, 4));
+    let out = build_decor(
+        &g,
+        Decor {
+            blocks: vec![
+                BlockDecor {
+                    top: 0,
+                    end: 2,
+                    look: BlockLook::Card,
+                    exit: Some(0),
+                    ..Default::default()
+                },
+                BlockDecor {
+                    top: 2,
+                    end: 4,
+                    look: BlockLook::Card,
+                    current: true,
+                    failed: true,
+                    ..Default::default()
+                },
+            ],
+            hide_from: Some(2),
+            ..Default::default()
+        },
+    );
+    // 第 2 行（y = 32）起什么都不画。
+    assert!(
+        !out.iter().any(|i| i.rect[1] + i.rect[3] > 32.0),
+        "{:?}",
+        solids(&out)
+    );
+}

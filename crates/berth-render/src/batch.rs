@@ -498,12 +498,16 @@ pub fn build_instances_decor(
     }
     // 选中的命令块：淡淡的底色，垫在各格自己的背景下面。
     let width = f32::from(grid.cols) * cw;
-    for b in decor.blocks.iter().filter(|b| b.current && b.top < b.end) {
+    for b in decor
+        .blocks
+        .iter()
+        .filter(|b| b.current && b.top < b.end.min(shown_rows))
+    {
         out.push(solid(
             0.0,
             f32::from(b.top) * ch,
             width,
-            f32::from(b.end.min(grid.rows) - b.top) * ch,
+            f32::from(b.end.min(shown_rows) - b.top) * ch,
             toward(theme.bg, theme.fg, 0.06),
         ));
     }
@@ -525,9 +529,9 @@ pub fn build_instances_decor(
     for b in decor
         .blocks
         .iter()
-        .filter(|b| b.look == BlockLook::Card && !b.current && b.top < b.end)
+        .filter(|b| b.look == BlockLook::Card && !b.current && b.top < b.end.min(shown_rows))
     {
-        let h = f32::from(b.end.min(grid.rows) - b.top) * ch;
+        let h = f32::from(b.end.min(shown_rows) - b.top) * ch;
         // 圆角按行高换算（行高 16 像素时 1 点 = 1 像素），最多半行高。
         let r = (f32::from(b.radius) * thick).min(h / 2.0).round() as u32;
         out.push(Instance {
@@ -565,7 +569,7 @@ pub fn build_instances_decor(
             ));
         }
     }
-    for b in decor.blocks.iter().filter(|b| b.top < grid.rows) {
+    for b in decor.blocks.iter().filter(|b| b.top < shown_rows) {
         let top = f32::from(b.top) * ch;
         // 块间横线：默认画法极淡（照 Warp，靠它和留白分块），「只有线」「卡片」深一点。
         if !b.continues && b.top > 0 && b.top < shown_rows {

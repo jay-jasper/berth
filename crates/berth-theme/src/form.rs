@@ -278,6 +278,8 @@ pub struct Form {
     /// dir、branch、changes 的子集，按显示顺序。
     pub composer_chips: Vec<String>,
     pub composer_hints: bool,
+    /// 输入框底部工具栏放哪几样（`COMPOSER_TOOLS` 的子集；位置固定：切换、文件、命令在左，执行在右）。
+    pub composer_tools: Vec<String>,
     pub blocks_style: BlocksStyle,
     pub blocks_meta: BlocksMeta,
     pub agent_mark: bool,
@@ -317,6 +319,8 @@ pub const RANGES: &[(&str, f32, f32)] = &[
 pub const SIDEBAR_ROWS: [&str; 5] = ["branch", "port", "dir", "latest", "agent"];
 /// 输入框上面能有的胶囊：目录、分支、改动数（后台问 daemon，5 秒内用上次的）。
 pub const COMPOSER_CHIPS: [&str; 3] = ["dir", "branch", "changes"];
+/// 输入框底部工具栏能放的：终端 / Agent 切换、@ 文件、/ 命令、执行按钮。
+pub const COMPOSER_TOOLS: [&str; 4] = ["mode", "file", "commands", "send"];
 /// 旧的五个造型预设名（现在是同名的风格文件）。
 pub const PRESETS: [&str; 5] = ["flat", "floating", "paper", "sharp", "compact"];
 
@@ -438,9 +442,10 @@ pub fn glass() -> Form {
         rail_panels: RailPanel::ALL.to_vec(),
         rail_icons: RailIcons::Title,
         rail_width: 280.0,
-        composer_style: ComposerStyle::Warp,
+        composer_style: ComposerStyle::Card,
         composer_chips: COMPOSER_CHIPS.map(String::from).to_vec(),
         composer_hints: true,
+        composer_tools: COMPOSER_TOOLS.map(String::from).to_vec(),
         blocks_style: BlocksStyle::Edge,
         blocks_meta: BlocksMeta::Hover,
         agent_mark: true,

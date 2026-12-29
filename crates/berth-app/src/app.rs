@@ -1742,10 +1742,12 @@ impl App {
                     let chips = self.composer_chips(&model, active, &pane);
                     let hints = self.settings.borrow().appearance.form.composer_hints;
                     let failure = self.last_failure(&model, active, &pane);
-                    Some((
-                        active,
-                        crate::ask::shell_form(&pane, view, &chips, hints, failure),
-                    ))
+                    let mut form = crate::ask::shell_form(&pane, view, &chips, hints, failure);
+                    // 远程窗口问不了这台机器上的 agent：不给切 Agent 模式。
+                    if self.remote.is_some() {
+                        crate::ask::drop_mode(&mut form);
+                    }
+                    Some((active, form))
                 });
             let form = form.filter(|_| palette_owner.is_none());
             let (owner, form) = form.map_or((palette_owner.unwrap_or(active), None), |(v, f)| {
@@ -4473,6 +4475,12 @@ impl App {
             .and_then(|(_, id)| id.strip_prefix("shell-").map(str::to_string))
     }
 
+    /// 栏 `w` 开着现代输入框（它的 pane 就是这一栏选中的）：是哪个 pane 的。
+    fn composer_of(&self, w: WindowId) -> Option<String> {
+        self.shell_shown(self.window(w))
+            .filter(|p| self.model.borrow().selected(w) == Some(p.as_str()))
+    }
+
     /// ⌃R：问 daemon 搜历史，把搜到的显示出来（打字时再搜）。
     fn open_history_search(&self, w: WindowId, pane: String, query: String) {
         let opening =
@@ -6247,7 +6255,18 @@ impl InputHandler for CanvasInput {
             if paste {
                 return a.paste(w, true);
             }
+            let release = matches!(
+                mouse,
+                Event::Pointer {
+                    what: Pointer::Release,
+                    ..
+                }
+            );
             a.apply(mouse);
+            // 现代输入框开着：在终端区点一下（没选字）焦点回到输入框（照 Warp）。
+            if release && !a.model.borrow().has_selection(w) && a.composer_of(w).is_some() {
+                berth_shell::nsh::focus_composer(handle(a.window(w)), String::new());
+            }
             if outside {
                 a.drag_later(w);
             }
@@ -6264,6 +6283,11 @@ impl InputHandler for CanvasInput {
         let text = text.to_owned();
         with_app(|a| {
             a.touch(w);
+            // 现代输入框开着、焦点却在终端区（比如刚选了字）：打的字进输入框，不漏给藏起来的提示符。
+            if a.composer_of(w).is_some() {
+                berth_shell::nsh::focus_composer(handle(a.window(w)), text);
+                return;
+            }
             a.apply(Event::Text { window: w, text });
         });
         false
@@ -6583,11 +6607,9 @@ fn draw_app(
                     dimmed,
                     jump: app.model.borrow().scrolled(w),
                     // 这一栏开着现代输入框：提示符那几行不画（照 Warp，不重复显示提示符）。
-                    // 只在输入框真有焦点、没翻上去、提示符确实在等输入时藏；点回终端打字就照常显示。
+                    // 输入框开着、没翻上去、提示符确实在等输入时藏（点终端区焦点会回到输入框，照 Warp）。
                     hide_from: app
-                        .shell_shown(app.window(w))
-                        .filter(|p| app.model.borrow().selected(w) == Some(p.as_str()))
-                        .filter(|_| berth_shell::nsh::form_typing(handle(app.window(w)).0))
+                        .composer_of(w)
                         .filter(|_| {
                             let m = app.model.borrow();
                             m.prompt_ready(w) && !m.scrolled(w)
