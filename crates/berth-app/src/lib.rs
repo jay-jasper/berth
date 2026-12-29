@@ -3,6 +3,7 @@
 pub mod a11y;
 pub mod app;
 pub mod appearance_page;
+pub mod approval;
 pub mod ask;
 pub mod attach;
 pub mod backdrop_blur;

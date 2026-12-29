@@ -244,6 +244,65 @@ fn agent_tile(agent: &str) -> (u32, String) {
 }
 
 /// pane 行左边 20 pt 的方块：agent 首字母或终端图标，右下角状态点。
+/// agent 在等你确认：顶栏上出批准按钮（终端区 spec §3）。返回 agent 名；不是 agent、没在等 = None。
+pub(super) fn approval_text(agent: &str, ring: Ring) -> Option<String> {
+    (!agent.is_empty() && ring == Ring::Attention).then(|| agent.to_string())
+}
+
+/// 顶栏右边的批准条：呼吸的点、「{agent} 等你确认」、↑ ↓ ↩ 允许（往 pane 里写对应的按键）。
+fn approval_bar(handle: u32, pane: &str, agent: &str) -> AnyElement {
+    use crate::form::ButtonKind;
+    let mut dot = view()
+        .w(px(7.0))
+        .h(px(7.0))
+        .rounded(px(4.0))
+        .bg(tok("status.waiting"));
+    if motion_on() {
+        dot = dot.animate_pulse();
+    }
+    let send = |key: &'static str| {
+        let pane = pane.to_string();
+        move || {
+            sidebar_action(
+                handle,
+                SidebarAction::SendKeys(pane.clone(), key.to_string()),
+            )
+        }
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .h(px(26.0))
+        .rounded(px(13.0))
+        .bg(tok("hover"))
+        .child(dot)
+        .child(small(tr!("{agent} 等你确认", agent = agent), "fg.primary"))
+        .child(super::dialog::button(
+            "↑",
+            ButtonKind::Secondary,
+            true,
+            None,
+            send("up"),
+        ))
+        .child(super::dialog::button(
+            "↓",
+            ButtonKind::Secondary,
+            true,
+            None,
+            send("down"),
+        ))
+        .child(super::dialog::button(
+            tr!("↩ 允许"),
+            ButtonKind::Primary,
+            true,
+            None,
+            send("enter"),
+        ))
+        .into_element()
+}
+
 /// 顶栏标题前的小记号：shell 是终端图标，agent 是它颜色的首字母；都不垫底色块（照 Rex）。
 fn header_mark(agent: &str) -> AnyElement {
     let (color, letter) = agent_tile(agent);
@@ -1779,9 +1838,13 @@ pub(super) fn pane_header(
         bar = bar
             .child(header_mark(&h.agent))
             .child(text(truncate_for_width(&h.label, 40)).text_color(tok("fg.primary")));
-        if !h.status.is_empty() {
-            let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
-            bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
+        match approval_text(&h.agent, h.ring) {
+            Some(agent) => bar = bar.child(approval_bar(handle, &h.pane, &agent)),
+            None if !h.status.is_empty() => {
+                let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
+                bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));
+            }
+            None => {}
         }
     } else {
         bar = bar.child(tab_strip(handle, &h.tabs, &h.active_tab, TabsLayout::Title));
@@ -1878,6 +1941,16 @@ fn main_menu_button() -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_waiting_agents_get_approval() {
+        assert_eq!(
+            approval_text("claude", Ring::Attention).as_deref(),
+            Some("claude")
+        );
+        assert_eq!(approval_text("claude", Ring::Working), None);
+        assert_eq!(approval_text("", Ring::Attention), None);
+    }
 
     #[test]
     fn pill_row_is_selected_capsule() {

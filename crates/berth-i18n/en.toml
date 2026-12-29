@@ -1537,3 +1537,5 @@
 "重启后生效" = "After restart"
 "新 pane 生效" = "New panes"
 "消息通知" = "Notifications"
+"{agent} 等你确认" = "{agent} is waiting for you"
+"↩ 允许" = "↩ Allow"

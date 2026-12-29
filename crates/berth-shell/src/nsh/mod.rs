@@ -976,6 +976,8 @@ pub enum SidebarAction {
     PaletteRun(String),
     /// 命令面板关了（Esc）：调用方收起它、把焦点还给终端。
     PaletteClose,
+    /// 顶栏批准条的按钮：往这个 pane 写一个按键（"up" / "down" / "enter"）。
+    SendKeys(String, String),
     /// 点了「收件箱」入口：打开 / 收起面板。
     ToggleInbox,
     /// 打开设置（侧栏底部的齿轮）。

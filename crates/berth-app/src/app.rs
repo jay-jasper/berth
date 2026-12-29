@@ -3468,6 +3468,19 @@ impl App {
                 let owner = self.palette_owner(win).unwrap_or(w);
                 self.palette_run(win, owner, &id)
             }
+            SidebarAction::SendKeys(pane, key) => {
+                if let Some(bytes) = crate::approval::key_bytes(&key) {
+                    let frame =
+                        term_proto::frame_msg::Frame::PaneInput(term_proto::msg::PaneInput {
+                            pane,
+                            event: Some(term_proto::msg::pane_input::Event::Raw(bytes.to_vec())),
+                        });
+                    if let Some(l) = self.link.borrow_mut().as_mut() {
+                        l.send(&frame);
+                    }
+                }
+                self.focus_canvas(w);
+            }
             SidebarAction::PaletteClose => {
                 let owner = self.palette_owner(win).unwrap_or(w);
                 self.answer(owner, false);
