@@ -307,18 +307,29 @@ pub(super) fn show_new_menu(handle: u32) {
     ]);
 }
 
-/// 侧栏标题行（窗口布局改版 spec §2）：平时是工作区名；鼠标进来，名字淡出、红绿灯淡入，
-/// 右端出「收起侧栏」「新建」。整行能拖动窗口。
+/// 平时侧栏标题行收在窗口顶上，只露出这么高一条（能拖窗口、鼠标进来就滑下来）。
+pub(super) const REST_TOP: f32 = 10.0;
+
+/// 标题行平时往上收多少：整行藏起来，只留 [`REST_TOP`]。
+pub(super) fn title_shift(height: f32) -> f32 {
+    (height - REST_TOP).max(0.0)
+}
+
+/// 侧栏标题行多高：和内容区顶栏一样高。
+pub(super) fn title_row_height() -> f32 {
+    let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
+    header_height(title_bar, nsh_core::element::desktop::title_bar().top.0)
+}
+
+/// 侧栏标题行（窗口布局改版 spec §2）：没有字。平时收在顶上；鼠标到顶上，整列滑下来，
+/// 红绿灯和右端「收起侧栏」「新建」淡入；离开再滑回去。整行能拖动窗口。
 pub(super) fn sidebar_title(
     handle: u32,
-    name: impl Fn() -> String + 'static,
     hover: super::lights::HoverCtl,
     lights_on: bool,
 ) -> AnyElement {
     use super::hover::HoverIn;
-    let title_bar = *super::TITLE_BAR.lock().expect("title bar lock");
     let edges = nsh_core::element::desktop::title_bar();
-    let height = header_height(title_bar, edges.top.0);
     // 系统的窗口按钮在这一行上时让开：侧栏在左让左边的（GNOME 可以放左边），在右让右边的（Windows）。
     let left_side = look().form.sidebar_side == berth_theme::form::SidebarSide::Left;
     let (gap_l, gap_r) = match left_side {
@@ -329,21 +340,7 @@ pub(super) fn sidebar_title(
     let corner = move || h.get().corner;
     let fade = super::lights::fade_ms();
     let (enter, leave) = (hover.clone(), hover);
-    let name_view = view()
-        .absolute()
-        .left(px(16.0 + gap_l))
-        .top(px(0.0))
-        .bottom(px(0.0))
-        .right(px(0.0))
-        .flex_row()
-        .items_center()
-        .opacity(move || if lights_on && corner() { 0.0_f32 } else { 1.0 })
-        .transition_opacity()
-        .duration(fade)
-        .child(dynamic(move || {
-            small(truncate_for_width(&name(), 28), "fg.secondary").into_element()
-        }));
-    let mut left = view().relative().flex_1().h_full().child(name_view);
+    let mut left = view().relative().flex_1().h_full();
     if lights_on {
         left = left.child(
             view()
@@ -380,7 +377,7 @@ pub(super) fn sidebar_title(
         }));
 
     view()
-        .h(px(height))
+        .h(px(title_row_height()))
         .flex_none()
         .flex_row()
         .items_center()
@@ -392,38 +389,147 @@ pub(super) fn sidebar_title(
         .into_element()
 }
 
-/// 侧栏的搜索框：只过滤下面的行（不在 dynamic 里，刷新侧栏不丢焦点）。
-pub(super) fn sidebar_search(
+/// 底部的搜索框露不露：鼠标在底栏上、框里有焦点、或正在过滤。
+pub(super) fn search_shown(hover: bool, focused: bool, query: &str) -> bool {
+    hover || focused || !query.trim().is_empty()
+}
+
+/// 侧栏底栏：左边搜索（平时只有放大镜，鼠标到底栏上底色从左边展开、框淡入），
+/// 右边收件箱（角标是未读数）、文件右栏、设置。不在列表的 dynamic 里：侧栏一刷新输入框不丢焦点。
+pub(super) fn sidebar_footer(
+    handle: u32,
+    inbox: impl Fn() -> (String, usize) + 'static,
     query: Signal<String>,
     escape: Option<super::lights::HoverCtl>,
 ) -> AnyElement {
     let m = metrics();
+    let hovered = signal(false);
+    let focused = signal(false);
+    let shown = move || search_shown(hovered.get(), focused.get(), &query.get());
+    let (slide, fade) = match motion_on() {
+        true => (180.0, 120.0),
+        false => (0.0, 0.0),
+    };
+    let radius = m.input_radius.max(6.0);
+    // 底色：从放大镜那头横着展开（只动 transform 和透明度，不动布局）。
+    let wash = view()
+        .absolute()
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .left(px(0.0))
+        .right(px(0.0))
+        .rounded(px(radius))
+        .bg(tok("hover"))
+        .pointer_events(nsh_core::PointerEvents::None)
+        .origin_left()
+        .scale_x(move || if shown() { 1.0_f32 } else { 0.25 })
+        .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
+        .transition_all()
+        .duration(slide)
+        .ease_out();
+    let glass = view()
+        .absolute()
+        .left(px(6.0))
+        .top(px(0.0))
+        .bottom(px(0.0))
+        .flex_row()
+        .items_center()
+        .pointer_events(nsh_core::PointerEvents::None)
+        .child(super::icons::icon(Icon::Search, 13.0, "fg.secondary"));
+    let field = nsh_core::element::input()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(26.0))
+        .pl(px(24.0))
+        .pr(px(6.0))
+        .text_color(tok("fg.primary"))
+        .text_size(px(fs_small()))
+        // 框会随侧栏重建（⌘B、拖宽、浮出 / 固定两个框）：带上正在过滤的字，免得框空着却在过滤。
+        .default_value(query.get_untracked())
+        .placeholder(tr!("搜索").to_string())
+        .auto_correct(false)
+        .opacity(move || if shown() { 1.0_f32 } else { 0.0 })
+        .translate_x(move || px(if shown() { 0.0 } else { -4.0 }))
+        .transition_all()
+        .duration(fade)
+        .on_focus(move || focused.set(true))
+        .on_blur(move || focused.set(false))
+        .on_change(move |t: &str| query.set(t.to_owned()))
+        // macOS 上正在编辑的框只报 `key_press`：Esc 收起浮出的侧栏。
+        .on_key_press(move |key: &str| {
+            if key == "Escape"
+                && let Some(h) = &escape
+            {
+                h.feed(super::hover::HoverIn::Escape);
+            }
+        });
+    let search = view()
+        .relative()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(26.0))
+        .flex_row()
+        .items_center()
+        .child(wash)
+        .child(glass)
+        .child(field);
+    let icons = dynamic(move || {
+        let (title, unread) = inbox();
+        let mut inbox = view()
+            .relative()
+            .child(icon_button(Icon::Inbox, &title, move || {
+                sidebar_action(handle, SidebarAction::ToggleInbox)
+            }));
+        if unread > 0 {
+            inbox = inbox.child(
+                view()
+                    .absolute()
+                    .top(px(-2.0))
+                    .right(px(-3.0))
+                    .px(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(tok("accent"))
+                    .pointer_events(nsh_core::PointerEvents::None)
+                    .child(
+                        text(if unread > 99 {
+                            "99+".to_string()
+                        } else {
+                            unread.to_string()
+                        })
+                        .text_size(px(9.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tok("bg.panel")),
+                    ),
+            );
+        }
+        view()
+            .flex_none()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .child(inbox)
+            .child(icon_button(Icon::Folder, tr!("文件栏"), move || {
+                sidebar_action(
+                    handle,
+                    SidebarAction::RailToggle(berth_theme::form::RailPanel::Files),
+                )
+            }))
+            .child(icon_button(Icon::Settings, tr!("设置"), move || {
+                sidebar_action(handle, SidebarAction::Settings)
+            }))
+            .into_element()
+    });
     view()
+        .h(px(40.0))
         .flex_none()
-        .px(px(10.0))
-        .pb(px(8.0))
-        .child(
-            nsh_core::element::input()
-                .h(px(26.0))
-                .px(px(8.0))
-                .rounded(px(m.input_radius.max(6.0)))
-                .bg(tok("hover"))
-                .text_color(tok("fg.primary"))
-                .text_size(px(fs_small()))
-                // 框会随侧栏重建（⌘B、拖宽、浮出 / 固定两个框）：带上正在过滤的字，免得框空着却在过滤。
-                .default_value(query.get_untracked())
-                .placeholder(tr!("搜索").to_string())
-                .auto_correct(false)
-                .on_change(move |t: &str| query.set(t.to_owned()))
-                // macOS 上正在编辑的框只报 `key_press`：Esc 收起浮出的侧栏。
-                .on_key_press(move |key: &str| {
-                    if key == "Escape"
-                        && let Some(h) = &escape
-                    {
-                        h.feed(super::hover::HoverIn::Escape);
-                    }
-                }),
-        )
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .child(search)
+        .child(icons)
         .into_element()
 }
 
@@ -597,55 +703,6 @@ pub(super) fn sidebar_view(
     if !sb.footer.is_empty() {
         col = col.child(view().px(px(8.0)).child(small(sb.footer, "status.working")));
     }
-    // 底部只放图标：收件箱（角标是未读数）、文件右栏、设置。
-    let unread = sb.inbox_unread;
-    let mut inbox = view()
-        .relative()
-        .child(icon_button(Icon::Inbox, &sb.inbox_title, move || {
-            sidebar_action(handle, SidebarAction::ToggleInbox)
-        }));
-    if unread > 0 {
-        inbox = inbox.child(
-            view()
-                .absolute()
-                .top(px(-2.0))
-                .right(px(-3.0))
-                .px(px(3.0))
-                .rounded(px(6.0))
-                .bg(tok("accent"))
-                .pointer_events(nsh_core::PointerEvents::None)
-                .child(
-                    text(if unread > 99 {
-                        "99+".to_string()
-                    } else {
-                        unread.to_string()
-                    })
-                    .text_size(px(9.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tok("bg.panel")),
-                ),
-        );
-    }
-    col = col.child(
-        view()
-            .h(px(40.0))
-            .flex_none()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .px(px(4.0))
-            .child(inbox)
-            .child(icon_button(Icon::Folder, tr!("文件栏"), move || {
-                sidebar_action(
-                    handle,
-                    SidebarAction::RailToggle(berth_theme::form::RailPanel::Files),
-                )
-            }))
-            .child(view().flex_1())
-            .child(icon_button(Icon::Settings, tr!("设置"), move || {
-                sidebar_action(handle, SidebarAction::Settings)
-            })),
-    );
     // 水墨风格的「泊」印章：危险色描边的小方框、宋体（界面重做 spec §5.3）。
     if a.form.seal {
         col = col.child(
@@ -1758,6 +1815,21 @@ fn main_menu_button() -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_shows_on_hover_focus_or_query() {
+        assert!(!search_shown(false, false, ""));
+        assert!(!search_shown(false, false, "  "));
+        assert!(search_shown(true, false, ""));
+        assert!(search_shown(false, true, ""));
+        assert!(search_shown(false, false, "api"));
+    }
+
+    #[test]
+    fn title_row_rests_above_the_top() {
+        assert_eq!(title_shift(40.0), 40.0 - REST_TOP);
+        assert_eq!(title_shift(4.0), 0.0);
+    }
 
     fn pane(id: &str, label: &str, indent: bool) -> SidebarEntry {
         SidebarEntry::Pane {

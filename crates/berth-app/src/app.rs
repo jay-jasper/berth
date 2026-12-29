@@ -1481,16 +1481,8 @@ impl App {
             berth_shell::nsh::set_header(handle(win), header);
             sidebar::mark_forwarded(&mut entries, &self.forwards.borrow_mut().current());
             sidebar::number_rows(&mut entries, self.one_tab(&model, win));
-            let title = self
-                .tabs
-                .borrow()
-                .current(win)
-                .and_then(|(ws, _)| model.workspace(ws))
-                .map(|w| sidebar::short_dir(&w.path, &std::env::var("HOME").unwrap_or_default()))
-                .unwrap_or_default();
             set_sidebar(
                 handle(win),
-                title,
                 entries,
                 (
                     sidebar::inbox_title(&model),

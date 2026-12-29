@@ -813,8 +813,6 @@ struct Sidebar {
     /// 选中 pane 的 agent 状态与来源。
     status_line: Option<String>,
     footer: String,
-    /// 侧栏标题行的名字（当前工作区）。
-    title: String,
 }
 
 /// 侧栏上的点击与新建弹层的结果。
@@ -1385,7 +1383,6 @@ pub type SidebarHandler = std::sync::Arc<dyn Fn(WindowHandle, SidebarAction) + S
 /// 任意线程调用：替换侧栏内容并重画。
 pub fn set_sidebar(
     w: WindowHandle,
-    title: String,
     entries: Vec<SidebarEntry>,
     inbox: (String, usize, Option<Vec<InboxRow>>),
     status_line: Option<String>,
@@ -1400,7 +1397,6 @@ pub fn set_sidebar(
         inbox: inbox.2,
         status_line,
         footer,
-        title,
     };
     let mut cur = SIDEBAR.lock().expect("sidebar lock");
     if cur.get(&w.0) == Some(&next) {
@@ -3078,8 +3074,8 @@ fn form_popup(handle: u32, form: Form, picks: BTreeMap<String, String>, prefs: b
     }
 }
 
-/// 侧栏一整列（窗口布局改版 spec §4）：标题行、侧栏里的标签、搜索框、分组列表与底部。
-/// 搜索框不在 dynamic 里：侧栏一刷新（agent 一有输出就会）输入框不丢焦点。
+/// 侧栏一整列（窗口布局改版 spec §4）：标题行、侧栏里的标签、分组列表，底栏（搜索与图标）。
+/// 标题行平时收在顶上：标题行、标签、列表一起往上移；鼠标到顶上一起滑下来（只动 transform）。
 fn sidebar_column(
     handle: u32,
     width: f32,
@@ -3089,66 +3085,111 @@ fn sidebar_column(
     _hidden_title: bool,
     lights_on: bool,
 ) -> AnyElement {
-    let mut col = view()
+    use hover::HoverIn;
+    let shift = sidebar_view::title_shift(sidebar_view::title_row_height());
+    let h = hover.state;
+    let corner = move || h.get().corner;
+    let slide = if appearance::motion_on() { 180.0 } else { 0.0 };
+    // 往下多长出 shift：收上去时底下不空一截；滑下来时多出的那截被裁掉。
+    let content = view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(px(0.0))
+        .bottom(px(-shift))
+        .flex_col()
+        .translate_y(move || px(if corner() { 0.0 } else { -shift }))
+        .transition_transform()
+        .duration(slide)
+        .ease_out()
+        // 系统标题栏时也画这一行（收起、新建的按钮只在这里；系统的窗口按钮不在这一行上，没有红绿灯）。
+        .child(sidebar_view::sidebar_title(
+            handle,
+            hover.clone(),
+            lights_on,
+        ))
+        .child(dynamic(move || {
+            // 标签放在侧栏里：竖排在侧栏顶部（界面重做 spec §5.2 tabs.place = sidebar）。
+            let v = state.get();
+            let Some(h) = v.headers.get(&handle) else {
+                return view().into_element();
+            };
+            let form = appearance::look().form.clone();
+            if !sidebar_view::tab_placement(&form, h.tabs.len()).2 {
+                return view().into_element();
+            }
+            view()
+                .flex_none()
+                .pb(px(6.0))
+                .child(sidebar_view::tab_strip(
+                    handle,
+                    &h.tabs,
+                    &h.active_tab,
+                    sidebar_view::TabsLayout::Column,
+                ))
+                .into_element()
+        }))
+        .child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
+            let v = state.get();
+            // 主窗口才写状态文字。
+            let status = match handle {
+                0 => v.status.clone(),
+                _ => String::new(),
+            };
+            let q = query.get();
+            let sb = v.sidebars.get(&handle).cloned().map(|mut sb| {
+                sb.entries = sidebar_view::filter_rows(&sb.entries, &q);
+                sb
+            });
+            sidebar_view::sidebar_view(handle, width, status, sb)
+        })));
+    // 收着时顶上那一条：能拖窗口，鼠标进来就让标题行滑下来；滑下来后让给标题行自己。
+    let (enter, leave) = (hover.clone(), hover.clone());
+    let strip = view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(px(0.0))
+        .h(px(sidebar_view::REST_TOP))
+        .window_drag(true)
+        .pointer_events(move || {
+            if corner() {
+                nsh_core::PointerEvents::None
+            } else {
+                nsh_core::PointerEvents::Auto
+            }
+        })
+        .on_mouse_enter(move |_: &MouseEvent| enter.feed(HoverIn::EnterCorner))
+        .on_mouse_leave(move |_: &MouseEvent| leave.feed(HoverIn::LeaveCorner));
+    let inbox = computed(move || {
+        state
+            .get()
+            .sidebars
+            .get(&handle)
+            .map(|s| (s.inbox_title.clone(), s.inbox_unread))
+            .unwrap_or_default()
+    });
+    view()
         .w(px(width))
         .h_full()
         .flex_col()
-        .bg(|| AdaptiveColor::from(sidebar_view::sidebar_bg()));
-    // 系统标题栏时也画这一行（收起、新建的按钮只在这里；系统的窗口按钮不在这一行上，没有红绿灯）。
-    {
-        let name = computed(move || {
-            state
-                .get()
-                .sidebars
-                .get(&handle)
-                .map(|s| s.title.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Berth".into())
-        });
-        col = col.child(sidebar_view::sidebar_title(
+        .bg(|| AdaptiveColor::from(sidebar_view::sidebar_bg()))
+        .child(
+            view()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .child(content)
+                .child(strip),
+        )
+        .child(sidebar_view::sidebar_footer(
             handle,
-            move || name.get(),
-            hover.clone(),
-            lights_on,
-        ));
-    }
-    col.child(dynamic(move || {
-        // 标签放在侧栏里：竖排在侧栏顶部（界面重做 spec §5.2 tabs.place = sidebar）。
-        let v = state.get();
-        let Some(h) = v.headers.get(&handle) else {
-            return view().into_element();
-        };
-        let form = appearance::look().form.clone();
-        if !sidebar_view::tab_placement(&form, h.tabs.len()).2 {
-            return view().into_element();
-        }
-        view()
-            .flex_none()
-            .pb(px(6.0))
-            .child(sidebar_view::tab_strip(
-                handle,
-                &h.tabs,
-                &h.active_tab,
-                sidebar_view::TabsLayout::Column,
-            ))
-            .into_element()
-    }))
-    .child(sidebar_view::sidebar_search(query, Some(hover)))
-    .child(view().flex_1().min_h(px(0.0)).child(dynamic(move || {
-        let v = state.get();
-        // 主窗口才写状态文字。
-        let status = match handle {
-            0 => v.status.clone(),
-            _ => String::new(),
-        };
-        let q = query.get();
-        let sb = v.sidebars.get(&handle).cloned().map(|mut sb| {
-            sb.entries = sidebar_view::filter_rows(&sb.entries, &q);
-            sb
-        });
-        sidebar_view::sidebar_view(handle, width, status, sb)
-    })))
-    .into_element()
+            move || inbox.get(),
+            query,
+            Some(hover),
+        ))
+        .into_element()
 }
 
 fn window_body(
