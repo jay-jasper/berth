@@ -122,6 +122,22 @@ pub(super) fn glass_highlight() -> BoxShadow {
     }
 }
 
+/// 弹窗宽度按内容（照 AgentTerm 的 420 / 480 / 520）：有多行输入框 520，三个以上输入框 480，其余 420。
+pub(super) fn width_for(items: &[crate::form::Item]) -> f32 {
+    use crate::form::Item;
+    if items.iter().any(|i| matches!(i, Item::Area { .. })) {
+        return 520.0;
+    }
+    match items
+        .iter()
+        .filter(|i| matches!(i, Item::Input { .. }))
+        .count()
+    {
+        n if n >= 3 => 480.0,
+        _ => 420.0,
+    }
+}
+
 /// 弹窗卡片：宽、圆角、内边距、材质照风格。
 pub(super) fn card() -> nsh_core::element::View {
     let a = look();
@@ -309,6 +325,25 @@ pub(super) fn button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_width_follows_content() {
+        use crate::form::Item;
+        let input = |k: &str| Item::Input {
+            key: k.into(),
+            label: k.into(),
+            initial: String::new(),
+        };
+        assert_eq!(width_for(&[Item::Text("x".into())]), 420.0);
+        assert_eq!(width_for(&[input("a"), input("b"), input("c")]), 480.0);
+        let area = Item::Area {
+            key: "t".into(),
+            initial: String::new(),
+            caret: 0,
+            paths: false,
+        };
+        assert_eq!(width_for(&[area]), 520.0);
+    }
 
     #[test]
     fn glass_has_inner_top_highlight() {

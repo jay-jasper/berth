@@ -2423,7 +2423,7 @@ fn form_popup(
             .left(px(left))
             .right(px(12.0))
             .bottom(px(12.0)),
-        (false, false) => dialog::card(),
+        (false, false) => dialog::card().w(px(dialog::width_for(&form.items))),
     };
     // 有多行输入框的才收文件；拖到弹层的哪里都行。
     let area_ref = nsh_core::element::element_ref();
@@ -2470,7 +2470,7 @@ fn form_popup(
         (false, _) => panel.child({
             let t = text(form.title.clone())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(look.form.ui_font_size + 1.0));
+                .text_size(px(15.0));
             // 弹层标题用风格的标题字体。
             match berth_theme::form::heading_family(&look.form, berth_theme::Os::current()) {
                 f if f.is_empty() => t,
@@ -2862,8 +2862,18 @@ fn form_popup(
                             cancel();
                         }
                     });
-                col.child(text(label).text_color(tok("fg.secondary")))
-                    .child(field)
+                // 字段的标签在框上方：10.5、灰色、离框 3pt（照 AgentTerm）。
+                col.child(
+                    view()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            text(label)
+                                .text_size(px(10.5))
+                                .text_color(tok("fg.secondary")),
+                        )
+                        .child(field),
+                )
             }
             FormItem::Area {
                 key,
