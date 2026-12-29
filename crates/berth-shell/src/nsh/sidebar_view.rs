@@ -1278,28 +1278,31 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         .opacity(0.0)
         .pointer_events(nsh_core::PointerEvents::None)
         .group_hover(|s| s.opacity(1.0).pointer_events(nsh_core::PointerEvents::Auto));
-    if !row.selected && !row.beside {
-        let bid = id.clone();
-        acts = acts.child(icon_button(
-            Icon::Join,
-            tr!("放到当前栏的右边"),
-            move || sidebar_action(handle, SidebarAction::Beside(bid.clone())),
-        ));
-    }
-    if row.can_rest {
-        let rid = id.clone();
-        acts = acts.child(icon_button(
-            Icon::Rest,
-            tr!("休眠：停掉进程省内存，点它时接回会话"),
-            move || sidebar_action(handle, SidebarAction::Rest(rid.clone())),
-        ));
-    }
+    // 悬停只出一个「⋯」（照 Rex）：放到右边、休眠、关闭都在它的菜单里，按钮不盖住名字。
+    let beside = !row.selected && !row.beside;
+    let can_rest = row.can_rest;
+    let (bid, rid) = (id.clone(), id.clone());
     let (rv, cl, rn, pk, co) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
     let browser = !row.browser.is_empty();
     let next_color = (row.color + 1) % 6;
     acts = acts.child(icon_button(Icon::More, tr!("更多"), move || {
         let (rv, cl, rn, pk, co) = (rv.clone(), cl.clone(), rn.clone(), pk.clone(), co.clone());
-        let mut items = vec![
+        let mut items = Vec::new();
+        if beside {
+            let bid = bid.clone();
+            items.push(
+                MenuItem::new(tr!("放到当前栏的右边"))
+                    .on_select(move || sidebar_action(handle, SidebarAction::Beside(bid.clone()))),
+            );
+        }
+        if can_rest {
+            let rid = rid.clone();
+            items.push(
+                MenuItem::new(tr!("休眠：停掉进程省内存，点它时接回会话"))
+                    .on_select(move || sidebar_action(handle, SidebarAction::Rest(rid.clone()))),
+            );
+        }
+        items.extend([
             MenuItem::new(tr!("看改动"))
                 .on_select(move || sidebar_action(handle, SidebarAction::Review(rv.clone()))),
             MenuItem::new(tr!("改名…"))
@@ -1314,7 +1317,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
                     },
                 )
             }),
-        ];
+        ]);
         if browser {
             items.push(
                 MenuItem::new(tr!("拾取网页元素"))
@@ -1332,10 +1335,6 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
                 .on_select(move || sidebar_action(handle, SidebarAction::Close(cl.clone()))),
         );
         show_menu(items);
-    }));
-    let xid = id.clone();
-    acts = acts.child(icon_button(Icon::X, tr!("关闭"), move || {
-        sidebar_action(handle, SidebarAction::Close(xid.clone()))
     }));
     // 快捷键提示：平时在行尾，悬停时让位给操作按钮（窗口布局改版 spec §4）。
     // 操作按钮悬停时浮在提示上面（不占行宽，名字不被挤短）。

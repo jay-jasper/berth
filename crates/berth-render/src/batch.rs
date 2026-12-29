@@ -511,20 +511,6 @@ pub fn build_instances_decor(
             toward(theme.bg, theme.fg, 0.06),
         ));
     }
-    // 「左边条」悬停的那一块：底色微微提亮。
-    for b in decor
-        .blocks
-        .iter()
-        .filter(|b| b.look == BlockLook::Edge && b.hovered && !b.current && b.top < b.end)
-    {
-        out.push(solid(
-            0.0,
-            f32::from(b.top) * ch,
-            width,
-            f32::from(b.end.min(grid.rows) - b.top) * ch,
-            toward(theme.bg, theme.fg, 0.025),
-        ));
-    }
     // 卡片样式：每块垫一层很淡的底（也在各格背景下面）。
     for b in decor
         .blocks
@@ -584,9 +570,12 @@ pub fn build_instances_decor(
                 toward(theme.bg, theme.fg, 0.15),
             ));
         }
+        // 还在等输入的那一块（没跑、没结果）：不画竖线，免得从提示符一直拉到窗口底。
+        let waiting = !b.failed && !b.running && b.exit.is_none();
         let bar = match (b.look, b.failed, b.running) {
             (BlockLook::Line, _, _) => None,
             (BlockLook::Card, false, false) => None,
+            _ if waiting => None,
             _ => Some(edge_bar_color(theme, b.failed, b.running, b.hovered)),
         };
         if let Some(color) = bar {

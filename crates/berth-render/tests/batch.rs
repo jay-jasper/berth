@@ -741,3 +741,24 @@ fn failed_block_has_no_square_prompt_bar() {
         solids(&out)
     );
 }
+
+/// 还在等输入的块（没跑、没退出码）不画竖线；悬停也不再垫整片灰底。
+#[test]
+fn waiting_prompt_block_has_no_bar_or_tint() {
+    use berth_render::batch::BlockDecor;
+    let g = no_cursor(grid(b"", 4, 4));
+    let out = build_decor(
+        &g,
+        Decor {
+            blocks: vec![BlockDecor {
+                top: 1,
+                end: 4,
+                hovered: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    assert!(!out.iter().any(|i| i.rect[2] == 2.0), "bar");
+    assert!(!solids(&out).iter().any(|r| r[2] == 32.0), "tint");
+}
