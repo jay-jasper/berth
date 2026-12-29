@@ -145,6 +145,16 @@ pub struct PaletteData {
     pub items: Vec<PaletteItem>,
     pub recent: Vec<String>,
     pub loading: bool,
+    /// 取快捷命令出了错、或者有警告：写在列表下面（None = 没有）。
+    pub note: Option<String>,
+}
+
+/// 现在该用的数据：同一次打开的新数据；换了一次、或者已经收起（退场中），用画出来时那份。
+pub(super) fn live(snap: &PaletteData, now: Option<&PaletteData>) -> PaletteData {
+    match now {
+        Some(d) if d.session == snap.session => d.clone(),
+        _ => snap.clone(),
+    }
 }
 
 /// 这一次面板里打的字和选中的条目：(session, 查询, 选中的 id)。
@@ -212,7 +222,15 @@ fn title_runs(title: &str, hits: &[usize]) -> AnyElement {
 }
 
 /// 面板：搜索框、分组的结果、滑动的选中底、底部提示。放进 `dialog::frame`。
-pub(super) fn panel(handle: u32, d: PaletteData, stage: super::dialog::Stage) -> AnyElement {
+/// `snap`：这次打开时的数据；`now`：最新的（同一次里条目补进来、改名时只更新列表，搜索框不重建，
+/// 输入法正在拼的字不被打断）。
+pub(super) fn panel(
+    handle: u32,
+    snap: PaletteData,
+    now: Memo<Option<PaletteData>>,
+    stage: super::dialog::Stage,
+) -> AnyElement {
+    let d = snap;
     let (q0, sel0) = QUERY.with(|m| match m.borrow().get(&handle) {
         Some((s, q, sel)) if *s == d.session => (q.clone(), sel.clone()),
         _ => (String::new(), None),
@@ -220,12 +238,15 @@ pub(super) fn panel(handle: u32, d: PaletteData, stage: super::dialog::Stage) ->
     let session = d.session;
     let query = signal(q0.clone());
     let sel = signal(sel0);
-    let items = std::rc::Rc::new(d.items);
-    let recent = std::rc::Rc::new(d.recent);
-    let rows = {
-        let (items, recent) = (items.clone(), recent.clone());
-        computed(move || arrange(&items, &recent, &query.get()))
+    let snap = std::rc::Rc::new(d.clone());
+    let data = {
+        let snap = snap.clone();
+        computed(move || live(&snap, now.get().as_ref()))
     };
+    let rows = computed(move || {
+        let d = data.get();
+        arrange(&d.items, &d.recent, &query.get())
+    });
     // 选中的那一行：记 id，条目补进来、重排时跟着它走；找不到就第一行。
     let at = move || {
         let rs = rows.get();
@@ -265,6 +286,13 @@ pub(super) fn panel(handle: u32, d: PaletteData, stage: super::dialog::Stage) ->
             over_focused: nsh_core::keymap::OverFocused::Always,
             ..Default::default()
         };
+        // 上下键：Linux、Windows 的输入框不报方向键（只有 macOS 报），所以按快捷键接；输入法拼字时 nsh 交给输入法。
+        let repeat = nsh_core::element::KeyOptions {
+            repeat: true,
+            ..options
+        };
+        nsh_core::element::on_key_with("down", repeat, move |_| step(1));
+        nsh_core::element::on_key_with("up", repeat, move |_| step(-1));
         for n in 1..=9usize {
             nsh_core::element::on_key_with(&format!("mod+{n}"), options, move |_| {
                 if let Some(i) = visible_index(&rows.get_untracked(), n) {
@@ -288,11 +316,10 @@ pub(super) fn panel(handle: u32, d: PaletteData, stage: super::dialog::Stage) ->
             save();
         })
         .on_submit(move |_: &str| run(at()))
-        .on_key_press(move |key: &str| match key {
-            "ArrowDown" => step(1),
-            "ArrowUp" => step(-1),
-            "Escape" => sidebar_action(handle, SidebarAction::PaletteClose),
-            _ => {}
+        .on_key_press(move |key: &str| {
+            if key == "Escape" {
+                sidebar_action(handle, SidebarAction::PaletteClose)
+            }
         });
     let search = view()
         .flex_row()
@@ -408,15 +435,23 @@ pub(super) fn panel(handle: u32, d: PaletteData, stage: super::dialog::Stage) ->
         .child(search)
         .child(view().h(px(1.0)).bg(tok_alpha("fg.primary", 0.06)))
         .child(list);
-    if d.loading {
-        card = card.child(
-            view().px(px(10.0)).child(
-                text(tr!("正在取快捷命令…").to_string())
+    // 还在取快捷命令、或者取的时候出了错：列表下面一行字（跟着数据变，不重建面板）。
+    card = card.child(dynamic(move || {
+        let d = data.get();
+        let line = match (d.loading, d.note) {
+            (true, _) => tr!("正在取快捷命令…").to_string(),
+            (false, Some(n)) => n,
+            (false, None) => return view().into_element(),
+        };
+        view()
+            .px(px(10.0))
+            .child(
+                text(line)
                     .text_size(px(11.5))
                     .text_color(tok("fg.tertiary")),
-            ),
-        );
-    }
+            )
+            .into_element()
+    }));
     let card = card
         .child(view().h(px(1.0)).bg(tok_alpha("fg.primary", 0.06)))
         .child(hint);
@@ -487,6 +522,24 @@ mod tests {
         assert_eq!(visible_index(&rows, 2), Some(1));
         assert_eq!(visible_index(&rows, 3), None);
         assert_eq!(visible_index(&rows, 0), None);
+    }
+
+    /// 同一次打开里条目变了（快捷命令取回来、pane 改名）：用新的数据，不重建面板；换了一次打开不用。
+    #[test]
+    fn live_data_follows_same_session() {
+        let d = |session, n: usize| PaletteData {
+            session,
+            items: (0..n)
+                .map(|i| it(&format!("a{i}"), PaletteGroup::Action, "A"))
+                .collect(),
+            recent: vec![],
+            loading: false,
+            note: None,
+        };
+        let snap = d(1, 1);
+        assert_eq!(live(&snap, Some(&d(1, 3))).items.len(), 3);
+        assert_eq!(live(&snap, Some(&d(2, 5))).items.len(), 1);
+        assert_eq!(live(&snap, None).items.len(), 1);
     }
 
     #[test]

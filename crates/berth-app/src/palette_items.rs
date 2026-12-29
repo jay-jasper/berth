@@ -21,8 +21,8 @@ pub enum Target {
     Workspace(String),
     Style(String),
     Theme(String),
-    /// 快捷命令单子里的第几条。
-    Command(usize),
+    /// 快捷命令：(来源, 名字)。
+    Command(String, String),
 }
 
 /// 解析条目 id；动作名不在快捷键表里、或者是不进面板的，算没有。
@@ -39,7 +39,10 @@ pub fn parse(id: &str) -> Option<Target> {
         "ws" => Target::Workspace(rest.into()),
         "style" => Target::Style(rest.into()),
         "theme" => Target::Theme(rest.into()),
-        "cmd" => Target::Command(rest.parse().ok()?),
+        "cmd" => {
+            let (source, name) = rest.split_once(':')?;
+            Target::Command(source.into(), name.into())
+        }
         _ => return None,
     })
 }
@@ -172,12 +175,17 @@ pub fn items(
             Icon::Palette,
         ));
     }
-    for (i, (name, source)) in commands.unwrap_or_default().iter().enumerate() {
+    for (name, source) in commands.unwrap_or_default() {
+        let label = match source.as_str() {
+            "repo" => tr!("仓库").to_string(),
+            "user" => tr!("我的").to_string(),
+            other => other.to_string(),
+        };
         out.push(item(
-            format!("cmd:{i}"),
+            format!("cmd:{source}:{name}"),
             PaletteGroup::Command,
             name.clone(),
-            source.clone(),
+            label,
             String::new(),
             Icon::Terminal,
         ));
@@ -201,10 +209,21 @@ mod tests {
             Some(Target::Workspace("dir:abc".into()))
         );
         assert_eq!(parse("style:水滴"), Some(Target::Style("水滴".into())));
-        assert_eq!(parse("cmd:3"), Some(Target::Command(3)));
+        assert_eq!(
+            parse("cmd:repo:deploy"),
+            Some(Target::Command("repo".into(), "deploy".into()))
+        );
         assert_eq!(parse("action:nope"), None);
         assert_eq!(parse("action:copy"), None);
         assert_eq!(parse("junk"), None);
+    }
+
+    /// 快捷命令按「来源 + 名字」认，不按在单子里的位置（换了仓库、单子变了，「最近」不会指错）。
+    #[test]
+    fn saved_commands_are_named_by_source_and_name() {
+        let cmds = [("deploy".to_string(), "repo".to_string())];
+        let it = items(&[], &[], &[], &[], &[], Some(&cmds));
+        assert_eq!(it[0].id, "cmd:repo:deploy");
     }
 
     #[test]

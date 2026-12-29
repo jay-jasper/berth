@@ -1472,19 +1472,31 @@ impl App {
         crate::palette_items::items(&actions, &panes, &workspaces, &styles, &themes, commands)
     }
 
+    /// 这个窗口里开着命令面板的那一栏（点过别的分屏后，当前栏不一定是它）。
+    fn palette_owner(&self, win: WindowId) -> Option<WindowId> {
+        let asks = self.asks.borrow();
+        self.splits
+            .borrow()
+            .shown(win)
+            .into_iter()
+            .find(|v| matches!(asks.get(v), Some(Ask::Commands(p)) if p.picking()))
+    }
+
     /// 命令面板里执行了一条：按 id 分派，记进「最近用过」（快捷命令跑起来时再记）。
     fn palette_run(self: &Rc<App>, win: WindowId, w: WindowId, id: &str) {
         use crate::palette_items::{Target, parse, push_recent};
         let Some(target) = parse(id) else {
             return;
         };
-        if let Target::Command(n) = target {
+        if let Target::Command(source, name) = &target {
             let step = match self.asks.borrow_mut().get_mut(&w) {
-                Some(Ask::Commands(p)) => p.pick(n),
+                Some(Ask::Commands(p)) => p.index_of(source, name).and_then(|n| p.pick(n)),
                 _ => None,
             };
-            push_recent(&mut self.palette_recent.borrow_mut(), id);
-            self.save_ui_state();
+            if step.is_some() {
+                push_recent(&mut self.palette_recent.borrow_mut(), id);
+                self.save_ui_state();
+            }
             match step {
                 None => {}
                 Some(Step::Redraw) => self.update_sidebar(),
@@ -1540,7 +1552,7 @@ impl App {
                     Err(e) => log::warn!("palette: {e}"),
                 }
             }
-            Target::Command(_) => {}
+            Target::Command(..) => {}
         }
     }
 
@@ -1653,16 +1665,22 @@ impl App {
             let asks = self.asks.borrow();
             // 快捷命令在挑命令那一页：显示命令面板（不发表单）。
             let palette = views.iter().find_map(|v| match asks.get(v) {
-                Some(Ask::Commands(p)) if p.picking() => Some((p.id, p.commands())),
+                Some(Ask::Commands(p)) if p.picking() => Some((*v, p.id, p.commands(), p.note())),
                 _ => None,
             });
-            let palette = palette.map(|(session, commands)| berth_shell::nsh::PaletteData {
-                session,
-                items: self.palette_items(&model, commands.as_deref()),
-                recent: self.palette_recent.borrow().clone(),
-                loading: commands.is_none(),
-            });
+            let palette_owner = palette.as_ref().map(|p| p.0);
+            let palette =
+                palette.map(
+                    |(_, session, commands, note)| berth_shell::nsh::PaletteData {
+                        session,
+                        items: self.palette_items(&model, commands.as_deref()),
+                        recent: self.palette_recent.borrow().clone(),
+                        loading: commands.is_none(),
+                        note,
+                    },
+                );
             berth_shell::nsh::set_palette(handle(win), palette);
+            // 面板开着：别的弹层（现代输入框、查找框）都不画，免得在面板底下抢焦点。
             let form = views
                 .iter()
                 .find_map(|v| {
@@ -1729,8 +1747,14 @@ impl App {
                         crate::ask::shell_form(&pane, view, &chips, hints, failure),
                     ))
                 });
-            let (owner, form) = form.map_or((active, None), |(v, f)| (v, Some(f)));
-            let id = form.as_ref().map_or(String::new(), |f| f.id.clone());
+            let form = form.filter(|_| palette_owner.is_none());
+            let (owner, form) = form.map_or((palette_owner.unwrap_or(active), None), |(v, f)| {
+                (v, Some(f))
+            });
+            let id = match palette_owner {
+                Some(_) => "palette".to_string(),
+                None => form.as_ref().map_or(String::new(), |f| f.id.clone()),
+            };
             self.form_shown.borrow_mut().insert(win, (owner, id));
             berth_shell::nsh::set_form(handle(win), form);
         }
@@ -3406,10 +3430,13 @@ impl App {
         }
         match action {
             SidebarAction::Select(pane) => self.select_pane(win, pane),
-            SidebarAction::PaletteRun(id) => self.palette_run(win, w, &id),
+            SidebarAction::PaletteRun(id) => {
+                let owner = self.palette_owner(win).unwrap_or(w);
+                self.palette_run(win, owner, &id)
+            }
             SidebarAction::PaletteClose => {
-                self.answer(w, false);
-                self.focus_canvas(w);
+                let owner = self.palette_owner(win).unwrap_or(w);
+                self.answer(owner, false);
             }
             SidebarAction::TabSelect(tab) => {
                 let ws = self.tabs.borrow().current(win).map(|(w, _)| w.to_string());

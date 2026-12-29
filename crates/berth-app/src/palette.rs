@@ -86,20 +86,31 @@ impl Palette {
         self.picked.is_none() && self.sent.is_none() && self.pending.is_none()
     }
 
-    /// 快捷命令单子：(名字, 来源)；None = 还在取。
+    /// 快捷命令单子：(名字, 来源 `user` / `repo`)；None = 还在取。
     pub fn commands(&self) -> Option<Vec<(String, String)>> {
-        let source = |s: &str| match s {
-            "repo" => tr!("仓库").to_string(),
-            "user" => tr!("我的").to_string(),
-            other => other.to_string(),
-        };
         Some(
             self.list
                 .as_ref()?
                 .iter()
-                .map(|c| (c.name.clone(), source(&c.source)))
+                .map(|c| (c.name.clone(), c.source.clone()))
                 .collect(),
         )
+    }
+
+    /// 取单子出了错（原因）、或者有警告（第一条）：写在面板里。
+    pub fn note(&self) -> Option<String> {
+        match self.problem.is_empty() {
+            false => Some(self.problem.clone()),
+            true => self.warnings.first().cloned(),
+        }
+    }
+
+    /// 单子里叫 `name`、来自 `source` 的那条在第几个。
+    pub fn index_of(&self, source: &str, name: &str) -> Option<usize> {
+        self.list
+            .as_ref()?
+            .iter()
+            .position(|c| c.source == source && c.name == name)
     }
 
     /// 在命令面板里选了第 `n` 条：同表单里点了它。
@@ -358,6 +369,14 @@ mod tests {
             Some(Step::Run(r)) => r.args.into_iter().map(|a| (a.name, a.value)).collect(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn fetch_error_becomes_note() {
+        let mut p = Palette::new(1, "p".into());
+        p.reply(Err("连不上 daemon".into()));
+        assert_eq!(p.note().as_deref(), Some("连不上 daemon"));
+        assert_eq!(p.commands().map(|c| c.len()), Some(0));
     }
 
     #[test]

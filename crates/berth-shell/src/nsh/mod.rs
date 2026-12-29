@@ -2011,9 +2011,11 @@ pub fn BerthRoot() -> impl IntoElement {
                 },
                 {
                     let tick = signal(0_u32);
+                    let now = computed(move || palettes.get().get(&0).cloned());
+                    let session = computed(move || now.get().map(|d| d.session));
                     dynamic(move || {
                         tick.get();
-                        palette_for(&palettes.get(), 0, tick)
+                        palette_for(session.get(), now, 0, tick)
                     })
                 },
                 {
@@ -2069,16 +2071,19 @@ fn popup_for(popups: &BTreeMap<u32, String>, handle: u32, tick: Signal<u32>) -> 
     }
 }
 
+/// 命令面板：只在换了一次打开（session 变了）或者开 / 关时重建；同一次里数据变了由面板自己跟着 `now` 更新。
 fn palette_for(
-    palettes: &BTreeMap<u32, PaletteData>,
+    session: Option<u64>,
+    now: Memo<Option<PaletteData>>,
     handle: u32,
     tick: Signal<u32>,
 ) -> AnyElement {
-    let now = palettes
-        .get(&handle)
+    let snap = session.and_then(|_| now.get_untracked());
+    let id = snap
+        .as_ref()
         .map(|d| (format!("palette-{}", d.session), d.clone()));
-    match dialog::staged(&LAST_PALETTE, handle, now, tick) {
-        Some((d, stage)) => palette::panel(handle, d, stage),
+    match dialog::staged(&LAST_PALETTE, handle, id, tick) {
+        Some((d, stage)) => palette::panel(handle, d, now, stage),
         None => view().into_element(),
     }
 }
@@ -3884,9 +3889,11 @@ fn extra_window(
                 },
                 {
                     let tick = signal(0_u32);
+                    let now = computed(move || palettes.get().get(&handle).cloned());
+                    let session = computed(move || now.get().map(|d| d.session));
                     dynamic(move || {
                         tick.get();
-                        palette_for(&palettes.get(), handle, tick)
+                        palette_for(session.get(), now, handle, tick)
                     })
                 },
                 {
