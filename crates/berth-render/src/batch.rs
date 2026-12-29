@@ -64,6 +64,8 @@ pub struct BlockDecor {
     pub agent: bool,
     /// 卡片样式的圆角（点；画的时候按行高换成像素）。
     pub radius: u16,
+    /// 画「↻ ⋯」（重跑、更多）：悬停或选中的块。
+    pub actions: bool,
 }
 
 /// 命令块的外观。
@@ -76,6 +78,37 @@ pub enum BlockLook {
     Card,
     /// 只有块间线。
     Line,
+}
+
+/// 块头那一行最右边的字：agent 标记、失败的退出码、用时（一秒以上），悬停时再接「↻ ⋯」。
+pub fn block_label(b: &BlockDecor) -> Option<String> {
+    let code = b.exit.filter(|_| b.failed).map(|c| format!("✕ {c}"));
+    // 成功的用时：悬停那一块、或设了常驻才写；失败的总是写。
+    let show_meta = b.failed || b.meta_always || b.hovered;
+    let took = b
+        .duration_ms
+        .filter(|ms| show_meta && (*ms >= 1000 || b.failed))
+        .map(duration_label);
+    let label = match (code, took) {
+        (Some(c), Some(t)) => Some(format!("{c} · {t}")),
+        (c, t) => c.or(t),
+    };
+    let label = match (b.agent, label) {
+        (true, Some(l)) => Some(format!("✦ {l}")),
+        (true, None) => Some("✦".to_string()),
+        (false, l) => l,
+    };
+    match (b.actions, label) {
+        (true, Some(l)) => Some(format!("{l} ↻ ⋯")),
+        (true, None) => Some("↻ ⋯".to_string()),
+        (false, l) => l,
+    }
+}
+
+/// 标签（含「↻ ⋯」，共 `len` 个字）画在 `cols` 列宽的最右边（留 1 列）时，↻ 和 ⋯ 各在哪一列；放不下 = None。
+pub fn block_actions_cols(cols: u16, len: u16) -> Option<(u16, u16)> {
+    let from = cols.checked_sub(len + 1).filter(|f| *f > 0)?;
+    Some((from + len - 3, from + len - 1))
 }
 
 /// 「左边条」的颜色：失败红、在跑光标色；完成的很淡，悬停时深一点（照 AgentTerm）。
@@ -547,23 +580,8 @@ pub fn build_instances_decor(
                 ..solid(0.0, top + inset, 2.0 * thick, h, color)
             });
         }
-        // 块头：失败的退出码、用时（一秒以上的），写在提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
-        let code = b.exit.filter(|_| b.failed).map(|c| format!("✕ {c}"));
-        // 成功的用时：悬停那一块、或设了常驻才写；失败的总是写。
-        let show_meta = b.failed || b.meta_always || b.hovered;
-        let took = b
-            .duration_ms
-            .filter(|ms| show_meta && (*ms >= 1000 || b.failed))
-            .map(duration_label);
-        let label = match (code, took) {
-            (Some(c), Some(t)) => Some(format!("{c} · {t}")),
-            (c, t) => c.or(t),
-        };
-        let label = match (b.agent, label) {
-            (true, Some(l)) => Some(format!("✦ {l}")),
-            (true, None) => Some("✦".to_string()),
-            (false, l) => l,
-        };
+        // 块头：写在提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
+        let label = block_label(b);
         if let (Some(label), false) = (label, b.continues) {
             let color = match b.failed {
                 true => theme.ansi[9],

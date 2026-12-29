@@ -1870,6 +1870,26 @@ impl App {
     }
 
     /// 右键点在终端画面第 `y` 行：选中那里的命令块，弹出它的菜单。没有命令标记的画面：只给复制、粘贴。
+    /// 画布第 (`y`, `x`) 格是不是某个命令块头上的「↻ ⋯」（和画的时候同一套判断：那几格空着才画）。
+    fn block_action_at(&self, w: WindowId, grid: (u16, u16), y: u16, x: u16) -> Option<BlockClick> {
+        if !self.settings.borrow().blocks() {
+            return None;
+        }
+        let (cols, rows) = grid;
+        let decor = block_decor(
+            &self.model.borrow().blocks(w),
+            &self.settings.borrow().appearance.form,
+        );
+        let d = decor
+            .iter()
+            .find(|d| d.actions && !d.continues && d.top == y)?;
+        let len = berth_render::batch::block_label(d)?.chars().count() as u16;
+        let from = cols.checked_sub(len + 1)?;
+        let shown = frame_grid(self, w, cols, rows).0;
+        let blank = (from..cols).all(|c| matches!(shown.cell(c, y).text(), "" | " "));
+        blank.then(|| block_click(cols, len, x)).flatten()
+    }
+
     fn block_menu(self: &Rc<App>, w: WindowId, y: i32) {
         self.apply(Event::SelectBlock { window: w, y });
         // 右键那里有命令块才给块的操作（选中失败时之前选的已经清掉，不会对一个看不见的旧块做事）。
@@ -6080,6 +6100,28 @@ impl InputHandler for CanvasInput {
                     let Some(at) = pointer_at(ev, c.cell, grid) else {
                         return;
                     };
+                    // 点在命令块头的「↻ ⋯」上：重跑、弹块菜单，这一下不再交给选字。
+                    if (ev.kind, ev.button) == (MouseKind::Press, Some(MouseButton::Left))
+                        && at.0 >= 0
+                    {
+                        drop(canvases);
+                        match a.block_action_at(w, grid, at.0 as u16, at.1) {
+                            Some(BlockClick::Rerun) => {
+                                a.apply(Event::SelectBlock { window: w, y: at.0 });
+                                a.block_menu_chosen(w, 3);
+                                return;
+                            }
+                            Some(BlockClick::Menu) => {
+                                a.block_menu(w, at.0);
+                                return;
+                            }
+                            None => {}
+                        }
+                        canvases = a.canvases.borrow_mut();
+                    }
+                    let Some(c) = canvases.get_mut(&w) else {
+                        return;
+                    };
                     let what = match (ev.kind, ev.button) {
                         (MouseKind::Press, Some(MouseButton::Left)) => Pointer::Press {
                             clicks: c
@@ -7066,8 +7108,26 @@ fn block_decor(
             current: b.current,
             exit: b.exit,
             duration_ms: b.duration_ms,
+            actions: b.hovered || b.current,
         })
         .collect()
+}
+
+/// 块头上点中了哪个：重跑、更多。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlockClick {
+    Rerun,
+    Menu,
+}
+
+/// 标签（`len` 个字）画在 `cols` 列宽最右边时，第 `x` 列是不是 ↻ / ⋯。
+fn block_click(cols: u16, len: u16, x: u16) -> Option<BlockClick> {
+    let (rerun, menu) = berth_render::batch::block_actions_cols(cols, len)?;
+    match x {
+        x if x == rerun => Some(BlockClick::Rerun),
+        x if x == menu => Some(BlockClick::Menu),
+        _ => None,
+    }
 }
 
 /// 菜单项的 SF Symbols 图标（macOS 系统应用的习惯：只给常用的几项）。
@@ -7790,6 +7850,15 @@ fn install_hint(ssh_remote: Option<&str>, error: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn click_outside_actions_is_ignored() {
+        use super::BlockClick;
+        assert_eq!(super::block_click(80, 8, 76), Some(BlockClick::Rerun));
+        assert_eq!(super::block_click(80, 8, 78), Some(BlockClick::Menu));
+        assert_eq!(super::block_click(80, 8, 40), None);
+        assert_eq!(super::block_click(6, 8, 3), None);
+    }
 
     #[test]
     fn landing_uses_rebound_key() {

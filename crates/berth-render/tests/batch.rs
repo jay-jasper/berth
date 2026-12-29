@@ -678,3 +678,24 @@ fn agent_mark_glyph() {
     };
     assert_eq!(n(BlockDecor { agent: true, ..b }), n(b) + 1);
 }
+
+/// 块上的重跑、更多：标签末尾的「↻ ⋯」各在哪一列；放不下就没有。
+#[test]
+fn actions_cols_sit_at_the_right_edge() {
+    use berth_render::batch::{BlockDecor, block_actions_cols, block_label};
+    // "3.2s ↻ ⋯" 共 8 个字，80 列：从 71 列起，↻ 在 76，⋯ 在 78。
+    assert_eq!(block_actions_cols(80, 8), Some((76, 78)));
+    assert_eq!(block_actions_cols(6, 8), None);
+    let b = BlockDecor {
+        duration_ms: Some(3200),
+        hovered: true,
+        actions: true,
+        ..Default::default()
+    };
+    assert_eq!(block_label(&b).as_deref(), Some("3.2s ↻ ⋯"));
+    let quiet = BlockDecor {
+        actions: true,
+        ..Default::default()
+    };
+    assert_eq!(block_label(&quiet).as_deref(), Some("↻ ⋯"));
+}
