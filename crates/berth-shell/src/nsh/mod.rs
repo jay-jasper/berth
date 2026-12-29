@@ -938,8 +938,20 @@ fn composer_inset(handle: u32) -> f32 {
 /// 排着要写进 `COMPOSER_SIGNAL` 的高度：画的时候（effect、排版回调里）不写信号，留给 engine 下一轮写。
 static COMPOSER_PENDING: Mutex<BTreeMap<u32, f32>> = Mutex::new(BTreeMap::new());
 
-/// 记下窗口 `handle` 底部输入框占的高度（下一轮生效）。
+/// 输入框最高占多少（8 行字 + 小标签 + 工具栏 + 空隙，再宽裕些）。
+const COMPOSER_MAX: f32 = 280.0;
+
+/// 记下窗口 `handle` 底部输入框占的高度（下一轮生效）。量出来不像样的（比如排版回调报了整个窗口高）
+/// 封顶，免得终端区被挤成 0 高。
 fn set_composer_inset(handle: u32, h: f32) {
+    if !h.is_finite() || h > COMPOSER_MAX {
+        log::warn!("composer inset {h} out of range; capped");
+    }
+    let h = if h.is_finite() {
+        h.clamp(0.0, COMPOSER_MAX)
+    } else {
+        0.0
+    };
     let differs = COMPOSER_SIGNAL.with(|s| {
         s.borrow().as_ref().is_some_and(|c| {
             (c.get_untracked().get(&handle).copied().unwrap_or(0.0) - h).abs() >= 1.0
