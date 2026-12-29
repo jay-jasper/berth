@@ -66,7 +66,7 @@ impl Settings {
         }
         self.system = Some(look);
         let appearance = self.config().appearance;
-        let follows = follows_system(&appearance);
+        let follows = follows_system(&appearance, self.themes_dir().as_deref());
         if follows {
             let _ = self.set_look(&appearance);
         }
@@ -119,7 +119,8 @@ impl Settings {
         // 界面语言跟着设置走（改了设置，下一次画的时候就是新的）。
         berth_i18n::configure(&config.language);
         // 「系统」主题：界面还没报来系统的外观（刚启动）时先问一下系统是深色还是浅色，免得先闪一下浅色。
-        if self.system.is_none() && follows_system(&config.appearance) {
+        if self.system.is_none() && follows_system(&config.appearance, self.themes_dir().as_deref())
+        {
             self.system = initial_system();
         }
         let look = self.set_look(&config.appearance);
@@ -312,11 +313,12 @@ fn theme(c: &Config, term: &berth_theme::TermTokens) -> Theme {
     t
 }
 
-/// 配置用的是「系统」主题。
-fn follows_system(a: &berth_theme::AppearanceConfig) -> bool {
-    a.theme.as_deref().is_some_and(|t| {
+/// 外观跟着系统深浅走：用的是「系统」主题，或者什么都没选（默认的水滴，深色时换成系统深色）。
+fn follows_system(a: &berth_theme::AppearanceConfig, dir: Option<&std::path::Path>) -> bool {
+    let explicit = a.theme.as_deref().is_some_and(|t| {
         t == berth_theme::SYSTEM_THEME.0 || t.eq_ignore_ascii_case(berth_theme::SYSTEM_THEME.1)
-    })
+    });
+    explicit || berth_theme::default_look(a, dir)
 }
 
 /// 启动时问一下系统是不是深色（强调色等界面报来）：macOS 的 `AppleInterfaceStyle`、Windows 的
@@ -383,6 +385,19 @@ mod tests {
         s.reload();
         let _ = std::fs::remove_dir_all(&dir);
         s
+    }
+
+    /// 什么都没选的默认外观也跟着系统深浅走（设计基础 spec §2：深色时只换形状）。
+    #[test]
+    fn default_look_follows_system_dark() {
+        let mut s = with("");
+        let dark = berth_theme::SystemLook {
+            dark: true,
+            ..Default::default()
+        };
+        assert!(s.set_system(dark));
+        assert_eq!(s.appearance.theme.name, berth_theme::SYSTEM_THEME.0);
+        assert!(s.appearance.form.pills);
     }
 
     #[test]

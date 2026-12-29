@@ -2039,10 +2039,15 @@ fn current_confirms() -> BTreeMap<u32, ConfirmAsk> {
         .collect()
 }
 
-/// 答了最前面那个：拿掉它，告诉调用方，下一个接着弹。
-fn answer_confirm(handle: u32, yes: bool) {
+/// 答了最前面那个（`token` 对得上才算：同一下回车被全局键和按钮各报一次时不顺手答掉下一个）：
+/// 拿掉它，告诉调用方，下一个接着弹。
+fn answer_confirm(handle: u32, token: u64, yes: bool) {
     let ask = {
         let mut all = CONFIRMING.lock().expect("confirm lock");
+        let front = all.get(&handle).and_then(|q| q.front()).map(|a| a.0);
+        if front != Some(token) {
+            return;
+        }
         let ask = all.get_mut(&handle).and_then(|q| q.pop_front());
         if all.get(&handle).is_some_and(|q| q.is_empty()) {
             all.remove(&handle);
@@ -2059,7 +2064,7 @@ fn confirm_for(confirms: &BTreeMap<u32, ConfirmAsk>, handle: u32, tick: Signal<u
     let now = confirms
         .get(&handle)
         .map(|a| (format!("confirm-{}", a.0), a.clone()));
-    let Some(((_, title, message, yes, no), stage)) =
+    let Some(((token, title, message, yes, no), stage)) =
         dialog::staged(&LAST_CONFIRM, handle, now, tick)
     else {
         return view().into_element();
@@ -2073,10 +2078,15 @@ fn confirm_for(confirms: &BTreeMap<u32, ConfirmAsk>, handle: u32, tick: Signal<u
         for stroke in ["enter", "escape"] {
             nsh_core::element::on_key_with(stroke, options, move |k| {
                 if let Some(yes) = dialog::confirm_answer(k).or(dialog::confirm_answer(stroke)) {
-                    answer_confirm(handle, yes);
+                    answer_confirm(handle, token, yes);
                 }
             });
         }
+    }
+    // 焦点进确认框（落在「确定」上）：打的字不再落进后面的终端（原来的系统确认框也挡键盘）。
+    let yes_ref = nsh_core::element::element_ref();
+    if stage == dialog::Stage::Enter {
+        set_timeout(std::time::Duration::ZERO, move || yes_ref.focus());
     }
     use crate::form::ButtonKind;
     let card = dialog::card()
@@ -2096,11 +2106,16 @@ fn confirm_for(confirms: &BTreeMap<u32, ConfirmAsk>, handle: u32, tick: Signal<u
                     &no,
                     ButtonKind::Secondary,
                     true,
-                    move || answer_confirm(handle, false),
+                    None,
+                    move || answer_confirm(handle, token, false),
                 ))
-                .child(dialog::button(&yes, ButtonKind::Primary, true, move || {
-                    answer_confirm(handle, true)
-                })),
+                .child(dialog::button(
+                    &yes,
+                    ButtonKind::Primary,
+                    true,
+                    Some(yes_ref),
+                    move || answer_confirm(handle, token, true),
+                )),
         );
     dialog::frame(card, stage)
 }
@@ -3169,7 +3184,7 @@ fn form_popup(
             continue;
         }
         let action = b.action.clone();
-        buttons = buttons.child(dialog::button(&b.label, kind, b.enabled, move || {
+        buttons = buttons.child(dialog::button(&b.label, kind, b.enabled, None, move || {
             form_submit(handle, &action)
         }));
     }
@@ -3374,8 +3389,6 @@ fn window_body(
         .flex_1()
         .flex_col()
         .min_w(px(0.0))
-        // 顶栏和终端同一个底色：内容区看上去是一整块（设计基础：区块无缝、低对比）。
-        .bg(|| AdaptiveColor::from(appearance::term_bg()))
         // 窗口里画的菜单栏：Linux 上系统不显示应用菜单，总是画；Windows 隐藏了标题栏时画（spec §5.9）。
         .child(dynamic(menu_bar_row))
         .child(dynamic(move || {
@@ -3747,12 +3760,14 @@ fn new_pane_popup(handle: u32, default: String, stage: dialog::Stage) -> AnyElem
             tr!("取消"),
             ButtonKind::Secondary,
             true,
+            None,
             move || close_popup(handle),
         ))
         .child(dialog::button(
             tr!("新建"),
             ButtonKind::Primary,
             true,
+            None,
             move || submit_current(handle),
         ));
     let card = dialog::card()
@@ -4518,6 +4533,30 @@ fn snap_even(sizes: &[f32]) -> Option<Vec<f32>> {
     let even = total / sizes.len() as f32;
     let off = sizes.iter().map(|s| (s - even).abs()).fold(0.0, f32::max);
     (off > 0.5 && off < total * 0.04).then(|| vec![even; sizes.len()])
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::*;
+
+    /// 回车按得快（全局键和按钮都答了一次）：只答这一个，排在后面的不被顺手答掉。
+    #[test]
+    fn a_confirm_is_answered_once() {
+        let w = 9_001;
+        CONFIRMING.lock().unwrap().insert(
+            w,
+            [
+                (1, "a".into(), String::new(), "y".into(), "n".into()),
+                (2, "b".into(), String::new(), "y".into(), "n".into()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        answer_confirm(w, 1, true);
+        answer_confirm(w, 1, true);
+        assert_eq!(current_confirms().get(&w).map(|a| a.0), Some(2));
+        CONFIRMING.lock().unwrap().remove(&w);
+    }
 }
 
 #[cfg(test)]

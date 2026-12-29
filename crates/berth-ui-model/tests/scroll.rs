@@ -847,10 +847,14 @@ fn programs_write_the_clipboard_only_by_the_rules() {
             })
             .unwrap()
     };
+    // 没有 pane 时提示写在落地页上（侧栏刷新时带过去）：出现、消失都要刷新侧栏。
+    let sidebar = |fx: &[Effect]| fx.iter().any(|e| matches!(e, Effect::RedrawSidebar));
+    assert!(sidebar(&fx));
     let (old, new) = (id(&fx), id(&ask(&mut r, "p")));
     r.handle(Event::ToastExpired { window: W, id: old });
     assert!(!r.lines()[0].is_empty());
-    r.handle(Event::ToastExpired { window: W, id: new });
+    let gone = r.handle(Event::ToastExpired { window: W, id: new });
+    assert!(sidebar(&gone));
     assert!(r.lines()[0].is_empty());
     // 别的 pane、窗口失去焦点之后才到的、用户禁了的：都不写。
     assert!(!wrote(&ask(&mut r, "other")));

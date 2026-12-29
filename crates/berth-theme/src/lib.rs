@@ -18,4 +18,6 @@ pub use derive::{TermTokens, Tokens, UI_TOKENS, derive};
 pub use form::Form;
 pub use metrics::Metrics;
 pub use model::{Appearance, Backdrop, Fit, Glow, Seeds, TerminalColors, ThemeFile};
-pub use resolve::{AppearanceConfig, Os, Resolved, SYSTEM_THEME, SystemLook, list_themes, resolve};
+pub use resolve::{
+    AppearanceConfig, Os, Resolved, SYSTEM_THEME, SystemLook, default_look, list_themes, resolve,
+};

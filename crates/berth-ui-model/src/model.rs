@@ -1189,6 +1189,8 @@ impl AppModel {
         if let Some(win) = self.windows.get_mut(&window) {
             win.toast = Some((id, text));
             fx.push(Effect::RedrawCanvas(window));
+            // 没有 pane 时提示写在落地页上，落地页跟着侧栏刷新。
+            fx.push(Effect::RedrawSidebar);
             fx.push(Effect::Toast { window, id });
         }
     }
@@ -3466,6 +3468,7 @@ impl AppModel {
                 {
                     win.toast = None;
                     fx.push(Effect::RedrawCanvas(window));
+                    fx.push(Effect::RedrawSidebar);
                 }
             }
             Event::Copy(window) => self.copy(window, false, &mut fx),

@@ -122,6 +122,14 @@ pub(super) fn card() -> nsh_core::element::View {
     }
 }
 
+/// 覆盖层接不接点击：平时只有卡片接，退场中的都不接。
+pub(super) fn root_events(stage: Stage) -> nsh_core::PointerEvents {
+    match stage {
+        Stage::Leave => nsh_core::PointerEvents::None,
+        _ => nsh_core::PointerEvents::BoxNone,
+    }
+}
+
 /// 把卡片放进覆盖层：上面一层压暗，卡片从标题栏下方出来，按 `stage` 进场 / 退场。
 pub(super) fn frame(card: nsh_core::element::View, stage: Stage) -> AnyElement {
     let motion = look().form.dialog_motion;
@@ -183,6 +191,8 @@ pub(super) fn frame(card: nsh_core::element::View, stage: Stage) -> AnyElement {
         .right_0()
         .top_0()
         .bottom_0()
+        // 覆盖层本身不接点击（照旧能点终端、侧栏）；退场中的整个不接。
+        .pointer_events(root_events(stage))
         .child(scrim)
         .child(
             view()
@@ -193,10 +203,7 @@ pub(super) fn frame(card: nsh_core::element::View, stage: Stage) -> AnyElement {
                 .flex_row()
                 .justify_center()
                 // 退场中的卡片不接点击（新弹窗可以直接顶上）。
-                .pointer_events(move || match now.get() {
-                    Stage::Leave => nsh_core::PointerEvents::None,
-                    _ => nsh_core::PointerEvents::BoxNone,
-                })
+                .pointer_events(root_events(stage))
                 .child(card),
         )
         .into_element()
@@ -207,6 +214,7 @@ pub(super) fn button(
     label: &str,
     kind: crate::form::ButtonKind,
     enabled: bool,
+    focus: Option<nsh_core::element::ElementRef>,
     on_press: impl Fn() + 'static,
 ) -> AnyElement {
     use crate::form::ButtonKind;
@@ -233,6 +241,9 @@ pub(super) fn button(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tok(fg)),
         );
+    if let Some(r) = focus {
+        el = el.element_ref(&r);
+    }
     if enabled {
         el = el
             .hover(move |s| s.bg(tok(hover)))
@@ -262,6 +273,14 @@ mod tests {
     fn no_motion_only_fades() {
         let p = pose(Stage::Enter, DialogMotion::Drop, false);
         assert_eq!((p.dy, p.sx, p.sy, p.alpha), (0.0, 1.0, 1.0, 0.0));
+    }
+
+    /// 覆盖层不挡窗口：只有卡片接点击；退场中的整个不接（新弹窗可以直接顶上）。
+    #[test]
+    fn overlay_lets_clicks_through() {
+        assert_eq!(root_events(Stage::Shown), nsh_core::PointerEvents::BoxNone);
+        assert_eq!(root_events(Stage::Enter), nsh_core::PointerEvents::BoxNone);
+        assert_eq!(root_events(Stage::Leave), nsh_core::PointerEvents::None);
     }
 
     #[test]

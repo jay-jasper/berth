@@ -752,6 +752,19 @@ pub fn default_form(theme: &str) -> &'static str {
     }
 }
 
+/// 什么都没选（没写主题，风格也是默认的水滴，风格也没带配色）：浅色用水滴配色，系统深色时只换形状、
+/// 颜色跟系统走。这种配置和「系统」主题一样要跟着系统的深浅重算。
+pub fn default_look(cfg: &AppearanceConfig, dir: Option<&Path>) -> bool {
+    let picked = cfg.style.as_deref().or(cfg.form.as_deref());
+    let style = picked.and_then(|n| crate::style::find_style(n, dir));
+    cfg.theme.is_none()
+        && style.as_ref().is_none_or(|s| s.theme.is_none())
+        && match picked {
+            None => true,
+            Some(_) => style.is_some_and(|s| s.name == crate::style::DEFAULT_STYLE),
+        }
+}
+
 pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved, Vec<String>) {
     let mut w = Vec::new();
     // 风格「连配色一起存」时带的配色：没写 theme 时用它。
@@ -761,14 +774,7 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         .or(cfg.form.as_deref())
         .and_then(|n| crate::style::find_style(n, dir))
         .and_then(|s| s.theme);
-    // 什么都没选（没写主题，风格也是默认的水滴）：浅色用水滴配色，系统深色时只换形状、颜色跟系统走。
-    let picked_style = cfg.style.as_deref().or(cfg.form.as_deref());
-    let default_look = cfg.theme.is_none()
-        && style_theme.is_none()
-        && picked_style.is_none_or(|n| {
-            crate::style::find_style(n, dir).is_some_and(|s| s.name == crate::style::DEFAULT_STYLE)
-        });
-    let fallback = match (default_look, cfg.system.is_some_and(|s| s.dark)) {
+    let fallback = match (default_look(cfg, dir), cfg.system.is_some_and(|s| s.dark)) {
         (true, true) => SYSTEM_THEME.0,
         (true, false) => crate::LIQUID_THEME,
         (false, _) => crate::DEFAULT_THEME,
