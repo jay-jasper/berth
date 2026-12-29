@@ -44,7 +44,7 @@ pub fn form(language: &str) -> Form {
         },
         Item::Section(tr!("开始之前").into()),
         Item::Row {
-            label: tr!("界面语言").into(),
+            label: tr!("语言").into(),
             help: String::new(),
             tag: String::new(),
             control: Box::new(Item::Choice {
