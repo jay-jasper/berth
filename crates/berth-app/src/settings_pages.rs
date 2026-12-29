@@ -460,6 +460,17 @@ fn page_buttons(page: &str) -> Vec<Button> {
     }
 }
 
+/// 改了什么时候生效的小标签：看说明原文写没写（新开的 pane 才生效、重启才生效）。
+fn when_applied(desc: &str) -> &'static str {
+    if desc.contains("重启") {
+        tr!("重启后生效")
+    } else if desc.contains("新开的 pane 生效") || desc.contains("新开的 pane 才") {
+        tr!("新 pane 生效")
+    } else {
+        ""
+    }
+}
+
 /// 一项的控件与说明。`typed`：上次填的（保存出错时照原样摆回去）。
 fn items_of(f: &Field, typed: Option<&Submit>) -> Vec<Item> {
     let value = typed
@@ -490,7 +501,7 @@ fn items_of(f: &Field, typed: Option<&Submit>) -> Vec<Item> {
     vec![Item::Row {
         label: f.label.1.into(),
         help: f.desc.1.into(),
-        tag: String::new(),
+        tag: when_applied(f.desc.0).into(),
         control: Box::new(control),
     }]
 }
@@ -713,6 +724,17 @@ mod tests {
             i,
             Item::Toggle { .. } | Item::Choice { .. } | Item::Input { .. }
         )));
+    }
+
+    /// 说明里写了「新开的 pane 生效」的项，行上带小标签（设置与弹窗 spec：重启 / 新 pane 才生效的标出来）。
+    #[test]
+    fn new_pane_settings_are_tagged() {
+        let f = form("terminal", &Config::default(), None, None, "");
+        let tag = f.items.iter().find_map(|i| match i {
+            Item::Row { label, tag, .. } if label == tr!("shell 集成") => Some(tag.clone()),
+            _ => None,
+        });
+        assert_eq!(tag.as_deref(), Some(tr!("新 pane 生效")));
     }
 
     #[test]
