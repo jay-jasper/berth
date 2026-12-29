@@ -391,6 +391,8 @@ mod tests {
         let file = dir.join("config.toml");
         std::fs::write(&file, text).unwrap();
         let mut s = Settings::new(Some(file));
+        // 不跟着跑测试这台机器的深浅色走：从浅色开始。
+        s.set_system(berth_theme::SystemLook::default());
         s.reload();
         let _ = std::fs::remove_dir_all(&dir);
         s
@@ -473,6 +475,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config.toml");
         let mut s = Settings::new(Some(file.clone()));
+        s.set_system(berth_theme::SystemLook::default());
         assert!(!s.changed());
         s.reload();
         assert_eq!(
