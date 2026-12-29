@@ -78,6 +78,16 @@ pub enum BlockLook {
     Line,
 }
 
+/// 「左边条」的颜色：失败红、在跑光标色；完成的很淡，悬停时深一点（照 AgentTerm）。
+pub fn edge_bar_color(theme: &Theme, failed: bool, running: bool, hovered: bool) -> [u8; 4] {
+    match (failed, running, hovered) {
+        (true, _, _) => theme.ansi[9],
+        (_, true, _) => theme.cursor,
+        (_, _, true) => toward(theme.bg, theme.fg, 0.22),
+        _ => toward(theme.bg, theme.fg, 0.08),
+    }
+}
+
 /// 用时的写法：`850ms`、`3.2s`、`2m 5s`、`1h 3m`。
 pub fn duration_label(ms: u64) -> String {
     match ms {
@@ -89,7 +99,7 @@ pub fn duration_label(ms: u64) -> String {
 }
 
 /// `a` 往 `b` 靠 `k`（0–1）。
-fn toward(a: [u8; 4], b: [u8; 4], k: f32) -> [u8; 4] {
+pub fn toward(a: [u8; 4], b: [u8; 4], k: f32) -> [u8; 4] {
     let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * k).round() as u8;
     [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]), 255]
 }
@@ -461,6 +471,20 @@ pub fn build_instances_decor(
             toward(theme.bg, theme.fg, 0.06),
         ));
     }
+    // 「左边条」悬停的那一块：底色微微提亮。
+    for b in decor
+        .blocks
+        .iter()
+        .filter(|b| b.look == BlockLook::Edge && b.hovered && !b.current && b.top < b.end)
+    {
+        out.push(solid(
+            0.0,
+            f32::from(b.top) * ch,
+            width,
+            f32::from(b.end.min(grid.rows) - b.top) * ch,
+            toward(theme.bg, theme.fg, 0.025),
+        ));
+    }
     // 卡片样式：每块垫一层很淡的底（也在各格背景下面）。
     for b in decor
         .blocks
@@ -499,7 +523,8 @@ pub fn build_instances_decor(
     }
     for b in decor.blocks.iter().filter(|b| b.top < grid.rows) {
         let (top, end) = (f32::from(b.top) * ch, f32::from(b.end.min(grid.rows)) * ch);
-        if !b.continues && b.top > 0 {
+        // 块间横线只在「只有线」「卡片」画法里画；「左边条」靠竖线和间距分块（照 AgentTerm）。
+        if !b.continues && b.top > 0 && b.look != BlockLook::Edge {
             out.push(solid(
                 0.0,
                 top,
@@ -510,13 +535,17 @@ pub fn build_instances_decor(
         }
         let bar = match (b.look, b.failed, b.running) {
             (BlockLook::Line, _, _) => None,
-            (_, true, _) => Some(theme.ansi[9]),
-            (_, _, true) => Some(theme.cursor),
-            (BlockLook::Edge, _, _) => Some(toward(theme.bg, theme.fg, 0.18)),
-            (BlockLook::Card, _, _) => None,
+            (BlockLook::Card, false, false) => None,
+            _ => Some(edge_bar_color(theme, b.failed, b.running, b.hovered)),
         };
         if let Some(color) = bar {
-            out.push(solid(0.0, top, 2.0 * thick, end - top, color));
+            // 上下各缩进 3、两头圆角：一节一节的细竖线，不连成一根长杆。
+            let inset = 3.0 * thick;
+            let h = (end - top - 2.0 * inset).max(thick);
+            out.push(Instance {
+                kind: KIND_ROUNDED | ((thick.round() as u32).min(0xffff) << 16),
+                ..solid(0.0, top + inset, 2.0 * thick, h, color)
+            });
         }
         // 块头：失败的退出码、用时（一秒以上的），写在提示符那一行最右边，那几格空着才画（不盖住右边的提示符）。
         let code = b.exit.filter(|_| b.failed).map(|c| format!("✕ {c}"));

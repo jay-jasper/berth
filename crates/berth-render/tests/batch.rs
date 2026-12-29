@@ -454,16 +454,59 @@ fn command_blocks_draw_separators_bars_and_the_current_tint() {
     let rects = solids(&out);
     // 选中的块：从第 2 行到底，整行宽。
     assert!(rects.contains(&[0.0, 32.0, 32.0, 32.0]), "{rects:?}");
-    // 分隔线只在第二块顶上（第一块接着上面的输出）。
+    // 「左边条」（默认）不画块间横线（照 AgentTerm，靠竖线和间距分块）。
+    assert!(
+        !rects.iter().any(|r| r[3] == 1.0 && r[2] == 32.0),
+        "{rects:?}"
+    );
+    // 失败的红条：上下各缩进 3、两头圆角。
+    assert!(
+        out.iter()
+            .any(|i| i.rect == [0.0, 35.0, 2.0, 26.0] && i.color == theme.ansi[9])
+    );
+}
+
+/// 「只有线」画法：块之间一条细线（接着上面输出的不画）。
+#[test]
+fn line_look_draws_separators() {
+    use berth_render::batch::{BlockDecor, BlockLook};
+    let g = no_cursor(grid(b"", 4, 4));
+    let block = |top, end, continues| BlockDecor {
+        top,
+        end,
+        continues,
+        look: BlockLook::Line,
+        ..Default::default()
+    };
+    let out = build_decor(
+        &g,
+        Decor {
+            blocks: vec![block(0, 2, true), block(2, 4, false)],
+            ..Default::default()
+        },
+    );
+    let rects = solids(&out);
     assert!(rects.contains(&[0.0, 32.0, 32.0, 1.0]), "{rects:?}");
     assert!(
         !rects.iter().any(|r| r[1] == 0.0 && r[3] == 1.0),
         "{rects:?}"
     );
-    // 失败的红条：整块那么高。
-    assert!(out.iter().any(|i| i.kind == KIND_SOLID
-        && i.rect == [0.0, 32.0, 2.0, 32.0]
-        && i.color == theme.ansi[9]));
+}
+
+/// 完成的块：竖线很淡；悬停时深一点。
+#[test]
+fn finished_edge_bar_is_faint() {
+    use berth_render::batch::edge_bar_color;
+    let t = Theme::default();
+    assert_eq!(
+        edge_bar_color(&t, false, false, false),
+        berth_render::batch::toward(t.bg, t.fg, 0.08)
+    );
+    assert_eq!(
+        edge_bar_color(&t, false, false, true),
+        berth_render::batch::toward(t.bg, t.fg, 0.22)
+    );
+    assert_eq!(edge_bar_color(&t, true, false, false), t.ansi[9]);
 }
 
 /// 失败的块：提示符那一行最右边画退出码（那几格空着才画）。
@@ -519,7 +562,7 @@ fn durations_read_naturally() {
             },
         )
         .iter()
-        .filter(|i| i.kind != KIND_SOLID)
+        .filter(|i| matches!(i.kind & 0xff, 1 | 2))
         .count()
     };
     // "$ x" 两个字形；快的不写用时，慢的写（"3.2s" 四个）。
@@ -557,7 +600,8 @@ fn line_style_has_no_edge_bar() {
         look: BlockLook::Edge,
         ..b
     };
-    assert!(solids(&blocks_with(edge)).iter().any(|r| r[2] == 2.0));
+    // 竖线现在是圆角的一节（不再是纯色矩形）。
+    assert!(blocks_with(edge).iter().any(|i| i.rect[2] == 2.0));
 }
 
 /// blocks.style = card：每块垫一层底。
@@ -596,7 +640,7 @@ fn meta_only_on_hover_unless_always() {
     let glyphs = |b| {
         blocks_with(b)
             .iter()
-            .filter(|i| i.kind != KIND_SOLID)
+            .filter(|i| matches!(i.kind & 0xff, 1 | 2))
             .count()
     };
     assert_eq!(glyphs(b), 2);
@@ -629,7 +673,7 @@ fn agent_mark_glyph() {
     let n = |b| {
         blocks_with(b)
             .iter()
-            .filter(|i| i.kind != KIND_SOLID)
+            .filter(|i| matches!(i.kind & 0xff, 1 | 2))
             .count()
     };
     assert_eq!(n(BlockDecor { agent: true, ..b }), n(b) + 1);
