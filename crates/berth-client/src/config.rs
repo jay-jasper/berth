@@ -87,8 +87,18 @@ pub struct Config {
 }
 
 /// `[app] icon` 能写的：`packaging/icons` 里的那几套。
-pub const APP_ICONS: [&str; 8] = [
-    "dusk", "harbor", "mint", "ocean", "grape", "paper", "ink", "sakura",
+pub const APP_ICONS: [&str; 11] = [
+    "bay",
+    "night",
+    "porcelain",
+    "dusk",
+    "harbor",
+    "mint",
+    "ocean",
+    "grape",
+    "paper",
+    "ink",
+    "sakura",
 ];
 
 /// `[notify] events` 能写的；缺省是前三个。
@@ -810,7 +820,7 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
             let name = v.as_str().filter(|n| APP_ICONS.contains(n));
             c.app_icon = name
                 .ok_or(tr!(
-                    "只能是 dusk、harbor、mint、ocean、grape、paper、ink、sakura"
+                    "只能是 bay、night、porcelain、dusk、harbor、mint、ocean、grape、paper、ink、sakura"
                 ))?
                 .into();
         }

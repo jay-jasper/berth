@@ -3,11 +3,24 @@
 use crate::ThemeFile;
 
 /// 程序坞图标的 8 套（与 `berth_client::config::APP_ICONS` 一致；那边的测试断言两边相同）。
-pub const ICONS: [&str; 8] = [
-    "dusk", "harbor", "mint", "ocean", "grape", "paper", "ink", "sakura",
+pub const ICONS: [&str; 11] = [
+    "bay",
+    "night",
+    "porcelain",
+    "dusk",
+    "harbor",
+    "mint",
+    "ocean",
+    "grape",
+    "paper",
+    "ink",
+    "sakura",
 ];
 
 pub const DEFAULT_THEME: &str = "暮色";
+
+/// 默认风格（水滴）在浅色时配的主题。
+pub const LIQUID_THEME: &str = "水滴";
 
 const FILES: &[&str] = &[
     include_str!("../themes/dusk.toml"),
@@ -19,6 +32,7 @@ const FILES: &[&str] = &[
     include_str!("../themes/grape.toml"),
     include_str!("../themes/ink.toml"),
     include_str!("../themes/sakura.toml"),
+    include_str!("../themes/liquid.toml"),
     include_str!("../themes/tao.toml"),
     include_str!("../themes/xiangcheng-muzi.toml"),
     include_str!("../themes/yeqing-tuifei.toml"),
@@ -56,8 +70,8 @@ pub fn find_builtin(name: &str) -> Option<ThemeFile> {
 mod tests {
     use super::*;
 
-    const ORIGINAL: [&str; 9] = [
-        "暮色", "晚霞", "纸面", "港湾", "薄荷", "深海", "葡萄", "墨", "樱",
+    const ORIGINAL: [&str; 10] = [
+        "暮色", "晚霞", "纸面", "港湾", "薄荷", "深海", "葡萄", "墨", "樱", "水滴",
     ];
 
     /// 界面重做 spec §5.4：中国风家族恰好五套。
@@ -109,12 +123,12 @@ mod tests {
         assert_eq!(builtins().len(), FILES.len());
     }
 
-    /// 原创的 9 套对比度本来就要够（不靠推导时调）；经典配色照官方的值，被调过可以。
+    /// 原创的 10 套对比度本来就要够（不靠推导时调）；经典配色照官方的值，被调过可以。
     #[test]
     fn originals_need_no_contrast_fixes() {
-        let names: Vec<String> = builtins().iter().take(9).map(|t| t.name.clone()).collect();
+        let names: Vec<String> = builtins().iter().take(10).map(|t| t.name.clone()).collect();
         assert_eq!(names, ORIGINAL);
-        for t in builtins().iter().take(9) {
+        for t in builtins().iter().take(10) {
             let (_, w) = crate::derive(t);
             assert!(w.is_empty(), "{}: {w:?}", t.name);
         }

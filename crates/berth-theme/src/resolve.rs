@@ -761,11 +761,23 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
         .or(cfg.form.as_deref())
         .and_then(|n| crate::style::find_style(n, dir))
         .and_then(|s| s.theme);
+    // 什么都没选（没写主题，风格也是默认的水滴）：浅色用水滴配色，系统深色时只换形状、颜色跟系统走。
+    let picked_style = cfg.style.as_deref().or(cfg.form.as_deref());
+    let default_look = cfg.theme.is_none()
+        && style_theme.is_none()
+        && picked_style.is_none_or(|n| {
+            crate::style::find_style(n, dir).is_some_and(|s| s.name == crate::style::DEFAULT_STYLE)
+        });
+    let fallback = match (default_look, cfg.system.is_some_and(|s| s.dark)) {
+        (true, true) => SYSTEM_THEME.0,
+        (true, false) => crate::LIQUID_THEME,
+        (false, _) => crate::DEFAULT_THEME,
+    };
     let name = cfg
         .theme
         .as_deref()
         .or(style_theme.as_deref())
-        .unwrap_or(crate::DEFAULT_THEME);
+        .unwrap_or(fallback);
     let system = name == SYSTEM_THEME.0 || name.eq_ignore_ascii_case(SYSTEM_THEME.1);
     let found = match system {
         // 还没读到系统的外观：先按浅色、主题自己的强调色。
@@ -859,6 +871,40 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn liquid_is_the_default() {
+        use crate::form::*;
+        let (r, w) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(
+            (r.form.row_style, r.form.dialog_look, r.theme.name.as_str()),
+            (RowStyle::Pill, DialogLook::Glass, "水滴")
+        );
+    }
+
+    #[test]
+    fn default_theme_follows_system_dark() {
+        let cfg = AppearanceConfig {
+            system: Some(SystemLook {
+                dark: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let r = resolve(&cfg, None, Os::MacOs).0;
+        assert_eq!((r.form.pills, r.theme.name.as_str()), (true, "系统"));
+    }
+
+    #[test]
+    fn chosen_theme_keeps_liquid_shape() {
+        let cfg = AppearanceConfig {
+            theme: Some("墨".into()),
+            ..Default::default()
+        };
+        let r = resolve(&cfg, None, Os::MacOs).0;
+        assert_eq!((r.form.pills, r.theme.name.as_str()), (true, "墨"));
+    }
 
     #[test]
     fn new_style_keys_parse() {
@@ -987,10 +1033,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_dusk_and_flat() {
+    fn defaults_are_liquid_and_flat() {
         let (r, w) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(r.theme.name, "暮色");
+        assert_eq!(r.theme.name, "水滴");
         assert_eq!(
             (r.form.panels, r.form.title_bar),
             (Panels::Flat, TitleBar::Unified)

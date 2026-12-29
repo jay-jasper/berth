@@ -5,7 +5,7 @@ use std::path::Path;
 use crate::form::Form;
 
 /// 默认风格。
-pub const DEFAULT_STYLE: &str = "玻璃";
+pub const DEFAULT_STYLE: &str = "水滴";
 
 /// 读进来的风格文件：各节摊平成 `节.键`。
 #[derive(Clone, Debug, PartialEq)]
@@ -21,7 +21,8 @@ pub struct StyleFile {
     pub stem: String,
 }
 
-const BUILTIN: [(&str, &str); 9] = [
+const BUILTIN: [(&str, &str); 10] = [
+    ("liquid", include_str!("../styles/liquid.toml")),
     ("glass", include_str!("../styles/glass.toml")),
     ("organic", include_str!("../styles/organic.toml")),
     ("modernist", include_str!("../styles/modernist.toml")),
@@ -272,7 +273,11 @@ mod tests {
             .form;
             assert_eq!(f.tabs_place, TabsPlace::Sidebar, "{}", st.name);
             assert_eq!(f.tab_bar_show, TabShow::Multiple, "{}", st.name);
-            assert_eq!(f.row_style, RowStyle::Plain, "{}", st.name);
+            let row = match st.name == DEFAULT_STYLE {
+                true => RowStyle::Pill,
+                false => RowStyle::Plain,
+            };
+            assert_eq!(f.row_style, row, "{}", st.name);
             assert_eq!(f.row_lines, 1, "{}", st.name);
         }
     }
@@ -288,8 +293,8 @@ mod tests {
     }
 
     #[test]
-    fn glass_is_the_default_layout() {
-        let (r, w) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
+    fn glass_keeps_sidebar_layout() {
+        let (r, w) = resolve(&cfg_style("玻璃"), None, Os::MacOs);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(r.style, "玻璃");
         assert_eq!(r.form.tabs_place, TabsPlace::Sidebar);
@@ -382,7 +387,7 @@ mod tests {
     fn a_broken_style_file_says_why() {
         let d = tempdir_with("styles/mine.toml", "name = \"我的\"\n[shape\nradius = 3\n");
         let (r, w) = resolve(&cfg_style("mine"), Some(&d.join("themes")), Os::MacOs);
-        assert_eq!(r.style, "玻璃");
+        assert_eq!(r.style, DEFAULT_STYLE);
         assert!(w.iter().any(|x| x.contains("mine.toml")), "{w:?}");
     }
 

@@ -12,7 +12,7 @@ pub mod resolve;
 pub mod style;
 pub mod wash;
 
-pub use builtin::{DEFAULT_THEME, ICONS, builtins, find_builtin};
+pub use builtin::{DEFAULT_THEME, ICONS, LIQUID_THEME, builtins, find_builtin};
 pub use color::Rgba;
 pub use derive::{TermTokens, Tokens, UI_TOKENS, derive};
 pub use form::Form;

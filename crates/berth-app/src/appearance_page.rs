@@ -886,6 +886,34 @@ pub fn form(page: &Page, os: Os) -> Form {
                 Some(("shape.seal", tr!("印章"))),
                 toggle("shape.seal", tr!("侧栏底部的「泊」印章"), values),
             ),
+            (
+                Some(("shape.controls", tr!("控件尺寸"))),
+                chips(
+                    "shape.controls",
+                    &[("native", tr!("照系统")), ("tight", tr!("紧凑"))],
+                    values,
+                ),
+            ),
+            (
+                Some(("shape.pills", tr!("胶囊形"))),
+                toggle("shape.pills", tr!("按钮、输入框、行都是胶囊形"), values),
+            ),
+            (
+                Some(("dialog.look", tr!("弹窗材质"))),
+                chips(
+                    "dialog.look",
+                    &[("solid", tr!("实色")), ("glass", tr!("玻璃"))],
+                    values,
+                ),
+            ),
+            (
+                Some(("dialog.motion", tr!("弹窗动画"))),
+                chips(
+                    "dialog.motion",
+                    &[("pop", tr!("轻弹")), ("drop", tr!("水滴"))],
+                    values,
+                ),
+            ),
         ],
         &mut items,
     );
@@ -962,6 +990,7 @@ pub fn form(page: &Page, os: Os) -> Form {
                     ("stripe", tr!("彩条")),
                     ("filled", tr!("填色")),
                     ("plain", tr!("无")),
+                    ("pill", tr!("胶囊")),
                 ],
                 values,
             ),
@@ -1188,7 +1217,7 @@ mod tests {
     #[test]
     fn previewing_a_theme_matches_saving_it() {
         let mut p = page(AppearanceConfig::default());
-        assert_eq!(p.values["style"], "玻璃");
+        assert_eq!(p.values["style"], "水滴");
         pick(&mut p, "theme", "晚霞");
         // 晚霞默认配浮起：预览里就是浮起。
         let preview = resolved(&p.draft());
@@ -1259,7 +1288,7 @@ mod tests {
             back.form.cursor_style,
             berth_theme::form::CursorStyle::Block
         );
-        assert_eq!(back.style, "玻璃");
+        assert_eq!(back.style, "水滴");
     }
 
     /// 换风格不动字号、终端这些个人偏好（spec §5.7）。

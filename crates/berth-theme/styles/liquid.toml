@@ -1,0 +1,23 @@
+# 水滴（默认）：冷白玻璃、胶囊、紧凑尺寸，弹窗像水滴落下（设计基础 spec §2）。
+name = "水滴"
+name_en = "Liquid"
+pairs_with = "水滴"
+
+[window]
+material = true
+
+[shape]
+controls = "tight"
+pills = true
+
+[dialog]
+look = "glass"
+motion = "drop"
+
+[tabs]
+place = "sidebar"
+show = "multiple"
+
+[sidebar]
+row_style = "pill"
+row_lines = 1

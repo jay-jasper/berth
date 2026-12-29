@@ -1,0 +1,42 @@
+# Berth 原创，水滴风格的配色（设计基础 spec §2），与 packaging/icons/bay.svg 成对。
+name = "水滴"
+name_en = "Liquid"
+family = "Berth 原创"
+appearance = "light"
+pairs_with_icon = "bay"
+
+[seeds]
+background = "#f5f7f5"
+text = "#1d211f"
+accent = "#2f7d6b"
+accent2 = "#3f6fb0"
+success = "#2f8a4e"
+warning = "#a87a12"
+danger = "#c8453b"
+
+[overrides]
+"bg.sidebar" = "#eaeeeb"
+"fg.secondary" = "#5c6460"
+"fg.tertiary" = "#9aa19d"
+
+[terminal]
+background = "#f5f7f5"
+foreground = "#2a2e2c"
+palette = [
+  "#2a2e2c",
+  "#c4453b",
+  "#2f8a3e",
+  "#9a7412",
+  "#2f6fb3",
+  "#9a46ad",
+  "#1f8383",
+  "#737a76",
+  "#6b726e",
+  "#d6564b",
+  "#3a9e4b",
+  "#b0861a",
+  "#3f82c9",
+  "#ad57c0",
+  "#2a9797",
+  "#858c88",
+]

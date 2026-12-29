@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="1024" height="1024">
+  <!-- Berth 原创：U 形泊位与一条光标（设计基础 spec §5）。 -->
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d3a46"/><stop offset="1" stop-color="#111820"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.18"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#shine)"/>
+  <path d="M40 36 V70 a24 24 0 0 0 48 0 V36" fill="none" stroke="#ffffff" stroke-width="11" stroke-linecap="round"/>
+  <rect x="52" y="74" width="24" height="7" rx="3.5" fill="#5fd0b5" fill-opacity="1"/>
+</svg>
