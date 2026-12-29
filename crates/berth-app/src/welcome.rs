@@ -72,10 +72,17 @@ pub fn form(language: &str) -> Form {
         },
         Item::Section(tr!("常用快捷键").into()),
     ];
+    // 常用快捷键：操作名在左、键在右（命令面板已经是上面的一块，这里不重复）。
     items.extend(
         keys.iter()
             .zip(what)
-            .map(|(k, w)| Item::Muted(format!("{k}  {w}"))),
+            .filter(|(_, w)| *w != tr!("命令面板"))
+            .map(|(k, w)| Item::Row {
+                label: w.to_string(),
+                help: String::new(),
+                tag: String::new(),
+                control: Box::new(Item::Mono(k.to_string())),
+            }),
     );
     Form {
         id: "page-welcome".into(),

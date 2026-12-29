@@ -2708,7 +2708,7 @@ fn form_popup(
                             last_text = label.clone();
                             row_saved.push(std::mem::replace(
                                 &mut col,
-                                view().flex_row().items_center().w(px(260.0)),
+                                view().flex_row().items_center().justify_end().w(px(260.0)),
                             ));
                             queue.push_front(Work::RowEnd { label, help, tag });
                             queue.push_front(Work::Item(*control));
@@ -2759,6 +2759,8 @@ fn form_popup(
             FormItem::Text(s) => col.child(text(s)),
             FormItem::Muted(s) => col.child(text(s).text_color(tok("fg.secondary"))),
             FormItem::Danger(s) => col.child(text(s).text_color(tok("status.error"))),
+            // 设置行里的等宽字是快捷键：画成键帽（欢迎页的常用快捷键）。
+            FormItem::Mono(s) if !row_saved.is_empty() => col.child(landing::keycap(&s)),
             FormItem::Mono(s) => col.child(
                 text(s)
                     .font_family("monospace")
@@ -3518,7 +3520,7 @@ fn form_popup(
             let action = b.action.clone();
             let first = i == 0;
             let tile = view()
-                .w(px(180.0))
+                .w(px(200.0))
                 .min_h(px(48.0))
                 .px(px(14.0))
                 .flex_row()
@@ -3542,7 +3544,7 @@ fn form_popup(
             quick = quick.child(tile.on_press(move |_: &()| form_submit(handle, &action)));
         }
         let body = view()
-            .w(px(560.0))
+            .w(px(640.0))
             .max_w(relative(0.92))
             .flex_col()
             .items_center()
