@@ -2704,6 +2704,11 @@ fn form_popup(
     let page = !prefs && form.id.starts_with("page-");
     // 现代输入框（照 Warp / AgentTerm）：贴底的卡片、小标签、自动变高的输入区、底部工具栏。
     let shell = !prefs && form.id.starts_with("shell-");
+    // 现代输入框离底边多远：贴边 0，浮起的 10。
+    let composer_lift = match appearance::look().form.composer_style {
+        berth_theme::form::ComposerStyle::Warp => 0.0,
+        _ => 10.0,
+    };
     // 现代输入框的模式：工具栏里画「终端 / Agent」切换，这一项本身不当一行画。
     // 没有这一项（远程窗口）：不给切。
     let mode = shell
@@ -2779,16 +2784,12 @@ fn form_popup(
                 berth_theme::form::SidebarSide::Right => (gap, side_w + gap),
                 berth_theme::form::SidebarSide::Left => (side_w + gap, gap),
             };
-            let lift = if gap > 0.0 { 10.0 } else { 0.0 };
+            let lift = composer_lift;
             let card = panel
                 .absolute()
                 .left(px(l))
                 .right(px(r))
                 .bottom(px(lift))
-                // 量自己多高：终端区底部照这个留白（加上离底边的距离、再空 6 点）。
-                .on_layout(move |b: &nsh_core::geometry::Bounds<Points>| {
-                    set_composer_inset(handle, b.size.height.0 + lift + 6.0)
-                })
                 .gap(px(0.0))
                 .px(px(0.0))
                 .py(px(0.0))
@@ -2927,6 +2928,8 @@ fn form_popup(
     let mut card_rows = 0usize;
     let mut heading: Option<(String, String)> = None;
     let mut fail_row: Option<nsh_core::element::View> = None;
+    // 现代输入框多高：按画了什么加起来（不靠排版回调：Linux 上它报的是整个窗口高）。
+    let mut shell_h = 0.0f32;
     let mut outer = view().flex_col().gap(px(6.0));
     let mut in_col = 0usize;
     let native = cfg!(target_os = "macos");
@@ -3152,6 +3155,7 @@ fn form_popup(
         if shell {
             match &item {
                 FormItem::Danger(t) => {
+                    shell_h += 32.0;
                     fail_row = Some(
                         view()
                             .flex_row()
@@ -3238,7 +3242,10 @@ fn form_popup(
                     );
                 }
                 col.child(match shell {
-                    true => row.px(px(12.0)).pt(px(6.0)),
+                    true => {
+                        shell_h += 28.0;
+                        row.px(px(12.0)).pt(px(6.0))
+                    }
                     false => row,
                 })
             }
@@ -3372,6 +3379,9 @@ fn form_popup(
                     .split('\n')
                     .count()
                     .clamp(1, 8) as f32;
+                if shell {
+                    shell_h += lines * 19.0 + 8.0;
+                }
                 let base = match shell {
                     true => nsh_core::element::input()
                         .px(px(14.0))
@@ -3438,6 +3448,9 @@ fn form_popup(
                 action,
                 current,
             } => {
+                if shell {
+                    shell_h += m.sidebar_row.max(26.0);
+                }
                 // 选项行照侧栏的行样子（水滴：高 26 的胶囊，当前项是白胶囊）。
                 let style = look.form.row_style;
                 let (fill, radius) = sidebar_view::row_fill(style, current, m.sidebar_row);
@@ -3895,6 +3908,8 @@ fn form_popup(
         col = col.child(r);
     }
     if shell {
+        // 工具栏约 29 点，加上离底边的距离、再空 6 点。
+        set_composer_inset(handle, shell_h + 29.0 + composer_lift + 6.0);
         col = col.child(composer_bar(
             handle,
             area_ref,
