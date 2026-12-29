@@ -51,6 +51,7 @@ mod macos;
 pub mod menus;
 #[cfg(target_os = "macos")]
 mod native_controls;
+mod palette;
 
 /// macOS 表单里用的 AppKit 控件（`native_controls` 注册）。
 const NATIVE_SWITCH: &str = "berth.switch";
@@ -721,6 +722,7 @@ pub fn set_rail(w: WindowHandle, data: Option<rail_view::RailData>) {
 }
 
 pub use landing::{Landing, LandingState};
+pub use palette::{PaletteGroup, PaletteItem};
 
 static LANDINGS: Mutex<BTreeMap<u32, Landing>> = Mutex::new(BTreeMap::new());
 
