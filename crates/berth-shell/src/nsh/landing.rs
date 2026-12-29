@@ -194,6 +194,18 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
     if !font.is_empty() {
         root = root.font_family(font);
     }
+    // 新剪纸：右下角一朵很淡的窗花（装饰，不接点击）。
+    if look().form.decor == "chuanghua" {
+        root = root.child(
+            view()
+                .absolute()
+                .right(px(28.0))
+                .bottom(px(28.0))
+                .opacity(0.12)
+                .pointer_events(nsh_core::PointerEvents::None)
+                .child(icon(Icon::Chuanghua, 96.0, "accent")),
+        );
+    }
     if ready {
         let hint = [
             (l.palette_key, tr!("命令面板")),

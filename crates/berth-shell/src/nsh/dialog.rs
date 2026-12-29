@@ -97,6 +97,19 @@ pub(super) fn staged<T: Clone + 'static>(
     }
 }
 
+/// 纸片叠层的投影（新剪纸）：贴近的一层实一点、远一点的一层虚一点。卡片和选中行共用。
+pub(super) fn paper_shadow() -> Vec<BoxShadow> {
+    let layer = |y: f32, blur: f32, spread: f32, k: f32| BoxShadow {
+        offset_x: px(0.0),
+        offset_y: px(y),
+        blur: px(blur),
+        spread: px(spread),
+        color: tok_alpha("shadow", k).into(),
+        inset: false,
+    };
+    vec![layer(1.0, 0.0, 0.0, 0.10), layer(6.0, 16.0, -6.0, 0.25)]
+}
+
 /// 弹窗卡片：宽、圆角、内边距、材质照风格。
 pub(super) fn card() -> nsh_core::element::View {
     let a = look();
@@ -113,6 +126,10 @@ pub(super) fn card() -> nsh_core::element::View {
         .border_color(tok("stroke.subtle"))
         .text_color(tok("fg.primary"))
         .text_size(px(a.form.ui_font_size));
+    let base = match a.form.depth {
+        berth_theme::form::Depth::Paper => base.shadow(paper_shadow()),
+        berth_theme::form::Depth::Flat => base,
+    };
     match a.form.dialog_look {
         DialogLook::Solid => base.bg(tok("bg.overlay")),
         // 玻璃：半透明加背景模糊（模糊不了底下原生画的终端时，62% 的白仍然看得清字）。
@@ -244,6 +261,13 @@ pub(super) fn button(
     if let Some(r) = focus {
         el = el.element_ref(&r);
     }
+    // 渐变主按钮（玻璃拟态）：强调色到第二强调色，从上往下。
+    if kind == ButtonKind::Primary && look().form.gradient_buttons {
+        el = el
+            .bg_linear_to_b()
+            .gradient_from(tok("accent"))
+            .gradient_to(tok("accent2"));
+    }
     if enabled {
         el = el
             .hover(move |s| s.bg(tok(hover)))
@@ -260,6 +284,11 @@ pub(super) fn button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paper_shadow_has_two_layers() {
+        assert_eq!(paper_shadow().len(), 2);
+    }
 
     #[test]
     fn drop_enters_squashed_and_settles() {

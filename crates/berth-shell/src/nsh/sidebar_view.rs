@@ -1334,13 +1334,24 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
         }
         RowStyle::Pill => {
             let (bg, radius) = row_fill(RowStyle::Pill, row.selected, metrics().sidebar_row);
+            // 不是胶囊形的风格（新剪纸）：选中的是一张圆角纸片。
+            let radius = if a.form.pills {
+                radius
+            } else {
+                metrics().sidebar_radius
+            };
             line = line.rounded(px(radius));
             if let Some(bg) = bg {
-                line = line
-                    .bg(tok(bg))
-                    .shadow_xs()
-                    .border(px(0.5))
-                    .border_color(tok("stroke.subtle"));
+                line = match a.form.depth {
+                    berth_theme::form::Depth::Paper => {
+                        line.bg(tok(bg)).shadow(super::dialog::paper_shadow())
+                    }
+                    berth_theme::form::Depth::Flat => line
+                        .bg(tok(bg))
+                        .shadow_xs()
+                        .border(px(0.5))
+                        .border_color(tok("stroke.subtle")),
+                };
             } else if row.beside {
                 line = line.bg(tok("hover"));
             }

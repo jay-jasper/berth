@@ -29,6 +29,7 @@ pub enum Icon {
     Search,
     ChevronDown,
     Berth,
+    Chuanghua,
     ChevronRight,
     Trash,
     Retry,
@@ -44,7 +45,7 @@ pub enum Icon {
     GitCompare,
 }
 
-pub const ALL: [Icon; 34] = [
+pub const ALL: [Icon; 35] = [
     Icon::Plus,
     Icon::More,
     Icon::Settings,
@@ -66,6 +67,7 @@ pub const ALL: [Icon; 34] = [
     Icon::Search,
     Icon::ChevronDown,
     Icon::Berth,
+    Icon::Chuanghua,
     Icon::ChevronRight,
     Icon::Trash,
     Icon::Retry,
@@ -106,6 +108,7 @@ impl Icon {
             Icon::Search => "search",
             Icon::ChevronDown => "chevron-down",
             Icon::Berth => "berth",
+            Icon::Chuanghua => "chuanghua",
             Icon::ChevronRight => "chevron-right",
             Icon::Trash => "trash",
             Icon::Retry => "refresh-cw",
