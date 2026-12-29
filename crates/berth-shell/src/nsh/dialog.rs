@@ -146,7 +146,9 @@ pub(super) fn card() -> nsh_core::element::View {
         DialogLook::Solid => base.bg(tok("bg.overlay")),
         // 玻璃：半透明加背景模糊（模糊不了底下原生画的终端时，62% 的白仍然看得清字）。
         DialogLook::Glass => base
-            .bg(tok_alpha("bg.overlay", 0.62))
+            // 模糊不了底下原生画的终端：半透明叠出来发灰。用窗口同一个底色、几乎不透明，
+            // 靠顶边亮线和软阴影分层（区块无缝）。
+            .bg(tok_alpha("bg.window", 0.94))
             .backdrop_blur(px(30.0))
             .shadow([
                 glass_highlight(),

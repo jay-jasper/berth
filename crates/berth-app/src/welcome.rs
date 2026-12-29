@@ -29,7 +29,7 @@ pub fn form(language: &str) -> Form {
         tr!("新建 pane"),
         tr!("向右分屏"),
         tr!("写一段长的再发给 agent"),
-        tr!("快捷命令"),
+        tr!("命令面板"),
         tr!("设置"),
     ];
     let mut items = vec![Item::Text(
