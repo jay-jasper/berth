@@ -1251,21 +1251,11 @@ static QUIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 
 fn start_confirms() {
     let asks: Vec<_> = CONFIRMS.lock().expect("confirm lock").drain(..).collect();
+    let mut all = CONFIRMING.lock().expect("confirm lock");
     for (handle, token, title, message, yes, no) in asks {
-        sidebar_view::run_rooted(move || {
-            spawn(async move {
-                let answer = nsh_base::alert_dialog()
-                    .title(title)
-                    .description(message)
-                    .cancel("no", no)
-                    .action("yes", yes)
-                    .close_on_escape(true)
-                    .show()
-                    .await;
-                let yes = answer.is_ok_and(|r| r.action.as_deref() == Some("yes"));
-                sidebar_action(handle, SidebarAction::Confirmed { token, yes });
-            })
-        });
+        all.entry(handle)
+            .or_default()
+            .push_back((token, title, message, yes, no));
     }
 }
 
@@ -1758,6 +1748,7 @@ pub fn BerthRoot() -> impl IntoElement {
     // 窗口集合与弹层各自一个信号：只在开关时重建对应的元素。
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
+    let confirms = signal(current_confirms());
     let forms = signal(current_forms());
     let reviews = signal(review_list());
     let prefs = signal(PREFS_WINDOW.lock().expect("prefs lock").clone());
@@ -1907,6 +1898,10 @@ pub fn BerthRoot() -> impl IntoElement {
             start_picks();
             start_canvas_menus();
             start_confirms();
+            let c = current_confirms();
+            if confirms.get() != c {
+                confirms.set(c);
+            }
             if QUIT.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 nsh_core::element::desktop::quit();
             }
@@ -1948,7 +1943,20 @@ pub fn BerthRoot() -> impl IntoElement {
             track_focus(0);
             vec![
                 window_body(state, layouts, rs, 0),
-                dynamic(move || popup_for(&popups.get(), 0)),
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        popup_for(&popups.get(), 0, tick)
+                    })
+                },
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        confirm_for(&confirms.get(), 0, tick)
+                    })
+                },
                 {
                     let tick = signal(0_u32);
                     dynamic(move || {
@@ -1965,7 +1973,7 @@ pub fn BerthRoot() -> impl IntoElement {
                     |(handle, _): &(u32, String)| *handle,
                     move |w, _| {
                         let (handle, title) = w.get();
-                        extra_window(handle, title, (state, layouts, rs), popups, forms)
+                        extra_window(handle, title, (state, layouts, rs), popups, forms, confirms)
                     },
                 ),
                 each(
@@ -1984,56 +1992,118 @@ fn window_list(v: &View) -> Vec<(u32, String)> {
     v.extra.iter().map(|(h, t)| (*h, t.clone())).collect()
 }
 
-fn popup_for(popups: &BTreeMap<u32, String>, handle: u32) -> AnyElement {
-    match popups.get(&handle) {
-        Some(default) => new_pane_popup(handle, default.clone()),
+fn popup_for(popups: &BTreeMap<u32, String>, handle: u32, tick: Signal<u32>) -> AnyElement {
+    let now = popups
+        .get(&handle)
+        .map(|d| ("popup".to_string(), d.clone()));
+    match dialog::staged(&LAST_POPUP, handle, now, tick) {
+        Some((default, stage)) => new_pane_popup(handle, default, stage),
         None => view().into_element(),
     }
 }
 
-/// 上一次画的弹窗：(表单, 选择, 走到哪一步)。
-type LastForm = (Form, BTreeMap<String, String>, dialog::Stage);
+/// 确认框：(编号, 标题, 说明, 确定的字, 取消的字)。
+type ConfirmAsk = (u64, String, String, String, String);
+
+/// 每个窗口排着的确认框（一次弹一个，照到达的顺序）。
+static CONFIRMING: Mutex<BTreeMap<u32, std::collections::VecDeque<ConfirmAsk>>> =
+    Mutex::new(BTreeMap::new());
+
+fn current_confirms() -> BTreeMap<u32, ConfirmAsk> {
+    CONFIRMING
+        .lock()
+        .expect("confirm lock")
+        .iter()
+        .filter_map(|(h, q)| Some((*h, q.front()?.clone())))
+        .collect()
+}
+
+/// 答了最前面那个：拿掉它，告诉调用方，下一个接着弹。
+fn answer_confirm(handle: u32, yes: bool) {
+    let ask = {
+        let mut all = CONFIRMING.lock().expect("confirm lock");
+        let ask = all.get_mut(&handle).and_then(|q| q.pop_front());
+        if all.get(&handle).is_some_and(|q| q.is_empty()) {
+            all.remove(&handle);
+        }
+        ask
+    };
+    if let Some((token, ..)) = ask {
+        sidebar_action(handle, SidebarAction::Confirmed { token, yes });
+    }
+    wake_engine();
+}
+
+fn confirm_for(confirms: &BTreeMap<u32, ConfirmAsk>, handle: u32, tick: Signal<u32>) -> AnyElement {
+    let now = confirms
+        .get(&handle)
+        .map(|a| (format!("confirm-{}", a.0), a.clone()));
+    let Some(((_, title, message, yes, no), stage)) =
+        dialog::staged(&LAST_CONFIRM, handle, now, tick)
+    else {
+        return view().into_element();
+    };
+    if stage != dialog::Stage::Leave {
+        let options = nsh_core::element::KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            over_focused: nsh_core::keymap::OverFocused::Always,
+            ..Default::default()
+        };
+        for stroke in ["enter", "escape"] {
+            nsh_core::element::on_key_with(stroke, options, move |k| {
+                if let Some(yes) = dialog::confirm_answer(k).or(dialog::confirm_answer(stroke)) {
+                    answer_confirm(handle, yes);
+                }
+            });
+        }
+    }
+    use crate::form::ButtonKind;
+    let card = dialog::card()
+        .child(text(title).font_weight(FontWeight::SEMIBOLD))
+        .child(
+            text(message)
+                .text_size(px(appearance::fs_small()))
+                .text_color(tok("fg.secondary")),
+        )
+        .child(
+            view()
+                .flex_row()
+                .justify_end()
+                .gap(px(8.0))
+                .pt(px(4.0))
+                .child(dialog::button(
+                    &no,
+                    ButtonKind::Secondary,
+                    true,
+                    move || answer_confirm(handle, false),
+                ))
+                .child(dialog::button(&yes, ButtonKind::Primary, true, move || {
+                    answer_confirm(handle, true)
+                })),
+        );
+    dialog::frame(card, stage)
+}
+
+/// 上一次画的居中弹窗的内容：(表单, 选择)。
+type FormShown = (Form, BTreeMap<String, String>);
 
 thread_local! {
-    /// 每个窗口上一次画的弹窗。关掉时拿它再画一次退场。
-    static LAST_FORM: std::cell::RefCell<BTreeMap<u32, LastForm>> =
+    static LAST_FORM: std::cell::RefCell<BTreeMap<u32, (String, FormShown, dialog::Stage)>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+    static LAST_POPUP: std::cell::RefCell<BTreeMap<u32, (String, String, dialog::Stage)>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+    static LAST_CONFIRM: std::cell::RefCell<BTreeMap<u32, (String, ConfirmAsk, dialog::Stage)>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// 居中弹窗：同一个表单更新时不重放进场；关掉时按退场再画一次，`dialog::LEAVE_MS` 后由 `tick` 叫回来拿掉。
+/// 居中弹窗：同一个表单更新时不重放进场；关掉时放完退场再拿掉。
 fn form_for(forms: &Forms, handle: u32, tick: Signal<u32>) -> AnyElement {
-    let prev = LAST_FORM.with(|l| {
-        l.borrow()
-            .get(&handle)
-            .map(|(f, p, st)| (f.clone(), p.clone(), *st))
-    });
-    match (forms.get(&handle), prev) {
-        (Some((form, picks)), prev) => {
-            let stage = dialog::next_stage(
-                prev.as_ref().map(|(f, _, st)| (f.id.as_str(), *st)),
-                &form.id,
-            );
-            LAST_FORM.with(|l| {
-                l.borrow_mut()
-                    .insert(handle, (form.clone(), picks.clone(), dialog::Stage::Shown))
-            });
-            form_popup(handle, form.clone(), picks.clone(), false, stage)
-        }
-        (None, Some((form, picks, st))) if st != dialog::Stage::Leave => {
-            LAST_FORM.with(|l| {
-                l.borrow_mut()
-                    .insert(handle, (form.clone(), picks.clone(), dialog::Stage::Leave))
-            });
-            set_timeout(
-                std::time::Duration::from_millis(dialog::LEAVE_MS),
-                move || tick.update(|n| *n = n.wrapping_add(1)),
-            );
-            form_popup(handle, form, picks, false, dialog::Stage::Leave)
-        }
-        (None, _) => {
-            LAST_FORM.with(|l| l.borrow_mut().remove(&handle));
-            view().into_element()
-        }
+    let now = forms
+        .get(&handle)
+        .map(|(f, p)| (f.id.clone(), (f.clone(), p.clone())));
+    match dialog::staged(&LAST_FORM, handle, now, tick) {
+        Some(((form, picks), stage)) => form_popup(handle, form, picks, false, stage),
+        None => view().into_element(),
     }
 }
 
@@ -3601,13 +3671,12 @@ fn collapsed_layers(
 }
 
 /// 新建 pane 的弹层：一个固定在窗口左上、跨过侧栏右缘盖住画布的面板。
-fn new_pane_popup(handle: u32, default: String) -> AnyElement {
-    let left = crate::nsh_view::DEFAULT_SIDEBAR_PT - 12.0;
-    let look = appearance::look();
+fn new_pane_popup(handle: u32, default: String, stage: dialog::Stage) -> AnyElement {
+    let m = metrics();
     let field = nsh_core::element::input()
-        .px(px(9.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
+        .h(px(m.input_height))
+        .px(px(10.0))
+        .rounded(px(m.input_radius))
         .bg(tok("bg.panel"))
         .border(px(1.0))
         .border_color(tok("stroke.strong"))
@@ -3633,47 +3702,29 @@ fn new_pane_popup(handle: u32, default: String) -> AnyElement {
                 close_popup(handle);
             }
         });
-    let button = |label: &str, primary: bool| {
-        let (bg, fg) = if primary {
-            ("accent", "fg.on_accent")
-        } else {
-            ("hover", "fg.primary")
-        };
-        view()
-            .px(px(14.0))
-            .py(px(6.0))
-            .rounded(px(6.0))
-            .bg(tok(bg))
-            .child(text(label.to_string()).text_color(tok(fg)))
-    };
+    use crate::form::ButtonKind;
     let buttons = view()
         .flex_row()
         .justify_end()
         .gap(px(8.0))
-        .child(button(tr!("取消"), false).on_press(move |_: &()| close_popup(handle)))
-        .child(button(tr!("新建"), true).on_press(move |_: &()| submit_current(handle)));
-    overlay()
-        .child(
-            view()
-                .absolute()
-                .top(px(40.0))
-                .left(px(left))
-                .w(px(400.0))
-                .flex_col()
-                .gap(px(10.0))
-                .px(px(16.0))
-                .py(px(14.0))
-                .rounded(px(look.form.radii().2.max(8.0)))
-                .shadow_lg()
-                .border(px(1.0))
-                .border_color(tok("stroke.subtle"))
-                .bg(tok("bg.overlay"))
-                .text_color(tok("fg.primary"))
-                .child(text(tr!("新建 pane：命令")).font_weight(FontWeight::SEMIBOLD))
-                .child(field)
-                .child(buttons),
-        )
-        .into_element()
+        .pt(px(4.0))
+        .child(dialog::button(
+            tr!("取消"),
+            ButtonKind::Secondary,
+            true,
+            move || close_popup(handle),
+        ))
+        .child(dialog::button(
+            tr!("新建"),
+            ButtonKind::Primary,
+            true,
+            move || submit_current(handle),
+        ));
+    let card = dialog::card()
+        .child(text(tr!("新建 pane：命令")).font_weight(FontWeight::SEMIBOLD))
+        .child(field)
+        .child(buttons);
+    dialog::frame(card, stage)
 }
 
 /// 主窗口之外的一个窗口（nsh `window()`：在元素树里即打开，离开树即关闭）。
@@ -3685,6 +3736,7 @@ fn extra_window(
     (state, layouts, rs): (Signal<View>, Signal<Layouts>, ReviewSignals),
     popups: Signal<BTreeMap<u32, String>>,
     forms: Signal<Forms>,
+    confirms: Signal<BTreeMap<u32, ConfirmAsk>>,
 ) -> AnyElement {
     window()
         .id(format!("w{handle}"))
@@ -3703,7 +3755,20 @@ fn extra_window(
             track_focus(handle);
             vec![
                 window_body(state, layouts, rs, handle),
-                dynamic(move || popup_for(&popups.get(), handle)),
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        popup_for(&popups.get(), handle, tick)
+                    })
+                },
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        confirm_for(&confirms.get(), handle, tick)
+                    })
+                },
                 {
                     let tick = signal(0_u32);
                     dynamic(move || {

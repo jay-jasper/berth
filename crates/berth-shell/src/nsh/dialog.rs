@@ -56,6 +56,47 @@ pub(super) fn next_stage(prev: Option<(&str, Stage)>, id: &str) -> Stage {
     }
 }
 
+/// 确认框里按的键：回车 = 确定，Esc = 取消。
+pub(super) fn confirm_answer(key: &str) -> Option<bool> {
+    match key.to_ascii_lowercase().as_str() {
+        "enter" => Some(true),
+        "escape" => Some(false),
+        _ => None,
+    }
+}
+
+/// 每个窗口上一次画的弹窗：(身份, 内容, 走到哪一步)。
+pub(super) type Cache<T> =
+    std::thread::LocalKey<std::cell::RefCell<std::collections::BTreeMap<u32, (String, T, Stage)>>>;
+
+/// 这一次怎么画：开着的（同一个不重放进场）、刚关掉的（按退场再画一次，`LEAVE_MS` 后由 `tick` 叫回来拿掉）、没有。
+pub(super) fn staged<T: Clone + 'static>(
+    cache: &'static Cache<T>,
+    handle: u32,
+    now: Option<(String, T)>,
+    tick: Signal<u32>,
+) -> Option<(T, Stage)> {
+    let prev = cache.with(|c| c.borrow().get(&handle).cloned());
+    match (now, prev) {
+        (Some((id, v)), prev) => {
+            let stage = next_stage(prev.as_ref().map(|(p, _, st)| (p.as_str(), *st)), &id);
+            cache.with(|c| c.borrow_mut().insert(handle, (id, v.clone(), Stage::Shown)));
+            Some((v, stage))
+        }
+        (None, Some((id, v, st))) if st != Stage::Leave => {
+            cache.with(|c| c.borrow_mut().insert(handle, (id, v.clone(), Stage::Leave)));
+            set_timeout(std::time::Duration::from_millis(LEAVE_MS), move || {
+                tick.update(|n| *n = n.wrapping_add(1))
+            });
+            Some((v, Stage::Leave))
+        }
+        (None, _) => {
+            cache.with(|c| c.borrow_mut().remove(&handle));
+            None
+        }
+    }
+}
+
 /// 弹窗卡片：宽、圆角、内边距、材质照风格。
 pub(super) fn card() -> nsh_core::element::View {
     let a = look();
@@ -221,6 +262,13 @@ mod tests {
     fn no_motion_only_fades() {
         let p = pose(Stage::Enter, DialogMotion::Drop, false);
         assert_eq!((p.dy, p.sx, p.sy, p.alpha), (0.0, 1.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn confirm_keys_answer() {
+        assert_eq!(confirm_answer("Enter"), Some(true));
+        assert_eq!(confirm_answer("escape"), Some(false));
+        assert_eq!(confirm_answer("a"), None);
     }
 
     #[test]
