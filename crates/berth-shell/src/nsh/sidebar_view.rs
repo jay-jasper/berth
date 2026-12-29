@@ -244,6 +244,27 @@ fn agent_tile(agent: &str) -> (u32, String) {
 }
 
 /// pane 行左边 20 pt 的方块：agent 首字母或终端图标，右下角状态点。
+/// 顶栏标题前的小记号：shell 是终端图标，agent 是它颜色的首字母；都不垫底色块（照 Rex）。
+fn header_mark(agent: &str) -> AnyElement {
+    let (color, letter) = agent_tile(agent);
+    let mark = view()
+        .w(px(16.0))
+        .h(px(16.0))
+        .flex_none()
+        .items_center()
+        .justify_center();
+    match letter.is_empty() {
+        true => mark.child(icon(Icon::Terminal, 14.0, "fg.secondary")),
+        false => mark.child(
+            text(letter)
+                .text_size(px(fs_small()))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(color)),
+        ),
+    }
+    .into_element()
+}
+
 fn agent_badge(agent: &str, ring: Ring) -> AnyElement {
     let (color, letter) = agent_tile(agent);
     let mut tile = view()
@@ -1754,9 +1775,10 @@ pub(super) fn pane_header(
             .into_element()
     });
     if !in_title {
+        // 照 Rex 的顶栏：小图标不垫底色块，标题普通字重。
         bar = bar
-            .child(agent_badge(&h.agent, h.ring))
-            .child(text(truncate_for_width(&h.label, 40)).font_weight(FontWeight::SEMIBOLD));
+            .child(header_mark(&h.agent))
+            .child(text(truncate_for_width(&h.label, 40)).text_color(tok("fg.primary")));
         if !h.status.is_empty() {
             let tone = ring_look(h.ring).map_or("fg.secondary", |(_, t)| t);
             bar = bar.child(chip(h.status.clone(), tone, "bg.raised"));

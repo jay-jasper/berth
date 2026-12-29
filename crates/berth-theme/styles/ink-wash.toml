@@ -19,7 +19,7 @@ seal = true
 [tabs]
 shape = "underline"
 accent_edge = "bottom"
-place = "sidebar"
+place = "hidden"
 show = "multiple"
 
 [sidebar]

@@ -277,7 +277,8 @@ mod tests {
             )
             .0
             .form;
-            assert_eq!(f.tabs_place, TabsPlace::Sidebar, "{}", st.name);
+            // 标签不列在侧栏（pane 行就是入口，不重复）。
+            assert_eq!(f.tabs_place, TabsPlace::Hidden, "{}", st.name);
             assert_eq!(f.tab_bar_show, TabShow::Multiple, "{}", st.name);
             // 行的样子各套不同（第 2 段：胶囊、彩条、填色、无）；都是单行。
             let _: RowStyle = f.row_style;
@@ -341,7 +342,7 @@ mod tests {
         let (r, w) = resolve(&cfg_style("玻璃"), None, Os::MacOs);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(r.style, "玻璃");
-        assert_eq!(r.form.tabs_place, TabsPlace::Sidebar);
+        assert_eq!(r.form.tabs_place, TabsPlace::Hidden);
         assert!(r.form.rail_enabled && r.form.material);
         assert_eq!(r.form.row_style, RowStyle::Plain);
         assert_eq!(r.form.composer_style, ComposerStyle::Warp);

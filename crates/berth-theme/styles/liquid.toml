@@ -16,7 +16,8 @@ look = "glass"
 motion = "drop"
 
 [tabs]
-place = "sidebar"
+# 标签不列在侧栏里（侧栏的 pane 行就是入口，列两遍会重复）。
+place = "hidden"
 show = "multiple"
 
 [sidebar]
