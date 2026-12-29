@@ -57,6 +57,30 @@ pub struct Metrics {
     pub card_radius: f32,
     /// 鼠标停多久出提示（毫秒）：macOS 约 1 秒，Windows、GNOME 半秒。
     pub tooltip_ms: f64,
+    /// 按钮最小宽（0 = 不限）。
+    pub button_min_w: f32,
+}
+
+/// 弹窗卡片宽（设计基础 spec §1）。
+pub const DIALOG_WIDTH: f32 = 400.0;
+
+/// 照风格调过的数值：`Tight` 收紧控件，`pills` 把按钮、输入框、行变成胶囊。其余照平台。
+pub fn for_form(os: Os, form: &crate::form::Form) -> Metrics {
+    let mut m = for_os(os);
+    if form.controls == crate::form::Controls::Tight {
+        m.button_height = 24.0;
+        m.button_pad_x = 12.0;
+        m.button_min_w = 64.0;
+        m.input_height = 28.0;
+        m.sidebar_row = 26.0;
+    }
+    if form.pills {
+        m.button_radius = m.button_height / 2.0;
+        m.input_radius = m.input_height / 2.0;
+        m.sidebar_radius = m.sidebar_row / 2.0;
+        m.card_radius = 18.0;
+    }
+    m
 }
 
 pub fn for_os(os: Os) -> Metrics {
@@ -87,6 +111,7 @@ pub fn for_os(os: Os) -> Metrics {
             title_area: 40.0,
             card_radius: 10.0,
             tooltip_ms: 1000.0,
+            button_min_w: 0.0,
         },
         Os::Windows => Metrics {
             body: 14.0,
@@ -112,6 +137,7 @@ pub fn for_os(os: Os) -> Metrics {
             title_area: 32.0,
             card_radius: 8.0,
             tooltip_ms: 500.0,
+            button_min_w: 0.0,
         },
         Os::Linux => Metrics {
             body: 14.0,
@@ -137,6 +163,7 @@ pub fn for_os(os: Os) -> Metrics {
             title_area: 46.0,
             card_radius: 12.0,
             tooltip_ms: 500.0,
+            button_min_w: 0.0,
         },
     }
 }
@@ -144,6 +171,39 @@ pub fn for_os(os: Os) -> Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tight_pills_metrics() {
+        let mut f = crate::form::glass();
+        f.controls = crate::form::Controls::Tight;
+        f.pills = true;
+        let m = for_form(Os::MacOs, &f);
+        assert_eq!(
+            (
+                m.button_height,
+                m.button_min_w,
+                m.button_pad_x,
+                m.input_height,
+                m.sidebar_row
+            ),
+            (24.0, 64.0, 12.0, 28.0, 26.0)
+        );
+        assert_eq!(
+            (
+                m.button_radius,
+                m.input_radius,
+                m.sidebar_radius,
+                m.card_radius
+            ),
+            (12.0, 14.0, 13.0, 18.0)
+        );
+    }
+
+    #[test]
+    fn native_form_keeps_os_metrics() {
+        let f = crate::form::glass();
+        assert_eq!(for_form(Os::MacOs, &f), for_os(Os::MacOs));
+    }
 
     /// 三个平台的表齐全、在合理范围；几个关键数照各平台的规范。
     #[test]

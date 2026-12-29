@@ -1315,7 +1315,7 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
                 line = line.bg(tok("hover"));
             }
         }
-        RowStyle::Filled => {
+        RowStyle::Filled | RowStyle::Pill => {
             if row.selected {
                 line = line.bg(super::appearance::tok_alpha(row_color, 0.15));
             } else if row.beside {

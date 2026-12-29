@@ -223,6 +223,10 @@ const STYLE_ONLY: &[&str] = &[
     "shape.heading_font",
     "shape.separators",
     "shape.seal",
+    "shape.controls",
+    "shape.pills",
+    "dialog.look",
+    "dialog.motion",
     "tabs.place",
     "tabs.shape",
     "tabs.accent_edge",
@@ -378,10 +382,30 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
             }
         }
         "shape.seal" => form.seal = flag()?,
+        "shape.controls" => {
+            form.controls = match pick(&["native", "tight"])?.as_str() {
+                "tight" => Controls::Tight,
+                _ => Controls::Native,
+            }
+        }
+        "shape.pills" => form.pills = flag()?,
+        "dialog.look" => {
+            form.dialog_look = match pick(&["solid", "glass"])?.as_str() {
+                "glass" => DialogLook::Glass,
+                _ => DialogLook::Solid,
+            }
+        }
+        "dialog.motion" => {
+            form.dialog_motion = match pick(&["pop", "drop"])?.as_str() {
+                "drop" => DialogMotion::Drop,
+                _ => DialogMotion::Pop,
+            }
+        }
         "sidebar.row_style" => {
-            form.row_style = match pick(&["stripe", "filled", "plain"])?.as_str() {
+            form.row_style = match pick(&["stripe", "filled", "plain", "pill"])?.as_str() {
                 "stripe" => RowStyle::Stripe,
                 "filled" => RowStyle::Filled,
+                "pill" => RowStyle::Pill,
                 _ => RowStyle::Plain,
             }
         }
@@ -593,6 +617,28 @@ pub fn form_values(f: &Form) -> Vec<(String, toml::Value)> {
         ("shape.motion", V::Boolean(f.motion)),
         ("shape.seal", V::Boolean(f.seal)),
         (
+            "shape.controls",
+            s(match f.controls {
+                Controls::Native => "native",
+                Controls::Tight => "tight",
+            }),
+        ),
+        ("shape.pills", V::Boolean(f.pills)),
+        (
+            "dialog.look",
+            s(match f.dialog_look {
+                DialogLook::Solid => "solid",
+                DialogLook::Glass => "glass",
+            }),
+        ),
+        (
+            "dialog.motion",
+            s(match f.dialog_motion {
+                DialogMotion::Pop => "pop",
+                DialogMotion::Drop => "drop",
+            }),
+        ),
+        (
             "tabs.place",
             s(match f.tabs_place {
                 TabsPlace::Title => "title",
@@ -638,6 +684,7 @@ pub fn form_values(f: &Form) -> Vec<(String, toml::Value)> {
                 RowStyle::Stripe => "stripe",
                 RowStyle::Filled => "filled",
                 RowStyle::Plain => "plain",
+                RowStyle::Pill => "pill",
             }),
         ),
         ("sidebar.row_lines", V::Integer(i64::from(f.row_lines))),
@@ -812,6 +859,63 @@ pub fn resolve(cfg: &AppearanceConfig, dir: Option<&Path>, os: Os) -> (Resolved,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_style_keys_parse() {
+        use crate::form::*;
+        let mut f = glass();
+        for (k, v) in [
+            ("shape.controls", "tight"),
+            ("dialog.look", "glass"),
+            ("dialog.motion", "drop"),
+            ("sidebar.row_style", "pill"),
+        ] {
+            apply_key(&mut f, k, &toml::Value::String(v.into())).unwrap();
+        }
+        apply_key(&mut f, "shape.pills", &toml::Value::Boolean(true)).unwrap();
+        assert_eq!(
+            (
+                f.controls,
+                f.pills,
+                f.dialog_look,
+                f.dialog_motion,
+                f.row_style
+            ),
+            (
+                Controls::Tight,
+                true,
+                DialogLook::Glass,
+                DialogMotion::Drop,
+                RowStyle::Pill
+            )
+        );
+    }
+
+    #[test]
+    fn old_styles_unchanged_by_new_keys() {
+        use crate::form::*;
+        for name in [
+            "玻璃", "圆润", "锐利", "水墨", "扁平", "浮起", "纸面", "锐角", "紧凑",
+        ] {
+            let cfg = AppearanceConfig {
+                style: Some(name.into()),
+                ..Default::default()
+            };
+            let (r, w) = resolve(&cfg, None, Os::MacOs);
+            assert!(w.is_empty(), "{name}: {w:?}");
+            let f = r.form;
+            assert_eq!(
+                (f.controls, f.pills, f.dialog_look, f.dialog_motion),
+                (
+                    Controls::Native,
+                    false,
+                    DialogLook::Solid,
+                    DialogMotion::Pop
+                ),
+                "{name}"
+            );
+        }
+    }
     use crate::form::{Panels, TitleBar};
 
     fn cfg(

@@ -109,6 +109,32 @@ pub enum RowStyle {
     /// 选中整行填色。
     Filled,
     Plain,
+    /// 选中的一行是一颗白色胶囊（水滴）。
+    Pill,
+}
+
+/// 控件尺寸：照平台（Native），或者收紧到 mac 上做得好的软件那个密度（Tight：按钮 24、行 26、输入框 28）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Controls {
+    Native,
+    Tight,
+}
+
+/// 弹窗卡片的材质。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogLook {
+    Solid,
+    /// 半透明加背景模糊、顶边高光。
+    Glass,
+}
+
+/// 弹窗进场的动画。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogMotion {
+    /// 轻轻放大淡入。
+    Pop,
+    /// 像水滴落下：先扁一点小一点，弹簧回到原形。
+    Drop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,6 +274,11 @@ pub struct Form {
     pub agent_mark: bool,
     /// 侧栏底部的「泊」印章。
     pub seal: bool,
+    pub controls: Controls,
+    /// 按钮、输入框、行都是胶囊形。
+    pub pills: bool,
+    pub dialog_look: DialogLook,
+    pub dialog_motion: DialogMotion,
 }
 
 /// 可调参数的范围（Global Constraints）：(键, 最小, 最大)。
@@ -400,6 +431,10 @@ pub fn glass() -> Form {
         blocks_meta: BlocksMeta::Hover,
         agent_mark: true,
         seal: false,
+        controls: Controls::Native,
+        pills: false,
+        dialog_look: DialogLook::Solid,
+        dialog_motion: DialogMotion::Pop,
     }
 }
 
