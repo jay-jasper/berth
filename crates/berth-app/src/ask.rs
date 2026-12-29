@@ -914,9 +914,9 @@ pub fn shell_form(
             tr!("→ 接受：{rest}", rest = sidebar::clean(&v.ghost)),
             false,
         )),
+        // 平时：一句简短的按键提示（写在输入框底部的工具栏里）；风格关了提示就不写。
         (true, true) if hints => Some((
-            tr!("回车执行，Shift+回车换行；↑ 历史，⌃R 搜历史，Tab 补全，# 开头让 agent 写命令")
-                .into(),
+            tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索 · # 让 agent 写命令").into(),
             false,
         )),
         (true, true) => None,
@@ -936,6 +936,14 @@ pub fn shell_form(
 }
 
 /// 表单的一个动作对现代输入框意味着什么。
+/// 现代输入框最多放几行；再多就转到「写长消息」的大框里。
+const SHELL_MAX_LINES: usize = 8;
+
+/// 这段字放进现代输入框太长了（行数超过 `SHELL_MAX_LINES`）。
+pub fn too_long_for_shell(text: &str) -> bool {
+    text.lines().count() > SHELL_MAX_LINES
+}
+
 pub fn shell_input(s: &Submit) -> Option<berth_ui_model::shell_input::Input> {
     use berth_ui_model::shell_input::Input;
     Some(match s.action.as_str() {
@@ -1128,6 +1136,14 @@ mod tests {
     }
 
     /// 界面重做 spec §5.1：输入框上面一排上下文胶囊；按键提示可关。
+    /// 输入框里超过 8 行：转到「写长消息」的大框里编辑（用户要的「太多内容用 agent 那种对话框」）。
+    #[test]
+    fn long_text_moves_to_compose() {
+        assert!(!too_long_for_shell("a\nb\nc"));
+        assert!(!too_long_for_shell(&"x\n".repeat(7)));
+        assert!(too_long_for_shell(&"x\n".repeat(9)));
+    }
+
     #[test]
     fn shell_form_has_chips_and_hints() {
         let v = berth_ui_model::shell_input::ShellInput::default().view();

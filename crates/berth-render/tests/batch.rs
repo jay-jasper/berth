@@ -762,3 +762,25 @@ fn waiting_prompt_block_has_no_bar_or_tint() {
     assert!(!out.iter().any(|i| i.rect[2] == 2.0), "bar");
     assert!(!solids(&out).iter().any(|r| r[2] == 32.0), "tint");
 }
+
+/// 现代输入框开着：终端里提示符那几行（从 `hide_from` 起）不画字、不画光标（照 Warp，不重复显示提示符）。
+#[test]
+fn rows_under_the_composer_are_hidden() {
+    let g = grid(b"ok\r\n$ x", 8, 3);
+    let glyphs = |hide_from| {
+        build_decor(
+            &g,
+            Decor {
+                hide_from,
+                ..Default::default()
+            },
+        )
+        .iter()
+        .filter(|i| matches!(i.kind & 0xff, 1 | 2))
+        .count()
+    };
+    let all = glyphs(None);
+    // 第 1 行（"$ x"）藏起来：只剩 "ok" 两个字形。
+    assert_eq!(glyphs(Some(1)), 2);
+    assert!(all > 2);
+}

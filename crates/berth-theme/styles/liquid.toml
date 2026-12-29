@@ -8,6 +8,8 @@ pairs_with = "水滴"
 material = false
 
 [shape]
+# 顶栏下面不画线：区块只靠左右两块的底色区分（用户要无缝）。
+separators = "none"
 controls = "tight"
 pills = true
 

@@ -4,9 +4,10 @@ name_en = "Flat"
 pairs_with = "石板"
 
 [shape]
+# 顶栏下面不画线：区块只靠左右两块的底色区分（用户要无缝）。
+separators = "none"
 radius = 4
 shadow = "none"
-separators = "hairline"
 controls = "tight"
 
 [tabs]

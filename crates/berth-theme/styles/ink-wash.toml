@@ -11,6 +11,8 @@ wash_colors = ["accent", "accent2"]
 wash_strength = 0.5
 
 [shape]
+# 顶栏下面不画线：区块只靠左右两块的底色区分（用户要无缝）。
+separators = "none"
 radius = 6
 controls = "tight"
 heading_font = "serif-cjk"

@@ -9,6 +9,8 @@ gap = 8
 material = false
 
 [shape]
+# 顶栏下面不画线：区块只靠左右两块的底色区分（用户要无缝）。
+separators = "none"
 radius = 10
 shadow = "small"
 border = 0

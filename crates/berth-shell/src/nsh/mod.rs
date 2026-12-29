@@ -103,6 +103,85 @@ fn anchor_row(anchors: &[(String, usize)], refs: &[nsh_core::element::ElementRef
     row.into_element()
 }
 
+/// 现代输入框底部的工具栏（照 Warp）：左边「@ 文件」「/ 命令」，中间一句状态或按键提示，右边发送。
+fn composer_bar(
+    handle: u32,
+    area: nsh_core::element::ElementRef,
+    status: Option<(String, bool)>,
+    submit: String,
+) -> AnyElement {
+    let tool = |label: String, on: Box<dyn Fn()>| {
+        view()
+            .h(px(24.0))
+            .px(px(9.0))
+            .flex_row()
+            .items_center()
+            .rounded(px(99.0))
+            .hover(|s| s.bg(tok("hover")))
+            .focusable(true)
+            .label(label.clone())
+            .child(
+                text(label)
+                    .text_size(px(11.5))
+                    .text_color(tok("fg.secondary")),
+            )
+            .on_press(move |_: &()| on())
+    };
+    let (note, error) = status.unwrap_or_default();
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .border_t(px(0.5))
+        .border_color(tok("stroke.subtle"))
+        .child(tool(
+            tr!("@ 文件").to_string(),
+            Box::new(move || pick_path_into(area)),
+        ))
+        .child(tool(
+            tr!("/ 命令").to_string(),
+            Box::new(move || sidebar_action(handle, SidebarAction::OpenPalette)),
+        ))
+        .child(view().flex_1().min_w(px(0.0)).px(px(6.0)).child(
+            text(note).text_size(px(10.5)).text_color(tok(if error {
+                "status.error"
+            } else {
+                "fg.tertiary"
+            })),
+        ))
+        .child(
+            view()
+                .w(px(26.0))
+                .h(px(26.0))
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .rounded(px(13.0))
+                .bg(tok("accent"))
+                .focusable(true)
+                .label(tr!("执行").to_string())
+                .child(text("↩").text_color(tok("fg.on_accent")))
+                .on_press(move |_: &()| form_submit(handle, &submit)),
+        )
+        .into_element()
+}
+
+/// 「@ 文件」：系统的选文件框，选了就把路径（有空白、引号的加引号）插进输入框。
+fn pick_path_into(area: nsh_core::element::ElementRef) {
+    sidebar_view::run_rooted(move || {
+        spawn(async move {
+            if let Ok(Some(p)) = nsh_core::file_dialog::FileDialog::new().open_file().await
+                && let Some(t) = crate::form::path_text(&p)
+            {
+                area.insert_text(format!("{t} "));
+            }
+        })
+    });
+}
+
 fn labeled_row(label: String, control: AnyElement) -> AnyElement {
     view()
         .flex_row()
@@ -978,6 +1057,8 @@ pub enum SidebarAction {
     PaletteRun(String),
     /// 命令面板关了（Esc）：调用方收起它、把焦点还给终端。
     PaletteClose,
+    /// 现代输入框工具栏的「/ 命令」：打开命令面板。
+    OpenPalette,
     /// 顶栏批准条的按钮：往这个 pane 写一个按键（"up" / "down" / "enter"）。
     SendKeys(String, String),
     /// 点了「收件箱」入口：打开 / 收起面板。
@@ -2401,6 +2482,10 @@ fn form_popup(
     stage: dialog::Stage,
 ) -> AnyElement {
     let page = !prefs && form.id.starts_with("page-");
+    // 现代输入框（照 Warp / AgentTerm）：贴底的卡片、小标签、自动变高的输入区、底部工具栏。
+    let shell = !prefs && form.id.starts_with("shell-");
+    let side_w = crate::nsh_view::sidebar_width(LAYOUTS.lock().expect("layout lock").get(&handle))
+        .unwrap_or(0.0);
     // 设置页的分组跳转：组名、项数，和每组标题的 ref（点了滚过去）。
     let anchor_list = match prefs {
         true => controls::anchors(&form.items),
@@ -2451,39 +2536,25 @@ fn form_popup(
             .text_color(tok("fg.primary"))
             .text_size(px(look.form.ui_font_size)),
         // 现代输入框：照风格（界面重做 spec §5.1）——贴边、浮起卡片、无框。
-        (false, true) if form.id.starts_with("shell-") => {
-            use berth_theme::form::ComposerStyle;
-            match look.form.composer_style {
-                ComposerStyle::Warp => panel
-                    .absolute()
-                    .left(px(left + 12.0))
-                    .right(px(0.0))
-                    .bottom(px(0.0))
-                    .rounded(px(0.0))
-                    .shadow_none()
-                    .border(px(0.0))
-                    .border_t(px(1.0))
-                    .bg(tok("bg.panel"))
-                    .gap(px(6.0))
-                    .py(px(10.0)),
-                ComposerStyle::Card => panel
-                    .absolute()
-                    .left(px(left + 4.0))
-                    .right(px(8.0))
-                    .bottom(px(8.0))
-                    .rounded(px(look.form.radii().2))
-                    .shadow_md()
-                    .gap(px(6.0)),
-                ComposerStyle::Bare => panel
-                    .absolute()
-                    .left(px(left + 12.0))
-                    .right(px(12.0))
-                    .bottom(px(6.0))
-                    .shadow_none()
-                    .border(px(0.0))
-                    .bg(appearance::tok_alpha("bg.panel", 0.0))
-                    .gap(px(4.0)),
-            }
+        (false, true) if shell => {
+            let (l, r) = match look.form.sidebar_side {
+                berth_theme::form::SidebarSide::Right => (12.0, side_w + 12.0),
+                berth_theme::form::SidebarSide::Left => (side_w + 12.0, 12.0),
+            };
+            panel
+                .absolute()
+                .left(px(l))
+                .right(px(r))
+                .bottom(px(10.0))
+                .gap(px(0.0))
+                .px(px(0.0))
+                .py(px(0.0))
+                .rounded(px(look.form.radii().2.max(12.0)))
+                .border(px(0.5))
+                .border_color(tok("stroke.strong"))
+                .shadow_sm()
+                // 和终端同底色，靠细边和阴影浮起来（bg.overlay 在浅色配色里偏灰）。
+                .bg(|| AdaptiveColor::from(appearance::term_bg()))
         }
         (false, true) => panel
             .absolute()
@@ -2604,6 +2675,7 @@ fn form_popup(
         };
     let mut card_rows = 0usize;
     let mut heading: Option<(String, String)> = None;
+    let mut fail_row: Option<nsh_core::element::View> = None;
     let mut outer = view().flex_col().gap(px(6.0));
     let mut in_col = 0usize;
     let native = cfg!(target_os = "macos");
@@ -2822,6 +2894,54 @@ fn form_popup(
         if let FormItem::Text(s) = &item {
             last_text = s.clone();
         }
+        // 现代输入框：上一条失败的提示和它的操作排成一行（照 AgentTerm 的失败提示条）。
+        if shell {
+            match &item {
+                FormItem::Danger(t) => {
+                    fail_row = Some(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(10.0))
+                            .mx(px(10.0))
+                            .mt(px(8.0))
+                            .px(px(10.0))
+                            .py(px(4.0))
+                            .rounded(px(8.0))
+                            .bg(appearance::tok_alpha("status.error", 0.07))
+                            .child(icons::icon(icons::Icon::Warning, 12.0, "status.error"))
+                            .child(
+                                text(t.clone())
+                                    .text_size(px(fs_small()))
+                                    .text_color(tok("fg.secondary")),
+                            ),
+                    );
+                    continue;
+                }
+                FormItem::Pick { label, action, .. } if fail_row.is_some() => {
+                    let action = action.clone();
+                    let link = text(label.clone())
+                        .text_size(px(fs_small()))
+                        .text_color(tok("accent"));
+                    fail_row = fail_row.map(|r| {
+                        r.child(
+                            view()
+                                .focusable(true)
+                                .label(label.clone())
+                                .child(link)
+                                .on_press(move |_: &()| form_submit(handle, &action)),
+                        )
+                    });
+                    continue;
+                }
+                _ => {
+                    if let Some(r) = fail_row.take() {
+                        col = col.child(r);
+                    }
+                }
+            }
+        }
         col = match item {
             // 上面已经摊开了。
             FormItem::Section(_) | FormItem::Row { .. } | FormItem::Heading { .. } => col,
@@ -2861,7 +2981,10 @@ fn form_popup(
                             ),
                     );
                 }
-                col.child(row)
+                col.child(match shell {
+                    true => row.px(px(12.0)).pt(px(9.0)),
+                    false => row,
+                })
             }
             FormItem::Input {
                 key,
@@ -2986,7 +3109,23 @@ fn form_popup(
                     .and_then(|m| m.get(&key).cloned());
                 let k = key.clone();
                 let (gained, lost, pasted) = (key.clone(), key.clone(), key.clone());
-                let field = field_look(nsh_core::element::input().py(px(6.0)))
+                // 现代输入框：不要框，等宽字，按行数长高（1–8 行）。
+                let lines = stored
+                    .as_deref()
+                    .unwrap_or(&initial)
+                    .lines()
+                    .count()
+                    .clamp(1, 8) as f32;
+                let base = match shell {
+                    true => nsh_core::element::input()
+                        .px(px(14.0))
+                        .py(px(7.0))
+                        .font_family("monospace")
+                        .text_size(px(13.0))
+                        .text_color(tok("fg.primary")),
+                    false => field_look(nsh_core::element::input().py(px(6.0))),
+                };
+                let field = base
                     .on_focus(move |_: &()| form_pick(handle, FOCUS, gained.clone()))
                     // 换框时新的可能先得到焦点：只收回自己的。
                     .on_blur(move |_: &()| {
@@ -3002,7 +3141,7 @@ fn form_popup(
                     .default_value(stored.unwrap_or(initial))
                     .selected_range((at, at))
                     .auto_focus(first)
-                    .h(px(140.0))
+                    .h(px(if shell { lines * 20.0 + 14.0 } else { 140.0 }))
                     .element_ref(&area_ref)
                     .on_composition_change(move |c: &nsh_core::element::Composition| {
                         let mut all = COMPOSING.lock().expect("composing lock");
@@ -3496,7 +3635,17 @@ fn form_popup(
         }
         col = outer;
     }
-    if let Some((status, is_error)) = form.status {
+    if let Some(r) = fail_row.take() {
+        col = col.child(r);
+    }
+    if shell {
+        col = col.child(composer_bar(
+            handle,
+            area_ref,
+            form.status.clone(),
+            submit.clone(),
+        ));
+    } else if let Some((status, is_error)) = form.status {
         col = col.child(text(status).text_color(if is_error {
             tok("status.error")
         } else {
@@ -3728,7 +3877,15 @@ fn form_popup(
             .into_element();
     }
     match form.bottom {
-        true => overlay().child(dialog).into_element(),
+        // 覆盖层自己没有大小：不铺满的话，贴底的输入框会贴到窗口顶上、画面外面。铺满但不挡点击。
+        true => overlay()
+            .left_0()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .pointer_events(nsh_core::PointerEvents::BoxNone)
+            .child(dialog)
+            .into_element(),
         // 覆盖层本身横着铺满窗口（它是固定定位的盒子，自己没有宽度：里面再套一层 left/right 0 是零宽，
         // 对话框会以窗口左边为中心、一半在窗口外面）。
         // macOS：像 sheet 一样贴着标题栏下面出来；别处离顶上留一点（dialog::frame 管位置和动画）。

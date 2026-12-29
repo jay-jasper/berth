@@ -39,6 +39,8 @@ pub struct Decor {
     pub blocks: Vec<BlockDecor>,
     /// 翻上去了：右下角画「回到底部」。
     pub jump: bool,
+    /// 从这一行起不画（现代输入框开着时，终端里提示符那几行：照 Warp，不重复显示）。
+    pub hide_from: Option<u16>,
 }
 
 /// 画面上的一个命令块：第 `top` 行到第 `end` 行之前。
@@ -351,16 +353,20 @@ pub fn build_instances_decor(
     let strike_y = (cell.baseline as f32 * 0.65).round();
     let mut lines = Vec::new();
     let mut cursor_line = None;
-    let cursor = grid.cursor.filter(|_| overlay.is_none()).map(|(x, y)| {
-        let tail = x > 0 && grid.cell(x, y).width() == CellWidth::WideTail;
-        (if tail { x - 1 } else { x }, y)
-    });
+    let shown_rows = decor.hide_from.unwrap_or(grid.rows).min(grid.rows);
+    let cursor = grid
+        .cursor
+        .filter(|(_, y)| overlay.is_none() && *y < shown_rows)
+        .map(|(x, y)| {
+            let tail = x > 0 && grid.cell(x, y).width() == CellWidth::WideTail;
+            (if tail { x - 1 } else { x }, y)
+        });
     let mut backgrounds = Vec::new();
     let mut cursor_block = None;
     let mut fronts = Vec::new();
     let mut selection = decor.selection.iter().peekable();
     let mut links = decor.link.iter().peekable();
-    for y in 0..grid.rows {
+    for y in 0..shown_rows {
         let picked = selection
             .next_if(|s| s[0] == y)
             .map_or(0..0, |s| s[1]..s[2]);

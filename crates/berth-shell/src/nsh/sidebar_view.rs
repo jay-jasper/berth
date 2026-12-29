@@ -1809,6 +1809,8 @@ pub(super) fn pane_header(
         .items_center()
         .gap(px(8.0))
         .px(px(10.0))
+        // 顶栏和终端同一个底色：右边是一整块，只和左边的侧栏区分。
+        .bg(|| AdaptiveColor::from(super::appearance::term_bg()))
         .on_layout(track);
     bar = match form.separators {
         berth_theme::form::Separators::None => bar,

@@ -3461,6 +3461,7 @@ impl App {
                 let owner = self.palette_owner(win).unwrap_or(w);
                 self.palette_run(win, owner, &id)
             }
+            SidebarAction::OpenPalette => run_shortcut(self, COMMANDS, w),
             SidebarAction::SendKeys(pane, key) => {
                 if let Some(bytes) = crate::approval::key_bytes(&key) {
                     let frame =
@@ -4103,7 +4104,31 @@ impl App {
                     }
                     self.update_sidebar();
                 } else if let Some(input) = crate::ask::shell_input(&submit) {
-                    self.shell(w, &pane, input);
+                    // 打进来、贴进来太多行：清掉输入框，转到「写长消息」的大框里接着编辑，发的还是这个 pane。
+                    let long = match &input {
+                        berth_ui_model::shell_input::Input::Typed { text, .. } => {
+                            crate::ask::too_long_for_shell(text).then(|| text.clone())
+                        }
+                        _ => None,
+                    };
+                    match long {
+                        Some(text) => {
+                            self.shell(
+                                w,
+                                &pane,
+                                berth_ui_model::shell_input::Input::Fill(String::new()),
+                            );
+                            self.compose(
+                                win,
+                                berth_ui_model::compose::Input::Prefill {
+                                    pane: pane.clone(),
+                                    text,
+                                    note: tr!("内容较多，在这里编辑后发送").to_string(),
+                                },
+                            );
+                        }
+                        None => self.shell(w, &pane, input),
+                    }
                 }
             }
             SidebarAction::Form(submit) if self.compose_shown(win) => {
@@ -6550,6 +6575,11 @@ fn draw_app(
                     found_now,
                     dimmed,
                     jump: app.model.borrow().scrolled(w),
+                    // 这一栏开着现代输入框：提示符那几行不画（照 Warp，不重复显示提示符）。
+                    hide_from: app
+                        .shell_shown(app.window(w))
+                        .filter(|p| app.model.borrow().selected(w) == Some(p.as_str()))
+                        .and_then(|_| prompt_top(&app.model.borrow().blocks(w))),
                     blocks: match app.settings.borrow().blocks() {
                         true => block_decor(
                             &app.model.borrow().blocks(w),
@@ -7159,6 +7189,15 @@ fn block_hit(
 fn jump_hit(grid: (u16, u16), y: u16, x: u16) -> bool {
     berth_render::batch::jump_cells(grid.0, grid.1)
         .is_some_and(|(jx, jy)| y == jy && (x == jx || x == jx + 1))
+}
+
+/// 在等输入的那一块（最后一个、没在跑、没退出码）从哪一行开始。
+fn prompt_top(blocks: &[berth_ui_model::model::BlockSpan]) -> Option<u16> {
+    use berth_ui_model::model::BlockState;
+    blocks
+        .last()
+        .filter(|b| b.state != BlockState::Running && b.exit.is_none())
+        .map(|b| b.top)
 }
 
 /// 块头上点中了哪个：重跑、更多。
@@ -7937,6 +7976,31 @@ mod tests {
         let form = berth_theme::form::glass();
         assert!(!super::block_decor(&[span(BlockState::Running)], &form)[0].actions);
         assert!(super::block_decor(&[span(BlockState::Done)], &form)[0].actions);
+    }
+
+    /// 现代输入框开着时从哪一行起藏：最后一个在等输入（没在跑、没退出码）的块的顶上。
+    #[test]
+    fn prompt_rows_start_at_the_waiting_block() {
+        use berth_ui_model::model::{BlockSpan, BlockState};
+        let span = |top, state, exit| BlockSpan {
+            top,
+            end: top + 2,
+            state,
+            continues: false,
+            current: false,
+            exit,
+            duration_ms: None,
+            hovered: false,
+            agent: false,
+        };
+        let done = span(0, BlockState::Done, Some(0));
+        let waiting = span(4, BlockState::Done, None);
+        assert_eq!(super::prompt_top(&[done, waiting]), Some(4));
+        assert_eq!(super::prompt_top(&[done]), None);
+        assert_eq!(
+            super::prompt_top(&[span(4, BlockState::Running, None)]),
+            None
+        );
     }
 
     #[test]
