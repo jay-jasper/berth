@@ -50,7 +50,7 @@ fn rise(el: nsh_core::element::View, at: usize, up: Signal<bool>) -> nsh_core::e
         .ease_out()
 }
 
-fn keycap(k: &str) -> AnyElement {
+pub(super) fn keycap(k: &str) -> AnyElement {
     view()
         .h(px(16.0))
         .px(px(5.0))

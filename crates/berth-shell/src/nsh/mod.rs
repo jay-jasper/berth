@@ -722,7 +722,27 @@ pub fn set_rail(w: WindowHandle, data: Option<rail_view::RailData>) {
 }
 
 pub use landing::{Landing, LandingState};
-pub use palette::{PaletteGroup, PaletteItem};
+pub use palette::{PaletteData, PaletteGroup, PaletteItem};
+
+static PALETTES: Mutex<BTreeMap<u32, PaletteData>> = Mutex::new(BTreeMap::new());
+
+/// 任意线程调用：开、换、收起某个窗口的命令面板（None = 收起）。
+pub fn set_palette(w: WindowHandle, d: Option<PaletteData>) {
+    let mut cur = PALETTES.lock().expect("palette lock");
+    if cur.get(&w.0) == d.as_ref() {
+        return;
+    }
+    match d {
+        Some(d) => cur.insert(w.0, d),
+        None => cur.remove(&w.0),
+    };
+    drop(cur);
+    wake_engine();
+}
+
+fn current_palettes() -> BTreeMap<u32, PaletteData> {
+    PALETTES.lock().expect("palette lock").clone()
+}
 
 static LANDINGS: Mutex<BTreeMap<u32, Landing>> = Mutex::new(BTreeMap::new());
 
@@ -910,6 +930,10 @@ pub enum SidebarAction {
     NewCommand(String),
     /// 新建弹层被取消（Escape、「取消」）：调用方把键盘焦点还给终端画布。
     PopupClosed,
+    /// 命令面板里执行了一条（条目 id）。
+    PaletteRun(String),
+    /// 命令面板关了（Esc）：调用方收起它、把焦点还给终端。
+    PaletteClose,
     /// 点了「收件箱」入口：打开 / 收起面板。
     ToggleInbox,
     /// 打开设置（侧栏底部的齿轮）。
@@ -1772,6 +1796,7 @@ pub fn BerthRoot() -> impl IntoElement {
     let windows = signal(window_list(&state.get()));
     let popups = signal(current_popups());
     let confirms = signal(current_confirms());
+    let palettes = signal(current_palettes());
     let forms = signal(current_forms());
     let reviews = signal(review_list());
     let prefs = signal(PREFS_WINDOW.lock().expect("prefs lock").clone());
@@ -1925,6 +1950,10 @@ pub fn BerthRoot() -> impl IntoElement {
             if confirms.get() != c {
                 confirms.set(c);
             }
+            let pl = current_palettes();
+            if palettes.get() != pl {
+                palettes.set(pl);
+            }
             if QUIT.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 nsh_core::element::desktop::quit();
             }
@@ -1984,6 +2013,13 @@ pub fn BerthRoot() -> impl IntoElement {
                     let tick = signal(0_u32);
                     dynamic(move || {
                         tick.get();
+                        palette_for(&palettes.get(), 0, tick)
+                    })
+                },
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
                         form_for(&forms.get(), 0, tick)
                     })
                 },
@@ -1996,7 +2032,15 @@ pub fn BerthRoot() -> impl IntoElement {
                     |(handle, _): &(u32, String)| *handle,
                     move |w, _| {
                         let (handle, title) = w.get();
-                        extra_window(handle, title, (state, layouts, rs), popups, forms, confirms)
+                        extra_window(
+                            handle,
+                            title,
+                            (state, layouts, rs),
+                            popups,
+                            forms,
+                            confirms,
+                            palettes,
+                        )
                     },
                 ),
                 each(
@@ -2021,6 +2065,20 @@ fn popup_for(popups: &BTreeMap<u32, String>, handle: u32, tick: Signal<u32>) -> 
         .map(|d| ("popup".to_string(), d.clone()));
     match dialog::staged(&LAST_POPUP, handle, now, tick) {
         Some((default, stage)) => new_pane_popup(handle, default, stage),
+        None => view().into_element(),
+    }
+}
+
+fn palette_for(
+    palettes: &BTreeMap<u32, PaletteData>,
+    handle: u32,
+    tick: Signal<u32>,
+) -> AnyElement {
+    let now = palettes
+        .get(&handle)
+        .map(|d| (format!("palette-{}", d.session), d.clone()));
+    match dialog::staged(&LAST_PALETTE, handle, now, tick) {
+        Some((d, stage)) => palette::panel(handle, d, stage),
         None => view().into_element(),
     }
 }
@@ -2129,6 +2187,8 @@ thread_local! {
     static LAST_FORM: std::cell::RefCell<BTreeMap<u32, (String, FormShown, dialog::Stage)>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
     static LAST_POPUP: std::cell::RefCell<BTreeMap<u32, (String, String, dialog::Stage)>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
+    static LAST_PALETTE: std::cell::RefCell<BTreeMap<u32, (String, PaletteData, dialog::Stage)>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
     static LAST_CONFIRM: std::cell::RefCell<BTreeMap<u32, (String, ConfirmAsk, dialog::Stage)>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -3789,6 +3849,7 @@ fn extra_window(
     popups: Signal<BTreeMap<u32, String>>,
     forms: Signal<Forms>,
     confirms: Signal<BTreeMap<u32, ConfirmAsk>>,
+    palettes: Signal<BTreeMap<u32, PaletteData>>,
 ) -> AnyElement {
     window()
         .id(format!("w{handle}"))
@@ -3819,6 +3880,13 @@ fn extra_window(
                     dynamic(move || {
                         tick.get();
                         confirm_for(&confirms.get(), handle, tick)
+                    })
+                },
+                {
+                    let tick = signal(0_u32);
+                    dynamic(move || {
+                        tick.get();
+                        palette_for(&palettes.get(), handle, tick)
                     })
                 },
                 {

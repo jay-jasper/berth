@@ -3278,6 +3278,12 @@ impl App {
         }
         match action {
             SidebarAction::Select(pane) => self.select_pane(win, pane),
+            // 命令面板：执行一条（Task 4 接上分派）、关掉。
+            SidebarAction::PaletteRun(_) => {}
+            SidebarAction::PaletteClose => {
+                self.answer(w, false);
+                self.focus_canvas(w);
+            }
             SidebarAction::TabSelect(tab) => {
                 let ws = self.tabs.borrow().current(win).map(|(w, _)| w.to_string());
                 if let Some(ws) = ws {
