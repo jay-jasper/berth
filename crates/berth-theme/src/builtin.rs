@@ -143,6 +143,22 @@ mod tests {
         }
     }
 
+    /// 设置窗口、分段、方块的选中项：`fg.primary` 字压在 `accent.soft` 底上，每套内置配色都要够 4.5:1。
+    #[test]
+    fn selected_label_reads_on_soft_accent() {
+        for t in builtins() {
+            let (k, _) = crate::derive(&t);
+            let c = crate::color::contrast(k.get("fg.primary"), k.get("accent.soft"));
+            // 经典配色照官方的值，放宽到 4:1。
+            let min = if t.family.as_deref() == Some("经典") {
+                4.0
+            } else {
+                4.5
+            };
+            assert!(c >= min, "{}: {c:.2}", t.name);
+        }
+    }
+
     #[test]
     fn every_builtin_has_a_family() {
         for t in builtins() {

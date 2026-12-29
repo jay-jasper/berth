@@ -1,5 +1,6 @@
 //! 自己画的控件（设置窗口重做 spec，照 AgentTerm）：开关、分段胶囊、平铺方块。设置窗口和弹窗共用。
 
+use nsh_core::Checked;
 use nsh_core::prelude::*;
 
 use super::appearance::{metrics, motion_on, tok, tok_alpha};
@@ -22,6 +23,22 @@ pub(super) fn use_segmented(options: &[(String, String)]) -> bool {
             <= 24
 }
 
+/// 开关在读屏里的状态：开 / 关。
+pub(super) fn switch_state(on: bool) -> AccessibilityState {
+    AccessibilityState {
+        checked: Some(if on { Checked::True } else { Checked::False }),
+        ..Default::default()
+    }
+}
+
+/// 分段、方块的一个选项在读屏里的状态：选中没有。
+pub(super) fn option_state(on: bool) -> AccessibilityState {
+    AccessibilityState {
+        selected: on,
+        ..Default::default()
+    }
+}
+
 /// 开关：36×20 的胶囊，开的时候强调色底、圆钮滑到右边。
 pub(super) fn switch(on: bool, label: &str, on_flip: impl Fn(bool) + 'static) -> AnyElement {
     let dur = if motion_on() { 150.0 } else { 0.0 };
@@ -40,6 +57,8 @@ pub(super) fn switch(on: bool, label: &str, on_flip: impl Fn(bool) + 'static) ->
         .duration(dur)
         .focusable(true)
         .label(label.to_string())
+        .role(AccessibilityRole::Switch)
+        .accessibility_state(switch_state(on))
         .child(
             view()
                 .absolute()
@@ -85,10 +104,18 @@ pub(super) fn segmented(
             .rounded(px(99.0))
             .focusable(true)
             .label(label.clone())
+            .role(AccessibilityRole::Radio)
+            .accessibility_state(option_state(on))
             .child(
+                // 选中的字用 fg.primary（压在淡强调色上对比度才够），选中靠底色表现。
                 text(label.clone())
                     .text_size(px(11.5))
-                    .text_color(tok(if on { "accent" } else { "fg.secondary" })),
+                    .font_weight(if on {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(tok(if on { "fg.primary" } else { "fg.secondary" })),
             );
         if on {
             seg = seg.bg(tok("accent.soft"));
@@ -128,10 +155,17 @@ pub(super) fn tiles(
             })
             .focusable(true)
             .label(label.clone())
+            .role(AccessibilityRole::Radio)
+            .accessibility_state(option_state(on))
             .child(
                 text(label.clone())
                     .text_size(px(11.5))
-                    .text_color(tok(if on { "accent" } else { "fg.primary" })),
+                    .font_weight(if on {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(tok("fg.primary")),
             );
         grid = grid.child(tile.on_press(move |_: &()| pick(value.clone())));
     }
@@ -144,6 +178,13 @@ mod tests {
 
     fn opts(n: usize) -> Vec<(String, String)> {
         (0..n).map(|i| (i.to_string(), format!("o{i}"))).collect()
+    }
+
+    #[test]
+    fn states_reach_screen_readers() {
+        assert_eq!(switch_state(true).checked, Some(Checked::True));
+        assert_eq!(switch_state(false).checked, Some(Checked::False));
+        assert!(option_state(true).selected && !option_state(false).selected);
     }
 
     #[test]

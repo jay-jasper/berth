@@ -2292,7 +2292,11 @@ fn prefs_nav(handle: u32, pages: Vec<(String, String, bool)>) -> AnyElement {
             .child(
                 text(label)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tok(if current { "accent" } else { "fg.secondary" })),
+                    .text_color(tok(if current {
+                        "fg.primary"
+                    } else {
+                        "fg.secondary"
+                    })),
             );
         if current {
             b = b.bg(tok("accent.soft"));
@@ -2704,7 +2708,7 @@ fn form_popup(
                             last_text = label.clone();
                             row_saved.push(std::mem::replace(
                                 &mut col,
-                                view().flex_row().items_center().max_w(px(260.0)),
+                                view().flex_row().items_center().w(px(260.0)),
                             ));
                             queue.push_front(Work::RowEnd { label, help, tag });
                             queue.push_front(Work::Item(*control));
@@ -2863,18 +2867,23 @@ fn form_popup(
                             cancel();
                         }
                     });
-                // 字段的标签在框上方：10.5、灰色、离框 3pt（照 AgentTerm）。
-                col.child(
-                    view()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(
-                            text(label)
-                                .text_size(px(10.5))
-                                .text_color(tok("fg.secondary")),
-                        )
-                        .child(field),
-                )
+                // 画在设置行里：行的左边已经有标签，框上方不再写一遍（读屏照样念到）。
+                if !row_saved.is_empty() {
+                    col.child(field.w_full().label(label))
+                } else {
+                    // 字段的标签在框上方：10.5、灰色、离框 3pt（照 AgentTerm）。
+                    col.child(
+                        view()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                text(label)
+                                    .text_size(px(10.5))
+                                    .text_color(tok("fg.secondary")),
+                            )
+                            .child(field),
+                    )
+                }
             }
             FormItem::Area {
                 key,
@@ -3481,6 +3490,11 @@ fn form_popup(
         let side =
             crate::nsh_view::sidebar_width(LAYOUTS.lock().expect("layout lock").get(&handle))
                 .unwrap_or(0.0);
+        // 侧栏在右边：让开右边。
+        let (pl, pr) = match look.form.sidebar_side {
+            berth_theme::form::SidebarSide::Right => (0.0, side),
+            berth_theme::form::SidebarSide::Left => (side, 0.0),
+        };
         let (title, summary) = heading.clone().unwrap_or_default();
         let mark = view()
             .w(px(64.0))
@@ -3550,8 +3564,8 @@ fn form_popup(
             .child(view().w_full().mt(px(16.0)).child(col))
             .child(view().w_full().mt(px(12.0)).child(buttons));
         return overlay()
-            .left(px(side))
-            .right_0()
+            .left(px(pl))
+            .right(px(pr))
             .top_0()
             .bottom_0()
             .bg(|| AdaptiveColor::from(appearance::term_bg()))
