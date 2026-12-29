@@ -1431,6 +1431,119 @@ impl App {
         });
     }
 
+    /// 命令面板的全部条目（命令面板 spec）。
+    fn palette_items(
+        &self,
+        model: &AppModel,
+        commands: Option<&[(String, String)]>,
+    ) -> Vec<berth_shell::nsh::PaletteItem> {
+        let (table, _) = shortcuts(&self.settings.borrow().config().keys);
+        let mac = cfg!(target_os = "macos");
+        let actions: Vec<(&str, String)> = NAMED
+            .iter()
+            .map(|(n, id)| (*n, crate::landing::key_label(table.chord_of(*id), mac)))
+            .collect();
+        let home = std::env::var("HOME").unwrap_or_default();
+        let panes: Vec<(String, String, String)> = model
+            .panes()
+            .iter()
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    sidebar::label(p),
+                    sidebar::short_dir(&p.cwd, &home),
+                )
+            })
+            .collect();
+        let workspaces: Vec<(String, String)> = model
+            .workspaces()
+            .iter()
+            .map(|w| (w.id.clone(), sidebar::short_dir(&w.path, &home)))
+            .collect();
+        let dir = self.settings.borrow().themes_dir();
+        let styles: Vec<String> = berth_theme::style::list_styles(dir.as_deref())
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        let themes: Vec<String> = berth_theme::list_themes(dir.as_deref())
+            .into_iter()
+            .map(|t| t.0)
+            .collect();
+        crate::palette_items::items(&actions, &panes, &workspaces, &styles, &themes, commands)
+    }
+
+    /// 命令面板里执行了一条：按 id 分派，记进「最近用过」（快捷命令跑起来时再记）。
+    fn palette_run(self: &Rc<App>, win: WindowId, w: WindowId, id: &str) {
+        use crate::palette_items::{Target, parse, push_recent};
+        let Some(target) = parse(id) else {
+            return;
+        };
+        if let Target::Command(n) = target {
+            let step = match self.asks.borrow_mut().get_mut(&w) {
+                Some(Ask::Commands(p)) => p.pick(n),
+                _ => None,
+            };
+            push_recent(&mut self.palette_recent.borrow_mut(), id);
+            self.save_ui_state();
+            match step {
+                None => {}
+                Some(Step::Redraw) => self.update_sidebar(),
+                Some(Step::Close) => self.answer(w, false),
+                Some(Step::Run(run)) => {
+                    self.update_sidebar();
+                    self.command_request(w, Some(run));
+                }
+            }
+            return;
+        }
+        // 先关面板，再做事（做的事也许要开别的弹层）。
+        self.answer(w, false);
+        push_recent(&mut self.palette_recent.borrow_mut(), id);
+        self.save_ui_state();
+        match target {
+            Target::Action(name) => {
+                if let Some((_, sid)) = NAMED.iter().find(|(n, _)| *n == name) {
+                    run_shortcut(self, *sid, w);
+                }
+            }
+            Target::Pane(pane) => self.select_pane(win, pane),
+            Target::Workspace(ws) => {
+                let tab = self
+                    .model
+                    .borrow()
+                    .workspace(&ws)
+                    .map(|x| x.active.clone())
+                    .filter(|t| !t.is_empty());
+                if let Some(tab) = tab {
+                    self.show_tab(win, &ws, &tab);
+                }
+            }
+            Target::Style(name) | Target::Theme(name) => {
+                let key = if matches!(parse(id), Some(Target::Style(_))) {
+                    "style"
+                } else {
+                    "theme"
+                };
+                let path = self.settings.borrow().path();
+                let written = match path {
+                    Some(p) => berth_client::config::write_settings(
+                        &p,
+                        &[("appearance", key, berth_client::config::Setting::Str(name))],
+                    ),
+                    None => Err(tr!("找不到配置目录").to_string()),
+                };
+                match written {
+                    Ok(()) => {
+                        self.refresh_settings();
+                        self.look_changed();
+                    }
+                    Err(e) => log::warn!("palette: {e}"),
+                }
+            }
+            Target::Command(_) => {}
+        }
+    }
+
     /// 这个窗口的落地页：没有 pane 时显示（连接中、断开、停止重试也在这里说）。
     fn landing(&self, model: &AppModel, win: WindowId) -> Option<berth_shell::nsh::Landing> {
         use berth_shell::nsh::LandingState as S;
@@ -1538,12 +1651,25 @@ impl App {
             // 弹层一个窗口只画一个：先看当前栏的，再看别的栏还开着的（被放大的那一栏盖住的不算）。
             let views = splits.shown(win);
             let asks = self.asks.borrow();
+            // 快捷命令在挑命令那一页：显示命令面板（不发表单）。
+            let palette = views.iter().find_map(|v| match asks.get(v) {
+                Some(Ask::Commands(p)) if p.picking() => Some((p.id, p.commands())),
+                _ => None,
+            });
+            let palette = palette.map(|(session, commands)| berth_shell::nsh::PaletteData {
+                session,
+                items: self.palette_items(&model, commands.as_deref()),
+                recent: self.palette_recent.borrow().clone(),
+                loading: commands.is_none(),
+            });
+            berth_shell::nsh::set_palette(handle(win), palette);
             let form = views
                 .iter()
                 .find_map(|v| {
                     let ask = asks
                         .get(v)
-                        .filter(|a| !(SHEETS && crate::ask::uses_sheet(a)))?;
+                        .filter(|a| !(SHEETS && crate::ask::uses_sheet(a)))
+                        .filter(|a| !matches!(a, Ask::Commands(p) if p.picking()))?;
                     Some((*v, crate::ask::form(ask)))
                 })
                 // worktree 的弹层（S3c）。
@@ -3280,8 +3406,7 @@ impl App {
         }
         match action {
             SidebarAction::Select(pane) => self.select_pane(win, pane),
-            // 命令面板：执行一条（Task 4 接上分派）、关掉。
-            SidebarAction::PaletteRun(_) => {}
+            SidebarAction::PaletteRun(id) => self.palette_run(win, w, &id),
             SidebarAction::PaletteClose => {
                 self.answer(w, false);
                 self.focus_canvas(w);

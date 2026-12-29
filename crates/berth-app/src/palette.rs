@@ -81,6 +81,35 @@ impl Palette {
         Next::Redraw
     }
 
+    /// 在挑命令那一页（还没选、没在等、没在批准）：这时显示命令面板，不显示表单。
+    pub fn picking(&self) -> bool {
+        self.picked.is_none() && self.sent.is_none() && self.pending.is_none()
+    }
+
+    /// 快捷命令单子：(名字, 来源)；None = 还在取。
+    pub fn commands(&self) -> Option<Vec<(String, String)>> {
+        let source = |s: &str| match s {
+            "repo" => tr!("仓库").to_string(),
+            "user" => tr!("我的").to_string(),
+            other => other.to_string(),
+        };
+        Some(
+            self.list
+                .as_ref()?
+                .iter()
+                .map(|c| (c.name.clone(), source(&c.source)))
+                .collect(),
+        )
+    }
+
+    /// 在命令面板里选了第 `n` 条：同表单里点了它。
+    pub fn pick(&mut self, n: usize) -> Option<Step> {
+        self.submit(&Submit {
+            action: format!("{PICK}{n}"),
+            values: Default::default(),
+        })
+    }
+
     fn command(&self) -> Option<&SavedCommand> {
         self.list.as_ref()?.get(self.picked?)
     }
@@ -329,6 +358,28 @@ mod tests {
             Some(Step::Run(r)) => r.args.into_iter().map(|a| (a.name, a.value)).collect(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn back_returns_to_palette() {
+        let mut p = opened();
+        assert!(p.picking());
+        assert_eq!(p.pick(1), Some(Step::Redraw));
+        assert!(!p.picking());
+        p.submit(&Submit {
+            action: BACK.into(),
+            values: Default::default(),
+        });
+        assert!(p.picking());
+    }
+
+    #[test]
+    fn commands_arrive_without_moving_selection() {
+        let p = Palette::new(1, "p".into());
+        assert!(p.picking() && p.commands().is_none());
+        let p = opened();
+        let names: Vec<String> = p.commands().unwrap().into_iter().map(|c| c.0).collect();
+        assert_eq!(names, ["make", "test"]);
     }
 
     #[test]
