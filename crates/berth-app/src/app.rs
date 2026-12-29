@@ -7748,14 +7748,28 @@ mod tests {
 
     #[test]
     fn landing_uses_rebound_key() {
+        let mac = cfg!(target_os = "macos");
         let (table, _) = super::shortcuts(&[("new_pane".into(), "mod+shift+u".into())]);
-        assert_eq!(super::landing_keys(&table, true).0, "⇧⌘U");
+        let rebound = super::landing_keys(&table, mac).0;
         let (table, _) = super::shortcuts(&[]);
-        let (new, palette, settings) = super::landing_keys(&table, true);
-        assert_eq!(
-            (new.as_str(), palette.as_str(), settings.as_str()),
-            ("⌘T", "⇧⌘P", "⌘,")
-        );
+        let (new, palette, settings) = super::landing_keys(&table, mac);
+        if mac {
+            assert_eq!(rebound, "⇧⌘U");
+            assert_eq!(
+                (new.as_str(), palette.as_str(), settings.as_str()),
+                ("⌘T", "⇧⌘P", "⌘,")
+            );
+        } else {
+            // 别的平台主修饰是 Ctrl：只看用的是改过的键。
+            assert!(
+                rebound.starts_with("Ctrl+") && rebound.ends_with("+U"),
+                "{rebound}"
+            );
+            assert!(
+                new.ends_with("+T") && palette.ends_with("+P"),
+                "{new} {palette}"
+            );
+        }
     }
     use super::{dns_name, local_address, resolves_here};
 
