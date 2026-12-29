@@ -1,6 +1,7 @@
-# 旧造型预设「紧凑」：矮标题栏、紧凑行距。
+# 紧凑：最密——按钮、行都是 22，矮标题栏，深色（第 2 段 spec）。
 name = "紧凑"
 name_en = "Compact"
+pairs_with = "松烟"
 
 [window]
 title_bar = "compact"
@@ -9,11 +10,12 @@ title_bar = "compact"
 radius = 4
 shadow = "none"
 density = "compact"
+controls = "compact"
 
 [tabs]
 place = "sidebar"
 show = "multiple"
 
 [sidebar]
-row_style = "plain"
+row_style = "stripe"
 row_lines = 1

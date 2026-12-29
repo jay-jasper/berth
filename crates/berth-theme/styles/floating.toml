@@ -1,6 +1,7 @@
-# 旧造型预设「浮起」：两张卡片，留缝、阴影。
+# 浮起：两张卡片留缝浮在底色上，弹窗轻弹（第 2 段 spec）。
 name = "浮起"
 name_en = "Floating"
+pairs_with = "云灰"
 
 [window]
 panels = "floating"
@@ -10,6 +11,10 @@ material = false
 [shape]
 radius = 12
 shadow = "medium"
+controls = "tight"
+
+[dialog]
+motion = "pop"
 
 [tabs]
 place = "sidebar"

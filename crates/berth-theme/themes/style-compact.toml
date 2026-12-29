@@ -1,0 +1,27 @@
+# Berth 原创：「紧凑」风格的配色（第 2 段 spec）。深色、信息密度高。
+name = "松烟"
+name_en = "Pine Smoke"
+family = "Berth 风格"
+appearance = "dark"
+
+[seeds]
+background = "#171b19"
+text = "#dde3df"
+accent = "#6fbf8e"
+accent2 = "#d0a65c"
+success = "#6fbf8e"
+warning = "#d0a65c"
+danger = "#e07a6e"
+
+[overrides]
+"bg.sidebar" = "#1c211f"
+"fg.secondary" = "#9aa59f"
+"fg.tertiary" = "#66706b"
+
+[terminal]
+background = "#171b19"
+foreground = "#d4dad6"
+palette = [
+  "#3a413d", "#e07a6e", "#6fbf8e", "#d0a65c", "#76a3d6", "#c48fd6", "#5fbcbc", "#c5ccc8",
+  "#66706b", "#f0928a", "#88d3a5", "#e2bb77", "#90b8e6", "#d4a8e3", "#7ad0d0", "#eef2f0",
+]

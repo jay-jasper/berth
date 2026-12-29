@@ -1046,31 +1046,33 @@ mod tests {
     #[test]
     fn old_styles_unchanged_by_new_keys() {
         use crate::form::*;
-        for name in [
-            "玻璃", "圆润", "锐利", "水墨", "扁平", "浮起", "纸面", "锐角", "紧凑",
-        ] {
-            let cfg = AppearanceConfig {
-                style: Some(name.into()),
-                ..Default::default()
-            };
-            let (r, w) = resolve(&cfg, None, Os::MacOs);
-            assert!(w.is_empty(), "{name}: {w:?}");
-            let f = r.form;
-            assert_eq!(
-                (f.controls, f.pills, f.dialog_look, f.dialog_motion),
-                (
-                    Controls::Native,
-                    false,
-                    DialogLook::Solid,
-                    DialogMotion::Pop
-                ),
-                "{name}"
-            );
-            assert!(
-                f.depth == Depth::Flat && f.decor.is_empty() && !f.gradient_buttons,
-                "{name}"
-            );
-        }
+        // 用户自己的风格文件没写新键：新键取 glass() 的默认值，和改版前一样。
+        let dir = std::env::temp_dir().join(format!("berth-old-style-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("styles")).unwrap();
+        std::fs::write(
+            dir.join("styles/mine.toml"),
+            "name = \"我的\"\n[shape]\nradius = 3\n",
+        )
+        .unwrap();
+        let cfg = AppearanceConfig {
+            style: Some("我的".into()),
+            ..Default::default()
+        };
+        let (r, w) = resolve(&cfg, Some(&dir.join("themes")), Os::MacOs);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(w.is_empty(), "{w:?}");
+        let f = r.form;
+        assert_eq!(f.radius, 3.0);
+        assert_eq!(
+            (f.controls, f.pills, f.dialog_look, f.dialog_motion),
+            (
+                Controls::Native,
+                false,
+                DialogLook::Solid,
+                DialogMotion::Pop
+            )
+        );
+        assert!(f.depth == Depth::Flat && f.decor.is_empty() && !f.gradient_buttons);
     }
     use crate::form::{Panels, TitleBar};
 

@@ -1,7 +1,11 @@
-# 玻璃（默认）：像 macOS 自带应用。其余的值是 form.rs 的 glass()；这里写的是窗口布局改版的新布局。
+# 玻璃：跟 macOS 自带应用一致——系统磨砂、系统强调色、配色跟系统深浅走（第 2 段 spec）。
+# 其余的值是 form.rs 的 glass()。
 name = "玻璃"
 name_en = "Glass"
 pairs_with = "系统"
+
+[shape]
+controls = "tight"
 
 [tabs]
 place = "sidebar"

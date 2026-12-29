@@ -1,7 +1,7 @@
-# 圆润：大圆角、胶囊、浮起卡片、个性标题字体、暖纸面。
+# 圆润：大圆角、胶囊、浮起卡片、个性标题字体、暖陶色（第 2 段 spec）。
 name = "圆润"
 name_en = "Rounded"
-pairs_with = "陶"
+pairs_with = "暖陶"
 
 [window]
 material = false
@@ -10,6 +10,8 @@ material = false
 radius = 16
 shadow = "medium"
 heading_font = "display"
+controls = "tight"
+pills = true
 
 [tabs]
 shape = "pill"
@@ -23,5 +25,5 @@ style = "card"
 style = "card"
 
 [sidebar]
-row_style = "plain"
+row_style = "pill"
 row_lines = 1

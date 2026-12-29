@@ -1,15 +1,18 @@
-# 旧造型预设「锐角」（原名 sharp）：零圆角，其余同扁平。
+# 锐角：零圆角，但细线、柔和（和「锐利」区分：不用粗线、不高对比）（第 2 段 spec）。
 name = "锐角"
 name_en = "Square"
+pairs_with = "雾蓝"
 
 [shape]
 radius = 0
 shadow = "none"
+separators = "hairline"
+controls = "tight"
 
 [tabs]
 place = "sidebar"
 show = "multiple"
 
 [sidebar]
-row_style = "plain"
+row_style = "filled"
 row_lines = 1

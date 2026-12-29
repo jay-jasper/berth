@@ -1,15 +1,18 @@
-# 旧造型预设「扁平」（现在是风格）：铺满、细线、小圆角。
+# 扁平：铺满、细线分区、小圆角、信息密度高（第 2 段 spec）。
 name = "扁平"
 name_en = "Flat"
+pairs_with = "石板"
 
 [shape]
-radius = 6
+radius = 4
 shadow = "none"
+separators = "hairline"
+controls = "tight"
 
 [tabs]
 place = "sidebar"
 show = "multiple"
 
 [sidebar]
-row_style = "plain"
+row_style = "stripe"
 row_lines = 1

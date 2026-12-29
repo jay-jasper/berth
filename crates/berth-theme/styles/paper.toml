@@ -1,6 +1,7 @@
-# 旧造型预设「纸面」：浮起、无边框、宽松。
+# 纸面：暖白、宽松、无边框，适合长时间写字（第 2 段 spec）。
 name = "纸面"
 name_en = "Paper"
+pairs_with = "暖纸"
 
 [window]
 panels = "floating"
@@ -12,11 +13,12 @@ radius = 10
 shadow = "small"
 border = 0
 density = "comfortable"
+controls = "tight"
 
 [tabs]
 place = "sidebar"
 show = "multiple"
 
 [sidebar]
-row_style = "plain"
+row_style = "filled"
 row_lines = 1

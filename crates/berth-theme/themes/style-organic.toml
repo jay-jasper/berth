@@ -1,0 +1,27 @@
+# Berth 原创：「暖陶」风格的配色（第 2 段 spec）。
+name = "暖陶"
+name_en = "Clay"
+family = "Berth 风格"
+appearance = "light"
+
+[seeds]
+background = "#f6efe8"
+text = "#2e2520"
+accent = "#b4583a"
+accent2 = "#6a8a5a"
+success = "#2f8a4e"
+warning = "#946f10"
+danger = "#c4453b"
+
+[overrides]
+"bg.sidebar" = "#efe6dc"
+"fg.secondary" = "#6e6058"
+"fg.tertiary" = "#a89a90"
+
+[terminal]
+background = "#f6efe8"
+foreground = "#2e2520"
+palette = [
+  "#2a2e2c", "#c4453b", "#2f8a3e", "#946f10", "#2f6fb3", "#9a46ad", "#1f8383", "#6f7672",
+  "#646b67", "#c9473c", "#2f8f40", "#946f10", "#2f72b8", "#9a46ad", "#1f8585", "#7a817d",
+]

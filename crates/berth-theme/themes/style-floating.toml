@@ -1,0 +1,27 @@
+# Berth 原创：「云灰」风格的配色（第 2 段 spec）。
+name = "云灰"
+name_en = "Cloud"
+family = "Berth 风格"
+appearance = "light"
+
+[seeds]
+background = "#eef1f5"
+text = "#1f2530"
+accent = "#3d6fd6"
+accent2 = "#7a5ad6"
+success = "#2f8a4e"
+warning = "#946f10"
+danger = "#c4453b"
+
+[overrides]
+"bg.sidebar" = "#e6eaf0"
+"fg.secondary" = "#5c6575"
+"fg.tertiary" = "#98a0ad"
+
+[terminal]
+background = "#eef1f5"
+foreground = "#1f2530"
+palette = [
+  "#2a2e2c", "#c4453b", "#2f8a3e", "#946f10", "#2f6fb3", "#9a46ad", "#1f8383", "#6f7672",
+  "#646b67", "#c9473c", "#2f8f40", "#946f10", "#2f72b8", "#9a46ad", "#1f8585", "#7a817d",
+]

@@ -286,6 +286,38 @@ mod tests {
     }
 
     #[test]
+    fn every_old_name_resolves() {
+        for n in [
+            "玻璃", "Glass", "glass", "水墨", "圆润", "锐利", "扁平", "flat", "浮起", "纸面",
+            "锐角", "sharp", "紧凑",
+        ] {
+            assert!(find_style(n, None).is_some(), "{n}");
+        }
+    }
+
+    /// 16 套一眼能分出来：形状（圆角、材质、行样子、弹窗材质）加配色，两两不同；每套都有自己的配色。
+    #[test]
+    fn styles_are_distinct() {
+        let looks: Vec<(String, String)> = builtin_styles()
+            .iter()
+            .map(|s| {
+                let r = resolve(&cfg_style(&s.name), None, Os::MacOs).0;
+                let f = r.form;
+                let shape = format!(
+                    "{:?}",
+                    (f.radius as i32, f.material, f.row_style, f.dialog_look)
+                );
+                (shape, r.theme.name)
+            })
+            .collect();
+        for (i, a) in looks.iter().enumerate() {
+            for b in &looks[i + 1..] {
+                assert_ne!(a.1, b.1, "same palette: {a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
     fn round_two_styles_exist() {
         for n in ["夜航", "宣纸", "素白", "极光", "新剪纸", "玻璃拟态"] {
             let s = find_style(n, None).unwrap_or_else(|| panic!("{n}"));

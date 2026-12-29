@@ -1,0 +1,27 @@
+# Berth 原创：「黑白」风格的配色（第 2 段 spec）。
+name = "黑白"
+name_en = "Mono"
+family = "Berth 风格"
+appearance = "light"
+
+[seeds]
+background = "#ffffff"
+text = "#000000"
+accent = "#0050ff"
+accent2 = "#e60000"
+success = "#2f8a4e"
+warning = "#946f10"
+danger = "#c4453b"
+
+[overrides]
+"bg.sidebar" = "#f2f2f2"
+"fg.secondary" = "#3a3a3a"
+"fg.tertiary" = "#7a7a7a"
+
+[terminal]
+background = "#ffffff"
+foreground = "#000000"
+palette = [
+  "#2a2e2c", "#c4453b", "#2f8a3e", "#946f10", "#2f6fb3", "#9a46ad", "#1f8383", "#6f7672",
+  "#646b67", "#c9473c", "#2f8f40", "#946f10", "#2f72b8", "#9a46ad", "#1f8585", "#7a817d",
+]

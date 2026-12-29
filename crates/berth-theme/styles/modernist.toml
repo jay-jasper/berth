@@ -1,7 +1,7 @@
-# 锐利：零圆角、粗线分区、大写小标签、高对比。
+# 锐利：零圆角、粗线分区、大写小标签、高对比（唯一允许强对比的一套）（第 2 段 spec）。
 name = "锐利"
 name_en = "Modernist"
-pairs_with = "墨"
+pairs_with = "黑白"
 
 [window]
 material = false
@@ -10,6 +10,7 @@ material = false
 radius = 0
 shadow = "none"
 separators = "rule"
+controls = "tight"
 
 [tabs]
 shape = "underline"
