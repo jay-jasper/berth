@@ -17,6 +17,7 @@ mod inbox;
 mod issue;
 mod layout;
 mod open;
+mod pr;
 mod prompt;
 mod remote;
 mod remote_control;

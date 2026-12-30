@@ -203,3 +203,6 @@
 "状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）" = "Event stream of state changes (NDJSON with seq): pane.added/removed/state/exited, attention.added, feed.added/answered, worktree.added/removed. Prints events_lost and exits (code 5) when the connection drops"
 "等 agent 做完这一轮（完成、出错或停下来等确认）" = "Wait for the agent to finish the turn (done, error, or stopped for confirmation)"
 "运行状况：处理过多少消息、排着多少、最慢的一条、检查点耗时、各 pane 的历史占用" = "Runtime stats: messages handled, queued, the slowest one, checkpoint time, history per pane"
+"Pull request / CI：把分支上最近一次失败的 CI 日志交给 agent 去修" = "Pull request / CI: hand the latest failed CI log on the branch to the agent"
+"这个 pane 所在分支最近一次失败的 CI：取失败日志的末尾交给 pane 里的 agent（用本机的 gh）" = "Latest failed CI on this pane's branch: hand the end of the failed log to the agent in the pane (uses local gh)"
+"等 agent 做完这一轮" = "Wait for the agent to finish the turn"

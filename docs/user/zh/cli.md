@@ -22,6 +22,7 @@ Commands:
   agent           agent 的状态
   browser         外部浏览器（Chromium 系，专用 profile）：每个 pane 一个标签页，给 agent 打开、看、点、填网页
   issue           从 GitHub issue 开工：列出开着的；建 worktree、起 agent、把 issue 交给它
+  pr              Pull request / CI：把分支上最近一次失败的 CI 日志交给 agent 去修
   remote-control  局域网网页远程控制：状态、配对新设备、列出与吊销设备（要先在配置里写 [remote_control] listen）
   try             一题多做：同一个需求交给几个 agent，各在自己的 worktree 里做；比较、检查、采用一份
   prompt          提示词库：全局（配置目录的 prompts/）与仓库（.berth/prompts/）里的 .md
@@ -842,6 +843,36 @@ Arguments:
 Options:
       --repo <REPO>  
   -h, --help         Print help
+```
+
+## `berth pr`
+
+```text
+Pull request / CI：把分支上最近一次失败的 CI 日志交给 agent 去修
+
+Usage: berth pr <COMMAND>
+
+Commands:
+  fix   这个 pane 所在分支最近一次失败的 CI：取失败日志的末尾交给 pane 里的 agent（用本机的 gh）
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth pr fix`
+
+```text
+这个 pane 所在分支最近一次失败的 CI：取失败日志的末尾交给 pane 里的 agent（用本机的 gh）
+
+Usage: berth pr fix [OPTIONS] <PANE>
+
+Arguments:
+  <PANE>  
+
+Options:
+      --wait  等 agent 做完这一轮
+  -h, --help  Print help
 ```
 
 ## `berth remote-control`

@@ -122,6 +122,11 @@ pub enum Cmd {
         #[command(subcommand)]
         action: IssueCmd,
     },
+    /// Pull request / CI：把分支上最近一次失败的 CI 日志交给 agent 去修
+    Pr {
+        #[command(subcommand)]
+        action: PrCmd,
+    },
     /// 局域网网页远程控制：状态、配对新设备、列出与吊销设备（要先在配置里写 [remote_control] listen）
     RemoteControl {
         #[command(subcommand)]
@@ -326,6 +331,17 @@ pub enum DaemonCmd {
         /// daemon 没在跑就退出（不替它启动）
         #[arg(long)]
         no_start: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PrCmd {
+    /// 这个 pane 所在分支最近一次失败的 CI：取失败日志的末尾交给 pane 里的 agent（用本机的 gh）
+    Fix {
+        pane: String,
+        /// 等 agent 做完这一轮
+        #[arg(long)]
+        wait: bool,
     },
 }
 

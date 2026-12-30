@@ -22,6 +22,7 @@ Commands:
   agent           Agent status
   browser         External browser (Chromium-based, dedicated profile): one tab per pane for agents to open, read, click and fill web pages
   issue           Start from a GitHub issue: list open ones; create a worktree, start an agent and hand it the issue
+  pr              Pull request / CI: hand the latest failed CI log on the branch to the agent
   remote-control  Web remote control on your local network: status, pair a device, list and revoke devices (set [remote_control] listen in the config first)
   try             Several attempts: hand one request to several agents, each in its own worktree; compare, check and adopt one
   prompt          Prompt library: .md files in the config folder's prompts/ and the repository's .berth/prompts/
@@ -842,6 +843,36 @@ Arguments:
 Options:
       --repo <REPO>  
   -h, --help         Print help
+```
+
+## `berth pr`
+
+```text
+Pull request / CI: hand the latest failed CI log on the branch to the agent
+
+Usage: berth pr <COMMAND>
+
+Commands:
+  fix   Latest failed CI on this pane's branch: hand the end of the failed log to the agent in the pane (uses local gh)
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth pr fix`
+
+```text
+Latest failed CI on this pane's branch: hand the end of the failed log to the agent in the pane (uses local gh)
+
+Usage: berth pr fix [OPTIONS] <PANE>
+
+Arguments:
+  <PANE>  
+
+Options:
+      --wait  Wait for the agent to finish the turn
+  -h, --help  Print help
 ```
 
 ## `berth remote-control`
