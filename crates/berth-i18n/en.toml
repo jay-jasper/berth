@@ -907,7 +907,6 @@
 # --- 欢迎弹层 ---
 "skill 没装上：{why}" = "Skill not installed: {why}"
 "skill 装好了" = "Skill installed"
-"写一段长的再发给 agent" = "Write a longer message for an agent"
 "向右分屏" = "Split right"
 "开始" = "Start"
 "快捷命令" = "Quick commands"
@@ -1540,7 +1539,6 @@
 "@ 文件" = "@ File"
 "/ 命令" = "/ Commands"
 "执行" = "Run"
-"内容较多，在这里编辑后发送" = "That is a lot — edit it here, then send"
 "›_ 终端" = "›_ Terminal"
 "✦ Agent" = "✦ Agent"
 "↩ 交给 agent 写命令（写好先给你看）· ! 开头直接执行 · ⌘I 切回终端" = "↩ asks the agent for a command (you check it first) · start with ! to run directly · ⌘I back to terminal"
@@ -1555,3 +1553,4 @@
 "描边" = "Outline"
 "投影" = "Shadow"
 "输入框大小" = "Input size"
+"写一段长的再发给 agent" = "Write a longer message for an agent"

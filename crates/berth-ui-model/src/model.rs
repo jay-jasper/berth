@@ -1200,6 +1200,11 @@ impl AppModel {
         self.primary = on;
     }
 
+    /// 全屏程序（vim、less、fzf 这类在备用屏上的）占着这一栏。
+    pub fn full_screen(&self, w: WindowId) -> bool {
+        self.mirror(w).is_some_and(|m| m.alt_screen())
+    }
+
     /// 现在按下鼠标该给程序吗？不给的归窗口（选区）。
     pub fn program_wants_mouse(&self, w: WindowId) -> bool {
         let opened = self.windows.get(&w).is_some_and(|w| w.clicked_open);

@@ -977,14 +977,6 @@ pub fn drop_mode(form: &mut Form) {
     });
 }
 
-/// 现代输入框最多放几行；再多就转到「写长消息」的大框里。
-const SHELL_MAX_LINES: usize = 8;
-
-/// 这段字放进现代输入框太长了（行数超过 `SHELL_MAX_LINES`）。
-pub fn too_long_for_shell(text: &str) -> bool {
-    text.lines().count() > SHELL_MAX_LINES
-}
-
 /// 表单的一个动作对现代输入框意味着什么。
 pub fn shell_input(s: &Submit) -> Option<berth_ui_model::shell_input::Input> {
     use berth_ui_model::shell_input::Input;
@@ -1181,14 +1173,6 @@ mod tests {
     }
 
     /// 界面重做 spec §5.1：输入框上面一排上下文胶囊；按键提示可关。
-    /// 输入框里超过 8 行：转到「写长消息」的大框里编辑（用户要的「太多内容用 agent 那种对话框」）。
-    #[test]
-    fn long_text_moves_to_compose() {
-        assert!(!too_long_for_shell("a\nb\nc"));
-        assert!(!too_long_for_shell(&"x\n".repeat(7)));
-        assert!(too_long_for_shell(&"x\n".repeat(9)));
-    }
-
     #[test]
     fn shell_form_has_chips_and_hints() {
         let v = berth_ui_model::shell_input::ShellInput::default().view();

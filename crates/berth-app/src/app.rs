@@ -1730,7 +1730,12 @@ impl App {
                         model.scrolled(active),
                         self.shell_shown(win).is_some(),
                     );
-                    if !self.settings.borrow().input_editor() || !wanted {
+                    let editor = self.settings.borrow().input_editor();
+                    // 全屏程序、关了现代输入框：终端区收回留底（只有这时才变尺寸，免得每条命令抖一下）。
+                    if !editor || model.full_screen(active) {
+                        berth_shell::nsh::clear_composer_inset(handle(win));
+                    }
+                    if !editor || !wanted {
                         return None;
                     }
                     let pane = model.selected(active)?.to_string();
@@ -4111,38 +4116,10 @@ impl App {
                     }
                     self.update_sidebar();
                 } else if let Some(input) = crate::ask::shell_input(&submit) {
-                    // 打进来、贴进来太多行：清掉输入框，转到「写长消息」的大框里接着编辑，发的还是这个 pane。
-                    // 只认现在这个框的字（换过框之后迟到的旧字不算）。
-                    let rev_now = self.shells.borrow().get(&pane).map(|s| s.view().rev);
-                    let long = match &input {
-                        berth_ui_model::shell_input::Input::Typed { rev, text, .. }
-                            if Some(*rev) == rev_now =>
-                        {
-                            crate::ask::too_long_for_shell(text).then(|| text.clone())
-                        }
-                        _ => None,
-                    };
                     // 输入框得到 / 失去焦点也走这里：重画画布，提示符那几行跟着藏起 / 露出来。
                     let v = self.active(w);
                     post_ui(Box::new(move || with_app(|a| a.shell.redraw(slot(v)))));
-                    match long {
-                        Some(text) => {
-                            self.shell(
-                                w,
-                                &pane,
-                                berth_ui_model::shell_input::Input::Fill(String::new()),
-                            );
-                            self.compose(
-                                win,
-                                berth_ui_model::compose::Input::Prefill {
-                                    pane: pane.clone(),
-                                    text,
-                                    note: tr!("内容较多，在这里编辑后发送").to_string(),
-                                },
-                            );
-                        }
-                        None => self.shell(w, &pane, input),
-                    }
+                    self.shell(w, &pane, input);
                 }
             }
             SidebarAction::Form(submit) if self.compose_shown(win) => {

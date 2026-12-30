@@ -1800,7 +1800,7 @@ pub(super) fn pane_header(
             false => view().into_element(),
         };
     };
-    let (rv, cp) = (h.pane.clone(), h.pane.clone());
+    let rv = h.pane.clone();
     let form = look().form.clone();
     let mut bar = view()
         .h(px(height))
@@ -1874,11 +1874,6 @@ pub(super) fn pane_header(
         (Icon::SplitRight, tr!("向右分屏"), SidebarAction::SplitRight),
         (Icon::SplitDown, tr!("向下分屏"), SidebarAction::SplitDown),
         (Icon::Diff, tr!("看改动"), SidebarAction::Review(rv)),
-        (
-            Icon::Compose,
-            tr!("写一段长的再发给 agent"),
-            SidebarAction::Compose(cp),
-        ),
     ];
     let bar = bar.child(view().flex_1());
     // 右边的图标平时淡一些，鼠标进这一条才清楚（窗口布局改版 spec §5）。

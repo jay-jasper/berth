@@ -1021,6 +1021,27 @@ fn set_composer_inset(handle: u32, h: f32) {
     }
 }
 
+/// 任意线程：终端区不再给输入框留底（进了全屏程序、关了现代输入框时）。平时输入框临时收起（命令在跑、
+/// 翻上去）不收回留白：留白一变终端就要改尺寸、重排，每条命令都会抖一下。
+pub fn clear_composer_inset(w: WindowHandle) {
+    // 已经是 0、也没排着别的：不再唤醒（每次刷新都会调到这里）。
+    let now = COMPOSER_APPLIED
+        .lock()
+        .expect("composer lock")
+        .get(&w.0)
+        .copied();
+    let mut pending = COMPOSER_PENDING.lock().expect("composer lock");
+    if now.unwrap_or(0.0) == 0.0 && !pending.contains_key(&w.0) {
+        return;
+    }
+    pending.insert(w.0, 0.0);
+    drop(pending);
+    wake_engine();
+}
+
+/// 各窗口现在用着的留底高度（任意线程能读的一份，`apply_composer_insets` 写）。
+static COMPOSER_APPLIED: Mutex<BTreeMap<u32, f32>> = Mutex::new(BTreeMap::new());
+
 /// engine 线程、每一轮开头：把排着的高度写进信号（差不到 1 点不动，免得来回重排）。
 fn apply_composer_insets() {
     let pending: Vec<_> = std::mem::take(&mut *COMPOSER_PENDING.lock().expect("composer lock"))
@@ -1034,6 +1055,10 @@ fn apply_composer_insets() {
                     c.update(|m| {
                         m.insert(handle, h);
                     });
+                    COMPOSER_APPLIED
+                        .lock()
+                        .expect("composer lock")
+                        .insert(handle, h);
                 }
             }
         }
@@ -2603,10 +2628,6 @@ fn form_for(forms: &Forms, handle: u32, tick: Signal<u32>) -> AnyElement {
     let now = forms
         .get(&handle)
         .map(|(f, p)| (f.id.clone(), (f.clone(), p.clone())));
-    // 没开现代输入框：终端区不再给它留底。
-    if !now.as_ref().is_some_and(|(id, _)| id.starts_with("shell-")) {
-        set_composer_inset(handle, 0.0);
-    }
     match dialog::staged(&LAST_FORM, handle, now, tick) {
         Some(((form, picks), stage)) => form_popup(handle, form, picks, false, stage),
         None => view().into_element(),
