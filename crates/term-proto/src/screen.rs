@@ -570,9 +570,20 @@ pub enum Update {
     Delta(ScreenDelta),
 }
 
-/// 这个订阅的下一帧：需要快照（新订阅、`force_snapshot`、尺寸变了）时是快照；否则只含变了的
-/// 行与光标的增量；什么都没变是 `None`。返回 `Some` 时 seq 加 1 并记下发出的内容。
-pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Option<Update> {
+/// 一帧的整屏状态：每次刷新编码一次，所有订阅共用（各订阅只和自己上次发的比）。
+pub struct FrameState {
+    cols: u16,
+    rows: u16,
+    current: Vec<RowPatch>,
+    cursor: ScreenCursor,
+    flags: Flags,
+    colors: ScreenColors,
+    images: ImageTable,
+    bookmarks: Vec<u64>,
+}
+
+/// 编码终端现在的整屏状态（每一行、光标、模式、颜色、图片、书签）。
+pub fn frame_state(term: &Terminal) -> FrameState {
     let (cols, rows) = term.size();
     let mut cells = Vec::new();
     let current: Vec<RowPatch> = (0..rows)
@@ -585,27 +596,58 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             }
         })
         .collect();
-    let cursor = cursor_of(term);
     let modes = term.modes();
-    let reverse_video = modes.reverse_video;
     let mouse = match modes.mouse {
         MouseTracking::Off => 0,
         MouseTracking::Normal => 1,
         MouseTracking::Button => 2,
         MouseTracking::Any => 3,
     };
-    // Kitty 键盘协议的「上报事件类型」（标志 2）：程序要松开事件。
-    let key_release = modes.kitty_flags & 2 != 0;
     let range = term.history_range();
-    let history = HistoryRange {
-        first: range.first,
-        end: range.end,
-        epoch: range.epoch,
-    };
-    let alternate_scroll = modes.alternate_scroll;
-    let bracketed_paste = modes.bracketed_paste;
-    let alt_screen = modes.alt_screen;
     let flags = Flags {
+        reverse_video: modes.reverse_video,
+        mouse,
+        // Kitty 键盘协议的「上报事件类型」（标志 2）：程序要松开事件。
+        key_release: modes.kitty_flags & 2 != 0,
+        alternate_scroll: modes.alternate_scroll,
+        bracketed_paste: modes.bracketed_paste,
+        alt_screen: modes.alt_screen,
+        history: HistoryRange {
+            first: range.first,
+            end: range.end,
+            epoch: range.epoch,
+        },
+    };
+    FrameState {
+        cols,
+        rows,
+        current,
+        cursor: cursor_of(term),
+        flags,
+        colors: colors_of(term),
+        images: images_of(term),
+        bookmarks: term.bookmarks(),
+    }
+}
+
+/// 这个订阅的下一帧：需要快照（新订阅、`force_snapshot`、尺寸变了）时是快照；否则只含变了的
+/// 行与光标的增量；什么都没变是 `None`。返回 `Some` 时 seq 加 1 并记下发出的内容。
+pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Option<Update> {
+    next_update_with(pane, term, &frame_state(term), sub)
+}
+
+/// 同 `next_update`，用已经编码好的整屏状态（几个订阅共用一次编码）。
+pub fn next_update_with(
+    pane: &str,
+    term: &Terminal,
+    state: &FrameState,
+    sub: &mut Subscription,
+) -> Option<Update> {
+    let (cols, rows) = (state.cols, state.rows);
+    let current = &state.current;
+    let cursor = state.cursor.clone();
+    let flags = state.flags;
+    let Flags {
         reverse_video,
         mouse,
         key_release,
@@ -613,10 +655,10 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
         bracketed_paste,
         alt_screen,
         history,
-    };
-    let colors = colors_of(term);
-    let images = images_of(term);
-    let bookmarks = term.bookmarks();
+    } = flags;
+    let colors = state.colors.clone();
+    let images = state.images.clone();
+    let bookmarks = state.bookmarks.clone();
     let size = Some(GridSize {
         cols: u32::from(cols),
         rows: u32::from(rows),
@@ -628,7 +670,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
             pane: pane.to_string(),
             seq: sub.seq,
             size,
-            links: links_of(term, &current, &mut sub.links_sent, &sub.link_keys),
+            links: links_of(term, current, &mut sub.links_sent, &sub.link_keys),
             rows: current.clone(),
             cursor: Some(cursor.clone()),
             reverse_video,
@@ -701,7 +743,7 @@ pub fn next_update(pane: &str, term: &Terminal, sub: &mut Subscription) -> Optio
         })
     };
     sub.seq += 1;
-    sub.rows = current;
+    sub.rows = current.clone();
     sub.cursor = Some(cursor);
     sub.flags = flags;
     sub.colors = colors;
@@ -789,6 +831,28 @@ mod tests {
         assert_eq!(d.seq, 1);
         let ys: Vec<u32> = rows_of(&d).iter().map(|r| r.y).collect();
         assert_eq!(ys, vec![1]);
+    }
+
+    /// 几个订阅共用一次编码的整屏状态（`frame_state`）：各自拿到的帧和各自编码时一样。
+    #[test]
+    fn subscribers_share_one_encoded_state() {
+        let mut t = Terminal::new(20, 3);
+        let (mut a, mut b) = (Subscription::new(), Subscription::new());
+        t.feed(b"one\r\ntwo", &mut Vec::new());
+        next_update("p", &t, &mut a);
+        t.feed(b"!", &mut Vec::new());
+        let state = frame_state(&t);
+        let Some(Update::Delta(da)) = next_update_with("p", &t, &state, &mut a) else {
+            panic!("delta for the old subscriber")
+        };
+        assert_eq!(
+            rows_of(&da).iter().map(|r| r.y).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(
+            matches!(next_update_with("p", &t, &state, &mut b), Some(Update::Snapshot(s)) if s.rows.len() == 3),
+            "a new subscriber gets a snapshot from the same state"
+        );
     }
 
     #[test]

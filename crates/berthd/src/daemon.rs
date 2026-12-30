@@ -4970,7 +4970,7 @@ impl Daemon {
             .entry(conn)
             .or_insert_with(Subscription::new)
             .force_snapshot();
-        self.send_screen(&id, conn);
+        self.send_screen(&id, conn, None);
     }
 
     /// 一块新输出之后：输出计数加 1，按节流广播 `PaneActivity`、推送屏幕。
@@ -5073,13 +5073,26 @@ impl Daemon {
         };
         rt.screen.last_flush = Some(Instant::now());
         let conns: Vec<u64> = rt.screen.subs.keys().copied().collect();
+        // 几个窗口看着同一个 pane：整屏只编码一次，各订阅只和自己上次发的比。
+        let shared = (conns.len() > 1)
+            .then(|| {
+                rt.term
+                    .as_ref()
+                    .map(|t| term_proto::screen::frame_state(&t.term))
+            })
+            .flatten();
         for conn in conns {
-            self.send_screen(id, conn);
+            self.send_screen(id, conn, shared.as_ref());
         }
     }
 
     /// 按背压策略给一个订阅发下一帧（S1b 规格 5.3）。
-    fn send_screen(&mut self, id: &str, conn: u64) {
+    fn send_screen(
+        &mut self,
+        id: &str,
+        conn: u64,
+        shared: Option<&term_proto::screen::FrameState>,
+    ) {
         let Some(out) = self.conns.get(&conn) else {
             return;
         };
@@ -5098,7 +5111,11 @@ impl Daemon {
                     sub.lagging = false;
                     sub.force_snapshot();
                 }
-                match next_update(id, &term.term, sub) {
+                let update = match shared {
+                    Some(state) => term_proto::screen::next_update_with(id, &term.term, state, sub),
+                    None => next_update(id, &term.term, sub),
+                };
+                match update {
                     Some(update) => {
                         let frame = match update {
                             Update::Snapshot(s) => Frame::ScreenSnapshot(s),
