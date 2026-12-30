@@ -312,3 +312,26 @@ fn prompt_waits_for_the_turn() {
     assert_eq!(v["state"], "done", "{v}");
     assert!(v["tail"].as_str().unwrap().contains("got it"), "{v}");
 }
+
+/// 读屏幕兜底（N12）：没有 hook、OSC 7501 的 agent CLI（这里是叫 codex 的 perl）停在批准画面上：认成 blocked。
+#[cfg(unix)]
+#[test]
+fn screen_rules_spot_an_approval_prompt() {
+    let p = paths("hk-screen");
+    let _c = Cleanup(p.clone());
+    std::fs::create_dir_all(&p.data_dir).unwrap();
+    let codex = p.data_dir.join("codex");
+    let perl = ["/usr/bin/perl", "/bin/perl"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .expect("perl");
+    std::os::unix::fs::symlink(perl, &codex).unwrap();
+    let script =
+        r#"$|=1; print "  Allow command?\n  > Yes   No, and tell Codex what to do\n"; sleep 60"#;
+    let id = pane(
+        &p,
+        &format!("exec {} -e '{script}'", quote(codex.to_str().unwrap())),
+    );
+    let s = wait_state(&p, &id, "blocked");
+    assert_eq!(s["source"], "screen", "{s}");
+}

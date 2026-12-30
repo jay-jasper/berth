@@ -63,6 +63,8 @@ pub(crate) fn chat_rt(generation: u64, pid: u32) -> PaneRt {
         woken: false,
         agent_at: None,
         teams: false,
+        screen_seen: None,
+        screen_guess: Default::default(),
     }
 }
 
@@ -449,6 +451,9 @@ pub(crate) struct PaneRt {
     pub(crate) agent_at: Option<u32>,
     /// 在 `berth claude-teams` 里：换个 shell 接不回来。
     pub(crate) teams: bool,
+    /// 读屏幕兜底（N12）：上次看的时候、防抖。
+    pub(crate) screen_seen: Option<Instant>,
+    pub(crate) screen_guess: crate::screen_rules::Debounce,
 }
 
 impl PaneRt {
@@ -580,6 +585,8 @@ pub(crate) struct Daemon {
     pub(crate) run_stats: RunStats,
     /// `berth pane prompt --wait` 在等的：这一轮做完再回复。
     pub(crate) prompt_waiters: Vec<PromptWaiter>,
+    /// 用户给读屏幕兜底加的规则（配置目录里的 `agent-rules.toml`）。
+    pub(crate) agent_rules: Vec<crate::screen_rules::UserRule>,
     /// 写检查点时拿着：后台的那一次和停下时的不同时写。
     pub(crate) ck_lock: Arc<std::sync::Mutex<()>>,
 }
@@ -1341,6 +1348,8 @@ impl Daemon {
                     woken: false,
                     agent_at: None,
                     teams: false,
+                    screen_seen: None,
+                    screen_guess: Default::default(),
                 },
             );
             self.ports_watch();
@@ -2759,6 +2768,23 @@ impl Daemon {
             if let Some(config) = config {
                 self.config = config;
             }
+            // 读屏幕兜底的用户规则：`[[rule]] agent = "…" blocked = ["正则"] working = ["正则"]`。
+            #[derive(serde::Deserialize, Default)]
+            struct Rules {
+                #[serde(default)]
+                rule: Vec<crate::screen_rules::UserRule>,
+            }
+            let file = path.with_file_name("agent-rules.toml");
+            self.agent_rules = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| match toml::from_str::<Rules>(&t) {
+                    Ok(r) => Some(r.rule),
+                    Err(e) => {
+                        log::warn!("{}: {e}", file.display());
+                        None
+                    }
+                })
+                .unwrap_or_default();
         }
         // 给客户端的话（拒绝的原因等）用哪种语言。
         berth_i18n::configure(&self.config.language);
@@ -3018,6 +3044,8 @@ impl Daemon {
                 woken: false,
                 agent_at: None,
                 teams: false,
+                screen_seen: None,
+                screen_guess: Default::default(),
             },
         );
         // 新开的 pane 就是一个命令开始了。
@@ -5140,7 +5168,55 @@ impl Daemon {
         rt.screen.sync_ends_seen = ends;
         rt.screen.sync_since = sync_since_after(rt.screen.sync_since, syncing, ended, now);
         rt.screen.activity_pending = true;
+        self.screen_check(id, now);
         self.on_tick_at(id, now);
+    }
+
+    /// 读屏幕兜底（N12）：前台是认得的 agent CLI、又没有 hook 和 OSC 7501 时，每半秒看一眼屏幕底部；
+    /// 输出停下之后再看一次（防抖要连着两次一样）。
+    fn screen_check(&mut self, id: &str, now: Instant) {
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
+        };
+        if rt.agent.hooked(now) || rt.agent.heard_osc() {
+            return;
+        }
+        if rt.screen_seen.is_some_and(|at| now < at + SCREEN_EVERY) {
+            return;
+        }
+        rt.screen_seen = Some(now);
+        let names = rt
+            .root_pid
+            .map(crate::procs::foreground_programs)
+            .unwrap_or_default();
+        let Some(program) = names
+            .into_iter()
+            .find(|n| crate::screen_rules::covers(n, &self.agent_rules))
+        else {
+            return;
+        };
+        let tail = rt.term.as_ref().map(|t| t.capture(12)).unwrap_or_default();
+        let g = crate::screen_rules::guess(&program, &tail, &self.agent_rules);
+        let Some(g) = rt.screen_guess.feed(g) else {
+            // 还没连着两次：过一会儿再看（输出可能已经停了）。
+            self.schedule_tick(id, now + SCREEN_EVERY);
+            return;
+        };
+        // 干完活回到等输入：算这一轮做完了。
+        let state = match (g, rt.agent.status().state) {
+            (crate::screen_rules::Guess::Idle, s)
+                if s == AgentState::Working as i32 || s == AgentState::Blocked as i32 =>
+            {
+                AgentState::Done
+            }
+            (g, _) => g.state(),
+        };
+        if rt
+            .agent
+            .apply(crate::agent::Signal::Screen(state), now, now_unix_ms())
+        {
+            self.publish_status(id, true);
+        }
     }
 
     fn on_tick(&mut self, id: &str) {
@@ -5149,6 +5225,7 @@ impl Daemon {
         }
         let now = Instant::now();
         self.agent_tick(id, now);
+        self.screen_check(id, now);
         self.publish_cwd(id, now);
         self.on_tick_at(id, now);
     }
@@ -5428,6 +5505,9 @@ mod clipboard_tests {
         assert_eq!(taken, 5);
     }
 }
+
+/// 读屏幕兜底多久看一次。
+const SCREEN_EVERY: Duration = Duration::from_millis(500);
 
 /// 一个在等 agent 做完这一轮的请求：哪条连接、哪个请求、哪个 pane、送进去时的回合号。
 pub(crate) struct PromptWaiter {

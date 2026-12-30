@@ -17,6 +17,7 @@ berth-i18n = { path = "../berth-i18n" }
 sha2.workspace = true
 miniz_oxide.workspace = true
 toml.workspace = true
+regex.workspace = true
 prost.workspace = true
 term-proto = { path = "../term-proto" }
 berth-git = { path = "../berth-git" }

@@ -51,6 +51,7 @@ fn source_text(s: StatusSource) -> &'static str {
         StatusSource::Hook => "hook",
         StatusSource::Osc7501 => "OSC 7501",
         StatusSource::Osc9 => "OSC 9",
+        StatusSource::Screen => tr!("屏幕"),
         StatusSource::Unknown => tr!("未知"),
     }
 }

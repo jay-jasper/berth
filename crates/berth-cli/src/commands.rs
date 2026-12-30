@@ -379,6 +379,7 @@ fn status_json(s: &PaneStatus) -> serde_json::Value {
         StatusSource::Hook => "hook",
         StatusSource::Osc7501 => "osc7501",
         StatusSource::Osc9 => "osc9",
+        StatusSource::Screen => "screen",
     };
     serde_json::json!({
         "state": state_name(s), "kind": kind_name(s), "msg": s.msg, "app": s.app,

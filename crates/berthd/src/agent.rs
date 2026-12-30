@@ -38,6 +38,8 @@ pub enum Signal<'a> {
     },
     /// pane 的根进程退出了。
     Exited,
+    /// 读屏幕认出来的状态（`screen_rules`）：只在从没收到过 hook、OSC 7501 时用。
+    Screen(ProtoState),
 }
 
 /// 一个状态判断：状态、阻塞种类、消息。
@@ -88,6 +90,7 @@ pub enum Rule {
     HookSilent,
     Osc9,
     Exited,
+    Screen,
 }
 
 impl Rule {
@@ -100,6 +103,7 @@ impl Rule {
             Rule::HookSilent => "hook-silent",
             Rule::Osc9 => "osc9",
             Rule::Exited => "exited",
+            Rule::Screen => "screen",
         }
     }
 
@@ -118,6 +122,9 @@ impl Rule {
             Rule::HookSilent => tr!("hook 静默超过 2 分钟，改用 OSC 7501"),
             Rule::Osc9 => tr!("从没收到过 hook 与 OSC 7501，收到一条 OSC 9 通知，当作一轮做完"),
             Rule::Exited => tr!("pane 里的程序退出了"),
+            Rule::Screen => {
+                tr!("这个 agent 不发 hook 也不发 OSC 7501：从屏幕底部的几行认出来的（最不准）")
+            }
         }
     }
 }
@@ -345,6 +352,11 @@ impl AgentState {
     /// 收到过 hook（这个 agent 的原始 OSC 通知要被抑制，规格 5.5）。
     /// agent 正接着 hook：最近 `HOOK_FRESH` 内有 hook，或 hook 说它在跑 / 等待。
     /// 一个 hook 不让这个 pane 永远不收终端通知（agent 退出后 shell 里的程序照常）。
+    /// 收到过 OSC 7501（这个程序自己报状态：不用读屏幕）。
+    pub fn heard_osc(&self) -> bool {
+        self.seen_osc
+    }
+
     pub fn hooked(&self, now: Instant) -> bool {
         self.last_hook.is_some_and(|t| now < t + HOOK_FRESH)
             || (self.status.source == StatusSource::Hook as i32
@@ -589,6 +601,21 @@ impl AgentState {
                     msg: None,
                 };
                 self.decide(&done, StatusSource::Osc9, (Rule::Osc9, now), wall_ms)
+            }
+            Signal::Screen(state) => {
+                if self.seen_osc || self.hooked(now) {
+                    return false;
+                }
+                let kind = match state {
+                    ProtoState::Blocked => AgentBlockedKind::Permission,
+                    _ => AgentBlockedKind::Unspecified,
+                };
+                let v = View {
+                    state,
+                    kind,
+                    msg: None,
+                };
+                self.decide(&v, StatusSource::Screen, (Rule::Screen, now), wall_ms)
             }
             Signal::Exited => {
                 self.settled = false;
@@ -1109,6 +1136,25 @@ mod tests {
             0,
         );
         assert!(!c.apply(Signal::Osc9("done"), at(1.0), 0));
+    }
+
+    /// 读屏幕的判断：只在从没收到过 hook、OSC 7501 时用；有了它们就不再听屏幕的。
+    #[test]
+    fn screen_is_the_last_resort() {
+        let mut a = AgentState::new();
+        assert!(a.apply(Signal::Screen(S::Blocked), at(0.0), 0));
+        assert_eq!(
+            (state(&a), a.status().source),
+            (S::Blocked as i32, StatusSource::Screen as i32)
+        );
+        let mut b = AgentState::new();
+        b.apply(
+            Signal::Osc7501(Some(&rec(ProgramState::Working, None))),
+            at(0.0),
+            0,
+        );
+        assert!(!b.apply(Signal::Screen(S::Blocked), at(1.0), 0));
+        assert_eq!(state(&b), S::Working as i32);
     }
 
     #[test]

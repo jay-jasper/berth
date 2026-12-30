@@ -1566,3 +1566,5 @@
 "需要 --text 或 --stdin" = "Needs --text or --stdin"
 "没等到这一轮做完（agent 现在：{s}）" = "The turn did not finish in time (agent is now: {s})"
 "没有这个命令：{c}" = "No such command: {c}"
+"这个 agent 不发 hook 也不发 OSC 7501：从屏幕底部的几行认出来的（最不准）" = "This agent sends neither hooks nor OSC 7501: read from the last lines on screen (least reliable)"
+"屏幕" = "screen"

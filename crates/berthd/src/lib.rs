@@ -30,6 +30,7 @@ pub mod review;
 mod reviewops;
 mod runcmd;
 pub mod screen;
+pub mod screen_rules;
 pub mod server;
 mod shell_history;
 pub mod shims;

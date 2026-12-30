@@ -2882,6 +2882,8 @@ pub enum StatusSource {
     Hook = 1,
     Osc7501 = 2,
     Osc9 = 3,
+    /// 读屏幕认出来的（没有 hook、OSC 7501 的 agent CLI）。
+    Screen = 4,
 }
 
 /// 一个 pane 的 agent 状态（易失，不落盘）。未读 = `turn > seen_turn`。

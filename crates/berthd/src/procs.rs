@@ -395,8 +395,160 @@ pub fn owner_pane(
     None
 }
 
+/// 前台进程组组长是哪个程序：进程名，加上 argv[0]、解释器后面的脚本的文件名（node 写的 CLI 进程名都是
+/// node；经链接启动的，macOS 记的是真正的可执行文件名）。读屏幕兜底按这些名字认 agent。
+pub fn foreground_programs(pid: u32) -> Vec<String> {
+    let Some(leader) = foreground_leader(pid) else {
+        return Vec::new();
+    };
+    let Some(name) = process_name(leader) else {
+        return Vec::new();
+    };
+    let args = process_args(leader).unwrap_or_default();
+    program_names(&name, &args)
+}
+
+/// 进程名，加上 argv[0] 与 argv[1] 的文件名（argv[1] 只在像是路径、不是选项时）；去重，按这个顺序。
+fn program_names(name: &str, args: &[String]) -> Vec<String> {
+    let base = |s: &str| s.rsplit(['/', '\\']).next().unwrap_or(s).to_string();
+    let mut out = vec![name.to_string()];
+    let mut add = |n: String| {
+        if !n.is_empty() && !out.contains(&n) {
+            out.push(n);
+        }
+    };
+    if let Some(a0) = args.first() {
+        add(base(a0));
+    }
+    if let Some(a1) = args.get(1).filter(|a| !a.starts_with('-')) {
+        add(base(a1));
+    }
+    out
+}
+
+/// 前台进程组的组长（`pid` 的控制终端上正在前台的那个程序）。
+#[cfg(target_os = "linux")]
+fn foreground_leader(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (_, rest) = stat.rsplit_once(')')?;
+    let tpgid: i64 = rest.split_whitespace().nth(5)?.parse().ok()?;
+    u32::try_from(tpgid).ok().filter(|p| *p > 0)
+}
+
+#[cfg(target_os = "macos")]
+fn foreground_leader(pid: u32) -> Option<u32> {
+    let me = bsd_info(i32::try_from(pid).ok()?)?;
+    Some(me.e_tpgid).filter(|p| *p > 0)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn foreground_leader(_pid: u32) -> Option<u32> {
+    None
+}
+
+/// 进程的参数（argv）。
+#[cfg(target_os = "linux")]
+fn process_args(pid: u32) -> Option<Vec<String>> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(
+        raw.split(|b| *b == 0)
+            .filter(|a| !a.is_empty())
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn process_args(pid: u32) -> Option<Vec<String>> {
+    let mut mib = [
+        libc::CTL_KERN,
+        libc::KERN_PROCARGS2,
+        i32::try_from(pid).ok()?,
+    ];
+    let mut size: libc::size_t = 0;
+    // SAFETY: 先问要多大的缓冲区；只读进程信息。
+    let ok = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok != 0 || size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    // SAFETY: 缓冲区大小如实传入。
+    let ok = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok != 0 {
+        return None;
+    }
+    buf.truncate(size);
+    parse_procargs2(&buf)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_args(_pid: u32) -> Option<Vec<String>> {
+    None
+}
+
+/// `KERN_PROCARGS2`：argc（4 字节）、可执行文件路径、补齐的 NUL、argc 个参数（后面是环境，不要）。
+#[cfg(any(target_os = "macos", test))]
+fn parse_procargs2(buf: &[u8]) -> Option<Vec<String>> {
+    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?);
+    let argc = usize::try_from(argc).ok()?;
+    let rest = &buf[4..];
+    let exe_end = rest.iter().position(|b| *b == 0)?;
+    let mut parts = rest[exe_end..].split(|b| *b == 0).filter(|p| !p.is_empty());
+    Some(
+        (0..argc)
+            .map_while(|_| parts.next())
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    /// macOS `KERN_PROCARGS2` 的布局：argc（4 字节）、可执行文件路径、补齐的 NUL、各个参数。
+    #[test]
+    fn procargs2_layout() {
+        let mut buf = 2i32.to_ne_bytes().to_vec();
+        buf.extend_from_slice(b"/usr/bin/perl\0\0\0/tmp/codex\0-e\0PATH=/bin\0");
+        assert_eq!(
+            super::parse_procargs2(&buf),
+            Some(vec!["/tmp/codex".to_string(), "-e".to_string()])
+        );
+        assert_eq!(super::parse_procargs2(b"xx"), None);
+    }
+
+    /// 程序是谁：进程名、argv[0]、解释器后面的脚本（node …/gemini）的文件名。
+    #[test]
+    fn program_names_cover_interpreters() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::program_names("node", &args(&["node", "/usr/local/bin/gemini", "-y"])),
+            ["node", "gemini"]
+        );
+        assert_eq!(
+            super::program_names("perl", &args(&["/tmp/codex", "-e"])),
+            ["perl", "codex"]
+        );
+        assert_eq!(super::program_names("codex", &args(&["codex"])), ["codex"]);
+    }
+
     #[test]
     fn env_lookup_in_a_var_list() {
         let vars: [&[u8]; 3] = [b"A=1", b"BERTH_PANE_ID=p1", b"BERTH_PANE_IDX=no"];

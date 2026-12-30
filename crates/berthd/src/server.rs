@@ -204,6 +204,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         slow: std::cell::RefCell::new(Vec::new()),
         run_stats: Default::default(),
         prompt_waiters: Vec::new(),
+        agent_rules: Vec::new(),
         ck_lock: Default::default(),
         peer_pids: HashMap::new(),
         integration,
