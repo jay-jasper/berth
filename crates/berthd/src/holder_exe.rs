@@ -66,3 +66,44 @@ pub fn install(src: &Path, data_dir: &Path) -> io::Result<PathBuf> {
         }
     }
 }
+
+/// 删掉 `holders/` 下别的版本（不是 `current` 所在的目录）。Unix 上删掉在跑的程序文件不影响那个进程；
+/// Windows 上正在用的删不掉，留到下次。每次升级、开发构建都会多一份，不清会越攒越多。
+pub fn prune(data_dir: &Path, current: &Path) {
+    let keep = current.parent();
+    let Ok(entries) = std::fs::read_dir(data_dir.join("holders")) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        if Some(path.as_path()) != keep && path.is_dir() {
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => log::info!("removed old holder {}", path.display()),
+                Err(e) => log::debug!("{}: {e}", path.display()),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 启动时清掉旧版本的持有进程程序：只留现在这一版（正在用的删不掉就算了）。
+    #[test]
+    fn old_versions_are_pruned() {
+        let data = std::env::temp_dir().join(format!("berth-holders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let src = data.join("src-pty");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(&src, b"new version").unwrap();
+        let old = data.join("holders").join("00000000000000aa");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(exe_name()), b"old").unwrap();
+        let current = install(&src, &data).unwrap();
+        prune(&data, &current);
+        assert!(current.exists());
+        assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+}

@@ -236,6 +236,12 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         let mut daemon = daemon;
         daemon.read_config();
         daemon.restore(records);
+        // 旧版本的持有进程程序：装好现在这一版，别的删掉（在用的删不掉就留着）。
+        if let Ok(src) = crate::holder_exe::source()
+            && let Ok(current) = crate::holder_exe::install(&src, &daemon.paths.data_dir)
+        {
+            crate::holder_exe::prune(&daemon.paths.data_dir, &current);
+        }
         // 上一个 daemon 正常停下时存的收件箱（未读、已读都在）。
         daemon.restore_inbox();
         // 仓库与 worktree（S3c）：读元数据，扫描记住的仓库。
