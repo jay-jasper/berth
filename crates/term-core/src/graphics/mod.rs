@@ -104,7 +104,7 @@ pub struct ImagePlacement {
     pub z: i32,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Image {
     /// 程序给的（或者我们按序号分配的）编号；0 = 没有。
     id: u32,
@@ -117,7 +117,7 @@ struct Image {
     seq: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Placement {
     /// 哪张图（`Image::seq`）。
     image: u64,
@@ -177,7 +177,7 @@ impl Placement {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Store {
     /// 按 `seq` 升序。
     images: Vec<Image>,
@@ -185,6 +185,7 @@ struct Store {
 }
 
 /// 正在分块传的一张图。
+#[derive(Clone)]
 struct Loading {
     start: Command,
     /// 分到的编号（程序用 `I` 时是我们定的）。
@@ -235,6 +236,20 @@ pub(crate) struct Graphics {
     stores: [Store; 2],
     /// 放置增减过、还没告诉屏幕。
     dirty: bool,
+}
+
+/// 拷一份（`Terminal::clone`，存检查点用的快照）：不带图片宿主——拷贝不该去加载、释放宿主那边的图片。
+impl Clone for Graphics {
+    fn clone(&self) -> Self {
+        Graphics {
+            host: None,
+            quota: self.quota,
+            loading: self.loading.clone(),
+            next_seq: self.next_seq,
+            stores: self.stores.clone(),
+            dirty: self.dirty,
+        }
+    }
 }
 
 impl Default for Graphics {

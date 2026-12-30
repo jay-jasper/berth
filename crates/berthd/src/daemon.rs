@@ -578,6 +578,8 @@ pub(crate) struct Daemon {
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
     /// 运行状况（`Request::Stats`）。
     pub(crate) run_stats: RunStats,
+    /// 写检查点时拿着：后台的那一次和停下时的不同时写。
+    pub(crate) ck_lock: Arc<std::sync::Mutex<()>>,
 }
 
 fn now_ms() -> u64 {
@@ -1027,44 +1029,65 @@ impl Daemon {
     pub(crate) fn checkpoint_all(&mut self, now: bool) {
         let ids: Vec<String> = self.panes.keys().cloned().collect();
         match now {
+            // 停下时：就在这里写完（先等后台那一份写完，免得它晚到、盖掉更新的）。
             true => {
                 for id in ids {
-                    self.checkpoint(&id, true);
+                    if let Some(job) = self.checkpoint(&id, true) {
+                        let _held = self.ck_lock.lock().expect("checkpoint lock");
+                        job();
+                    }
                 }
             }
             false => self.checkpoint_chain(ids),
         }
     }
 
+    /// 一个一个地存：daemon 线程上只拷一份终端（快），生成、写盘在后台线程；写完再排下一个——
+    /// 同时只有一份拷贝在内存里，也不和停下时的那次抢。
     fn checkpoint_chain(&mut self, mut ids: Vec<String>) {
         let Some(id) = ids.pop() else {
             return;
         };
-        self.checkpoint(&id, false);
-        if !ids.is_empty() {
-            let rest = Box::new(move |d: &mut Daemon| d.checkpoint_chain(ids));
-            let _ = self.tx.send(ToDaemon::Continue(rest));
+        let job = self.checkpoint(&id, false);
+        let tx = self.tx.clone();
+        let rest = move || {
+            if !ids.is_empty() {
+                let rest: Cont = Box::new(move |d: &mut Daemon| d.checkpoint_chain(ids));
+                let _ = tx.send(ToDaemon::Continue(rest));
+            }
+        };
+        match job {
+            Some(job) => {
+                let lock = self.ck_lock.clone();
+                std::thread::spawn(move || {
+                    {
+                        let _held = lock.lock().expect("checkpoint lock");
+                        job();
+                    }
+                    rest();
+                });
+            }
+            None => rest(),
         }
     }
 
-    /// 存这个 pane 的检查点；不用存（见 `checkpoint_all`）、没连着、正在关：不存。
-    /// 就在 daemon 线程上边生成边写（每次几十 KB，写进页缓存）：不在内存里拼出几 MB 的一整块。
-    fn checkpoint(&mut self, id: &str, any: bool) {
+    /// 这个 pane 的检查点要存的话：拷一份终端，返回生成、写盘的那一步（调用方决定在哪个线程跑）。
+    /// 不用存（见 `checkpoint_all`）、没连着、正在关：None。
+    fn checkpoint(&mut self, id: &str, any: bool) -> Option<Box<dyn FnOnce() + Send>> {
         let data = self.paths.data_dir.clone();
         let title = self
             .state
             .pane(id)
             .map(|p| p.title.clone())
             .unwrap_or_default();
-        let Some(rt) = self.panes.get_mut(id) else {
-            return;
-        };
-        let Some(term) = rt.term.as_ref().filter(|_| rt.io.is_some() && !rt.closing) else {
-            return;
-        };
+        let rt = self.panes.get_mut(id)?;
+        let term = rt
+            .term
+            .as_ref()
+            .filter(|_| rt.io.is_some() && !rt.closing)?;
         let new = rt.next_offset.saturating_sub(rt.ck_offset);
         if new == 0 || !any && new < CHECKPOINT_BYTES {
-            return;
+            return None;
         }
         rt.ck_offset = rt.next_offset;
         // 标题、目录不在终端里（daemon 记着）：写成程序会发的那种序列放在最前面，恢复时照常处理。
@@ -1086,11 +1109,15 @@ impl Daemon {
             bookmarks: term_core::attach::checkpoint_bookmarks(&term.term),
             bytes,
         };
-        let started = Instant::now();
-        crate::checkpoint::save_logged(&data, id, &ck, &mut |w| {
-            term_core::attach::checkpoint_write(&term.term, w)
-        });
-        self.run_stats.checkpoint = started.elapsed();
+        let snapshot = term.term.clone();
+        let (id, took) = (id.to_string(), self.run_stats.checkpoint.clone());
+        Some(Box::new(move || {
+            let started = Instant::now();
+            crate::checkpoint::save_logged(&data, &id, &ck, &mut |w| {
+                term_core::attach::checkpoint_write(&snapshot, w)
+            });
+            took.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        }))
     }
 
     /// 恢复出来的 pane：把接回会话的那一行送进去（只送一次）。
@@ -5238,7 +5265,8 @@ pub(crate) struct RunStats {
     pub handled: u64,
     pub inbound: usize,
     pub slowest: (Duration, String),
-    pub checkpoint: Duration,
+    /// 上次存检查点花了多少毫秒（后台线程写）。
+    pub checkpoint: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Default for RunStats {
@@ -5248,7 +5276,7 @@ impl Default for RunStats {
             handled: 0,
             inbound: 0,
             slowest: (Duration::ZERO, String::new()),
-            checkpoint: Duration::ZERO,
+            checkpoint: Default::default(),
         }
     }
 }
@@ -5352,8 +5380,8 @@ impl Daemon {
             checkpoint_ms: self
                 .run_stats
                 .checkpoint
-                .as_millis()
-                .min(u128::from(u32::MAX)) as u32,
+                .load(Ordering::Relaxed)
+                .min(u64::from(u32::MAX)) as u32,
             pane_stats,
         }
     }

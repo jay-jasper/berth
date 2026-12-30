@@ -70,7 +70,7 @@ impl Command {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Commands {
     map: BTreeMap<u32, Command>,
     last: u32,

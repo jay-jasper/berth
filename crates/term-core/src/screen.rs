@@ -67,6 +67,7 @@ impl SavedCursor {
     };
 }
 
+#[derive(Clone)]
 pub(crate) struct Screen {
     /// 当前显示的网格（主屏或备用屏）。
     pub grid: Grid,

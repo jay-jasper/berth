@@ -12,6 +12,7 @@ fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
     (cols.clamp(1, MAX_COLS), rows.clamp(1, MAX_ROWS))
 }
 
+#[derive(Clone)]
 pub struct Terminal {
     parser: Parser,
     pub(crate) screen: Screen,

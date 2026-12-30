@@ -183,7 +183,7 @@ impl State {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Utf8Decoder {
     buf: [u8; 4],
     len: u8,
@@ -236,6 +236,7 @@ impl Utf8Decoder {
     }
 }
 
+#[derive(Clone)]
 pub struct Parser {
     state: State,
     params: Params,
