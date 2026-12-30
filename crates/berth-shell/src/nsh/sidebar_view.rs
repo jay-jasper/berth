@@ -1782,11 +1782,15 @@ pub(super) fn pane_header(
         }
     };
     let Some(h) = h else {
-        // 还没有 pane：隐藏了标题栏时仍留一条能拖动窗口的，系统的窗口按钮在里面，画布不能顶上来盖住它们。
+        // 还没有 pane（落地页）：隐藏了标题栏时仍留一条能拖动窗口的，但它浮在内容上面、不占高度、
+        // 没有底色——落地页一直铺到顶，看不出一条空的标签栏。
         return match hidden {
             true => view()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
                 .h(px(height))
-                .flex_none()
                 .flex_row()
                 .items_center()
                 .justify_end()

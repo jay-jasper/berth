@@ -4506,6 +4506,7 @@ fn window_body(
     let content = view()
         .flex_1()
         .flex_col()
+        .relative()
         .min_w(px(0.0))
         // 窗口里画的菜单栏：Linux 上系统不显示应用菜单，总是画；Windows 隐藏了标题栏时画（spec §5.9）。
         .child(dynamic(menu_bar_row))
