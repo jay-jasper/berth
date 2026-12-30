@@ -298,6 +298,9 @@ fn peer_pid(stream: Stream) -> std::io::Result<(Stream, Option<u32>)> {
     }
 }
 
+/// 连上之后要在多久内握手。
+const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     // 对端 pid：hook 靠它归属到 pane（S2 规格 5.3）。
     let (stream, peer_pid) = match peer_pid(stream) {
@@ -335,6 +338,8 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     let mut buf = vec![0u8; 16 * 1024];
     let mut reader_half: &Stream = &stream;
     let mut writer_done = false;
+    // 连上了却一直不握手的：10 秒后断开（不让它一直占着一条连接；持有进程那边也是这么做的）。
+    let handshake_by = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     'conn: loop {
         // 写端结束（actor 丢弃了这条连接：拒绝握手、Bye、daemon 停止）时连读端一起结束，
         // 连接才真正关闭——interprocess 的 shutdown 不关闭连接。
@@ -345,6 +350,10 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
             },
             _ = &mut writer => {
                 writer_done = true;
+                break;
+            }
+            _ = tokio::time::sleep_until(handshake_by), if out.is_some() => {
+                log::warn!("conn {conn}: no Hello within {HANDSHAKE_TIMEOUT:?}; closing");
                 break;
             }
         };

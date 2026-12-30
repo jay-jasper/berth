@@ -4542,6 +4542,14 @@ impl Daemon {
         if bytes.is_empty() {
             return;
         }
+        // 太大的一次输入（粘贴了几十 MB）：不写——持有进程的输入缓冲会溢出、断开 daemon。
+        if !input_fits(bytes.len()) {
+            log::warn!(
+                "pane {id}: input of {} bytes refused (max {MAX_INPUT})",
+                bytes.len()
+            );
+            return;
+        }
         io.write(bytes);
     }
 
@@ -5215,6 +5223,13 @@ mod clipboard_tests {
     }
 }
 
+/// 一次输入最多多少字节（持有进程的输入缓冲 8 MiB，留一半余量）。
+const MAX_INPUT: usize = 4 * 1024 * 1024;
+
+fn input_fits(len: usize) -> bool {
+    len <= MAX_INPUT
+}
+
 /// 下一块输出从 `offset` 开始、期望从 `next` 开始：中间丢了多少字节（接得上、重放旧的都是 None）。
 fn output_gap(next: u64, offset: u64) -> Option<u64> {
     offset.checked_sub(next).filter(|n| *n > 0)
@@ -5243,6 +5258,13 @@ mod gap_tests {
         assert_eq!(output_gap(100, 50), None, "重放已经喂过的");
         assert_eq!(output_gap(100, 4196), Some(4096));
         assert_eq!(output_gap(0, 0), None);
+    }
+
+    /// 一次输入（粘贴）最多 4 MiB：再大持有进程的输入缓冲会溢出、断开 daemon。
+    #[test]
+    fn huge_input_is_refused() {
+        assert!(input_fits(4 * 1024 * 1024));
+        assert!(!input_fits(4 * 1024 * 1024 + 1));
     }
 
     /// 缺口提示：先整屏重置，再一行说明丢了多少。

@@ -819,3 +819,23 @@ fn a_window_can_store_an_image() {
     assert!(put(ClientKind::App, b"#!/bin/sh\n").is_err());
     assert!(put(ClientKind::Cli, b"GIF89a").is_err());
 }
+
+/// 连上了却一直不握手的连接：10 秒后被断开（读到 EOF）。
+#[cfg(unix)]
+#[test]
+fn a_silent_connection_is_closed() {
+    use std::io::Read;
+    let d = start_in_process("hs1");
+    let mut raw =
+        std::os::unix::net::UnixStream::connect(d.paths.daemon_socket().unwrap()).unwrap();
+    raw.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let started = std::time::Instant::now();
+    let mut buf = [0u8; 16];
+    let n = raw.read(&mut buf).expect("closed before the read timeout");
+    assert_eq!(n, 0, "EOF");
+    assert!(
+        started.elapsed() >= Duration::from_secs(9),
+        "{:?}",
+        started.elapsed()
+    );
+}

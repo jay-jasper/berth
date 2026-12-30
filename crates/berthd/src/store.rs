@@ -75,6 +75,8 @@ impl Store {
             }
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        // WAL 下 NORMAL 不会损坏数据库，断电最多丢最后几次提交；FULL 每次提交都刷盘，又在 daemon 线程上。
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
