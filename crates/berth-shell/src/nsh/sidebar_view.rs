@@ -1887,7 +1887,9 @@ pub(super) fn pane_header(
         .duration(super::lights::fade_ms());
     let mut folded = Vec::new();
     for (i, (ic, label, action)) in buttons.into_iter().enumerate() {
-        if i < keep {
+        if i < keep && ic == Icon::Diff {
+            right = right.child(review_button(handle, &h.pane, &h.changes));
+        } else if i < keep {
             right = right.child(icon_button(ic, label, move || {
                 sidebar_action(handle, action.clone())
             }));
@@ -1934,9 +1936,122 @@ fn main_menu_button() -> AnyElement {
     })
 }
 
+/// 「看改动」的快捷键写法。
+fn review_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⇧⌘G"
+    } else {
+        "Ctrl+Shift+G"
+    }
+}
+
+/// 「看改动」的鼠标提示：有改动时写几个文件、共加减几行。
+fn review_tip(files: &[super::ChangedFile], key: &str) -> String {
+    if files.is_empty() {
+        return format!("{}  {key}", tr!("看改动"));
+    }
+    let ins: u32 = files.iter().map(|f| f.insertions).sum();
+    let del: u32 = files.iter().map(|f| f.deletions).sum();
+    format!(
+        "{} · {}  +{ins} −{del}  {key}",
+        tr!("看改动"),
+        tr!("{n} 个文件", n = files.len())
+    )
+}
+
+/// 文件菜单的一行：路径，后面加减几行。
+fn change_line(f: &super::ChangedFile) -> String {
+    format!("{}    +{} −{}", f.path, f.insertions, f.deletions)
+}
+
+/// 顶栏「看改动」：图标点了打开审查；有没提交的改动时旁边一个数字胶囊，点了弹出改了哪些文件，
+/// 选一个直接打开审查并跳到它（原生菜单：盖得住终端画布）。
+fn review_button(handle: u32, pane: &str, files: &[super::ChangedFile]) -> AnyElement {
+    let tip = review_tip(files, review_key());
+    let open = {
+        let pane = pane.to_string();
+        move || sidebar_action(handle, SidebarAction::Review(pane.clone()))
+    };
+    let mut wrap = view()
+        .flex_row()
+        .items_center()
+        .gap(px(1.0))
+        .child(icon_button(Icon::Diff, &tip, open));
+    if !files.is_empty() {
+        let list: Vec<(String, String)> = files
+            .iter()
+            .map(|f| (change_line(f), f.path.clone()))
+            .collect();
+        let pane = pane.to_string();
+        let count = files.len().to_string();
+        wrap =
+            wrap.child(
+                view()
+                    .h(px(16.0))
+                    .min_w(px(16.0))
+                    .px(px(5.0))
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.0))
+                    .bg(super::appearance::tok_alpha("accent", 0.14))
+                    .hover(|s| s.bg(super::appearance::tok_alpha("accent", 0.24)))
+                    .transition_all()
+                    .duration(super::lights::fade_ms())
+                    .focusable(true)
+                    .label(tr!("改了哪些文件").to_string())
+                    .tooltip(super::icons::tip(tr!("改了哪些文件").to_string()))
+                    .child(text(count).text_size(px(10.0)).text_color(tok("accent")))
+                    .on_press(move |_: &()| {
+                        let mut items: Vec<MenuItem> = list
+                            .iter()
+                            .take(30)
+                            .map(|(label, path)| {
+                                let (pane, path) = (pane.clone(), path.clone());
+                                MenuItem::new(label.clone()).on_select(move || {
+                                    sidebar_action(
+                                        handle,
+                                        SidebarAction::ReviewFile {
+                                            pane: pane.clone(),
+                                            path: path.clone(),
+                                        },
+                                    )
+                                })
+                            })
+                            .collect();
+                        items.push(MenuItem::separator());
+                        let pane = pane.clone();
+                        items.push(MenuItem::new(tr!("全部改动").to_string()).on_select(
+                            move || sidebar_action(handle, SidebarAction::Review(pane.clone())),
+                        ));
+                        show_menu(items);
+                    }),
+            );
+    }
+    wrap.into_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 「看改动」：鼠标提示写几个文件、加减几行、快捷键；菜单每行写路径和加减行数。
+    #[test]
+    fn review_button_texts() {
+        let f = |p: &str, i, d| super::super::ChangedFile {
+            path: p.into(),
+            insertions: i,
+            deletions: d,
+        };
+        let files = vec![f("src/a.rs", 40, 5), f("b.md", 2, 2)];
+        let tip = review_tip(&files, "⇧⌘G");
+        assert!(
+            tip.contains('2') && tip.contains("+42") && tip.contains("−7") && tip.contains("⇧⌘G"),
+            "{tip}"
+        );
+        assert_eq!(review_tip(&[], "⇧⌘G"), format!("{}  ⇧⌘G", tr!("看改动")));
+        assert_eq!(change_line(&files[0]), "src/a.rs    +40 −5");
+    }
 
     #[test]
     fn only_waiting_agents_get_approval() {

@@ -936,6 +936,16 @@ pub struct PaneHeader {
     /// 窗口当前工作区的标签（空 = 还没有工作区，只显示 pane 的名字）与当前的那个。
     pub tabs: Vec<TabChip>,
     pub active_tab: String,
+    /// 没提交的改动（顶栏「看改动」的角标和文件菜单用）。
+    pub changes: Vec<ChangedFile>,
+}
+
+/// 一个改了的文件：路径、加了几行、删了几行。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub insertions: u32,
+    pub deletions: u32,
 }
 
 /// 标签右键菜单里的一项。
@@ -1288,6 +1298,11 @@ pub enum SidebarAction {
     TabNew,
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
+    /// 顶栏「看改动」的文件菜单：打开这个 pane 的审查，基准切到没提交的改动，选中这个文件。
+    ReviewFile {
+        pane: String,
+        path: String,
+    },
     /// Design Mode：在这个 pane 的浏览器标签页里拾取一个元素，交给它的 agent。
     PickElement(String),
     /// 点了 pane 下面的端口（S6d）：用浏览器打开 `http://localhost:<端口>/`。

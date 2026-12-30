@@ -92,6 +92,8 @@ const SPLIT_DOWN: ShortcutId = ShortcutId(47);
 const COLLAPSE: ShortcutId = ShortcutId(48);
 /// 给一行打上、去掉书签。
 const BOOKMARK: ShortcutId = ShortcutId(49);
+/// 看改动（⇧⌘G / Ctrl+Shift+G）：打开当前 pane 的审查。
+const REVIEW_CHANGES: ShortcutId = ShortcutId(76);
 /// 焦点移到旁边的栏：Cmd+Option / Ctrl+Shift+Alt 加方向键。
 const SIDES: [(KeyCode, ShortcutId, Side); 4] = [
     (KeyCode::Left, ShortcutId(50), Side::Left),
@@ -381,7 +383,9 @@ pub struct App {
     /// 失败条点了「×」：那一次（`runs` 的序号）不再出。
     shelf_dismissed: RefCell<HashMap<String, u64>>,
     /// 各 pane 没提交的改动文件数：(问的时间, 数)。输入框的「± N」胶囊用。
-    change_counts: RefCell<HashMap<String, (Instant, Option<u32>)>>,
+    change_counts: RefCell<HashMap<String, (Instant, Option<Vec<berth_shell::nsh::ChangedFile>>)>>,
+    /// 从「看改动」的文件菜单打开的审查：窗口 → 要选中的文件（审查打开后切到没提交的改动、选中它）。
+    review_focus: RefCell<HashMap<u32, String>>,
     /// 各窗口开着的右栏：哪个面板、文件面板在看哪个目录（None = pane 的当前目录）。
     rail_open: RefCell<HashMap<WindowId, (berth_theme::form::RailPanel, Option<String>)>>,
     /// 文件面板要列 .gitignore 忽略的窗口。
@@ -1628,6 +1632,7 @@ impl App {
                 }
             }
             let header = sidebar::header(&model, active).map(|mut h| {
+                h.changes = self.changed_files(&h.pane).unwrap_or_default();
                 if let Some((ws, tab)) = self.tabs.borrow().current(win) {
                     h.tabs = sidebar::tab_chips(&model, ws);
                     h.active_tab = tab.to_string();
@@ -3579,6 +3584,22 @@ impl App {
                 self.chat_op(term_proto::msg::chat_request::Op::Continue(pane))
             }
             SidebarAction::Review(pane) => self.open_review(win, pane),
+            SidebarAction::ReviewFile { pane, path } => {
+                self.review_focus
+                    .borrow_mut()
+                    .insert(handle(self.window(win)).0, path);
+                // 审查已经开着、正是这个 pane：直接切过去（不会再走一遍打开）。
+                let h = handle(self.window(win)).0;
+                let open = self
+                    .reviews
+                    .borrow()
+                    .get(&h)
+                    .is_some_and(|m| m.pane() == pane);
+                if open {
+                    self.apply_review_focus(h);
+                }
+                self.open_review(win, pane);
+            }
             SidebarAction::PickElement(pane) => self.pick_element(w, pane),
             // `gh` 给的地址：照样过链接判断（只有安全的 http(s) 直接开）。「窗口太窄」那一问说的是画布上的链接，这里不适用。
             SidebarAction::OpenPr(url) => self.open_link(w, url, false, false),
@@ -4355,6 +4376,18 @@ impl App {
             self.reviews.borrow_mut().insert(h, ReviewModel::new(pane));
         }
         self.review_input(h, ReviewInput::Open);
+        self.apply_review_focus(h);
+    }
+
+    /// 从「看改动」文件菜单来的：切到没提交的改动，选中那个文件。
+    fn apply_review_focus(self: &Rc<App>, h: u32) {
+        if let Some(path) = self.review_focus.borrow_mut().remove(&h) {
+            self.review_input(
+                h,
+                ReviewInput::SetBase(berth_ui_model::review::BaseChoice::Uncommitted),
+            );
+            self.review_input(h, ReviewInput::SelectFile(path));
+        }
     }
 
     /// 窗口切走了改动标签：拿掉盖着的审查。
@@ -4750,11 +4783,16 @@ impl App {
 
     /// 这个 pane 有几个没提交的改动文件：用上次问到的；超过 5 秒就在后台再问一次（问到了重画侧栏与输入框）。
     fn change_count(&self, pane: &str) -> Option<u32> {
+        self.changed_files(pane).map(|f| f.len() as u32)
+    }
+
+    /// 这个 pane 没提交的改动（后台问 daemon，5 秒内用上次的；问回来变了就刷新侧栏和顶栏）。
+    fn changed_files(&self, pane: &str) -> Option<Vec<berth_shell::nsh::ChangedFile>> {
         let now = Instant::now();
         let (fresh, last) = match self.change_counts.borrow().get(pane) {
             Some((at, n)) => (
                 now.duration_since(*at) < std::time::Duration::from_secs(5),
-                *n,
+                n.clone(),
             ),
             None => (false, None),
         };
@@ -4762,7 +4800,7 @@ impl App {
             // 先记下这次问的时间（问的路上不再问）。
             self.change_counts
                 .borrow_mut()
-                .insert(pane.to_string(), (now, last));
+                .insert(pane.to_string(), (now, last.clone()));
             let at = self.daemon_at();
             let pane = pane.to_string();
             std::thread::spawn(move || {
@@ -4773,7 +4811,16 @@ impl App {
                     ..Default::default()
                 });
                 let n = match crate::review::request_once(&at, req) {
-                    Ok(term_proto::msg::response::Resp::Diff(r)) => Some(r.files.len() as u32),
+                    Ok(term_proto::msg::response::Resp::Diff(r)) => Some(
+                        r.files
+                            .into_iter()
+                            .map(|f| berth_shell::nsh::ChangedFile {
+                                path: f.path,
+                                insertions: f.insertions,
+                                deletions: f.deletions,
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
                     _ => None,
                 };
                 post_ui(Box::new(move || {
@@ -7343,6 +7390,7 @@ fn menu_specs(table: &ShortcutTable, mac: bool) -> Vec<berth_shell::nsh::menus::
                 item(tr!("复制上一条命令的输出"), COPY_OUTPUT),
                 E::Separator,
                 item(tr!("命令…"), COMMANDS),
+                item(tr!("看改动"), REVIEW_CHANGES),
                 item(tr!("写一段长的再发给 agent"), COMPOSE),
                 item(tr!("改名"), RENAME),
             ],
@@ -7437,6 +7485,11 @@ fn run_shortcut(a: &Rc<App>, id: ShortcutId, w: WindowId) {
         let done = a.splits.borrow_mut().swap(w, side);
         if done {
             a.rearranged(a.window(w));
+        }
+    } else if id == REVIEW_CHANGES {
+        let pane = a.model.borrow().selected(w).map(str::to_owned);
+        if let Some(pane) = pane {
+            a.open_review(w, pane);
         }
     } else if id == HAND_OFF {
         let key = CommandKey::HandOff;
@@ -7571,6 +7624,7 @@ fn shortcuts(keys: &[(String, String)]) -> (ShortcutTable, Vec<String>) {
             (undo, UNDO_CLOSE),
             (chord('e', true), COMPOSE),
             (chord('a', true), HAND_OFF),
+            (chord('g', true), REVIEW_CHANGES),
             (chord('r', true), REMOTE),
             (chord('l', true), RENAME),
             (chord('d', false), SPLIT_RIGHT),
@@ -7723,6 +7777,7 @@ pub fn setup(shell: &NshShellHost) {
         runs: RefCell::new(HashMap::new()),
         shelf_dismissed: RefCell::new(HashMap::new()),
         change_counts: RefCell::new(HashMap::new()),
+        review_focus: RefCell::new(HashMap::new()),
         rail_open: RefCell::new(HashMap::new()),
         rail_show_ignored: RefCell::new(HashSet::new()),
         rail_width,

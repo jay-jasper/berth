@@ -258,6 +258,7 @@ pub fn header(model: &AppModel, window: WindowId) -> Option<PaneHeader> {
         branch,
         tabs: Vec::new(),
         active_tab: String::new(),
+        changes: Vec::new(),
     })
 }
 
