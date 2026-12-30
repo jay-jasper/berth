@@ -383,7 +383,7 @@ pub struct App {
     /// 失败条点了「×」：那一次（`runs` 的序号）不再出。
     shelf_dismissed: RefCell<HashMap<String, u64>>,
     /// 各 pane 没提交的改动文件数：(问的时间, 数)。输入框的「± N」胶囊用。
-    change_counts: RefCell<HashMap<String, (Instant, Option<Vec<berth_shell::nsh::ChangedFile>>)>>,
+    change_counts: RefCell<HashMap<String, ChangeCache>>,
     /// 从「看改动」的文件菜单打开的审查：窗口 → 要选中的文件（审查打开后切到没提交的改动、选中它）。
     review_focus: RefCell<HashMap<u32, String>>,
     /// 各窗口开着的右栏：哪个面板、文件面板在看哪个目录（None = pane 的当前目录）。
@@ -7259,6 +7259,9 @@ fn jump_hit(grid: (u16, u16), y: u16, x: u16) -> bool {
 fn composer_wanted(ready: bool, scrolled: bool, shown: bool) -> bool {
     ready || (scrolled && shown)
 }
+
+/// 一个 pane 没提交的改动：问的时间、问到的文件（还没问到 = None）。
+type ChangeCache = (Instant, Option<Vec<berth_shell::nsh::ChangedFile>>);
 
 /// 在等输入的那一块（最后一个、没在跑、没退出码）从哪一行开始。
 fn prompt_top(blocks: &[berth_ui_model::model::BlockSpan]) -> Option<u16> {
