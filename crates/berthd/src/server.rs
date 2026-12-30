@@ -104,11 +104,13 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
     let git = crate::gitwork::spawn(paths.data_dir.clone(), tx.clone());
     {
         let tx = tx.clone();
+        #[cfg(unix)]
         let log = paths.data_dir.join("logs").join("berthd.log");
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 // 长时间运行的 daemon：日志超过 10 MiB 换一个新文件（拉起时只轮换一次）。
+                #[cfg(unix)]
                 crate::logrotate::maybe_rotate(&log);
                 if tx.send(crate::daemon::ToDaemon::GitMaintain).is_err() {
                     break;

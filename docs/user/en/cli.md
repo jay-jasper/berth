@@ -34,8 +34,8 @@ Commands:
   workspace       Workspaces: worktrees or plain directories, each with its own row of tabs
   theme           Interface themes: list them, or import theme files from other apps (iTerm2, Ghostty, base16, Warp)
   style           Interface styles (layout and shape): list, import, export style files
-  events          状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
-  schema          机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
+  events          Event stream of state changes (NDJSON with seq): pane.added/removed/state/exited, attention.added, feed.added/answered, worktree.added/removed. Prints events_lost and exits (code 5) when the connection drops
+  schema          Machine-readable command description (JSON): subcommands, arguments, defaults; give a path for one command (e.g. `berth schema pane prompt`)
   doctor          Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
   skill           Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
   inbox           Inbox: list (newest first); subcommands mark read / unread
@@ -65,7 +65,7 @@ Commands:
   start   Start (does nothing if already running)
   stop    Stop (processes in panes keep running)
   status  Running status
-  stats   运行状况：处理过多少消息、排着多少、最慢的一条、检查点耗时、各 pane 的历史占用
+  stats   Runtime stats: messages handled, queued, the slowest one, checkpoint time, history per pane
   proxy   Connect stdin/stdout to the local daemon (for remotes: `ssh host berth daemon proxy --stdio`; starts it if needed)
   help    Print this message or the help of the given subcommand(s)
 
@@ -110,7 +110,7 @@ Options:
 ## `berth daemon stats`
 
 ```text
-运行状况：处理过多少消息、排着多少、最慢的一条、检查点耗时、各 pane 的历史占用
+Runtime stats: messages handled, queued, the slowest one, checkpoint time, history per pane
 
 Usage: berth daemon stats [OPTIONS]
 
@@ -1594,19 +1594,19 @@ Options:
 ## `berth events`
 
 ```text
-状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
+Event stream of state changes (NDJSON with seq): pane.added/removed/state/exited, attention.added, feed.added/answered, worktree.added/removed. Prints events_lost and exits (code 5) when the connection drops
 
 Usage: berth events [OPTIONS]
 
 Options:
-      --filter <FILTER>  只要这些类型（逗号分隔；`pane.*` 要一类）
+      --filter <FILTER>  Only these types (comma separated; `pane.*` for a family)
   -h, --help             Print help
 ```
 
 ## `berth schema`
 
 ```text
-机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
+Machine-readable command description (JSON): subcommands, arguments, defaults; give a path for one command (e.g. `berth schema pane prompt`)
 
 Usage: berth schema [PATH]...
 
@@ -1776,7 +1776,7 @@ Commands:
   wake        Wake a resting pane
   rename      Name a pane (shown in the sidebar, over the program's title); "" clears it
   send        Send input to a pane
-  prompt      把一段话交给 pane 里的 agent（粘贴并回车）；--wait 等这一轮做完才返回（回合号、状态、最后几行）
+  prompt      Hand text to the agent in a pane (paste and Enter); --wait returns when the turn is done (turn, state, last lines)
   capture     Text on the current screen
   resize      Resize a pane
   help        Print this message or the help of the given subcommand(s)
@@ -1897,7 +1897,7 @@ Options:
 ## `berth pane prompt`
 
 ```text
-把一段话交给 pane 里的 agent（粘贴并回车）；--wait 等这一轮做完才返回（回合号、状态、最后几行）
+Hand text to the agent in a pane (paste and Enter); --wait returns when the turn is done (turn, state, last lines)
 
 Usage: berth pane prompt [OPTIONS] <PANE>
 
@@ -1907,8 +1907,8 @@ Arguments:
 Options:
       --text <TEXT>        
       --stdin              Send after reading standard input
-      --wait               等 agent 做完这一轮（完成、出错或停下来等确认）
-      --timeout <TIMEOUT>  最多等多少秒（默认 600） [default: 600]
+      --wait               Wait for the agent to finish the turn (done, error, or stopped for confirmation)
+      --timeout <TIMEOUT>  Seconds to wait at most (default 600) [default: 600]
       --json               
   -h, --help               Print help
 ```

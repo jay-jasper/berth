@@ -12,8 +12,7 @@ pub fn should_rotate(fd: Option<(u64, u64)>, file: Option<(u64, u64)>, size: u64
     fd.is_some() && fd == file && size > ROTATE_BYTES
 }
 
-/// 看一次，该轮换就轮换。只在 Unix 上做（Windows 的 daemon 日志由拉起时轮换）。
-#[cfg(unix)]
+/// 看一次，该轮换就轮换。只在 Unix 上做（整个模块只在 Unix 上编译；Windows 的 daemon 日志由拉起时轮换）。
 pub fn maybe_rotate(log: &Path) {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
@@ -45,9 +44,6 @@ pub fn maybe_rotate(log: &Path) {
     }
     log::info!("log rotated");
 }
-
-#[cfg(not(unix))]
-pub fn maybe_rotate(_log: &Path) {}
 
 #[cfg(test)]
 mod tests {
