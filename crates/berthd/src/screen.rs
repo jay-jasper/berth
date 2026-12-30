@@ -56,15 +56,19 @@ pub enum SendPolicy {
     Recover,
 }
 
-/// 屏幕帧的发送策略：留四分之一的队列给状态补丁，落后后要等剩余容量过半才恢复。
-pub fn send_policy(capacity: usize, max: usize, lagging: bool) -> SendPolicy {
+/// 一个连接排着没写出去的字节上限（文档 08：8 MiB）：慢的远端不会把 daemon 的内存撑大。
+pub const MAX_QUEUED_BYTES: usize = 8 * 1024 * 1024;
+
+/// 屏幕帧的发送策略：留四分之一的队列给状态补丁，排着的字节不超过 `MAX_QUEUED_BYTES`；
+/// 落后后要等剩余容量过半、排着的字节降到一半以下才恢复。
+pub fn send_policy(capacity: usize, max: usize, queued: usize, lagging: bool) -> SendPolicy {
     if lagging {
-        if capacity >= max / 2 {
+        if capacity >= max / 2 && queued < MAX_QUEUED_BYTES / 2 {
             SendPolicy::Recover
         } else {
             SendPolicy::Lag
         }
-    } else if capacity > max / 4 {
+    } else if capacity > max / 4 && queued <= MAX_QUEUED_BYTES {
         SendPolicy::Delta
     } else {
         SendPolicy::Lag
@@ -113,9 +117,19 @@ mod tests {
 
     #[test]
     fn send_policy_reserves_a_quarter_and_recovers_at_half() {
-        assert_eq!(send_policy(1100, 4096, false), SendPolicy::Delta);
-        assert_eq!(send_policy(1024, 4096, false), SendPolicy::Lag);
-        assert_eq!(send_policy(2047, 4096, true), SendPolicy::Lag);
-        assert_eq!(send_policy(2048, 4096, true), SendPolicy::Recover);
+        assert_eq!(send_policy(1100, 4096, 0, false), SendPolicy::Delta);
+        assert_eq!(send_policy(1024, 4096, 0, false), SendPolicy::Lag);
+        assert_eq!(send_policy(2047, 4096, 0, true), SendPolicy::Lag);
+        assert_eq!(send_policy(2048, 4096, 0, true), SendPolicy::Recover);
+    }
+
+    /// 队列按字节也有上限（文档 08：8 MiB）：帧数还够、字节超了也算落后；降到一半以下才恢复。
+    #[test]
+    fn send_policy_caps_queued_bytes() {
+        let mib = 1024 * 1024;
+        assert_eq!(send_policy(4000, 4096, 9 * mib, false), SendPolicy::Lag);
+        assert_eq!(send_policy(4000, 4096, 7 * mib, false), SendPolicy::Delta);
+        assert_eq!(send_policy(4000, 4096, 5 * mib, true), SendPolicy::Lag);
+        assert_eq!(send_policy(4000, 4096, 3 * mib, true), SendPolicy::Recover);
     }
 }

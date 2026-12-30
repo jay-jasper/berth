@@ -315,7 +315,7 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     let queued = bulk_bytes.clone();
     let mut writer = tokio::spawn(async move {
         while let Some(f) = out_rx.recv().await {
-            queued.fetch_sub(f.bulk_bytes(), Ordering::Relaxed);
+            queued.fetch_sub(f.queued_bytes(), Ordering::Relaxed);
             match f.encode() {
                 Ok(bytes) => {
                     if (&*wr).write_all(&bytes).await.is_err() {

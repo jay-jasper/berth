@@ -60,6 +60,15 @@ impl Frame {
         }
     }
 
+    /// 排在发送队列里要计的字节：大块数据，加上屏幕帧（daemon 按它限制每个连接排着的总量）。
+    pub fn queued_bytes(&self) -> usize {
+        match self {
+            Frame::ScreenSnapshot(s) => s.encoded_len(),
+            Frame::ScreenDelta(d) => d.encoded_len(),
+            f => f.bulk_bytes(),
+        }
+    }
+
     pub fn kind(&self) -> FrameKind {
         match self {
             Frame::Hello(_) => FrameKind::Hello,

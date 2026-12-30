@@ -184,7 +184,7 @@ impl ClipboardQuota {
 
 /// 一条连接的写端任务。
 pub struct Wire {
-    /// 排在队列里还没写出去的大块数据的字节数（`Frame::bulk_bytes`）：写端写一条减一条。
+    /// 排在队列里还没写出去的字节数（`Frame::queued_bytes`：大块数据和屏幕帧）：写端写一条减一条。
     pub bulk_bytes: Arc<AtomicUsize>,
     /// 对方不读时写端卡在写里，丢掉队列它也不知道：中止它，连接才真的关上。
     pub writer: tokio::task::AbortHandle,
@@ -5045,7 +5045,9 @@ impl Daemon {
         let (Some(term), Some(sub)) = (rt.term.as_ref(), rt.screen.subs.get_mut(&conn)) else {
             return;
         };
-        let lag = match send_policy(out.capacity(), CONN_QUEUE, sub.lagging) {
+        let queued = self.wires.get(&conn).map(|w| w.bulk_bytes.clone());
+        let now_queued = queued.as_ref().map_or(0, |q| q.load(Ordering::Relaxed));
+        let lag = match send_policy(out.capacity(), CONN_QUEUE, now_queued, sub.lagging) {
             SendPolicy::Lag => true,
             policy => {
                 if policy == SendPolicy::Recover {
@@ -5058,7 +5060,16 @@ impl Daemon {
                             Update::Snapshot(s) => Frame::ScreenSnapshot(s),
                             Update::Delta(d) => Frame::ScreenDelta(d),
                         };
-                        matches!(out.try_send(frame), Err(TrySendError::Full(_)))
+                        // 先记上排着的字节（写端写出去时减掉）；没排进去的退回来。
+                        let n = frame.queued_bytes();
+                        if let Some(q) = &queued {
+                            q.fetch_add(n, Ordering::Relaxed);
+                        }
+                        let full = matches!(out.try_send(frame), Err(TrySendError::Full(_)));
+                        if full && let Some(q) = &queued {
+                            q.fetch_sub(n, Ordering::Relaxed);
+                        }
+                        full
                     }
                     None => false,
                 }
