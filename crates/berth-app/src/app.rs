@@ -234,6 +234,9 @@ struct CanvasState {
     hover: Option<(u16, u16)>,
     /// 这一次左键按下点的是链接：它的拖动与松开都不算。
     link_press: bool,
+    /// 这一次左键按下被块头的「↻ ⋯」、「回到底部」吞掉了：它的拖动与松开也不交给选字
+    ///（不然「选中即复制」会把旧选区再复制一次）。
+    button_press: bool,
     /// 画面上现在显示着的链接地址，从什么时候起。
     link_shown: Option<(String, Instant)>,
     /// 这个窗口的字号比设置里的大多少（快捷键调的，不落盘）。
@@ -270,6 +273,7 @@ impl CanvasState {
             drag_timer: false,
             hover: None,
             link_press: false,
+            button_press: false,
             link_shown: None,
             zoom: 0.0,
             latency: KeyToPresent::new(),
@@ -386,6 +390,8 @@ pub struct App {
     change_counts: RefCell<HashMap<String, ChangeCache>>,
     /// 从「看改动」的文件菜单打开的审查：窗口 → 要选中的文件（审查打开后切到没提交的改动、选中它）。
     review_focus: RefCell<HashMap<u32, String>>,
+    /// 命令面板用的风格（名字、英文名）、主题名单：列的时间（5 秒内不再读目录）。
+    look_list: RefCell<Option<LookList>>,
     /// 各窗口开着的右栏：哪个面板、文件面板在看哪个目录（None = pane 的当前目录）。
     rail_open: RefCell<HashMap<WindowId, (berth_theme::form::RailPanel, Option<String>)>>,
     /// 文件面板要列 .gitignore 忽略的窗口。
@@ -1452,10 +1458,12 @@ impl App {
             .panes()
             .iter()
             .map(|p| {
+                // 和标题一样用当前目录（没有时才用创建时的）。
+                let dir = if p.dir.is_empty() { &p.cwd } else { &p.dir };
                 (
                     p.id.clone(),
                     sidebar::label(p),
-                    sidebar::short_dir(&p.cwd, &home),
+                    sidebar::short_dir(dir, &home),
                 )
             })
             .collect();
@@ -1464,16 +1472,27 @@ impl App {
             .iter()
             .map(|w| (w.id.clone(), sidebar::short_dir(&w.path, &home)))
             .collect();
-        let dir = self.settings.borrow().themes_dir();
-        let styles: Vec<String> = berth_theme::style::list_styles(dir.as_deref())
-            .into_iter()
-            .map(|s| s.0)
-            .collect();
-        let themes: Vec<String> = berth_theme::list_themes(dir.as_deref())
-            .into_iter()
-            .map(|t| t.0)
-            .collect();
-        crate::palette_items::items(&actions, &panes, &workspaces, &styles, &themes, commands)
+        // 风格、主题要读目录：5 秒内用上次列的（面板开着时每次刷新都会走到这里）。
+        let fresh = self
+            .look_list
+            .borrow()
+            .as_ref()
+            .is_some_and(|(at, ..)| at.elapsed() < std::time::Duration::from_secs(5));
+        if !fresh {
+            let dir = self.settings.borrow().themes_dir();
+            let styles = berth_theme::style::list_styles(dir.as_deref())
+                .into_iter()
+                .map(|s| (s.0, s.1))
+                .collect();
+            let themes = berth_theme::list_themes(dir.as_deref())
+                .into_iter()
+                .map(|t| t.0)
+                .collect();
+            *self.look_list.borrow_mut() = Some((Instant::now(), styles, themes));
+        }
+        let list = self.look_list.borrow();
+        let (_, styles, themes) = list.as_ref().expect("filled above");
+        crate::palette_items::items(&actions, &panes, &workspaces, styles, themes, commands)
     }
 
     /// 这个窗口里开着命令面板的那一栏（点过别的分屏后，当前栏不一定是它）。
@@ -3480,11 +3499,11 @@ impl App {
             }
             SidebarAction::OpenPalette => run_shortcut(self, COMMANDS, w),
             SidebarAction::SendKeys(pane, key) => {
-                if let Some(bytes) = crate::approval::key_bytes(&key) {
+                if let Some(k) = crate::approval::key_input(&key) {
                     let frame =
                         term_proto::frame_msg::Frame::PaneInput(term_proto::msg::PaneInput {
                             pane,
-                            event: Some(term_proto::msg::pane_input::Event::Raw(bytes.to_vec())),
+                            event: Some(term_proto::msg::pane_input::Event::Key(k)),
                         });
                     if let Some(l) = self.link.borrow_mut().as_mut() {
                         l.send(&frame);
@@ -6175,10 +6194,22 @@ impl InputHandler for CanvasInput {
                     let Some(at) = pointer_at(ev, c.cell, grid) else {
                         return;
                     };
+                    // 被按钮吞掉的那次按下：它的拖动、松开也不交给选字。
+                    if c.button_press && ev.button == Some(MouseButton::Left) {
+                        if ev.kind == MouseKind::Release {
+                            c.button_press = false;
+                        }
+                        return;
+                    }
                     // 点在命令块头的「↻ ⋯」上：重跑、弹块菜单，这一下不再交给选字。
                     if (ev.kind, ev.button) == (MouseKind::Press, Some(MouseButton::Left))
                         && at.0 >= 0
                     {
+                        let swallow = |a: &App| {
+                            if let Some(c) = a.canvases.borrow_mut().get_mut(&w) {
+                                c.button_press = true;
+                            }
+                        };
                         drop(canvases);
                         // 右下角的「回到底部」。
                         // 按画面网格（pane）的大小找按钮：和画的时候一致。
@@ -6187,6 +6218,7 @@ impl InputHandler for CanvasInput {
                             (g.cols, g.rows)
                         };
                         if a.model.borrow().scrolled(w) && jump_hit(shown_dims, at.0 as u16, at.1) {
+                            swallow(a);
                             a.apply(Event::Scroll {
                                 window: w,
                                 by: ScrollBy::Bottom,
@@ -6195,11 +6227,13 @@ impl InputHandler for CanvasInput {
                         }
                         match a.block_action_at(w, grid, at.0 as u16, at.1) {
                             Some(BlockClick::Rerun) => {
+                                swallow(a);
                                 a.apply(Event::SelectBlock { window: w, y: at.0 });
                                 a.block_menu_chosen(w, 3);
                                 return;
                             }
                             Some(BlockClick::Menu) => {
+                                swallow(a);
                                 a.block_menu(w, at.0);
                                 return;
                             }
@@ -7260,6 +7294,9 @@ fn composer_wanted(ready: bool, scrolled: bool, shown: bool) -> bool {
     ready || (scrolled && shown)
 }
 
+/// 命令面板的风格（名字、英文名）、主题名单，和列的时间。
+type LookList = (Instant, Vec<(String, Option<String>)>, Vec<String>);
+
 /// 一个 pane 没提交的改动：问的时间、问到的文件（还没问到 = None）。
 type ChangeCache = (Instant, Option<Vec<berth_shell::nsh::ChangedFile>>);
 
@@ -7781,6 +7818,7 @@ pub fn setup(shell: &NshShellHost) {
         shelf_dismissed: RefCell::new(HashMap::new()),
         change_counts: RefCell::new(HashMap::new()),
         review_focus: RefCell::new(HashMap::new()),
+        look_list: RefCell::new(None),
         rail_open: RefCell::new(HashMap::new()),
         rail_show_ignored: RefCell::new(HashSet::new()),
         rail_width,

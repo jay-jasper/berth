@@ -1,12 +1,19 @@
 //! agent 等你确认时顶栏上的 ↑ ↓ ↩（终端区 spec §3）：按钮对应写进 pane 的按键。
+//! 发「按键」而不是字节：daemon 按程序现在的模式编码（应用光标键模式下 ↑ 是 `ESC O A`）。
 
-/// 按钮名 → 写进 pane 的字节：上、下、回车各一下；别的不认。
-pub fn key_bytes(key: &str) -> Option<&'static [u8]> {
-    Some(match key {
-        "up" => b"\x1b[A",
-        "down" => b"\x1b[B",
-        "enter" => b"\r",
+use term_proto::msg::{KeyInput, NamedKey};
+
+/// 按钮名 → 一次按键：上、下、回车；别的不认。
+pub fn key_input(key: &str) -> Option<KeyInput> {
+    let named = match key {
+        "up" => NamedKey::Up,
+        "down" => NamedKey::Down,
+        "enter" => NamedKey::Enter,
         _ => return None,
+    };
+    Some(KeyInput {
+        key: named as i32,
+        ..Default::default()
     })
 }
 
@@ -15,10 +22,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_are_single_presses() {
-        assert_eq!(key_bytes("up"), Some(&b"\x1b[A"[..]));
-        assert_eq!(key_bytes("down"), Some(&b"\x1b[B"[..]));
-        assert_eq!(key_bytes("enter"), Some(&b"\r"[..]));
-        assert_eq!(key_bytes("rm -rf"), None);
+    fn keys_are_named_presses() {
+        assert_eq!(key_input("up").map(|k| k.key), Some(NamedKey::Up as i32));
+        assert_eq!(
+            key_input("down").map(|k| k.key),
+            Some(NamedKey::Down as i32)
+        );
+        assert_eq!(
+            key_input("enter").map(|k| k.key),
+            Some(NamedKey::Enter as i32)
+        );
+        assert!(key_input("rm -rf").is_none());
     }
 }

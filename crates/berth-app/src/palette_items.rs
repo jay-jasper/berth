@@ -104,7 +104,7 @@ pub fn items(
     actions: &[(&str, String)],
     panes: &[(String, String, String)],
     workspaces: &[(String, String)],
-    styles: &[String],
+    styles: &[(String, Option<String>)],
     themes: &[String],
     commands: Option<&[(String, String)]>,
 ) -> Vec<PaletteItem> {
@@ -153,13 +153,20 @@ pub fn items(
             Icon::Folder,
         ));
     }
-    for s in styles {
-        let title = tr!("切换风格：{name}", name = s).to_string();
+    for (s, en) in styles {
+        // 英文界面写英文名；另一个名字放在副标题里（两种都搜得到）。
+        let english = berth_i18n::lang() == berth_i18n::Lang::En;
+        let (shown, other) = match (english, en) {
+            (true, Some(en)) => (en.clone(), s.clone()),
+            (_, Some(en)) => (s.clone(), en.clone()),
+            (_, None) => (s.clone(), String::new()),
+        };
+        let title = tr!("切换风格：{name}", name = shown).to_string();
         out.push(item(
             format!("style:{s}"),
             PaletteGroup::Look,
             title,
-            String::new(),
+            other,
             String::new(),
             Icon::Palette,
         ));
@@ -239,12 +246,27 @@ mod tests {
     }
 
     #[test]
-    fn recent_skips_missing() {
+    fn actions_carry_their_shortcut() {
         let it = items(&[("split_right", "⌘D".into())], &[], &[], &[], &[], None);
         assert!(it.iter().all(|i| i.id != "pane:gone"));
         assert!(
             it.iter()
                 .any(|i| i.id == "action:split_right" && i.key == "⌘D")
+        );
+    }
+
+    /// 风格带着英文名：搜「Liquid」也找得到水滴（副标题里有）。
+    #[test]
+    fn styles_are_findable_by_english_name() {
+        let styles = vec![("水滴".to_string(), Some("Liquid".to_string()))];
+        let it = items(&[], &[], &[], &styles, &[], None);
+        let s = it
+            .iter()
+            .find(|i| i.id == "style:水滴")
+            .expect("style item");
+        assert!(
+            s.title.contains("Liquid") || s.subtitle.contains("Liquid"),
+            "{s:?}"
         );
     }
 

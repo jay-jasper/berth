@@ -393,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_arrive_without_moving_selection() {
+    fn commands_arrive_with_the_reply() {
         let p = Palette::new(1, "p".into());
         assert!(p.picking() && p.commands().is_none());
         let p = opened();
