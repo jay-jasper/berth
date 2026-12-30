@@ -88,6 +88,23 @@ pub fn find_builtin(name: &str) -> Option<ThemeFile> {
 mod tests {
     use super::*;
 
+    /// 主按钮上的字够清楚（WCAG AA 4.5）：暖纸的主按钮、玻璃拟态渐变的两端。
+    #[test]
+    fn primary_buttons_are_readable() {
+        use crate::color::contrast;
+        for (theme, keys) in [
+            ("暖纸", &["accent"][..]),
+            ("玻璃拟态", &["accent", "accent2"][..]),
+        ] {
+            let t = crate::derive(&find_builtin(theme).unwrap_or_else(|| panic!("{theme}"))).0;
+            let on = t.ui["fg.on_accent"];
+            for k in keys {
+                let c = contrast(on, t.ui[*k]);
+                assert!(c >= 4.5, "{theme} {k}: {c:.2}");
+            }
+        }
+    }
+
     const ORIGINAL: [&str; 11] = [
         "暮色",
         "晚霞",

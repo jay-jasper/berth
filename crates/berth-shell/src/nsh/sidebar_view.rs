@@ -410,9 +410,15 @@ pub(super) fn row_fill(
 ) -> (Option<&'static str>, f32) {
     use berth_theme::form::RowStyle;
     let radius = metrics().sidebar_radius;
+    // 胶囊行只在风格开了胶囊（`pills`）时全圆角；新剪纸、极光这种方一点的风格用它自己的圆角。
+    let pill = if look().form.pills {
+        row_h / 2.0
+    } else {
+        radius
+    };
     match (style, selected) {
-        (RowStyle::Pill, true) => (Some("bg.panel"), row_h / 2.0),
-        (RowStyle::Pill, false) => (None, row_h / 2.0),
+        (RowStyle::Pill, true) => (Some("bg.panel"), pill),
+        (RowStyle::Pill, false) => (None, pill),
         (RowStyle::Stripe | RowStyle::Plain, true) => (Some("selected"), radius),
         _ => (None, radius),
     }

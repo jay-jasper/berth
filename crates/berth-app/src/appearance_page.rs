@@ -193,6 +193,11 @@ fn style_cards(dir: Option<&std::path::Path>) -> Vec<Swatch> {
         .map(|(name, name_en, _)| {
             let paired = berth_theme::style::find_style(&name, dir)
                 .and_then(|s| s.pairs_with)
+                // 配的是「系统」（玻璃：跟着系统深浅色）：卡片用水滴的配色画，不退回暮色。
+                .map(|p| match p == berth_theme::SYSTEM_THEME.0 {
+                    true => berth_theme::LIQUID_THEME.to_string(),
+                    false => p,
+                })
                 .and_then(|p| berth_theme::find_builtin(&p))
                 .or_else(|| berth_theme::find_builtin(berth_theme::DEFAULT_THEME))
                 .expect("default theme");
@@ -1255,6 +1260,20 @@ pub fn form(page: &Page, os: Os) -> Form {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 玻璃配的是「系统」：卡片用水滴的配色画，不是退回的暮色。
+    #[test]
+    fn glass_card_is_not_dusk() {
+        let cards = style_cards(None);
+        let glass = cards
+            .iter()
+            .find(|c| c.value == "玻璃")
+            .expect("glass card");
+        let liquid = berth_theme::find_builtin(berth_theme::LIQUID_THEME).unwrap();
+        let dusk = berth_theme::find_builtin(berth_theme::DEFAULT_THEME).unwrap();
+        assert_eq!(glass.bg, liquid.seeds.background.u32());
+        assert_ne!(glass.bg, dusk.seeds.background.u32());
+    }
 
     fn page(cfg: AppearanceConfig) -> Page {
         Page::open(cfg, None, swatches(None, None))

@@ -84,6 +84,15 @@ pub fn for_form(os: Os, form: &crate::form::Form) -> Metrics {
             m.sidebar_row = 22.0;
         }
     }
+    // 疏密也管行高、字号：宽松（纸面）行高至少 30，紧凑小一号字。
+    match form.density {
+        crate::form::Density::Comfortable => m.sidebar_row = m.sidebar_row.max(30.0),
+        crate::form::Density::Compact => {
+            m.body -= 1.0;
+            m.small -= 1.0;
+        }
+        crate::form::Density::Standard => {}
+    }
     if form.pills {
         m.button_radius = m.button_height / 2.0;
         m.input_radius = m.input_height / 2.0;
@@ -181,6 +190,20 @@ pub fn for_os(os: Os) -> Metrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 疏密也管行高和字号：宽松（纸面）行高 30，紧凑小一号字。
+    #[test]
+    fn density_shapes_rows_and_type() {
+        let mut f = crate::form::glass();
+        f.controls = crate::form::Controls::Tight;
+        f.density = crate::form::Density::Comfortable;
+        assert_eq!(for_form(Os::MacOs, &f).sidebar_row, 30.0);
+        let mut c = crate::form::glass();
+        c.density = crate::form::Density::Compact;
+        let m = for_form(Os::MacOs, &c);
+        let base = for_os(Os::MacOs);
+        assert_eq!((m.body, m.small), (base.body - 1.0, base.small - 1.0));
+    }
 
     #[test]
     fn tight_pills_metrics() {

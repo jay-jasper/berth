@@ -7,7 +7,7 @@ appearance = "light"
 [seeds]
 background = "#fbf8f2"
 text = "#2b2722"
-accent = "#c06a2b"
+accent = "#a85a22"
 accent2 = "#4f6d8a"
 success = "#2f8a4e"
 warning = "#946f10"
