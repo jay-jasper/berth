@@ -518,6 +518,19 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             LayoutCmd::Rm { name } => crate::layout::rm(paths, &name),
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
+        Cmd::Schema { path } => {
+            let root = <crate::cli::Cli as clap::CommandFactory>::command();
+            let Some(cmd) = crate::schema::find(&root, &path) else {
+                return Err(Fail::usage(tr!("没有这个命令：{c}", c = path.join(" "))));
+            };
+            println!("{}", crate::schema::describe(cmd));
+            Ok(())
+        }
+        Cmd::Events { filter } => {
+            // 没在跑就先拉起（和别的命令一样）。
+            drop(connect(paths)?);
+            crate::events::run(paths, &filter)
+        }
         Cmd::Tab { action } => crate::tab::run(paths, action),
         Cmd::Workspace { action } => crate::tab::workspaces(paths, action),
         Cmd::Theme { action } => match action {

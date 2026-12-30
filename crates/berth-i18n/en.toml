@@ -1565,3 +1565,4 @@
 "agent 正在等你确认，先处理它再送" = "The agent is waiting for your confirmation; handle that first"
 "需要 --text 或 --stdin" = "Needs --text or --stdin"
 "没等到这一轮做完（agent 现在：{s}）" = "The turn did not finish in time (agent is now: {s})"
+"没有这个命令：{c}" = "No such command: {c}"

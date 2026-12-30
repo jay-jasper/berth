@@ -190,6 +190,15 @@ pub enum Cmd {
         #[command(subcommand)]
         action: StyleCmd,
     },
+    /// 状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、
+    /// feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
+    Events {
+        /// 只要这些类型（逗号分隔；`pane.*` 要一类）
+        #[arg(long, value_delimiter = ',')]
+        filter: Vec<String>,
+    },
+    /// 机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
+    Schema { path: Vec<String> },
     /// 诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
     Doctor {
         /// 另外把几份日志的末尾一起写进这个文件（主目录、用户名换掉），发不发由你

@@ -34,6 +34,8 @@ Commands:
   workspace       工作区：worktree 或普通目录，各有自己的一排标签
   theme           界面主题：列出，或导入别家的主题文件（iTerm2、Ghostty、base16、Warp）
   style           界面风格（布局与造型）：列出、导入、导出风格文件
+  events          状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
+  schema          机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
   doctor          诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
   skill           给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
   inbox           收件箱：列出（新到旧）；子命令标记已读 / 未读
@@ -1584,6 +1586,32 @@ Usage: berth style export <NAME> [FILE]
 Arguments:
   <NAME>  风格的名字
   [FILE]  写到这个文件
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth events`
+
+```text
+状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
+
+Usage: berth events [OPTIONS]
+
+Options:
+      --filter <FILTER>  只要这些类型（逗号分隔；`pane.*` 要一类）
+  -h, --help             Print help
+```
+
+## `berth schema`
+
+```text
+机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
+
+Usage: berth schema [PATH]...
+
+Arguments:
+  [PATH]...  
 
 Options:
   -h, --help  Print help
