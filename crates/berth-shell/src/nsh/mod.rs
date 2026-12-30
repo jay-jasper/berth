@@ -1298,6 +1298,8 @@ pub enum SidebarAction {
     TabNew,
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
+    /// 选文件夹框（`pick_folder`）选好了。
+    FolderPicked(String),
     /// 顶栏「看改动」的文件菜单：打开这个 pane 的审查，基准切到没提交的改动，选中这个文件。
     ReviewFile {
         pane: String,
@@ -1658,7 +1660,16 @@ pub fn pick_file(w: WindowHandle, dir: Option<std::path::PathBuf>) {
     if !PICKING.lock().expect("pick lock").insert(w.0) {
         return;
     }
-    PICKS.lock().expect("pick lock").push((w.0, dir));
+    PICKS.lock().expect("pick lock").push((w.0, dir, false));
+    wake_engine();
+}
+
+/// 任意线程：系统的选文件夹框（从 `dir` 开始），选了交回 `SidebarAction::FolderPicked`。
+pub fn pick_folder(w: WindowHandle, dir: Option<std::path::PathBuf>) {
+    if !PICKING.lock().expect("pick lock").insert(w.0) {
+        return;
+    }
+    PICKS.lock().expect("pick lock").push((w.0, dir, true));
     wake_engine();
 }
 
@@ -1706,7 +1717,8 @@ fn start_confirms() {
 }
 
 /// 等着在 engine 线程上弹出的选文件框。
-static PICKS: Mutex<Vec<(u32, Option<std::path::PathBuf>)>> = Mutex::new(Vec::new());
+/// 排着的选择框：窗口、从哪个目录开始、选文件夹（不是文件）。
+static PICKS: Mutex<Vec<(u32, Option<std::path::PathBuf>, bool)>> = Mutex::new(Vec::new());
 
 /// 排着要弹的右键菜单：(窗口, [(字, 编号)])。
 type CanvasMenu = (u32, Vec<(String, u32)>);
@@ -1772,14 +1784,17 @@ fn start_composer_focus() {
 /// engine 线程：弹出排着的选文件框。
 fn start_picks() {
     let picks: Vec<_> = PICKS.lock().expect("pick lock").drain(..).collect();
-    for (handle, dir) in picks {
+    for (handle, dir, folder) in picks {
         sidebar_view::run_rooted(move || {
             spawn(async move {
                 let mut dialog = nsh_core::file_dialog::FileDialog::new();
                 if let Some(d) = dir {
                     dialog = dialog.directory(d);
                 }
-                let picked = dialog.open_file().await;
+                let picked = match folder {
+                    true => dialog.open_folder().await,
+                    false => dialog.open_file().await,
+                };
                 PICKING.lock().expect("pick lock").remove(&handle);
                 // 选的时候窗口关掉了：不再交给 app（handle 已经没了）。
                 let alive = handle == 0
@@ -1790,7 +1805,12 @@ fn start_picks() {
                 if let Ok(Some(p)) = picked
                     && alive
                 {
-                    sidebar_action(handle, SidebarAction::OpenFile(p.display().to_string()));
+                    let path = p.display().to_string();
+                    let action = match folder {
+                        true => SidebarAction::FolderPicked(path),
+                        false => SidebarAction::OpenFile(path),
+                    };
+                    sidebar_action(handle, action);
                 }
             })
         });
@@ -3333,22 +3353,38 @@ fn form_popup(
                         "branch" => icons::Icon::Branch,
                         _ => icons::Icon::Diff,
                     };
-                    row = row.child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.0))
-                            .px(px(7.0))
-                            .py(px(1.0))
-                            .rounded(px(999.0))
-                            .bg(tok("hover"))
-                            .child(icons::icon(glyph, 11.0, "fg.secondary"))
-                            .child(
-                                text(label)
-                                    .text_size(px(fs_small()))
-                                    .text_color(tok("fg.secondary")),
-                            ),
-                    );
+                    // 现代输入框的小标签能点：目录、分支弹菜单换一个，改动数打开审查（照 Warp）。
+                    let action = format!("shell.chip:{kind}");
+                    let tip = match kind.as_str() {
+                        "dir" => tr!("换个目录"),
+                        "branch" => tr!("换个分支"),
+                        _ => tr!("看改动"),
+                    };
+                    let mut chip = view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(7.0))
+                        .py(px(1.0))
+                        .rounded(px(999.0))
+                        .bg(tok("hover"))
+                        .child(icons::icon(glyph, 11.0, "fg.secondary"))
+                        .child(
+                            text(label)
+                                .text_size(px(fs_small()))
+                                .text_color(tok("fg.secondary")),
+                        );
+                    if shell {
+                        chip = chip
+                            .hover(|s| s.bg(tok("selected")))
+                            .transition_all()
+                            .duration(lights::fade_ms())
+                            .focusable(true)
+                            .label(tip.to_string())
+                            .tooltip(icons::tip(tip.to_string()))
+                            .on_press(move |_: &()| form_submit(handle, &action));
+                    }
+                    row = row.child(chip);
                 }
                 col.child(match shell {
                     true => {

@@ -8,6 +8,7 @@ pub mod ask;
 pub mod attach;
 pub mod backdrop_blur;
 pub mod chat_panes;
+pub mod chips;
 pub mod command;
 pub mod conn;
 pub mod file_tab;

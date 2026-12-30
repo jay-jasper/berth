@@ -392,6 +392,8 @@ pub struct App {
     review_focus: RefCell<HashMap<u32, String>>,
     /// 命令面板用的风格（名字、英文名）、主题名单：列的时间（5 秒内不再读目录）。
     look_list: RefCell<Option<LookList>>,
+    /// 输入框小标签弹的菜单：哪一栏、哪个 pane、每一项选了执行什么（`None` = 弹选文件夹框）。
+    chip_choices: RefCell<Option<ChipChoices>>,
     /// 各窗口开着的右栏：哪个面板、文件面板在看哪个目录（None = pane 的当前目录）。
     rail_open: RefCell<HashMap<WindowId, (berth_theme::form::RailPanel, Option<String>)>>,
     /// 文件面板要列 .gitignore 忽略的窗口。
@@ -3656,9 +3658,15 @@ impl App {
                     ));
                 }
             }
+            SidebarAction::CanvasMenu(id) if id >= CHIP_MENU => self.chip_chosen(id - CHIP_MENU),
             SidebarAction::CanvasMenu(id) => {
                 let target = self.menu_target.take().unwrap_or_else(|| self.active(w));
                 self.block_menu_chosen(target, id);
+            }
+            SidebarAction::FolderPicked(path) => {
+                if let Some((view, pane, _)) = self.chip_choices.borrow_mut().take() {
+                    self.run_in_composer(view, &pane, crate::chips::cd_command(&path));
+                }
             }
             SidebarAction::NewCommand(text) => {
                 if let Some(argv) = crate::command::parse_command(&text) {
@@ -4155,6 +4163,8 @@ impl App {
                         }
                     }
                     self.update_sidebar();
+                } else if let Some(kind) = submit.action.strip_prefix("shell.chip:") {
+                    self.chip_menu(win, w, &pane, kind);
                 } else if let Some(input) = crate::ask::shell_input(&submit) {
                     // 输入框得到 / 失去焦点也走这里：重画画布，提示符那几行跟着藏起 / 露出来。
                     let v = self.active(w);
@@ -4381,6 +4391,129 @@ impl App {
         let win = window_of(WindowHandle(h));
         let path = std::path::Path::new(&root).join(rel);
         self.open_file(win, path.display().to_string(), 0);
+    }
+
+    /// 输入框上的小标签点了：目录、分支弹菜单（分支要问 git，放到后台），改动数打开审查。
+    fn chip_menu(self: &Rc<App>, win: WindowId, view: WindowId, pane: &str, kind: &str) {
+        let (cwd, others) = {
+            let model = self.model.borrow();
+            let dir_of = |p: &berth_ui_model::model::PaneView| {
+                if p.dir.is_empty() {
+                    p.cwd.clone()
+                } else {
+                    p.dir.clone()
+                }
+            };
+            let cwd = model
+                .panes()
+                .iter()
+                .find(|p| p.id == pane)
+                .map(dir_of)
+                .unwrap_or_default();
+            let others: Vec<String> = model
+                .panes()
+                .iter()
+                .filter(|p| p.id != pane)
+                .map(dir_of)
+                .collect();
+            (cwd, others)
+        };
+        match kind {
+            "dir" => {
+                let home = std::env::var("HOME").unwrap_or_default();
+                let choices = crate::chips::dir_choices(&cwd, &home, &others);
+                let mut items = Vec::new();
+                let mut runs = Vec::new();
+                for (i, c) in choices.into_iter().enumerate() {
+                    let id = CHIP_MENU + i as u32;
+                    match c {
+                        crate::chips::DirChoice::Go(d) => {
+                            items.push((sidebar::short_dir(&d, &home), id));
+                            runs.push(Some(crate::chips::cd_command(&d)));
+                        }
+                        crate::chips::DirChoice::Browse => {
+                            items.push((String::new(), 0));
+                            items.push((tr!("选择文件夹…").to_string(), id));
+                            runs.push(None);
+                        }
+                    }
+                }
+                *self.chip_choices.borrow_mut() = Some((view, pane.to_string(), runs));
+                berth_shell::nsh::popup_canvas_menu(handle(win), items);
+            }
+            "branch" => {
+                let (pane, cwd) = (pane.to_string(), cwd.clone());
+                std::thread::spawn(move || {
+                    let git = |args: &[&str]| {
+                        std::process::Command::new("git")
+                            .args(args)
+                            .current_dir(&cwd)
+                            .output()
+                            .ok()
+                            .filter(|o| o.status.success())
+                            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                    };
+                    let current = git(&["branch", "--show-current"]).unwrap_or_default();
+                    let list = git(&["branch", "--format=%(refname:short)"]).unwrap_or_default();
+                    let branches = crate::chips::other_branches(&list, current.trim());
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            if branches.is_empty() {
+                                return;
+                            }
+                            let items = branches
+                                .iter()
+                                .enumerate()
+                                .map(|(i, b)| (b.clone(), CHIP_MENU + i as u32))
+                                .collect();
+                            let runs = branches
+                                .iter()
+                                .map(|b| {
+                                    Some(format!("git switch {}", crate::chips::shell_word(b)))
+                                })
+                                .collect();
+                            *a.chip_choices.borrow_mut() = Some((view, pane, runs));
+                            berth_shell::nsh::popup_canvas_menu(handle(win), items);
+                        })
+                    }));
+                });
+            }
+            _ => self.open_review(win, pane.to_string()),
+        }
+    }
+
+    /// 小标签菜单里选了第 `i` 项。
+    fn chip_chosen(self: &Rc<App>, i: u32) {
+        let picked = self
+            .chip_choices
+            .borrow()
+            .as_ref()
+            .and_then(|(v, p, runs)| Some((*v, p.clone(), runs.get(i as usize)?.clone())));
+        match picked {
+            Some((view, pane, Some(cmd))) => {
+                self.chip_choices.borrow_mut().take();
+                self.run_in_composer(view, &pane, cmd);
+            }
+            // 「选择文件夹…」：弹系统的框，从现在的目录开始（菜单记录留着，选好了用）。
+            Some((view, pane, None)) => {
+                let start = self
+                    .model
+                    .borrow()
+                    .panes()
+                    .iter()
+                    .find(|p| p.id == pane)
+                    .map(|p| std::path::PathBuf::from(&p.dir));
+                berth_shell::nsh::pick_folder(handle(self.window(view)), start);
+            }
+            None => {}
+        }
+    }
+
+    /// 在这个 pane 的输入框里执行一条命令（和自己打的一样：进历史、有命令块）。
+    fn run_in_composer(self: &Rc<App>, view: WindowId, pane: &str, cmd: String) {
+        let w = self.window(view);
+        self.shell(w, pane, berth_ui_model::shell_input::Input::Fill(cmd));
+        self.shell(w, pane, berth_ui_model::shell_input::Input::Send);
     }
 
     /// 窗口切到改动标签：内容区盖上这个 pane 的审查，每次切过来都重新拉取。
@@ -7298,6 +7431,12 @@ fn composer_wanted(ready: bool, scrolled: bool, shown: bool) -> bool {
     ready || (scrolled && shown)
 }
 
+/// 小标签菜单：哪一栏、哪个 pane、每一项选了执行什么（`None` = 弹选文件夹框）。
+type ChipChoices = (WindowId, String, Vec<Option<String>>);
+
+/// 输入框小标签菜单的编号从这里起（和命令块菜单的分开）。
+const CHIP_MENU: u32 = 20_000;
+
 /// 命令面板的风格（名字、英文名）、主题名单，和列的时间。
 type LookList = (Instant, Vec<(String, Option<String>)>, Vec<String>);
 
@@ -7823,6 +7962,7 @@ pub fn setup(shell: &NshShellHost) {
         change_counts: RefCell::new(HashMap::new()),
         review_focus: RefCell::new(HashMap::new()),
         look_list: RefCell::new(None),
+        chip_choices: RefCell::new(None),
         rail_open: RefCell::new(HashMap::new()),
         rail_show_ignored: RefCell::new(HashSet::new()),
         rail_width,
