@@ -345,8 +345,8 @@ mod tests {
         assert_eq!(r.form.tabs_place, TabsPlace::Hidden);
         assert!(r.form.rail_enabled && r.form.material);
         assert_eq!(r.form.row_style, RowStyle::Plain);
-        // 默认输入框是浮起的卡片（照 Warp / AgentTerm 重做后）。
-        assert_eq!(r.form.composer_style, ComposerStyle::Card);
+        // 默认输入框贴着终端区、只一条分割线（用户要无缝）。
+        assert_eq!(r.form.composer_style, ComposerStyle::Warp);
     }
 
     #[test]

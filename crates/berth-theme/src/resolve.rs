@@ -240,6 +240,7 @@ const STYLE_ONLY: &[&str] = &[
     "rail.icons",
     "rail.width",
     "composer.style",
+    "composer.size",
     "composer.chips",
     "composer.hints",
     "composer.tools",
@@ -446,10 +447,20 @@ fn apply(form: &mut Form, key: &str, v: &toml::Value) -> Result<(), String> {
             }
         }
         "composer.style" => {
-            form.composer_style = match pick(&["warp", "card", "bare"])?.as_str() {
-                "warp" => ComposerStyle::Warp,
-                "card" => ComposerStyle::Card,
-                _ => ComposerStyle::Bare,
+            form.composer_style =
+                match pick(&["warp", "card", "outline", "shadow", "bare"])?.as_str() {
+                    "warp" => ComposerStyle::Warp,
+                    "card" => ComposerStyle::Card,
+                    "outline" => ComposerStyle::Outline,
+                    "shadow" => ComposerStyle::Shadow,
+                    _ => ComposerStyle::Bare,
+                }
+        }
+        "composer.size" => {
+            form.composer_size = match pick(&["compact", "regular", "large"])?.as_str() {
+                "compact" => ComposerSize::Compact,
+                "regular" => ComposerSize::Regular,
+                _ => ComposerSize::Large,
             }
         }
         "composer.chips" => {
@@ -744,7 +755,17 @@ pub fn form_values(f: &Form) -> Vec<(String, toml::Value)> {
             s(match f.composer_style {
                 ComposerStyle::Warp => "warp",
                 ComposerStyle::Card => "card",
+                ComposerStyle::Outline => "outline",
+                ComposerStyle::Shadow => "shadow",
                 ComposerStyle::Bare => "bare",
+            }),
+        ),
+        (
+            "composer.size",
+            s(match f.composer_size {
+                ComposerSize::Compact => "compact",
+                ComposerSize::Regular => "regular",
+                ComposerSize::Large => "large",
             }),
         ),
         ("composer.chips", strs(&f.composer_chips)),
@@ -1252,6 +1273,37 @@ mod tests {
             Os::MacOs,
         );
         assert_eq!(w.len(), 1);
+    }
+
+    /// 输入框：默认贴着终端区、一条分割线、紧凑；样式有五种，尺寸三档。
+    #[test]
+    fn composer_look_is_settable() {
+        use crate::form::{ComposerSize, ComposerStyle};
+        let (r, _) = resolve(&AppearanceConfig::default(), None, Os::MacOs);
+        assert_eq!(r.form.composer_style, ComposerStyle::Warp);
+        assert_eq!(r.form.composer_size, ComposerSize::Compact);
+        for (name, want) in [
+            ("warp", ComposerStyle::Warp),
+            ("card", ComposerStyle::Card),
+            ("outline", ComposerStyle::Outline),
+            ("shadow", ComposerStyle::Shadow),
+            ("bare", ComposerStyle::Bare),
+        ] {
+            let (r, w) = resolve(
+                &cfg(None, None, &[("composer.style", name.into())]),
+                None,
+                Os::MacOs,
+            );
+            assert_eq!(r.form.composer_style, want);
+            assert!(w.is_empty(), "{w:?}");
+        }
+        let (r, w) = resolve(
+            &cfg(None, None, &[("composer.size", "large".into())]),
+            None,
+            Os::MacOs,
+        );
+        assert_eq!(r.form.composer_size, ComposerSize::Large);
+        assert!(w.is_empty(), "{w:?}");
     }
 
     /// 输入框底部工具栏放哪几样：默认全放；能只留几样；写错的名字警告。

@@ -180,12 +180,24 @@ pub enum RailIcons {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerStyle {
-    /// 贴边，上面一条细线（照 Warp）。
+    /// 贴边：和终端区连成一片，上面一条分割线（照 Warp；默认）。
     Warp,
-    /// 浮起卡片。
+    /// 浮起卡片：圆角、细边、阴影。
     Card,
-    /// 无框。
+    /// 描边：圆角细边，不投影。
+    Outline,
+    /// 投影：圆角、只有阴影没有边。
+    Shadow,
+    /// 无框：浮着，不画边也不投影。
     Bare,
+}
+
+/// 输入框的尺寸：字号、行高、内边距、工具栏一起变。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposerSize {
+    Compact,
+    Regular,
+    Large,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +287,7 @@ pub struct Form {
     pub rail_icons: RailIcons,
     pub rail_width: f32,
     pub composer_style: ComposerStyle,
+    pub composer_size: ComposerSize,
     /// dir、branch、changes 的子集，按显示顺序。
     pub composer_chips: Vec<String>,
     pub composer_hints: bool,
@@ -442,7 +455,8 @@ pub fn glass() -> Form {
         rail_panels: RailPanel::ALL.to_vec(),
         rail_icons: RailIcons::Title,
         rail_width: 280.0,
-        composer_style: ComposerStyle::Card,
+        composer_style: ComposerStyle::Warp,
+        composer_size: ComposerSize::Compact,
         composer_chips: COMPOSER_CHIPS.map(String::from).to_vec(),
         composer_hints: true,
         composer_tools: COMPOSER_TOOLS.map(String::from).to_vec(),

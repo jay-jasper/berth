@@ -1085,9 +1085,23 @@ pub fn form(page: &Page, os: Os) -> Form {
             chips(
                 "composer.style",
                 &[
-                    ("warp", tr!("贴边")),
+                    ("warp", tr!("贴边一条线")),
                     ("card", tr!("浮起卡片")),
+                    ("outline", tr!("描边")),
+                    ("shadow", tr!("投影")),
                     ("bare", tr!("无框")),
+                ],
+                values,
+            ),
+        ),
+        (
+            Some(("composer.size", tr!("输入框大小"))),
+            chips(
+                "composer.size",
+                &[
+                    ("compact", tr!("紧凑")),
+                    ("regular", tr!("标准")),
+                    ("large", tr!("宽松")),
                 ],
                 values,
             ),

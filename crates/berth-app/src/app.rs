@@ -1725,7 +1725,12 @@ impl App {
                 })
                 // 现代输入框：别的弹层都没有、shell 在等输入时（终端像 Mac 的 spec B4）。
                 .or_else(|| {
-                    if !self.settings.borrow().input_editor() || !model.prompt_ready(active) {
+                    let wanted = composer_wanted(
+                        model.prompt_ready(active),
+                        model.scrolled(active),
+                        self.shell_shown(win).is_some(),
+                    );
+                    if !self.settings.borrow().input_editor() || !wanted {
                         return None;
                     }
                     let pane = model.selected(active)?.to_string();
@@ -7226,6 +7231,11 @@ fn jump_hit(grid: (u16, u16), y: u16, x: u16) -> bool {
         .is_some_and(|(jx, jy)| y == jy && (x == jx || x == jx + 1))
 }
 
+/// 现代输入框该不该开着：shell 在等输入；或者翻上去看输出时，本来就开着的留着（照 Warp）。
+fn composer_wanted(ready: bool, scrolled: bool, shown: bool) -> bool {
+    ready || (scrolled && shown)
+}
+
 /// 在等输入的那一块（最后一个、没在跑、没退出码）从哪一行开始。
 fn prompt_top(blocks: &[berth_ui_model::model::BlockSpan]) -> Option<u16> {
     use berth_ui_model::model::BlockState;
@@ -8040,6 +8050,15 @@ mod tests {
         let mut cont = waiting;
         cont.continues = true;
         assert_eq!(super::prompt_top(&[done, cont]), None);
+    }
+
+    /// 翻上去看输出时，开着的输入框不收起（照 Warp）；本来没开的，翻上去也不打开。
+    #[test]
+    fn composer_stays_while_scrolled() {
+        assert!(super::composer_wanted(true, false, false));
+        assert!(super::composer_wanted(false, true, true));
+        assert!(!super::composer_wanted(false, true, false));
+        assert!(!super::composer_wanted(false, false, true));
     }
 
     #[test]

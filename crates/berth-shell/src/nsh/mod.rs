@@ -103,6 +103,56 @@ fn anchor_row(anchors: &[(String, usize)], refs: &[nsh_core::element::ElementRef
     row.into_element()
 }
 
+/// 现代输入框按「输入框大小」的数值：字号、行高、多行框上下内边距、小标签行顶上的空、工具栏上下内边距、
+/// 工具栏按钮高、执行按钮边长、工具栏字号。
+#[derive(Clone, Copy)]
+struct ComposerMetrics {
+    font: f32,
+    line: f32,
+    area_py: f32,
+    chips_pt: f32,
+    bar_py: f32,
+    tool_h: f32,
+    send: f32,
+    tool_font: f32,
+}
+
+fn composer_metrics() -> ComposerMetrics {
+    use berth_theme::form::ComposerSize;
+    match appearance::look().form.composer_size {
+        ComposerSize::Compact => ComposerMetrics {
+            font: 12.5,
+            line: 17.0,
+            area_py: 3.0,
+            chips_pt: 5.0,
+            bar_py: 2.0,
+            tool_h: 20.0,
+            send: 20.0,
+            tool_font: 11.0,
+        },
+        ComposerSize::Regular => ComposerMetrics {
+            font: 13.0,
+            line: 19.0,
+            area_py: 4.0,
+            chips_pt: 6.0,
+            bar_py: 3.0,
+            tool_h: 22.0,
+            send: 22.0,
+            tool_font: 11.5,
+        },
+        ComposerSize::Large => ComposerMetrics {
+            font: 14.0,
+            line: 21.0,
+            area_py: 6.0,
+            chips_pt: 8.0,
+            bar_py: 5.0,
+            tool_h: 24.0,
+            send: 26.0,
+            tool_font: 12.5,
+        },
+    }
+}
+
 /// 现代输入框底部的工具栏（照 Warp）：放哪几样照外观的 `composer.tools`（终端 / Agent 切换、@ 文件、
 /// / 命令、执行按钮），中间一句状态或按键提示。`agent`：None = 这里不给切（远程窗口）。
 /// `typing`：输入框有焦点时，工具栏的快捷键（⌘I 切换、⌘⇧O 选文件）归它。
@@ -114,6 +164,12 @@ fn composer_bar(
     typing: bool,
 ) -> AnyElement {
     let tools = appearance::look().form.composer_tools.clone();
+    let m = composer_metrics();
+    // 贴边、无框：工具栏和输入行之间不再画线（整个输入框只有顶上一条）。
+    let divided = !matches!(
+        appearance::look().form.composer_style,
+        berth_theme::form::ComposerStyle::Warp | berth_theme::form::ComposerStyle::Bare
+    );
     let has = |t: &str| tools.iter().any(|x| x == t);
     let motion = if appearance::motion_on() { 160.0 } else { 0.0 };
     // 点完工具栏把焦点还给输入框：回车、↑ 接着归输入框。
@@ -148,8 +204,8 @@ fn composer_bar(
         .items_center()
         .gap(px(4.0))
         .px(px(8.0))
-        .py(px(3.0))
-        .border_t(px(0.5))
+        .py(px(m.bar_py))
+        .border_t(px(if divided { 0.5 } else { 0.0 }))
         .border_color(tok("stroke.subtle"));
     // 终端 / Agent：分段胶囊（每个 pane 各记各的），选中的一格浮起来，颜色过渡。
     if let (Some(on), true) = (agent, has("mode")) {
@@ -168,7 +224,7 @@ fn composer_bar(
             let tip = format!("{label}  {}", kbd("⌘I", "Ctrl+I"));
             seg = seg.child(
                 view()
-                    .h(px(20.0))
+                    .h(px(m.tool_h - 2.0))
                     .px(px(10.0))
                     .flex_row()
                     .items_center()
@@ -184,7 +240,7 @@ fn composer_bar(
                     .tooltip(icons::tip(tip))
                     .child(
                         text(label)
-                            .text_size(px(11.5))
+                            .text_size(px(m.tool_font))
                             .font_weight(if current {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -204,7 +260,7 @@ fn composer_bar(
     let tool = |label: String, key: &str, on: Box<dyn Fn()>| {
         let tip = format!("{label}  {key}").trim_end().to_string();
         view()
-            .h(px(22.0))
+            .h(px(m.tool_h))
             .px(px(9.0))
             .flex_row()
             .items_center()
@@ -218,7 +274,7 @@ fn composer_bar(
             .tooltip(icons::tip(tip))
             .child(
                 text(label)
-                    .text_size(px(11.5))
+                    .text_size(px(m.tool_font))
                     .text_color(tok("fg.secondary")),
             )
             .on_press(move |_: &()| on())
@@ -249,13 +305,13 @@ fn composer_bar(
         let tip = format!("{}  {}", tr!("执行"), kbd("↩", "Enter"));
         bar = bar.child(
             view()
-                .w(px(22.0))
-                .h(px(22.0))
+                .w(px(m.send))
+                .h(px(m.send))
                 .flex_none()
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .rounded(px(11.0))
+                .rounded(px(m.send / 2.0))
                 .bg(tok("accent"))
                 .hover(|s| s.opacity(0.85))
                 .transition_all()
@@ -2772,10 +2828,10 @@ fn form_popup(
             .h_full()
             .text_color(tok("fg.primary"))
             .text_size(px(look.form.ui_font_size)),
-        // 现代输入框：照风格（界面重做 spec §5.1）——贴边、浮起卡片、无框。
+        // 现代输入框：照风格——贴边一条线（默认）、浮起卡片、描边、投影、无框。
         (false, true) if shell => {
             use berth_theme::form::ComposerStyle;
-            // 贴边：整条贴着底边，顶上一条细线；浮起卡片 / 无框：离边 12 点浮着（无框不画边和阴影）。
+            // 贴边：整条贴着底边，和终端区连成一片、顶上一条分割线；别的离边 12 点浮着。
             let gap = match look.form.composer_style {
                 ComposerStyle::Warp => 0.0,
                 _ => 12.0,
@@ -2796,12 +2852,25 @@ fn form_popup(
                 // 和终端同底色（bg.overlay 在浅色配色里偏灰）。
                 .bg(|| AdaptiveColor::from(appearance::term_bg()));
             match look.form.composer_style {
-                ComposerStyle::Warp => card.border_t(px(0.5)).border_color(tok("stroke.subtle")),
+                // 只留顶上一条分割线：底板默认的圆角、四边的边、阴影都去掉。
+                ComposerStyle::Warp => card
+                    .rounded(px(0.0))
+                    .border(px(0.0))
+                    .border_t(px(0.5))
+                    .border_color(tok("stroke.subtle"))
+                    .shadow_none(),
                 ComposerStyle::Card => card
                     .rounded(px(look.form.radii().2.max(12.0)))
                     .border(px(0.5))
                     .border_color(tok("stroke.strong"))
                     .shadow_sm(),
+                ComposerStyle::Outline => card
+                    .rounded(px(look.form.radii().2.max(12.0)))
+                    .border(px(0.5))
+                    .border_color(tok("stroke.strong")),
+                ComposerStyle::Shadow => {
+                    card.rounded(px(look.form.radii().2.max(12.0))).shadow_md()
+                }
                 ComposerStyle::Bare => card.rounded(px(look.form.radii().2.max(12.0))),
             }
         }
@@ -3243,8 +3312,9 @@ fn form_popup(
                 }
                 col.child(match shell {
                     true => {
-                        shell_h += 28.0;
-                        row.px(px(12.0)).pt(px(6.0))
+                        let cm = composer_metrics();
+                        shell_h += cm.chips_pt + 22.0;
+                        row.px(px(12.0)).pt(px(cm.chips_pt))
                     }
                     false => row,
                 })
@@ -3379,15 +3449,16 @@ fn form_popup(
                     .split('\n')
                     .count()
                     .clamp(1, 8) as f32;
+                let cm = composer_metrics();
                 if shell {
-                    shell_h += lines * 19.0 + 8.0;
+                    shell_h += lines * cm.line + 2.0 * cm.area_py;
                 }
                 let base = match shell {
                     true => nsh_core::element::input()
                         .px(px(14.0))
-                        .py(px(4.0))
+                        .py(px(cm.area_py))
                         .font_family("monospace")
-                        .text_size(px(13.0))
+                        .text_size(px(cm.font))
                         .text_color(tok("fg.primary")),
                     false => field_look(nsh_core::element::input().py(px(6.0))),
                 };
@@ -3407,7 +3478,11 @@ fn form_popup(
                     .default_value(stored.unwrap_or(initial))
                     .selected_range((at, at))
                     .auto_focus(first)
-                    .h(px(if shell { lines * 19.0 + 8.0 } else { 140.0 }))
+                    .h(px(if shell {
+                        lines * cm.line + 2.0 * cm.area_py
+                    } else {
+                        140.0
+                    }))
                     .element_ref(&area_ref)
                     .on_composition_change(move |c: &nsh_core::element::Composition| {
                         let mut all = COMPOSING.lock().expect("composing lock");
@@ -3908,8 +3983,20 @@ fn form_popup(
         col = col.child(r);
     }
     if shell {
-        // 工具栏约 29 点，加上离底边的距离、再空 6 点。
-        set_composer_inset(handle, shell_h + 29.0 + composer_lift + 6.0);
+        // 工具栏（按钮高 + 上下内边距），加上离底边的距离、再空 6 点。
+        let cm = composer_metrics();
+        set_composer_inset(
+            handle,
+            shell_h
+                + cm.tool_h.max(cm.send)
+                + 2.0 * cm.bar_py
+                + 1.0
+                + if composer_lift > 0.0 {
+                    composer_lift + 6.0
+                } else {
+                    0.0
+                },
+        );
         col = col.child(composer_bar(
             handle,
             area_ref,
