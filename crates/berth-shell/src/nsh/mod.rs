@@ -3042,7 +3042,8 @@ fn form_popup(
     let mut in_col = 0usize;
     let native = cfg!(target_os = "macos");
     let mut last_text = String::new();
-    let mut col = view().flex_col().gap(px(10.0));
+    // 现代输入框里各行紧挨着（行内自己有内边距；高度估算 `shell_h` 也不算间距）。
+    let mut col = view().flex_col().gap(px(if shell { 0.0 } else { 10.0 }));
     // 键只在多行框有焦点时归弹层：点回终端之后，Esc、上下键、回车都是终端的。
     let typing = picks.get(FOCUS).is_some_and(|k| !k.is_empty());
     for (stroke, action) in form.keys.clone().into_iter().filter(|_| typing) {

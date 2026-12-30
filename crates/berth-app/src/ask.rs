@@ -969,7 +969,12 @@ pub fn drop_mode(form: &mut Form) {
     if let Some((text, false)) = &form.status
         && text.contains("agent")
     {
-        form.status = Some((tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索").into(), false));
+        let hint = if cfg!(target_os = "macos") {
+            tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索")
+        } else {
+            tr!("↑↓ 历史 · Tab 补全 · Ctrl+R 搜索")
+        };
+        form.status = Some((hint.into(), false));
     }
     form.items.retain(|i| {
         !matches!(i, Item::Choice { key, .. } if key == berth_shell::form::MODE_KEY)
