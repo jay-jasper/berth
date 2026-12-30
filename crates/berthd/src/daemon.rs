@@ -1524,13 +1524,16 @@ impl Daemon {
     /// 回答方在发出请求的 pane 里，或在一个正接着 agent 的 pane 里：拒绝（理由）。
     fn answer_refused(&self, conn: u64, id: u64) -> Option<String> {
         let target = self.feeds.get(id)?.pane.clone();
-        // 与批准仓库命令同一个判断；查不到请求方的（连上就退出、交给子进程接着发的）不许回答。
-        let from = match self.caller(conn) {
-            crate::worktrees::Caller::Pane(p) => p,
-            crate::worktrees::Caller::Unknown => {
-                return Some(tr!("查不到回答方的进程（它可能已经退出了）").into());
-            }
-            _ => return None,
+        // 与批准仓库命令同一个判断：查不到的、没有终端又不是窗口的（脱离 pane 的 agent）不许回答。
+        let app = matches!(
+            self.conn_kinds.get(&conn),
+            Some(ClientKind::App | ClientKind::Approver)
+        );
+        let without_tty = std::env::var_os("BERTH_APPROVE_WITHOUT_TTY").is_some();
+        let from = match crate::worktrees::answer_gate(app, &self.caller(conn), without_tty) {
+            Err(why) => return Some(why),
+            Ok(None) => return None,
+            Ok(Some(p)) => p,
         };
         let now = Instant::now();
         // Chat 的 agent 开的终端：也不能替这个 Chat 回答（agent 先拿到一次允许，再从它开的终端里批自己）。

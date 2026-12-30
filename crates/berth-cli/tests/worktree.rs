@@ -807,7 +807,7 @@ fn approval_needs_a_person_at_a_terminal() {
         "[worktree]\nsetup = [\"echo x > ran.out\"]\n",
     )
     .unwrap();
-    let o = common::berth(
+    let o = common::berth_strict(
         &p,
         &[
             "worktree",

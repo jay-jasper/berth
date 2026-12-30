@@ -386,6 +386,24 @@ fn approve_decision(app: bool, caller: &Caller, without_tty: bool) -> Result<(),
     }
 }
 
+/// 能不能回答 Feed 请求（和 `approve_decision` 同一套）：查不到的、没有终端又不是窗口的（`setsid` 脱离 pane 的
+/// agent）不许答，除非 daemon 设了 `BERTH_APPROVE_WITHOUT_TTY`。在 pane 里的返回那个 pane，由调用方接着判断。
+pub(crate) fn answer_gate(
+    app: bool,
+    caller: &Caller,
+    without_tty: bool,
+) -> Result<Option<String>, String> {
+    match caller {
+        Caller::Pane(p) => Ok(Some(p.clone())),
+        Caller::Unknown => Err(tr!("查不到回答方的进程（它可能已经退出了）").into()),
+        Caller::Detached if !app && !without_tty => Err(tr!(
+            "回答 Feed 要在 Berth 窗口里点，或在你自己的终端里运行（脚本：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）"
+        )
+        .into()),
+        _ => Ok(None),
+    }
+}
+
 /// 请求方是谁（规格 5.6、5.7 的限制用）。这是防误伤的护栏，不是对抗同用户恶意进程的安全边界。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Caller {
@@ -2073,5 +2091,20 @@ mod approve_tests {
         assert!(approve_decision(false, &Caller::Detached, true).is_ok());
         // 查不到请求方（连上之后就退出了的进程）：谁也不信，自称窗口也不行。
         assert!(approve_decision(true, &Caller::Unknown, true).is_err());
+    }
+
+    /// 回答 Feed：没有终端的进程（`setsid` 脱离了 pane 的 agent）和批准仓库命令一样不许答；
+    /// 窗口、用户终端、别的 pane 可以（pane 的细则由 daemon 接着判断）。
+    #[test]
+    fn a_detached_process_cannot_answer_feed() {
+        assert!(answer_gate(false, &Caller::Detached, false).is_err());
+        assert_eq!(answer_gate(true, &Caller::Detached, false), Ok(None));
+        assert_eq!(answer_gate(false, &Caller::Detached, true), Ok(None));
+        assert_eq!(answer_gate(false, &Caller::Terminal, false), Ok(None));
+        assert_eq!(
+            answer_gate(false, &Caller::Pane("p2".into()), false),
+            Ok(Some("p2".into()))
+        );
+        assert!(answer_gate(true, &Caller::Unknown, true).is_err());
     }
 }

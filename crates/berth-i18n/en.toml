@@ -1554,3 +1554,4 @@
 "投影" = "Shadow"
 "输入框大小" = "Input size"
 "写一段长的再发给 agent" = "Write a longer message for an agent"
+"回答 Feed 要在 Berth 窗口里点，或在你自己的终端里运行（脚本：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）" = "Answer Feed requests in the Berth window or from your own terminal (scripts: set BERTH_APPROVE_WITHOUT_TTY=1 for the daemon)"

@@ -44,7 +44,20 @@ pub fn envs(p: &Paths) -> Vec<(&'static str, std::ffi::OsString)> {
         ("BERTHD_EXE", berthd_exe().into()),
         // CI 的 Windows 运行机不允许脱离作业对象：测试允许留在作业里启动。
         ("BERTH_ALLOW_NO_BREAKAWAY", "1".into()),
+        // 测试里的命令行没有控制终端：放开「没有终端不许批准 / 回答 Feed」（测这条限制的用 `berth_strict`）。
+        ("BERTH_APPROVE_WITHOUT_TTY", "1".into()),
     ]
+}
+
+/// 同 `berth`，但不放开「没有终端不许批准」（自动拉起的 daemon 也没有这个开关）。
+#[allow(dead_code)]
+pub fn berth_strict(p: &Paths, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(args)
+        .envs(envs(p))
+        .env_remove("BERTH_APPROVE_WITHOUT_TTY")
+        .output()
+        .unwrap()
 }
 
 pub fn berth(p: &Paths, args: &[&str]) -> Output {
