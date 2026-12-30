@@ -6195,6 +6195,10 @@ impl InputHandler for CanvasInput {
                         return;
                     };
                     // 被按钮吞掉的那次按下：它的拖动、松开也不交给选字。
+                    // 新的一次按下：上一次的标记作废（菜单弹出时松开被菜单吃掉，没清到）。
+                    if (ev.kind, ev.button) == (MouseKind::Press, Some(MouseButton::Left)) {
+                        c.button_press = false;
+                    }
                     if c.button_press && ev.button == Some(MouseButton::Left) {
                         if ev.kind == MouseKind::Release {
                             c.button_press = false;

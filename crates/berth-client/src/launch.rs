@@ -257,7 +257,11 @@ pub fn ensure_daemon(paths: &Paths) -> Result<Client, String> {
                 c.daemon_version(),
                 env!("CARGO_PKG_VERSION")
             );
-            stop_daemon(paths, c)?;
+            // 没在 5 秒内停下：接着用它（总比命令失败好），下次再换。
+            if let Err(e) = stop_daemon(paths, c) {
+                log::warn!("{e}");
+                return Client::connect(paths, ClientKind::Cli).map_err(|e| e.to_string());
+            }
         }
         Ok(c) => return Ok(c),
         Err(e) if std::env::var_os("BERTH_NO_AUTOSTART").is_some() => {

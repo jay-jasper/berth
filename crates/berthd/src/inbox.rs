@@ -188,7 +188,7 @@ impl Inbox {
                 continue;
             }
             self.next_id = self.next_id.max(it.id + 1);
-            self.seen.insert((it.pane.clone(), it.turn, it.kind));
+            // 不记进去重表：新 daemon 里各 pane 的回合号从头数，读回来的不会和新的重复。
             out.push(Change::Upsert(it.clone()));
             self.items.push_back(it);
         }
@@ -323,6 +323,16 @@ mod tests {
             Inbox::default()
                 .restore(b"not protobuf \xff", |_| true)
                 .is_empty()
+        );
+        // 重启后回合号从头数：读回来的不拿来去重，新 daemon 的第 1 轮照样进收件箱。
+        let mut c = Inbox::default();
+        let mut d = Inbox::default();
+        d.push(new("p1", K::TurnDone, O::Hook, 1, "old"), now, 1);
+        c.restore(&d.saved(), |_| true);
+        let added = c.push(new("p1", K::TurnDone, O::Hook, 1, "new"), now, 2);
+        assert!(
+            !added.is_empty(),
+            "turn 1 after a restart is not a duplicate"
         );
     }
 

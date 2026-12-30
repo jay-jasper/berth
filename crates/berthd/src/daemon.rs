@@ -186,8 +186,11 @@ impl ClipboardQuota {
 
 /// 一条连接的写端任务。
 pub struct Wire {
-    /// 排在队列里还没写出去的字节数（`Frame::queued_bytes`：大块数据和屏幕帧）：写端写一条减一条。
+    /// 排在队列里还没写出去的大块数据的字节数（`Frame::bulk_bytes`）：写端写一条减一条。
     pub bulk_bytes: Arc<AtomicUsize>,
+    /// 排着的屏幕帧字节数（`Frame::screen_bytes`）：屏幕帧的背压按它（分开计：画面多了只是落后，
+    /// 不会让取图片、历史的窗口被当成太慢断开）。
+    pub screen_bytes: Arc<AtomicUsize>,
     /// 对方不读时写端卡在写里，丢掉队列它也不知道：中止它，连接才真的关上。
     pub writer: tokio::task::AbortHandle,
 }
@@ -586,9 +589,11 @@ pub(crate) struct Daemon {
     /// `berth pane prompt --wait` 在等的：这一轮做完再回复。
     pub(crate) prompt_waiters: Vec<crate::prompting::PromptWaiter>,
     /// 用户给读屏幕兜底加的规则（配置目录里的 `agent-rules.toml`）。
-    pub(crate) agent_rules: Vec<crate::screen_rules::UserRule>,
-    /// 写检查点时拿着：后台的那一次和停下时的不同时写。
-    pub(crate) ck_lock: Arc<std::sync::Mutex<()>>,
+    pub(crate) agent_rules: Vec<crate::screen_rules::Rule>,
+    /// 写检查点时拿着：后台的那一次和停下时的不同时写；里面记着每个 pane 写过的最新序号。
+    pub(crate) ck_lock: Arc<std::sync::Mutex<HashMap<String, u64>>>,
+    /// 检查点的序号（越大越新）。
+    pub(crate) ck_seq: u64,
 }
 
 fn now_ms() -> u64 {
@@ -1043,10 +1048,11 @@ impl Daemon {
             true => {
                 for id in ids {
                     if let Some(job) = self.checkpoint(&id, true) {
-                        let _held = self.ck_lock.lock().expect("checkpoint lock");
                         job();
                     }
                 }
+                // 后台可能还在写某个 pane（它写的时候拿着锁）：等它写完再退出。
+                drop(self.ck_lock.lock().unwrap_or_else(|e| e.into_inner()));
             }
             false => {
                 self.enforce_history_budget();
@@ -1090,12 +1096,8 @@ impl Daemon {
         };
         match job {
             Some(job) => {
-                let lock = self.ck_lock.clone();
                 std::thread::spawn(move || {
-                    {
-                        let _held = lock.lock().expect("checkpoint lock");
-                        job();
-                    }
+                    job();
                     rest();
                 });
             }
@@ -1143,11 +1145,19 @@ impl Daemon {
         };
         let snapshot = term.term.clone();
         let (id, took) = (id.to_string(), self.run_stats.checkpoint.clone());
+        // 每份检查点一个序号：写的时候（拿着锁）已经有更新的写过了就不写——后台晚到的旧一份不会盖掉停下时的新一份。
+        self.ck_seq += 1;
+        let (seq, lock) = (self.ck_seq, self.ck_lock.clone());
         Some(Box::new(move || {
+            let mut written = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if written.get(&id).is_some_and(|w| *w > seq) {
+                return;
+            }
             let started = Instant::now();
             crate::checkpoint::save_logged(&data, &id, &ck, &mut |w| {
                 term_core::attach::checkpoint_write(&snapshot, w)
             });
+            written.insert(id, seq);
             took.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
         }))
     }
@@ -2306,6 +2316,7 @@ impl Daemon {
             return;
         };
         let before = rt.agent.status();
+        let exited = matches!(input, AgentInput::Exited);
         let changed = match &input {
             AgentInput::Osc7501 => {
                 let record = rt.term.as_ref().and_then(|t| t.term.status().cloned());
@@ -2331,6 +2342,13 @@ impl Daemon {
                 now,
                 wall,
             ),
+        };
+        // 程序退出了：等这个 pane 这一轮的不用等到超时，现在就回。
+        if exited {
+            self.answer_waiters_of(id);
+        }
+        let Some(rt) = self.panes.get_mut(id) else {
+            return;
         };
         let deadline = rt.agent.next_deadline();
         if changed {
@@ -2800,7 +2818,12 @@ impl Daemon {
             self.agent_rules = std::fs::read_to_string(&file)
                 .ok()
                 .and_then(|t| match toml::from_str::<Rules>(&t) {
-                    Ok(r) => Some(r.rule),
+                    Ok(r) => Some(
+                        r.rule
+                            .iter()
+                            .map(crate::screen_rules::Rule::compile)
+                            .collect(),
+                    ),
                     Err(e) => {
                         log::warn!("{}: {e}", file.display());
                         None
@@ -4654,6 +4677,8 @@ impl Daemon {
 
     /// 连接断开：结束它的 attach、删掉它的所有订阅。
     fn forget_conn(&mut self, conn: u64) {
+        // 它在等的 `--wait` 不用再回了。
+        self.prompt_waiters.retain(|w| w.conn != conn);
         self.end_attach(conn, None);
         self.peer_pids.remove(&conn);
         self.wires.remove(&conn);
@@ -5080,8 +5105,10 @@ impl Daemon {
         let tail = rt.term.as_ref().map(|t| t.capture(12)).unwrap_or_default();
         let g = crate::screen_rules::guess(&program, &tail, &self.agent_rules);
         let Some(g) = rt.screen_guess.feed(g) else {
-            // 还没连着两次：过一会儿再看（输出可能已经停了）。
-            self.schedule_tick(id, now + SCREEN_EVERY);
+            // 还没连着两次：过一会儿再看（输出可能已经停了）。已经稳定、报过的不再排（空闲的 agent 不一直查）。
+            if rt.screen_guess.pending() {
+                self.schedule_tick(id, now + SCREEN_EVERY);
+            }
             return;
         };
         // 干完活回到等输入：算这一轮做完了。
@@ -5214,7 +5241,7 @@ impl Daemon {
         let (Some(term), Some(sub)) = (rt.term.as_ref(), rt.screen.subs.get_mut(&conn)) else {
             return;
         };
-        let queued = self.wires.get(&conn).map(|w| w.bulk_bytes.clone());
+        let queued = self.wires.get(&conn).map(|w| w.screen_bytes.clone());
         let now_queued = queued.as_ref().map_or(0, |q| q.load(Ordering::Relaxed));
         let lag = match send_policy(out.capacity(), CONN_QUEUE, now_queued, sub.lagging) {
             SendPolicy::Lag => true,
@@ -5234,7 +5261,7 @@ impl Daemon {
                             Update::Delta(d) => Frame::ScreenDelta(d),
                         };
                         // 先记上排着的字节（写端写出去时减掉）；没排进去的退回来。
-                        let n = frame.queued_bytes();
+                        let n = frame.screen_bytes();
                         if let Some(q) = &queued {
                             q.fetch_add(n, Ordering::Relaxed);
                         }

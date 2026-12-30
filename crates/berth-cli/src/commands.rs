@@ -754,7 +754,12 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 }
                 (None, false) => return Err(Fail::usage(tr!("需要 --text 或 --stdin"))),
             };
-            let timeout_ms = timeout.saturating_mul(1000);
+            // 0 = 和 daemon 一样等 10 分钟。
+            let timeout_ms = if timeout == 0 {
+                600_000
+            } else {
+                timeout.saturating_mul(1000)
+            };
             let req = term_proto::msg::request::Req::Prompt(term_proto::msg::PromptRequest {
                 pane,
                 text,

@@ -100,7 +100,8 @@ fn wanted(filter: &[String], kind: &str) -> bool {
 
 /// 一直跟着打印，直到连接断开（输出 `events_lost`，退出码 5）。
 pub fn run(paths: &berth_client::paths::Paths, filter: &[String]) -> Result<(), Fail> {
-    let mut c = berth_client::client::Client::connect(paths, term_proto::msg::ClientKind::Follow)
+    // 用普通命令行的身份：Follow 会让 daemon 当作有人在线，把权限请求挂成没人看得见的 Feed 卡片。
+    let mut c = berth_client::client::Client::connect(paths, term_proto::msg::ClientKind::Cli)
         .map_err(|e| Fail::unreachable(e.to_string()))?;
     let mut before = c.snapshot().clone();
     loop {
@@ -117,11 +118,18 @@ pub fn run(paths: &berth_client::paths::Paths, filter: &[String]) -> Result<(), 
             }
         }
         let after = c.snapshot().clone();
+        // 管道那头关了（`berth events | head -1`）：安静地退出。
+        let mut out = std::io::stdout().lock();
         for e in diff_events(&before, &after) {
-            if wanted(filter, e["type"].as_str().unwrap_or_default()) {
-                println!("{e}");
+            if wanted(filter, e["type"].as_str().unwrap_or_default())
+                && std::io::Write::write_all(&mut out, format!("{e}\n").as_bytes())
+                    .and_then(|()| std::io::Write::flush(&mut out))
+                    .is_err()
+            {
+                return Ok(());
             }
         }
+        drop(out);
         before = after;
     }
 }

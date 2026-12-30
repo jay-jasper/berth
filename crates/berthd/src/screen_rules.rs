@@ -45,8 +45,37 @@ pub struct UserRule {
     pub working: Vec<String>,
 }
 
+/// 编译好的用户规则（读配置时编译一次；写错的正则记一条警告、跳过）。
+#[derive(Clone, Debug)]
+pub struct Rule {
+    pub agent: String,
+    blocked: Vec<Regex>,
+    working: Vec<Regex>,
+}
+
+impl Rule {
+    pub fn compile(r: &UserRule) -> Rule {
+        let build = |pats: &[String]| {
+            pats.iter()
+                .filter_map(|p| match Regex::new(p) {
+                    Ok(re) => Some(re),
+                    Err(e) => {
+                        log::warn!("agent-rules.toml: {}: {p:?}: {e}", r.agent);
+                        None
+                    }
+                })
+                .collect()
+        };
+        Rule {
+            agent: r.agent.clone(),
+            blocked: build(&r.blocked),
+            working: build(&r.working),
+        }
+    }
+}
+
 /// 这个程序归读屏幕管吗（认得的、或者用户为它写了规则）。
-pub fn covers(program: &str, user: &[UserRule]) -> bool {
+pub fn covers(program: &str, user: &[Rule]) -> bool {
     AGENTS.contains(&program) || user.iter().any(|r| r.agent == program)
 }
 
@@ -69,12 +98,8 @@ fn builtin() -> &'static (Regex, Regex, Regex) {
 }
 
 /// 从屏幕底部的几行（`tail`）看 `program` 现在在干什么。用户规则先看（写错的正则跳过）。
-pub fn guess(program: &str, tail: &str, user: &[UserRule]) -> Guess {
-    let hit = |pats: &[String]| {
-        pats.iter()
-            .filter_map(|p| Regex::new(p).ok())
-            .any(|r| r.is_match(tail))
-    };
+pub fn guess(program: &str, tail: &str, user: &[Rule]) -> Guess {
+    let hit = |pats: &[Regex]| pats.iter().any(|r| r.is_match(tail));
     for r in user.iter().filter(|r| r.agent == program) {
         if hit(&r.blocked) {
             return Guess::Blocked;
@@ -101,6 +126,11 @@ pub struct Debounce {
 }
 
 impl Debounce {
+    /// 最近一次看到的还没报出去（要再看一次才知道算不算）。
+    pub fn pending(&self) -> bool {
+        self.last.is_some() && self.last != self.reported
+    }
+
     /// 这次看到 `g`；该报的时候返回它（和上次报的一样就不再报）。
     pub fn feed(&mut self, g: Guess) -> Option<Guess> {
         let stable = self.last == Some(g);
@@ -149,11 +179,11 @@ mod tests {
 
     #[test]
     fn user_rules_come_first() {
-        let user = vec![UserRule {
+        let user = vec![Rule::compile(&UserRule {
             agent: "mytool".into(),
             blocked: vec!["WAITING FOR OK".into(), "(".into()],
             working: vec![],
-        }];
+        })];
         assert!(covers("mytool", &user) && covers("codex", &[]) && !covers("vim", &[]));
         assert_eq!(
             guess("mytool", "... WAITING FOR OK ...", &user),
@@ -170,5 +200,8 @@ mod tests {
         assert_eq!(d.feed(Guess::Blocked), None);
         assert_eq!(d.feed(Guess::Idle), None);
         assert_eq!(d.feed(Guess::Idle), Some(Guess::Idle));
+        assert!(!d.pending(), "stable and reported: no more rechecks");
+        d.feed(Guess::Working);
+        assert!(d.pending());
     }
 }

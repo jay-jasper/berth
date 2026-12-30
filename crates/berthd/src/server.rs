@@ -206,6 +206,7 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         prompt_waiters: Vec::new(),
         agent_rules: Vec::new(),
         ck_lock: Default::default(),
+        ck_seq: 0,
         peer_pids: HashMap::new(),
         integration,
         inbox: Default::default(),
@@ -332,10 +333,12 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
     let wr = stream.clone();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Frame>(crate::daemon::CONN_QUEUE);
     let bulk_bytes = std::sync::Arc::new(AtomicUsize::new(0));
-    let queued = bulk_bytes.clone();
+    let screen_bytes = std::sync::Arc::new(AtomicUsize::new(0));
+    let (queued, screen_queued) = (bulk_bytes.clone(), screen_bytes.clone());
     let mut writer = tokio::spawn(async move {
         while let Some(f) = out_rx.recv().await {
-            queued.fetch_sub(f.queued_bytes(), Ordering::Relaxed);
+            queued.fetch_sub(f.bulk_bytes(), Ordering::Relaxed);
+            screen_queued.fetch_sub(f.screen_bytes(), Ordering::Relaxed);
             match f.encode() {
                 Ok(bytes) => {
                     if (&*wr).write_all(&bytes).await.is_err() {
@@ -402,6 +405,7 @@ async fn connection(conn: u64, stream: Stream, tx: UnboundedSender<ToDaemon>) {
                     out: o,
                     wire: crate::daemon::Wire {
                         bulk_bytes: bulk_bytes.clone(),
+                        screen_bytes: screen_bytes.clone(),
                         writer: writer.abort_handle(),
                     },
                     peer_pid,

@@ -11,7 +11,7 @@ use crate::daemon::{Cont, Daemon, MAX_PROMPT, ToDaemon};
 
 /// 一个在等 agent 做完这一轮的请求：哪条连接、哪个请求、哪个 pane、送进去时的回合号。
 pub(crate) struct PromptWaiter {
-    conn: u64,
+    pub(crate) conn: u64,
     req_id: u64,
     pane: String,
     turn: u64,
@@ -40,7 +40,11 @@ impl Daemon {
             return Some(resp);
         }
         let id = self.find(&p.pane).ok()?;
-        let turn = self.panes.get(&id).map_or(0, |rt| rt.agent.status().turn);
+        // agent 正在干上一轮：这一轮完了才轮到这句话，等的是再下一轮（不拿上一轮的结果交差）。
+        let turn = self.panes.get(&id).map_or(0, |rt| {
+            let st = rt.agent.status();
+            st.turn + u64::from(st.state == AgentState::Working as i32)
+        });
         let ms = if p.timeout_ms == 0 {
             600_000
         } else {
@@ -76,6 +80,17 @@ impl Daemon {
         let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.prompt_waiters)
             .into_iter()
             .partition(|w| w.pane == id && st.turn > w.turn);
+        self.prompt_waiters = rest;
+        for w in done {
+            self.answer_prompt_waiter(&w, false);
+        }
+    }
+
+    /// 这个 pane 没了（程序退出）：在等它的现在就回（带上它最后的状态和屏幕）。
+    pub(crate) fn answer_waiters_of(&mut self, id: &str) {
+        let (done, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.prompt_waiters)
+            .into_iter()
+            .partition(|w| w.pane == id);
         self.prompt_waiters = rest;
         for w in done {
             self.answer_prompt_waiter(&w, false);

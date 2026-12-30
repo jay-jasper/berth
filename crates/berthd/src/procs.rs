@@ -420,7 +420,11 @@ fn program_names(name: &str, args: &[String]) -> Vec<String> {
     if let Some(a0) = args.first() {
         add(base(a0));
     }
-    if let Some(a1) = args.get(1).filter(|a| !a.starts_with('-')) {
+    // argv[1] 只在前台是解释器时才算（node …/gemini）；`vim codex` 里的 codex 只是个文件名。
+    let interpreter = ["node", "bun", "deno", "python", "python3", "ruby", "perl"]
+        .iter()
+        .any(|i| name == *i || name.starts_with("python3."));
+    if let Some(a1) = args.get(1).filter(|a| interpreter && !a.starts_with('-')) {
         add(base(a1));
     }
     out
@@ -547,6 +551,10 @@ mod tests {
             ["perl", "codex"]
         );
         assert_eq!(super::program_names("codex", &args(&["codex"])), ["codex"]);
+        assert_eq!(
+            super::program_names("vim", &args(&["vim", "codex"])),
+            ["vim"]
+        );
     }
 
     #[test]
