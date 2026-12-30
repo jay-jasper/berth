@@ -839,3 +839,34 @@ fn a_silent_connection_is_closed() {
         started.elapsed()
     );
 }
+
+/// 运行状况：pane 数、连接数、处理过的消息数、各 pane 的历史占用。
+#[test]
+fn stats_report_the_daemon() {
+    use term_proto::msg::{StatsRequest, request::Req, response::Resp};
+    let d = start_in_process("stats1");
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(
+        &mut c,
+        vec!["/bin/sh".into(), "-c".into(), "echo hi; sleep 30".into()],
+    );
+    wait_capture(&mut c, &id, "hi");
+    match c
+        .request(Req::Stats(StatsRequest {}), Duration::from_secs(5))
+        .unwrap()
+    {
+        Resp::Stats(s) => {
+            assert_eq!(s.panes, 1);
+            assert!(s.conns >= 1);
+            assert!(s.handled > 0);
+            assert!(!s.version.is_empty());
+            let p = s
+                .pane_stats
+                .iter()
+                .find(|p| p.pane == id)
+                .expect("pane listed");
+            assert!(p.history_limit > 0);
+        }
+        other => panic!("{other:?}"),
+    }
+}

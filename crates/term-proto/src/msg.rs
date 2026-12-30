@@ -920,7 +920,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
     )]
     pub req: Option<request::Req>,
 }
@@ -987,6 +987,9 @@ pub mod request {
         /// 这台机器上执行过的命令（自动建议、⌃R 搜索）。
         #[prost(message, tag = "29")]
         History(super::HistoryRequest),
+        /// daemon 的运行状况（`berth doctor`、`berth daemon stats`）。
+        #[prost(message, tag = "30")]
+        Stats(super::StatsRequest),
     }
 }
 
@@ -996,7 +999,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1046,7 +1049,53 @@ pub mod response {
         Complete(super::CompleteReply),
         #[prost(message, tag = "30")]
         History(super::HistoryReply),
+        #[prost(message, tag = "31")]
+        Stats(super::StatsReply),
     }
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct StatsRequest {}
+
+/// daemon 的运行状况：版本、跑了多久、多少 pane / 连接（几个落后）、处理过多少条消息、排着多少条、
+/// 上次问以来最慢的一条（毫秒、是什么）、上次存检查点花了多久、各 pane 的历史占用。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct StatsReply {
+    #[prost(string, tag = "1")]
+    pub version: String,
+    #[prost(uint64, tag = "2")]
+    pub uptime_s: u64,
+    #[prost(uint32, tag = "3")]
+    pub panes: u32,
+    #[prost(uint32, tag = "4")]
+    pub conns: u32,
+    #[prost(uint32, tag = "5")]
+    pub lagging_conns: u32,
+    #[prost(uint64, tag = "6")]
+    pub handled: u64,
+    #[prost(uint64, tag = "7")]
+    pub inbound_queue: u64,
+    #[prost(uint32, tag = "8")]
+    pub slowest_ms: u32,
+    #[prost(string, tag = "9")]
+    pub slowest_kind: String,
+    #[prost(uint32, tag = "10")]
+    pub checkpoint_ms: u32,
+    #[prost(message, repeated, tag = "11")]
+    pub pane_stats: Vec<PaneStats>,
+}
+
+/// 一个 pane：历史占了多少字节（上限多少）、几个窗口在看。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct PaneStats {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(uint64, tag = "2")]
+    pub history_bytes: u64,
+    #[prost(uint64, tag = "3")]
+    pub history_limit: u64,
+    #[prost(uint32, tag = "4")]
+    pub subscribers: u32,
 }
 
 /// 补全：pane（在它的当前目录里补文件）、框里的字、光标（字节位置）。

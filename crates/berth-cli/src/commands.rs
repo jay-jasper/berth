@@ -203,6 +203,50 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
             println!("{}", tr!("berthd 已停止（pane 里的进程继续运行）"));
             Ok(())
         }
+        DaemonCmd::Stats { json } => {
+            let mut c = Client::connect(paths, ClientKind::Cli)?;
+            let s = match c.request(
+                term_proto::msg::request::Req::Stats(term_proto::msg::StatsRequest {}),
+                Duration::from_secs(10),
+            )? {
+                term_proto::msg::response::Resp::Stats(s) => s,
+                term_proto::msg::response::Resp::Error(e) => return Err(Fail::new(e.message)),
+                _ => return Err(Fail::new(tr!("意外的响应"))),
+            };
+            if json {
+                let panes: Vec<_> = s
+                    .pane_stats
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!({
+                            "pane": p.pane,
+                            "history_bytes": p.history_bytes,
+                            "history_limit": p.history_limit,
+                            "subscribers": p.subscribers,
+                        })
+                    })
+                    .collect();
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "version": s.version,
+                        "uptime_s": s.uptime_s,
+                        "panes": s.panes,
+                        "conns": s.conns,
+                        "lagging_conns": s.lagging_conns,
+                        "handled": s.handled,
+                        "inbound_queue": s.inbound_queue,
+                        "slowest_ms": s.slowest_ms,
+                        "slowest_kind": s.slowest_kind,
+                        "checkpoint_ms": s.checkpoint_ms,
+                        "pane_stats": panes,
+                    })
+                );
+            } else {
+                print!("{}", crate::doctor::stats_text(&s));
+            }
+            Ok(())
+        }
         DaemonCmd::Status { json } => {
             let client = Client::connect(paths, ClientKind::Cli).ok();
             let launch = std::fs::read_to_string(launch::launch_file(paths))

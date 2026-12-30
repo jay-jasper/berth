@@ -63,6 +63,7 @@ Commands:
   start   启动（已在运行时什么也不做）
   stop    停止（pane 里的进程继续运行）
   status  运行状态
+  stats   运行状况：处理过多少消息、排着多少、最慢的一条、检查点耗时、各 pane 的历史占用
   proxy   把 stdin/stdout 接到本机 daemon（远端用：`ssh host berth daemon proxy --stdio`；没在跑就先拉起）
   help    Print this message or the help of the given subcommand(s)
 
@@ -98,6 +99,18 @@ Options:
 运行状态
 
 Usage: berth daemon status [OPTIONS]
+
+Options:
+      --json  
+  -h, --help  Print help
+```
+
+## `berth daemon stats`
+
+```text
+运行状况：处理过多少消息、排着多少、最慢的一条、检查点耗时、各 pane 的历史占用
+
+Usage: berth daemon stats [OPTIONS]
 
 Options:
       --json  

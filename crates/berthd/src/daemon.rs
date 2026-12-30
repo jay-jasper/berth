@@ -576,6 +576,8 @@ pub(crate) struct Daemon {
     pub(crate) wt: crate::worktrees::Worktrees,
     /// 队列排满的普通连接：处理完当前消息后断开。
     pub(crate) slow: std::cell::RefCell<Vec<u64>>,
+    /// 运行状况（`Request::Stats`）。
+    pub(crate) run_stats: RunStats,
 }
 
 fn now_ms() -> u64 {
@@ -766,7 +768,11 @@ impl Daemon {
 
     pub(crate) async fn run(mut self, mut rx: UnboundedReceiver<ToDaemon>) {
         while let Some(msg) = rx.recv().await {
+            self.run_stats.inbound = rx.len();
+            let kind = msg.label();
+            let started = Instant::now();
             let flow = self.handle(msg);
+            self.run_stats.note(kind, started.elapsed());
             self.drop_slow();
             if flow == Flow::Stop {
                 break;
@@ -1080,9 +1086,11 @@ impl Daemon {
             bookmarks: term_core::attach::checkpoint_bookmarks(&term.term),
             bytes,
         };
+        let started = Instant::now();
         crate::checkpoint::save_logged(&data, id, &ck, &mut |w| {
             term_core::attach::checkpoint_write(&term.term, w)
         });
+        self.run_stats.checkpoint = started.elapsed();
     }
 
     /// 恢复出来的 pane：把接回会话的那一行送进去（只送一次）。
@@ -3705,6 +3713,7 @@ impl Daemon {
                 return;
             }
             Some(request::Req::RemoteControl(r)) => self.on_remote_control(conn, req.req_id, r),
+            Some(request::Req::Stats(_)) => response::Resp::Stats(self.stats_reply()),
             Some(request::Req::History(h)) => {
                 let limit = (h.limit as usize).clamp(1, 2000);
                 response::Resp::History(term_proto::msg::HistoryReply {
@@ -5220,6 +5229,133 @@ mod clipboard_tests {
         // 歇久了：又能连着几次，不会越攒越多。
         let taken = (0..20).filter(|n| q.take(ms(60_000 + n))).count();
         assert_eq!(taken, 5);
+    }
+}
+
+/// daemon 的运行计数：处理过多少条消息、排着多少条、上次问以来最慢的一条、上次存检查点花了多久。
+pub(crate) struct RunStats {
+    pub started: Instant,
+    pub handled: u64,
+    pub inbound: usize,
+    pub slowest: (Duration, String),
+    pub checkpoint: Duration,
+}
+
+impl Default for RunStats {
+    fn default() -> Self {
+        RunStats {
+            started: Instant::now(),
+            handled: 0,
+            inbound: 0,
+            slowest: (Duration::ZERO, String::new()),
+            checkpoint: Duration::ZERO,
+        }
+    }
+}
+
+/// 处理一条消息超过多久打一条警告（daemon 线程卡住了：所有 pane 的输入、画面都在等）。
+const SLOW_MESSAGE: Duration = Duration::from_millis(50);
+
+impl RunStats {
+    fn note(&mut self, kind: MsgLabel, took: Duration) {
+        self.handled += 1;
+        if took >= SLOW_MESSAGE {
+            log::warn!("daemon thread busy {took:?} on {kind}");
+        }
+        if took > self.slowest.0 {
+            self.slowest = (took, kind.to_string());
+        }
+    }
+}
+
+/// 一条消息是什么（计时用；不拷贝内容）。
+#[derive(Clone, Copy)]
+pub(crate) enum MsgLabel {
+    Frame(term_proto::frame::FrameKind),
+    Other(&'static str),
+}
+
+impl std::fmt::Display for MsgLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MsgLabel::Frame(k) => write!(f, "Frame({k:?})"),
+            MsgLabel::Other(s) => f.write_str(s),
+        }
+    }
+}
+
+impl ToDaemon {
+    pub(crate) fn label(&self) -> MsgLabel {
+        MsgLabel::Other(match self {
+            ToDaemon::Frame { frame, .. } => return MsgLabel::Frame(frame.kind()),
+            ToDaemon::Continue(_) => "Continue",
+            ToDaemon::Connect { .. } => "Connect",
+            ToDaemon::Disconnect { .. } => "Disconnect",
+            ToDaemon::Pane { .. } => "Pane",
+            ToDaemon::CloseExpire { .. } => "CloseExpire",
+            ToDaemon::NewPane { .. } => "NewPane",
+            ToDaemon::HolderStarted { .. } => "HolderStarted",
+            ToDaemon::FeedExpire { .. } => "FeedExpire",
+            ToDaemon::GitDone { .. } => "GitDone",
+            ToDaemon::GitWait { .. } => "GitWait",
+            ToDaemon::GitReply { .. } => "GitReply",
+            ToDaemon::GitMaintain => "GitMaintain",
+            ToDaemon::ReviewDone { .. } => "ReviewDone",
+            ToDaemon::SendExpire { .. } => "SendExpire",
+            ToDaemon::Reconnected { .. } => "Reconnected",
+            ToDaemon::Reconnect { .. } => "Reconnect",
+            ToDaemon::Spawned { .. } => "Spawned",
+            ToDaemon::Tick { .. } => "Tick",
+        })
+    }
+}
+
+impl Daemon {
+    /// 运行状况；最慢的那条读过就清（下次报的是这之后的）。
+    fn stats_reply(&mut self) -> term_proto::msg::StatsReply {
+        let lagging: std::collections::HashSet<u64> = self
+            .panes
+            .values()
+            .flat_map(|rt| {
+                rt.screen
+                    .subs
+                    .iter()
+                    .filter(|(_, s)| s.lagging)
+                    .map(|(c, _)| *c)
+            })
+            .collect();
+        let pane_stats = self
+            .panes
+            .iter()
+            .filter_map(|(id, rt)| {
+                let st = term_core::TermEngine::scrollback(&rt.term.as_ref()?.term);
+                Some(term_proto::msg::PaneStats {
+                    pane: id.clone(),
+                    history_bytes: st.bytes as u64,
+                    history_limit: st.limit as u64,
+                    subscribers: rt.screen.subs.len() as u32,
+                })
+            })
+            .collect();
+        let (slow, kind) =
+            std::mem::replace(&mut self.run_stats.slowest, (Duration::ZERO, String::new()));
+        term_proto::msg::StatsReply {
+            version: env!("CARGO_PKG_VERSION").into(),
+            uptime_s: self.run_stats.started.elapsed().as_secs(),
+            panes: self.panes.len() as u32,
+            conns: self.conns.len() as u32,
+            lagging_conns: lagging.len() as u32,
+            handled: self.run_stats.handled,
+            inbound_queue: self.run_stats.inbound as u64,
+            slowest_ms: slow.as_millis().min(u128::from(u32::MAX)) as u32,
+            slowest_kind: kind,
+            checkpoint_ms: self
+                .run_stats
+                .checkpoint
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32,
+            pane_stats,
+        }
     }
 }
 

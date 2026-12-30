@@ -1558,3 +1558,7 @@
 "改了哪些文件" = "Changed files"
 "全部改动" = "All changes"
 "daemon 停着时这里的输出太多，丢了 {n} 字节；程序会重画" = "Too much output while the daemon was down: {n} bytes lost; the program will redraw"
+"已运行 {n} 秒" = "up {n} s"
+"{p} 个 pane，{c} 个连接（{l} 个落后）" = "{p} panes, {c} connections ({l} lagging)"
+"处理过 {h} 条消息，排着 {q} 条；最慢 {ms} ms（{k}）" = "{h} messages handled, {q} queued; slowest {ms} ms ({k})"
+"上次存检查点 {ms} ms；历史共 {mb} MiB" = "last checkpoint {ms} ms; history {mb} MiB total"

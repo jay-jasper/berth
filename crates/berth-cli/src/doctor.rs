@@ -166,14 +166,24 @@ fn report(paths: &Paths) -> String {
     line(tr!("数据目录"), paths.data_dir.display().to_string());
     // daemon 卡住时不能跟着卡住。
     match Client::connect_within(paths, ClientKind::Cli, std::time::Duration::from_secs(2)) {
-        Ok(c) => line(
-            "daemon",
-            tr!(
-                "在运行，{n} 个 pane（instance {i}）",
-                n = c.snapshot().panes.len(),
-                i = c.snapshot().instance
-            ),
-        ),
+        Ok(mut c) => {
+            line(
+                "daemon",
+                tr!(
+                    "在运行，{n} 个 pane（instance {i}）",
+                    n = c.snapshot().panes.len(),
+                    i = c.snapshot().instance
+                ),
+            );
+            if let Ok(term_proto::msg::response::Resp::Stats(s)) = c.request(
+                term_proto::msg::request::Req::Stats(term_proto::msg::StatsRequest {}),
+                std::time::Duration::from_secs(2),
+            ) {
+                for l in stats_text(&s).lines().skip(1) {
+                    line("", l.trim().to_string());
+                }
+            }
+        }
         Err(berth_client::client::ClientError::Connect(e))
             if matches!(
                 e.kind(),
@@ -278,6 +288,49 @@ pub fn run(paths: &Paths, save: Option<PathBuf>) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+/// 运行状况的文字（`berth daemon stats`、`doctor` 共用）。
+pub fn stats_text(s: &term_proto::msg::StatsReply) -> String {
+    let mib = |b: u64| b as f64 / (1024.0 * 1024.0);
+    let history: u64 = s.pane_stats.iter().map(|p| p.history_bytes).sum();
+    let mut out = format!(
+        "berthd {} · {}\n",
+        s.version,
+        tr!("已运行 {n} 秒", n = s.uptime_s)
+    );
+    out += &format!(
+        "  {}\n",
+        tr!(
+            "{p} 个 pane，{c} 个连接（{l} 个落后）",
+            p = s.panes,
+            c = s.conns,
+            l = s.lagging_conns
+        )
+    );
+    out += &format!(
+        "  {}\n",
+        tr!(
+            "处理过 {h} 条消息，排着 {q} 条；最慢 {ms} ms（{k}）",
+            h = s.handled,
+            q = s.inbound_queue,
+            ms = s.slowest_ms,
+            k = if s.slowest_kind.is_empty() {
+                "-"
+            } else {
+                s.slowest_kind.as_str()
+            }
+        )
+    );
+    out += &format!(
+        "  {}\n",
+        tr!(
+            "上次存检查点 {ms} ms；历史共 {mb} MiB",
+            ms = s.checkpoint_ms,
+            mb = format!("{:.1}", mib(history))
+        )
+    );
+    out
 }
 
 #[cfg(test)]

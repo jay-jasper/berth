@@ -1072,6 +1072,37 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.Stats",
+            Frame::Request(Request {
+                req_id: 35,
+                req: Some(request::Req::Stats(StatsRequest {})),
+            }),
+        ),
+        (
+            "Response.Stats",
+            Frame::Response(Response {
+                req_id: 35,
+                resp: Some(response::Resp::Stats(StatsReply {
+                    version: s("0.1.0"),
+                    uptime_s: 60,
+                    panes: 2,
+                    conns: 1,
+                    lagging_conns: 0,
+                    handled: 1000,
+                    inbound_queue: 3,
+                    slowest_ms: 12,
+                    slowest_kind: s("Frame(Command)"),
+                    checkpoint_ms: 40,
+                    pane_stats: vec![PaneStats {
+                        pane: s("p1"),
+                        history_bytes: 1 << 20,
+                        history_limit: 16 << 20,
+                        subscribers: 1,
+                    }],
+                })),
+            }),
+        ),
+        (
             "Request.RemoteControl",
             Frame::Request(Request {
                 req_id: 32,

@@ -15,6 +15,7 @@ pub mod images;
 pub mod inbox;
 mod layouts;
 pub mod lock;
+mod logrotate;
 mod naming;
 mod notifycmd;
 pub mod pane;

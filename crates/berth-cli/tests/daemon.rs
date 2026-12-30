@@ -159,3 +159,20 @@ fn daemon_started_inside_a_pane_does_not_carry_its_tag() {
     let pid = v["pid"].as_i64().expect("pid") as u32;
     assert!(!berth_pty::pty::process_has_tag(pid, "outer-pane-tag"));
 }
+
+/// `berth daemon stats --json`：pane 数、处理过的消息数、各 pane 的历史。
+#[test]
+fn daemon_stats_json() {
+    let p = paths("stats");
+    let _c = Cleanup(p.clone());
+    let mut args = vec!["pane", "new", "--"];
+    let argv = sh(&sleep_cmd(30));
+    args.extend(argv.iter().map(String::as_str));
+    ok(berth(&p, &args));
+    let v = json(&ok(berth(&p, &["daemon", "stats", "--json"])));
+    assert_eq!(v["panes"], 1);
+    assert!(v["handled"].as_u64().unwrap() > 0);
+    assert_eq!(v["pane_stats"].as_array().unwrap().len(), 1);
+    let text = ok(berth(&p, &["daemon", "stats"]));
+    assert!(text.starts_with("berthd "), "{text}");
+}

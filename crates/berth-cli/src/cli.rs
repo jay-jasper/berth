@@ -305,6 +305,11 @@ pub enum DaemonCmd {
         #[arg(long)]
         json: bool,
     },
+    /// 运行状况：处理过多少消息、排着多少、最慢的一条、检查点耗时、各 pane 的历史占用
+    Stats {
+        #[arg(long)]
+        json: bool,
+    },
     /// 把 stdin/stdout 接到本机 daemon（远端用：`ssh host berth daemon proxy --stdio`；没在跑就先拉起）
     Proxy {
         #[arg(long, required = true)]
