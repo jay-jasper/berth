@@ -846,10 +846,7 @@ fn stats_report_the_daemon() {
     use term_proto::msg::{StatsRequest, request::Req, response::Resp};
     let d = start_in_process("stats1");
     let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
-    let id = new_pane(
-        &mut c,
-        vec!["/bin/sh".into(), "-c".into(), "echo hi; sleep 30".into()],
-    );
+    let id = new_pane(&mut c, sh(&format!("echo hi&& {}", sleep_cmd(30))));
     wait_capture(&mut c, &id, "hi");
     match c
         .request(Req::Stats(StatsRequest {}), Duration::from_secs(5))
