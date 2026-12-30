@@ -372,6 +372,23 @@ pub enum PaneCmd {
         #[arg(long)]
         enter: bool,
     },
+    /// 把一段话交给 pane 里的 agent（粘贴并回车）；--wait 等这一轮做完才返回（回合号、状态、最后几行）
+    Prompt {
+        pane: String,
+        #[arg(long, group = "src")]
+        text: Option<String>,
+        /// 读完标准输入后发送
+        #[arg(long, group = "src")]
+        stdin: bool,
+        /// 等 agent 做完这一轮（完成、出错或停下来等确认）
+        #[arg(long)]
+        wait: bool,
+        /// 最多等多少秒（默认 600）
+        #[arg(long, default_value_t = 600)]
+        timeout: u32,
+        #[arg(long)]
+        json: bool,
+    },
     /// 当前屏幕文本
     Capture {
         pane: String,

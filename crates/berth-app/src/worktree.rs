@@ -270,6 +270,7 @@ pub fn send_prompt(at: &DaemonAt, pane: String, text: String) -> Result<(), Stri
         pane,
         text,
         no_submit: false,
+        ..Default::default()
     });
     match c.request(req, PROMPT_TIMEOUT) {
         Ok(response::Resp::Prompt(_)) => Ok(()),

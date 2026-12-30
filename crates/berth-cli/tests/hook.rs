@@ -282,3 +282,33 @@ fn summaries_are_off_by_default() {
     assert_eq!(summary_of(&p, &id), "");
     assert!(!calls.exists());
 }
+
+/// `berth pane prompt --wait`：话交给 agent，等这一轮做完才返回（回合号、最后几行）；agent 在等确认时不送。
+#[cfg(unix)]
+#[test]
+fn prompt_waits_for_the_turn() {
+    let p = paths("hk-wait");
+    let _c = Cleanup(p.clone());
+    let b = quote(berth_exe());
+    let script = r#"$b=shift; sub h { system("$b hook $_[0] --agent claude </dev/null") } $|=1; print "\e[?2004h"; h("UserPromptSubmit"); h("Stop"); while (<STDIN>) { h("UserPromptSubmit"); sleep 1; print "got it\n"; h("Stop"); }"#;
+    let id = pane(&p, &format!("exec perl -e '{script}' {b}"));
+    wait_state(&p, &id, "done");
+    let o = ok(berth(
+        &p,
+        &[
+            "pane",
+            "prompt",
+            &id,
+            "--text",
+            "hello",
+            "--wait",
+            "--timeout",
+            "20",
+            "--json",
+        ],
+    ));
+    let v: serde_json::Value = serde_json::from_str(&o).unwrap();
+    assert_eq!(v["turn"], 2, "{v}");
+    assert_eq!(v["state"], "done", "{v}");
+    assert!(v["tail"].as_str().unwrap().contains("got it"), "{v}");
+}

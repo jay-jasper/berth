@@ -74,6 +74,7 @@ pub fn run(paths: &Paths, cmd: PromptCmd) -> Result<(), Fail> {
                 pane,
                 text,
                 no_submit: false,
+                ..Default::default()
             });
             match connect(paths)?.request(req, TIMEOUT)? {
                 response::Resp::Prompt(_) => {}

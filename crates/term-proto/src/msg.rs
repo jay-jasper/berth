@@ -1245,11 +1245,26 @@ pub struct PromptRequest {
     /// 只填进输入框，不按回车。
     #[prost(bool, tag = "3")]
     pub no_submit: bool,
+    /// 等这一轮做完才回复（agent 完成、出错或停下来等确认）；agent 正在等确认时不送。
+    #[prost(bool, tag = "4")]
+    pub wait: bool,
+    /// 等多久（毫秒；0 = 10 分钟）。
+    #[prost(uint32, tag = "5")]
+    pub timeout_ms: u32,
 }
 
-/// 写进去了。
+/// 写进去了。等了的话：这一轮的回合号、agent 现在的状态、屏幕最后几行；`timed_out`：没等到。
 #[derive(Clone, PartialEq, prost::Message)]
-pub struct PromptReply {}
+pub struct PromptReply {
+    #[prost(uint64, tag = "1")]
+    pub turn: u64,
+    #[prost(enumeration = "AgentState", tag = "2")]
+    pub state: i32,
+    #[prost(string, tag = "3")]
+    pub tail: String,
+    #[prost(bool, tag = "4")]
+    pub timed_out: bool,
+}
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct FilesRequest {

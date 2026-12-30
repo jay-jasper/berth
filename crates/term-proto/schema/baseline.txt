@@ -397,6 +397,8 @@ Request.14.8 1 len
 Request.15 1 len
 Request.15 2 len
 Request.15 3 varint
+Request.15 4 varint
+Request.15 5 varint
 Request.16 1 len
 Request.17 1 len
 Request.18 1 len
@@ -580,6 +582,9 @@ Response.15.3.11 3 len
 Response.15.5 1 len
 Response.15.5 2 len
 Response.15.5 3 len
+Response.16 1 varint
+Response.16 2 varint
+Response.16 3 len
 Response.17 1 len
 Response.17 2 varint
 Response.18 1 len

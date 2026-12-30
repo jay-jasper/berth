@@ -1748,6 +1748,7 @@ Commands:
   wake        Wake a resting pane
   rename      Name a pane (shown in the sidebar, over the program's title); "" clears it
   send        Send input to a pane
+  prompt      把一段话交给 pane 里的 agent（粘贴并回车）；--wait 等这一轮做完才返回（回合号、状态、最后几行）
   capture     Text on the current screen
   resize      Resize a pane
   help        Print this message or the help of the given subcommand(s)
@@ -1863,6 +1864,25 @@ Options:
       --raw <RAW>    Hex bytes
       --enter        Append Enter at the end
   -h, --help         Print help
+```
+
+## `berth pane prompt`
+
+```text
+把一段话交给 pane 里的 agent（粘贴并回车）；--wait 等这一轮做完才返回（回合号、状态、最后几行）
+
+Usage: berth pane prompt [OPTIONS] <PANE>
+
+Arguments:
+  <PANE>  
+
+Options:
+      --text <TEXT>        
+      --stdin              Send after reading standard input
+      --wait               等 agent 做完这一轮（完成、出错或停下来等确认）
+      --timeout <TIMEOUT>  最多等多少秒（默认 600） [default: 600]
+      --json               
+  -h, --help               Print help
 ```
 
 ## `berth pane capture`

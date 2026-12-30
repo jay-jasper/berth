@@ -584,6 +584,7 @@ fn prompt(p: &Paths, pane: &str, text: &str) -> Result<(), String> {
         pane: pane.into(),
         text: text.into(),
         no_submit: false,
+        ..Default::default()
     });
     match c.request(req, Duration::from_secs(5)) {
         Ok(response::Resp::Prompt(_)) => Ok(()),

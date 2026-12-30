@@ -222,6 +222,7 @@ impl Daemon {
             pane: id.clone(),
             text: text.to_string(),
             no_submit: false,
+            ..Default::default()
         };
         match self.prompt_for_web(&req) {
             response::Resp::Error(e) => Err(e.message),

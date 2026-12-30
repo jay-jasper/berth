@@ -28,6 +28,10 @@ pub mod exit {
     pub const NOT_FOUND: i32 = 4;
     /// daemon 不可达或协议版本不兼容。
     pub const UNREACHABLE: i32 = 5;
+    /// 等到时限也没等到（`--wait`）。
+    pub const TIMEOUT: i32 = 6;
+    /// agent 正停着等用户确认（`pane prompt` 不送）。
+    pub const BLOCKED: i32 = 9;
 }
 
 #[derive(Debug)]
@@ -713,6 +717,79 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 grace_ms: u32::try_from(grace.as_millis()).unwrap_or(u32::MAX).max(1),
                 undo,
             }))?)?;
+        }
+        PaneCmd::Prompt {
+            pane,
+            text,
+            stdin,
+            wait,
+            timeout,
+            json,
+        } => {
+            let text = match (text, stdin) {
+                (Some(t), _) => t,
+                (None, true) => {
+                    let mut buf = String::new();
+                    std::io::stdin()
+                        .read_to_string(&mut buf)
+                        .map_err(|e| Fail::new(tr!("标准输入：{e}", e = e)))?;
+                    buf
+                }
+                (None, false) => return Err(Fail::usage(tr!("需要 --text 或 --stdin"))),
+            };
+            let timeout_ms = timeout.saturating_mul(1000);
+            let req = term_proto::msg::request::Req::Prompt(term_proto::msg::PromptRequest {
+                pane,
+                text,
+                no_submit: false,
+                wait,
+                timeout_ms,
+            });
+            // 等的话，请求本身多给 10 秒（daemon 到点会先回复「没等到」）。
+            let limit = Duration::from_millis(u64::from(timeout_ms) + 10_000);
+            let r = match connect(paths)?
+                .request(req, if wait { limit } else { Duration::from_secs(10) })?
+            {
+                term_proto::msg::response::Resp::Prompt(r) => r,
+                term_proto::msg::response::Resp::Error(e) => {
+                    let blocked = e.message == tr!("agent 正在等你确认，先处理它再送");
+                    let code = if blocked { exit::BLOCKED } else { exit::ERROR };
+                    return Err(Fail {
+                        code,
+                        msg: e.message,
+                    });
+                }
+                _ => return Err(Fail::new(tr!("意外的响应"))),
+            };
+            let state = state_name(&PaneStatus {
+                state: r.state,
+                ..Default::default()
+            });
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "turn": r.turn,
+                        "state": state,
+                        "tail": r.tail,
+                        "timed_out": r.timed_out,
+                    })
+                );
+            } else if wait {
+                if r.timed_out {
+                    eprintln!("{}", tr!("没等到这一轮做完（agent 现在：{s}）", s = state));
+                }
+                print!("{}", r.tail);
+                if !r.tail.ends_with('\n') {
+                    println!();
+                }
+            }
+            if r.timed_out {
+                return Err(Fail {
+                    code: exit::TIMEOUT,
+                    msg: String::new(),
+                });
+            }
         }
         PaneCmd::Send {
             pane,

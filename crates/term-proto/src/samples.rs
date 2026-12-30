@@ -356,6 +356,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
                     pane: s("p1"),
                     text: s("做\n这个"),
                     no_submit: true,
+                    ..Default::default()
                 })),
             }),
         ),
@@ -595,7 +596,7 @@ fn v1() -> Vec<(&'static str, Frame)> {
             "Response.Prompt",
             Frame::Response(Response {
                 req_id: 5,
-                resp: Some(response::Resp::Prompt(PromptReply {})),
+                resp: Some(response::Resp::Prompt(PromptReply::default())),
             }),
         ),
         (
@@ -1068,6 +1069,31 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
                         time_unix: 1,
                         exit: 0,
                     }],
+                })),
+            }),
+        ),
+        (
+            "Request.PromptWait",
+            Frame::Request(Request {
+                req_id: 36,
+                req: Some(request::Req::Prompt(PromptRequest {
+                    pane: s("p1"),
+                    text: s("go"),
+                    no_submit: false,
+                    wait: true,
+                    timeout_ms: 30_000,
+                })),
+            }),
+        ),
+        (
+            "Response.PromptWait",
+            Frame::Response(Response {
+                req_id: 36,
+                resp: Some(response::Resp::Prompt(PromptReply {
+                    turn: 2,
+                    state: AgentState::Done as i32,
+                    tail: s("done"),
+                    timed_out: false,
                 })),
             }),
         ),

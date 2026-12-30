@@ -1562,3 +1562,6 @@
 "{p} 个 pane，{c} 个连接（{l} 个落后）" = "{p} panes, {c} connections ({l} lagging)"
 "处理过 {h} 条消息，排着 {q} 条；最慢 {ms} ms（{k}）" = "{h} messages handled, {q} queued; slowest {ms} ms ({k})"
 "上次存检查点 {ms} ms；历史共 {mb} MiB" = "last checkpoint {ms} ms; history {mb} MiB total"
+"agent 正在等你确认，先处理它再送" = "The agent is waiting for your confirmation; handle that first"
+"需要 --text 或 --stdin" = "Needs --text or --stdin"
+"没等到这一轮做完（agent 现在：{s}）" = "The turn did not finish in time (agent is now: {s})"
