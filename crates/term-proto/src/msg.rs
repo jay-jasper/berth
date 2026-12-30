@@ -2934,7 +2934,7 @@ pub enum AttentionOrigin {
     Cli = 3,
 }
 
-/// 收件箱的一条（S2b；易失，不落盘）。
+/// 收件箱的一条（S2b；易失：只在 daemon 正常重启时存一次，见 berthd `save_inbox`）。
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct AttentionItem {
     #[prost(uint64, tag = "1")]

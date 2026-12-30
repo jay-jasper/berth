@@ -232,6 +232,8 @@ pub async fn serve(paths: Paths, opts: ServeOptions) -> Result<(), DaemonError> 
         let mut daemon = daemon;
         daemon.read_config();
         daemon.restore(records);
+        // 上一个 daemon 正常停下时存的收件箱（未读、已读都在）。
+        daemon.restore_inbox();
         // 仓库与 worktree（S3c）：读元数据，扫描记住的仓库。
         daemon.wt_init();
         daemon.pr_start();

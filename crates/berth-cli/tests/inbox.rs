@@ -254,3 +254,17 @@ fn inbox_follow_prints_new_items() {
     let line = line.expect("no followed item");
     assert!(line.contains("\"title\":\"later\""), "{line}");
 }
+
+/// daemon 正常重启：收件箱还在（条目、已读）。
+#[test]
+fn inbox_survives_daemon_restart() {
+    let p = paths("ib-restart");
+    let _c = Cleanup(p.clone());
+    let id = pane(&p, &sleep_cmd(60));
+    ok(berth(&p, &["notify", "--pane", &id, "部署", "完成"]));
+    ok(berth(&p, &["daemon", "stop"]));
+    ok(berth(&p, &["daemon", "start"]));
+    let it = items(&p, &[]);
+    assert_eq!(it.len(), 1, "{it:?}");
+    assert_eq!(it[0]["title"].as_str(), Some("部署"));
+}

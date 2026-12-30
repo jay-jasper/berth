@@ -164,6 +164,45 @@ impl Inbox {
     pub fn items(&self) -> impl Iterator<Item = &AttentionItem> {
         self.items.iter()
     }
+    /// 存下来的样子（daemon 正常停下时写进数据目录，下一个 daemon 读回来）。
+    pub fn saved(&self) -> Vec<u8> {
+        use prost::Message;
+        Saved {
+            items: self.items.iter().cloned().collect(),
+            next_id: self.next_id,
+        }
+        .encode_to_vec()
+    }
+
+    /// 读回存下的收件箱：只留 `keep` 认的 pane 的条目（没有 pane 的 `berth notify` 也留）；
+    /// 返回要同步给客户端的变化。读不懂的当作没有。
+    pub fn restore(&mut self, bytes: &[u8], keep: impl Fn(&str) -> bool) -> Vec<Change> {
+        use prost::Message;
+        let Ok(saved) = Saved::decode(bytes) else {
+            return Vec::new();
+        };
+        self.next_id = self.next_id.max(saved.next_id);
+        let mut out = Vec::new();
+        for it in saved.items {
+            if !it.pane.is_empty() && !keep(&it.pane) {
+                continue;
+            }
+            self.next_id = self.next_id.max(it.id + 1);
+            self.seen.insert((it.pane.clone(), it.turn, it.kind));
+            out.push(Change::Upsert(it.clone()));
+            self.items.push_back(it);
+        }
+        out
+    }
+}
+
+/// 存盘格式。
+#[derive(Clone, PartialEq, prost::Message)]
+struct Saved {
+    #[prost(message, repeated, tag = "1")]
+    items: Vec<AttentionItem>,
+    #[prost(uint64, tag = "2")]
+    next_id: u64,
 }
 
 /// 通知规则（规格 5.7）：等待、出错、Feed 通知；一轮完成只在应用不在前台时；普通通知只进收件箱。
@@ -259,6 +298,33 @@ mod tests {
         AgentBlockedKind, AgentState as S, AttentionKind as K, AttentionOrigin as O, PaneStatus,
         StatusSource,
     };
+
+    /// daemon 停下时存下收件箱，下一个 daemon 读回来：条目、已读、编号都在；已经没了的 pane 的不要。
+    #[test]
+    fn inbox_survives_a_restart() {
+        let mut a = Inbox::default();
+        let now = Instant::now();
+        a.push(new("p1", K::Notification, O::Cli, 0, "one"), now, 1);
+        a.push(new("p2", K::Notification, O::Cli, 0, "two"), now, 2);
+        let first = a.items().next().unwrap().id;
+        a.mark(&[first], true);
+        let bytes = a.saved();
+        let mut b = Inbox::default();
+        let changes = b.restore(&bytes, |pane| pane == "p1");
+        assert_eq!(changes.len(), 1);
+        let items: Vec<_> = b.items().collect();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].pane, "p1");
+        assert!(items[0].read);
+        // 编号接着往后排，不和读回来的撞。
+        b.push(new("p1", K::Notification, O::Cli, 0, "three"), now, 3);
+        assert!(b.items().last().unwrap().id > first);
+        assert!(
+            Inbox::default()
+                .restore(b"not protobuf \xff", |_| true)
+                .is_empty()
+        );
+    }
 
     fn new(pane: &str, kind: K, origin: O, turn: u64, body: &str) -> NewItem {
         NewItem {

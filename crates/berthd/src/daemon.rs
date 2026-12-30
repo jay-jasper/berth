@@ -780,8 +780,9 @@ impl Daemon {
                 break;
             }
         }
-        // 正常停下：最后存一次，下一个 daemon 从这里接着。
+        // 正常停下：最后存一次，下一个 daemon 从这里接着（画面、收件箱）。
         self.checkpoint_all(true);
+        self.save_inbox();
         self.browser.shutdown();
         self.chats_shutdown();
         let attached: Vec<u64> = self.panes.values().filter_map(|rt| rt.attach).collect();
@@ -1773,6 +1774,45 @@ impl Daemon {
     fn inbox_commit(&mut self, changes: Vec<crate::inbox::Change>) {
         let change = self.state.attention(changes);
         self.commit(change);
+    }
+
+    /// 收件箱存盘的位置（只在 daemon 正常停下到下一个 daemon 启动之间存在）。
+    fn inbox_file(&self) -> PathBuf {
+        self.paths.data_dir.join("inbox.pb")
+    }
+
+    /// 正常停下时存下收件箱（先写临时文件再改名）。
+    fn save_inbox(&self) {
+        let file = self.inbox_file();
+        let tmp = file.with_extension("pb.tmp");
+        // 通知原文也在里面：和数据库一样只给自己读（0600）。
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let wrote = opts
+            .open(&tmp)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &self.inbox.saved()))
+            .and_then(|()| std::fs::rename(&tmp, &file));
+        if let Err(e) = wrote {
+            log::warn!("{}: {e}", file.display());
+        }
+    }
+
+    /// 启动时读回上一个 daemon 存的收件箱（读完就删；已经没了的 pane 的条目不要）。
+    pub(crate) fn restore_inbox(&mut self) {
+        let file = self.inbox_file();
+        let Ok(bytes) = std::fs::read(&file) else {
+            return;
+        };
+        let _ = std::fs::remove_file(&file);
+        let state = &self.state;
+        let changes = self
+            .inbox
+            .restore(&bytes, |pane| state.pane(pane).is_some());
+        if !changes.is_empty() {
+            self.inbox_commit(changes);
+        }
     }
 
     pub(crate) fn inbox_push(&mut self, item: crate::inbox::NewItem) {
