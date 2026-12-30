@@ -247,6 +247,18 @@ pub fn spawn_detached(paths: &Paths) -> Result<LaunchMode, String> {
 /// 连上 daemon；不在时拉起它（除非设了 `BERTH_NO_AUTOSTART`），最多等 5 秒。
 pub fn ensure_daemon(paths: &Paths) -> Result<Client, String> {
     match Client::connect(paths, ClientKind::Cli) {
+        // 升级之后旧 daemon 还在跑：换成新的（pane 里的进程挂在持有进程下、画面有检查点，不受影响）。
+        Ok(c)
+            if daemon_outdated(c.daemon_version(), env!("CARGO_PKG_VERSION"))
+                && std::env::var_os("BERTH_NO_AUTOSTART").is_none() =>
+        {
+            log::info!(
+                "berthd {} is older than {}; restarting it",
+                c.daemon_version(),
+                env!("CARGO_PKG_VERSION")
+            );
+            stop_daemon(paths, c)?;
+        }
         Ok(c) => return Ok(c),
         Err(e) if std::env::var_os("BERTH_NO_AUTOSTART").is_some() => {
             return Err(tr!("连不上 berthd（{e}）", e = e));
@@ -275,5 +287,61 @@ pub fn ensure_daemon(paths: &Paths) -> Result<Client, String> {
             }
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
+    }
+}
+
+/// `daemon` 版本比 `ours` 旧（按 主.次.补丁 比较；读不懂的不算旧）。
+fn daemon_outdated(daemon: &str, ours: &str) -> bool {
+    let parse = |v: &str| -> Option<Vec<u64>> {
+        let core = v.split(['-', '+']).next()?;
+        let parts: Option<Vec<u64>> = core.split('.').map(|p| p.parse().ok()).collect();
+        parts.filter(|p| p.len() == 3)
+    };
+    matches!((parse(daemon), parse(ours)), (Some(d), Some(o)) if d < o)
+}
+
+/// 让正在跑的 daemon 停下，等它真的退出（实例锁放开），最多 5 秒。
+fn stop_daemon(paths: &Paths, mut c: Client) -> Result<(), String> {
+    use term_proto::msg::command_envelope::Command;
+    c.command(Command::StopDaemon(term_proto::msg::StopDaemon {}))
+        .map_err(|e| e.to_string())?;
+    drop(c);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !lock_free(paths) {
+        if Instant::now() >= deadline {
+            return Err(tr!("berthd 没有在 5 秒内退出").into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// 实例锁没人拿着（daemon 已经退出）。
+pub fn lock_free(paths: &Paths) -> bool {
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(paths.lock_file())
+    else {
+        return true;
+    };
+    f.try_lock().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 正在跑的 daemon 比这个程序旧（升级之后）：要换掉；一样新、更新的、读不懂的都不动。
+    #[test]
+    fn outdated_daemon_is_detected() {
+        assert!(daemon_outdated("0.3.1", "0.4.0"));
+        assert!(daemon_outdated("0.4.0", "0.4.1"));
+        assert!(daemon_outdated("0.9.0", "0.10.0"));
+        assert!(!daemon_outdated("0.4.0", "0.4.0"));
+        assert!(!daemon_outdated("0.5.0", "0.4.0"));
+        assert!(!daemon_outdated("", "0.4.0"));
+        assert!(!daemon_outdated("dev", "0.4.0"));
     }
 }

@@ -102,18 +102,6 @@ pub fn connect(paths: &Paths) -> Result<Client, Fail> {
     launch::ensure_daemon(paths).map_err(Fail::unreachable)
 }
 
-fn lock_is_free(paths: &Paths) -> bool {
-    let Ok(f) = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(paths.lock_file())
-    else {
-        return true;
-    };
-    f.try_lock().is_ok()
-}
-
 /// `berth daemon proxy --stdio`（S6e）：stdin/stdout 与本机 daemon 的 socket 之间原样搬字节，不解析帧。
 /// 任何一边关了就退出（SSH 断了，proxy 跟着走；daemon 与 pane 照常跑）。
 fn proxy(paths: &Paths, no_start: bool) -> Result<(), Fail> {
@@ -194,7 +182,7 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
             // 等旧 daemon 真正退出（实例锁可以拿到）：socket 先关，锁在它收尾后才释放，
             // 只看 socket 的话紧接着的 `daemon start` 会撞上锁。
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while !lock_is_free(paths) {
+            while !launch::lock_free(paths) {
                 if std::time::Instant::now() >= deadline {
                     return Err(Fail::new(tr!("berthd 没有在 5 秒内退出")));
                 }

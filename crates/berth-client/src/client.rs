@@ -81,6 +81,8 @@ pub struct Client {
     screen: VecDeque<ScreenFrame>,
     /// daemon 握手时说的要告诉用户的事（S6e）。
     warnings: Vec<String>,
+    /// daemon 的版本（握手时报的）。
+    daemon_version: String,
 }
 
 /// 屏幕订阅的帧与 pane 的输出计数（S1b）。
@@ -374,6 +376,11 @@ impl Client {
         &self.warnings
     }
 
+    /// daemon 的版本（握手时报的；老 daemon 没报是空的）。
+    pub fn daemon_version(&self) -> &str {
+        &self.daemon_version
+    }
+
     /// 传输子进程的 pid（本机连接为 None）。
     pub fn transport_pid(&self) -> Option<u32> {
         self.stream.transport_pid()
@@ -447,6 +454,7 @@ impl Client {
             handed_off: false,
             screen: VecDeque::new(),
             warnings: ack.warnings.clone(),
+            daemon_version: ack.daemon_version.clone(),
         };
         while client.snapshot.epoch < ack.epoch {
             client.next()?;
