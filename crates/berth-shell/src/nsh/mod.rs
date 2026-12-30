@@ -2074,6 +2074,9 @@ impl ShellHost for NshShellHost {
         LAYOUTS.lock().expect("layout lock").remove(&w.0);
         SIDEBAR.lock().expect("sidebar lock").remove(&w.0);
         HEADERS.lock().expect("header lock").remove(&w.0);
+        // 排在这个窗口上的确认框、落地页：窗口没了，不再弹（也没人答）。
+        CONFIRMING.lock().expect("confirm lock").remove(&w.0);
+        LANDINGS.lock().expect("landing lock").remove(&w.0);
         wake_engine();
     }
 

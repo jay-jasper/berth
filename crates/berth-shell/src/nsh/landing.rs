@@ -109,8 +109,10 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
         .w(px(240.0))
         .flex_col()
         .items_center()
-        .child(rise(mark, 0, up))
-        .child(rise(
+        // 只有操作行接点击：图形、标题、说明都让给底下的画布（右键菜单、拖文件）。
+        .pointer_events(nsh_core::PointerEvents::BoxNone)
+        .child(deco(rise(mark, 0, up)))
+        .child(deco(rise(
             view().child(
                 text(title)
                     .text_center()
@@ -121,7 +123,7 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
             ),
             1,
             up,
-        ));
+        )));
     // 中文界面多一行英文 slogan（装饰）；英文界面标题已经是它。
     let sub = match (ready, berth_i18n::lang() == berth_i18n::Lang::En) {
         (true, false) => Some("Moor here. Sail far.".to_string()),
@@ -129,7 +131,7 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
         _ => None,
     };
     if let Some(sub) = sub {
-        col = col.child(rise(
+        col = col.child(deco(rise(
             view().mt(px(3.0)).child(
                 text(sub)
                     .text_center()
@@ -138,7 +140,7 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
             ),
             2,
             up,
-        ));
+        )));
     }
     if ready {
         let acts = view()
@@ -171,11 +173,14 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
     }
     for n in l.notes {
         col = col.child(
-            view().mt(px(10.0)).child(
-                text(n)
-                    .text_size(px(fs_small()))
-                    .text_color(tok("fg.secondary")),
-            ),
+            view()
+                .mt(px(10.0))
+                .pointer_events(nsh_core::PointerEvents::None)
+                .child(
+                    text(n)
+                        .text_size(px(fs_small()))
+                        .text_color(tok("fg.secondary")),
+                ),
         );
     }
     let font = look().form.ui_font.clone();
@@ -224,6 +229,7 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
                 .right_0()
                 .flex_row()
                 .justify_center()
+                .pointer_events(nsh_core::PointerEvents::None)
                 .child(rise(
                     view().child(
                         text(hint)
@@ -236,6 +242,13 @@ pub(super) fn layer(handle: u32, l: Landing, left: f32, right: f32) -> AnyElemen
         );
     }
     root.into_element()
+}
+
+/// 装饰（不接点击）：点、右键、拖文件都落到底下的画布上。
+fn deco(e: impl IntoElement) -> nsh_core::element::View {
+    view()
+        .pointer_events(nsh_core::PointerEvents::None)
+        .child(e)
 }
 
 #[cfg(test)]
