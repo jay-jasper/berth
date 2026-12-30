@@ -1557,3 +1557,4 @@
 "回答 Feed 要在 Berth 窗口里点，或在你自己的终端里运行（脚本：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）" = "Answer Feed requests in the Berth window or from your own terminal (scripts: set BERTH_APPROVE_WITHOUT_TTY=1 for the daemon)"
 "改了哪些文件" = "Changed files"
 "全部改动" = "All changes"
+"daemon 停着时这里的输出太多，丢了 {n} 字节；程序会重画" = "Too much output while the daemon was down: {n} bytes lost; the program will redraw"

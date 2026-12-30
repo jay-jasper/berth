@@ -3121,6 +3121,19 @@ impl Daemon {
         let Some(term) = rt.term.as_mut() else {
             return;
         };
+        // 接回持有进程时它的缓冲已经滚过了（daemon 停着时输出太多，或没来得及存检查点）：中间丢了字节。
+        // 接着喂会让画面错位还没人知道——先整屏重置、写一行说明，再抖一下尺寸让程序重画。
+        if let Some(lost) = output_gap(rt.next_offset, offset) {
+            log::warn!(
+                "pane {id}: {lost} bytes of output lost before offset {offset}; resetting the screen"
+            );
+            let _ = term.feed(offset, &gap_notice(lost));
+            if let Some(io) = &rt.io {
+                let (cols, rows) = term.term.size();
+                io.resize(cols, if rows > 1 { rows - 1 } else { rows + 1 });
+                io.resize(cols, rows);
+            }
+        }
         rt.next_offset = rt.next_offset.max(offset + bytes.len() as u64);
         let (replies, events) = term.feed(offset, &bytes);
         match rt.attach {
@@ -5188,5 +5201,44 @@ mod clipboard_tests {
         // 歇久了：又能连着几次，不会越攒越多。
         let taken = (0..20).filter(|n| q.take(ms(60_000 + n))).count();
         assert_eq!(taken, 5);
+    }
+}
+
+/// 下一块输出从 `offset` 开始、期望从 `next` 开始：中间丢了多少字节（接得上、重放旧的都是 None）。
+fn output_gap(next: u64, offset: u64) -> Option<u64> {
+    offset.checked_sub(next).filter(|n| *n > 0)
+}
+
+/// 输出缺口的提示：整屏重置（RIS），再一行暗色的说明。
+fn gap_notice(lost: u64) -> Vec<u8> {
+    format!(
+        "\x1bc\x1b[2m[Berth] {}\x1b[0m\r\n",
+        tr!(
+            "daemon 停着时这里的输出太多，丢了 {n} 字节；程序会重画",
+            n = lost
+        )
+    )
+    .into_bytes()
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::*;
+
+    /// 接回持有进程时，它从缓冲开头续传、中间丢了字节：认出缺口多大；接得上的、重复的不算。
+    #[test]
+    fn output_gap_is_detected() {
+        assert_eq!(output_gap(100, 100), None);
+        assert_eq!(output_gap(100, 50), None, "重放已经喂过的");
+        assert_eq!(output_gap(100, 4196), Some(4096));
+        assert_eq!(output_gap(0, 0), None);
+    }
+
+    /// 缺口提示：先整屏重置，再一行说明丢了多少。
+    #[test]
+    fn gap_notice_resets_then_explains() {
+        let n = gap_notice(4096);
+        assert!(n.starts_with(b"\x1bc"));
+        assert!(String::from_utf8_lossy(&n).contains("4096"));
     }
 }
