@@ -402,3 +402,22 @@ fn save_restore_cursor_keeps_wrap_pending() {
     assert_eq!(rows(&t), ["abcd", "X", ""]);
     assert_eq!(t.cursor(), (1, 1));
 }
+
+/// 全局内存预算（daemon）：把一个 pane 的历史砍到给定字节数以下，从最旧的一端整块丢；新内容照常进来。
+#[test]
+fn scrollback_can_be_trimmed_to_a_budget() {
+    let mut t = Terminal::with_scrollback(80, 24, 8 << 20);
+    let text: String = (0..20_000)
+        .map(|i| format!("line {i} with some text to fill it up\r\n"))
+        .collect();
+    t.feed(text.as_bytes(), &mut Vec::new());
+    let before = t.scrollback();
+    assert!(before.bytes > 256 * 1024, "{before:?}");
+    t.trim_scrollback(before.bytes / 4);
+    let after = t.scrollback();
+    assert!(after.bytes <= before.bytes / 4, "{after:?}");
+    assert!(after.rows < before.rows && after.rows > 0);
+    assert_eq!(after.limit, before.limit, "the per-pane limit stays");
+    t.feed(b"more\r\n", &mut Vec::new());
+    assert!(t.scrollback().rows >= after.rows);
+}

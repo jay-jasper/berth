@@ -38,6 +38,11 @@ impl Terminal {
         t
     }
 
+    /// 把滚动历史砍到 `bytes` 字节以下（从最旧的一端整块丢；上限不变）。
+    pub fn trim_scrollback(&mut self, bytes: usize) {
+        self.screen.history.trim_to(bytes);
+    }
+
     /// 第 y 行的可见文本（裁掉行尾空白）；y 越界时返回空串。
     pub fn row_text(&self, y: u16) -> String {
         if y < self.screen.grid.rows() {

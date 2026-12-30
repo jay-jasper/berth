@@ -31,6 +31,8 @@ pub struct Config {
     pub palette: Vec<u32>,
     /// 每个 pane 的历史最多多少 MiB；0 = 不留。
     pub scrollback_mib: usize,
+    /// 所有 pane 的历史加起来最多多少 MiB；超了先砍没人看的（0 = 不限）。
+    pub scrollback_total_mib: usize,
     pub image_files: bool,
     /// 命令块的样子（块之间的线、失败的红条、选中的底色）；关掉就是普通终端的画法。
     pub blocks: bool,
@@ -310,6 +312,7 @@ impl Default for Config {
             selection: None,
             palette: Vec::new(),
             scrollback_mib: 16,
+            scrollback_total_mib: 512,
             image_files: false,
             blocks: true,
             input_editor: true,
@@ -779,6 +782,10 @@ fn set(c: &mut Config, name: &str, v: &toml::Value) -> Result<(), &'static str> 
                 .filter(|n| (0..=MAX_SCROLLBACK_MIB).contains(n));
             c.scrollback_mib = mib.ok_or(tr!("要 0 到 1024 之间的整数"))? as usize;
         }
+        "terminal.scrollback_total_mib" => {
+            let mib = v.as_integer().filter(|n| (0..=1 << 20).contains(n));
+            c.scrollback_total_mib = mib.ok_or(tr!("要 0 到 1048576 之间的整数"))? as usize;
+        }
         "terminal.image_files" => c.image_files = v.as_bool().ok_or(switch_err())?,
         "terminal.blocks" => c.blocks = v.as_bool().ok_or(switch_err())?,
         "terminal.input_editor" => c.input_editor = v.as_bool().ok_or(switch_err())?,
@@ -928,6 +935,17 @@ fn color(v: &toml::Value) -> Option<u32> {
 mod tests {
     use super::*;
 
+    /// 所有 pane 的历史加起来最多多少 MiB（默认 512；0 = 不限）。
+    #[test]
+    fn scrollback_total_is_settable() {
+        assert_eq!(Config::default().scrollback_total_mib, 512);
+        let (c, w) = parse("[terminal]\nscrollback_total_mib = 2048\n");
+        assert_eq!(c.unwrap().scrollback_total_mib, 2048);
+        assert!(w.is_empty(), "{w:?}");
+        let (_, w) = parse("[terminal]\nscrollback_total_mib = -1\n");
+        assert_eq!(w.len(), 1);
+    }
+
     #[test]
     fn settings_are_written_without_losing_the_rest() {
         let dir = std::env::temp_dir().join(format!("berth-settings-{}", std::process::id()));
@@ -1074,6 +1092,7 @@ mod tests {
                 selection: Some(0x3A5A8A),
                 palette: vec![0, 0xFF0000],
                 scrollback_mib: 0,
+                scrollback_total_mib: 512,
                 image_files: true,
                 blocks: true,
                 input_editor: true,

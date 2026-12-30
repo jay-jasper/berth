@@ -1048,7 +1048,29 @@ impl Daemon {
                     }
                 }
             }
-            false => self.checkpoint_chain(ids),
+            false => {
+                self.enforce_history_budget();
+                self.checkpoint_chain(ids);
+            }
+        }
+    }
+
+    /// 所有 pane 的历史加起来超了 `terminal.scrollback_total_mib`：没人看的先让出来（`budget_plan`）。
+    fn enforce_history_budget(&mut self) {
+        let budget = self.config.scrollback_total_mib.saturating_mul(1024 * 1024);
+        let panes: Vec<(String, usize, bool)> = self
+            .panes
+            .iter()
+            .filter_map(|(id, rt)| {
+                let st = term_core::TermEngine::scrollback(&rt.term.as_ref()?.term);
+                Some((id.clone(), st.bytes, !rt.screen.subs.is_empty()))
+            })
+            .collect();
+        for (id, target) in budget_plan(&panes, budget) {
+            if let Some(term) = self.panes.get_mut(&id).and_then(|rt| rt.term.as_mut()) {
+                log::info!("pane {id}: history trimmed to {target} bytes (total over budget)");
+                term.term.trim_scrollback(target);
+            }
         }
     }
 
@@ -5645,6 +5667,27 @@ impl Daemon {
     }
 }
 
+/// 历史总量超了 `budget`（0 = 不限）：哪些 pane 砍到多少。只砍没人在看的，大的先砍，每个砍一半，
+/// 够了就停（正看着的不动）。`panes`：(pane, 历史字节, 有窗口在看)。
+fn budget_plan(panes: &[(String, usize, bool)], budget: usize) -> Vec<(String, usize)> {
+    let mut total: usize = panes.iter().map(|p| p.1).sum();
+    if budget == 0 || total <= budget {
+        return Vec::new();
+    }
+    let mut cold: Vec<&(String, usize, bool)> = panes.iter().filter(|p| !p.2).collect();
+    cold.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let mut plan = Vec::new();
+    for (id, bytes, _) in cold {
+        if total <= budget {
+            break;
+        }
+        let target = bytes / 2;
+        total -= bytes - target;
+        plan.push((id.clone(), target));
+    }
+    plan
+}
+
 /// 一次输入最多多少字节（持有进程的输入缓冲 8 MiB，留一半余量）。
 const MAX_INPUT: usize = 4 * 1024 * 1024;
 
@@ -5680,6 +5723,29 @@ mod gap_tests {
         assert_eq!(output_gap(100, 50), None, "重放已经喂过的");
         assert_eq!(output_gap(100, 4196), Some(4096));
         assert_eq!(output_gap(0, 0), None);
+    }
+
+    /// 历史总量超了预算：先砍没人看的、再砍占得多的，每个砍一半，直到不超。
+    #[test]
+    fn history_budget_trims_cold_panes_first() {
+        let mib = 1 << 20;
+        let panes = vec![
+            ("hot".to_string(), 100 * mib, true),
+            ("cold-small".to_string(), 50 * mib, false),
+            ("cold-big".to_string(), 300 * mib, false),
+        ];
+        assert!(budget_plan(&panes, 600 * mib).is_empty());
+        let plan = budget_plan(&panes, 300 * mib);
+        assert_eq!(plan, vec![("cold-big".to_string(), 150 * mib)]);
+        let plan = budget_plan(&panes, 200 * mib);
+        assert_eq!(
+            plan,
+            vec![
+                ("cold-big".to_string(), 150 * mib),
+                ("cold-small".to_string(), 25 * mib)
+            ]
+        );
+        assert!(budget_plan(&panes, 0).is_empty(), "0 = no budget");
     }
 
     /// 一次输入（粘贴）最多 4 MiB：再大持有进程的输入缓冲会溢出、断开 daemon。

@@ -671,6 +671,16 @@ impl History {
         self.chunks.back_mut()
     }
 
+    /// 砍到 `bytes` 字节以下：从最旧的一端整块丢（正在写的那块留着）。上限不变，之后照常长回去
+    ///（daemon 的全局内存预算用：没人看的 pane 先让出来）。
+    pub fn trim_to(&mut self, bytes: usize) {
+        while self.bytes() > bytes && self.chunks.len() > 1 {
+            if let Some(old) = self.chunks.pop_front() {
+                self.closed -= old.bytes();
+            }
+        }
+    }
+
     /// 超了上限：从最旧的一端整块丢。
     fn trim(&mut self) {
         while self.bytes() > self.limit {

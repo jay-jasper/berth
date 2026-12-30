@@ -1574,3 +1574,4 @@
 "分支 {b} 最近没有失败的 CI" = "No recent failed CI on branch {b}"
 "已把失败日志交给 agent" = "Handed the failed log to the agent"
 "找不到 pane {p}" = "No pane {p}"
+"要 0 到 1048576 之间的整数" = "Needs an integer from 0 to 1048576"
