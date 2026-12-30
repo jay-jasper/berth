@@ -4200,6 +4200,16 @@ fn form_popup(
                         .child(body),
                 ),
             )
+            // 盖住了标题栏那一条：顶上留一条能拖动窗口的（侧栏收起时没别处可拖）。
+            .child(
+                view()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(36.0))
+                    .window_drag(true),
+            )
             .into_element();
     }
     let dialog = match (nav, tall) {

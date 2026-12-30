@@ -137,7 +137,7 @@ pub fn sections(page: &str, c: &Config) -> Vec<Section> {
                         "language",
                         ("app", "language"),
                         t!("语言"),
-                        t!("界面用的语言；跟系统就照系统的首选语言"),
+                        t!("界面用的语言；跟系统就照系统的首选语言；重启 Berth 后生效"),
                         Kind::Choice(opts(&[
                             ("auto", tr!("跟系统")),
                             ("zh", "中文"),
@@ -540,7 +540,7 @@ pub fn form(
                 true => tr!("搜索结果").to_string(),
                 false => page_title(page).to_string(),
             },
-            summary: tr!("{n} 项 · {m} 组", n = count, m = shown.len()).to_string(),
+            summary: count_summary(count, shown.len()),
         },
     );
     for (title, s) in &shown {
@@ -701,6 +701,19 @@ pub fn edits(
     Ok(out)
 }
 
+/// 「N 项 · M 组」：英文按单复数写（1 item、2 items）。
+fn count_summary(items: usize, groups: usize) -> String {
+    let items = match items {
+        1 => tr!("1 项").to_string(),
+        n => tr!("{n} 项", n = n).to_string(),
+    };
+    let groups = match groups {
+        1 => tr!("1 组").to_string(),
+        n => tr!("{n} 组", n = n).to_string(),
+    };
+    format!("{items} · {groups}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,6 +748,26 @@ mod tests {
             _ => None,
         });
         assert_eq!(tag.as_deref(), Some(tr!("新 pane 生效")));
+    }
+
+    /// 改了要重启才生效的（界面语言）：行上带「重启后生效」。
+    #[test]
+    fn restart_settings_are_tagged() {
+        let f = form("general", &Config::default(), None, None, "");
+        let tag = f.items.iter().find_map(|i| match i {
+            Item::Row { label, tag, .. } if label == tr!("语言") => Some(tag.clone()),
+            _ => None,
+        });
+        assert_eq!(tag.as_deref(), Some(tr!("重启后生效")));
+    }
+
+    /// 「N 项 · M 组」。
+    #[test]
+    fn counts_read_naturally() {
+        assert_eq!(
+            super::count_summary(1, 2),
+            format!("{} · {}", tr!("1 项"), tr!("{n} 组", n = 2))
+        );
     }
 
     #[test]
