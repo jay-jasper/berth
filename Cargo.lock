@@ -487,6 +487,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "prost",
  "rcgen",
+ "regex",
  "rusqlite",
  "rustix",
  "rustls",
