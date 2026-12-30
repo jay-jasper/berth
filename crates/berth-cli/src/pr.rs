@@ -59,7 +59,7 @@ pub fn fix(paths: &Paths, pane: &str, wait: bool) -> Result<(), Fail> {
         .map(|p| p.cwd.clone())
         .ok_or_else(|| Fail {
             code: exit::NOT_FOUND,
-            msg: tr!("找不到 pane {p}", p = pane).into(),
+            msg: tr!("找不到 pane {p}", p = pane),
         })?;
     let dir = Path::new(&dir);
     let branch = Command::new("git")
