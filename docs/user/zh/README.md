@@ -213,6 +213,15 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
   开成一个 Berth pane（侧栏显示它的状态）。做法是给 Claude 一个假的 tmux，只认 agent teams 用到的命令；
   不认的命令记在 `logs/tmux-shim.log`。macOS / Linux。
 
+## 内置的 Claude（API）agent
+
+不想装别家的 agent，可以用 Berth 自带的：`berth chat new --api` 开一个 Chat，直接调 Claude API（模型 `claude-opus-5-6`）。也可以在设置 → agent 里把「Chat pane 起的 agent」填成 `berth acp-claude`，之后新开的 Chat 都用它。
+
+- 凭证：在终端里运行 `ant auth login`（浏览器登录 Claude Console，不用建 key），或者给 daemon 设 `ANTHROPIC_API_KEY`。Berth 自己不存 key。没有凭证时 Chat 里会说怎么登录。
+- 费用记在你的 Console 组织上；每轮结束在想法里显示这一轮用了多少 token。
+- 它能读文件、列目录、搜文字（限在 Chat 的目录里）；写文件、改文件、跑命令照工作区的放手程度先在 Feed 里问你：careful 都问，normal 只问跑命令，free 都不问。命令在一个看得见的 pane 里跑。
+- 想法深浅：`berth acp-claude --effort high`（low / medium / high / xhigh / max，默认 medium）。
+
 ## 让别的 agent 驱动 Berth（MCP）
 
 `berth mcp` 是一个 MCP 服务端（stdio）。在 Claude Desktop、Cursor、Claude Code 这类 MCP 客户端的配置里加上：
@@ -222,7 +231,7 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
 ```
 
 它就能列 pane、开 pane、读屏幕、往 pane 里打字、把活交给 pane 里的 agent（可以等这一轮做完）、看改动、看收件箱、发通知。
-回答 Feed、批准仓库命令这类「批权限」的操作不暴露：外部 agent 不能替自己批。
+回答 Feed、批准仓库命令这类「批权限」的操作不暴露：外部 agent 不能替自己批。agent 停着等你确认时，往那个 pane 打字、发话都会被拒绝；也不能用它起 `berth` 自己。不过它能开 shell、在 shell 里打字，所以这条界线是尽力而为：只接你信得过的 MCP 客户端。
 
 ## 远端机器
 

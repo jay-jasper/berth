@@ -250,6 +250,15 @@ Appearance has two parts you can mix freely: a **style** (layout and shape) and 
   opens as a Berth pane (with its status in the sidebar). It works by giving Claude a fake tmux that only knows the commands agent
   teams uses; unknown commands are logged to `logs/tmux-shim.log`. macOS / Linux.
 
+## Built-in Claude (API) agent
+
+If you would rather not install another agent, use the one that ships with Berth: `berth chat new --api` opens a Chat that calls the Claude API directly (model `claude-opus-5-6`). You can also set "Agent for Chat panes" under Settings → Agents to `berth acp-claude` so every new Chat uses it.
+
+- Credentials: run `ant auth login` in a terminal (browser sign-in to the Claude Console, no key to create), or set `ANTHROPIC_API_KEY` for the daemon. Berth stores no key. Without credentials the Chat tells you how to sign in.
+- Usage is billed to your Console organization; each turn ends with its token usage in the thoughts.
+- It can read files, list directories and search text (inside the Chat's directory). Writing or editing files and running commands ask you in the Feed first, by the workspace autonomy level: careful asks for both, normal asks only before running commands, free asks for neither. Commands run in a visible pane.
+- Thinking depth: `berth acp-claude --effort high` (low / medium / high / xhigh / max, default medium).
+
 ## Let other agents drive Berth (MCP)
 
 `berth mcp` is an MCP server over stdio. Add it to an MCP client such as Claude Desktop, Cursor or Claude Code:
@@ -259,7 +268,7 @@ Appearance has two parts you can mix freely: a **style** (layout and shape) and 
 ```
 
 The client can then list and open panes, read screens, type into panes, hand work to the agent in a pane (and wait for the turn to finish), review changes, read the inbox and post notifications.
-Approving permissions (answering Feed requests, approving repository commands) is not exposed: an outside agent cannot approve itself.
+Approving permissions (answering Feed requests, approving repository commands) is not exposed: an outside agent cannot approve itself. While an agent waits for your confirmation, typing or prompting into its pane is refused, and it cannot start `berth` itself. It can still open a shell and type into it, so this boundary is best-effort: connect only MCP clients you trust.
 
 ## Remote machines
 

@@ -91,8 +91,17 @@ pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
             cwd,
             title,
             from,
+            api,
             argv,
         } => {
+            // 裸的 `berth`：daemon 换成它旁边的那个（远程窗口也是 daemon 那台机器上的）。
+            let (argv, title) = match api {
+                true => (
+                    vec!["berth".to_string(), "acp-claude".to_string()],
+                    title.or(Some("Claude (API)".to_string())),
+                ),
+                false => (argv, title),
+            };
             let cwd = match cwd {
                 Some(c) => c,
                 None => std::env::current_dir().map_err(|e| Fail::new(e.to_string()))?,

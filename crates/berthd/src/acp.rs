@@ -721,6 +721,11 @@ impl Daemon {
         let Some((prog, args)) = argv.split_first() else {
             return Err(tr!("没有给 agent 的命令（config.toml 的 [chat] agent）").into());
         };
+        // 裸的 `berth`（比如内置的 `berth acp-claude`）：用 daemon 旁边的那个，不靠 PATH。
+        let cli = (prog == "berth").then(crate::shims::locate_cli).flatten();
+        let prog = cli
+            .as_ref()
+            .map_or(prog.as_str(), |p| p.to_str().unwrap_or(prog));
         // 接着一个终端 pane 里的会话：那个 pane 报过会话，而且是同一家 agent。
         let (from, load) = match n.from_pane.as_str() {
             "" => (String::new(), None),
@@ -850,7 +855,7 @@ impl Daemon {
                 "chat · {}",
                 Path::new(prog)
                     .file_name()
-                    .map_or(prog.clone(), |f| f.to_string_lossy().into_owned())
+                    .map_or(prog.to_string(), |f| f.to_string_lossy().into_owned())
             ),
             t => t.to_string(),
         };
@@ -2189,13 +2194,14 @@ mod form_tests {
         }}))
         .unwrap();
         let keys: Vec<_> = f.iter().map(|x| x.0.as_str()).collect();
-        assert_eq!(keys, ["b", "e", "n", "s"]);
-        assert_eq!(f[0].1, "OK?");
-        assert_eq!(field_value(&f[3].2, "A"), Some(json!("a")));
+        // 按 agent 给的顺序问。
+        assert_eq!(keys, ["s", "e", "b", "n"]);
+        assert_eq!(f[2].1, "OK?");
+        assert_eq!(field_value(&f[0].2, "A"), Some(json!("a")));
         assert_eq!(field_value(&f[1].2, "y"), Some(json!("y")));
         assert_eq!(field_value(&Field::Bool, "no"), Some(json!(false)));
         assert_eq!(field_value(&Field::Int, "x"), None);
-        assert_eq!(field_value(&f[2].2, "2.5"), Some(json!(2.5)));
+        assert_eq!(field_value(&f[3].2, "2.5"), Some(json!(2.5)));
         // 嵌套的看不懂。
         assert!(form_fields(&json!({"properties": {"o": {"type": "object"}}})).is_none());
     }

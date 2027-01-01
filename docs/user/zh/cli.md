@@ -37,6 +37,7 @@ Commands:
   style           界面风格（布局与造型）：列出、导入、导出风格文件
   events          状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
   mcp             MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth
+  acp-claude      内置的 Claude API agent（ACP，stdio）：Chat pane 用 `berth chat new --api` 起它；凭证用 ANTHROPIC_API_KEY 或 ant auth login
   schema          机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
   doctor          诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
   skill           给 agent 安装教它使用 berth 的 skill（写 ~/.claude/skills/berth/SKILL.md 等）
@@ -1119,6 +1120,7 @@ Options:
       --cwd <CWD>      
       --title <TITLE>  
       --from <FROM>    接着这个终端 pane 里 agent 的会话（agent 要支持 session/load），接上了把它关掉
+      --api            用内置的 Claude API agent（`berth acp-claude`），不用 config.toml 里的
   -h, --help           Print help
 ```
 
@@ -1644,6 +1646,19 @@ Usage: berth mcp
 
 Options:
   -h, --help  Print help
+```
+
+## `berth acp-claude`
+
+```text
+内置的 Claude API agent（ACP，stdio）：Chat pane 用 `berth chat new --api` 起它；凭证用 ANTHROPIC_API_KEY 或 ant auth login
+
+Usage: berth acp-claude [OPTIONS]
+
+Options:
+      --model <MODEL>    [default: claude-opus-5-6]
+      --effort <EFFORT>  想多深：low / medium / high / xhigh / max [default: medium]
+  -h, --help             Print help
 ```
 
 ## `berth schema`

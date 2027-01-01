@@ -204,6 +204,14 @@ pub enum Cmd {
     },
     /// MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth
     Mcp,
+    /// 内置的 Claude API agent（ACP，stdio）：Chat pane 用 `berth chat new --api` 起它；凭证用 ANTHROPIC_API_KEY 或 ant auth login
+    AcpClaude {
+        #[arg(long, default_value = "claude-opus-5-6")]
+        model: String,
+        /// 想多深：low / medium / high / xhigh / max
+        #[arg(long, default_value = "medium")]
+        effort: String,
+    },
     /// 机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
     Schema { path: Vec<String> },
     /// 诊断：版本、配置、daemon、skill、窗口的 GPU、崩溃记录、最近的错误（只读，不拉起 daemon）
@@ -478,6 +486,9 @@ pub enum ChatCmd {
         /// 接着这个终端 pane 里 agent 的会话（agent 要支持 session/load），接上了把它关掉
         #[arg(long)]
         from: Option<String>,
+        /// 用内置的 Claude API agent（`berth acp-claude`），不用 config.toml 里的
+        #[arg(long, conflicts_with = "argv")]
+        api: bool,
         #[arg(last = true)]
         argv: Vec<String>,
     },

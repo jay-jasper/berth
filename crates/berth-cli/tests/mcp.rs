@@ -140,6 +140,78 @@ fn mcp_server_drives_berth() {
         bad["result"]["isError"] == true || bad["error"].is_object(),
         "{bad}"
     );
+    // 不能替用户批：起 Berth 自己不行；agent 停着等确认时，打字、发话都拒绝。
+    let own = call(
+        &mut stdin,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {"name": "new_pane", "arguments": {"command": ["berth", "daemon", "stop"]}}
+        }),
+    );
+    assert_eq!(own["result"]["isError"], true, "{own}");
+    #[cfg(unix)]
+    {
+        let argv = sh(&format!(
+            r"printf '\033]7501;state=blocked:kind=permission:app=codex\033\\'; {}",
+            sleep_cmd(30)
+        ));
+        let made = call(
+            &mut stdin,
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                "params": {"name": "new_pane", "arguments": {"command": argv}}
+            }),
+        );
+        let waiting = made["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .trim()
+            .to_string();
+        let mut blocked = false;
+        for _ in 0..50 {
+            let panes = call(
+                &mut stdin,
+                serde_json::json!({
+                    "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                    "params": {"name": "list_panes", "arguments": {}}
+                }),
+            );
+            let list: serde_json::Value =
+                serde_json::from_str(panes["result"]["content"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            blocked = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|x| x["id"] == waiting.as_str() && x["agent_state"] == "blocked");
+            if blocked {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(blocked, "the pane never reported blocked");
+        for (id, name, args) in [
+            (
+                10,
+                "send_input",
+                serde_json::json!({"pane": waiting, "text": "a", "enter": true}),
+            ),
+            (
+                11,
+                "prompt_agent",
+                serde_json::json!({"pane": waiting, "text": "1"}),
+            ),
+        ] {
+            let r = call(
+                &mut stdin,
+                serde_json::json!({
+                    "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": {"name": name, "arguments": args}
+                }),
+            );
+            assert_eq!(r["result"]["isError"], true, "{name}: {r}");
+        }
+    }
     drop(stdin);
     let _ = child.wait();
 }

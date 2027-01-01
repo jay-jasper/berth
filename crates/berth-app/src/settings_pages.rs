@@ -283,7 +283,9 @@ pub fn sections(page: &str, c: &Config) -> Vec<Section> {
                         "chat_agent",
                         ("chat", "agent"),
                         t!("Chat pane 起的 agent"),
-                        t!("命令与参数，空格隔开（要支持 ACP）"),
+                        t!(
+                            "命令与参数，空格隔开（要支持 ACP）；berth acp-claude 是内置的 Claude API agent"
+                        ),
                         Kind::Words,
                         c.chat_agent.join(" "),
                     ),

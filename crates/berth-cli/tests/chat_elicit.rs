@@ -116,14 +116,14 @@ fn a_form_is_asked_and_answered() {
         found.is_some()
     });
     let (id, req) = found.unwrap();
-    // 每个字段一问（按字段名排）。
+    // 每个字段一问（按 agent 给的顺序）。
     let qs: Vec<String> = req["questions"]
         .as_array()
         .unwrap()
         .iter()
         .map(|q| q["question"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(qs, ["Count", "Note", "Go ahead", "Strategy"], "{req}");
+    assert_eq!(qs, ["Strategy", "Note", "Count", "Go ahead"], "{req}");
     let id = id.to_string();
     ok(berth(
         &p,

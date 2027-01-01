@@ -147,8 +147,8 @@ impl Daemon {
         };
         match self.deliverable(&id) {
             Err(why) => return self.reject(req_id, Reason::Busy, why),
-            // 要等这一轮：agent 正停着等你确认时送进去只会被当成对确认的回答。
-            Ok(AgentState::Blocked) if p.wait => {
+            // agent 正停着等你确认：送进去只会被当成对确认的回答（等不等这一轮都一样）。
+            Ok(AgentState::Blocked) => {
                 return self.reject(
                     req_id,
                     Reason::AgentBlocked,

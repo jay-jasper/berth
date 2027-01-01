@@ -517,6 +517,9 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
         Cmd::Mcp => crate::mcp::run(paths),
+        Cmd::AcpClaude { model, effort } => {
+            crate::acp_claude::run(crate::acp_claude::Options { model, effort })
+        }
         Cmd::Pr {
             action: crate::cli::PrCmd::Fix { pane, wait },
         } => crate::pr::fix(paths, &pane, wait),

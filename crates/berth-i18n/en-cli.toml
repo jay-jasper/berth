@@ -207,3 +207,6 @@
 "这个 pane 所在分支最近一次失败的 CI：取失败日志的末尾交给 pane 里的 agent（用本机的 gh）" = "Latest failed CI on this pane's branch: hand the end of the failed log to the agent in the pane (uses local gh)"
 "等 agent 做完这一轮" = "Wait for the agent to finish the turn"
 "MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth" = "MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth"
+"内置的 Claude API agent（ACP，stdio）：Chat pane 用 `berth chat new --api` 起它；凭证用 ANTHROPIC_API_KEY 或 ant auth login" = "Built-in Claude API agent (ACP over stdio): start it in a Chat pane with `berth chat new --api`; credentials come from ANTHROPIC_API_KEY or ant auth login"
+"想多深：low / medium / high / xhigh / max" = "How hard to think: low / medium / high / xhigh / max"
+"用内置的 Claude API agent（`berth acp-claude`），不用 config.toml 里的" = "Use the built-in Claude API agent (`berth acp-claude`) instead of the one in config.toml"

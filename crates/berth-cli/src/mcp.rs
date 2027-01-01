@@ -34,7 +34,7 @@ fn tools() -> Value {
               "pane": { "type": "string" },
               "lines": { "type": "integer", "minimum": 0, "description": "0 = current screen" }
           }), &["pane"]) },
-        { "name": "send_input", "description": "Type text into a pane (like the user typing). Set enter to press Return after it.",
+        { "name": "send_input", "description": "Type text into a pane (like the user typing). Set enter to press Return after it. Refused while the pane's agent waits for the user's confirmation (only the user answers those).",
           "inputSchema": obj(json!({
               "pane": { "type": "string" }, "text": { "type": "string" }, "enter": { "type": "boolean" }
           }), &["pane", "text"]) },
@@ -68,6 +68,33 @@ fn state_name(s: i32) -> &'static str {
         AgentState::Blocked => "blocked",
         AgentState::Error => "error",
     }
+}
+
+/// 这个 pane 的 agent 正停着等用户确认：这时打进去的字会被当成回答（MCP 客户端不能替用户批）。
+fn refuse_if_blocked(c: &mut Client, pane: &str) -> Result<(), String> {
+    let blocked = c.snapshot().panes.iter().any(|p| {
+        (p.id == pane || p.id.starts_with(pane))
+            && p.status
+                .as_ref()
+                .is_some_and(|s| s.state == AgentState::Blocked as i32)
+    });
+    match blocked {
+        true => Err(format!(
+            "the agent in {pane} is waiting for the user's confirmation; only the user can answer it in Berth"
+        )),
+        false => Ok(()),
+    }
+}
+
+/// 起的是 Berth 自己（`berth feed answer`、`berth daemon stop` 之类）：不给 MCP 客户端。
+fn is_berth(argv: &[String]) -> bool {
+    argv.first().is_some_and(|a| {
+        let name = std::path::Path::new(a)
+            .file_stem()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        name == "berth" || name == "berthd"
+    })
 }
 
 fn connect(paths: &Paths) -> Result<Client, String> {
@@ -114,6 +141,9 @@ fn call(paths: &Paths, name: &str, args: &Value) -> Result<String, String> {
                 .as_array()
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
                 .unwrap_or_default();
+            if is_berth(&argv) {
+                return Err("new_pane can't run berth itself".into());
+            }
             let cwd = match args["cwd"].as_str() {
                 Some(d) => d.to_string(),
                 None => std::env::var("HOME").unwrap_or_default(),
@@ -139,6 +169,7 @@ fn call(paths: &Paths, name: &str, args: &Value) -> Result<String, String> {
             }
             // 先确认 pane 在（输入是数据流，daemon 不回应），发完再来一次往返等它处理完。
             c.capture(pane, 1).map_err(|e| e.to_string())?;
+            refuse_if_blocked(&mut c, pane)?;
             c.input(pane, term_proto::msg::pane_input::Event::Raw(bytes))
                 .map_err(|e| e.to_string())?;
             c.capture(pane, 1).map_err(|e| e.to_string())?;

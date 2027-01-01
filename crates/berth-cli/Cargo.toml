@@ -13,6 +13,11 @@ name = "berth"
 path = "src/main.rs"
 
 [dependencies]
+# 内置的 Claude API harness（`berth acp-claude`）：Anthropic 官方 Rust SDK（beta，锁版本）。
+anthropic = { version = "=0.5.0", default-features = false, features = ["rustls-no-provider", "rt-tokio"] }
+# SDK 不带加密实现：和 daemon 一样用 ring（不要 aws-lc 那一套 C 代码）。
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+tokio = { workspace = true, features = ["process"] }
 berth-i18n = { path = "../berth-i18n" }
 berth-client = { path = "../berth-client" }
 berth-theme = { path = "../berth-theme" }
@@ -24,6 +29,7 @@ toml.workspace = true
 qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
+anthropic = { version = "=0.5.0", default-features = false, features = ["rustls-no-provider", "rt-tokio", "test-util"] }
 berth-git = { path = "../berth-git" }
 berthd = { path = "../berthd" }
 berth-session = { path = "../berth-session" }
