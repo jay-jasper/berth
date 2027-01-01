@@ -468,6 +468,7 @@ dependencies = [
  "clap",
  "libc",
  "qrcode",
+ "reqwest",
  "rustix",
  "rustls",
  "serde_json",

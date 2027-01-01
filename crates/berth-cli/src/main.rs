@@ -2,6 +2,7 @@
 
 mod acp_api;
 mod agent;
+mod ai;
 mod attach;
 mod browser;
 mod chat;

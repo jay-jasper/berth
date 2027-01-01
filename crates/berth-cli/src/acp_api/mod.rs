@@ -8,6 +8,13 @@
 //!   写文件、开终端由 Berth 拦下问用户；列目录、搜文字在本进程里只读地做（限在会话目录里）。
 
 mod anthropic;
+mod openai;
+
+/// HTTP 客户端（SDK、reqwest）都不带加密实现：和 daemon 一样用 ring（不用另外的构建工具）。装过就算了。
+pub(crate) fn tls() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -69,6 +76,7 @@ pub struct Step {
 /// 跟模型说话的一层（每家各自存对话）。
 enum Backend {
     Anthropic(anthropic::Model),
+    OpenAi(openai::Model),
 }
 
 impl Backend {
@@ -80,18 +88,21 @@ impl Backend {
     ) -> Result<Option<Step>, String> {
         match self {
             Backend::Anthropic(m) => m.step(wire, sid, cancel).await,
+            Backend::OpenAi(m) => m.step(wire, sid, cancel).await,
         }
     }
 
     fn push_user(&mut self, text: String) {
         match self {
             Backend::Anthropic(m) => m.push_user(text),
+            Backend::OpenAi(m) => m.push_user(text),
         }
     }
 
     fn push_results(&mut self, results: Vec<ToolResult>) {
         match self {
             Backend::Anthropic(m) => m.push_results(results),
+            Backend::OpenAi(m) => m.push_results(results),
         }
     }
 }
@@ -110,6 +121,33 @@ fn backend(opts: &Options, cwd: &Path) -> Result<Backend, String> {
             opts.effort.clone(),
             system,
         ))),
+        Some(berth_client::ai::Wire::OpenAi) => {
+            let model = opts.model.clone().ok_or_else(|| {
+                berth_i18n::tr!("还没给 {name} 选模型：在设置 → AI 里选一个", name = p.name)
+                    .to_string()
+            })?;
+            let (_, key) = berth_client::ai::keys::resolve(p, &*crate::ai::store(), &|n| {
+                std::env::var(n).ok()
+            });
+            let missing = (!p.local).then(|| {
+                berth_i18n::tr!(
+                    "没有 {name} 的 key：在设置 → AI 里填，或者给 daemon 设环境变量 {env}",
+                    name = p.name,
+                    env = p.env.first().copied().unwrap_or("")
+                )
+                .to_string()
+            });
+            Ok(Backend::OpenAi(openai::Model::new(
+                p.name.to_string(),
+                opts.base_url
+                    .clone()
+                    .unwrap_or_else(|| p.base_url.to_string()),
+                key,
+                missing,
+                model,
+                system,
+            )))
+        }
         _ => Err(berth_i18n::tr!("内置 agent 还不支持 {name}", name = p.name).to_string()),
     }
 }
@@ -168,9 +206,7 @@ enum Incoming {
 }
 
 pub fn run(opts: Options) -> Result<(), Fail> {
-    // SDK 不带加密实现：和 daemon 一样用 ring（不用另外的构建工具）。
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    tls();
     let wire = Arc::new(Wire {
         out: Mutex::new(Box::new(std::io::stdout())),
         next: AtomicU64::new(1),
@@ -942,6 +978,7 @@ mod tests {
     fn history(s: &Session) -> &Vec<::anthropic::types::beta::messages::BetaMessageParam> {
         match &s.backend {
             Backend::Anthropic(m) => &m.history,
+            Backend::OpenAi(_) => unreachable!(),
         }
     }
 
