@@ -36,6 +36,7 @@ use crate::types::{
 };
 
 pub mod appearance;
+pub mod brand;
 pub mod chat_view;
 mod chrome;
 mod controls;

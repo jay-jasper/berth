@@ -223,24 +223,9 @@ pub(super) fn ring_look(r: Ring) -> Option<(Icon, &'static str)> {
     }
 }
 
-/// 已知 agent 的颜色与首字母（不用官方标志：品牌规范没查清之前用带色的首字母方块）。
+/// agent 的颜色与首字母（供应商目录里的；认不出的按名字取色）。空 = 不是 agent。
 fn agent_tile(agent: &str) -> (u32, String) {
-    match agent {
-        "claude" => (0xd97757, "C".into()),
-        "codex" => (0x10a37f, "X".into()),
-        "gemini" => (0x4285f4, "G".into()),
-        "" => (0, String::new()),
-        other => {
-            let h = other
-                .bytes()
-                .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
-            const HUES: [u32; 6] = [0x7b61ff, 0xe0306f, 0x2ec4b6, 0xf59f00, 0x3a86ff, 0x8f5bd8];
-            (
-                HUES[(h % 6) as usize],
-                other.chars().next().unwrap_or('?').to_uppercase().collect(),
-            )
-        }
-    }
+    super::brand::tile_of(agent).map_or((0, String::new()), |(c, l)| (c, l.to_string()))
 }
 
 /// pane 行左边 20 pt 的方块：agent 首字母或终端图标，右下角状态点。

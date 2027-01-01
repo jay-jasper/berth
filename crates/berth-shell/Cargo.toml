@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 berth-i18n = { path = "../berth-i18n" }
+# 供应商目录（图标方块的颜色、字母）。
+berth-client = { path = "../berth-client" }
 berth-theme = { path = "../berth-theme" }
 berth-render = { path = "../berth-render" }
 thiserror.workspace = true
