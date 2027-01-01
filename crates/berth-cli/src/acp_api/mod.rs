@@ -1,12 +1,13 @@
-//! `berth acp-claude`：内置的 Claude API harness，做成一个 ACP agent（stdio 上的 JSON-RPC，一行一条）。
+//! `berth acp-api`：内置的 API agent，做成一个 ACP agent（stdio 上的 JSON-RPC，一行一条）。
 //! Berth 的 Chat pane 把它当作普通的 ACP agent 起（`berth chat new --api`）：卡片、Feed 批准、目录限制、
 //! 可见的终端都由 Berth 那一侧照旧处理。它跑在 daemon 那台机器上，远程窗口也能用；别的 ACP 客户端也能用它。
 //!
-//! 里面用 Anthropic 官方 Rust SDK 调 Messages API，自己跑工具循环：
+//! 这里是各家共用的部分：ACP 线路、会话、取消、工具与工具循环。跟模型说话的一层在 `Backend` 里：
+//! Claude 走官方 SDK（`anthropic.rs`），别家走 OpenAI 兼容接口（`openai.rs`）。
 //! - 读文件、写文件、跑命令走 ACP 向客户端要（`fs/read_text_file`、`fs/write_text_file`、`terminal/*`）——
 //!   写文件、开终端由 Berth 拦下问用户；列目录、搜文字在本进程里只读地做（限在会话目录里）。
-//! - 流式；自适应思考（界面显示摘要）；拒答时服务端兜底换模型；提示缓存；对话只追加、不改写。
-//! - 凭证照 SDK 的默认查找：`ANTHROPIC_API_KEY`，或 `ant auth login` 登录过的。
+
+mod anthropic;
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -14,14 +15,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use anthropic::Client;
-use anthropic::types::beta::messages::{
-    BetaCacheControl, BetaCacheControlEphemeral, BetaContentBlock, BetaContentBlockDelta,
-    BetaContextManagementConfig, BetaContextManagementConfigEdit, BetaFallbacksParam,
-    BetaMessageParam, BetaMessageStreamEvent, BetaStopReason, BetaThinkingConfigAdaptive,
-    BetaThinkingDisplayMode, BetaTool, BetaToolInputSchema, BetaToolResultBlockParam,
-    BetaToolUseBlock, MessageCreateParams,
-};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -32,10 +25,93 @@ const MAX_STEPS: usize = 60;
 /// 交给模型的工具输出最多多少字节（取末尾）。
 const MAX_TOOL_OUTPUT: usize = 24 * 1024;
 
-/// 命令行参数：模型、effort。
+/// 命令行参数。
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
-    pub model: String,
+    /// 供应商（`berth_client::ai` 目录里的 id）。
+    pub provider: String,
+    pub model: Option<String>,
     pub effort: String,
+    pub base_url: Option<String>,
+}
+
+/// 模型要调的一个工具。输入解析不了：`Err`（照样要给它一个结果）。
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Result<Value, String>,
+}
+
+pub struct ToolResult {
+    pub id: String,
+    pub text: String,
+    pub is_error: bool,
+}
+
+/// 这一步为什么停。
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    ToolUse,
+    Pause,
+    End,
+    MaxTokens,
+    Refusal,
+    Other(String),
+}
+
+/// 问了一次模型：怎么停的、要调的工具、用量（输入、读缓存、输出）。
+pub struct Step {
+    pub stop: Stop,
+    pub calls: Vec<ToolCall>,
+    pub usage: (i64, i64, i64),
+}
+
+/// 跟模型说话的一层（每家各自存对话）。
+enum Backend {
+    Anthropic(anthropic::Model),
+}
+
+impl Backend {
+    async fn step(
+        &mut self,
+        wire: &Wire,
+        sid: &str,
+        cancel: &Cancel,
+    ) -> Result<Option<Step>, String> {
+        match self {
+            Backend::Anthropic(m) => m.step(wire, sid, cancel).await,
+        }
+    }
+
+    fn push_user(&mut self, text: String) {
+        match self {
+            Backend::Anthropic(m) => m.push_user(text),
+        }
+    }
+
+    fn push_results(&mut self, results: Vec<ToolResult>) {
+        match self {
+            Backend::Anthropic(m) => m.push_results(results),
+        }
+    }
+}
+
+/// 照选项建后端。
+fn backend(opts: &Options, cwd: &Path) -> Result<Backend, String> {
+    let system = system_prompt(cwd);
+    let p = berth_client::ai::find(&opts.provider)
+        .ok_or_else(|| format!("unknown provider `{}`", opts.provider))?;
+    match p.wire {
+        Some(berth_client::ai::Wire::Anthropic) => Ok(Backend::Anthropic(anthropic::Model::new(
+            ::anthropic::Client::from_env().ok(),
+            opts.model
+                .clone()
+                .unwrap_or_else(|| "claude-opus-5-6".into()),
+            opts.effort.clone(),
+            system,
+        ))),
+        _ => Err(berth_i18n::tr!("内置 agent 还不支持 {name}", name = p.name).to_string()),
+    }
 }
 
 /// 往客户端写的一侧：一行一条；向客户端发的请求按编号等回复。
@@ -75,10 +151,10 @@ impl Wire {
     }
 }
 
-/// 一个会话：目录、对话（只追加）。
+/// 一个会话：目录、跟模型说话的一层（对话在里面，只追加）。
 struct Session {
     cwd: PathBuf,
-    history: Vec<BetaMessageParam>,
+    backend: Backend,
 }
 
 /// 从客户端来的请求（交给主循环）。
@@ -156,7 +232,6 @@ fn read_stdin(wire: &Wire, tx: &mpsc::UnboundedSender<Incoming>) {
 async fn serve(wire: Arc<Wire>, mut rx: mpsc::UnboundedReceiver<Incoming>, opts: Options) {
     let opts = Arc::new(opts);
     let sessions: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<Session>>>>> = Arc::default();
-    let client: Arc<Option<Client>> = Arc::new(Client::from_env().ok());
     // 每个会话最近一轮的取消信号。
     let mut cancels: HashMap<String, Arc<Cancel>> = HashMap::new();
     while let Some(msg) = rx.recv().await {
@@ -177,13 +252,17 @@ async fn serve(wire: Arc<Wire>, mut rx: mpsc::UnboundedReceiver<Incoming>, opts:
                 ),
                 "session/new" => {
                     let cwd = PathBuf::from(params["cwd"].as_str().unwrap_or("."));
+                    let backend = match backend(&opts, &cwd) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            wire.respond(&id, Err(e));
+                            continue;
+                        }
+                    };
                     let sid = format!("s{}", wire.next.fetch_add(1, Ordering::Relaxed));
                     sessions.lock().expect("sessions").insert(
                         sid.clone(),
-                        Arc::new(tokio::sync::Mutex::new(Session {
-                            cwd,
-                            history: Vec::new(),
-                        })),
+                        Arc::new(tokio::sync::Mutex::new(Session { cwd, backend })),
                     );
                     wire.respond(&id, Ok(json!({ "sessionId": sid })));
                 }
@@ -196,13 +275,10 @@ async fn serve(wire: Arc<Wire>, mut rx: mpsc::UnboundedReceiver<Incoming>, opts:
                     let text = prompt_text(&params["prompt"]);
                     let cancel = Arc::new(Cancel::default());
                     cancels.insert(sid.clone(), cancel.clone());
-                    let (wire, client, opts) = (wire.clone(), client.clone(), opts.clone());
+                    let wire = wire.clone();
                     tokio::spawn(async move {
                         let mut sess = sess.lock().await;
-                        let r = match client.as_ref() {
-                            Some(c) => turn(&wire, c, &opts, &sid, &mut sess, &cancel, text).await,
-                            None => Err(no_credentials()),
-                        };
+                        let r = turn(&wire, &sid, &mut sess, &cancel, text).await;
                         match r {
                             Ok(stop) => wire.respond(&id, Ok(json!({ "stopReason": stop }))),
                             // 出错：Chat 里说清楚，这一轮按出错结束（不算做完）。
@@ -247,13 +323,6 @@ impl Cancel {
             woken.await;
         }
     }
-}
-
-fn no_credentials() -> String {
-    berth_i18n::tr!(
-        "没有 Claude 凭证：在终端里运行 ant auth login（浏览器登录），或者给 daemon 设 ANTHROPIC_API_KEY，然后重开这个 Chat"
-    )
-    .to_string()
 }
 
 /// ACP 的提示（内容块数组）里的文字。
@@ -302,18 +371,10 @@ Keep replies short and concrete; put code in fenced blocks.",
     )
 }
 
-/// 工具的定义（JSON Schema）。
-fn tools() -> Vec<BetaTool> {
-    let t = |name: &str, desc: &str, schema: Value| {
-        BetaTool::new(
-            name,
-            BetaToolInputSchema::try_from(schema).expect("valid schema"),
-        )
-        .description(desc)
-        .eager_input_streaming(true)
-    };
+/// 工具的定义（名字、说明、JSON Schema），各家共用。
+fn tool_specs() -> Vec<(&'static str, &'static str, Value)> {
     vec![
-        t(
+        (
             "read_file",
             "Read a text file in the project. Optional line (1-based) and limit narrow it.",
             json!({ "type": "object", "properties": {
@@ -322,14 +383,14 @@ fn tools() -> Vec<BetaTool> {
                 "limit": { "type": "integer", "minimum": 1 }
             }, "required": ["path"], "additionalProperties": false }),
         ),
-        t(
+        (
             "list_files",
             "List a directory in the project (directories end with /).",
             json!({ "type": "object", "properties": {
                 "path": { "type": "string", "description": "Directory; default is the project root" }
             }, "additionalProperties": false }),
         ),
-        t(
+        (
             "search",
             "Search the project's files for a regular expression; returns file:line:text matches.",
             json!({ "type": "object", "properties": {
@@ -337,21 +398,21 @@ fn tools() -> Vec<BetaTool> {
                 "path": { "type": "string", "description": "Directory or file to search; default is the project root" }
             }, "required": ["pattern"], "additionalProperties": false }),
         ),
-        t(
+        (
             "write_file",
             "Create or overwrite a file with the given content. Asks the user first.",
             json!({ "type": "object", "properties": {
                 "path": { "type": "string" }, "content": { "type": "string" }
             }, "required": ["path", "content"], "additionalProperties": false }),
         ),
-        t(
+        (
             "edit_file",
             "Replace one exact occurrence of old_text with new_text in a file. Fails if old_text is missing or appears more than once. Asks the user first.",
             json!({ "type": "object", "properties": {
                 "path": { "type": "string" }, "old_text": { "type": "string" }, "new_text": { "type": "string" }
             }, "required": ["path", "old_text", "new_text"], "additionalProperties": false }),
         ),
-        t(
+        (
             "run_command",
             "Run a shell command in the project directory, in a terminal pane the user can see. Waits for it to finish and returns the exit code and the end of the output. Asks the user first.",
             json!({ "type": "object", "properties": {
@@ -364,123 +425,70 @@ fn tools() -> Vec<BetaTool> {
 /// 一轮：问模型、跑工具，直到它答完（或取消、出错、到上限）。返回 ACP 的 stopReason。
 async fn turn(
     wire: &Wire,
-    client: &Client,
-    opts: &Options,
     sid: &str,
     sess: &mut Session,
     cancel: &Cancel,
     text: String,
 ) -> Result<&'static str, String> {
-    sess.history.push(BetaMessageParam::user(text));
+    let cwd = sess.cwd.clone();
+    sess.backend.push_user(text);
     let mut used = (0i64, 0i64, 0i64);
     for _ in 0..MAX_STEPS {
         if cancel.is_set() {
             return Ok("cancelled");
         }
-        let mut params = MessageCreateParams::new(opts.model.clone(), sess.history.clone(), 64000)
-            .system(system_prompt(&sess.cwd))
-            .thinking(
-                BetaThinkingConfigAdaptive::new().display(BetaThinkingDisplayMode::Summarized),
-            )
-            .add_beta("server-side-fallback-2026-07-01")
-            .fallbacks(BetaFallbacksParam::Default)
-            // 提示缓存：对话只追加，前面的每次都能读缓存。
-            .cache_control(BetaCacheControl::Ephemeral(BetaCacheControlEphemeral::new()))
-            // 聊得很长：服务端把早先的压缩成摘要（摘要块照样追加回对话，不显示给用户）。
-            .add_beta("compact-2026-01-12")
-            .context_management(
-                BetaContextManagementConfig::new()
-                    .add_edit(BetaContextManagementConfigEdit::compact_20260112()),
-            );
-        params = apply_effort(params, &opts.effort);
-        for tool in tools() {
-            params = params.add_tool(tool);
-        }
-        let mut stream = client
-            .beta()
-            .messages()
-            .create_stream(params)
-            .accumulate()
-            .await
-            .map_err(|e| api_error(&e.to_string()))?;
-        let mut stopped = false;
-        while let Some(event) = stream
-            .try_next()
-            .await
-            .map_err(|e| api_error(&e.to_string()))?
-        {
-            if cancel.is_set() {
-                stopped = true;
-                break;
-            }
-            if let Some(t) = event.text_delta() {
-                say(wire, sid, t);
-            } else if let BetaMessageStreamEvent::ContentBlockDelta(d) = &event
-                && let BetaContentBlockDelta::Thinking(th) = &d.delta
-            {
-                think(wire, sid, &th.thinking);
-            }
-        }
-        if stopped {
+        let Some(step) = sess.backend.step(wire, sid, cancel).await? else {
             return Ok("cancelled");
-        }
-        let mut message = stream
-            .final_message()
-            .await
-            .map_err(|e| api_error(&e.to_string()))?;
-        used.0 += message.usage.input_tokens;
-        used.1 += message.usage.cache_read_input_tokens.unwrap_or(0);
-        used.2 += message.usage.output_tokens;
-        // API 不收空的文字块。
-        message
-            .content
-            .retain(|b| !matches!(b, BetaContentBlock::Text(t) if t.text.is_empty()));
-        let stop = message.stop_reason.clone();
-        let calls: Vec<BetaToolUseBlock> = message.tool_uses().cloned().collect();
-        sess.history.push(message.into());
+        };
+        used.0 += step.usage.0;
+        used.1 += step.usage.1;
+        used.2 += step.usage.2;
         // 不跑工具就结束（截断、拒绝……）：每个工具调用也得有结果，不然下一轮 API 不收这段对话。
-        let runs = matches!(
-            stop,
-            Some(BetaStopReason::ToolUse | BetaStopReason::PauseTurn)
-        );
-        if !runs && !calls.is_empty() {
-            let results: Vec<_> = calls
+        let runs = matches!(step.stop, Stop::ToolUse | Stop::Pause);
+        if !runs && !step.calls.is_empty() {
+            let results = step
+                .calls
                 .iter()
-                .map(|c| c.error_result("Not run: the reply stopped before the call was complete."))
+                .map(|c| {
+                    failed(
+                        c,
+                        "Not run: the reply stopped before the call was complete.",
+                    )
+                })
                 .collect();
-            sess.history.push(BetaMessageParam::user(results));
+            sess.backend.push_results(results);
         }
-        match stop {
-            Some(BetaStopReason::ToolUse) => {
+        match step.stop {
+            Stop::ToolUse => {
                 let mut results = Vec::new();
-                for call in &calls {
+                for call in &step.calls {
                     // 取消了：剩下的不跑（也不再弹批准），照样给出结果。
                     results.push(match cancel.is_set() {
-                        true => call.error_result("Cancelled by the user."),
-                        false => run_tool(wire, sid, &sess.cwd, call, cancel).await,
+                        true => failed(call, "Cancelled by the user."),
+                        false => run_tool(wire, sid, &cwd, call, cancel).await,
                     });
                 }
-                sess.history.push(BetaMessageParam::user(results));
+                sess.backend.push_results(results);
             }
-            Some(BetaStopReason::PauseTurn) => {}
-            Some(BetaStopReason::EndTurn) | None => {
+            Stop::Pause => {}
+            Stop::End => {
                 usage_note(wire, sid, used);
                 return Ok("end_turn");
             }
-            Some(BetaStopReason::MaxTokens) => {
+            Stop::MaxTokens => {
                 usage_note(wire, sid, used);
                 return Ok("max_tokens");
             }
-            Some(BetaStopReason::Refusal) => {
+            Stop::Refusal => {
                 say(
                     wire,
                     sid,
-                    &format!("\n\n{}", berth_i18n::tr!("（Claude 拒绝了这个请求）")),
+                    &format!("\n\n{}", berth_i18n::tr!("（模型拒绝了这个请求）")),
                 );
                 return Ok("refusal");
             }
-            Some(other) => {
-                say(wire, sid, &format!("\n\n(stopped: {other:?})"));
+            Stop::Other(why) => {
+                say(wire, sid, &format!("\n\n(stopped: {why})"));
                 return Ok("end_turn");
             }
         }
@@ -493,16 +501,12 @@ async fn turn(
     Ok("max_turn_requests")
 }
 
-fn apply_effort(params: MessageCreateParams, effort: &str) -> MessageCreateParams {
-    use anthropic::types::beta::messages::{BetaEffortLevel, BetaOutputConfig};
-    let level = match effort {
-        "low" => BetaEffortLevel::Low,
-        "high" => BetaEffortLevel::High,
-        "xhigh" => BetaEffortLevel::XHigh,
-        "max" => BetaEffortLevel::Max,
-        _ => BetaEffortLevel::Medium,
-    };
-    params.output_config(BetaOutputConfig::new().effort(level))
+fn failed(call: &ToolCall, why: &str) -> ToolResult {
+    ToolResult {
+        id: call.id.clone(),
+        text: why.to_string(),
+        is_error: true,
+    }
 }
 
 /// 这一轮用了多少 token（写在思考里：不混进回答）。
@@ -512,23 +516,6 @@ fn usage_note(wire: &Wire, sid: &str, (input, cached, output): (i64, i64, i64)) 
         sid,
         &format!("\n[tokens: input {input} · cache read {cached} · output {output}]"),
     );
-}
-
-/// API 出错：说人话。
-fn api_error(e: &str) -> String {
-    let lower = e.to_lowercase();
-    if lower.contains("credit balance") {
-        berth_i18n::tr!("Claude API 额度不足：在 Console 的 Billing 里充值").to_string()
-    } else if lower.contains("no credential")
-        || lower.contains("authentication")
-        || lower.contains("invalid_grant")
-    {
-        no_credentials()
-    } else if lower.contains("rate_limit") || lower.contains("rate limit") {
-        berth_i18n::tr!("Claude API 限流了，过一会儿再试").to_string()
-    } else {
-        format!("Claude API: {e}")
-    }
 }
 
 /// 把工具输出截到末尾。
@@ -575,12 +562,12 @@ async fn run_tool(
     wire: &Wire,
     sid: &str,
     cwd: &Path,
-    call: &BetaToolUseBlock,
+    call: &ToolCall,
     cancel: &Cancel,
-) -> BetaToolResultBlockParam {
-    let input: Value = match call.parse_input::<Value>() {
-        Ok(v) => v,
-        Err(e) => return call.error_result(format!("INVALID_JSON: {e}")),
+) -> ToolResult {
+    let input: Value = match &call.input {
+        Ok(v) => v.clone(),
+        Err(e) => return failed(call, &format!("INVALID_JSON: {e}")),
     };
     let title = match call.name.as_str() {
         "read_file" | "write_file" | "edit_file" | "list_files" => {
@@ -615,8 +602,12 @@ async fn run_tool(
                 "content": [{ "type": "content", "content": { "type": "text", "text": tail(&text) } }] }),
     );
     match out {
-        Ok(t) => call.result(tail(&t)),
-        Err(e) => call.error_result(e),
+        Ok(t) => ToolResult {
+            id: call.id.clone(),
+            text: tail(&t),
+            is_error: false,
+        },
+        Err(e) => failed(call, &e),
     }
 }
 
@@ -833,7 +824,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    use anthropic::transport::mock::MockHttpClient;
+    use ::anthropic::Client;
+    use ::anthropic::transport::mock::MockHttpClient;
 
     /// 写到内存里的 `Wire`（测试看它发给客户端的）。
     #[derive(Clone, Default)]
@@ -935,18 +927,38 @@ mod tests {
             .unwrap()
     }
 
-    fn session(cwd: &Path) -> Session {
+    fn session(cwd: &Path, mock: &MockHttpClient) -> Session {
         Session {
             cwd: cwd.to_path_buf(),
-            history: Vec::new(),
+            backend: Backend::Anthropic(anthropic::Model::new(
+                Some(client(mock)),
+                "claude-opus-5-6".into(),
+                "medium".into(),
+                system_prompt(cwd),
+            )),
         }
     }
 
-    fn opts() -> Options {
-        Options {
-            model: "claude-opus-5-6".into(),
-            effort: "medium".into(),
+    fn history(s: &Session) -> &Vec<::anthropic::types::beta::messages::BetaMessageParam> {
+        match &s.backend {
+            Backend::Anthropic(m) => &m.history,
         }
+    }
+
+    #[test]
+    fn acp_claude_alias_means_claude() {
+        use clap::Parser;
+        let cli =
+            crate::cli::Cli::try_parse_from(["berth", "acp-claude", "--effort", "high"]).unwrap();
+        assert_eq!(
+            crate::commands::acp_options(cli.cmd).unwrap(),
+            Options {
+                provider: "claude".into(),
+                model: Some("claude-opus-5-6".into()),
+                effort: "high".into(),
+                base_url: None,
+            }
+        );
     }
 
     #[tokio::test]
@@ -962,11 +974,9 @@ mod tests {
         );
         reply(&mock, "There is notes.txt.", None);
         let buf = Buf::default();
-        let mut sess = session(&dir);
+        let mut sess = session(&dir, &mock);
         let stop = turn(
             &wire(&buf),
-            &client(&mock),
-            &opts(),
             "s1",
             &mut sess,
             &Cancel::default(),
@@ -1018,7 +1028,7 @@ mod tests {
         assert_eq!(result["type"], "tool_result");
         assert_eq!(result["tool_use_id"], "toolu_1");
         assert!(result.to_string().contains("notes.txt"));
-        assert_eq!(sess.history.len(), 4);
+        assert_eq!(history(&sess).len(), 4);
         // 客户端看到：文字、工具卡片（进行中 → 完成）、用量。
         let out = buf.lines();
         let updates: Vec<&Value> = out.iter().map(|m| &m["params"]["update"]).collect();
@@ -1077,11 +1087,9 @@ mod tests {
                 }
             })
         };
-        let mut sess = session(&dir);
+        let mut sess = session(&dir, &mock);
         turn(
             &w,
-            &client(&mock),
-            &opts(),
             "s1",
             &mut sess,
             &Cancel::default(),
@@ -1140,11 +1148,9 @@ mod tests {
             Some("max_tokens"),
         );
         let buf = Buf::default();
-        let mut sess = session(&dir);
+        let mut sess = session(&dir, &mock);
         let stop = turn(
             &wire(&buf),
-            &client(&mock),
-            &opts(),
             "s1",
             &mut sess,
             &Cancel::default(),
@@ -1159,8 +1165,8 @@ mod tests {
                 .iter()
                 .any(|m| m["method"] == "fs/write_text_file")
         );
-        assert_eq!(sess.history.len(), 3);
-        let last = serde_json::to_value(&sess.history[2]).unwrap();
+        assert_eq!(history(&sess).len(), 3);
+        let last = serde_json::to_value(&history(&sess)[2]).unwrap();
         assert_eq!(last["content"][0]["type"], "tool_result");
         assert_eq!(last["content"][0]["tool_use_id"], "toolu_cut");
         assert_eq!(last["content"][0]["is_error"], true);
@@ -1195,18 +1201,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             later.cancel();
         });
-        let mut sess = session(&dir);
+        let mut sess = session(&dir, &mock);
         let stop = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            turn(
-                &w,
-                &client(&mock),
-                &opts(),
-                "s1",
-                &mut sess,
-                &cancel,
-                "start it".into(),
-            ),
+            turn(&w, "s1", &mut sess, &cancel, "start it".into()),
         )
         .await
         .expect("cancel did not stop the turn")
@@ -1220,7 +1218,7 @@ mod tests {
             .collect();
         assert!(sent.contains(&"terminal/kill".to_string()), "{sent:?}");
         // 工具调用有结果（说被取消了），对话还能接着聊。
-        let last = serde_json::to_value(sess.history.last().unwrap()).unwrap();
+        let last = serde_json::to_value(history(&sess).last().unwrap()).unwrap();
         assert_eq!(last["content"][0]["is_error"], true);
         assert!(last.to_string().contains("Cancelled"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1228,16 +1226,17 @@ mod tests {
 
     #[test]
     fn missing_credentials_point_at_the_sign_in() {
-        let e =
-            api_error("the request has no credential; set ANTHROPIC_API_KEY for Client::from_env");
-        assert!(e.contains("ant auth login"), "{e}");
-        assert!(api_error("credit balance is too low").contains("Billing"));
-        assert!(api_error("boom").starts_with("Claude API: "));
-        assert!(
-            api_error("rate_limit_error: slow down").contains("rate limit")
-                || api_error("rate_limit_error").contains("限流")
+        let e = anthropic::api_error(
+            "the request has no credential; set ANTHROPIC_API_KEY for Client::from_env",
         );
-        assert!(api_error("could not generate 401 tokens").starts_with("Claude API: "));
+        assert!(e.contains("ant auth login"), "{e}");
+        assert!(anthropic::api_error("credit balance is too low").contains("Billing"));
+        assert!(anthropic::api_error("boom").starts_with("Claude API: "));
+        assert!(
+            anthropic::api_error("rate_limit_error: slow down").contains("rate limit")
+                || anthropic::api_error("rate_limit_error").contains("限流")
+        );
+        assert!(anthropic::api_error("could not generate 401 tokens").starts_with("Claude API: "));
     }
 
     #[test]

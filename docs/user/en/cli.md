@@ -37,7 +37,8 @@ Commands:
   style           Interface styles (layout and shape): list, import, export style files
   events          Event stream of state changes (NDJSON with seq): pane.added/removed/state/exited, attention.added, feed.added/answered, worktree.added/removed. Prints events_lost and exits (code 5) when the connection drops
   mcp             MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth
-  acp-claude      Built-in Claude API agent (ACP over stdio): start it in a Chat pane with `berth chat new --api`; credentials come from ANTHROPIC_API_KEY or ant auth login
+  acp-api         Built-in API agent (ACP over stdio): start it in a Chat pane with `berth chat new --api`; see `berth ai status` for providers
+  acp-claude      Built-in Claude API agent (same as `berth acp-api --provider claude`); credentials come from ANTHROPIC_API_KEY or ant auth login
   schema          Machine-readable command description (JSON): subcommands, arguments, defaults; give a path for one command (e.g. `berth schema pane prompt`)
   doctor          Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
   skill           Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
@@ -1120,7 +1121,7 @@ Options:
       --cwd <CWD>      
       --title <TITLE>  
       --from <FROM>    Continue the agent session of this terminal pane (the agent must support session/load), then close it
-      --api            Use the built-in Claude API agent (`berth acp-claude`) instead of the one in config.toml
+      --api            Use the built-in API agent (the provider chosen for Chat in settings, or Claude) instead of another agent from config.toml
   -h, --help           Print help
 ```
 
@@ -1648,10 +1649,25 @@ Options:
   -h, --help  Print help
 ```
 
+## `berth acp-api`
+
+```text
+Built-in API agent (ACP over stdio): start it in a Chat pane with `berth chat new --api`; see `berth ai status` for providers
+
+Usage: berth acp-api [OPTIONS] --provider <PROVIDER>
+
+Options:
+      --provider <PROVIDER>  Provider (for example claude, openai, deepseek, ollama)
+      --model <MODEL>        
+      --effort <EFFORT>      How hard to think: low / medium / high / xhigh / max [default: medium]
+      --base-url <BASE_URL>  Override the API base URL (proxy, private deployment)
+  -h, --help                 Print help
+```
+
 ## `berth acp-claude`
 
 ```text
-Built-in Claude API agent (ACP over stdio): start it in a Chat pane with `berth chat new --api`; credentials come from ANTHROPIC_API_KEY or ant auth login
+Built-in Claude API agent (same as `berth acp-api --provider claude`); credentials come from ANTHROPIC_API_KEY or ant auth login
 
 Usage: berth acp-claude [OPTIONS]
 

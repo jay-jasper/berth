@@ -96,10 +96,15 @@ pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
         } => {
             // 裸的 `berth`：daemon 换成它旁边的那个（远程窗口也是 daemon 那台机器上的）。
             let (argv, title) = match api {
-                true => (
-                    vec!["berth".to_string(), "acp-claude".to_string()],
-                    title.or(Some("Claude (API)".to_string())),
-                ),
+                true => {
+                    let chat_agent = berth_client::config::default_path()
+                        .and_then(|p| berth_client::config::load(&p).0)
+                        .map(|c| c.chat_agent)
+                        .unwrap_or_default();
+                    let argv = api_argv(&chat_agent);
+                    let name = api_title(&argv);
+                    (argv, title.or(Some(name)))
+                }
                 false => (argv, title),
             };
             let cwd = match cwd {
@@ -179,4 +184,44 @@ pub fn run(paths: &Paths, cmd: ChatCmd) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+/// `chat new --api` 起的命令：设置里给 Chat 选了内置 API agent 就用那个，否则用 Claude。
+fn api_argv(chat_agent: &[String]) -> Vec<String> {
+    match chat_agent.starts_with(&["berth".to_string(), "acp-api".to_string()]) {
+        true => chat_agent.to_vec(),
+        false => ["berth", "acp-api", "--provider", "claude"]
+            .map(String::from)
+            .to_vec(),
+    }
+}
+
+/// Chat 的标题：「<供应商> (API)」。
+fn api_title(argv: &[String]) -> String {
+    let id = argv
+        .iter()
+        .position(|a| a == "--provider")
+        .and_then(|i| argv.get(i + 1))
+        .map_or("claude", String::as_str);
+    let name = berth_client::ai::find(id).map_or(id, |p| p.name);
+    format!("{name} (API)")
+}
+
+#[cfg(test)]
+mod api_tests {
+    use super::*;
+
+    fn v(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn api_chat_uses_the_configured_provider_or_claude() {
+        let mine = v(&["berth", "acp-api", "--provider", "deepseek", "--model", "m"]);
+        assert_eq!(api_argv(&mine), mine);
+        assert_eq!(api_title(&mine), "DeepSeek (API)");
+        let other = api_argv(&v(&["gemini", "--acp"]));
+        assert_eq!(other, v(&["berth", "acp-api", "--provider", "claude"]));
+        assert_eq!(api_title(&other), "Claude (API)");
+    }
 }

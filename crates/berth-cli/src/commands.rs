@@ -517,8 +517,8 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
         Cmd::Mcp => crate::mcp::run(paths),
-        Cmd::AcpClaude { model, effort } => {
-            crate::acp_claude::run(crate::acp_claude::Options { model, effort })
+        cmd @ (Cmd::AcpApi { .. } | Cmd::AcpClaude { .. }) => {
+            crate::acp_api::run(acp_options(cmd).expect("matched above"))
         }
         Cmd::Pr {
             action: crate::cli::PrCmd::Fix { pane, wait },
@@ -850,6 +850,30 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+/// `acp-api` / `acp-claude` 的选项（`acp-claude` 就是 Claude）。
+pub(crate) fn acp_options(cmd: Cmd) -> Option<crate::acp_api::Options> {
+    match cmd {
+        Cmd::AcpApi {
+            provider,
+            model,
+            effort,
+            base_url,
+        } => Some(crate::acp_api::Options {
+            provider,
+            model,
+            effort,
+            base_url,
+        }),
+        Cmd::AcpClaude { model, effort } => Some(crate::acp_api::Options {
+            provider: "claude".into(),
+            model: Some(model),
+            effort,
+            base_url: None,
+        }),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
