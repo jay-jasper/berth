@@ -2,6 +2,7 @@
 
 mod catalog;
 mod detect;
+pub mod keys;
 
 pub use catalog::{Class, Provider, Wire, find, of_argv, providers};
 pub use detect::{AgentStatus, detect_agents};

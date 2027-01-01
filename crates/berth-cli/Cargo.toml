@@ -19,7 +19,7 @@ anthropic = { version = "=0.5.0", default-features = false, features = ["rustls-
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { workspace = true, features = ["process"] }
 berth-i18n = { path = "../berth-i18n" }
-berth-client = { path = "../berth-client" }
+berth-client = { path = "../berth-client", features = ["keychain"] }
 berth-theme = { path = "../berth-theme" }
 term-proto = { path = "../term-proto" }
 term-core = { path = "../term-core" }

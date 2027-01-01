@@ -22,6 +22,11 @@ toml_edit.workspace = true
 serde_json.workspace = true
 ed25519-dalek.workspace = true
 sha2.workspace = true
+# 模型 API 的 key 存系统钥匙串（只有 `berth` 命令打开 `keychain` 特性）。
+keyring = { version = "4.2", optional = true }
+
+[features]
+keychain = ["dep:keyring"]
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["process", "fs", "event"] }
