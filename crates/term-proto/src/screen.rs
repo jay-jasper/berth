@@ -571,6 +571,7 @@ pub enum Update {
 }
 
 /// 一帧的整屏状态：每次刷新编码一次，所有订阅共用（各订阅只和自己上次发的比）。
+#[derive(Clone)]
 pub struct FrameState {
     cols: u16,
     rows: u16,
@@ -582,20 +583,46 @@ pub struct FrameState {
     bookmarks: Vec<u64>,
 }
 
+fn encode_one(term: &Terminal, y: u16, cells: &mut Vec<term_core::RenderCell>) -> RowPatch {
+    term.snapshot_row(y, cells);
+    RowPatch {
+        wrapped: term.row_wrapped(y),
+        command: term.row_command(y).map(command_mark),
+        ..encode_row(y, cells)
+    }
+}
+
 /// 编码终端现在的整屏状态（每一行、光标、模式、颜色、图片、书签）。
 pub fn frame_state(term: &Terminal) -> FrameState {
-    let (cols, rows) = term.size();
+    let (_, rows) = term.size();
     let mut cells = Vec::new();
-    let current: Vec<RowPatch> = (0..rows)
-        .map(|y| {
-            term.snapshot_row(y, &mut cells);
-            RowPatch {
-                wrapped: term.row_wrapped(y),
-                command: term.row_command(y).map(command_mark),
-                ..encode_row(y, &cells)
-            }
-        })
-        .collect();
+    let current: Vec<RowPatch> = (0..rows).map(|y| encode_one(term, y, &mut cells)).collect();
+    state_with_rows(term, current)
+}
+
+/// 同 `frame_state`，但只重编码 `dirty` 里的行，其余沿用 `prev` 的。尺寸、历史的起止、主屏 / 备用屏
+/// 任何一样变了（整屏都挪了位置）就整屏重编码。`dirty`：终端从上次起标过脏的行（`take_delta`）。
+pub fn frame_state_reusing(term: &Terminal, prev: &FrameState, dirty: &[u16]) -> FrameState {
+    let (cols, rows) = term.size();
+    let range = term.history_range();
+    let moved = (prev.cols, prev.rows) != (cols, rows)
+        || prev.flags.history.end != range.end
+        || prev.flags.history.epoch != range.epoch
+        || prev.flags.alt_screen != term.modes().alt_screen;
+    if moved {
+        return frame_state(term);
+    }
+    let mut current = prev.current.clone();
+    let mut cells = Vec::new();
+    for &y in dirty.iter().filter(|y| **y < rows) {
+        current[usize::from(y)] = encode_one(term, y, &mut cells);
+    }
+    state_with_rows(term, current)
+}
+
+/// 行以外的整屏状态（光标、模式、颜色、图片、书签：都便宜，每次现算）。
+fn state_with_rows(term: &Terminal, current: Vec<RowPatch>) -> FrameState {
+    let (cols, rows) = term.size();
     let modes = term.modes();
     let mouse = match modes.mouse {
         MouseTracking::Off => 0,
@@ -853,6 +880,42 @@ mod tests {
             matches!(next_update_with("p", &t, &state, &mut b), Some(Update::Snapshot(s)) if s.rows.len() == 3),
             "a new subscriber gets a snapshot from the same state"
         );
+    }
+
+    /// 只重编码变了的行（`frame_state_reusing`）和整屏重编码得到的一样：滚屏、清屏、光标乱跳、
+    /// 宽字符、命令标记、改标题都试一遍。
+    #[test]
+    fn reusing_rows_matches_a_full_encode() {
+        let mut t = Terminal::new(24, 6);
+        let steps: [&[u8]; 12] = [
+            b"hello\r\nworld",
+            b"\x1b[3;5Hmid",
+            b"\x1b]133;A\x07$ ls\x1b]133;C\x07\r\n",
+            b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\n",
+            "中文宽字符 ok".as_bytes(),
+            b"\x1b[2J\x1b[H",
+            b"\x1b[1;31mred\x1b[0m plain",
+            b"\x1b]133;D;1\x07\r\n",
+            b"\x1b[?1049hALT",
+            b"\x1b[?1049l",
+            b"\x1b[6;20Hedge-of-screen-wrap-here",
+            b"\x1b[1L\x1b[2M",
+        ];
+        let mut prev = frame_state(&t);
+        let _ = t.take_delta();
+        for step in steps {
+            t.feed(step, &mut Vec::new());
+            let dirty = t.take_delta().map(|d| d.dirty_rows).unwrap_or_default();
+            let reused = frame_state_reusing(&t, &prev, &dirty);
+            let full = frame_state(&t);
+            assert_eq!(
+                reused.current,
+                full.current,
+                "after {:?}",
+                String::from_utf8_lossy(step)
+            );
+            prev = reused;
+        }
     }
 
     #[test]

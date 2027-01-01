@@ -388,6 +388,9 @@ pub(crate) struct ScreenRt {
     /// 输出计数：每块新输出加 1。
     pub(crate) out_seq: u64,
     last_flush: Option<Instant>,
+    /// 上次编码好的整屏（下次只重编码标脏的行）；再过几次刷新强制整屏重编码一次（保险）。
+    encoded: Option<term_proto::screen::FrameState>,
+    until_full: u32,
     /// DEC 2026 同步输出从什么时候开始（没在同步为 None）。
     sync_since: Option<Instant>,
     /// 上次看到的 `Terminal::sync_ends`。
@@ -5212,14 +5215,28 @@ impl Daemon {
         };
         rt.screen.last_flush = Some(Instant::now());
         let conns: Vec<u64> = rt.screen.subs.keys().copied().collect();
-        // 几个窗口看着同一个 pane：整屏只编码一次，各订阅只和自己上次发的比。
-        let shared = (conns.len() > 1)
-            .then(|| {
-                rt.term
-                    .as_ref()
-                    .map(|t| term_proto::screen::frame_state(&t.term))
-            })
-            .flatten();
+        // 整屏每次刷新只编码一次、各订阅共用；只重编码终端标脏的行，其余沿用上次的
+        //（尺寸、历史位置变了整屏重来；每 FULL_EVERY 次也整屏重来一次，防着漏标）。
+        let shared = match (conns.is_empty(), rt.term.as_mut()) {
+            (false, Some(t)) => {
+                let dirty = term_core::TermEngine::take_delta(&mut t.term)
+                    .map(|d| d.dirty_rows)
+                    .unwrap_or_default();
+                let state = match (rt.screen.encoded.as_ref(), rt.screen.until_full) {
+                    (Some(prev), n) if n > 0 => {
+                        rt.screen.until_full = n - 1;
+                        term_proto::screen::frame_state_reusing(&t.term, prev, &dirty)
+                    }
+                    _ => {
+                        rt.screen.until_full = FULL_EVERY;
+                        term_proto::screen::frame_state(&t.term)
+                    }
+                };
+                rt.screen.encoded = Some(state.clone());
+                Some(state)
+            }
+            _ => None,
+        };
         for conn in conns {
             self.send_screen(id, conn, shared.as_ref());
         }
@@ -5414,6 +5431,9 @@ mod clipboard_tests {
         assert_eq!(taken, 5);
     }
 }
+
+/// 画面增量编码：每这么多次刷新整屏重编码一次（防着哪种变化没标脏）。
+const FULL_EVERY: u32 = 30;
 
 /// 读屏幕兜底多久看一次。
 const SCREEN_EVERY: Duration = Duration::from_millis(500);
