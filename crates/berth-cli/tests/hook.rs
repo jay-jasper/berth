@@ -326,8 +326,7 @@ fn screen_rules_spot_an_approval_prompt() {
         .find(|p| std::path::Path::new(p).exists())
         .expect("perl");
     std::os::unix::fs::symlink(perl, &codex).unwrap();
-    let script =
-        r#"$|=1; print "  Allow command?\n  > Yes   No, and tell Codex what to do\n"; sleep 60"#;
+    let script = r#"$|=1; print "  Would you like to run the following command?\n  1. Yes, proceed\n  2. No, and tell Codex what to do differently\n"; sleep 60"#;
     let id = pane(
         &p,
         &format!("exec {} -e '{script}'", quote(codex.to_str().unwrap())),
