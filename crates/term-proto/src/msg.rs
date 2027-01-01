@@ -922,7 +922,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
     )]
     pub req: Option<request::Req>,
 }
@@ -998,6 +998,9 @@ pub mod request {
         /// pane 所在分支最近一次失败的 CI 日志交给它的 agent（在 pane 所在的机器上跑 `gh`）。
         #[prost(message, tag = "32")]
         CiFix(super::CiFixRequest),
+        /// AI 供应商（设置里的 AI 页）：在 daemon 这台机器上查状态、拉模型、测连接、存删 key。
+        #[prost(message, tag = "33")]
+        Ai(super::AiRequest),
     }
 }
 
@@ -1007,7 +1010,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1063,6 +1066,8 @@ pub mod response {
         WriteCommand(super::WriteCommandReply),
         #[prost(message, tag = "33")]
         CiFix(super::CiFixReply),
+        #[prost(message, tag = "34")]
+        Ai(super::AiReply),
     }
 }
 
@@ -1080,6 +1085,29 @@ pub struct WriteCommandRequest {
 pub struct WriteCommandReply {
     #[prost(string, tag = "1")]
     pub command: String,
+    #[prost(string, tag = "2")]
+    pub error: String,
+}
+
+/// `op`：`status`、`models`、`test`、`key-set`、`key-rm`（daemon 只认这几个）。
+/// `secret` 只在 `key-set` 时有：daemon 交给子进程的标准输入，不进日志、不回传。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct AiRequest {
+    #[prost(string, tag = "1")]
+    pub op: String,
+    #[prost(string, tag = "2")]
+    pub provider: String,
+    #[prost(string, tag = "3")]
+    pub secret: String,
+    #[prost(string, tag = "4")]
+    pub base_url: String,
+}
+
+/// `berth ai <op> --json` 的输出（一行 JSON）；没做成时 `error` 说为什么。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct AiReply {
+    #[prost(string, tag = "1")]
+    pub json: String,
     #[prost(string, tag = "2")]
     pub error: String,
 }

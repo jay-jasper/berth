@@ -1110,6 +1110,28 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.Ai",
+            Frame::Request(Request {
+                req_id: 39,
+                req: Some(request::Req::Ai(AiRequest {
+                    op: s("key-set"),
+                    provider: s("openai"),
+                    secret: s("example"),
+                    base_url: s("https://example.invalid/v1"),
+                })),
+            }),
+        ),
+        (
+            "Response.Ai",
+            Frame::Response(Response {
+                req_id: 39,
+                resp: Some(response::Resp::Ai(AiReply {
+                    json: s("{\"ok\":true}"),
+                    error: s("e"),
+                })),
+            }),
+        ),
+        (
             "Request.PromptWait",
             Frame::Request(Request {
                 req_id: 36,

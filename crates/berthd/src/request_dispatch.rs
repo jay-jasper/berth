@@ -181,6 +181,25 @@ impl Daemon {
                 });
                 return;
             }
+            // AI 供应商：在这台机器上跑 `berth ai`（要连网、要等：放到线程里）。
+            Some(request::Req::Ai(a)) => {
+                let tx = self.tx.clone();
+                let req_id = req.req_id;
+                std::thread::spawn(move || {
+                    let reply = crate::ai::run(&a);
+                    let f: Cont = Box::new(move |d: &mut Daemon| {
+                        d.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id,
+                                resp: Some(response::Resp::Ai(reply)),
+                            }),
+                        );
+                    });
+                    let _ = tx.send(ToDaemon::Continue(f));
+                });
+                return;
+            }
             // 失败的 CI：在这台机器上跑 gh 取日志，交给 pane 里的 agent。
             Some(request::Req::CiFix(c)) => {
                 let id = match self.find(&c.pane) {

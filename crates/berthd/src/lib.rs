@@ -2,6 +2,7 @@
 
 pub mod acp;
 pub mod agent;
+mod ai;
 pub mod approvals;
 pub mod attached;
 pub mod browser;
