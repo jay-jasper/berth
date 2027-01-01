@@ -63,17 +63,20 @@ impl Fail {
     }
 }
 
+/// daemon 拒绝的原因 → 退出码（docs/10 第 4 节）。
+pub fn exit_for(reason: Reason) -> i32 {
+    match reason {
+        Reason::NotFound => exit::NOT_FOUND,
+        Reason::Busy => exit::CONFLICT,
+        Reason::AgentBlocked => exit::BLOCKED,
+        _ => exit::ERROR,
+    }
+}
+
 impl From<ClientError> for Fail {
     fn from(e: ClientError) -> Fail {
         let code = match &e {
-            ClientError::Rejected {
-                reason: Reason::NotFound,
-                ..
-            } => exit::NOT_FOUND,
-            ClientError::Rejected {
-                reason: Reason::Busy,
-                ..
-            } => exit::CONFLICT,
+            ClientError::Rejected { reason, .. } => exit_for(*reason),
             ClientError::Connect(_) | ClientError::Closed | ClientError::Refused(_) => {
                 exit::UNREACHABLE
             }
@@ -774,10 +777,9 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
             {
                 term_proto::msg::response::Resp::Prompt(r) => r,
                 term_proto::msg::response::Resp::Error(e) => {
-                    let blocked = e.message == tr!("agent 正在等你确认，先处理它再送");
-                    let code = if blocked { exit::BLOCKED } else { exit::ERROR };
+                    let reason = Reason::try_from(e.reason).unwrap_or(Reason::Unknown);
                     return Err(Fail {
-                        code,
+                        code: exit_for(reason),
                         msg: e.message,
                     });
                 }
@@ -853,4 +855,18 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+
+    /// 退出码按 daemon 给的原因码，不看提示文字（两边语言不同也对）。
+    #[test]
+    fn exit_codes_follow_the_reason() {
+        assert_eq!(exit_for(Reason::AgentBlocked), exit::BLOCKED);
+        assert_eq!(exit_for(Reason::NotFound), exit::NOT_FOUND);
+        assert_eq!(exit_for(Reason::Busy), exit::CONFLICT);
+        assert_eq!(exit_for(Reason::Internal), exit::ERROR);
+    }
 }

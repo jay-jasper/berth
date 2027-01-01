@@ -35,6 +35,8 @@ pub enum Reason {
     Busy = 4,
     Internal = 5,
     SpawnFailed = 6,
+    /// agent 正停着等用户确认：这时送进去的字会被当成对确认的回答（`pane prompt --wait` 拒绝）。
+    AgentBlocked = 7,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, prost::Enumeration)]

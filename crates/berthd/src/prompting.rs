@@ -151,7 +151,7 @@ impl Daemon {
             Ok(AgentState::Blocked) if p.wait => {
                 return self.reject(
                     req_id,
-                    Reason::Busy,
+                    Reason::AgentBlocked,
                     tr!("agent 正在等你确认，先处理它再送"),
                 );
             }
