@@ -36,6 +36,7 @@ Commands:
   theme           Interface themes: list them, or import theme files from other apps (iTerm2, Ghostty, base16, Warp)
   style           Interface styles (layout and shape): list, import, export style files
   events          Event stream of state changes (NDJSON with seq): pane.added/removed/state/exited, attention.added, feed.added/answered, worktree.added/removed. Prints events_lost and exits (code 5) when the connection drops
+  mcp             MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth
   schema          Machine-readable command description (JSON): subcommands, arguments, defaults; give a path for one command (e.g. `berth schema pane prompt`)
   doctor          Diagnostics: version, config, daemon, skill, the window's GPU, crash records, recent errors (read-only; doesn't start the daemon)
   skill           Install the skill that teaches agents to use berth (writes ~/.claude/skills/berth/SKILL.md etc.)
@@ -1632,6 +1633,17 @@ Usage: berth events [OPTIONS]
 Options:
       --filter <FILTER>  Only these types (comma separated; `pane.*` for a family)
   -h, --help             Print help
+```
+
+## `berth mcp`
+
+```text
+MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth
+
+Usage: berth mcp
+
+Options:
+  -h, --help  Print help
 ```
 
 ## `berth schema`

@@ -516,6 +516,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
             LayoutCmd::Rm { name } => crate::layout::rm(paths, &name),
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
+        Cmd::Mcp => crate::mcp::run(paths),
         Cmd::Pr {
             action: crate::cli::PrCmd::Fix { pane, wait },
         } => crate::pr::fix(paths, &pane, wait),

@@ -17,6 +17,7 @@ mod inbox;
 mod issue;
 mod json;
 mod layout;
+mod mcp;
 mod open;
 mod pr;
 mod prompt;

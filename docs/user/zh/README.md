@@ -213,6 +213,17 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
   开成一个 Berth pane（侧栏显示它的状态）。做法是给 Claude 一个假的 tmux，只认 agent teams 用到的命令；
   不认的命令记在 `logs/tmux-shim.log`。macOS / Linux。
 
+## 让别的 agent 驱动 Berth（MCP）
+
+`berth mcp` 是一个 MCP 服务端（stdio）。在 Claude Desktop、Cursor、Claude Code 这类 MCP 客户端的配置里加上：
+
+```json
+{ "mcpServers": { "berth": { "command": "berth", "args": ["mcp"] } } }
+```
+
+它就能列 pane、开 pane、读屏幕、往 pane 里打字、把活交给 pane 里的 agent（可以等这一轮做完）、看改动、看收件箱、发通知。
+回答 Feed、批准仓库命令这类「批权限」的操作不暴露：外部 agent 不能替自己批。
+
 ## 远端机器
 
 - **远端 Linux 机器**（配合配置文件里的 `[[remote]]`）：用 `ssh = "…"` 配的远端，在 Mac 上跑

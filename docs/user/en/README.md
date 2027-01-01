@@ -250,6 +250,17 @@ Appearance has two parts you can mix freely: a **style** (layout and shape) and 
   opens as a Berth pane (with its status in the sidebar). It works by giving Claude a fake tmux that only knows the commands agent
   teams uses; unknown commands are logged to `logs/tmux-shim.log`. macOS / Linux.
 
+## Let other agents drive Berth (MCP)
+
+`berth mcp` is an MCP server over stdio. Add it to an MCP client such as Claude Desktop, Cursor or Claude Code:
+
+```json
+{ "mcpServers": { "berth": { "command": "berth", "args": ["mcp"] } } }
+```
+
+The client can then list and open panes, read screens, type into panes, hand work to the agent in a pane (and wait for the turn to finish), review changes, read the inbox and post notifications.
+Approving permissions (answering Feed requests, approving repository commands) is not exposed: an outside agent cannot approve itself.
+
 ## Remote machines
 
 - **Remote Linux machines** (with `[[remote]]` in the config): for a remote configured with `ssh = "…"`, run

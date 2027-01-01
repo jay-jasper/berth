@@ -206,3 +206,4 @@
 "Pull request / CI：把分支上最近一次失败的 CI 日志交给 agent 去修" = "Pull request / CI: hand the latest failed CI log on the branch to the agent"
 "这个 pane 所在分支最近一次失败的 CI：取失败日志的末尾交给 pane 里的 agent（用本机的 gh）" = "Latest failed CI on this pane's branch: hand the end of the failed log to the agent in the pane (uses local gh)"
 "等 agent 做完这一轮" = "Wait for the agent to finish the turn"
+"MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth" = "MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth"
