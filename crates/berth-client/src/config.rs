@@ -80,6 +80,10 @@ pub struct Config {
     pub appearance: berth_theme::AppearanceConfig,
     /// 总结用的命令；这轮的提问从 stdin 给。
     pub naming_command: Vec<String>,
+    /// `[ai.<供应商>]`：接口地址、默认模型、effort（设置里的 AI 页写）。
+    pub ai: std::collections::BTreeMap<String, AiProviderConfig>,
+    /// `[[ai.custom]]`：自己加的 OpenAI 兼容供应商。
+    pub ai_custom: Vec<CustomProvider>,
     /// 该提醒人时跑的命令，内容以 JSON 从 stdin 给；空 = 不用（通知接外部命令规格）。
     pub notify_command: Vec<String>,
     /// 哪几种事：`NOTIFY_EVENTS` 里的。
@@ -342,6 +346,8 @@ impl Default for Config {
             keys: Vec::new(),
             appearance: berth_theme::AppearanceConfig::default(),
             naming_command: DEFAULT_NAMING_COMMAND.map(str::to_string).to_vec(),
+            ai: Default::default(),
+            ai_custom: Vec::new(),
             notify_command: Vec::new(),
             notify_events: NOTIFY_EVENTS[..3].iter().map(|e| e.to_string()).collect(),
             notify_delay_secs: 10,
@@ -651,6 +657,13 @@ pub fn parse(text: &str) -> (Option<Config>, Vec<String>) {
             warnings.extend(problems);
             continue;
         }
+        if section == "ai" {
+            let (map, custom, problems) = parse_ai(value);
+            c.ai = map;
+            c.ai_custom = custom;
+            warnings.extend(problems);
+            continue;
+        }
         if section == "keys" {
             let Some(items) = value.as_table() else {
                 warnings.push(tr!("keys 要写成 [keys] 下面的「动作 = \"组合键\"」").into());
@@ -931,6 +944,126 @@ fn color(v: &toml::Value) -> Option<u32> {
     }
 }
 
+/// 一个模型 API 供应商的设置。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AiProviderConfig {
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+/// 自己加的 OpenAI 兼容供应商。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomProvider {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+}
+
+/// 内置 API agent 的命令（「用途」选了某个 API 供应商时写进 `[chat] agent` 之类）。缺的选项不写。
+pub fn api_command(id: &str, cfg: &AiProviderConfig) -> Vec<String> {
+    let mut a: Vec<String> = ["berth", "acp-api", "--provider", id]
+        .map(String::from)
+        .to_vec();
+    for (flag, v) in [
+        ("--model", &cfg.model),
+        ("--effort", &cfg.effort),
+        ("--base-url", &cfg.base_url),
+    ] {
+        if let Some(v) = v {
+            a.extend([flag.to_string(), v.clone()]);
+        }
+    }
+    a
+}
+
+/// `[ai]` 一节：`[[ai.custom]]` 先读（它们的 id 也能有 `[ai.<id>]`），其余每个键是一个供应商。
+fn parse_ai(
+    value: &toml::Value,
+) -> (
+    std::collections::BTreeMap<String, AiProviderConfig>,
+    Vec<CustomProvider>,
+    Vec<String>,
+) {
+    let mut map = std::collections::BTreeMap::new();
+    let mut custom = Vec::new();
+    let mut warnings = Vec::new();
+    let Some(t) = value.as_table() else {
+        warnings.push(tr!("ai 要写成 [ai.<供应商>] 几节").into());
+        return (map, custom, warnings);
+    };
+    for item in t
+        .get("custom")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let field = |k: &str| {
+            item.get(k)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        match (field("id"), field("base_url")) {
+            (Some(id), Some(base_url)) => custom.push(CustomProvider {
+                name: field("name").unwrap_or_else(|| id.clone()),
+                id,
+                base_url,
+            }),
+            _ => warnings.push(tr!("[[ai.custom]] 要写 id 和 base_url").into()),
+        }
+    }
+    for (id, v) in t {
+        if id == "custom" {
+            continue;
+        }
+        let known = crate::ai::find(id).is_some() || custom.iter().any(|c| &c.id == id);
+        if !known {
+            warnings.push(tr!(
+                "ai：不认识的供应商 {id}（见 berth ai status）",
+                id = shown(id)
+            ));
+            continue;
+        }
+        let Some(items) = v.as_table() else {
+            warnings.push(tr!("ai.{id} 要写成 [ai.{id}] 一节", id = shown(id)));
+            continue;
+        };
+        let mut cfg = AiProviderConfig::default();
+        for (k, v) in items {
+            let text = v
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let slot = match k.as_str() {
+                "base_url" => &mut cfg.base_url,
+                "model" => &mut cfg.model,
+                "effort" => &mut cfg.effort,
+                _ => {
+                    warnings.push(tr!(
+                        "ai.{id}：不认识的设置 {k}（有 base_url、model、effort）",
+                        id = shown(id),
+                        k = shown(k)
+                    ));
+                    continue;
+                }
+            };
+            match text {
+                Some(t) => *slot = Some(t),
+                None => warnings.push(tr!(
+                    "ai.{id}.{k} 要写成字符串",
+                    id = shown(id),
+                    k = shown(k)
+                )),
+            }
+        }
+        map.insert(id.clone(), cfg);
+    }
+    (map, custom, warnings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1125,6 +1258,8 @@ mod tests {
                     system: None,
                 },
                 naming_command: vec!["my-agent".into(), "-q".into()],
+                ai: Default::default(),
+                ai_custom: Vec::new(),
                 notify_command: vec!["/bin/push".into(), "-x".into()],
                 notify_events: vec!["message".into()],
                 notify_delay_secs: 0,
@@ -1400,5 +1535,77 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod ai_tests {
+    use super::*;
+
+    #[test]
+    fn ai_section_round_trips() {
+        let (c, w) = parse(
+            "[ai.openai]\nbase_url = \"https://proxy.example/v1\"\nmodel = \"gpt-x\"\n\n[ai.claude]\neffort = \"high\"\n\n[[ai.custom]]\nid = \"mine\"\nname = \"Mine\"\nbase_url = \"http://10.0.0.2:8000/v1\"\n\n[ai.mine]\nmodel = \"local-7b\"\n",
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let c = c.unwrap();
+        assert_eq!(
+            c.ai["openai"],
+            AiProviderConfig {
+                base_url: Some("https://proxy.example/v1".into()),
+                model: Some("gpt-x".into()),
+                effort: None,
+            }
+        );
+        assert_eq!(c.ai["claude"].effort.as_deref(), Some("high"));
+        assert_eq!(c.ai_custom[0].id, "mine");
+        assert_eq!(c.ai["mine"].model.as_deref(), Some("local-7b"));
+    }
+
+    #[test]
+    fn api_command_skips_missing_fields() {
+        let cfg = AiProviderConfig {
+            model: Some("gpt-x".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            api_command("openai", &cfg),
+            [
+                "berth",
+                "acp-api",
+                "--provider",
+                "openai",
+                "--model",
+                "gpt-x"
+            ]
+        );
+        let all = AiProviderConfig {
+            base_url: Some("http://x/v1".into()),
+            model: Some("m".into()),
+            effort: Some("low".into()),
+        };
+        assert_eq!(
+            api_command("ollama", &all),
+            [
+                "berth",
+                "acp-api",
+                "--provider",
+                "ollama",
+                "--model",
+                "m",
+                "--effort",
+                "low",
+                "--base-url",
+                "http://x/v1"
+            ]
+        );
+    }
+
+    #[test]
+    fn old_configs_still_parse_and_unknown_ai_keys_warn() {
+        let (c, w) = parse("[chat]\nagent = [\"gemini\", \"--acp\"]\n");
+        assert!(w.is_empty() && c.unwrap().ai.is_empty());
+        let (_, w) = parse("[ai.openai]\nmodle = \"x\"\n[ai.nope]\nmodel = \"y\"\n");
+        assert_eq!(w.len(), 2, "{w:?}");
     }
 }
