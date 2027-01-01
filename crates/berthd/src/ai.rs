@@ -74,6 +74,28 @@ pub(crate) fn run(r: &AiRequest) -> AiReply {
         // key 只走标准输入：不出现在参数、日志里。
         let _ = w.write_all(stdin.unwrap_or_default().as_bytes());
     }
+    // 边跑边读：输出比管道缓冲大时（很长的模型列表）不读它就一直卡着。
+    let drain = |r: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_string(&mut s);
+            }
+            s
+        })
+    };
+    let out_t = drain(
+        child
+            .stdout
+            .take()
+            .map(|o| Box::new(o) as Box<dyn Read + Send>),
+    );
+    let err_t = drain(
+        child
+            .stderr
+            .take()
+            .map(|e| Box::new(e) as Box<dyn Read + Send>),
+    );
     let deadline = Instant::now() + TIMEOUT;
     let status = loop {
         match child.try_wait() {
@@ -86,14 +108,8 @@ pub(crate) fn run(r: &AiRequest) -> AiReply {
             }
         }
     };
-    let mut out = String::new();
-    let mut err = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut out);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut err);
-    }
+    let out = out_t.join().unwrap_or_default();
+    let err = err_t.join().unwrap_or_default();
     let last = |s: &str| {
         s.lines()
             .rev()

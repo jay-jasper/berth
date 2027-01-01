@@ -81,6 +81,15 @@ pub(crate) fn run(action: AiCmd) -> Result<(), Fail> {
                 AiKeyCmd::Rm { provider } => (provider, String::new()),
             };
             let p = provider_of(&id)?;
+            // Claude 的凭证照 SDK 的查找：`ant auth login` 或环境变量；存进钥匙串它也不读。
+            if matches!(p.wire, Some(Wire::Anthropic | Wire::AnthropicPlatform(_))) {
+                return Err(Fail::new(
+                    berth_i18n::tr!(
+                        "Claude 不用存 key：在终端里运行 ant auth login，或者给 daemon 设 ANTHROPIC_API_KEY"
+                    )
+                    .to_string(),
+                ));
+            }
             set_key(&*store(), p.id, &raw).map_err(Fail::new)?;
             (json!({ "ok": true, "last4": last4(raw.trim()) }), true)
         }
@@ -171,8 +180,18 @@ fn status() -> Value {
     json!({ "providers": list })
 }
 
-/// 列模型（免费接口）。
+/// 列模型（免费接口）。最多等 8 秒：窗口那边 10 秒就不等了，要赶在它之前说清楚。
 async fn models(p: &Provider, base_url: Option<&str>) -> Result<Vec<String>, String> {
+    let url = base_url.unwrap_or(p.base_url).to_string();
+    match tokio::time::timeout(Duration::from_secs(8), list_models(p, base_url)).await {
+        Ok(r) => r,
+        Err(_) => Err(
+            berth_i18n::tr!("{name}（{url}）8 秒没有回应", name = p.name, url = url).to_string(),
+        ),
+    }
+}
+
+async fn list_models(p: &Provider, base_url: Option<&str>) -> Result<Vec<String>, String> {
     crate::acp_api::tls();
     match p.wire {
         Some(Wire::Anthropic) => {

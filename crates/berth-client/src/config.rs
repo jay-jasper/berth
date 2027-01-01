@@ -477,10 +477,19 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
                 t.set_implicit(true);
                 doc[parent] = toml_edit::Item::Table(t);
             }
-            if doc[parent].get(child).is_none() {
-                doc[parent][child] = toml_edit::Item::Table(toml_edit::Table::new());
+            // 只认 [ai] / [ai.<id>] 这种一节一节的写法；内联表、写成值的：报错，不去改。
+            let wrong =
+                || berth_i18n::tr!("{table} 要写成一节 [{table}]", table = table).to_string();
+            let Some(p) = doc[parent].as_table_mut() else {
+                return Err(wrong());
+            };
+            if p.get(child).is_none() {
+                p.insert(child, toml_edit::Item::Table(toml_edit::Table::new()));
             }
-            doc[parent][child][key] = setting_item(v);
+            let Some(t) = p.get_mut(child).and_then(|c| c.as_table_mut()) else {
+                return Err(wrong());
+            };
+            t.insert(key, setting_item(v));
             continue;
         }
         if *v == Setting::Remove {
@@ -1666,6 +1675,18 @@ mod nested_write_tests {
         let (c, w) = parse(&text);
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(c.unwrap().ai["openai"].model.as_deref(), Some("gpt-x"));
+        // 写法不对的：报错，不崩。
+        for odd in [
+            "[ai]\nopenai = \"x\"\n",
+            "ai = { openai = { model = \"a\" } }\n",
+        ] {
+            let p2 = dir.join("odd.toml");
+            std::fs::write(&p2, odd).unwrap();
+            let r = std::panic::catch_unwind(|| {
+                write_settings(&p2, &[("ai.openai", "model", Setting::Str("m".into()))])
+            });
+            assert!(r.is_ok(), "panicked on {odd}");
+        }
         write_settings(&path, &[("ai.openai", "model", Setting::Remove)]).unwrap();
         let (c, _) = parse(&std::fs::read_to_string(&path).unwrap());
         assert_eq!(

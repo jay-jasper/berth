@@ -3315,14 +3315,17 @@ impl App {
             return self.ai_request(w, "test", id, String::new(), self.ai_url(id));
         }
         if let Some(id) = action.strip_prefix(ap::KEY_RM) {
+            berth_shell::nsh::clear_form_texts(handle(w));
             return self.ai_request(w, "key-rm", id, String::new(), String::new());
         }
         if action == ap::REFRESH {
             return self.ai_request(w, "status", "", String::new(), String::new());
         }
         // 改动：模型、effort、接口地址、用途、「高级」里的原始命令；粘贴的 key 交给 daemon 存钥匙串。
-        let (mut edits, key) = ap::edits(&opened, submit);
-        if let Ok(raw) = crate::settings_pages::edits("agents", &opened, submit, "", true) {
+        // 输入框只在回车 / 离开时（SAVE）算：打字的每一下都会报 CHANGE。
+        let inputs = action == crate::settings_pages::SAVE;
+        let (mut edits, key) = ap::edits(&opened, submit, inputs);
+        if let Ok(raw) = crate::settings_pages::edits("agents", &opened, submit, "", inputs) {
             edits.extend(
                 raw.into_iter()
                     .map(|(t, k, v)| (t.to_string(), k.to_string(), v)),
@@ -3330,6 +3333,10 @@ impl App {
         }
         if let Some((id, k)) = key {
             self.ai_request(w, "key-set", &id, k, String::new());
+        }
+        if inputs {
+            // 存过的字不留在框里（不然下一次改动又把它们写一遍）。
+            berth_shell::nsh::clear_form_texts(handle(w));
         }
         if edits.is_empty() {
             return;

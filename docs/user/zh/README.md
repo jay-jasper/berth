@@ -213,14 +213,26 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
   开成一个 Berth pane（侧栏显示它的状态）。做法是给 Claude 一个假的 tmux，只认 agent teams 用到的命令；
   不认的命令记在 `logs/tmux-shim.log`。macOS / Linux。
 
-## 内置的 Claude（API）agent
+## AI 设置与供应商
 
-不想装别家的 agent，可以用 Berth 自带的：`berth chat new --api` 开一个 Chat，直接调 Claude API（模型 `claude-opus-5-6`）。也可以在设置 → agent 里把「Chat pane 起的 agent」填成 `berth acp-claude`，之后新开的 Chat 都用它。
+设置 → **AI** 一页管所有 AI 相关的：
 
-- 凭证：在终端里运行 `ant auth login`（浏览器登录 Claude Console，不用建 key），或者给 daemon 设 `ANTHROPIC_API_KEY`。Berth 自己不存 key。没有凭证时 Chat 里会说怎么登录。
-- 费用记在你的 Console 组织上；每轮结束在想法里显示这一轮用了多少 token。
-- 它能读文件、列目录、搜文字（限在 Chat 的目录里）；写文件、改文件、跑命令照工作区的放手程度先在 Feed 里问你：careful 都问，normal 只问跑命令，free 都不问。命令在一个看得见的 pane 里跑。
-- 想法深浅：`berth acp-claude --effort high`（low / medium / high / xhigh / max，默认 medium）。
+- **模型 API**：Claude、OpenAI、Google Gemini、DeepSeek、Moonshot（Kimi）、阿里云百炼（Qwen）、智谱（Z.ai）、火山方舟（豆包）、xAI、Mistral、Groq、OpenRouter，本机的 Ollama、LM Studio，以及配置里 `[[ai.custom]]` 自己加的 OpenAI 兼容接口。Claude 走 Anthropic 官方 SDK，其余走 OpenAI 兼容接口。Claude on Bedrock / Vertex / Foundry 已列出，内置 agent 即将支持。
+- **agent 命令行**：Claude Code、Codex、Gemini CLI、OpenCode、Qwen Code、Kimi Code、Goose、Cursor CLI、GitHub Copilot CLI、Amp、Aider、Crush、Auggie。自动检测装没装、版本；支持 ACP 的能进 Chat。
+
+每家一行，点开看详情：
+
+- **凭证**：Claude 在终端里运行 `ant auth login`（浏览器登录 Claude Console，不用建 key），或者给 daemon 设 `ANTHROPIC_API_KEY`。别家粘贴 key（打字不显示），存在 daemon 那台机器的**系统钥匙串**里，不进配置文件；环境变量（如 `OPENAI_API_KEY`）优先。页面只显示 key 的末 4 位。
+- **默认模型**：点「测试连接」从它的列模型接口拉列表（这个接口不收费），也可以手填。Claude 默认 `claude-opus-5-6`（需要组织开 30 天数据保留；零数据保留的组织改用 `claude-opus-5-5`），还能选想多深（effort）。
+- **接口地址**：代理、私有部署时改。
+
+「用途」一处选：新开的 Chat 用谁（内置 API agent 或支持 ACP 的 agent 命令行）、从 issue 开工用哪个 agent、输入框 `#` 写命令用谁、一题多做交给哪几个。原来手写命令的那几项在「高级」里，照样能写任意命令。
+
+远程窗口里，这一页的状态、key、测试都在 daemon 那台机器上。命令行也能做：`berth ai status`、`berth ai models <供应商>`、`berth ai test <供应商>`、`echo <key> | berth ai key set <供应商>`。
+
+内置 API agent：`berth chat new --api` 开一个 Chat（用「用途 → Chat」选的那家，没选就是 Claude）。它能读文件、列目录、搜文字（限在 Chat 的目录里）；写文件、改文件、跑命令照工作区的放手程度先在 Feed 里问你：careful 都问，normal 只问跑命令，free 都不问。命令在看得见的 pane 里跑；每轮结束在想法里显示 token 用量。费用记在你自己的账户上。
+
+图标：各家用带色方块加字母表示，不用官方标志（筛查记录见 `crates/berth-shell/icons/brands/SOURCES.md`）。
 
 ## 让别的 agent 驱动 Berth（MCP）
 

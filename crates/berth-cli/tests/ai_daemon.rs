@@ -55,3 +55,40 @@ fn status_comes_from_the_daemons_machine_and_keys_are_not_echoed() {
     drop(d);
     let _ = std::fs::remove_dir_all(&bin);
 }
+
+/// 很长的输出（OpenRouter 那样几百个模型）：daemon 要边跑边读，不能等它退出才读（管道满了它就卡住）。
+#[test]
+fn a_long_answer_does_not_stall_the_daemon() {
+    let bin = std::env::temp_dir().join(format!("baidbig{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bin);
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("berth");
+    let pad = "x".repeat(200_000);
+    std::fs::write(
+        &fake,
+        format!("#!/bin/sh\nprintf '{{\"models\":[\"{pad}\"]}}\\n'\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let d = start_daemon_with("aidbig", &[("BERTH_CLI_EXE", fake.to_str().unwrap())]);
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let started = std::time::Instant::now();
+    let v = berth_client::ai::request(
+        &mut c,
+        AiRequest {
+            op: "models".into(),
+            provider: "openrouter".into(),
+            secret: String::new(),
+            base_url: String::new(),
+        },
+    )
+    .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(v["models"][0].as_str().unwrap().len(), 200_000);
+    drop(d);
+    let _ = std::fs::remove_dir_all(&bin);
+}

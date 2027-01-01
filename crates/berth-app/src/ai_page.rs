@@ -523,14 +523,15 @@ fn provider_rows(items: &mut Vec<Item>, st: &AiState, c: &Config, p: &Provider) 
 pub type Edit = (String, String, Setting);
 
 /// 表单改了：要写进配置的项，和要存的 key（供应商、key）。
-pub fn edits(c: &Config, s: &Submit) -> (Vec<Edit>, Option<(String, String)>) {
+/// `inputs`：输入框也算（回车、离开时）；不算时只看下拉、胶囊（一改就存）——打字的每一下都会报改动。
+pub fn edits(c: &Config, s: &Submit, inputs: bool) -> (Vec<Edit>, Option<(String, String)>) {
     let mut out: Vec<(String, String, Setting)> = Vec::new();
     let mut key = None;
     let mut ai: BTreeMap<String, AiProviderConfig> = c.ai.clone();
     let mut ai_changed: Vec<String> = Vec::new();
     for (k, v) in &s.values {
         if let Some(id) = k.strip_prefix(SECRET_PREFIX) {
-            if !v.trim().is_empty() {
+            if inputs && !v.trim().is_empty() {
                 key = Some((id.to_string(), v.trim().to_string()));
             }
             continue;
@@ -548,11 +549,26 @@ pub fn edits(c: &Config, s: &Submit) -> (Vec<Edit>, Option<(String, String)>) {
             } else {
                 continue;
             };
+        let typed = k.starts_with("ai-modeltext-") || k.starts_with("ai-url-");
+        if typed && !inputs {
+            continue;
+        }
         let v = v.trim();
-        let entry = ai.entry(id.clone()).or_default();
-        let now = slot(entry);
         // 手填的空着不算改；下拉的空值（「先测试连接」）也不算。
         if v.is_empty() && !k.starts_with("ai-url-") {
+            continue;
+        }
+        // 下拉上显示的默认值（Claude 的模型、medium）不算改：不把默认钉进配置。
+        let shown_default = match k {
+            _ if k.starts_with("ai-effort-") => Some("medium"),
+            _ if k.starts_with("ai-model-") => berth_client::ai::find(&id)
+                .filter(|p| p.wire == Some(Wire::Anthropic))
+                .map(|_| "claude-opus-5-6"),
+            _ => None,
+        };
+        let entry = ai.entry(id.clone()).or_default();
+        let now = slot(entry);
+        if now.is_none() && shown_default == Some(v) {
             continue;
         }
         let new = (!v.is_empty()).then(|| v.to_string());
@@ -621,11 +637,23 @@ pub fn edits(c: &Config, s: &Submit) -> (Vec<Edit>, Option<(String, String)>) {
             .filter_map(|a| berth_client::ai::of_argv(a).map(|p| format!("agent:{}", p.id)))
             .collect();
         if chosen != was.iter().map(String::as_str).collect::<Vec<_>>() {
-            let lists: Vec<Vec<String>> = chosen
+            // 还选着的、认不出的：原样留着（带的参数也留着）；新选的只写程序名。
+            let mut lists: Vec<Vec<String>> = c
+                .try_agents
                 .iter()
-                .filter_map(|x| x.strip_prefix("agent:").and_then(berth_client::ai::find))
-                .map(|p| vec![p.exe[0].to_string()])
+                .filter(|a| match berth_client::ai::of_argv(a) {
+                    Some(p) => chosen.contains(&format!("agent:{}", p.id).as_str()),
+                    None => true,
+                })
+                .cloned()
                 .collect();
+            for x in &chosen {
+                if !was.iter().any(|w| w == x)
+                    && let Some(p) = x.strip_prefix("agent:").and_then(berth_client::ai::find)
+                {
+                    lists.push(vec![p.exe[0].to_string()]);
+                }
+            }
             out.push(("try".into(), "agents".into(), Setting::Lists(lists)));
         }
     }
@@ -741,7 +769,7 @@ mod tests {
         submit
             .values
             .insert("ai-model-openai".into(), "gpt-x".into());
-        let (e, key) = edits(&c, &submit);
+        let (e, key) = edits(&c, &submit, true);
         assert!(key.is_none());
         assert!(e.contains(&(
             "ai.openai".into(),
@@ -774,8 +802,64 @@ mod tests {
         submit
             .values
             .insert("secret-openai".into(), " sk-new \n".into());
-        let (e, key) = edits(&Config::default(), &submit);
+        let (e, key) = edits(&Config::default(), &submit, true);
         assert_eq!(key, Some(("openai".into(), "sk-new".into())));
         assert!(!format!("{e:?}").contains("sk-new"));
+    }
+
+    #[test]
+    fn a_change_while_typing_writes_nothing_typed() {
+        let mut submit = Submit::default();
+        submit.values.insert("secret-openai".into(), "sk-ab".into());
+        submit
+            .values
+            .insert("ai-modeltext-openai".into(), "dee".into());
+        submit
+            .values
+            .insert("ai-url-openai".into(), "http://y".into());
+        let (e, key) = edits(&Config::default(), &submit, false);
+        assert!(key.is_none());
+        assert!(e.is_empty(), "{e:?}");
+    }
+
+    #[test]
+    fn shown_defaults_are_not_pinned_into_the_config() {
+        let mut submit = Submit::default();
+        submit
+            .values
+            .insert("ai-model-claude".into(), "claude-opus-5-6".into());
+        submit
+            .values
+            .insert("ai-effort-claude".into(), "medium".into());
+        let (e, _) = edits(&Config::default(), &submit, false);
+        assert!(e.is_empty(), "{e:?}");
+    }
+
+    #[test]
+    fn toggling_a_try_chip_keeps_the_other_entries_as_written() {
+        let c = Config {
+            try_agents: vec![
+                vec!["claude".into(), "--model".into(), "opus".into()],
+                vec!["my-agent".into(), "--x".into()],
+            ],
+            ..Default::default()
+        };
+        let mut submit = Submit::default();
+        submit
+            .values
+            .insert("use-try".into(), "agent:claude-code|agent:codex".into());
+        let (e, _) = edits(&c, &submit, false);
+        let lists = e
+            .iter()
+            .find_map(|(t, k, v)| (t == "try" && k == "agents").then_some(v.clone()))
+            .unwrap();
+        assert_eq!(
+            lists,
+            Setting::Lists(vec![
+                vec!["claude".into(), "--model".into(), "opus".into()],
+                vec!["my-agent".into(), "--x".into()],
+                vec!["codex".into()],
+            ])
+        );
     }
 }

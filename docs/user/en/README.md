@@ -250,14 +250,26 @@ Appearance has two parts you can mix freely: a **style** (layout and shape) and 
   opens as a Berth pane (with its status in the sidebar). It works by giving Claude a fake tmux that only knows the commands agent
   teams uses; unknown commands are logged to `logs/tmux-shim.log`. macOS / Linux.
 
-## Built-in Claude (API) agent
+## AI settings and providers
 
-If you would rather not install another agent, use the one that ships with Berth: `berth chat new --api` opens a Chat that calls the Claude API directly (model `claude-opus-5-6`). You can also set "Agent for Chat panes" under Settings → Agents to `berth acp-claude` so every new Chat uses it.
+Settings → **AI** gathers everything AI-related:
 
-- Credentials: run `ant auth login` in a terminal (browser sign-in to the Claude Console, no key to create), or set `ANTHROPIC_API_KEY` for the daemon. Berth stores no key. Without credentials the Chat tells you how to sign in.
-- Usage is billed to your Console organization; each turn ends with its token usage in the thoughts.
-- It can read files, list directories and search text (inside the Chat's directory). Writing or editing files and running commands ask you in the Feed first, by the workspace autonomy level: careful asks for both, normal asks only before running commands, free asks for neither. Commands run in a visible pane.
-- Thinking depth: `berth acp-claude --effort high` (low / medium / high / xhigh / max, default medium).
+- **Model APIs**: Claude, OpenAI, Google Gemini, DeepSeek, Moonshot (Kimi), Alibaba Cloud Model Studio (Qwen), Zhipu (Z.ai), Volcengine Ark (Doubao), xAI, Mistral, Groq, OpenRouter, local Ollama and LM Studio, plus any OpenAI-compatible endpoint you add under `[[ai.custom]]`. Claude uses Anthropic's official SDK; the rest use the OpenAI-compatible API. Claude on Bedrock / Vertex / Foundry is listed; built-in agent support is coming.
+- **Agent CLIs**: Claude Code, Codex, Gemini CLI, OpenCode, Qwen Code, Kimi Code, Goose, Cursor CLI, GitHub Copilot CLI, Amp, Aider, Crush, Auggie. Berth detects whether each is installed and its version; those that speak ACP can run in Chat.
+
+One row per provider; click it for details:
+
+- **Credentials**: for Claude, run `ant auth login` in a terminal (browser sign-in to the Claude Console, no key to create), or set `ANTHROPIC_API_KEY` for the daemon. For the others, paste a key (hidden while typing); it is stored in the **system keychain** on the daemon's machine, never in the config file. Environment variables (such as `OPENAI_API_KEY`) take precedence. The page only shows a key's last 4 characters.
+- **Default model**: Test connection loads the list from the provider's model-list endpoint (free), or type a name. Claude defaults to `claude-opus-5-6` (needs 30-day data retention on your organization; zero-data-retention organizations use `claude-opus-5-5`) and has an effort setting.
+- **Base URL**: change it for a proxy or private deployment.
+
+Under Use for, pick who new Chats use (the built-in API agent or an ACP agent CLI), which agent starts from an issue, who turns `#` sentences into commands, and which agents share a multi-try task. The old hand-written commands are under Advanced and still accept any command.
+
+In a remote window, status, keys and tests all happen on the daemon's machine. The CLI does the same: `berth ai status`, `berth ai models <provider>`, `berth ai test <provider>`, `echo <key> | berth ai key set <provider>`.
+
+Built-in API agent: `berth chat new --api` opens a Chat (the provider chosen for Chat, or Claude). It can read files, list directories and search text (inside the Chat's directory). Writing or editing files and running commands ask you in the Feed first, by the workspace autonomy level: careful asks for both, normal asks only before running commands, free asks for neither. Commands run in a visible pane; each turn ends with its token usage in the thoughts. Usage is billed to your own account.
+
+Icons: each provider is shown as a colored tile with a letter, not its official logo (screening notes in `crates/berth-shell/icons/brands/SOURCES.md`).
 
 ## Let other agents drive Berth (MCP)
 

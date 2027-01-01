@@ -38,7 +38,11 @@ impl Model {
     ) -> Model {
         super::tls();
         Model {
-            http: reqwest::Client::new(),
+            // 连不上的早点说；回得慢的（本机加载大模型）不限总时长，按「停止」随时停。
+            http: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .build()
+                .unwrap_or_default(),
             name,
             base,
             key,
@@ -99,7 +103,10 @@ impl Model {
         if let Some(k) = &self.key {
             req = req.bearer_auth(k);
         }
-        let mut resp = req.send().await.map_err(|e| self.net_error(&e))?;
+        let mut resp = tokio::select! {
+            r = req.send() => r.map_err(|e| self.net_error(&e))?,
+            () = cancel.wait() => return Ok(None),
+        };
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
@@ -107,10 +114,12 @@ impl Model {
         }
         let mut acc = Acc::default();
         let mut buf = Vec::new();
-        'read: while let Some(chunk) = resp.chunk().await.map_err(|e| self.net_error(&e))? {
-            if cancel.is_set() {
-                return Ok(None);
-            }
+        'read: loop {
+            let chunk = tokio::select! {
+                c = resp.chunk() => c.map_err(|e| self.net_error(&e))?,
+                () = cancel.wait() => return Ok(None),
+            };
+            let Some(chunk) = chunk else { break };
             buf.extend_from_slice(&chunk);
             while let Some(i) = buf.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buf.drain(..=i).collect();
@@ -205,8 +214,16 @@ impl Acc {
 
     /// 停的原因、要调的工具、要追加进对话的 assistant 消息。
     fn finish(&self) -> (Stop, Vec<ToolCall>, Value) {
+        // 有的服务（Gemini 的兼容接口、一些本机服务）工具调用完整了也报 `stop`：参数都能解析就照样跑。
+        let complete = !self.calls.is_empty()
+            && self
+                .calls
+                .iter()
+                .filter(|c| !c.1.is_empty())
+                .all(|c| c.2.trim().is_empty() || serde_json::from_str::<Value>(&c.2).is_ok());
         let stop = match self.finish.as_deref() {
             Some("tool_calls") => Stop::ToolUse,
+            Some("stop") | None if complete => Stop::ToolUse,
             Some("stop") | None => Stop::End,
             Some("length") => Stop::MaxTokens,
             Some("content_filter") => Stop::Refusal,
@@ -495,6 +512,61 @@ mod tests {
         );
         assert_eq!(h[3]["tool_call_id"], "a");
         assert_eq!(h[4]["tool_call_id"], "b");
+    }
+
+    #[tokio::test]
+    async fn complete_calls_run_even_when_the_stream_says_stop() {
+        let d = dir("stop");
+        let f = fake(vec![
+            (
+                200,
+                sse(&[
+                    tool_delta(0, Some("s1"), Some("list_files"), "{}"),
+                    finish("stop"),
+                ]),
+            ),
+            (200, sse(&[text("done"), finish("stop")])),
+        ]);
+        let mut sess = session(&d, &f.base, Some("k"));
+        super::super::turn(
+            &quiet_wire(),
+            "s1",
+            &mut sess,
+            &Cancel::default(),
+            "go".into(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(f.seen.lock().unwrap().len(), 2);
+        let h = history(&sess);
+        assert_eq!(h[3]["role"], "tool");
+        assert!(!h[3]["content"].as_str().unwrap().starts_with("Error:"));
+    }
+
+    #[tokio::test]
+    async fn cancel_works_while_the_server_is_silent() {
+        let d = dir("silent");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let _held = l.accept();
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        });
+        let mut sess = session(&d, &base, Some("k"));
+        let cancel = Arc::new(Cancel::default());
+        let later = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            later.cancel();
+        });
+        let stop = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            super::super::turn(&quiet_wire(), "s1", &mut sess, &cancel, "hi".into()),
+        )
+        .await
+        .expect("cancel did not stop a silent request")
+        .unwrap();
+        assert_eq!(stop, "cancelled");
     }
 
     #[tokio::test]

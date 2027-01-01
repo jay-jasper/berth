@@ -1661,3 +1661,5 @@
 "还没有 key" = "No key yet"
 "这台机器上没找到" = "Not found on this machine"
 "默认模型" = "Default model"
+"{name}（{url}）8 秒没有回应" = "{name} ({url}) did not answer within 8 seconds"
+"Claude 不用存 key：在终端里运行 ant auth login，或者给 daemon 设 ANTHROPIC_API_KEY" = "Claude needs no stored key: run ant auth login in a terminal, or set ANTHROPIC_API_KEY for the daemon"

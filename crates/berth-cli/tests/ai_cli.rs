@@ -137,3 +137,32 @@ fn test_reports_a_bad_key_in_words() {
     assert_eq!(v["ok"], false);
     assert!(v["error"].as_str().unwrap().contains("key"), "{v}");
 }
+
+#[test]
+fn test_gives_up_on_a_silent_server_in_time() {
+    let st = store("silent");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let _held = l.accept();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    });
+    let started = std::time::Instant::now();
+    let t = ai(&st, &["test", "openai", "--base-url", &base, "--json"], "");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let v: serde_json::Value = serde_json::from_slice(&t.stdout).unwrap();
+    assert_eq!(v["ok"], false, "{v}");
+}
+
+#[test]
+fn claude_keys_are_not_taken_into_the_keychain() {
+    let st = store("claude");
+    let out = ai(&st, &["key", "set", "claude"], "sk-ant-xxxxxxxx\n");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ant auth login"));
+    assert!(!st.join("claude").exists());
+}

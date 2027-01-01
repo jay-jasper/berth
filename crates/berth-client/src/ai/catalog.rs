@@ -448,15 +448,26 @@ pub fn find(id: &str) -> Option<&'static Provider> {
     providers().iter().find(|p| p.id == id)
 }
 
-/// 命令行是哪一家的 agent（看每个参数的文件名：`npx @zed-industries/claude-code-acp` 也认得）。
+/// 命令行是哪一家的 agent：看程序名；`npx`、`bunx` 这类包装看它运行的包（第一个不是选项的参数）。
+/// 别的参数不看（`berth acp-api --provider claude` 不是 Claude Code）。
 pub fn of_argv(argv: &[String]) -> Option<&'static Provider> {
-    argv.iter().find_map(|a| {
-        let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
-        let name = name.strip_suffix(".exe").unwrap_or(name);
-        providers().iter().find(|p| {
-            p.class == Class::Agent
-                && (p.exe.contains(&name) || p.aliases.iter().any(|x| name.starts_with(x)))
-        })
+    let base = |a: &str| {
+        let n = a.rsplit(['/', '\\']).next().unwrap_or(a);
+        n.strip_suffix(".exe").unwrap_or(n).to_string()
+    };
+    let first = base(argv.first()?);
+    let runner = ["npx", "bunx", "pnpx", "uvx", "pnpm", "yarn", "dlx"].contains(&first.as_str());
+    let target = match runner {
+        true => argv[1..]
+            .iter()
+            .find(|a| !a.starts_with('-') && *a != "dlx" && *a != "exec")
+            .map(|a| base(a))?,
+        false => first,
+    };
+    let name = target.as_str();
+    providers().iter().find(|p| {
+        p.class == Class::Agent
+            && (p.exe.contains(&name) || p.aliases.iter().any(|x| name.starts_with(x)))
     })
 }
 
@@ -516,5 +527,12 @@ mod tests {
         assert_eq!(id(&["/usr/local/bin/codex-acp"]), Some("codex"));
         assert_eq!(id(&["gemini", "--experimental-acp"]), Some("gemini-cli"));
         assert_eq!(id(&["vim"]), None);
+        assert_eq!(
+            id(&["npx", "-y", "@agentclientprotocol/claude-agent-acp"]),
+            Some("claude-code")
+        );
+        // 内置 API agent 的参数里有供应商名：不算那家的 agent 命令行。
+        assert_eq!(id(&["berth", "acp-api", "--provider", "claude"]), None);
+        assert_eq!(id(&["my-wrapper", "--use", "gemini"]), None);
     }
 }
