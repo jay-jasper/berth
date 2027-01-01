@@ -81,7 +81,7 @@ fn mcp_server_drives_berth() {
             .any(|n| n.contains("answer") || n.contains("approve")),
         "{names:?}"
     );
-    let argv = sh(&format!("echo mcp-hello; {}", sleep_cmd(30)));
+    let argv = sh(&format!("echo mcp-hello && {}", sleep_cmd(30)));
     let made = call(
         &mut stdin,
         serde_json::json!({
