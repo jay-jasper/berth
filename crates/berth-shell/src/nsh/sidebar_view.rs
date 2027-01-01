@@ -408,14 +408,26 @@ pub(super) fn row_fill(
     selected: bool,
     row_h: f32,
 ) -> (Option<&'static str>, f32) {
+    row_fill_with(
+        style,
+        selected,
+        row_h,
+        look().form.pills,
+        metrics().sidebar_radius,
+    )
+}
+
+/// `row_fill` 的计算：胶囊行只在风格开了胶囊（`pills`）时全圆角；新剪纸、极光这种方一点的风格用
+/// 它自己的圆角（`radius`）。
+fn row_fill_with(
+    style: berth_theme::form::RowStyle,
+    selected: bool,
+    row_h: f32,
+    pills: bool,
+    radius: f32,
+) -> (Option<&'static str>, f32) {
     use berth_theme::form::RowStyle;
-    let radius = metrics().sidebar_radius;
-    // 胶囊行只在风格开了胶囊（`pills`）时全圆角；新剪纸、极光这种方一点的风格用它自己的圆角。
-    let pill = if look().form.pills {
-        row_h / 2.0
-    } else {
-        radius
-    };
+    let pill = if pills { row_h / 2.0 } else { radius };
     match (style, selected) {
         (RowStyle::Pill, true) => (Some("bg.panel"), pill),
         (RowStyle::Pill, false) => (None, pill),
@@ -2047,6 +2059,20 @@ fn review_button(handle: u32, pane: &str, files: &[super::ChangedFile]) -> AnyEl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 胶囊行：开了胶囊的风格全圆角，没开的用风格自己的圆角。
+    #[test]
+    fn pill_rows_follow_the_style() {
+        use berth_theme::form::RowStyle;
+        assert_eq!(
+            row_fill_with(RowStyle::Pill, true, 26.0, true, 6.0),
+            (Some("bg.panel"), 13.0)
+        );
+        assert_eq!(
+            row_fill_with(RowStyle::Pill, false, 26.0, false, 6.0),
+            (None, 6.0)
+        );
+    }
 
     /// 「看改动」：鼠标提示写几个文件、加减几行、快捷键；菜单每行写路径和加减行数。
     #[test]

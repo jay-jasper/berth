@@ -6367,14 +6367,9 @@ impl InputHandler for CanvasInput {
                         return;
                     };
                     // 被按钮吞掉的那次按下：它的拖动、松开也不交给选字。
-                    // 新的一次按下：上一次的标记作废（菜单弹出时松开被菜单吃掉，没清到）。
-                    if (ev.kind, ev.button) == (MouseKind::Press, Some(MouseButton::Left)) {
-                        c.button_press = false;
-                    }
-                    if c.button_press && ev.button == Some(MouseButton::Left) {
-                        if ev.kind == MouseKind::Release {
-                            c.button_press = false;
-                        }
+                    let (swallow, still) = button_gate(c.button_press, ev.kind, ev.button);
+                    c.button_press = still;
+                    if swallow {
                         return;
                     }
                     // 点在命令块头的「↻ ⋯」上：重跑、弹块菜单，这一下不再交给选字。
@@ -7482,6 +7477,19 @@ type LookList = (Instant, Vec<(String, Option<String>)>, Vec<String>);
 /// 一个 pane 没提交的改动：问的时间、问到的文件（还没问到 = None）。
 type ChangeCache = (Instant, Option<Vec<berth_shell::nsh::ChangedFile>>);
 
+/// 块头按钮吞掉一次按下之后：这次鼠标事件还交不交给选字（true = 吞掉），和吞的标记还在不在。
+/// 新的一次左键按下总是作废旧标记（菜单弹出时松开被菜单吃掉，没清到）；标记在时左键的拖动、
+/// 松开都吞掉，松开后标记清掉。
+fn button_gate(marked: bool, kind: MouseKind, button: Option<MouseButton>) -> (bool, bool) {
+    let left = button == Some(MouseButton::Left);
+    match (marked, kind) {
+        (_, MouseKind::Press) if left => (false, false),
+        (true, MouseKind::Release) if left => (true, false),
+        (true, _) if left => (true, true),
+        (m, _) => (false, m),
+    }
+}
+
 /// 在等输入的那一块（最后一个、没在跑、没退出码）从哪一行开始。
 fn prompt_top(blocks: &[berth_ui_model::model::BlockSpan]) -> Option<u16> {
     use berth_ui_model::model::BlockState;
@@ -8315,6 +8323,30 @@ mod tests {
         assert!(super::composer_wanted(false, true, true));
         assert!(!super::composer_wanted(false, true, false));
         assert!(!super::composer_wanted(false, false, true));
+    }
+
+    /// 块按钮吞掉的按下：它的拖动、松开也吞掉；下一次按下照常（哪怕松开被菜单吃了）。
+    #[test]
+    fn button_press_is_swallowed_until_release() {
+        use berth_shell::keys::{MouseButton as B, MouseKind};
+        let l = Some(B::Left);
+        assert_eq!(super::button_gate(true, MouseKind::Move, l), (true, true));
+        assert_eq!(
+            super::button_gate(true, MouseKind::Release, l),
+            (true, false)
+        );
+        assert_eq!(
+            super::button_gate(true, MouseKind::Press, l),
+            (false, false)
+        );
+        assert_eq!(
+            super::button_gate(false, MouseKind::Release, l),
+            (false, false)
+        );
+        assert_eq!(
+            super::button_gate(true, MouseKind::Press, Some(B::Right)),
+            (false, true)
+        );
     }
 
     #[test]

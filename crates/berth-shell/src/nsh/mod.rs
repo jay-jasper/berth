@@ -2092,13 +2092,7 @@ impl ShellHost for NshShellHost {
     }
 
     fn close_window(&self, w: WindowHandle) {
-        EXTRA_WINDOWS.lock().expect("windows lock").remove(&w.0);
-        LAYOUTS.lock().expect("layout lock").remove(&w.0);
-        SIDEBAR.lock().expect("sidebar lock").remove(&w.0);
-        HEADERS.lock().expect("header lock").remove(&w.0);
-        // 排在这个窗口上的确认框、落地页：窗口没了，不再弹（也没人答）。
-        CONFIRMING.lock().expect("confirm lock").remove(&w.0);
-        LANDINGS.lock().expect("landing lock").remove(&w.0);
+        forget_window(w.0);
         wake_engine();
     }
 
@@ -5681,9 +5675,44 @@ fn snap_even(sizes: &[f32]) -> Option<Vec<f32>> {
     (off > 0.5 && off < total * 0.04).then(|| vec![even; sizes.len()])
 }
 
+/// 窗口关了：忘掉它的额外窗口记录、布局、侧栏、顶栏，排着的确认框和落地页（不再弹，也没人答）。
+fn forget_window(h: u32) {
+    EXTRA_WINDOWS.lock().expect("windows lock").remove(&h);
+    LAYOUTS.lock().expect("layout lock").remove(&h);
+    SIDEBAR.lock().expect("sidebar lock").remove(&h);
+    HEADERS.lock().expect("header lock").remove(&h);
+    CONFIRMING.lock().expect("confirm lock").remove(&h);
+    LANDINGS.lock().expect("landing lock").remove(&h);
+}
+
 #[cfg(test)]
 mod confirm_tests {
     use super::*;
+
+    /// 关窗口时排在它上面的确认框、落地页一起清掉。
+    #[test]
+    fn closing_a_window_forgets_its_asks() {
+        let w = 9_002;
+        CONFIRMING.lock().unwrap().insert(
+            w,
+            [(1, "a".into(), String::new(), "y".into(), "n".into())]
+                .into_iter()
+                .collect(),
+        );
+        LANDINGS.lock().unwrap().insert(
+            w,
+            landing::Landing {
+                state: landing::LandingState::Ready,
+                new_key: String::new(),
+                palette_key: String::new(),
+                settings_key: String::new(),
+                notes: Vec::new(),
+            },
+        );
+        forget_window(w);
+        assert!(!current_confirms().contains_key(&w));
+        assert!(!LANDINGS.lock().unwrap().contains_key(&w));
+    }
 
     /// 回车按得快（全局键和按钮都答了一次）：只答这一个，排在后面的不被顺手答掉。
     #[test]
