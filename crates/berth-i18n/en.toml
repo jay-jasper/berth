@@ -1556,7 +1556,6 @@
 "回答 Feed 要在 Berth 窗口里点，或在你自己的终端里运行（脚本：给 daemon 设 BERTH_APPROVE_WITHOUT_TTY=1）" = "Answer Feed requests in the Berth window or from your own terminal (scripts: set BERTH_APPROVE_WITHOUT_TTY=1 for the daemon)"
 "改了哪些文件" = "Changed files"
 "全部改动" = "All changes"
-"daemon 停着时这里的输出太多，丢了 {n} 字节；程序会重画" = "Too much output while the daemon was down: {n} bytes lost; the program will redraw"
 "已运行 {n} 秒" = "up {n} s"
 "{p} 个 pane，{c} 个连接（{l} 个落后）" = "{p} panes, {c} connections ({l} lagging)"
 "处理过 {h} 条消息，排着 {q} 条；最慢 {ms} ms（{k}）" = "{h} messages handled, {q} queued; slowest {ms} ms ({k})"
@@ -1585,3 +1584,6 @@
 "这个分支最近没有失败的 CI" = "No recent failed CI on this branch"
 "把失败的 CI 交给 agent" = "Hand the failed CI to the agent"
 "CI" = "CI"
+
+"接回这个 pane 时有 {n} 字节输出没接上（daemon 停过、崩过或重启过）；程序会重画" = "{n} bytes of output were missed when reconnecting this pane (the daemon was stopped, crashed or restarted); the program will redraw"
+"Chat pane 要等回复请用 berth chat send --wait" = "To wait for a Chat pane reply, use berth chat send --wait"

@@ -223,6 +223,16 @@ enum WriteOp {
 pub struct PaneIo {
     tx: Sender<WriteOp>,
     closed: Arc<AtomicBool>,
+    /// 排着还没写给持有进程的输入字节（写线程写一条减一条）。
+    queued: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// 排着的输入最多多少字节（持有进程自己的输入缓冲 8 MiB；再多就是程序不读了，不再攒）。
+const MAX_QUEUED_INPUT: usize = 16 * 1024 * 1024;
+
+/// 再排 `len` 字节还在上限里吗。
+fn input_admits(queued: usize, len: usize) -> bool {
+    queued.saturating_add(len) <= MAX_QUEUED_INPUT
 }
 
 impl PaneIo {
@@ -281,12 +291,18 @@ impl PaneIo {
             })
             .map_err(|e| e.to_string())?;
         let (tx, rx) = channel::<WriteOp>();
+        let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let written = queued.clone();
         std::thread::Builder::new()
             .name("berthd-pane-write".into())
             .spawn(move || {
                 for op in rx {
                     let result = match op {
-                        WriteOp::Input(bytes) => input.send_input(&bytes),
+                        WriteOp::Input(bytes) => {
+                            let r = input.send_input(&bytes);
+                            written.fetch_sub(bytes.len(), Ordering::Relaxed);
+                            r
+                        }
                         WriteOp::Resize(cols, rows) => input.resize(cols, rows),
                         WriteOp::CellPixels(w, h) => input.set_cell_pixels(w, h),
                         WriteOp::Kill(grace) => input.kill_tree(grace),
@@ -298,7 +314,7 @@ impl PaneIo {
                 // 通道关闭：丢弃 input，发 Bye。
             })
             .map_err(|e| e.to_string())?;
-        Ok((info, PaneIo { tx, closed }))
+        Ok((info, PaneIo { tx, closed, queued }))
     }
 
     /// 持有进程确实不在了：socket 没有人听。超时、握手失败都不算（它可能只是一时没有回音）。
@@ -322,9 +338,17 @@ impl PaneIo {
     }
 
     pub fn write(&self, bytes: Vec<u8>) {
-        if !bytes.is_empty() {
-            let _ = self.tx.send(WriteOp::Input(bytes));
+        if bytes.is_empty() {
+            return;
         }
+        // 程序不读输入、又一直有粘贴进来：超过上限的丢掉（不让 daemon 的内存一直涨）。
+        if !input_admits(self.queued.load(Ordering::Relaxed), bytes.len()) {
+            log::warn!("pane input queue full; dropped {} bytes", bytes.len());
+            return;
+        }
+        self.queued.fetch_add(bytes.len(), Ordering::Relaxed);
+        // 写线程已经没了也不要紧：这个 PaneIo 要丢了，计数没人看。
+        let _ = self.tx.send(WriteOp::Input(bytes));
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -508,6 +532,14 @@ mod tests {
     }
 
     use super::*;
+
+    /// 排着的输入有上限：程序不读时再粘贴进来的丢掉。
+    #[test]
+    fn input_queue_is_bounded() {
+        assert!(input_admits(0, 4 << 20));
+        assert!(input_admits(12 << 20, 4 << 20));
+        assert!(!input_admits(14 << 20, 4 << 20));
+    }
 
     /// 停顿过一次、之后消化得慢（每秒约 200 KiB）而输出源源不断：积压不再涨，慢慢降回上限。
     #[test]

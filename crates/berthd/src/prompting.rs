@@ -157,6 +157,14 @@ impl Daemon {
             }
             Ok(_) => {}
         }
+        // Chat pane 的回合不走终端 agent 的计数：`--wait` 等不到，指给它自己的等法。
+        if p.wait && self.chats.contains_key(&id) {
+            return self.reject(
+                req_id,
+                Reason::Invalid,
+                tr!("Chat pane 要等回复请用 berth chat send --wait"),
+            );
+        }
         // Chat pane：话交给 ACP（「只放进输入框」就放进它的输入框）。
         if self.chats.contains_key(&id) {
             match p.no_submit {

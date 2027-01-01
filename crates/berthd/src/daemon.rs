@@ -800,6 +800,7 @@ impl Daemon {
         // 正常停下：最后存一次，下一个 daemon 从这里接着（画面、收件箱）。
         self.checkpoint_all(true);
         self.save_inbox();
+        self.save_sends();
         self.browser.shutdown();
         self.chats_shutdown();
         let attached: Vec<u64> = self.panes.values().filter_map(|rt| rt.attach).collect();
@@ -1842,6 +1843,31 @@ impl Daemon {
             .and_then(|()| std::fs::rename(&tmp, &file));
         if let Err(e) = wrote {
             log::warn!("{}: {e}", file.display());
+        }
+    }
+
+    /// 停下时存下排着的批注发送（下一个 daemon 读回来重新排）。
+    fn save_sends(&self) {
+        if self.pending_sends.is_empty() {
+            return;
+        }
+        let file = self.paths.data_dir.join("pending-sends.json");
+        if let Err(e) = std::fs::write(&file, saved_sends(&self.pending_sends)) {
+            log::warn!("{}: {e}", file.display());
+        }
+    }
+
+    /// 启动时读回上一个 daemon 排着的批注发送，重新排队（超时重新算；pane 已经没了的不要）。
+    pub(crate) fn restore_sends(&mut self) {
+        let file = self.paths.data_dir.join("pending-sends.json");
+        let Ok(bytes) = std::fs::read(&file) else {
+            return;
+        };
+        let _ = std::fs::remove_file(&file);
+        for (pane, dir, explicit_dir, no_submit) in restore_sends(&bytes) {
+            if self.state.pane(&pane).is_some() {
+                let _ = self.queue_send(pane, dir, explicit_dir, no_submit);
+            }
         }
     }
 
@@ -4913,6 +4939,21 @@ fn budget_plan(panes: &[(String, usize, bool)], budget: usize) -> Vec<(String, u
     plan
 }
 
+/// 排着的批注发送存盘的样子：(pane, 目录, 目录是不是指定的, 只填不回车)。
+type SavedSend = (String, PathBuf, bool, bool);
+
+fn saved_sends(sends: &HashMap<String, PendingSend>) -> Vec<u8> {
+    let list: Vec<SavedSend> = sends
+        .iter()
+        .map(|(p, s)| (p.clone(), s.dir.clone(), s.explicit_dir, s.no_submit))
+        .collect();
+    serde_json::to_vec(&list).unwrap_or_default()
+}
+
+fn restore_sends(bytes: &[u8]) -> Vec<SavedSend> {
+    serde_json::from_slice(bytes).unwrap_or_default()
+}
+
 /// 一次输入最多多少字节（持有进程的输入缓冲 8 MiB，留一半余量）。
 const MAX_INPUT: usize = 4 * 1024 * 1024;
 
@@ -4930,7 +4971,7 @@ fn gap_notice(lost: u64) -> Vec<u8> {
     format!(
         "\x1bc\x1b[2m[Berth] {}\x1b[0m\r\n",
         tr!(
-            "daemon 停着时这里的输出太多，丢了 {n} 字节；程序会重画",
+            "接回这个 pane 时有 {n} 字节输出没接上（daemon 停过、崩过或重启过）；程序会重画",
             n = lost
         )
     )
@@ -4971,6 +5012,29 @@ mod gap_tests {
             ]
         );
         assert!(budget_plan(&panes, 0).is_empty(), "0 = no budget");
+    }
+
+    /// 排着等 agent 空闲再发的批注：停下时存，下一个 daemon 读回来重新排；读不懂的当作没有。
+    #[test]
+    fn pending_sends_survive_a_restart() {
+        let mut sends = HashMap::new();
+        sends.insert(
+            "p1".to_string(),
+            PendingSend {
+                dir: PathBuf::from("/w/repo"),
+                explicit_dir: true,
+                no_submit: false,
+                seq: 7,
+            },
+        );
+        let back = restore_sends(&saved_sends(&sends));
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].0, "p1");
+        assert_eq!(
+            (back[0].1.as_path(), back[0].2, back[0].3),
+            (std::path::Path::new("/w/repo"), true, false)
+        );
+        assert!(restore_sends(b"not json").is_empty());
     }
 
     /// 一次输入（粘贴）最多 4 MiB：再大持有进程的输入缓冲会溢出、断开 daemon。
