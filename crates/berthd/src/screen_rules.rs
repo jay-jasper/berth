@@ -148,7 +148,8 @@ mod tests {
 
     #[test]
     fn approval_screens_are_blocked() {
-        let codex = "  Allow command?\n  > Yes   No, and tell Codex what to do differently (esc)";
+        // codex 0.180 里的真实文字（从本机装的程序里找到的）。
+        let codex = "  Would you like to run the following command?\n  $ cargo test\n\n› 1. Yes, proceed\n  2. Yes, and don't ask again for this command in this session\n  3. No, and tell Codex what to do differently (esc)";
         assert_eq!(guess("codex", codex, &[]), Guess::Blocked);
         let gemini = "Apply this change?\n● 1. Yes, allow once\n  2. Yes, allow always\n  3. No";
         assert_eq!(guess("gemini", gemini, &[]), Guess::Blocked);
