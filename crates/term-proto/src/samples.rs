@@ -1073,6 +1073,43 @@ fn after_v1() -> Vec<(&'static str, Frame)> {
             }),
         ),
         (
+            "Request.WriteCommand",
+            Frame::Request(Request {
+                req_id: 37,
+                req: Some(request::Req::WriteCommand(WriteCommandRequest {
+                    pane: s("p1"),
+                    ask: s("list big files"),
+                })),
+            }),
+        ),
+        (
+            "Response.WriteCommand",
+            Frame::Response(Response {
+                req_id: 37,
+                resp: Some(response::Resp::WriteCommand(WriteCommandReply {
+                    command: s("du -sh * | sort -h"),
+                    error: s("e"),
+                })),
+            }),
+        ),
+        (
+            "Request.CiFix",
+            Frame::Request(Request {
+                req_id: 38,
+                req: Some(request::Req::CiFix(CiFixRequest { pane: s("p1") })),
+            }),
+        ),
+        (
+            "Response.CiFix",
+            Frame::Response(Response {
+                req_id: 38,
+                resp: Some(response::Resp::CiFix(CiFixReply {
+                    sent: true,
+                    message: s("ok"),
+                })),
+            }),
+        ),
+        (
             "Request.PromptWait",
             Frame::Request(Request {
                 req_id: 36,

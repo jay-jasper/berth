@@ -169,8 +169,17 @@ fn error_text(e: &ClientError) -> String {
 
 /// 发一个请求（阻塞）；`Error` 响应也当作失败。
 pub fn request_once(at: &DaemonAt, req: request::Req) -> Result<response::Resp, String> {
+    request_within(at, req, TIMEOUT)
+}
+
+/// 同 `request_once`，自己定等多久（让 agent 写命令、跑 gh 这种要几十秒的）。
+pub fn request_within(
+    at: &DaemonAt,
+    req: request::Req,
+    timeout: Duration,
+) -> Result<response::Resp, String> {
     let mut c = at.client(ClientKind::Cli).map_err(|e| error_text(&e))?;
-    match c.request(req, TIMEOUT) {
+    match c.request(req, timeout) {
         Ok(response::Resp::Error(e)) => Err(e.message),
         Ok(r) => Ok(r),
         Err(e) => Err(error_text(&e)),

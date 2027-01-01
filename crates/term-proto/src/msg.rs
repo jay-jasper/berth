@@ -922,7 +922,7 @@ pub struct Request {
     pub req_id: u64,
     #[prost(
         oneof = "request::Req",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32"
     )]
     pub req: Option<request::Req>,
 }
@@ -992,6 +992,12 @@ pub mod request {
         /// daemon 的运行状况（`berth doctor`、`berth daemon stats`）。
         #[prost(message, tag = "30")]
         Stats(super::StatsRequest),
+        /// 让 pane 所在机器上的 agent 写一条命令（输入框的 `#`、⌘↩、Agent 模式；远程窗口也能用）。
+        #[prost(message, tag = "31")]
+        WriteCommand(super::WriteCommandRequest),
+        /// pane 所在分支最近一次失败的 CI 日志交给它的 agent（在 pane 所在的机器上跑 `gh`）。
+        #[prost(message, tag = "32")]
+        CiFix(super::CiFixRequest),
     }
 }
 
@@ -1001,7 +1007,7 @@ pub struct Response {
     pub req_id: u64,
     #[prost(
         oneof = "response::Resp",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
     )]
     pub resp: Option<response::Resp>,
 }
@@ -1053,7 +1059,44 @@ pub mod response {
         History(super::HistoryReply),
         #[prost(message, tag = "31")]
         Stats(super::StatsReply),
+        #[prost(message, tag = "32")]
+        WriteCommand(super::WriteCommandReply),
+        #[prost(message, tag = "33")]
+        CiFix(super::CiFixReply),
     }
+}
+
+/// 让 agent 写一条命令：哪个 pane（用它的目录、它所在机器的 agent）、想做什么。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WriteCommandRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+    #[prost(string, tag = "2")]
+    pub ask: String,
+}
+
+/// 写出来的命令；没写成时 `error` 说为什么。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct WriteCommandReply {
+    #[prost(string, tag = "1")]
+    pub command: String,
+    #[prost(string, tag = "2")]
+    pub error: String,
+}
+
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CiFixRequest {
+    #[prost(string, tag = "1")]
+    pub pane: String,
+}
+
+/// `sent`：交给 agent 了；没交（没有失败的 CI、出错）时 `message` 说为什么。
+#[derive(Clone, PartialEq, prost::Message)]
+pub struct CiFixReply {
+    #[prost(bool, tag = "1")]
+    pub sent: bool,
+    #[prost(string, tag = "2")]
+    pub message: String,
 }
 
 #[derive(Clone, PartialEq, prost::Message)]

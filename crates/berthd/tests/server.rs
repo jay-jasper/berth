@@ -867,3 +867,25 @@ fn stats_report_the_daemon() {
         other => panic!("{other:?}"),
     }
 }
+
+/// 让 agent 写命令由 daemon 做（远程窗口也能用）：用配置里的 agent，回来的去掉围栏、取第一行。
+#[cfg(unix)]
+#[test]
+fn daemon_asks_the_agent_for_a_command() {
+    use term_proto::msg::{WriteCommandRequest, request::Req, response::Resp};
+    let config = "[terminal]\nai_agent = [\"sh\", \"-c\", \"printf '```\\\\ndu -sh *\\\\n```\\\\n'\", \"x\"]\n";
+    let d = start_with_config("wcmd", Some(config));
+    let mut c = Client::connect(&d.paths, ClientKind::Cli).unwrap();
+    let id = new_pane(&mut c, sh(&sleep_cmd(30)));
+    let req = Req::WriteCommand(WriteCommandRequest {
+        pane: id,
+        ask: "list sizes".into(),
+    });
+    match c.request(req, Duration::from_secs(30)).unwrap() {
+        Resp::WriteCommand(r) => {
+            assert_eq!(r.command, "du -sh *", "{r:?}");
+            assert!(r.error.is_empty());
+        }
+        other => panic!("{other:?}"),
+    }
+}

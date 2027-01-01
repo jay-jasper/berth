@@ -145,6 +145,107 @@ impl Daemon {
                     entries: self.history.search(&h.query, limit),
                 })
             }
+            // 让这台机器上的 agent 写一条命令（不占 daemon 线程；最多等 60 秒）。
+            Some(request::Req::WriteCommand(w)) => {
+                let dir = match self.find(&w.pane) {
+                    Ok(id) => self.pane_dir(&id, None),
+                    Err(_) => PathBuf::new(),
+                };
+                self.read_config();
+                let agent = self.config.ai_agent.clone();
+                let tx = self.tx.clone();
+                let req_id = req.req_id;
+                std::thread::spawn(move || {
+                    let (command, error) = match berth_client::agent_cmd::write_command_with_agent(
+                        &agent,
+                        &w.ask,
+                        &dir.display().to_string(),
+                    ) {
+                        Ok(c) => (c, String::new()),
+                        Err(e) => (String::new(), e),
+                    };
+                    let resp = response::Resp::WriteCommand(term_proto::msg::WriteCommandReply {
+                        command,
+                        error,
+                    });
+                    let f: Cont = Box::new(move |d: &mut Daemon| {
+                        d.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id,
+                                resp: Some(resp),
+                            }),
+                        );
+                    });
+                    let _ = tx.send(ToDaemon::Continue(f));
+                });
+                return;
+            }
+            // 失败的 CI：在这台机器上跑 gh 取日志，交给 pane 里的 agent。
+            Some(request::Req::CiFix(c)) => {
+                let id = match self.find(&c.pane) {
+                    Ok(id) => id,
+                    Err((reason, message)) => {
+                        let resp = Some(response::Resp::Error(Rejected {
+                            cmd_id: req.req_id,
+                            reason: reason as i32,
+                            message,
+                            epoch: self.state.epoch(),
+                        }));
+                        return self.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id: req.req_id,
+                                resp,
+                            }),
+                        );
+                    }
+                };
+                let dir = self.pane_dir(&id, None);
+                let tx = self.tx.clone();
+                let req_id = req.req_id;
+                std::thread::spawn(move || {
+                    let found = berth_client::ci::latest_failure(&dir);
+                    let f: Cont = Box::new(move |d: &mut Daemon| {
+                        let reply = match found {
+                            Ok(Some(text)) => {
+                                let p = term_proto::msg::PromptRequest {
+                                    pane: id,
+                                    text,
+                                    ..Default::default()
+                                };
+                                match d.prompt_for_web(&p) {
+                                    response::Resp::Error(e) => term_proto::msg::CiFixReply {
+                                        sent: false,
+                                        message: e.message,
+                                    },
+                                    _ => term_proto::msg::CiFixReply {
+                                        sent: true,
+                                        message: tr!("已把失败日志交给 agent").into(),
+                                    },
+                                }
+                            }
+                            Ok(None) => term_proto::msg::CiFixReply {
+                                sent: false,
+                                message: tr!("这个分支最近没有失败的 CI").into(),
+                            },
+                            Err(e) => term_proto::msg::CiFixReply {
+                                sent: false,
+                                message: e,
+                            },
+                        };
+                        d.send(
+                            conn,
+                            Frame::Response(Response {
+                                req_id,
+                                resp: Some(response::Resp::CiFix(reply)),
+                            }),
+                        );
+                    });
+                    let _ = tx.send(ToDaemon::Continue(f));
+                });
+                return;
+            }
             Some(request::Req::Complete(c)) => {
                 let dir = match self.find(&c.pane) {
                     Ok(id) => self.pane_dir(&id, None),

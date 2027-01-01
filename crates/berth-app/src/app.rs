@@ -1778,11 +1778,7 @@ impl App {
                     let chips = self.composer_chips(&model, active, &pane);
                     let hints = self.settings.borrow().appearance.form.composer_hints;
                     let failure = self.last_failure(&model, active, &pane);
-                    let mut form = crate::ask::shell_form(&pane, view, &chips, hints, failure);
-                    // 远程窗口问不了这台机器上的 agent：不给切 Agent 模式。
-                    if self.remote.is_some() {
-                        crate::ask::drop_mode(&mut form);
-                    }
+                    let form = crate::ask::shell_form(&pane, view, &chips, hints, failure);
                     Some((active, form))
                 });
             let form = form.filter(|_| palette_owner.is_none());
@@ -3664,30 +3660,18 @@ impl App {
                 self.block_menu_chosen(target, id);
             }
             // 取日志要跑 gh（可能几秒）：放到后台；结果（交出去了、没有失败的、出错）记进收件箱。
+            // daemon 在 pane 所在的机器上跑 gh、交给 agent（远程窗口也对）；结果记进收件箱。
             SidebarAction::CiFix(pane) => {
-                let dir = {
-                    let model = self.model.borrow();
-                    model.panes().iter().find(|p| p.id == pane).map(|p| {
-                        if p.dir.is_empty() {
-                            p.cwd.clone()
-                        } else {
-                            p.dir.clone()
-                        }
-                    })
-                };
-                let Some(dir) = dir else {
-                    return;
-                };
                 let at = self.daemon_at();
                 std::thread::spawn(move || {
-                    let body = match berth_client::ci::latest_failure(std::path::Path::new(&dir)) {
-                        Ok(Some(text)) => {
-                            match crate::worktree::send_prompt(&at, pane.clone(), text) {
-                                Ok(()) => tr!("已把失败日志交给 agent").to_string(),
-                                Err(e) => e,
-                            }
-                        }
-                        Ok(None) => tr!("这个分支最近没有失败的 CI").to_string(),
+                    let req = term_proto::msg::request::Req::CiFix(term_proto::msg::CiFixRequest {
+                        pane: pane.clone(),
+                    });
+                    let wait = std::time::Duration::from_secs(70);
+                    let body = match crate::review::request_within(&at, req, wait) {
+                        Ok(term_proto::msg::response::Resp::CiFix(r)) => r.message,
+                        Ok(term_proto::msg::response::Resp::Error(e)) => e.message,
+                        Ok(_) => tr!("意外的响应").to_string(),
                         Err(e) => e,
                     };
                     post_ui(Box::new(move || {
@@ -5136,29 +5120,24 @@ impl App {
     /// 输入框里 `#` 开头的一句话：在这台机器上非交互地问一次 agent，它写的命令填回输入框（不执行）。
     /// 只发那句话和 pane 的目录，不带终端内容；60 秒没答就算了。
     fn ask_agent_for_command(self: &Rc<App>, w: WindowId, pane: String, ask: String) {
-        // 远端窗口：agent 在这台电脑上、看不到远端，写出来的命令照的是这台电脑，不一定能在远端用。
-        if self.remote.is_some() {
-            let why =
-                tr!("远端窗口里还不能用 # 让 agent 写命令：agent 在这台电脑上，看不到远端机器")
-                    .to_string();
-            self.shell(
-                w,
-                &pane,
-                berth_ui_model::shell_input::Input::Written(Err(why)),
-            );
-            return;
-        }
-        let configured = self.settings.borrow().config().ai_agent;
-        let cwd = self
-            .model
-            .borrow()
-            .panes()
-            .iter()
-            .find(|p| p.id == pane)
-            .map(|p| p.cwd.clone())
-            .unwrap_or_default();
+        // daemon 来做：用 pane 所在那台机器上的 agent（远程窗口里就是远程机器上的），写出来的命令也照那台机器。
+        let at = self.daemon_at();
         std::thread::spawn(move || {
-            let result = write_command_with_agent(&configured, &ask, &cwd);
+            let req =
+                term_proto::msg::request::Req::WriteCommand(term_proto::msg::WriteCommandRequest {
+                    pane: pane.clone(),
+                    ask,
+                });
+            let wait = std::time::Duration::from_secs(70);
+            let result = match crate::review::request_within(&at, req, wait) {
+                Ok(term_proto::msg::response::Resp::WriteCommand(r)) if r.error.is_empty() => {
+                    Ok(r.command)
+                }
+                Ok(term_proto::msg::response::Resp::WriteCommand(r)) => Err(r.error),
+                Ok(term_proto::msg::response::Resp::Error(e)) => Err(e.message),
+                Ok(_) => Err(tr!("意外的响应").to_string()),
+                Err(e) => Err(e),
+            };
             post_ui(Box::new(move || {
                 with_app(|a| {
                     a.shell(
@@ -7289,113 +7268,6 @@ enum AutoUpdate {
     Downloading(String),
     /// 下好、校验过了。
     Ready(berth_client::update_manifest::Manifest, std::path::PathBuf),
-}
-
-/// 让 agent 写一条命令：配置里的（那句话接在最后），没配就找装着的 claude（`-p`）、codex（`exec`）、gemini（`-p`）。
-/// 回来的去掉代码块的围栏，取第一行非空的。
-fn write_command_with_agent(configured: &[String], ask: &str, cwd: &str) -> Result<String, String> {
-    if ask.trim().is_empty() {
-        return Err(tr!("# 后面写一句你想做什么").into());
-    }
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".into());
-    let os = std::env::consts::OS;
-    let prompt = format!(
-        "Write one shell command for {shell} on {os} that does this: {ask}\nCurrent directory: {cwd}\nReply with only the command, on one line, no explanation, no code fences."
-    );
-    // Windows 上可执行文件带 .exe / .cmd。
-    let on_path = |name: &str| {
-        let names = [
-            name.to_string(),
-            format!("{name}.exe"),
-            format!("{name}.cmd"),
-        ];
-        std::env::var_os("PATH").is_some_and(|p| {
-            std::env::split_paths(&p).any(|d| names.iter().any(|n| d.join(n).is_file()))
-        })
-    };
-    let mut argv: Vec<String> = match configured {
-        [] => {
-            if on_path("claude") {
-                vec!["claude".into(), "-p".into()]
-            } else if on_path("codex") {
-                vec!["codex".into(), "exec".into()]
-            } else if on_path("gemini") {
-                vec!["gemini".into(), "-p".into()]
-            } else {
-                return Err(tr!("没找到 claude、codex、gemini：在设置的 Agent 页写一个").into());
-            }
-        }
-        c => c.to_vec(),
-    };
-    argv.push(prompt);
-    let mut cmd = std::process::Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    // 不在 pane 的目录里跑：那里的 agent 配置、hook（没经过信任确认的仓库）会被带起来；目录只写在问题里。
-    cmd.current_dir(std::env::temp_dir());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| tr!("起不了 {cmd}：{e}", cmd = argv[0], e = e))?;
-    // 两个管道各开一个线程读（输出多了也不会卡住子进程）。
-    fn drain<R: std::io::Read + Send + 'static>(p: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = p {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
-        })
-    }
-    let out_t = drain(child.stdout.take());
-    let err_t = drain(child.stderr.take());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break s,
-            Ok(None) if std::time::Instant::now() > deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(tr!("agent 60 秒没回答").into());
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
-            Err(e) => return Err(e.to_string()),
-        }
-    };
-    let out = std::process::Output {
-        status,
-        stdout: out_t.join().unwrap_or_default(),
-        stderr: err_t.join().unwrap_or_default(),
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("```"))
-        .map(|l| l.trim_matches('`').to_string());
-    match line {
-        Some(l) if out.status.success() => Ok(l),
-        _ => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let why = err.lines().last().unwrap_or("").trim();
-            Err(tr!("agent 没写出命令：{why}", why = why))
-        }
-    }
-}
-
-#[cfg(all(test, unix))]
-mod agent_command_tests {
-    /// 配置的 agent：那句话接在最后；回来的去掉代码块围栏、取第一行；失败的说出来。
-    #[test]
-    fn the_agent_writes_one_line() {
-        let fake = |script: &str| vec!["sh".to_string(), "-c".into(), script.into()];
-        let got =
-            super::write_command_with_agent(&fake("printf '```\\nls -la\\n```\\n'"), "list", "/");
-        assert_eq!(got.as_deref(), Ok("ls -la"));
-        assert!(super::write_command_with_agent(&fake("echo boom >&2; exit 3"), "x", "/").is_err());
-        assert!(super::write_command_with_agent(&fake("echo hi"), "  ", "/").is_err());
-    }
 }
 
 /// 模型的命令块 → 画法。

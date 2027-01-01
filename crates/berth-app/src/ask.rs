@@ -961,27 +961,6 @@ pub fn shell_form(
     }
 }
 
-/// 远程窗口：拿掉现代输入框里和 agent 有关的——「终端 / Agent」那一项（工具栏就不画切换）、⌘↩、
-/// 失败条上的「交给 agent」。
-pub fn drop_mode(form: &mut Form) {
-    form.keys.retain(|(_, a)| a != SH_ASK);
-    // 按键提示里也不提 agent。
-    if let Some((text, false)) = &form.status
-        && text.contains("agent")
-    {
-        let hint = if cfg!(target_os = "macos") {
-            tr!("↑↓ 历史 · ⇥ 补全 · ⌃R 搜索")
-        } else {
-            tr!("↑↓ 历史 · Tab 补全 · Ctrl+R 搜索")
-        };
-        form.status = Some((hint.into(), false));
-    }
-    form.items.retain(|i| {
-        !matches!(i, Item::Choice { key, .. } if key == berth_shell::form::MODE_KEY)
-            && !matches!(i, Item::Pick { action, .. } if action == SH_FIX)
-    });
-}
-
 /// 表单的一个动作对现代输入框意味着什么。
 pub fn shell_input(s: &Submit) -> Option<berth_ui_model::shell_input::Input> {
     use berth_ui_model::shell_input::Input;
@@ -1233,29 +1212,6 @@ mod tests {
             Some(Input::SetAgent(false))
         );
         assert_eq!(shell_input(&sub(SH_ASK)), Some(Input::SendAgent));
-    }
-
-    /// 远程窗口：表单里没有模式那一项。
-    #[test]
-    fn remote_form_has_no_mode() {
-        let v = berth_ui_model::shell_input::ShellInput::default().view();
-        let mut f = shell_form("p1", v, &[], true, None);
-        drop_mode(&mut f);
-        assert!(
-            !f.items.iter().any(
-                |i| matches!(i, Item::Choice { key, .. } if key == berth_shell::form::MODE_KEY)
-            )
-        );
-        // 交给 agent 的快捷键、失败条上的「交给 agent」也拿掉。
-        assert!(!f.keys.iter().any(|(_, a)| a == SH_ASK));
-        let v = berth_ui_model::shell_input::ShellInput::default().view();
-        let mut f = shell_form("p1", v, &[], true, Some((1, "make".into())));
-        drop_mode(&mut f);
-        assert!(
-            !f.items
-                .iter()
-                .any(|i| matches!(i, Item::Pick { action, .. } if action == SH_FIX))
-        );
     }
 
     /// 上一条失败：输入框上面一条「失败：exit N · 命令」，能交给 agent、能关掉。
