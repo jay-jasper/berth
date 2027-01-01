@@ -2,6 +2,7 @@
 //!（不链接 SQLite 与 tokio）。
 
 pub mod agent_cmd;
+pub mod ai;
 pub mod ci;
 pub mod client;
 pub mod commands;

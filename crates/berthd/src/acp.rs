@@ -2026,16 +2026,12 @@ mod gate_text_tests {
 /// ACP agent 的命令行是哪一家的（与终端里的 agent 同名：`claude`、`codex`）；认不出：None。
 /// 看每个参数的文件名（`npx @zed-industries/claude-code-acp` 也认得）。
 fn acp_kind(argv: &[String]) -> Option<&'static str> {
-    argv.iter().find_map(|a| {
-        let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
-        if name.starts_with("claude-code-acp") || name.starts_with("claude-agent-acp") {
-            Some("claude")
-        } else if name.starts_with("codex-acp") {
-            Some("codex")
-        } else {
-            None
-        }
-    })
+    // 供应商目录认得的；会话交接只对终端里同名的 agent 有意义。
+    match berth_client::ai::of_argv(argv)?.id {
+        "claude-code" => Some("claude"),
+        "codex" => Some("codex"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
