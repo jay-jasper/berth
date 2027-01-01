@@ -1,6 +1,7 @@
 //! Berth 窗口的组装（供 main 与测试使用）。
 
 pub mod a11y;
+pub mod ai_page;
 pub mod app;
 pub mod appearance_page;
 pub mod approval;

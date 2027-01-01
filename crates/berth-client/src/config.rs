@@ -454,27 +454,42 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
         .parse()
         .map_err(|e| berth_i18n::tr!("配置文件有语法错误，先在文件里改好：{e}", e = e))?;
     for (table, key, v) in edits {
+        // `ai.openai` 这种：写进嵌套的一节 [ai.openai]（上一层不单独出一个空的 [ai]）。
+        if let Some((parent, child)) = table.split_once('.') {
+            if doc.get(parent).is_some_and(|t| !t.is_table_like()) {
+                return Err(berth_i18n::tr!(
+                    "{table} 要写成一节 [{table}]",
+                    table = parent
+                ));
+            }
+            if *v == Setting::Remove {
+                if let Some(t) = doc
+                    .get_mut(parent)
+                    .and_then(|t| t.get_mut(child))
+                    .and_then(|t| t.as_table_like_mut())
+                {
+                    t.remove(key);
+                }
+                continue;
+            }
+            if doc.get(parent).is_none() {
+                let mut t = toml_edit::Table::new();
+                t.set_implicit(true);
+                doc[parent] = toml_edit::Item::Table(t);
+            }
+            if doc[parent].get(child).is_none() {
+                doc[parent][child] = toml_edit::Item::Table(toml_edit::Table::new());
+            }
+            doc[parent][child][key] = setting_item(v);
+            continue;
+        }
         if *v == Setting::Remove {
             if let Some(t) = doc.get_mut(table).and_then(|t| t.as_table_like_mut()) {
                 t.remove(key);
             }
             continue;
         }
-        let item = match v {
-            Setting::Remove => unreachable!("handled above"),
-            Setting::Str(s) => toml_edit::value(s.as_str()),
-            Setting::Int(n) => toml_edit::value(*n),
-            Setting::Float(f) => toml_edit::value(*f),
-            Setting::Bool(b) => toml_edit::value(*b),
-            Setting::List(items) => toml_edit::value(str_array(items)),
-            Setting::Lists(lists) => {
-                let mut a = toml_edit::Array::new();
-                for l in lists {
-                    a.push(str_array(l));
-                }
-                toml_edit::value(a)
-            }
-        };
+        let item = setting_item(v);
         // 没有这一节时下标赋值会新建；`font = { … }` 这种内联表也照样改。写成了别的值的：不动它。
         if doc.get(table).is_some_and(|t| !t.is_table_like()) {
             return Err(berth_i18n::tr!(
@@ -485,6 +500,24 @@ pub fn write_settings(path: &Path, edits: &[(&str, &str, Setting)]) -> Result<()
         doc[table][key] = item;
     }
     commit(path, &old, &doc.to_string())
+}
+
+fn setting_item(v: &Setting) -> toml_edit::Item {
+    match v {
+        Setting::Remove => toml_edit::Item::None,
+        Setting::Str(s) => toml_edit::value(s.as_str()),
+        Setting::Int(n) => toml_edit::value(*n),
+        Setting::Float(f) => toml_edit::value(*f),
+        Setting::Bool(b) => toml_edit::value(*b),
+        Setting::List(items) => toml_edit::value(str_array(items)),
+        Setting::Lists(lists) => {
+            let mut a = toml_edit::Array::new();
+            for l in lists {
+                a.push(str_array(l));
+            }
+            toml_edit::value(a)
+        }
+    }
 }
 
 fn str_array(items: &[String]) -> toml_edit::Array {
@@ -1607,5 +1640,38 @@ mod ai_tests {
         assert!(w.is_empty() && c.unwrap().ai.is_empty());
         let (_, w) = parse("[ai.openai]\nmodle = \"x\"\n[ai.nope]\nmodel = \"y\"\n");
         assert_eq!(w.len(), 2, "{w:?}");
+    }
+}
+
+#[cfg(test)]
+mod nested_write_tests {
+    use super::*;
+
+    #[test]
+    fn dotted_tables_are_written_as_nested_sections() {
+        let dir = std::env::temp_dir().join(format!("bcfgnest{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "# mine\n[chat]\nagent = [\"gemini\", \"--acp\"]\n").unwrap();
+        write_settings(
+            &path,
+            &[("ai.openai", "model", Setting::Str("gpt-x".into()))],
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[ai.openai]"), "{text}");
+        assert!(!text.contains("\"ai.openai\""), "{text}");
+        assert!(text.contains("# mine"));
+        let (c, w) = parse(&text);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(c.unwrap().ai["openai"].model.as_deref(), Some("gpt-x"));
+        write_settings(&path, &[("ai.openai", "model", Setting::Remove)]).unwrap();
+        let (c, _) = parse(&std::fs::read_to_string(&path).unwrap());
+        assert_eq!(
+            c.unwrap().ai.get("openai").and_then(|a| a.model.clone()),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

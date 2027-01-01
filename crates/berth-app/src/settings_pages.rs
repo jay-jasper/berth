@@ -23,7 +23,7 @@ pub fn pages() -> Vec<(&'static str, &'static str)> {
         ("general", tr!("通用")),
         ("appearance", tr!("外观")),
         ("terminal", tr!("终端")),
-        ("agents", tr!("Agent")),
+        ("ai", tr!("AI")),
         ("notify", tr!("消息通知")),
         ("keys", tr!("快捷键")),
         ("remotes", tr!("远端机器")),
@@ -123,6 +123,8 @@ const ICONS: [&str; 8] = [
 
 /// 一页的各节（数据页；别的页是空的）。
 pub fn sections(page: &str, c: &Config) -> Vec<Section> {
+    // AI 页（自己画）搜索、「高级」里用的还是原来 Agent 页的那几项。
+    let page = if page == "ai" { "agents" } else { page };
     let write = match c.program_write {
         ProgramWrite::Allow => "allow",
         ProgramWrite::Ask => "ask",
@@ -506,6 +508,14 @@ fn items_of(f: &Field, typed: Option<&Submit>) -> Vec<Item> {
         tag: when_applied(f.desc.0).into(),
         control: Box::new(control),
     }]
+}
+
+/// 一页所有设置项的表单条目（不带页头）：别的页借用（AI 页的「高级」）。
+pub fn field_items(page: &str, c: &Config) -> Vec<Item> {
+    sections(page, c)
+        .iter()
+        .flat_map(|s| s.fields.iter().flat_map(|f| items_of(f, None)))
+        .collect()
 }
 
 /// 一页的表单（页名列表放在最前面，由调用方插）。`query` 非空：所有数据页里匹配的项。

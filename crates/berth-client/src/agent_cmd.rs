@@ -38,7 +38,7 @@ pub fn write_command_with_agent(
             } else if on_path("gemini") {
                 vec!["gemini".into(), "-p".into()]
             } else {
-                return Err(tr!("没找到 claude、codex、gemini：在设置的 Agent 页写一个").into());
+                return Err(tr!("没找到 claude、codex、gemini：在设置的 AI 页选一个").into());
             }
         }
         c => c.to_vec(),

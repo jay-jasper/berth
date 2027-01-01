@@ -2212,6 +2212,7 @@ impl App {
                 | Ask::Keys(..)
                 | Ask::Remotes(..)
                 | Ask::RemoteCtl(..)
+                | Ask::Ai(..)
                 | Ask::Settings(..)
                 | Ask::History { .. },
             ) => {}
@@ -3167,11 +3168,186 @@ impl App {
                 self.ask(w, Ask::Remotes(remotes, None));
             }
             "remote" => self.open_remote_control(w, None),
+            "ai" => self.open_ai_page(w),
             _ => self.ask(
                 w,
                 Ask::Settings(Box::new(config), None, page.into(), String::new()),
             ),
         }
+    }
+
+    /// AI 页：先画出来（正在查），问到 daemon 那台机器的状态再画一次。
+    fn open_ai_page(self: &Rc<App>, w: WindowId) {
+        let host = match self.daemon_at() {
+            crate::conn::DaemonAt::Remote(argv) => {
+                argv.iter().skip(1).find(|a| !a.starts_with('-')).cloned()
+            }
+            crate::conn::DaemonAt::Local(_) => None,
+        };
+        let st = crate::ai_page::AiState {
+            host,
+            ..Default::default()
+        };
+        let config = self.settings.borrow().config();
+        self.ask(w, Ask::Ai(Box::new(st), Box::new(config)));
+        self.ai_request(w, "status", "", String::new(), String::new());
+    }
+
+    /// 问 daemon（`berth ai …`），答了更新 AI 页（还开着才更新）。
+    fn ai_request(&self, w: WindowId, op: &str, provider: &str, secret: String, base_url: String) {
+        let at = self.daemon_at();
+        let req = term_proto::msg::AiRequest {
+            op: op.into(),
+            provider: provider.into(),
+            secret,
+            base_url,
+        };
+        let (op, provider) = (op.to_string(), provider.to_string());
+        std::thread::spawn(move || {
+            let got = match crate::review::request_once(&at, term_proto::msg::request::Req::Ai(req))
+            {
+                Ok(term_proto::msg::response::Resp::Ai(r)) if r.error.is_empty() => {
+                    serde_json::from_str::<serde_json::Value>(&r.json).map_err(|e| e.to_string())
+                }
+                Ok(term_proto::msg::response::Resp::Ai(r)) => Err(r.error),
+                Ok(_) => Err("unexpected response".into()),
+                Err(e) => Err(e),
+            };
+            post_ui(Box::new(move || {
+                with_app(|a| a.ai_answer(w, &op, &provider, got));
+            }));
+        });
+    }
+
+    fn ai_answer(
+        self: &Rc<App>,
+        w: WindowId,
+        op: &str,
+        provider: &str,
+        got: Result<serde_json::Value, String>,
+    ) {
+        let Some(Ask::Ai(mut st, config)) = self.asks.borrow().get(&w).cloned() else {
+            return;
+        };
+        let mut again = None;
+        match (op, got) {
+            ("status", Ok(v)) => {
+                st.status = Some(v);
+                st.note = None;
+            }
+            ("models", Ok(v)) => {
+                let list = v["models"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str().map(String::from))
+                    .collect();
+                st.models.insert(provider.into(), list);
+            }
+            ("test", Ok(v)) => {
+                if v["ok"] == true {
+                    again = Some("models");
+                }
+                st.test = Some((provider.into(), v));
+            }
+            ("key-set" | "key-rm", Ok(_)) => {
+                st.note = Some((
+                    match op {
+                        "key-set" => tr!("key 已存进钥匙串"),
+                        _ => tr!("key 已删除"),
+                    }
+                    .into(),
+                    false,
+                ));
+                again = Some("status");
+            }
+            (_, Err(e)) => st.note = Some((e, true)),
+            _ => {}
+        }
+        self.ask(w, Ask::Ai(st, config));
+        match again {
+            Some("models") => {
+                self.ai_request(w, "models", provider, String::new(), self.ai_url(provider))
+            }
+            Some(op) => self.ai_request(w, op, "", String::new(), String::new()),
+            None => {}
+        }
+    }
+
+    /// 配置里给这家改过的接口地址（没有就空）。
+    fn ai_url(&self, provider: &str) -> String {
+        self.settings
+            .borrow()
+            .config()
+            .ai
+            .get(provider)
+            .and_then(|c| c.base_url.clone())
+            .unwrap_or_default()
+    }
+
+    /// AI 页的点按与改动。
+    fn ai_submit(self: &Rc<App>, w: WindowId, submit: &berth_shell::form::Submit) {
+        use crate::ai_page as ap;
+        let Some(Ask::Ai(mut st, opened)) = self.asks.borrow().get(&w).cloned() else {
+            return;
+        };
+        let action = submit.action.as_str();
+        if action == berth_shell::form::CANCEL {
+            return self.answer(w, false);
+        }
+        if let Some(id) = action.strip_prefix(ap::PICK) {
+            st.selected = match st.selected == id {
+                true => String::new(),
+                false => id.to_string(),
+            };
+            let fetch = !st.selected.is_empty() && !st.models.contains_key(id);
+            self.ask(w, Ask::Ai(st, opened));
+            let api = berth_client::ai::find_with(id, &self.settings.borrow().config().ai_custom)
+                .is_some_and(|p| p.class == berth_client::ai::Class::Api);
+            if fetch && api {
+                self.ai_request(w, "models", id, String::new(), self.ai_url(id));
+            }
+            return;
+        }
+        if let Some(id) = action.strip_prefix(ap::TEST) {
+            st.test = None;
+            self.ask(w, Ask::Ai(st, opened));
+            return self.ai_request(w, "test", id, String::new(), self.ai_url(id));
+        }
+        if let Some(id) = action.strip_prefix(ap::KEY_RM) {
+            return self.ai_request(w, "key-rm", id, String::new(), String::new());
+        }
+        if action == ap::REFRESH {
+            return self.ai_request(w, "status", "", String::new(), String::new());
+        }
+        // 改动：模型、effort、接口地址、用途、「高级」里的原始命令；粘贴的 key 交给 daemon 存钥匙串。
+        let (mut edits, key) = ap::edits(&opened, submit);
+        if let Ok(raw) = crate::settings_pages::edits("agents", &opened, submit, "", true) {
+            edits.extend(
+                raw.into_iter()
+                    .map(|(t, k, v)| (t.to_string(), k.to_string(), v)),
+            );
+        }
+        if let Some((id, k)) = key {
+            self.ai_request(w, "key-set", &id, k, String::new());
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let Some(path) = self.settings.borrow().path() else {
+            return;
+        };
+        let refs: Vec<(&str, &str, berth_client::config::Setting)> = edits
+            .iter()
+            .map(|(t, k, v)| (t.as_str(), k.as_str(), v.clone()))
+            .collect();
+        st.note = Some(match berth_client::config::write_settings(&path, &refs) {
+            Ok(()) => (tr!("已保存").into(), false),
+            Err(e) => (e, true),
+        });
+        self.refresh_settings();
+        let config = self.settings.borrow().config();
+        self.ask(w, Ask::Ai(st, Box::new(config)));
     }
 
     /// 远程控制页：先画出来（正在问），问到 daemon 的状态再画一次。
@@ -4087,6 +4263,11 @@ impl App {
                 ) =>
             {
                 self.prefs_submit(w, &submit);
+            }
+            SidebarAction::Form(submit)
+                if matches!(self.asks.borrow().get(&w), Some(Ask::Ai(..))) =>
+            {
+                self.ai_submit(w, &submit);
             }
             SidebarAction::Form(submit)
                 if matches!(self.asks.borrow().get(&w), Some(Ask::Settings(..))) =>

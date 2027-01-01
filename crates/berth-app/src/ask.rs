@@ -86,6 +86,11 @@ pub enum Ask {
         query: String,
         entries: Vec<term_proto::msg::HistoryEntry>,
     },
+    /// 设置里的 AI 页：页面状态、打开时的配置。
+    Ai(
+        Box<crate::ai_page::AiState>,
+        Box<berth_client::config::Config>,
+    ),
     /// 设置窗口的数据页（`settings_pages`）：打开时的配置；上一次保存的问题与那次填的；哪一页、搜的字。
     Settings(
         Box<berth_client::config::Config>,
@@ -292,6 +297,11 @@ pub fn form(ask: &Ask) -> Form {
     }
     if let Ask::Welcome { language } = ask {
         return crate::welcome::form(language);
+    }
+    if let Ask::Ai(st, config) = ask {
+        let mut f = crate::ai_page::form(st, config);
+        f.items.splice(0..0, crate::prefs::tabs("ai"));
+        return f;
     }
     if let Ask::Settings(config, status, page, query) = ask {
         let (why, typed) = match status {
@@ -565,6 +575,7 @@ pub fn form(ask: &Ask) -> Form {
         | Ask::Keys(..)
         | Ask::Remotes(..)
         | Ask::RemoteCtl(..)
+        | Ask::Ai(..)
         | Ask::History { .. }
         | Ask::Settings(..) => {
             unreachable!("built above")

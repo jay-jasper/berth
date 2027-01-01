@@ -90,6 +90,43 @@ pub enum Item {
         selected: String,
         import: String,
     },
+    /// AI 页的一个供应商：标记、名字、状态；点它展开 / 收起（动作 `action`）。
+    /// `state`：0 = 能用、1 = 要设置一下、2 = 没装 / 没有。
+    ProviderRow {
+        id: String,
+        name: String,
+        note: String,
+        state: u8,
+        open: bool,
+        action: String,
+    },
+    /// 带供应商标记的下拉（用不了的项灰着，悬停 / 副标题说为什么）。
+    IconSelect {
+        key: String,
+        options: Vec<IconOption>,
+        selected: String,
+    },
+    /// 带标记的多选胶囊；选中的值用 `|` 连起来存进 `key`。
+    IconChips {
+        key: String,
+        options: Vec<IconOption>,
+        selected: Vec<String>,
+    },
+    /// 一行小按钮（表单中间的，不是底部那排）。
+    Buttons(Vec<Button>),
+}
+
+/// 键以它开头的输入框不显示打的字（API key）。
+pub const SECRET_PREFIX: &str = "secret-";
+
+/// 带标记的选项：值、名字、供应商 id（画标记用）、能不能选、不能选时的说明。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconOption {
+    pub value: String,
+    pub label: String,
+    pub brand: String,
+    pub enabled: bool,
+    pub note: String,
 }
 
 /// 色板的一块。
@@ -270,7 +307,7 @@ pub fn in_fail_strip(action: &str) -> bool {
 }
 
 /// 一次按钮按下：动作名与各输入项的当前值。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Submit {
     pub action: String,
     pub values: BTreeMap<String, String>,
@@ -313,8 +350,13 @@ impl Form {
                 Item::KeyRecorder { key, current, .. } => {
                     out.insert(key.clone(), current.clone());
                 }
-                Item::Choice { key, selected, .. } | Item::Swatches { key, selected, .. } => {
+                Item::Choice { key, selected, .. }
+                | Item::Swatches { key, selected, .. }
+                | Item::IconSelect { key, selected, .. } => {
                     out.insert(key.clone(), selected.clone());
+                }
+                Item::IconChips { key, selected, .. } => {
+                    out.insert(key.clone(), selected.join("|"));
                 }
                 Item::Area {
                     key,
@@ -333,7 +375,9 @@ impl Form {
                 | Item::Danger(_)
                 | Item::Mono(_)
                 | Item::Chips(_)
-                | Item::Pick { .. } => {}
+                | Item::Pick { .. }
+                | Item::ProviderRow { .. }
+                | Item::Buttons(_) => {}
             }
         }
         out

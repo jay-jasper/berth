@@ -3417,56 +3417,61 @@ fn form_popup(
                 };
                 let pressed = cancel.clone();
                 let blur_save = (prefs && !submit.is_empty()).then(|| submit.clone());
-                let field = field_look(nsh_core::element::input().h(px(m.input_height)))
-                    .on_blur(move |_: &()| {
-                        // 设置窗口：离开输入框就存（不用回车）。
-                        if let Some(a) = &blur_save {
-                            form_submit(handle, a);
-                        }
-                    })
-                    .default_value(stored.unwrap_or(initial))
-                    // 分支名、要找的文字：别把引号、连字符换成花样的。
-                    .auto_correct(false)
-                    .auto_focus(std::mem::take(&mut first_input))
-                    .on_change(move |t: &str| {
-                        FORM_TEXTS
-                            .lock()
-                            .expect("form lock")
-                            .entry(handle)
-                            .or_default()
-                            .insert(k1.clone(), t.to_owned());
-                        if !change.is_empty() {
-                            form_submit(handle, &change);
-                        }
-                    })
-                    // 回车之后焦点留在框里：查找要一直按下去。
-                    .submit_behavior(match keep {
-                        true => nsh_core::element::SubmitBehavior::Submit,
-                        false => nsh_core::element::SubmitBehavior::BlurAndSubmit,
-                    })
-                    .on_submit(move |_: &str| {
-                        let action = match shift_held(shift.get()) && !submit_shift.is_empty() {
-                            true => &submit_shift,
-                            false => &submit,
-                        };
-                        if !action.is_empty() {
-                            form_submit(handle, action);
-                        }
-                    })
-                    .on_key_press(move |key: &str| {
-                        if key == "Escape" {
-                            pressed();
-                        }
-                    })
-                    .on_key_up(move |e: &nsh_core::keyboard::KeyEvent| {
-                        up.set(e.modifiers.shift);
-                    })
-                    .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
-                        down.set(e.modifiers.shift);
-                        if e.key.as_ref() == "Escape" {
-                            cancel();
-                        }
-                    });
+                // `secret-` 开头的（AI 页的 key）：打出来的字不显示。
+                let field = field_look(
+                    nsh_core::element::input()
+                        .h(px(m.input_height))
+                        .masked(key.starts_with(crate::form::SECRET_PREFIX)),
+                )
+                .on_blur(move |_: &()| {
+                    // 设置窗口：离开输入框就存（不用回车）。
+                    if let Some(a) = &blur_save {
+                        form_submit(handle, a);
+                    }
+                })
+                .default_value(stored.unwrap_or(initial))
+                // 分支名、要找的文字：别把引号、连字符换成花样的。
+                .auto_correct(false)
+                .auto_focus(std::mem::take(&mut first_input))
+                .on_change(move |t: &str| {
+                    FORM_TEXTS
+                        .lock()
+                        .expect("form lock")
+                        .entry(handle)
+                        .or_default()
+                        .insert(k1.clone(), t.to_owned());
+                    if !change.is_empty() {
+                        form_submit(handle, &change);
+                    }
+                })
+                // 回车之后焦点留在框里：查找要一直按下去。
+                .submit_behavior(match keep {
+                    true => nsh_core::element::SubmitBehavior::Submit,
+                    false => nsh_core::element::SubmitBehavior::BlurAndSubmit,
+                })
+                .on_submit(move |_: &str| {
+                    let action = match shift_held(shift.get()) && !submit_shift.is_empty() {
+                        true => &submit_shift,
+                        false => &submit,
+                    };
+                    if !action.is_empty() {
+                        form_submit(handle, action);
+                    }
+                })
+                .on_key_press(move |key: &str| {
+                    if key == "Escape" {
+                        pressed();
+                    }
+                })
+                .on_key_up(move |e: &nsh_core::keyboard::KeyEvent| {
+                    up.set(e.modifiers.shift);
+                })
+                .on_key_down(move |e: &nsh_core::keyboard::KeyEvent| {
+                    down.set(e.modifiers.shift);
+                    if e.key.as_ref() == "Escape" {
+                        cancel();
+                    }
+                });
                 // 画在设置行里：行的左边已经有标签，框上方不再写一遍（读屏照样念到）。
                 if !row_saved.is_empty() {
                     col.child(field.w(px(220.0)).label(label))
@@ -4043,6 +4048,167 @@ fn form_popup(
                     );
                 }
                 col.child(grid)
+            }
+            FormItem::ProviderRow {
+                id,
+                name,
+                note,
+                state,
+                open,
+                action,
+            } => {
+                // 一行：标记、名字、说明、状态点、展开箭头（展开时转 90°）。
+                let dot = match state {
+                    0 => "status.done",
+                    1 => "status.waiting",
+                    _ => "stroke.strong",
+                };
+                let chevron = view()
+                    .flex_none()
+                    .child(icons::icon(icons::Icon::ChevronRight, 12.0, "fg.tertiary"))
+                    .rotate(deg(if open { 90.0 } else { 0.0 }))
+                    .transition_all()
+                    .duration(if appearance::motion_on() { 160.0 } else { 0.0 });
+                let row = view()
+                    .min_h(px(34.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(8.0))
+                    .rounded(px(8.0))
+                    .hover(|s| s.bg(tok("hover")))
+                    .when(open, |v| v.bg(tok("selected")))
+                    .transition_all()
+                    .duration(if appearance::motion_on() { 140.0 } else { 0.0 })
+                    .label(name.clone())
+                    .child(brand::mark(&id, 20.0))
+                    .child(view().flex_1().child(text(name)))
+                    .child(
+                        text(note)
+                            .text_size(px(fs_small()))
+                            .text_color(tok("fg.secondary")),
+                    )
+                    .child(
+                        view()
+                            .w(px(7.0))
+                            .h(px(7.0))
+                            .rounded(px(4.0))
+                            .bg(tok(dot))
+                            .flex_none(),
+                    )
+                    .child(chevron)
+                    .on_press(move |_: &()| form_submit(handle, &action));
+                col.child(row)
+            }
+            FormItem::IconSelect {
+                key,
+                options,
+                selected,
+            } => {
+                let current = picks.get(&key).cloned().unwrap_or(selected);
+                let shown = options.iter().find(|o| o.value == current);
+                let label = shown.map_or(current.clone(), |o| o.label.clone());
+                let brand_id = shown.map(|o| o.brand.clone()).unwrap_or_default();
+                let mut button = view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(m.button_height))
+                    .px(px(m.button_pad_x - 2.0))
+                    .rounded(px(m.button_radius))
+                    .bg(tok("bg.raised"))
+                    .border(px(0.5))
+                    .border_color(tok("stroke.strong"))
+                    .shadow_sm()
+                    .label(label.clone());
+                if !brand_id.is_empty() {
+                    button = button.child(brand::mark(&brand_id, 16.0));
+                }
+                col.child(
+                    button
+                        .child(view().flex_1().child(text(label)))
+                        .child(text("⌃⌄").text_color(tok("fg.tertiary")))
+                        .on_press(move |_: &()| {
+                            let items = options
+                                .iter()
+                                .map(|o| {
+                                    let (key, v) = (key.clone(), o.value.clone());
+                                    let mut item =
+                                        nsh_core::element::desktop::MenuItem::new(o.label.clone())
+                                            .checked(o.value == current)
+                                            .disabled(!o.enabled);
+                                    if !o.note.is_empty() {
+                                        item = item.subtitle(o.note.clone());
+                                    }
+                                    item.on_select(move || form_pick(handle, &key, v.clone()))
+                                })
+                                .collect();
+                            sidebar_view::popup(items);
+                        }),
+                )
+            }
+            FormItem::IconChips {
+                key,
+                options,
+                selected,
+            } => {
+                let current: Vec<String> = picks
+                    .get(&key)
+                    .map(|v| {
+                        v.split('|')
+                            .filter(|s| !s.is_empty())
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or(selected);
+                let mut wrap = view().flex_row().flex_wrap().gap(px(6.0));
+                for o in options {
+                    let on = current.contains(&o.value);
+                    let mut next = current.clone();
+                    match on {
+                        true => next.retain(|v| v != &o.value),
+                        false => next.push(o.value.clone()),
+                    }
+                    let key = key.clone();
+                    let mut chip = view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .h(px(26.0))
+                        .px(px(8.0))
+                        .rounded(px(13.0))
+                        .border(px(0.5))
+                        .border_color(tok(if on { "accent" } else { "stroke.strong" }))
+                        .when(on, |v| v.bg(tok("selected")))
+                        .transition_all()
+                        .duration(if appearance::motion_on() { 140.0 } else { 0.0 })
+                        .label(o.label.clone())
+                        .child(brand::mark(&o.brand, 14.0))
+                        .child(text(o.label.clone()).text_size(px(fs_small())));
+                    if o.enabled {
+                        chip = chip
+                            .hover(|s| s.bg(tok("hover")))
+                            .on_press(move |_: &()| form_pick(handle, &key, next.join("|")));
+                    } else {
+                        chip = chip.opacity(0.45).tooltip(icons::tip(o.note.clone()));
+                    }
+                    wrap = wrap.child(chip);
+                }
+                col.child(wrap)
+            }
+            FormItem::Buttons(list) => {
+                let mut row = view().flex_row().flex_wrap().gap(px(8.0)).pl(px(38.0));
+                for b in list {
+                    let kind = match b.danger {
+                        true => crate::form::ButtonKind::Danger,
+                        false => crate::form::ButtonKind::Secondary,
+                    };
+                    let action = b.action.clone();
+                    row = row.child(dialog::button(&b.label, kind, b.enabled, None, move || {
+                        form_submit(handle, &action)
+                    }));
+                }
+                col.child(row)
             }
         };
     }
