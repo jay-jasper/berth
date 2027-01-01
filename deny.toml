@@ -1,5 +1,14 @@
 [graph]
 all-features = true
+# 只看真正会编进去的目标（Berth 发布的三个系统）：别的目标专用的依赖（比如 wasm32 才用的证书包）不算。
+targets = [
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
 
 [bans]
 multiple-versions = "allow"

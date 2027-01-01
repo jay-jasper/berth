@@ -36,7 +36,7 @@ fn scan_prints_header_findings_and_summary() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines[0],
-        r#"{"app":"demo","cols":80,"env":{"TERM":"xterm-256color"},"platform":"macos","rows":24,"v":1,"version":"1.0"}"#
+        r#"{"v":1,"app":"demo","version":"1.0","cols":80,"rows":24,"env":{"TERM":"xterm-256color"},"platform":"macos"}"#
     );
     // 每条发现：t_ms<TAB>kind<TAB>payload（t_ms 随运行变化，这里去掉）。
     let findings: Vec<&str> = lines[1..4]

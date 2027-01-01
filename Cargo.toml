@@ -34,7 +34,7 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 log = "0.4"
 nsh-base = { git = "https://github.com/longbridge/nsh", rev = "76eabc8fbe8343b3bd567d0904ea44ba489aa438", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 embed-resource = "3"
 sha2 = "0.11"
 ed25519-dalek = "2"
