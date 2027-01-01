@@ -62,17 +62,14 @@ pub fn run(
         _ => return Err(Fail::new(tr!("意外的响应"))),
     };
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "text": r.text,
-                "snapshot": r.snapshot,
-                "url": r.url,
-                "title": r.title,
-                "picked": r.picked,
-                "picked_image": r.picked_image,
-            })
-        );
+        crate::json::emit(serde_json::json!({
+            "text": r.text,
+            "snapshot": r.snapshot,
+            "url": r.url,
+            "title": r.title,
+            "picked": r.picked,
+            "picked_image": r.picked_image,
+        }));
         return Ok(());
     }
     for part in [&r.text, &r.picked, &r.picked_image, &r.snapshot] {

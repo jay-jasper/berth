@@ -54,13 +54,10 @@ fn kind_word(c: &ChatCard) -> &'static str {
 
 fn print(c: &ChatCard, json: bool) {
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "index": c.index, "seq": c.seq, "kind": kind_word(c), "title": c.title,
-                "text": c.text, "status": c.status, "feed": c.feed,
-            })
-        );
+        crate::json::emit(serde_json::json!({
+            "index": c.index, "seq": c.seq, "kind": kind_word(c), "title": c.title,
+            "text": c.text, "status": c.status, "feed": c.feed,
+        }));
         return;
     }
     let mut head = format!("[{}", kind_word(c));

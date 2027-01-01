@@ -189,7 +189,7 @@ pub fn diff(a: DiffArgs, paths: &Paths) -> Result<(), Fail> {
         return Err(Fail::new(tr!("意外的响应")));
     };
     if a.json {
-        println!("{}", reply_json(&r));
+        crate::json::emit(reply_json(&r));
         return Ok(());
     }
     if r.stale {
@@ -249,7 +249,7 @@ pub fn turns(
     };
     if json {
         let list: Vec<serde_json::Value> = r.turns.iter().map(turn_json).collect();
-        println!("{}", serde_json::json!({ "turns": list }));
+        crate::json::emit(serde_json::json!({ "turns": list }));
         return Ok(());
     }
     for t in &r.turns {

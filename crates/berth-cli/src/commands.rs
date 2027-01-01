@@ -221,22 +221,19 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
                         })
                     })
                     .collect();
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "version": s.version,
-                        "uptime_s": s.uptime_s,
-                        "panes": s.panes,
-                        "conns": s.conns,
-                        "lagging_conns": s.lagging_conns,
-                        "handled": s.handled,
-                        "inbound_queue": s.inbound_queue,
-                        "slowest_ms": s.slowest_ms,
-                        "slowest_kind": s.slowest_kind,
-                        "checkpoint_ms": s.checkpoint_ms,
-                        "pane_stats": panes,
-                    })
-                );
+                crate::json::emit(serde_json::json!({
+                    "version": s.version,
+                    "uptime_s": s.uptime_s,
+                    "panes": s.panes,
+                    "conns": s.conns,
+                    "lagging_conns": s.lagging_conns,
+                    "handled": s.handled,
+                    "inbound_queue": s.inbound_queue,
+                    "slowest_ms": s.slowest_ms,
+                    "slowest_kind": s.slowest_kind,
+                    "checkpoint_ms": s.checkpoint_ms,
+                    "pane_stats": panes,
+                }));
             } else {
                 print!("{}", crate::doctor::stats_text(&s));
             }
@@ -254,18 +251,15 @@ fn daemon(action: DaemonCmd, paths: &Paths) -> Result<(), Fail> {
             let log = launch::log_file(paths).display().to_string();
             let running = client.is_some();
             if json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "running": running,
-                        "pid": if running { pid } else { None },
-                        "instance": client.as_ref().map(|c| c.snapshot().instance.clone()),
-                        "panes": client.as_ref().map(|c| c.snapshot().panes.len()),
-                        "socket": socket,
-                        "log": log,
-                        "launch": launch,
-                    })
-                );
+                crate::json::emit(serde_json::json!({
+                    "running": running,
+                    "pid": if running { pid } else { None },
+                    "instance": client.as_ref().map(|c| c.snapshot().instance.clone()),
+                    "panes": client.as_ref().map(|c| c.snapshot().panes.len()),
+                    "socket": socket,
+                    "log": log,
+                    "launch": launch,
+                }));
             } else if let Some(c) = &client {
                 println!("{}", tr!("berthd 正在运行"));
                 if let Some(pid) = pid {
@@ -448,7 +442,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
                         })
                     })
                     .collect();
-                println!("{}", serde_json::json!({ "panes": list }));
+                crate::json::emit(serde_json::json!({ "panes": list }));
             } else {
                 for p in panes {
                     // 有名字时接在命令后面（起的 → 总结的 → 程序标题；后两样是外来的，去掉控制字符）。
@@ -790,15 +784,12 @@ fn pane(action: PaneCmd, paths: &Paths) -> Result<(), Fail> {
                 ..Default::default()
             });
             if json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "turn": r.turn,
-                        "state": state,
-                        "tail": r.tail,
-                        "timed_out": r.timed_out,
-                    })
-                );
+                crate::json::emit(serde_json::json!({
+                    "turn": r.turn,
+                    "state": state,
+                    "tail": r.tail,
+                    "timed_out": r.timed_out,
+                }));
             } else if wait {
                 if r.timed_out {
                     eprintln!("{}", tr!("没等到这一轮做完（agent 现在：{s}）", s = state));

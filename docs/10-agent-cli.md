@@ -109,7 +109,7 @@ berth schema  [CMD]                                         # 机器可读 schem
 
 ## 3. `--json` 约定（设计）
 
-统一的信封：
+统一的信封（已实现：设 `BERTH_JSON=v1` 时所有 `--json` 输出与出错都套上它；不设时只输出 `data` 本身，已有脚本不受影响。`epoch` 暂未填）：
 
 ```json
 { "schema": "berth.v1", "ok": true, "data": { /* 命令特定 */ }, "epoch": 123 }

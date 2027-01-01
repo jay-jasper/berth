@@ -119,7 +119,7 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
             )?;
             if as_json {
                 let all: Vec<_> = r.tasks.iter().map(json).collect();
-                println!("{}", serde_json::Value::Array(all));
+                crate::json::emit(serde_json::Value::Array(all));
             } else {
                 for t in &r.tasks {
                     println!("{}", line(t));
@@ -167,7 +167,7 @@ pub fn run(paths: &Paths, cmd: TaskCmd) -> Result<(), Fail> {
                 if enough {
                     if as_json {
                         let all: Vec<_> = done.into_iter().map(json).collect();
-                        println!("{}", serde_json::Value::Array(all));
+                        crate::json::emit(serde_json::Value::Array(all));
                     } else {
                         for t in done {
                             println!("{}", line(t));

@@ -96,7 +96,7 @@ pub fn list(paths: &Paths, unread: bool, json: bool, follow: bool) -> Result<(),
         .unwrap_or(0);
     if json {
         let list: Vec<serde_json::Value> = items.iter().map(|i| item_json(i)).collect();
-        println!("{}", serde_json::json!({ "items": list }));
+        crate::json::emit(serde_json::json!({ "items": list }));
     } else {
         for i in &items {
             println!("{}", item_line(i));
@@ -123,7 +123,7 @@ pub fn list(paths: &Paths, unread: bool, json: bool, follow: bool) -> Result<(),
         for i in fresh {
             printed = printed.max(i.id);
             if json {
-                println!("{}", item_json(i));
+                crate::json::emit(item_json(i));
             } else {
                 println!("{}", item_line(i));
             }

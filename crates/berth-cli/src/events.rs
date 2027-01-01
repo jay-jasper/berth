@@ -110,7 +110,7 @@ pub fn run(paths: &berth_client::paths::Paths, filter: &[String]) -> Result<(), 
             Ok(()) => {}
             Err(berth_client::client::ClientError::Timeout) => continue,
             Err(_) => {
-                println!("{}", json!({ "type": "events_lost", "seq": before.epoch }));
+                crate::json::emit(json!({ "type": "events_lost", "seq": before.epoch }));
                 return Err(Fail {
                     code: exit::UNREACHABLE,
                     msg: String::new(),
@@ -122,9 +122,12 @@ pub fn run(paths: &berth_client::paths::Paths, filter: &[String]) -> Result<(), 
         let mut out = std::io::stdout().lock();
         for e in diff_events(&before, &after) {
             if wanted(filter, e["type"].as_str().unwrap_or_default())
-                && std::io::Write::write_all(&mut out, format!("{e}\n").as_bytes())
-                    .and_then(|()| std::io::Write::flush(&mut out))
-                    .is_err()
+                && std::io::Write::write_all(
+                    &mut out,
+                    format!("{}\n", crate::json::wrap(e)).as_bytes(),
+                )
+                .and_then(|()| std::io::Write::flush(&mut out))
+                .is_err()
             {
                 return Ok(());
             }

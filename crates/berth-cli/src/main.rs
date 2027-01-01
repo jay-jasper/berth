@@ -15,6 +15,7 @@ mod help;
 mod hook;
 mod inbox;
 mod issue;
+mod json;
 mod layout;
 mod open;
 mod pr;
@@ -93,6 +94,8 @@ fn real_main() -> ExitCode {
     match commands::run(cli.cmd, &paths) {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
+            // 设了 BERTH_JSON=v1：标准输出上也给一份带外壳的错误（脚本按 ok 字段分支）。
+            json::emit_error(f.code, &f.msg);
             eprintln!("berth: {}", f.msg);
             ExitCode::from(u8::try_from(f.code).unwrap_or(1))
         }

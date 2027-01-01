@@ -330,7 +330,7 @@ pub fn run(cmd: WorktreeCmd, paths: &Paths) -> Result<(), Fail> {
             let all = list(paths, repo)?;
             if json {
                 let v: Vec<serde_json::Value> = all.iter().map(to_json).collect();
-                println!("{}", serde_json::json!({ "worktrees": v }));
+                crate::json::emit(serde_json::json!({ "worktrees": v }));
             } else {
                 let mut repo = "";
                 for w in &all {
@@ -488,7 +488,7 @@ pub fn repo(cmd: RepoCmd, paths: &Paths) -> Result<(), Fail> {
                     .iter()
                     .map(|r| serde_json::json!({ "root": r.root, "id": r.id, "warnings": r.warnings }))
                     .collect();
-                println!("{}", serde_json::json!({ "repos": v }));
+                crate::json::emit(serde_json::json!({ "repos": v }));
             } else {
                 for r in repos {
                     println!("{}", r.root);

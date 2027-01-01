@@ -23,7 +23,7 @@ pub fn run(action: AgentCmd, paths: &Paths) -> Result<(), Fail> {
         return Err(Fail::new(tr!("意外的响应")));
     };
     if json {
-        println!("{}", to_json(&e));
+        crate::json::emit(to_json(&e));
     } else {
         print!("{}", to_text(&e));
     }

@@ -234,7 +234,7 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
                 _ => return Err(Fail::new(tr!("意外的响应"))),
             };
             if json {
-                println!("{}", serde_json::json!({ "lines": lines }));
+                crate::json::emit(serde_json::json!({ "lines": lines }));
                 return Ok(());
             }
             // 现在的文件才能对上行；看早先某一轮时只给标注。
@@ -256,7 +256,7 @@ pub fn run(cmd: ReviewCmd, paths: &Paths) -> Result<(), Fail> {
             let (pane, dir) = target(pane, dir)?;
             let r = call(paths, pane, dir, Op::List(ReviewList {}))?;
             if json {
-                println!("{}", reply_json(&r));
+                crate::json::emit(reply_json(&r));
             } else {
                 for a in &r.annotations {
                     let text: String = a.text.chars().take(60).collect();

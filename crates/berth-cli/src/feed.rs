@@ -59,7 +59,7 @@ pub fn run(action: FeedCmd, paths: &Paths) -> Result<(), Fail> {
             let reqs = &c.snapshot().feed;
             if json {
                 let list: Vec<serde_json::Value> = reqs.iter().map(request_json).collect();
-                println!("{}", serde_json::json!({ "requests": list }));
+                crate::json::emit(serde_json::json!({ "requests": list }));
             } else {
                 for r in reqs {
                     let pane: String = r.pane.chars().take(6).collect();

@@ -130,7 +130,7 @@ pub fn run(paths: &Paths, action: TabCmd) -> Result<(), Fail> {
             let w = resolve(&snap, workspace.as_deref())?;
             if json {
                 let all: Vec<serde_json::Value> = w.tabs.iter().map(|t| tab_json(w, t)).collect();
-                println!("{}", serde_json::Value::Array(all));
+                crate::json::emit(serde_json::Value::Array(all));
             } else {
                 for t in &w.tabs {
                     let mark = if w.active == t.id { '*' } else { ' ' };
@@ -269,7 +269,7 @@ pub fn workspaces(paths: &Paths, action: WorkspaceCmd) -> Result<(), Fail> {
             .iter()
             .map(|w| serde_json::json!({ "id": w.id, "worktree": w.worktree, "path": w.path, "tabs": w.tabs.len(), "active": w.active, "level": level_name(w.level) }))
             .collect();
-        println!("{}", serde_json::Value::Array(v));
+        crate::json::emit(serde_json::Value::Array(v));
     } else {
         for w in all {
             let kind = if w.worktree.is_empty() {

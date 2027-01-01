@@ -309,3 +309,32 @@ fn an_open_socket_directory_is_explained() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("chmod 700"), "{err}");
 }
+
+/// BERTH_JSON=v1：--json 的输出套上统一外壳；出错时标准输出上是 ok=false 的外壳。
+#[test]
+fn json_envelope_when_asked() {
+    let p = paths("envelope");
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["ls", "--json"])
+        .envs(envs(&p))
+        .env("BERTH_JSON", "v1")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(
+        (v["schema"].as_str(), v["ok"].as_bool()),
+        (Some("berth.v1"), Some(true)),
+        "{v}"
+    );
+    assert!(v["data"]["panes"].is_array(), "{v}");
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_berth"))
+        .args(["pane", "capture", "nope"])
+        .envs(envs(&p))
+        .env("BERTH_JSON", "v1")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], false, "{v}");
+    assert_eq!(v["error"]["code"], 4, "{v}");
+    shutdown(&p);
+}

@@ -79,10 +79,7 @@ pub fn run(a: Args, paths: &Paths) -> Result<(), Fail> {
                     })
                 })
                 .collect();
-            println!(
-                "{}",
-                serde_json::json!({ "commands": list, "warnings": r.warnings })
-            );
+            crate::json::emit(serde_json::json!({ "commands": list, "warnings": r.warnings }));
             return Ok(());
         }
         r.commands.iter().for_each(print);
@@ -133,7 +130,7 @@ pub fn run(a: Args, paths: &Paths) -> Result<(), Fail> {
         }
     }
     match a.json {
-        true => println!("{}", serde_json::json!({ "pane": r.pane })),
+        true => crate::json::emit(serde_json::json!({ "pane": r.pane })),
         false => println!("{}", r.pane),
     }
     Ok(())
