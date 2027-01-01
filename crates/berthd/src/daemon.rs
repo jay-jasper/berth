@@ -762,7 +762,7 @@ fn to_term_mouse(m: &term_proto::msg::MouseInput) -> Option<term_core::mouse::Mo
 }
 
 #[derive(PartialEq, Eq)]
-enum Flow {
+pub(crate) enum Flow {
     Continue,
     Stop,
 }
@@ -912,7 +912,7 @@ impl Daemon {
         }
     }
 
-    fn save_auto_resume(&self) {
+    pub(crate) fn save_auto_resume(&self) {
         let text: String = self.auto_resume.iter().map(|a| format!("{a}\n")).collect();
         if let Err(e) = std::fs::write(self.paths.data_dir.join(AUTO_RESUME), text) {
             log::error!("persist: {e}");
@@ -921,7 +921,7 @@ impl Daemon {
 
     /// 把一个进程已经不在的 pane 恢复出来：同一个目录、同一个名字，起默认 shell；有会话的，
     /// 等提示符出来再把接回会话的那一行打进去。目录看不到的不恢复。
-    fn restore_pane(&mut self, old: &str) {
+    pub(crate) fn restore_pane(&mut self, old: &str) {
         let Some(rec) = self.state.pane(old).filter(|r| r.restorable).cloned() else {
             return;
         };
@@ -1238,7 +1238,7 @@ impl Daemon {
     }
 
     /// 恢复一个关掉的 pane；`which` 空 = 最近关的。返回它的 id。
-    fn undo_close(&mut self, which: &str) -> Result<String, (Reason, String)> {
+    pub(crate) fn undo_close(&mut self, which: &str) -> Result<String, (Reason, String)> {
         let none = || (Reason::NotFound, tr!("没有可以恢复的 pane").to_string());
         let mut ids: Vec<(u64, String)> = self
             .closed
@@ -1571,7 +1571,7 @@ impl Daemon {
         });
     }
 
-    fn remove(&mut self, id: &str) {
+    pub(crate) fn remove(&mut self, id: &str) {
         self.panes.remove(id);
         // 是哪个 Chat 开的终端：等它退出的别一直等。
         self.acp_pane_exited(id, -1);
@@ -1604,7 +1604,7 @@ impl Daemon {
     }
 
     /// 回答方在发出请求的 pane 里，或在一个正接着 agent 的 pane 里：拒绝（理由）。
-    fn answer_refused(&self, conn: u64, id: u64) -> Option<String> {
+    pub(crate) fn answer_refused(&self, conn: u64, id: u64) -> Option<String> {
         let target = self.feeds.get(id)?.pane.clone();
         // 与批准仓库命令同一个判断：查不到的、没有终端又不是窗口的（脱离 pane 的 agent）不许回答。
         let app = matches!(
@@ -1711,7 +1711,7 @@ impl Daemon {
     }
 
     /// 关掉挂起的请求：挂着的 hook 连接还在就回「无决定」，再收起卡片。
-    fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
+    pub(crate) fn feed_close(&mut self, pendings: Vec<crate::feed::Pending>, word: &str) {
         let mut browser = Vec::new();
         let mut chat = Vec::new();
         let mut elicits = Vec::new();
@@ -1817,7 +1817,7 @@ impl Daemon {
     }
 
     /// 收件箱的变化写进状态补丁。
-    fn inbox_commit(&mut self, changes: Vec<crate::inbox::Change>) {
+    pub(crate) fn inbox_commit(&mut self, changes: Vec<crate::inbox::Change>) {
         let change = self.state.attention(changes);
         self.commit(change);
     }
@@ -2103,7 +2103,7 @@ impl Daemon {
     }
 
     /// 处理一个 hook 并回复；挂起的（见 `on_hook`）以后再回复。
-    fn handle_hook(&mut self, conn: u64, cmd_id: u64, h: &Hook) {
+    pub(crate) fn handle_hook(&mut self, conn: u64, cmd_id: u64, h: &Hook) {
         if let Some(output) = self.on_hook(conn, cmd_id, h) {
             self.ack_with(conn, cmd_id, String::new(), output);
         }
@@ -2177,7 +2177,7 @@ impl Daemon {
     }
 
     /// pane 里 agent 所在的目录：hook 载荷里的 `cwd`，否则根进程的当前目录，否则创建时的 cwd。
-    fn pane_dir(&self, id: &str, payload: Option<&str>) -> PathBuf {
+    pub(crate) fn pane_dir(&self, id: &str, payload: Option<&str>) -> PathBuf {
         payload
             .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
             .and_then(|v| v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from))
@@ -2392,7 +2392,7 @@ impl Daemon {
     }
 
     /// 把 pane 的状态写进状态（推补丁）。`important` 立即推；否则每秒至多一次，压住的排一个 `Tick`。
-    fn publish_status(&mut self, id: &str, important: bool) {
+    pub(crate) fn publish_status(&mut self, id: &str, important: bool) {
         self.check_prompt_waiters(id);
         let now = Instant::now();
         let Some(rt) = self.panes.get_mut(id) else {
@@ -2502,301 +2502,6 @@ impl Daemon {
         Flow::Continue
     }
 
-    fn on_command(&mut self, conn: u64, env: CommandEnvelope) -> Flow {
-        use command_envelope::Command;
-        let cmd_id = env.cmd_id;
-        let epoch = self.state.epoch();
-        let Some(cmd) = env.command else {
-            self.send(
-                conn,
-                rejected(cmd_id, Reason::Unsupported, "unknown command", epoch),
-            );
-            return Flow::Continue;
-        };
-        if let Command::StopDaemon(_) = cmd {
-            self.ack(conn, cmd_id, String::new());
-            return Flow::Stop;
-        }
-        if let Command::NewPane(np) = cmd {
-            self.new_pane_near(conn, cmd_id, np);
-            return Flow::Continue;
-        }
-        if self.tab_command(conn, cmd_id, &cmd) {
-            return Flow::Continue;
-        }
-        // 窗口布局改成存在标签里（工作区与标签页规格）：旧窗口发来的照样答应，不存。
-        if let Command::SaveLayout(_) = cmd {
-            self.ack(conn, cmd_id, String::new());
-            return Flow::Continue;
-        }
-        if let Command::OpenLayout(o) = cmd {
-            let window = o.window.unwrap_or_default();
-            let checked = crate::layouts::check(&SaveLayout {
-                windows: vec![window.clone()],
-            });
-            // 交给一个窗口：正看着东西的那个，没有就随便一个。
-            let focused = self.focus.keys().copied();
-            let apps = self
-                .conn_kinds
-                .iter()
-                .filter(|(_, k)| **k == ClientKind::App);
-            let target = focused
-                .chain(apps.map(|(c, _)| *c))
-                .find(|c| self.conn_kinds.get(c) == Some(&ClientKind::App));
-            match (checked, target) {
-                (Err(msg), _) => self.send(conn, rejected(cmd_id, Reason::Invalid, msg, epoch)),
-                (Ok(()), None) => {
-                    let why = tr!("没有开着的 Berth 窗口");
-                    self.send(conn, rejected(cmd_id, Reason::NotFound, why, epoch));
-                }
-                (Ok(()), Some(app)) => {
-                    let op = term_proto::msg::state_op::Op::OpenWindow(window);
-                    let ops = vec![term_proto::msg::StateOp { op: Some(op) }];
-                    let patch = term_proto::msg::StatePatch { epoch, ops };
-                    self.send(app, Frame::StatePatch(patch));
-                    self.ack(conn, cmd_id, String::new());
-                }
-            }
-            return Flow::Continue;
-        }
-        if let Command::RespawnPane(r) = cmd {
-            self.respawn_pane(conn, cmd_id, r);
-            return Flow::Continue;
-        }
-        if let Command::Restore(r) = cmd {
-            // 「以后自动恢复」只认窗口发来的（CLI 不提供这个命令）。
-            let window = self.conn_kinds.get(&conn) == Some(&ClientKind::App);
-            if window && !r.auto.is_empty() {
-                let known = |a: &String| matches!(a.as_str(), "claude" | "codex");
-                self.auto_resume
-                    .extend(r.auto.iter().filter(|a| known(a)).cloned());
-                self.save_auto_resume();
-            }
-            let ids = |list: &[String], d: &Daemon| -> Vec<String> {
-                list.iter().filter_map(|p| d.find(p).ok()).collect()
-            };
-            for id in ids(&r.discard, self) {
-                if self.state.pane(&id).is_some_and(|p| p.restorable) {
-                    self.remove(&id);
-                }
-            }
-            for id in ids(&r.restore, self) {
-                self.restore_pane(&id);
-            }
-            self.ack(conn, cmd_id, String::new());
-            return Flow::Continue;
-        }
-        if let Command::UndoClose(u) = cmd {
-            match self.undo_close(&u.pane) {
-                Ok(id) => self.ack(conn, cmd_id, id),
-                Err((reason, why)) => self.send(conn, rejected(cmd_id, reason, why, epoch)),
-            }
-            return Flow::Continue;
-        }
-        if let Command::Hook(h) = cmd {
-            // 挂起的 Feed 请求在回答、超时或撤回时才回复。
-            self.handle_hook(conn, cmd_id, &h);
-            return Flow::Continue;
-        }
-        if let Command::SetFocus(f) = cmd {
-            if f.pane.is_empty() {
-                self.focus.remove(&conn);
-            } else {
-                // 用户转去看挂着卡片的 pane：交还给 agent 自己的界面（审查 I4）。
-                let gone = self.feeds.take_pane_hooks(&f.pane);
-                self.feed_close(gone, "withdrawn");
-                self.focus.insert(conn, f.pane);
-            }
-            // 窗口回到前面：顺便看看仓库的 worktree 有没有在外面变过（S3c，节流）。
-            self.scan_on_focus();
-            self.ack(conn, cmd_id, String::new());
-            return Flow::Continue;
-        }
-        if let Command::AnswerFeed(a) = cmd {
-            // pane 里的进程（可能是被注入的 agent）不能批准自己或别的在跑的 agent 的请求（审查 I1）。
-            if let Some(reason) = self.answer_refused(conn, a.id) {
-                self.send(conn, rejected(cmd_id, Reason::Invalid, reason, epoch));
-                return Flow::Continue;
-            }
-            match self.answer_feed(&a) {
-                Ok(pane) => self.ack(conn, cmd_id, pane),
-                Err((reason, msg)) => self.send(conn, rejected(cmd_id, reason, msg, epoch)),
-            }
-            return Flow::Continue;
-        }
-        if let Command::MarkSeen(m) = cmd {
-            match self.find(&m.pane) {
-                Ok(id) => {
-                    if let Some(rt) = self.panes.get_mut(&id)
-                        && rt.agent.mark_seen(m.unseen)
-                    {
-                        self.publish_status(&id, true);
-                    }
-                    let changes = self.inbox.mark_pane(&id, !m.unseen);
-                    self.inbox_commit(changes);
-                    self.ack(conn, cmd_id, id);
-                }
-                Err((reason, msg)) => self.send(conn, rejected(cmd_id, reason, msg, epoch)),
-            }
-            return Flow::Continue;
-        }
-        if let Command::MarkRead(m) = cmd {
-            let changes = self.inbox.mark(&m.ids, !m.unread);
-            self.inbox_commit(changes);
-            self.ack(conn, cmd_id, String::new());
-            return Flow::Continue;
-        }
-        if let Command::NotifyTest(n) = cmd {
-            // 在哪个 pane 里跑的只用来填内容，认不出来就空着。
-            let pane = self.find(&n.pane).unwrap_or_default();
-            self.notify_test(conn, cmd_id, &pane);
-            return Flow::Continue;
-        }
-        if let Command::Notify(n) = cmd {
-            let pane = if n.pane.is_empty() {
-                String::new()
-            } else {
-                match self.find(&n.pane) {
-                    Ok(id) => id,
-                    Err((reason, msg)) => {
-                        self.send(conn, rejected(cmd_id, reason, msg, epoch));
-                        return Flow::Continue;
-                    }
-                }
-            };
-            let turn = self.panes.get(&pane).map_or(0, |rt| rt.agent.status().turn);
-            self.inbox_push(crate::inbox::NewItem {
-                pane: pane.clone(),
-                kind: AttentionKind::Notification,
-                title: n.title,
-                body: n.body,
-                origin: AttentionOrigin::Cli,
-                turn,
-            });
-            self.ack(conn, cmd_id, pane);
-            return Flow::Continue;
-        }
-        let pane = match &cmd {
-            Command::ClosePane(c) => &c.pane,
-            Command::SetTitle(c) => &c.pane,
-            Command::ClaimSizeOwner(c) => &c.pane,
-            Command::ToggleBookmark(c) => &c.pane,
-            Command::SleepPane(c) => &c.pane,
-            Command::WakePane(c) => &c.pane,
-            Command::NewPane(_)
-            | Command::StopDaemon(_)
-            | Command::Hook(_)
-            | Command::MarkSeen(_)
-            | Command::MarkRead(_)
-            | Command::Notify(_)
-            | Command::AnswerFeed(_)
-            | Command::SetFocus(_)
-            | Command::UndoClose(_)
-            | Command::RespawnPane(_)
-            | Command::OpenLayout(_)
-            | Command::SaveLayout(_)
-            | Command::NotifyTest(_)
-            | Command::TabNew(_)
-            | Command::TabClose(_)
-            | Command::TabSelect(_)
-            | Command::TabMove(_)
-            | Command::TabSetLayout(_)
-            | Command::TabRename(_)
-            | Command::SetWorkspaceLevel(_)
-            | Command::SaveWindows(_)
-            | Command::Restore(_) => unreachable!(),
-        };
-        let id = match self.find(pane) {
-            Ok(id) => id,
-            Err((reason, msg)) => {
-                self.send(conn, rejected(cmd_id, reason, msg, epoch));
-                return Flow::Continue;
-            }
-        };
-        match cmd {
-            // 要先看进程、看目录：做完了才回复。
-            Command::SleepPane(_) => {
-                self.sleep_pane(&id, conn, cmd_id);
-                return Flow::Continue;
-            }
-            Command::WakePane(_) => {
-                self.wake_pane(&id, conn, cmd_id);
-                return Flow::Continue;
-            }
-            Command::ClosePane(c) if c.undo => {
-                let undo_secs = self.close_with_undo(&id);
-                let ack = Ack {
-                    cmd_id,
-                    epoch: self.state.epoch(),
-                    pane: id,
-                    undo_secs,
-                    ..Default::default()
-                };
-                let reply = Some(command_reply::Reply::Ack(ack));
-                self.send(conn, Frame::CommandReply(CommandReply { reply }));
-                return Flow::Continue;
-            }
-            Command::ClosePane(c) => {
-                let grace = match c.grace_ms {
-                    0 => DEFAULT_GRACE,
-                    ms => Duration::from_millis(u64::from(ms)),
-                };
-                self.close_pane_now(&id, grace);
-            }
-            Command::SetTitle(mut c) => {
-                // 名字只用来显示：去掉控制字符与改书写方向的字符，最多 80 个字（谁发来的都一样）。
-                c.title = clean_name(&c.title);
-                // 还在启动的 pane 不在 state 里：记在待发的记录上。
-                if let Some(r) = self.pending_recs.get_mut(&id) {
-                    r.name = c.title.clone();
-                }
-                if let Err(e) = self.store.set_title(&id, &c.title) {
-                    log::error!("persist: {e}");
-                }
-                self.extras.entry(id.clone()).or_default().title = c.title.clone();
-                self.update(&id, |r| r.name = c.title);
-            }
-            Command::ClaimSizeOwner(_) => self.update(&id, |r| r.size_owner = Some(conn)),
-            Command::ToggleBookmark(c) => {
-                let term = self.panes.get_mut(&id).and_then(|rt| rt.term.as_mut());
-                let done = term
-                    .filter(|t| t.term.history_range().epoch == c.epoch)
-                    .and_then(|t| t.term.toggle_bookmark(c.row));
-                if done.is_none() {
-                    let f = rejected(cmd_id, Reason::Invalid, tr!("这一行打不了书签"), epoch);
-                    self.send(conn, f);
-                    return Flow::Continue;
-                }
-                // 没有新输出也要让窗口看到。
-                self.flush_pane(&id);
-            }
-            Command::NewPane(_)
-            | Command::StopDaemon(_)
-            | Command::Hook(_)
-            | Command::MarkSeen(_)
-            | Command::MarkRead(_)
-            | Command::Notify(_)
-            | Command::AnswerFeed(_)
-            | Command::SetFocus(_)
-            | Command::UndoClose(_)
-            | Command::RespawnPane(_)
-            | Command::OpenLayout(_)
-            | Command::SaveLayout(_)
-            | Command::NotifyTest(_)
-            | Command::TabNew(_)
-            | Command::TabClose(_)
-            | Command::TabSelect(_)
-            | Command::TabMove(_)
-            | Command::TabSetLayout(_)
-            | Command::TabRename(_)
-            | Command::SetWorkspaceLevel(_)
-            | Command::SaveWindows(_)
-            | Command::Restore(_) => unreachable!(),
-        }
-        self.ack(conn, cmd_id, id);
-        Flow::Continue
-    }
-
     pub(crate) fn read_config(&mut self) {
         if let Some(path) = &self.config_path {
             let (config, warnings) = berth_client::config::load(path);
@@ -2849,7 +2554,7 @@ impl Daemon {
 
     /// 新建 pane，挨着哪个 pane 就落在它的当前目录。目录不在了、进不去、半天没有回音（断了的网络盘）时用请求里给的；
     /// 指定了 worktree 的不管这个。看目录在不在可能会卡住，不能在这个线程上看。
-    fn new_pane_near(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) {
+    pub(crate) fn new_pane_near(&mut self, conn: u64, cmd_id: u64, mut np: NewPane) {
         let near = std::mem::take(&mut np.near);
         let dir = self
             .state
@@ -2880,7 +2585,7 @@ impl Daemon {
     }
 
     /// `RespawnPane`：在原 pane 里换进程。还在跑的先结束，退出时（`respawn` 字段）再起。
-    fn respawn_pane(&mut self, conn: u64, cmd_id: u64, r: RespawnPane) {
+    pub(crate) fn respawn_pane(&mut self, conn: u64, cmd_id: u64, r: RespawnPane) {
         let epoch = self.state.epoch();
         // Chat pane 没有终端可换进程：开一个新的 Chat。
         if self
@@ -3732,262 +3437,6 @@ impl Daemon {
         }
     }
 
-    fn on_request(&mut self, conn: u64, req: Request) {
-        let resp = match req.req {
-            Some(request::Req::Capture(c)) => match self.find(&c.pane) {
-                Ok(id) => response::Resp::CaptureText(
-                    self.panes
-                        .get(&id)
-                        .and_then(|rt| rt.term.as_ref())
-                        .map(|t| t.capture_with(c.lines, c.keep_blank))
-                        .unwrap_or_default(),
-                ),
-                Err((reason, message)) => response::Resp::Error(Rejected {
-                    cmd_id: req.req_id,
-                    reason: reason as i32,
-                    message,
-                    epoch: self.state.epoch(),
-                }),
-            },
-            Some(request::Req::Diff(d)) => {
-                use crate::turns::Base;
-                use diff_request::Base as B;
-                let base = match d.base {
-                    Some(B::Turn(n)) => Base::Turn(n),
-                    Some(B::SinceTurn(n)) => Base::SinceTurn(n),
-                    Some(B::Uncommitted(_)) => Base::Uncommitted,
-                    Some(B::Reference(r)) => Base::Ref(r),
-                    Some(B::LatestTurn(_)) | None => Base::LatestTurn,
-                };
-                match self.git_target(&d.pane, &d.dir) {
-                    Ok((pane, dir)) => {
-                        self.git_job(crate::gitwork::GitJob::Diff {
-                            conn,
-                            req_id: req.req_id,
-                            pane,
-                            dir,
-                            base,
-                            stat_only: d.stat_only,
-                            explicit_dir: !d.dir.is_empty(),
-                        });
-                        return;
-                    }
-                    Err((reason, message)) => response::Resp::Error(Rejected {
-                        cmd_id: req.req_id,
-                        reason: reason as i32,
-                        message,
-                        epoch: self.state.epoch(),
-                    }),
-                }
-            }
-            Some(request::Req::Prompt(p)) => match self.on_prompt(conn, req.req_id, &p) {
-                Some(resp) => resp,
-                // 等这一轮做完再回（`prompt_waiters`）。
-                None => return,
-            },
-            Some(request::Req::Task(t)) => self.on_task(conn, req.req_id, t),
-            Some(request::Req::Chat(c)) => self.on_chat(conn, req.req_id, c),
-            Some(request::Req::Browser(b)) => match self.on_browser(conn, req.req_id, b) {
-                Some(resp) => resp,
-                None => return,
-            },
-            Some(request::Req::Commands(c)) => return self.on_commands(conn, req.req_id, c),
-            Some(request::Req::PutFile(f)) => {
-                if self.conn_kinds.get(&conn) == Some(&ClientKind::App) {
-                    return self.put_file(conn, req.req_id, f.data);
-                }
-                self.reject(req.req_id, Reason::Unsupported, tr!("只有窗口能附图片"))
-            }
-            Some(request::Req::Open(o)) => self.on_open(o),
-            Some(request::Req::Explain(e)) => match self.find(&e.pane) {
-                Ok(id) => response::Resp::Explain(self.explain(id)),
-                Err((reason, message)) => self.reject(req.req_id, reason, message),
-            },
-            Some(request::Req::Prompts(p)) => {
-                // 全局的，再加这个 pane 所在仓库的（同名仓库的优先）。
-                let mut dirs: Vec<PathBuf> =
-                    berth_client::prompts::global_dir().into_iter().collect();
-                if p.pane.is_empty()
-                    && !p.dir.is_empty()
-                    && let Some(root) = self.state.repo_root(&p.dir)
-                {
-                    dirs.push(berth_client::prompts::repo_dir(std::path::Path::new(&root)));
-                }
-                if !p.pane.is_empty() {
-                    match self.find(&p.pane) {
-                        Ok(id) => {
-                            let dir = self.pane_dir(&id, None);
-                            if let Some(root) = self.state.repo_root(&dir.to_string_lossy()) {
-                                dirs.push(berth_client::prompts::repo_dir(std::path::Path::new(
-                                    &root,
-                                )));
-                            }
-                        }
-                        Err((reason, message)) => {
-                            let r = self.reject(req.req_id, reason, message);
-                            self.send(
-                                conn,
-                                Frame::Response(Response {
-                                    req_id: req.req_id,
-                                    resp: Some(r),
-                                }),
-                            );
-                            return;
-                        }
-                    }
-                }
-                // 读文件不占 daemon 线程。
-                let tx = self.tx.clone();
-                let req_id = req.req_id;
-                std::thread::spawn(move || {
-                    let items = berth_client::prompts::load(&dirs)
-                        .into_iter()
-                        .map(|p| term_proto::msg::PromptItem {
-                            name: p.name,
-                            description: p.description,
-                            body: p.body,
-                        })
-                        .collect();
-                    let resp = response::Resp::Prompts(term_proto::msg::PromptsReply { items });
-                    let f: Cont = Box::new(move |d: &mut Daemon| {
-                        d.send(
-                            conn,
-                            Frame::Response(Response {
-                                req_id,
-                                resp: Some(resp),
-                            }),
-                        );
-                    });
-                    let _ = tx.send(ToDaemon::Continue(f));
-                });
-                return;
-            }
-            Some(request::Req::RemoteControl(r)) => self.on_remote_control(conn, req.req_id, r),
-            Some(request::Req::Stats(_)) => response::Resp::Stats(self.stats_reply()),
-            Some(request::Req::History(h)) => {
-                let limit = (h.limit as usize).clamp(1, 2000);
-                response::Resp::History(term_proto::msg::HistoryReply {
-                    entries: self.history.search(&h.query, limit),
-                })
-            }
-            Some(request::Req::Complete(c)) => {
-                let dir = match self.find(&c.pane) {
-                    Ok(id) => self.pane_dir(&id, None),
-                    Err(_) => std::env::var_os("HOME")
-                        .map(PathBuf::from)
-                        .unwrap_or_default(),
-                };
-                // 读目录、跑 git 不占 daemon 线程。
-                let tx = self.tx.clone();
-                let req_id = req.req_id;
-                std::thread::spawn(move || {
-                    let (from, items) = crate::complete::complete(&c.text, c.caret as usize, &dir);
-                    let resp = response::Resp::Complete(term_proto::msg::CompleteReply {
-                        from: u32::try_from(from).unwrap_or(0),
-                        items,
-                    });
-                    let f: Cont = Box::new(move |d: &mut Daemon| {
-                        d.send(
-                            conn,
-                            Frame::Response(Response {
-                                req_id,
-                                resp: Some(resp),
-                            }),
-                        );
-                    });
-                    let _ = tx.send(ToDaemon::Continue(f));
-                });
-                return;
-            }
-            Some(request::Req::Issues(i)) => {
-                // gh 在 daemon 这台机器上跑（不占 daemon 线程）。
-                let tx = self.tx.clone();
-                let req_id = req.req_id;
-                std::thread::spawn(move || {
-                    let resp = match crate::prs::issues(std::path::Path::new(&i.dir), i.number) {
-                        Ok(issues) => {
-                            response::Resp::Issues(term_proto::msg::IssuesReply { issues })
-                        }
-                        Err(message) => response::Resp::Error(Rejected {
-                            cmd_id: req_id,
-                            reason: Reason::Internal as i32,
-                            message,
-                            epoch: 0,
-                        }),
-                    };
-                    let f: Cont = Box::new(move |d: &mut Daemon| {
-                        d.send(
-                            conn,
-                            Frame::Response(Response {
-                                req_id,
-                                resp: Some(resp),
-                            }),
-                        );
-                    });
-                    let _ = tx.send(ToDaemon::Continue(f));
-                });
-                return;
-            }
-            Some(request::Req::Files(f)) => match self.find(&f.pane) {
-                Ok(id) => {
-                    self.list_files(conn, req.req_id, self.pane_dir(&id, None));
-                    return;
-                }
-                Err((reason, message)) => self.reject(req.req_id, reason, message),
-            },
-            Some(request::Req::Blame(b)) => match self.git_target(&b.pane, &b.dir) {
-                Ok((Some(pane), dir)) => return self.blame(conn, req.req_id, pane, dir, b),
-                Ok((None, _)) => self.reject(req.req_id, Reason::Invalid, tr!("要指定 --pane")),
-                Err((reason, message)) => self.reject(req.req_id, reason, message),
-            },
-            Some(request::Req::Turns(t)) => match self.git_target(&t.pane, &t.dir) {
-                Ok((Some(pane), dir)) => {
-                    self.git_job(crate::gitwork::GitJob::Turns {
-                        conn,
-                        req_id: req.req_id,
-                        pane,
-                        dir,
-                        explicit_dir: !t.dir.is_empty(),
-                    });
-                    return;
-                }
-                Ok((None, _)) => response::Resp::Error(Rejected {
-                    cmd_id: req.req_id,
-                    reason: Reason::Invalid as i32,
-                    message: tr!("要指定 --pane").into(),
-                    epoch: self.state.epoch(),
-                }),
-                Err((reason, message)) => response::Resp::Error(Rejected {
-                    cmd_id: req.req_id,
-                    reason: reason as i32,
-                    message,
-                    epoch: self.state.epoch(),
-                }),
-            },
-            Some(request::Req::Review(r)) => match self.on_review(conn, req.req_id, r) {
-                Some(err) => err,
-                None => return,
-            },
-            Some(request::Req::Worktree(w)) => {
-                self.on_worktree(conn, req.req_id, w);
-                return;
-            }
-            None => response::Resp::Error(Rejected {
-                cmd_id: req.req_id,
-                reason: Reason::Unsupported as i32,
-                message: "unknown request".into(),
-                epoch: self.state.epoch(),
-            }),
-        };
-        self.send(
-            conn,
-            Frame::Response(Response {
-                req_id: req.req_id,
-                resp: Some(resp),
-            }),
-        );
-    }
-
     pub(crate) fn reject(
         &self,
         req_id: u64,
@@ -4011,7 +3460,12 @@ impl Daemon {
     }
 
     /// 审查请求（S3b）。返回 None：已经排给 git 线程（结果到了再回复）；Some：立即回复的错误。
-    fn on_review(&mut self, conn: u64, req_id: u64, r: ReviewRequest) -> Option<response::Resp> {
+    pub(crate) fn on_review(
+        &mut self,
+        conn: u64,
+        req_id: u64,
+        r: ReviewRequest,
+    ) -> Option<response::Resp> {
         use crate::gitwork::{GitJob, ReviewIntent};
         use crate::turns::ReviewOp;
         use review_request::Op;
@@ -4111,7 +3565,7 @@ impl Daemon {
     }
 
     /// `berth agent explain`（S5d）。
-    fn explain(&self, id: String) -> term_proto::msg::ExplainReply {
+    pub(crate) fn explain(&self, id: String) -> term_proto::msg::ExplainReply {
         let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         let refusal = self.deliverable(&id).err().unwrap_or_default();
         let mut out = term_proto::msg::ExplainReply {
@@ -4160,7 +3614,7 @@ impl Daemon {
     /// Compose 框（S5d）：检查与写入在这一步里做完，中间状态不会变。agent 正在干活时也发：它自己会排队或插进这一轮。
     /// 远程控制网页的「补一句话」：与 Compose 同一个检查与写入。
     /// `dir` 底下的文件名单。不占 git 线程（那里还有 agent 在等快照）：自己一个线程，git 卡住也只耽误这一个请求。
-    fn list_files(&mut self, conn: u64, req_id: u64, dir: PathBuf) {
+    pub(crate) fn list_files(&mut self, conn: u64, req_id: u64, dir: PathBuf) {
         // 断了的网络盘上 git 会卡到时限：别攒出一堆。
         if self.listing >= MAX_LISTING {
             let resp = self.reject(req_id, Reason::Busy, tr!("还有几份文件名单没取完"));
@@ -4192,7 +3646,7 @@ impl Daemon {
         });
     }
 
-    fn put_file(&self, conn: u64, req_id: u64, data: Vec<u8>) {
+    pub(crate) fn put_file(&self, conn: u64, req_id: u64, data: Vec<u8>) {
         let (tx, dir) = (self.tx.clone(), self.paths.data_dir.clone());
         std::thread::spawn(move || {
             let saved = crate::attached::put(&dir, &data);
@@ -4211,7 +3665,7 @@ impl Daemon {
     }
 
     /// 按轮标注（在 git 线程上算）。
-    fn blame(
+    pub(crate) fn blame(
         &self,
         conn: u64,
         req_id: u64,
@@ -4894,7 +4348,7 @@ impl Daemon {
 
     /// `berth open`（S6d）：交给正显示这个 pane 的窗口，没有就交给随便一个窗口；窗口按链接的规矩判断。
     /// 一个窗口都没有：告诉调用方，它自己处理。
-    fn on_open(&mut self, o: term_proto::msg::OpenRequest) -> response::Resp {
+    pub(crate) fn on_open(&mut self, o: term_proto::msg::OpenRequest) -> response::Resp {
         // 太长的、带控制字符的不是正常的链接。
         if o.url.len() > 8192 || o.url.chars().any(char::is_control) {
             return response::Resp::Open(term_proto::msg::OpenReply { delivered: false });
@@ -5209,7 +4663,7 @@ impl Daemon {
     }
 
     /// 立即给这个 pane 的所有订阅推送一次（不看节流）。
-    fn flush_pane(&mut self, id: &str) {
+    pub(crate) fn flush_pane(&mut self, id: &str) {
         let Some(rt) = self.panes.get_mut(id) else {
             return;
         };
@@ -5406,7 +4860,7 @@ fn pane_ports(roots: &HashMap<u32, String>) -> HashMap<String, Vec<term_proto::m
 }
 
 /// 名字、标签只用来显示：去掉控制字符与改书写方向的字符，最多 80 个字。
-fn clean_name(text: &str) -> String {
+pub(crate) fn clean_name(text: &str) -> String {
     let bidi = |c| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     text.trim()
         .chars()
