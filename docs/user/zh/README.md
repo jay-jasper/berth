@@ -115,7 +115,9 @@ English: [../en/README.md](../en/README.md) · 命令行参考：[cli.md](cli.md
   "tabs.place" = "bar"      # title | bar | sidebar | hidden
   "shape.radius" = 10       # 0–20
   "sidebar.rows" = ["agent", "latest", "dir"]
-  "composer.style" = "card" # warp | card | bare
+  "composer.style" = "card" # warp（贴边一条线，默认）| card | outline | shadow | bare
+  "composer.size" = "compact" # compact | regular | large
+  "composer.tools" = ["mode", "file", "commands", "send"]
   ```
 
   旧的平铺写法（`radius = 12`、`tab_bar = "bar"`、`sidebar_rows = [...]`）照旧有效。超出范围的按边界值用，写错的不用；

@@ -135,7 +135,9 @@ Appearance has two parts you can mix freely: a **style** (layout and shape) and 
   "tabs.place" = "bar"        # title | bar | sidebar | hidden
   "shape.radius" = 10         # 0–20
   "sidebar.rows" = ["agent", "latest", "dir"]
-  "composer.style" = "card"   # warp | card | bare
+  "composer.style" = "card"   # warp (edge line, default) | card | outline | shadow | bare
+  "composer.size" = "compact" # compact | regular | large
+  "composer.tools" = ["mode", "file", "commands", "send"]
   ```
 
   The old flat keys (`radius = 12`, `tab_bar = "bar"`, `sidebar_rows = [...]`) still work. Out-of-range values are clamped and invalid
