@@ -1570,7 +1570,6 @@
 "CI 没过（{run}）。下面是失败日志的末尾，请找出原因并修好：" = "CI failed ({run}). Below is the end of the failed log; find the cause and fix it:"
 "运行 gh 失败（装了 GitHub CLI 吗？）：{e}" = "Could not run gh (is the GitHub CLI installed?): {e}"
 "这个 pane 不在 git 分支上" = "This pane is not on a git branch"
-"分支 {b} 最近没有失败的 CI" = "No recent failed CI on branch {b}"
 "已把失败日志交给 agent" = "Handed the failed log to the agent"
 "找不到 pane {p}" = "No pane {p}"
 "要 0 到 1048576 之间的整数" = "Needs an integer from 0 to 1048576"
@@ -1582,3 +1581,7 @@
 "换个目录" = "Change directory"
 "换个分支" = "Switch branch"
 "选择文件夹…" = "Choose Folder…"
+
+"这个分支最近没有失败的 CI" = "No recent failed CI on this branch"
+"把失败的 CI 交给 agent" = "Hand the failed CI to the agent"
+"CI" = "CI"

@@ -3663,6 +3663,45 @@ impl App {
                 let target = self.menu_target.take().unwrap_or_else(|| self.active(w));
                 self.block_menu_chosen(target, id);
             }
+            // 取日志要跑 gh（可能几秒）：放到后台；结果（交出去了、没有失败的、出错）记进收件箱。
+            SidebarAction::CiFix(pane) => {
+                let dir = {
+                    let model = self.model.borrow();
+                    model.panes().iter().find(|p| p.id == pane).map(|p| {
+                        if p.dir.is_empty() {
+                            p.cwd.clone()
+                        } else {
+                            p.dir.clone()
+                        }
+                    })
+                };
+                let Some(dir) = dir else {
+                    return;
+                };
+                let at = self.daemon_at();
+                std::thread::spawn(move || {
+                    let body = match berth_client::ci::latest_failure(std::path::Path::new(&dir)) {
+                        Ok(Some(text)) => {
+                            match crate::worktree::send_prompt(&at, pane.clone(), text) {
+                                Ok(()) => tr!("已把失败日志交给 agent").to_string(),
+                                Err(e) => e,
+                            }
+                        }
+                        Ok(None) => tr!("这个分支最近没有失败的 CI").to_string(),
+                        Err(e) => e,
+                    };
+                    post_ui(Box::new(move || {
+                        with_app(|a| {
+                            use term_proto::msg::command_envelope::Command as C;
+                            a.apply(Event::Daemon(C::Notify(term_proto::msg::Notify {
+                                pane,
+                                title: tr!("CI").to_string(),
+                                body,
+                            })));
+                        })
+                    }));
+                });
+            }
             SidebarAction::FolderPicked(path) => {
                 if let Some((view, pane, _)) = self.chip_choices.borrow_mut().take() {
                     self.run_in_composer(view, &pane, crate::chips::cd_command(&path));

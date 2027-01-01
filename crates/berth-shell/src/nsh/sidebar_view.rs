@@ -1308,9 +1308,12 @@ fn pane_lines(handle: u32, mut list: List, row: SidebarRow, indent: bool, cols: 
                     .on_select(move || sidebar_action(handle, SidebarAction::Rest(rid.clone()))),
             );
         }
+        let ci = rv.clone();
         items.extend([
             MenuItem::new(tr!("看改动"))
                 .on_select(move || sidebar_action(handle, SidebarAction::Review(rv.clone()))),
+            MenuItem::new(tr!("把失败的 CI 交给 agent"))
+                .on_select(move || sidebar_action(handle, SidebarAction::CiFix(ci.clone()))),
             MenuItem::new(tr!("改名…"))
                 .symbol("pencil")
                 .on_select(move || sidebar_action(handle, SidebarAction::Rename(rn.clone()))),

@@ -1298,6 +1298,8 @@ pub enum SidebarAction {
     TabNew,
     /// 点了 pane 行的「审」：打开（或提到前面）这个 pane 的审查窗口（S3b）。
     Review(String),
+    /// pane 行「⋯」菜单：把这个 pane 所在分支最近一次失败的 CI 日志交给它的 agent。
+    CiFix(String),
     /// 选文件夹框（`pick_folder`）选好了。
     FolderPicked(String),
     /// 顶栏「看改动」的文件菜单：打开这个 pane 的审查，基准切到没提交的改动，选中这个文件。
