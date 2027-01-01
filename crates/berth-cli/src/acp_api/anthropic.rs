@@ -172,7 +172,7 @@ pub(super) fn no_credentials() -> String {
 }
 
 /// API 出错：说人话。
-pub(super) fn api_error(e: &str) -> String {
+pub(crate) fn api_error(e: &str) -> String {
     let lower = e.to_lowercase();
     if lower.contains("credit balance") {
         berth_i18n::tr!("Claude API 额度不足：在 Console 的 Billing 里充值").to_string()

@@ -242,7 +242,7 @@ impl Acc {
 }
 
 /// HTTP 出错：说人话。
-fn http_error(name: &str, status: u16, body: &str) -> String {
+pub(crate) fn http_error(name: &str, status: u16, body: &str) -> String {
     let lower = body.to_lowercase();
     match status {
         401 | 403 => berth_i18n::tr!(

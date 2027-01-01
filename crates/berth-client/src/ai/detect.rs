@@ -61,6 +61,7 @@ fn locate(dirs: &[PathBuf], exe: &str) -> Option<PathBuf> {
 }
 
 /// 跑 `<exe> <args>`，超时就结束它；版本取输出里第一个 `数字.数字…`。
+/// 输出在旁边的线程里读：程序退出后留下的后台进程可能一直拿着标准输出，不等它。
 fn version_of(exe: &Path, args: &[&str], timeout: Duration) -> Option<String> {
     let mut child = Command::new(exe)
         .args(args)
@@ -69,6 +70,22 @@ fn version_of(exe: &Path, args: &[&str], timeout: Duration) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    {
+        let seen = seen.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = std::io::Read::read(&mut stdout, &mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut s) = seen.lock() {
+                    s.extend_from_slice(&chunk[..n]);
+                }
+            }
+        });
+    }
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
@@ -81,9 +98,18 @@ fn version_of(exe: &Path, args: &[&str], timeout: Duration) -> Option<String> {
             }
         }
     }
-    let mut out = String::new();
-    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
-    first_version(&out)
+    // 退出了：给读线程一点时间把剩下的读完。
+    let settle = Instant::now() + Duration::from_millis(100);
+    loop {
+        let got = seen
+            .lock()
+            .ok()
+            .and_then(|s| first_version(&String::from_utf8_lossy(&s)));
+        if got.is_some() || Instant::now() >= settle {
+            return got;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn first_version(s: &str) -> Option<String> {
@@ -124,6 +150,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         fake(&dir, "claude", "sleep 30");
         fake(&dir, "codex", "echo codex-cli 1.2.3");
+        // 留下一个拿着标准输出的后台进程（npm 包装、更新检查之类）：不能一直等它。
+        fake(&dir, "goose", "sleep 30 & echo goose 4.5.6");
         let started = Instant::now();
         let got = super::detect_in(std::slice::from_ref(&dir), Duration::from_millis(300));
         assert!(
@@ -136,6 +164,7 @@ mod tests {
         assert!(claude.path.is_some());
         assert_eq!(claude.version, None);
         assert_eq!(of("codex").version.as_deref(), Some("1.2.3"));
+        assert_eq!(of("goose").version.as_deref(), Some("4.5.6"));
         assert_eq!(of("aider").path, None);
         let _ = std::fs::remove_dir_all(&dir);
     }

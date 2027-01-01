@@ -37,6 +37,7 @@ Commands:
   style           界面风格（布局与造型）：列出、导入、导出风格文件
   events          状态变化的事件流（NDJSON，每行带 seq）：pane.added/removed/state/exited、attention.added、 feed.added/answered、worktree.added/removed。连接断了输出 events_lost 并退出（退出码 5）
   mcp             MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth
+  ai              模型供应商与 agent 命令行：状态、模型列表、测试连接、key（都在这台机器上）
   acp-api         内置的 API agent（ACP，stdio）：Chat pane 用 `berth chat new --api` 起它；供应商见 `berth ai status`
   acp-claude      内置的 Claude API agent（等于 `berth acp-api --provider claude`）；凭证用 ANTHROPIC_API_KEY 或 ant auth login
   schema          机器可读的命令说明（JSON）：子命令、参数、默认值；给出路径只看那一个（如 `berth schema pane prompt`）
@@ -1644,6 +1645,112 @@ Options:
 MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth
 
 Usage: berth mcp
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai`
+
+```text
+模型供应商与 agent 命令行：状态、模型列表、测试连接、key（都在这台机器上）
+
+Usage: berth ai <COMMAND>
+
+Commands:
+  status  每家的状态：装没装、版本、有没有凭证（不显示 key，只显示末 4 位）
+  models  列出这家能用的模型（调它免费的列模型接口）
+  test    测试连接（只调列模型接口，不花钱）
+  key     存、删 key（存在系统钥匙串）
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai status`
+
+```text
+每家的状态：装没装、版本、有没有凭证（不显示 key，只显示末 4 位）
+
+Usage: berth ai status [OPTIONS]
+
+Options:
+      --json  
+  -h, --help  Print help
+```
+
+## `berth ai models`
+
+```text
+列出这家能用的模型（调它免费的列模型接口）
+
+Usage: berth ai models [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
+
+Options:
+      --base-url <BASE_URL>  改接口地址（代理、私有部署）
+      --json                 
+  -h, --help                 Print help
+```
+
+## `berth ai test`
+
+```text
+测试连接（只调列模型接口，不花钱）
+
+Usage: berth ai test [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
+
+Options:
+      --base-url <BASE_URL>  改接口地址（代理、私有部署）
+      --json                 
+  -h, --help                 Print help
+```
+
+## `berth ai key`
+
+```text
+存、删 key（存在系统钥匙串）
+
+Usage: berth ai key <COMMAND>
+
+Commands:
+  set   存 key：从标准输入读一行（不接受命令行参数里的 key）；空行等于删除
+  rm    删掉存着的 key
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai key set`
+
+```text
+存 key：从标准输入读一行（不接受命令行参数里的 key）；空行等于删除
+
+Usage: berth ai key set <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai key rm`
+
+```text
+删掉存着的 key
+
+Usage: berth ai key rm <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
 
 Options:
   -h, --help  Print help

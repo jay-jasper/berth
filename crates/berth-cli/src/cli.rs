@@ -204,6 +204,11 @@ pub enum Cmd {
     },
     /// MCP 服务端（stdio）：让 Claude Desktop、Cursor 这类 MCP 客户端驱动 Berth
     Mcp,
+    /// 模型供应商与 agent 命令行：状态、模型列表、测试连接、key（都在这台机器上）
+    Ai {
+        #[command(subcommand)]
+        action: AiCmd,
+    },
     /// 内置的 API agent（ACP，stdio）：Chat pane 用 `berth chat new --api` 起它；供应商见 `berth ai status`
     AcpApi {
         /// 供应商（如 claude、openai、deepseek、ollama）
@@ -487,6 +492,46 @@ pub enum BrowserCmd {
     },
     /// 等你在浏览器里点一个元素，打印它的 HTML 与样式（Design Mode）
     Pick,
+}
+
+#[derive(Subcommand)]
+pub enum AiCmd {
+    /// 每家的状态：装没装、版本、有没有凭证（不显示 key，只显示末 4 位）
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 列出这家能用的模型（调它免费的列模型接口）
+    Models {
+        provider: String,
+        /// 改接口地址（代理、私有部署）
+        #[arg(long)]
+        base_url: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 测试连接（只调列模型接口，不花钱）
+    Test {
+        provider: String,
+        /// 改接口地址（代理、私有部署）
+        #[arg(long)]
+        base_url: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// 存、删 key（存在系统钥匙串）
+    Key {
+        #[command(subcommand)]
+        action: AiKeyCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AiKeyCmd {
+    /// 存 key：从标准输入读一行（不接受命令行参数里的 key）；空行等于删除
+    Set { provider: String },
+    /// 删掉存着的 key
+    Rm { provider: String },
 }
 
 #[derive(Subcommand)]

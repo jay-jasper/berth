@@ -10,6 +10,9 @@
 mod anthropic;
 mod openai;
 
+pub(crate) use anthropic::api_error as anthropic_error;
+pub(crate) use openai::{http_error as openai_http_error, join};
+
 /// HTTP 客户端（SDK、reqwest）都不带加密实现：和 daemon 一样用 ring（不用另外的构建工具）。装过就算了。
 pub(crate) fn tls() {
     #[allow(deprecated)]

@@ -37,6 +37,7 @@ Commands:
   style           Interface styles (layout and shape): list, import, export style files
   events          Event stream of state changes (NDJSON with seq): pane.added/removed/state/exited, attention.added, feed.added/answered, worktree.added/removed. Prints events_lost and exits (code 5) when the connection drops
   mcp             MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth
+  ai              Model providers and agent CLIs: status, model lists, connection tests, keys (all on this machine)
   acp-api         Built-in API agent (ACP over stdio): start it in a Chat pane with `berth chat new --api`; see `berth ai status` for providers
   acp-claude      Built-in Claude API agent (same as `berth acp-api --provider claude`); credentials come from ANTHROPIC_API_KEY or ant auth login
   schema          Machine-readable command description (JSON): subcommands, arguments, defaults; give a path for one command (e.g. `berth schema pane prompt`)
@@ -1644,6 +1645,112 @@ Options:
 MCP server (stdio): let MCP clients such as Claude Desktop or Cursor drive Berth
 
 Usage: berth mcp
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai`
+
+```text
+Model providers and agent CLIs: status, model lists, connection tests, keys (all on this machine)
+
+Usage: berth ai <COMMAND>
+
+Commands:
+  status  Status of each provider: installed or not, version, credentials (never the key, only its last 4 characters)
+  models  List the provider's models (calls its free model-list endpoint)
+  test    Test the connection (only calls the model-list endpoint, costs nothing)
+  key     Store or delete a key (kept in the system keychain)
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai status`
+
+```text
+Status of each provider: installed or not, version, credentials (never the key, only its last 4 characters)
+
+Usage: berth ai status [OPTIONS]
+
+Options:
+      --json  
+  -h, --help  Print help
+```
+
+## `berth ai models`
+
+```text
+List the provider's models (calls its free model-list endpoint)
+
+Usage: berth ai models [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
+
+Options:
+      --base-url <BASE_URL>  Override the API base URL (proxy, private deployment)
+      --json                 
+  -h, --help                 Print help
+```
+
+## `berth ai test`
+
+```text
+Test the connection (only calls the model-list endpoint, costs nothing)
+
+Usage: berth ai test [OPTIONS] <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
+
+Options:
+      --base-url <BASE_URL>  Override the API base URL (proxy, private deployment)
+      --json                 
+  -h, --help                 Print help
+```
+
+## `berth ai key`
+
+```text
+Store or delete a key (kept in the system keychain)
+
+Usage: berth ai key <COMMAND>
+
+Commands:
+  set   Store a key: reads one line from standard input (keys are never accepted as arguments); an empty line deletes it
+  rm    Delete the stored key
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai key set`
+
+```text
+Store a key: reads one line from standard input (keys are never accepted as arguments); an empty line deletes it
+
+Usage: berth ai key set <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
+
+Options:
+  -h, --help  Print help
+```
+
+## `berth ai key rm`
+
+```text
+Delete the stored key
+
+Usage: berth ai key rm <PROVIDER>
+
+Arguments:
+  <PROVIDER>  
 
 Options:
   -h, --help  Print help

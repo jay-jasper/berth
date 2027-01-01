@@ -1598,3 +1598,4 @@
 "{name} 找不到这个模型或接口（404）：检查模型名和接口地址" = "{name} can't find this model or endpoint (404): check the model name and base URL"
 "还没给 {name} 选模型：在设置 → AI 里选一个" = "No model chosen for {name} yet: pick one under Settings → AI"
 "没有 {name} 的 key：在设置 → AI 里填，或者给 daemon 设环境变量 {env}" = "No key for {name}: add one under Settings → AI, or set {env} for the daemon"
+"没有这个供应商：{id}（见 berth ai status）" = "No such provider: {id} (see berth ai status)"

@@ -517,6 +517,7 @@ pub fn run(cmd: Cmd, paths: &Paths) -> Result<(), Fail> {
         },
         Cmd::Doctor { save } => crate::doctor::run(paths, save),
         Cmd::Mcp => crate::mcp::run(paths),
+        Cmd::Ai { action } => crate::ai::run(action),
         cmd @ (Cmd::AcpApi { .. } | Cmd::AcpClaude { .. }) => {
             crate::acp_api::run(acp_options(cmd).expect("matched above"))
         }
