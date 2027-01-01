@@ -93,7 +93,7 @@ pub(crate) fn run(action: AiCmd) -> Result<(), Fail> {
 }
 
 fn provider_of(id: &str) -> Result<&'static Provider, Fail> {
-    berth_client::ai::find(id).ok_or_else(|| {
+    berth_client::ai::find_with(id, &berth_client::ai::local_custom()).ok_or_else(|| {
         Fail::new(
             berth_i18n::tr!("没有这个供应商：{id}（见 berth ai status）", id = id).to_string(),
         )
@@ -134,8 +134,13 @@ fn local_up(base: &str) -> bool {
 fn status() -> Value {
     let agents = berth_client::ai::detect_agents(Duration::from_secs(3));
     let store = store();
+    let custom: Vec<&'static Provider> = berth_client::ai::local_custom()
+        .iter()
+        .filter_map(|c| berth_client::ai::find_with(&c.id, std::slice::from_ref(c)))
+        .collect();
     let list: Vec<Value> = berth_client::ai::providers()
         .iter()
+        .chain(custom)
         .map(|p| match p.class {
             Class::Agent => {
                 let a = agents.iter().find(|a| a.id == p.id);

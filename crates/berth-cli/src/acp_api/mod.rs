@@ -113,7 +113,7 @@ impl Backend {
 /// 照选项建后端。
 fn backend(opts: &Options, cwd: &Path) -> Result<Backend, String> {
     let system = system_prompt(cwd);
-    let p = berth_client::ai::find(&opts.provider)
+    let p = berth_client::ai::find_with(&opts.provider, &berth_client::ai::local_custom())
         .ok_or_else(|| format!("unknown provider `{}`", opts.provider))?;
     match p.wire {
         Some(berth_client::ai::Wire::Anthropic) => Ok(Backend::Anthropic(anthropic::Model::new(

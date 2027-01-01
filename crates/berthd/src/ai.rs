@@ -12,7 +12,12 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// 请求 → `berth` 的参数与要写进标准输入的（key）。只认这几种操作。
 pub(crate) fn args(r: &AiRequest) -> Result<(Vec<String>, Option<String>), String> {
-    let known = berth_client::ai::find(&r.provider).is_some();
+    // 目录里的，或者看着像一个自定义供应商的 id（`berth ai` 自己再对配置核对）。
+    let known = berth_client::ai::find(&r.provider).is_some()
+        || (r.provider.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && r.provider
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
     let need = |ok: bool| match ok {
         true => Ok(()),
         false => Err(format!("unknown provider `{}`", r.provider)),
